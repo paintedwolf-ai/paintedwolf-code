@@ -1,4 +1,4 @@
-import { createMemo, type Accessor } from "solid-js";
+import { createMemo, untrack, type Accessor } from "solid-js";
 import { scrollportMotionForViewport } from "../../../platform/scrolling/scrollport-motion.ts";
 import { TranscriptPageIntent } from "./transcript-page-intent.ts";
 import {
@@ -72,31 +72,37 @@ export function createTranscriptHistoryView(opts: {
   unloadedOrds: () => TranscriptUnloadedOrds;
   geometry: (virtualizer: MeasuredTranscriptVirtualizer) => TranscriptHistoryGeometry | null;
 } {
-  const ordById = createMemo(() => {
-    const map = new Map<string, number>();
-    for (const msg of opts.messages()) {
-      if (msg.ord != null && msg.ord > 0) map.set(msg.id, msg.ord);
-    }
-    return map;
+  const storeGeometry = createMemo(() => {
+    if (!opts.enabled()) return;
+    const transcript = opts.appStore()?.state.transcript;
+    if (!transcript) return;
+    // Paging replaces the window; in-place row updates publish a revision.
+    void transcript.revision;
+    return untrack(() => ({
+      span: presentedOrdSpan(transcript),
+      unloaded: unloadedTranscriptOrds(transcript),
+    }), false);
   });
   const residentOrdSpan = createMemo<TranscriptOrdSpan | undefined>(() => {
-    const store = opts.appStore();
-    if (store) return presentedOrdSpan(store.state.transcript);
+    if (!opts.enabled()) return;
+    const measured = storeGeometry();
+    if (measured) return measured.span;
+
+    const ordById = new Map<string, number>();
+    for (const msg of opts.messages()) {
+      if (msg.ord != null && msg.ord > 0) ordById.set(msg.id, msg.ord);
+    }
     let firstOrd = Infinity;
     let lastOrd = -Infinity;
     for (const item of opts.items()) {
-      const ord = transcriptItemOrd(item, ordById());
+      const ord = transcriptItemOrd(item, ordById);
       if (ord === undefined) continue;
       if (ord < firstOrd) firstOrd = ord;
       if (ord > lastOrd) lastOrd = ord;
     }
     return firstOrd <= lastOrd ? { firstOrd, lastOrd } : undefined;
   });
-  const unloadedOrds = createMemo<TranscriptUnloadedOrds>(() => {
-    if (!opts.enabled()) return { before: 0, after: 0 };
-    const store = opts.appStore();
-    return store ? unloadedTranscriptOrds(store.state.transcript) : { before: 0, after: 0 };
-  });
+  const unloadedOrds = () => storeGeometry()?.unloaded ?? { before: 0, after: 0 };
   const geometry = (
     virtualizer: MeasuredTranscriptVirtualizer,
   ): TranscriptHistoryGeometry | null => {

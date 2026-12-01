@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { ExtensionSuggestion, ExtensionSuggestionsResponse } from "../../api/types.ts";
 import { EXTENSION_SUGGESTIONS_COPY } from "../../settings/extensions/extension-suggestions-copy.ts";
 import {
@@ -19,7 +19,7 @@ export function ExtensionSuggestionsBlock(props: Props) {
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set());
   const [expanded, setExpanded] = createSignal(false);
 
-  onMount(() => props.onSelectionChange([]));
+  createEffect(() => undefined, () => { props.onSelectionChange([]); });
 
   const shown = () =>
     expanded() ? suggestions() : suggestions().slice(0, INLINE_LIMIT);

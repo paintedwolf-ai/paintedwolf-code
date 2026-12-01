@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { mockScrollerMotion } from "../../../test/scroll-mock.ts";
 import { resolveTranscriptItemAnchor } from "../projection/transcript-item-anchors.ts";
@@ -82,6 +82,9 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
         ...users("after", 20),
       ]);
       measuredDelta = 68;
+      // Solid settles the new range first. The native shift follows in its own microtask.
+      flush();
+      expect(shifts).toEqual([]);
       await Promise.resolve();
 
       expect(virtualizer.getVirtualItemForOffset(virtualizer.scrollOffset!)?.key).toBe("call-a");
@@ -95,6 +98,7 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
         spanItem("call-0", ["call-0", "call-a", "call-b", "call-c"]),
         ...users("after", 20),
       ]);
+      flush();
       await Promise.resolve();
       expect(shifts.at(-1)).toBe(42);
       // A stale runway landing is cleared when a regrouped anchor survives via resolveLostAnchor.
@@ -105,6 +109,7 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
         spanItem("call-pre", ["call-pre", "call-0", "call-a", "call-b", "call-c"]),
         ...users("after", 20),
       ]);
+      flush();
       await Promise.resolve();
       expect(shifts.at(-1)).toBe(72 + 90);
 
@@ -162,6 +167,7 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
       expect(virtualizer.getVirtualItemForOffset(0)?.key).toBe("u-0");
       // Same count, new order: the reader at the top keeps reading the top, not the moved row.
       setItems([...rows.slice(1), rows[0]!]);
+      flush();
       await Promise.resolve();
       expect(shifts.filter((delta) => Math.abs(delta) >= 400)).toEqual([]);
       expect(virtualizer.getVirtualItemForOffset(virtualizer.scrollOffset!)?.key).toBe("u-1");
@@ -222,11 +228,15 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
         spanItem("call-a", ["call-a", "call-b", "call-c"]),
         user("after-1"),
       ]);
+      flush();
       await Promise.resolve();
+      expect(shifts).toHaveLength(1);
+      // This measurement is delivered after the initial runway carry has landed.
       virtualizer.resizeItems([
         { index: 0, size: 60 },
         { index: 1, size: 64 },
       ]);
+      expect(shifts).toHaveLength(2);
       expect(shifts.at(-1)).toBe(-20);
     } finally {
       dispose();

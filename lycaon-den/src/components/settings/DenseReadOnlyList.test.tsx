@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fireEvent, render } from "@solidjs/testing-library";
+import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import {
   DENSE_READ_ONLY_LIST_DEFAULT_PAGE_SIZE,
   DenseReadOnlyList,
@@ -46,7 +46,7 @@ describe("DenseReadOnlyList", () => {
     expect(queryByTestId("demo-list-pager")).toBeNull();
   });
 
-  it("paginates dense rows and advances with next/previous", () => {
+  it("paginates dense rows and advances with next/previous", async () => {
     const total = DENSE_READ_ONLY_LIST_DEFAULT_PAGE_SIZE + 3;
     const { getByTestId, queryByTestId } = render(() => (
       <DenseReadOnlyList
@@ -66,15 +66,15 @@ describe("DenseReadOnlyList", () => {
     ).toBeNull();
 
     fireEvent.click(getByTestId("demo-list-pager-next"));
-    expect(
-      getByTestId(`demo-list-row-row-${DENSE_READ_ONLY_LIST_DEFAULT_PAGE_SIZE}`),
-    ).toBeTruthy();
+    await waitFor(() =>
+      expect(getByTestId(`demo-list-row-row-${DENSE_READ_ONLY_LIST_DEFAULT_PAGE_SIZE}`)).toBeTruthy(),
+    );
     expect(queryByTestId("demo-list-row-row-0")).toBeNull();
     expect(getByTestId("demo-list-pager").textContent).toContain(
       `${DENSE_READ_ONLY_LIST_DEFAULT_PAGE_SIZE + 1}–${total} of ${total}`,
     );
 
     fireEvent.click(getByTestId("demo-list-pager-prev"));
-    expect(getByTestId("demo-list-row-row-0")).toBeTruthy();
+    await waitFor(() => expect(getByTestId("demo-list-row-row-0")).toBeTruthy());
   });
 });

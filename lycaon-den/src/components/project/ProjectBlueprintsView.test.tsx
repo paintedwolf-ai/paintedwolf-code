@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BlueprintSummary, WorkflowSummary } from "../../api/types.ts";
@@ -324,8 +325,10 @@ describe("ProjectBlueprintsView", () => {
           ".paintedwolf/blueprints/plan.md",
       )!;
     fireEvent.click(shipRow.querySelector('[data-testid="project-blueprint-run"]')!);
+    flush();
     const picker = await screen.findByTestId("project-blueprint-workflow-picker");
     fireEvent.click(picker);
+    flush();
     const selected = screen
       .getAllByRole("option")
       .find((option) => option.getAttribute("aria-selected") === "true");
@@ -440,10 +443,14 @@ describe("ProjectBlueprintsView", () => {
           ".paintedwolf/blueprints/plan.md",
       )!;
     fireEvent.click(shipRow.querySelector('[data-testid="project-blueprint-menu"]')!);
+    flush();
     fireEvent.click(screen.getByTestId("project-blueprint-rename"));
+    flush();
     const input = await screen.findByTestId("blueprint-rename-input");
     fireEvent.input(input, { target: { value: "Auth ship" } });
+    flush();
     fireEvent.keyDown(input, { key: "Enter" });
+    flush();
     await waitFor(() => {
       expect(updateBlueprint).toHaveBeenCalledWith(
         "proj-1",
@@ -473,7 +480,9 @@ describe("ProjectBlueprintsView", () => {
           ".paintedwolf/blueprints/plan.md",
       )!;
     fireEvent.click(shipRow.querySelector('[data-testid="project-blueprint-menu"]')!);
+    flush();
     fireEvent.click(screen.getByTestId("project-blueprint-delete"));
+    flush();
     await waitFor(() => {
       expect(window.confirm).toHaveBeenCalled();
       expect(deleteBlueprint).toHaveBeenCalledWith(
@@ -502,9 +511,12 @@ describe("ProjectBlueprintsView", () => {
 
     const checks = screen.getAllByTestId("project-blueprint-select");
     fireEvent.click(checks[0]!);
+    flush();
     expect(await screen.findByTestId("project-blueprints-toolbar")).toBeTruthy();
     fireEvent.click(checks[1]!);
+    flush();
     fireEvent.click(screen.getByTestId("project-blueprints-bulk-delete"));
+    flush();
 
     await waitFor(() => {
       expect(window.confirm).toHaveBeenCalled();
@@ -546,7 +558,9 @@ describe("ProjectBlueprintsView", () => {
     ));
     await screen.findByTestId("project-blueprints-list");
     fireEvent.click(screen.getByTestId("project-blueprints-select-all"));
+    flush();
     fireEvent.click(screen.getByTestId("project-blueprints-bulk-delete"));
+    flush();
 
     await waitFor(() => {
       expect(deleteBlueprint).toHaveBeenCalledTimes(3);
@@ -589,7 +603,9 @@ describe("ProjectBlueprintsView", () => {
     ));
     await screen.findByTestId("project-blueprints-list");
     fireEvent.click(screen.getByTestId("project-blueprints-select-all"));
+    flush();
     fireEvent.click(screen.getByTestId("project-blueprints-bulk-delete"));
+    flush();
 
     await waitFor(() => expect(inFlight).toHaveLength(1));
     expect(
@@ -640,7 +656,9 @@ describe("ProjectBlueprintsView", () => {
     ));
     await screen.findByTestId("project-blueprints-list");
     fireEvent.click(screen.getByTestId("project-blueprints-select-all"));
+    flush();
     fireEvent.click(screen.getByTestId("project-blueprints-bulk-delete"));
+    flush();
 
     await waitFor(() => {
       expect(screen.getByTestId("project-blueprints-empty")).toBeTruthy();
@@ -673,7 +691,9 @@ describe("ProjectBlueprintsView", () => {
           ".paintedwolf/blueprints/plan.md",
       )!;
     fireEvent.click(shipRow.querySelector('[data-testid="project-blueprint-menu"]')!);
+    flush();
     fireEvent.click(screen.getByTestId("project-blueprint-delete"));
+    flush();
 
     const banner = await screen.findByTestId("project-blueprints-error");
     expect(banner.textContent).toBe(
@@ -702,6 +722,7 @@ describe("ProjectBlueprintsView", () => {
     expect(titles).toEqual(["Threat model", "Ship auth"]);
 
     fireEvent.click(screen.getByTestId("project-blueprints-sort-title"));
+    flush();
     titles = screen
       .getAllByTestId("project-blueprint-row")
       .map((el) => el.querySelector(".den-blueprints-row__title")?.textContent);

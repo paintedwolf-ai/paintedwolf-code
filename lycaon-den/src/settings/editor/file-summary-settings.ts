@@ -1,9 +1,9 @@
-import { createSignal } from "solid-js";
+import { createEditorPreference } from "./editor-preference.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { clearFileBriefingLive } from "../../files/components/file-briefing-live.ts";
 
-const [known, setKnown] = createSignal(false);
-const [enabled, setEnabled] = createSignal(true);
+const [known, setKnown] = createEditorPreference(false);
+const [enabled, setEnabled] = createEditorPreference(true);
 type SettingState = {
   client: LycaonClient | null;
   hostEnabled: boolean;

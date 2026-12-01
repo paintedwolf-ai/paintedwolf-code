@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionSummary } from "../../api/types.ts";
@@ -62,10 +63,12 @@ describe("project chats rows", () => {
 
     const select = screen.getByTestId("chat-list-select-chat-1") as HTMLInputElement;
     fireEvent.click(select);
+    flush();
     expect(screen.getByTestId("chat-list-row-chat-1").firstElementChild?.classList.contains("chat-list-row--selected")).toBe(true);
 
     const menu = screen.getByTestId("chat-list-menu-chat-1");
     fireEvent.click(menu);
+    flush();
     expect(menu.getAttribute("aria-expanded")).toBe("true");
   });
 

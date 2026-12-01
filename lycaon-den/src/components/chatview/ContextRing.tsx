@@ -43,8 +43,7 @@ export function ContextRing(props: ContextRingProps) {
   return (
     <Show when={frac() != null}>
       <span
-        class="context-ring"
-        classList={{ "context-ring--compact": props.compact }}
+        class={["context-ring", { "context-ring--compact": props.compact }]}
         data-tier={tier()}
         data-testid={props.testId ?? "context-ring"}
         role="img"

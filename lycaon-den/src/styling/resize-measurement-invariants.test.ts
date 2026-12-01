@@ -13,7 +13,8 @@ describe("resize measurement", () => {
     const handle = read("components/primitives/ResizeHandle.tsx");
     // ResizeObserver controls axis synchronization.
     expect(handle).not.toMatch(/addEventListener\("resize"/);
-    expect(handle).toContain("new ResizeObserver(syncAxis)");
+    expect(handle).toMatch(/const measure = \(\) => setMeasuredAxis\(measureAxis\(element\)\)/);
+    expect(handle).toMatch(/new ResizeObserver\(measure\);\s*observer\?\.observe\(element\)/);
   });
 });
 

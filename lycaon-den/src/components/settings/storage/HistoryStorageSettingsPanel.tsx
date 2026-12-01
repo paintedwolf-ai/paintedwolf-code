@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { HistoryProtection, HistoryRetentionPolicy, HistoryRetentionPreview, HistoryRetentionRule, SessionSummary } from "../../../api/types.ts";
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
@@ -35,18 +35,18 @@ export function HistoryStorageSettingsPanel(props: { client: LycaonClient | null
   let lifetime = 0;
   onCleanup(() => { lifetime++; stopPruning = true; });
 
-  createEffect(on(() => props.client, () => {
+  createEffect(() => props.client, () => {
     lifetime++; setBusy(undefined); setMessage(undefined); setError(undefined);
     setDraft(undefined); setPreview(undefined); setScope("");
     setTasks([]); setTaskCursor(undefined); setProtectionProject(""); setProtectionTask("");
     stopPruning = true;
-  }));
-  createEffect(on(() => query.value()?.policy, (policy) => {
-    if (policy && (!draft() || draft()?.revision !== policy.revision)) {
+  });
+  createEffect(() => query.value()?.policy, (policy) => {
+    if (policy && untrack(draft)?.revision !== policy.revision) {
       setDraft(structuredClone(policy));
       setPreview(undefined);
     }
-  }));
+  });
   const changeRule = (id: HistoryClass, rule: HistoryRetentionRule) => {
     setDraft((policy) => policy ? { ...policy, [id]: rule } : policy);
     setPreview(undefined);

@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ResidentPortal } from "../../components/primitives/ResidentPortal.tsx";
 
 /** Hosts pinned rows; each slot positions itself within the band. */
@@ -11,6 +12,16 @@ export function FilesTreeStickyOverlay(props: {
   onWheel?: (event: WheelEvent) => void;
   children: JSX.Element;
 }) {
+  const [overlay, setOverlay] = createSignal<HTMLDivElement>();
+  const shown = createMemo(() => Boolean(props.host) && props.height > 0);
+  createEffect(() => ({
+    element: shown() ? overlay() : undefined,
+    onWheel: props.onWheel,
+  }), ({ element, onWheel }) => {
+    if (!element || !onWheel) return;
+    element.addEventListener("wheel", onWheel, { passive: true });
+    return () => element.removeEventListener("wheel", onWheel);
+  });
   return (
     <Show when={props.host} keyed>
       {(host) => (
@@ -22,7 +33,7 @@ export function FilesTreeStickyOverlay(props: {
               aria-label="Sticky folders"
               data-testid="files-tree-sticky"
               onKeyDown={props.onKeyDown}
-              on:wheel={props.onWheel && { handleEvent: props.onWheel, passive: true }}
+              ref={setOverlay}
               style={{ height: `${Math.ceil(props.height)}px` }}
             >
               {props.children}

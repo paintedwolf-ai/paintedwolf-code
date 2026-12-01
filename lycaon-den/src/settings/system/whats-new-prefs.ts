@@ -5,19 +5,27 @@ import {
 } from "../../store/app-state-snapshot.ts";
 import { persistAppStateInBackground } from "../../store/app-state-background-write.ts";
 
-const [lastSeenVersion, setLastSeenVersion] = createSignal<string | undefined>(
-  undefined,
-);
-const [prefsReady, setPrefsReady] = createSignal(false);
+let lastSeenVersion: string | undefined;
+let prefsReady = false;
+const [prefsVersion, bumpPrefsVersion] = createSignal(0);
+
+function updatePrefs(version: string | undefined, ready: boolean): void {
+  if (lastSeenVersion === version && prefsReady === ready) return;
+  lastSeenVersion = version;
+  prefsReady = ready;
+  bumpPrefsVersion(value => value + 1);
+}
 
 /** Durable What's New latch — version whose notes were acknowledged or seeded. */
 export function whatsNewLastSeenVersion(): string | undefined {
-  return lastSeenVersion();
+  prefsVersion();
+  return lastSeenVersion;
 }
 
 /** True after snapshot sync has applied. */
 export function whatsNewPrefsReady(): boolean {
-  return prefsReady();
+  prefsVersion();
+  return prefsReady;
 }
 
 export function resolveLastSeenVersion(
@@ -28,14 +36,12 @@ export function resolveLastSeenVersion(
 }
 
 export function syncWhatsNewFromSnapshot(): void {
-  setLastSeenVersion(resolveLastSeenVersion(getAppStateSnapshot().whatsNew));
-  setPrefsReady(true);
+  updatePrefs(resolveLastSeenVersion(getAppStateSnapshot().whatsNew), true);
 }
 
 export async function saveLastSeenVersion(version: string): Promise<void> {
   const trimmed = version.trim();
-  setLastSeenVersion(trimmed || undefined);
-  setPrefsReady(true);
+  updatePrefs(trimmed || undefined, true);
   await persistAppStateInBackground({
     whatsNew: {
       ...getAppStateSnapshot().whatsNew,
@@ -49,6 +55,5 @@ export function resetWhatsNewPrefsForTests(
   prefs?: DenWhatsNewPrefs,
   ready = true,
 ): void {
-  setLastSeenVersion(resolveLastSeenVersion(prefs));
-  setPrefsReady(ready);
+  updatePrefs(resolveLastSeenVersion(prefs), ready);
 }

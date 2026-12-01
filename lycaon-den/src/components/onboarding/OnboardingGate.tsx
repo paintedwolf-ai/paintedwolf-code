@@ -1,4 +1,5 @@
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
+import { cn } from "../../shared/cn.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { createOverlayScopeFocusTrap } from "../../platform/interaction/modal-focus-trap.ts";
 import type { SettingsStore } from "../../store/settings-store.ts";
@@ -34,11 +35,23 @@ type Props = {
 };
 
 export function OnboardingGate(props: Props) {
-  const upgrade = firstRunSetupCompletedPref();
+  const upgrade = untrack(firstRunSetupCompletedPref);
   const [page, setPage] = createSignal<OnboardingGatePage | "waiting">("waiting");
   const [checkedHere, setCheckedHere] = createSignal(false);
   const [includesModel, setIncludesModel] = createSignal(false);
   const [dismissing, setDismissing] = createSignal(false);
+  let dismissalActive = false;
+  const runDismissal = async (finish: () => Promise<void>) => {
+    if (dismissalActive) return;
+    dismissalActive = true;
+    setDismissing(true);
+    try {
+      await finish();
+    } finally {
+      dismissalActive = false;
+      setDismissing(false);
+    }
+  };
   const localProvider = () => props.settingsStore.state.providers.find(isIncludedProvider);
   const modelSetup = () => {
     const client = props.client;
@@ -60,48 +73,40 @@ export function OnboardingGate(props: Props) {
     if (!upgrade) setPage("layout");
   };
 
-  const finishModelStep = async () => {
-    if (dismissing()) return;
+  const finishModelStep = () => runDismissal(async () => {
     entryResolved = true;
-    setDismissing(true);
-    try {
-      await completeLocalModelOnboarding();
-      if (!upgrade) setPage("layout");
-    } finally {
-      setDismissing(false);
-    }
-  };
-
-  createEffect(() => {
-    if (entryResolved || !(props.settingsChecked || checkedHere()) || !props.client) return;
-    const setup = localModelSetup(localProvider()?.local_runtime);
-    if (setup === "unknown") return;
-    entryResolved = true;
-    if (setup === "packaged" || setup === "decided") {
-      void finishModelStep();
-    } else if (setup === "deferred") {
-      setPage("layout");
-    } else {
-      setIncludesModel(true);
-      setPage(localModelOnboardingCompletedPref() ? "layout" : "local_model");
-    }
+    await completeLocalModelOnboarding();
+    if (!upgrade) setPage("layout");
   });
+
+  createEffect(
+    () => {
+      if (!(props.settingsChecked || checkedHere()) || !props.client) return null;
+      return {
+        setup: localModelSetup(localProvider()?.local_runtime),
+        alreadyCompleted: localModelOnboardingCompletedPref(),
+      };
+    },
+    (entry) => {
+      if (entryResolved || !entry || entry.setup === "unknown") return;
+      entryResolved = true;
+      if (entry.setup === "packaged" || entry.setup === "decided") {
+        void finishModelStep();
+      } else if (entry.setup === "deferred") {
+        setPage("layout");
+      } else {
+        setIncludesModel(true);
+        setPage(entry.alreadyCompleted ? "layout" : "local_model");
+      }
+    },
+  );
 
   const advance = () => setPage("welcome");
   const goBack = () => setPage((p) => p === "welcome" ? "layout" : "local_model");
 
-  const finishOnboarding = async () => {
-    if (dismissing()) return;
-    setDismissing(true);
-    try {
-      await completeFirstRunSetup();
-    } finally {
-      setDismissing(false);
-    }
-  };
+  const finishOnboarding = () => runDismissal(completeFirstRunSetup);
 
-  createEffect(() => {
-    const current = page();
+  createEffect(page, (current) => {
     const target = current === "waiting" ? "finish" : onboardingEscapeTarget(current);
     setOnboardingWelcomeDismissSink(() => {
       if (target === "finish") {
@@ -110,7 +115,7 @@ export function OnboardingGate(props: Props) {
       }
       else setPage(target);
     });
-    onCleanup(() => setOnboardingWelcomeDismissSink(null));
+    return () => setOnboardingWelcomeDismissSink(null);
   });
 
   const step = () => {
@@ -124,22 +129,21 @@ export function OnboardingGate(props: Props) {
   let gateViewport: HTMLDivElement | undefined;
   // Overlay scope leaves Escape available to the dismissal chain.
   createOverlayScopeFocusTrap(() => true, () => gateRef, { autoFocus: false });
-  createEffect(() => {
-    page();
-    queueMicrotask(() => gateViewport?.focus());
+  createEffect(page, () => {
+    queueMicrotask(() => { if (gateViewport?.isConnected) gateViewport.focus(); });
   });
 
   return (
     <Scrollport
       ref={(el) => (gateRef = el)}
       viewportRef={(el) => (gateViewport = el)}
-      class="onboarding-gate"
-      classList={{
-        "onboarding-gate--layout": page() === "layout",
-        "onboarding-gate--welcome": page() === "welcome",
-      }}
+      class={cn(
+        "onboarding-gate",
+        page() === "layout" && "onboarding-gate--layout",
+        page() === "welcome" && "onboarding-gate--welcome",
+      )}
       contentClass="onboarding-gate__content"
-      viewport={{ tabIndex: -1 }}
+      viewport={{ tabindex: -1 }}
       data-testid="onboarding-gate"
       role="dialog"
       aria-modal="true"
@@ -294,7 +298,7 @@ export function OnboardingGate(props: Props) {
                   variant="primary"
                   data-testid="onboarding-welcome-dismiss"
                   disabled={dismissing()}
-                  aria-busy={dismissing()}
+                  aria-busy={dismissing() ? "true" : "false"}
                   onClick={() => void finishOnboarding()}
                 >
                   {MODELS_SETTINGS_COPY.onboardingWelcomeDismiss}

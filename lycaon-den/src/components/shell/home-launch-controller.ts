@@ -1,4 +1,4 @@
-import { batch, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { DEFAULT_SESSION_TITLE, type RecentSession } from "../../../shared/app-state-types.ts";
 import { stageComposerMutation } from "../../chat/composer/composer-document-store.ts";
 import { recordCreatedSessionInRecents } from "../../chat/session/session-lifecycle.ts";
@@ -42,14 +42,28 @@ export type HomeLaunchController = ReturnType<typeof createHomeLaunchController>
  * the bound chat when its first turn is admitted.
  */
 export function createHomeLaunchController(options: Options) {
-  const [restoredComposition, setRestoredComposition] = createSignal<CompositionRecord>();
+  const [compositionView, publishComposition] = createSignal<CompositionRecord>();
+  let currentComposition: CompositionRecord | undefined;
+  const restoredComposition = () => {
+    void compositionView();
+    return currentComposition;
+  };
+  const setRestoredComposition = (composition: CompositionRecord | undefined) => {
+    currentComposition = composition;
+    publishComposition(composition);
+  };
+
   let loaded: Promise<void> | undefined;
 
   configureLaunchDriver({
     client: () => options.appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null,
     onConnectionChange: (listener) => {
       let disposed = false;
-      createEffect(on(() => options.appStore.state.sidecarStatus, () => { if (!disposed) listener(); }, { defer: true }));
+      let listening = false;
+      createEffect(() => options.appStore.state.sidecarStatus, () => {
+        if (listening && !disposed) untrack(listener);
+        listening = true;
+      }, { schedule: true });
       return () => { disposed = true; };
     },
     handoff: (launchId, chat, followUp) => {
@@ -68,9 +82,12 @@ export function createHomeLaunchController(options: Options) {
 
   // A launch left for other work stays reachable from Home; relaunch reopens
   // the one that was showing.
-  createEffect(on(() => options.shell.state.launch?.launchId, (launchId) => {
-    setForegroundLaunch(launchId);
-  }, { defer: true }));
+  const visibleLaunch = createMemo(() => options.shell.state.launch?.launchId);
+  let observingLaunch = false;
+  createEffect(visibleLaunch, (launchId) => {
+    if (observingLaunch) setForegroundLaunch(launchId);
+    observingLaunch = true;
+  }, { schedule: true });
 
   const load = () => {
     loaded ??= loadHomeLaunches().then(({ composition, foregroundLaunchId }) => {
@@ -90,26 +107,23 @@ export function createHomeLaunchController(options: Options) {
 
   /** Turns the Home buffer into a foreground chat in one reactive update. */
   const submit = (draft: FrozenComposition & { mode: SessionMode }): string => {
-    let launchId = "";
-    batch(() => {
-      launchId = submitHomeLaunch(
-        {
-          text: draft.text,
-          mode: draft.mode,
-          chips: launchChipsFromIdea(draft.attachments),
-          compositionId: draft.compositionId,
-          compositionRevision: draft.compositionRevision,
-        },
-        (winner) => {
-          if (winner !== launchId && options.shell.state.launch?.launchId === launchId) {
-            options.shell.openLaunch(winner);
-          }
-          driveLaunch(winner);
-        },
-      );
-      options.showProjects();
-      options.shell.openLaunch(launchId);
-    });
+    const launchId = submitHomeLaunch(
+      {
+        text: draft.text,
+        mode: draft.mode,
+        chips: launchChipsFromIdea(draft.attachments),
+        compositionId: draft.compositionId,
+        compositionRevision: draft.compositionRevision,
+      },
+      (winner) => {
+        if (winner !== launchId && options.shell.state.launch?.launchId === launchId) {
+          options.shell.openLaunch(winner);
+        }
+        driveLaunch(winner);
+      },
+    );
+    options.showProjects();
+    options.shell.openLaunch(launchId);
     return launchId;
   };
 
@@ -163,20 +177,17 @@ export function createHomeLaunchController(options: Options) {
   };
 
   const submitRecord = (record: LaunchRecord) => {
-    let next = "";
-    batch(() => {
-      next = submitHomeLaunch(
-        {
-          text: record.proposedText ?? record.text,
-          mode: record.mode,
-          chips: record.chips,
-          compositionId: crypto.randomUUID(),
-          compositionRevision: 1,
-        },
-        (winner) => driveLaunch(winner),
-      );
-      options.shell.openLaunch(next);
-    });
+    const next = submitHomeLaunch(
+      {
+        text: record.proposedText ?? record.text,
+        mode: record.mode,
+        chips: record.chips,
+        compositionId: crypto.randomUUID(),
+        compositionRevision: 1,
+      },
+      (winner) => driveLaunch(winner),
+    );
+    options.shell.openLaunch(next);
   };
 
   /** Edits the unsent idea; after an uncertain send the host fences the old one first. */

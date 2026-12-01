@@ -35,6 +35,11 @@
   inherits: false;
 }
 
+@property --den-files-row-offset {
+  syntax: "*";
+  inherits: false;
+}
+
 @property --den-files-tree-w {
   syntax: "*";
   inherits: false;

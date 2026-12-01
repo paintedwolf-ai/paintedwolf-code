@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AnchoredSurface } from "./AnchoredSurface.tsx";
 
@@ -130,7 +130,7 @@ describe("AnchoredSurface", () => {
     let menuTrigger: HTMLButtonElement | undefined;
     render(() => (
       <>
-        <aside aria-hidden={collapsed()} inert={collapsed() ? true : undefined}>
+        <aside aria-hidden={collapsed() ? "true" : "false"} inert={collapsed() ? true : undefined}>
           <button ref={trigger} type="button">Hide sidebar</button>
           <button ref={menuTrigger} type="button">Actions</button>
         </aside>
@@ -270,6 +270,7 @@ describe("AnchoredSurface", () => {
     ));
 
     fireEvent.keyDown(outside!, { key: "Escape" });
+    flush();
     expect(dismissMenu).toHaveBeenCalledOnce();
     expect(dismissDialog).not.toHaveBeenCalled();
     expect(dismissTip).not.toHaveBeenCalled();
@@ -279,10 +280,12 @@ describe("AnchoredSurface", () => {
     expect(dismissDialog).not.toHaveBeenCalled();
 
     fireEvent.keyDown(outside!, { key: "Escape" });
+    flush();
     expect(dismissDialog).toHaveBeenCalledOnce();
     expect(dismissTip).not.toHaveBeenCalled();
 
     fireEvent.keyDown(outside!, { key: "Escape" });
+    flush();
     expect(dismissTip).toHaveBeenCalledOnce();
   });
 });

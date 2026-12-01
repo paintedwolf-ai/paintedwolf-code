@@ -50,13 +50,13 @@ export function MoveToTrashDialog(props: Props) {
           >
             <ChromeDragSurface class="den-dialog-backdrop__chrome-drag" />
             <div
-              ref={dialogEl}
+              ref={element => { dialogEl = element; }}
               class="den-dialog"
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="files-trash-title"
               aria-describedby="files-trash-body"
-              aria-busy={props.busy}
+              aria-busy={props.busy ? "true" : undefined}
               data-testid="files-trash-dialog"
             >
               <header class="den-dialog__header" {...chromeProps()}>

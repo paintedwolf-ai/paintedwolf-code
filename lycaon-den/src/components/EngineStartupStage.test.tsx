@@ -1,6 +1,7 @@
 import { updateFixture, stagedFixture } from "../settings/system/update-test-fixture.ts";
 import { readSourceText } from "../test/stylesheet-source.ts";
 
+import { flush } from "solid-js";
 import { join } from "node:path";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -155,7 +156,9 @@ describe("EngineStartupStage", () => {
     expect(screen.getByTestId("recovery-updates")).toBeTruthy();
     await waitFor(() => expect((screen.getByTestId("updates-check-now") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("updates-check-now"));
-    await waitFor(() => expect(screen.getByTestId("updates-install")).toBeTruthy());
+    flush();
+    expect(checkNativeUpdate).toHaveBeenCalledOnce();
+    await waitFor(() => expect((screen.getByTestId("updates-install") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("updates-install"));
     await waitFor(() => expect(installNativeUpdate).toHaveBeenCalledWith("release-1"));
     expect(cancelBackendStart).not.toHaveBeenCalled();

@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import type { FolderDetect, ProjectRoot } from "../../api/types.ts";
@@ -47,6 +48,7 @@ describe("OpenFolderConfirm", () => {
       />
     ));
 
+    flush();
     const existingChoice = getByTestId("open-folder-choice-project-single-1");
     const newChoice = getByTestId("open-folder-choice-new");
     const submit = getByTestId("open-folder-confirm-submit");
@@ -55,18 +57,18 @@ describe("OpenFolderConfirm", () => {
     expect(newChoice.getAttribute("aria-checked")).toBe("false");
     expect(submit.textContent).toBe("Open project");
 
-    fireEvent.click(submit);
+    flush(() => fireEvent.click(submit));
     expect(onConfirm).toHaveBeenLastCalledWith({
       installIds: [],
       projectId: "single-1",
     });
 
-    fireEvent.click(newChoice);
+    flush(() => fireEvent.click(newChoice));
     expect(newChoice.getAttribute("aria-checked")).toBe("true");
     expect(existingChoice.getAttribute("aria-checked")).toBe("false");
     expect(submit.textContent).toBe("Create new project");
 
-    fireEvent.click(submit);
+    flush(() => fireEvent.click(submit));
     expect(onConfirm).toHaveBeenLastCalledWith({
       installIds: [],
       projectId: null,
@@ -103,6 +105,7 @@ describe("OpenFolderConfirm", () => {
       />
     ));
 
+    flush();
     const multiChoice = getByTestId("open-folder-choice-project-multi-1");
     const newChoice = getByTestId("open-folder-choice-new");
     const submit = getByTestId("open-folder-confirm-submit");
@@ -113,23 +116,23 @@ describe("OpenFolderConfirm", () => {
     expect(multiChoice.textContent).toContain("2 folders: /repos/main-app, /repos/shared-lib");
     expect(submit.textContent).toBe("Create new project");
 
-    fireEvent.click(submit);
+    flush(() => fireEvent.click(submit));
     expect(onConfirm).toHaveBeenLastCalledWith({
       installIds: [],
       projectId: null,
     });
 
-    fireEvent.click(multiChoice);
+    flush(() => fireEvent.click(multiChoice));
     expect(multiChoice.getAttribute("aria-checked")).toBe("true");
     expect(submit.textContent).toBe("Open project");
 
-    fireEvent.click(submit);
+    flush(() => fireEvent.click(submit));
     expect(onConfirm).toHaveBeenLastCalledWith({
       installIds: [],
       projectId: "multi-1",
     });
 
-    fireEvent.click(getByTestId("open-folder-cancel"));
+    flush(() => fireEvent.click(getByTestId("open-folder-cancel")));
     expect(onClose).toHaveBeenCalledOnce();
   });
 

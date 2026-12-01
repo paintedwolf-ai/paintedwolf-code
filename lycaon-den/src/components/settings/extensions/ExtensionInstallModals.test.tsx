@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionPackSummary } from "../../../api/types.ts";
@@ -78,26 +78,33 @@ describe("ExtensionInstallModals", () => {
     fireEvent.input(screen.getByTestId("extensions-install-suite-url"), {
       target: { value: "https://example.com/suite.git" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("extensions-install-suite-version"), {
       target: { value: "^1.2.0" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("extensions-install-suite-ref"), {
       target: { value: "main" },
     });
+    flush();
     expect(suiteUrl()).toBe("https://example.com/suite.git");
     expect(suiteVersion()).toBe("^1.2.0");
     expect(suiteRef()).toBe("main");
 
     fireEvent.click(screen.getByTestId("extensions-install-suite-submit"));
+    flush();
     expect(onInstallSuite).toHaveBeenCalledOnce();
 
     fireEvent.click(screen.getByTestId("extensions-add-dialog"));
+    flush();
     expect(addOpen()).toBe(false);
 
     fireEvent.click(screen.getByTestId("extensions-install-suite-dialog"));
+    flush();
     expect(suiteOpen()).toBe(false);
 
     fireEvent.click(screen.getByTestId("extensions-profile-dialog"));
+    flush();
     expect(profileOpen()).toBe(false);
   });
 });

@@ -5,7 +5,6 @@ import {
   createEffect,
   createSignal,
   onCleanup,
-  onMount,
   untrack,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
@@ -200,17 +199,16 @@ async function loadRootSummary(
 }
 
 export function ProjectRootSummary(props: Props) {
-  onMount(() => {
+  createEffect(() => true, () => {
     requestFirstTimeTip("files-project-roots");
   });
   const [copied, setCopied] = createSignal(false);
   const [revision, setRevision] = createSignal(0);
-  createEffect(() => {
-    const client = props.client;
+  createEffect(() => ({ client: props.client, projectId: props.projectId }), ({ client, projectId }) => {
     if (!client) return;
-    onCleanup(observeWorkspaceInvalidation(client, props.projectId, () => props.sessionId, () => {
+    return observeWorkspaceInvalidation(client, projectId, () => props.sessionId, () => {
       setRevision((value) => value + 1);
-    }));
+    });
   });
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -277,8 +275,8 @@ export function ProjectRootSummary(props: Props) {
     await refreshFacts(untrack(pendingFacts));
   }, 250, 2_000);
   onCleanup(pendingRefresh.cancel);
-  createEffect(() => {
-    pendingRefresh.setEnabled(live() && pendingFacts().length > 0);
+  createEffect(() => live() && pendingFacts().length > 0, (enabled) => {
+    pendingRefresh.setEnabled(enabled);
   });
   // Hidden summaries revalidate on activation.
   const sourceRefresh = createBoundedDebouncedAsyncScheduler(async () => {

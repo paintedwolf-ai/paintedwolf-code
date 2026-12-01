@@ -1,5 +1,5 @@
 import { GrantMenu } from "./GrantMenu.tsx";
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createSignal, untrack } from "solid-js";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
@@ -14,20 +14,22 @@ export function ContentApplyBody(props: ApprovalCardProps) {
   const payload = () => props.checkpoint.content_apply;
   const collapse = useApprovalCollapse(props);
   const [skipOpen, setSkipOpen] = createSignal(false);
-  const [selectedHunks, setSelectedHunks] = createSignal<Set<string>>(
-    new Set(payload()?.hunks?.map((hunk) => hunk.id) ?? []),
-  );
-
   const hunks = () => payload()?.hunks ?? [];
+  let selection = untrack(() => new Set(hunks().map((hunk) => hunk.id)), false);
+  const [selectedHunks, setSelectedHunks] = createSignal<ReadonlySet<string>>(selection);
+
   const hasHunks = () => hunks().length > 0;
+  const idsForSelection = (ids: ReadonlySet<string>) => hunks().filter((hunk) => ids.has(hunk.id)).map((hunk) => hunk.id);
+  const selectedCount = () => idsForSelection(selectedHunks()).length;
 
   const approve = () => {
-    const ids = [...selectedHunks()];
-    if (hasHunks() && ids.length > 0 && ids.length < hunks().length) {
+    const ids = idsForSelection(selection);
+    if (ids.length === 0) return;
+    if (ids.length < hunks().length) {
       props.onContentApply({ decision: "approve_partial", approvedHunks: ids });
-      return;
+    } else {
+      props.onContentApply({ decision: "approve" });
     }
-    if (ids.length > 0) props.onContentApply({ decision: "approve" });
   };
 
   const no = (withGuidance: boolean) =>
@@ -59,10 +61,10 @@ export function ContentApplyBody(props: ApprovalCardProps) {
 
   const onCardKeyDown = approvalKeyHandler({
     enabled: () =>
-      !props.resolving && !collapse.minimized() && selectedHunks().size > 0,
+      !props.resolving && !collapse.minimized() && idsForSelection(selection).length > 0,
     onPrimary: approve,
     onNo: () => no(false),
-    onGrantMenu: props.onSkipReviewPath ? () => setSkipOpen(true) : undefined,
+    get onGrantMenu() { return props.onSkipReviewPath ? () => setSkipOpen(true) : undefined; },
   });
 
   return (
@@ -101,7 +103,7 @@ export function ContentApplyBody(props: ApprovalCardProps) {
           <span class="den-approval-card-actions-spacer" />
           <Show when={hasHunks()}>
             <span class="den-settings-hint">
-              {selectedHunks().size} of {hunks().length} hunks
+              {selectedCount()} of {hunks().length} hunks
             </span>
           </Show>
         </div>
@@ -113,10 +115,10 @@ export function ContentApplyBody(props: ApprovalCardProps) {
                   <DenCheckboxControl
                     checked={selectedHunks().has(hunk.id)}
                     onChange={(e) => {
-                      const next = new Set(selectedHunks());
-                      if (e.currentTarget.checked) next.add(hunk.id);
-                      else next.delete(hunk.id);
-                      setSelectedHunks(next);
+                      selection = new Set(selection);
+                      if (e.currentTarget.checked) selection.add(hunk.id);
+                      else selection.delete(hunk.id);
+                      setSelectedHunks(selection);
                     }}
                   />
                   {hunk.path} · Hunk {index() + 1}
@@ -165,7 +167,7 @@ export function ContentApplyBody(props: ApprovalCardProps) {
         primary={{
           label: copy.apply,
           onPrimary: approve,
-          disabled: selectedHunks().size === 0,
+          disabled: selectedCount() === 0,
           testid: "content-apply-approve",
         }}
       />

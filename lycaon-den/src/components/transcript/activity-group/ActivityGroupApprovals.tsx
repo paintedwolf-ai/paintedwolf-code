@@ -63,7 +63,7 @@ export function ActivityGroupApprovals(props: Props) {
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
 
   bindFindRevealHost({
-    id: `activity-group-approvals-reveal:${props.groupKey}`,
+    id: () => `activity-group-approvals-reveal:${props.groupKey}`,
     hostEl,
     isCollapsed: () => props.approvals.length > 1 && !disclosure.open(),
     revealForFind: disclosure.revealTemporarily,

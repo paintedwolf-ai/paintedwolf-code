@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import type { EditorView } from "@codemirror/view";
 import {
   applyFindHighlights,
@@ -46,19 +46,33 @@ const views = new Map<string, FindableView>();
 /** Find reveal cleanup by host. */
 const findRevealRestores = new Map<string, () => void>();
 
-const [open, setOpen] = createSignal(false);
-const [query, setQueryInternal] = createSignal("");
-const [replacement, setReplacementInternal] = createSignal("");
-const [replaceOpen, setReplaceOpenInternal] = createSignal(false);
-const [caseSensitive, setCaseSensitiveInternal] = createSignal(false);
-const [matches, setMatches] = createSignal<FindMatch[]>([]);
-const [activeIndex, setActiveIndex] = createSignal(-1);
-const [collapsedCount, setCollapsedCount] = createSignal(0);
-const [activeViewId, setActiveViewId] = createSignal<string | null>(null);
-const [primaryViewId, setPrimaryViewId] = createSignal<string | null>(null);
-const [scopeActive, setScopeActive] = createSignal(false);
-const [selectAllCapped, setSelectAllCapped] = createSignal(false);
-const [cmCount, setCmCount] = createSignal<FindMatchCount>({
+// Find commands may read their own update before the command bar renders.
+function createFindField<T>(initial: T): [() => T, (next: T) => void] {
+  let value = initial;
+  const [revision, bumpRevision] = createSignal(0);
+  return [
+    () => { revision(); return value; },
+    next => {
+      if (value === next) return;
+      value = next;
+      bumpRevision(current => current + 1);
+    },
+  ];
+}
+
+const [open, setOpen] = createFindField(false);
+const [query, setQueryInternal] = createFindField("");
+const [replacement, setReplacementInternal] = createFindField("");
+const [replaceOpen, setReplaceOpenInternal] = createFindField(false);
+const [caseSensitive, setCaseSensitiveInternal] = createFindField(false);
+const [matches, setMatches] = createFindField<FindMatch[]>([]);
+const [activeIndex, setActiveIndex] = createFindField(-1);
+const [collapsedCount, setCollapsedCount] = createFindField(0);
+const [activeViewId, setActiveViewId] = createFindField<string | null>(null);
+const [primaryViewId, setPrimaryViewId] = createFindField<string | null>(null);
+const [scopeActive, setScopeActive] = createFindField(false);
+const [selectAllCapped, setSelectAllCapped] = createFindField(false);
+const [cmCount, setCmCount] = createFindField<FindMatchCount>({
   total: 0,
   activeIndex: -1,
   capped: false,
@@ -629,6 +643,8 @@ function recompute(opts?: {
         opts.preferHostId ?? match?.revealHostId ?? undefined;
       const needsRematch = revealForActiveMatch(match);
       if (needsRematch) {
+        // The disclosure’s new body must be present before scanning it.
+        flush();
         const after = refreshMatches(root, q, caseSensitive(), idx);
         const afterIdx = pickActiveAfterRematch(
           after.matches,
@@ -669,6 +685,7 @@ function paintActive(revealed = new Set<string>()): void {
   const needsRematch = revealForActiveMatch(list[idx]);
   if (needsRematch) {
     if (preferHostId) revealed.add(preferHostId);
+    flush();
     recompute({ scroll: true, activate: false, preferHostId });
     const nested = matches()[activeIndex()]?.revealHostId;
     if (nested && !revealed.has(nested)) paintActive(revealed);

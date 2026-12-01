@@ -130,7 +130,7 @@ export function ProjectFolderZone(props: Props) {
               type="button"
               class="project-folders__summary"
               data-testid="project-folder-summary"
-              aria-expanded={expanded()}
+              aria-expanded={expanded() ? "true" : "false"}
               aria-label={expandLabel()}
               onClick={() => setExpanded((v) => !v)}
               onContextMenu={(e) => {

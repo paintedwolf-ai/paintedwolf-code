@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import { setHostFolderPresenter } from "../platform/files/host-folder-dialog.ts";
 import { createModalFocusTrap } from "../platform/interaction/modal-focus-trap.ts";
 import { ResidentPortal } from "./primitives/ResidentPortal.tsx";
@@ -10,27 +10,34 @@ import { chromeProps } from "../styling/ui-chrome.ts";
 
 export function HostFolderDialog() {
   const [open, setOpen] = createSignal(false);
-  const [path, setPath] = createSignal("");
+  const [path, publishPath] = createSignal("");
+  let currentPath = "";
+  const setPath = (next: string) => {
+    currentPath = next;
+    publishPath(next);
+  };
   const pending: Array<(path: string | null) => void> = [];
   let dialog: HTMLFormElement | undefined;
+  let input: HTMLInputElement | undefined;
 
   const settle = (value: string | null) => {
     const resolve = pending.shift();
     setPath("");
+    if (input) input.value = "";
     setOpen(pending.length > 0);
     resolve?.(value);
   };
   createModalFocusTrap(open, () => dialog, { onEscape: () => settle(null) });
 
-  onMount(() => {
-    setHostFolderPresenter(() => new Promise<string | null>((resolve) => {
+  createEffect(() => undefined, () => {
+    const unregister = setHostFolderPresenter(() => new Promise<string | null>((resolve) => {
       pending.push(resolve);
       setOpen(true);
     }));
-  });
-  onCleanup(() => {
-    setHostFolderPresenter(null);
-    for (const resolve of pending.splice(0)) resolve(null);
+    return () => {
+      unregister();
+      for (const resolve of pending.splice(0)) resolve(null);
+    };
   });
 
   return (
@@ -50,7 +57,8 @@ export function HostFolderDialog() {
             data-testid="host-folder-dialog"
             onSubmit={(event) => {
               event.preventDefault();
-              if (path().trim()) settle(path().trim());
+              const selected = currentPath.trim();
+              if (selected) settle(selected);
             }}
           >
             <header class="den-dialog__header" {...chromeProps()}>
@@ -59,6 +67,7 @@ export function HostFolderDialog() {
             <Scrollport class="den-dialog__body">
               <label for="host-folder-path">Folder path</label>
               <DenInput
+                ref={input}
                 id="host-folder-path"
                 data-testid="host-folder-path-input"
                 autofocus

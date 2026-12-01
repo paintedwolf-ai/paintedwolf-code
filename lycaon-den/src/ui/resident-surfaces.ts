@@ -1,4 +1,4 @@
-import { batch, createEffect, createSignal, untrack } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 
 export type ResidentPresence = "active" | "pending" | "idle";
 
@@ -51,13 +51,11 @@ export function useResidentStack(
 
   const markReady = (key: string, payloadGeneration = generation(key)) => {
     if (!untrack(keys).includes(key) || payloadGeneration !== generation(key)) return;
-    batch(() => {
-      prepared.set(key, payloadGeneration);
-      setPreparationRevision((value) => value + 1);
-      if (untrack(pending) !== key || options?.canPublish?.(key) === false) return;
-      setShown(key);
-      setPending(null);
-    });
+    prepared.set(key, payloadGeneration);
+    setPreparationRevision((value) => value + 1);
+    if (untrack(pending) !== key || options?.canPublish?.(key) === false) return;
+    setShown(key);
+    setPending(null);
   };
 
   const withdraw = (key: string) => {
@@ -76,22 +74,22 @@ export function useResidentStack(
     const outgoing = options?.retainOutgoing && next && previousShown !== next &&
       previousShown && isPrepared(previousShown) ? previousShown : null;
     const kept = retain ? prevKeys.filter((key) => key === outgoing || retain(key)) : prevKeys;
+    const nextKeys = next && !kept.includes(next) ? [...kept, next] : kept;
+    return {
+      next, kept, prevKeys, nextKeys, previousShown,
+      wasKnown: Boolean(next && isPrepared(next)),
+      canPublish: !next || options?.canPublish?.(next) !== false,
+    };
+  }, ({ next, kept, prevKeys, nextKeys, previousShown, wasKnown, canPublish }) => {
     for (const key of prepared.keys()) if (!kept.includes(key)) prepared.delete(key);
-    const wasKnown = Boolean(next && isPrepared(next));
-    const canPublish = !next || options?.canPublish?.(next) !== false;
-    const nextKeys =
-      next && !kept.includes(next)
-        ? [...kept, next]
-        : kept;
     if (
       nextKeys.length !== prevKeys.length ||
-      nextKeys.some((k, i) => k !== prevKeys[i])
+      nextKeys.some((key, index) => key !== prevKeys[index])
     ) {
       setKeys(nextKeys);
     }
-    if (previousShown && !nextKeys.includes(previousShown)) {
-      setShown(null);
-    }
+    const current = previousShown && nextKeys.includes(previousShown) ? previousShown : null;
+    if (previousShown !== current) setShown(null);
 
     if (!next) {
       setPending(null);
@@ -99,7 +97,6 @@ export function useResidentStack(
       return;
     }
 
-    const current = untrack(shown);
     const incoming = untrack(pending);
     if (current === next) {
       if (incoming) setPending(null);
@@ -163,12 +160,13 @@ export function parseChatSessionKey(
   return { projectId: rest.slice(0, split), sessionId: rest.slice(split + 1) };
 }
 
-export function parseStageSurfaceKey(key: string): string | null {
+export function parseStageSurfaceKey(key: string): { projectId: string | null; stage: string } | null {
   if (!key.startsWith("stage:")) return null;
   const rest = key.slice("stage:".length);
   const split = rest.indexOf(":");
   if (split <= 0 || split === rest.length - 1) return null;
-  return rest.slice(split + 1);
+  const project = rest.slice(0, split);
+  return { projectId: project === "app" ? null : project, stage: rest.slice(split + 1) };
 }
 
 export function retainStageSurface(

@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { FrameMeasurements } from "../../layout/frame-measurements.ts";
 import { perfMark } from "../../chat/stream/den-main-thread-perf.ts";
 import {
@@ -50,7 +50,7 @@ function measureDotHeightPx(dot: HTMLElement): number {
 
 /** Moves one marker across measured navigation rows. */
 export function NavSelectionDot(props: Props) {
-  let dotRef: HTMLSpanElement | undefined;
+  const [dotRef, setDotRef] = createSignal<HTMLSpanElement>();
   let prevY: number | null = null;
   let anim: Animation | null = null;
   let shown: boolean | null = null;
@@ -77,7 +77,7 @@ export function NavSelectionDot(props: Props) {
   const placement: DotPlacement = {
     read: () => {
       if (isShellLayoutBusy()) return;
-      const dot = dotRef;
+      const dot = dotRef();
       const list = dot?.parentElement;
       if (!dot || !list) return;
       const row = props.index < 0 ? undefined : rowAt(list, props.index);
@@ -131,13 +131,9 @@ export function NavSelectionDot(props: Props) {
     placements.request(placement);
   };
 
-  createEffect(() => {
-    void props.index;
-    place(true);
-  });
+  createEffect(() => props.index, () => place(true));
 
-  createEffect(() => {
-    const dot = dotRef;
+  createEffect(dotRef, (dot) => {
     if (!dot) return;
     const list = dot.parentElement;
     if (!list || typeof ResizeObserver === "undefined") return;
@@ -187,12 +183,12 @@ export function NavSelectionDot(props: Props) {
       dotHeight = null;
       place(false);
     });
-    onCleanup(() => {
+    return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
       ro.disconnect();
       mo?.disconnect();
       stopSettle();
-    });
+    };
   });
 
   onCleanup(() => {
@@ -201,6 +197,6 @@ export function NavSelectionDot(props: Props) {
   });
 
   return (
-    <span class="den-nav-marker" aria-hidden="true" ref={(el) => (dotRef = el)} />
+    <span class="den-nav-marker" aria-hidden="true" ref={setDotRef} />
   );
 }

@@ -42,11 +42,18 @@ export function ExtensionChipBadge(props: {
   onOpenScanners?: () => void;
   onReloadFromDisk?: () => void;
 }) {
-  const clickable =
+  const clickable = () =>
     (props.chip.className === "scanner" && props.onOpenScanners) ||
     (props.chip.className === "reload" && props.onReloadFromDisk);
-  if (clickable) {
-    return (
+  return (
+    <Show when={clickable()} fallback={
+      <span
+        class={`den-ext-chip ${CHIP_CLASS[props.chip.className]}`}
+        data-testid={`ext-chip-${props.chip.className}`}
+      >
+        {props.chip.label}
+      </span>
+    }>
       <button
         type="button"
         class={`den-ext-chip ${CHIP_CLASS[props.chip.className]}`}
@@ -61,15 +68,7 @@ export function ExtensionChipBadge(props: {
       >
         {props.chip.label}
       </button>
-    );
-  }
-  return (
-    <span
-      class={`den-ext-chip ${CHIP_CLASS[props.chip.className]}`}
-      data-testid={`ext-chip-${props.chip.className}`}
-    >
-      {props.chip.label}
-    </span>
+    </Show>
   );
 }
 
@@ -471,8 +470,7 @@ export function ExtensionUnitDetailCard(props: ExtensionUnitDetailCardProps) {
               return (
                 <li>
                   <span
-                    class="den-ext-resolution-rank"
-                    classList={{ "den-ext-resolution-rank--winner": winner }}
+                    class={["den-ext-resolution-rank", { "den-ext-resolution-rank--winner": winner }]}
                   >
                     {winner ? C.winnerLabel : C.contributionLabel}
                   </span>

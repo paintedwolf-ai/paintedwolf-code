@@ -64,11 +64,10 @@ export function StandingWatchConditionFields(props: Props) {
 
   return (
     <fieldset
-      class="flex flex-col gap-den-2 rounded-den-sm border p-den-2-5"
-      classList={{
+      class={["flex flex-col gap-den-2 rounded-den-sm border p-den-2-5", {
         "border-den-accent": props.highlighted === true,
         "border-den-line": props.highlighted !== true,
-      }}
+      }]}
       data-testid="standing-watch-conditions-fieldset"
     >
       <legend class="px-den-1 text-den-caption font-medium text-den-text-primary">

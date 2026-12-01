@@ -1,6 +1,6 @@
 import { bindContextAction } from "../../context-actions.ts";
 import { usePresentationParticipant } from "../../../ui/presentation-context.tsx";
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
   ApprovalGrant,
@@ -61,9 +61,9 @@ type Props = {
 export function SavedApprovalsPanel(props: Props) {
   // A coarse clock keeps expiry labels current.
   const [nowMs, setNowMs] = createSignal(Date.now());
-  onMount(() => {
+  createEffect(() => undefined, () => {
     const tick = setInterval(() => setNowMs(Date.now()), 30_000);
-    onCleanup(() => clearInterval(tick));
+    return () => clearInterval(tick);
   });
   const [query, setQuery] = createSignal("");
   const [category, setCategory] = createSignal<GrantCategoryFilter>("all");
@@ -84,12 +84,14 @@ export function SavedApprovalsPanel(props: Props) {
   const [actionNotice, setActionNotice] = createSignal<string>();
   let summaryGeneration = 0;
   let summarySessionId: string | undefined;
-  createEffect(() => {
-    const sessionId = props.sessionId;
-    summaryRevision();
-    // Changes to the saved list may follow a revocation in another window.
-    approvalGrants();
-    approvalQuiets();
+  // Changes to the saved list may follow a revocation in another window.
+  createEffect(() => ({
+    sessionId: props.sessionId,
+    client: props.client,
+    revision: summaryRevision(),
+    grants: approvalGrants(),
+    quiets: approvalQuiets(),
+  }), ({ sessionId, client }) => {
     const generation = ++summaryGeneration;
     if (sessionId !== summarySessionId) {
       summarySessionId = sessionId;
@@ -101,20 +103,21 @@ export function SavedApprovalsPanel(props: Props) {
       setSummaryError(false);
       return;
     }
-    void props.client.getElevatedAccess(sessionId).then((summary) => {
+    void client.getElevatedAccess(sessionId).then((summary) => {
       if (generation !== summaryGeneration) return;
       setApplicableIds(new Set(summary.records.map((row) => row.id)));
       setSummaryError(false);
     }).catch(() => {
       if (generation === summaryGeneration) setSummaryError(true);
     });
+    return () => { summaryGeneration++; };
   });
 
   // Settings events refresh the cache; load failures wait for Retry.
-  createEffect(() => {
-    if (isApprovalGrantsCacheLoaded() || approvalGrantsError()) return;
-    void loadApprovalGrantsCache(props.client);
-  });
+  createEffect(
+    () => !isApprovalGrantsCacheLoaded() && !approvalGrantsError() ? props.client : undefined,
+    (client) => { if (client) void loadApprovalGrantsCache(client); },
+  );
 
   const grants = () => props.projectId
     ? projectApprovalGrants(approvalGrants(), props.projectId, props.sessionId, applicableIds())
@@ -421,7 +424,7 @@ export function SavedApprovalsPanel(props: Props) {
   </Show>;
 
   return (
-    <div class="den-saved-approvals" classList={{ "den-saved-approvals--project": !!props.projectId }} data-testid="saved-approvals-panel">
+    <div class={["den-saved-approvals", { "den-saved-approvals--project": !!props.projectId }]} data-testid="saved-approvals-panel">
       <Show when={props.projectId} fallback={
         <aside class="den-approvals-explain" role="note" data-testid="saved-approvals-explain">
           <strong class="den-approvals-explain-title">{SAVED_APPROVALS_COPY.explainTitle}</strong>

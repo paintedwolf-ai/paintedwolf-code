@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { For, createSignal } from "solid-js";
+import { For, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { UnderlineTabs } from "./UnderlineTabs.tsx";
 import type { ResidentPresence } from "../../ui/resident-surfaces.ts";
@@ -19,7 +19,7 @@ describe("UnderlineTabs keyboard navigation", () => {
             <button
               type="button"
               role="tab"
-              aria-selected={selected() === index()}
+              aria-selected={selected() === index() ? "true" : "false"}
               onClick={() => setSelected(index())}
             >
               {label}
@@ -33,16 +33,20 @@ describe("UnderlineTabs keyboard navigation", () => {
     expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
     tabs[1]!.focus();
     fireEvent.keyDown(tabs[1]!, { key: "ArrowRight" });
+    flush();
     expect(selected()).toBe(2);
     expect(document.activeElement).toBe(tabs[2]);
 
     fireEvent.keyDown(tabs[2]!, { key: "ArrowRight" });
+    flush();
     expect(selected()).toBe(0);
     expect(document.activeElement).toBe(tabs[0]);
 
     fireEvent.keyDown(tabs[0]!, { key: "End" });
+    flush();
     expect(selected()).toBe(2);
     fireEvent.keyDown(tabs[2]!, { key: "Home" });
+    flush();
     expect(selected()).toBe(0);
     await waitFor(() =>
       expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]),
@@ -56,7 +60,7 @@ describe("UnderlineTabs keyboard navigation", () => {
         <UnderlineTabs aria-label="Settings sections">
           <For each={["Display", "Notifications", "Editor"]}>
             {(label, index) => (
-              <button type="button" role="tab" aria-selected={index() === 0}>
+              <button type="button" role="tab" aria-selected={index() === 0 ? "true" : "false"}>
                 {label}
               </button>
             )}

@@ -1,4 +1,4 @@
-import { batch, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import { type MoveSourceState } from "../commands/MoveSourceDialog.tsx";
 import { type TrashConfirmState } from "../commands/MoveToTrashDialog.tsx";
 import { copySourcePath, deleteSourcePath, nextDuplicatePath, renameSourcePath } from "../commands/project-files-lifecycle.ts";
@@ -124,10 +124,7 @@ export function createFileMutationCommands({ projectId, client, sourceSessionId,
       noteLifecycleChange(`Moved ${fileDisplayName(result.path)}`);
       if (moveSource() === held) setMoveSource(null);
     } catch (error) {
-      batch(() => {
-        setMoveRunning((current) => new Set([...current].filter((entry) => entry !== held)));
-        if (moveSource() === held) setMoveError(sourceHistoryErrorMessage(error));
-      });
+      if (moveSource() === held) setMoveError(sourceHistoryErrorMessage(error));
     } finally {
       setMoveRunning((current) => new Set([...current].filter((entry) => entry !== held)));
     }
@@ -151,16 +148,10 @@ export function createFileMutationCommands({ projectId, client, sourceSessionId,
       } else if ("cancelled" in result && result.cancelled) {
         if (trashConfirm() === st) setTrashConfirm(null);
       } else if ("message" in result) {
-        batch(() => {
-          setTrashRunning((current) => new Set([...current].filter((id) => id !== st.operationId)));
-          if (trashConfirm() === st) setTrashConfirm({ ...st, error: result.message, retryable: result.retryable, suggestedAction: result.suggestedAction });
-        });
+        if (trashConfirm() === st) setTrashConfirm({ ...st, error: result.message, retryable: result.retryable, suggestedAction: result.suggestedAction });
       }
     } catch (error) {
-      batch(() => {
-        setTrashRunning((current) => new Set([...current].filter((id) => id !== st.operationId)));
-        if (trashConfirm() === st) setTrashConfirm({ ...st, error: sourceHistoryErrorMessage(error), retryable: true });
-      });
+      if (trashConfirm() === st) setTrashConfirm({ ...st, error: sourceHistoryErrorMessage(error), retryable: true });
     } finally {
       setTrashRunning((current) => new Set([...current].filter((id) => id !== st.operationId)));
     }

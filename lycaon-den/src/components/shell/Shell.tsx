@@ -22,7 +22,7 @@ import { createShellContributions } from "./shell-contributions.ts";
 import { createHomeLaunchController } from "./home-launch-controller.ts";
 import { createSessionNavigation } from "./session-navigation.ts";
 import { createProjectLifecycle, createWorkspaceProjectRemoval } from "./project-lifecycle.ts";
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { isAnySessionActivityLive } from "../../chat/session/session-activity.ts";
 import { contributionFrameReady } from "../../contributions/contribution-store.ts";
@@ -230,8 +230,7 @@ export function Shell(props: ShellProps) {
   const openBudgetsSettings = () =>
     routeToStage("settings", () => openSettings("debug"));
 
-  createEffect(() => {
-    const status = props.appStore.state.sidecarStatus;
+  createEffect(() => props.appStore.state.sidecarStatus, (status) => {
     if (status === "connected") {
       props.shell.setConnection("connected");
     } else if (status === "disconnected" || status === "reconnecting") {
@@ -247,23 +246,6 @@ export function Shell(props: ShellProps) {
 
   observeActiveChat();
 
-  onMount(() => {
-    onCleanup(registerShellDismissCommand({
-      ...scope, ...search, ...navigation, ...sessionDrawer, stageTabs, layoutTrigger: () => layoutTriggerEl,
-    }));
-    registerShellCommands({
-      ...scope, ...search, ...panes, ...sessionNavigation, openSettings, stopChat, applyStagePlacement, stageColumnStageId,
-      openFocusedSubjectInNewWindow, sidebarSections, layoutTargetStage, conversationInLayout,
-      setPendingRegionFocus, goToContextStage, showChats: () => setNav("chats"),
-      focusWindowByNumber: (n) => peerWindows.focusWindowByNumber(n),
-      cycleNextPeerWindow: () => peerWindows.cycleNextPeerWindow(),
-      raiseSessionWindow: (id, v) => peerWindows.raiseSessionWindow(id, v),
-      raiseFileWindow: (path, rootId) => peerWindows.raiseFileWindow(path, rootId),
-      sessionPeer: (id, v) => peerWindows.sessionPeer(id, v),
-      isThisSessionWindow: (id) => peerWindows.isThisSessionWindow(id),
-      filePeer: (path, rootId) => peerWindows.filePeer(path, rootId),
-    });
-  });
 
   const openKeyboardSettings = () => {
     setHelpOpen(false);
@@ -323,8 +305,8 @@ export function Shell(props: ShellProps) {
     stageStack, chatStack, showStageColumn, contextHidden, conversationHidden, nav, stageScope, presentedSplitLive,
     navUserCollapsed: windowNavUserCollapsed, navAutomaticallyCollapsed });
 
-  createEffect(() => {
-    setSplitProjectId(props.shell.state.activeProjectId);
+  createEffect(() => props.shell.state.activeProjectId, (projectId) => {
+    untrack(() => setSplitProjectId(projectId));
   });
 
   const publishedChatWidthPx = () => effectiveChatWidthPx(splitHostWidthPx());
@@ -342,7 +324,6 @@ export function Shell(props: ShellProps) {
         hostWidthPx: splitHostWidthPx(),
         narrowSurvivor: narrowSurvivorPref(),
       }),
-    undefined,
     {
       equals: (a, b) => a.conversation === b.conversation && a.stage === b.stage,
     },
@@ -475,20 +456,14 @@ export function Shell(props: ShellProps) {
   });
 
   // External opens use the folder-open path.
-  onMount(() => {
-    onCleanup(
-      onCLIOpenEvent((ev) => {
-        void focusAppWindow();
-        if (ev.action === "open" && ev.project_id) {
-          openProject(ev.project_id);
-          return;
-        }
-        if (ev.action === "create") {
-          void proposeFolderAsProject(ev.path, { forceNew: true });
-        }
-      }),
-    );
-  });
+  createEffect(() => undefined, () => onCLIOpenEvent((ev) => {
+    void focusAppWindow();
+    if (ev.action === "open" && ev.project_id) {
+      openProject(ev.project_id);
+    } else if (ev.action === "create") {
+      void proposeFolderAsProject(ev.path, { forceNew: true });
+    }
+  }), { schedule: true });
 
   const { showPromoteNudge, showNoFolderBanner } = observeProjectNudges();
 
@@ -496,6 +471,22 @@ export function Shell(props: ShellProps) {
     props,
     openRunningForProject,
   );
+
+  onCleanup(registerShellDismissCommand({
+    ...scope, ...search, ...navigation, ...sessionDrawer, stageTabs, layoutTrigger: () => layoutTriggerEl,
+  }));
+  registerShellCommands({
+    ...scope, ...search, ...panes, ...sessionNavigation, openSettings, stopChat, applyStagePlacement, stageColumnStageId,
+    openFocusedSubjectInNewWindow, sidebarSections, layoutTargetStage, conversationInLayout,
+    setPendingRegionFocus, goToContextStage, showChats: () => setNav("chats"),
+    focusWindowByNumber: (n) => peerWindows.focusWindowByNumber(n),
+    cycleNextPeerWindow: () => peerWindows.cycleNextPeerWindow(),
+    raiseSessionWindow: (id, v) => peerWindows.raiseSessionWindow(id, v),
+    raiseFileWindow: (path, rootId) => peerWindows.raiseFileWindow(path, rootId),
+    sessionPeer: (id, v) => peerWindows.sessionPeer(id, v),
+    isThisSessionWindow: (id) => peerWindows.isThisSessionWindow(id),
+    filePeer: (path, rootId) => peerWindows.filePeer(path, rootId),
+  });
 
   /** Notifications appear on Home and in the chat dock. */
   const notificationStack = () => (
@@ -521,13 +512,12 @@ export function Shell(props: ShellProps) {
       gate={{ modelsChecked, showOnboardingGate, suppressShellForFirstRun }}
     >
     <div
-      class="den-shell"
-      classList={{
+      class={["den-shell", {
         "den-shell-nav-collapsed": windowNavCollapsed(),
         "den-shell-nav-collapsed--automatic": navAutomaticallyCollapsed(),
         "den-shell--orientation-mirrored":
           workspaceOrientationPref() === "mirrored",
-      }}
+      }]}
       data-testid="shell"
       data-sidecar-status={props.appStore.state.sidecarStatus}
       data-contributions-ready={contributionFrameReady() ? "true" : "false"}

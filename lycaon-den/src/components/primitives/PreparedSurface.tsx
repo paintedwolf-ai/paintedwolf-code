@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { createPreparation, createPresentationWaiting } from "../../ui/presentation.ts";
 import { PresentationProvider } from "../../ui/presentation-context.tsx";
 import { useSurfaceReveal, surfaceRevealDom } from "../../ui/surface-reveal.ts";
@@ -21,7 +22,10 @@ export function PreparedSurface(props: {
     notice: preparation.notice,
     pending: preparation.pending,
   });
-  const attrs = () => surfaceRevealDom(reveal);
+  const attrs = () => {
+    const { classList, "aria-busy": busy, "aria-hidden": hidden, ...surface } = surfaceRevealDom(reveal);
+    return { ...surface, class: classList, "aria-busy": busy ? "true" as const : "false" as const, "aria-hidden": hidden ? "true" as const : "false" as const };
+  };
   const waiting = createPresentationWaiting(() => !reveal.ready());
   return (
     <div class={`den-prepared-surface ${props.class ?? ""}`}>

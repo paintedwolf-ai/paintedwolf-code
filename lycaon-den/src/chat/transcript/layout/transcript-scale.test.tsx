@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { collapsedActivityGroupHeightPx, DEFAULT_TRANSCRIPT_SPACING, publishTranscriptRootRemPx, TRANSCRIPT_ROOT_REM_PX } from "./transcript-spacing.ts";
 import { describe, expect, it } from "vitest";
 import { fireEvent, render } from "@solidjs/testing-library";
@@ -113,7 +114,9 @@ describe("transcript scale bounds", () => {
     expect(card).toBeTruthy();
 
     fireEvent.click(card!.querySelector<HTMLButtonElement>('[data-testid="activity-span-card"] button')!);
+    flush();
     fireEvent.click(card!.querySelector<HTMLButtonElement>('[data-testid="diff-group"] button.den-transcript-disclosure-toggle')!);
+    flush();
 
     const mountedActivities = card!.querySelectorAll(".den-activity-span-item").length;
     const mountedDiffs = card!.querySelectorAll('[data-testid="file-edit-diff"]').length;

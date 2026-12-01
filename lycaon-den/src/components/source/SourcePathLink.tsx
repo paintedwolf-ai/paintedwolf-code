@@ -99,10 +99,10 @@ function defaultLabel(
 export function SourcePathLink(props: SourcePathLinkProps) {
   const source = useSourceContext();
   const notices = useNoticesOptional();
-  const projectId = () => (props.projectId ?? source?.projectId ?? "").trim();
-  const rootRefs = () => props.rootRefs ?? source?.rootRefs;
+  const projectId = () => (props.projectId ?? source()?.projectId ?? "").trim();
+  const rootRefs = () => props.rootRefs ?? source()?.rootRefs;
   const jobId = () =>
-    props.jobId === undefined ? source?.jobId : props.jobId ?? undefined;
+    props.jobId === undefined ? source()?.jobId : props.jobId ?? undefined;
   const scopedDestination = useChatDestinationScope();
   const chatDestination = () =>
     props.chatDestination === undefined ? scopedDestination() : props.chatDestination;
@@ -362,7 +362,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
           }
           data-root-id={recordedTarget()?.root_id ?? resolvedPath()?.rootId ?? props.rootId}
           data-worktree-id={recordedTarget()?.worktree_id ?? props.worktreeId}
-          draggable={chatRef() ? true : undefined}
+          draggable={chatRef() ? "true" : undefined}
           onDragStart={(event) => startChatAttachmentDrag(event, chatRef())}
           data-tip={props.truncate ? label() : undefined}
           data-tip-when-clipped={props.truncate ? "" : undefined}

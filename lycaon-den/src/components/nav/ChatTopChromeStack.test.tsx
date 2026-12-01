@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createSignal } from "solid-js";
-import { render, screen } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
+import { cleanup, render, screen } from "@solidjs/testing-library";
 import { ChatTopChromeStack } from "./ChatTopChromeStack.tsx";
 import { TabBar } from "./TabBar.tsx";
 import type { TabSpec } from "./TabBar.tsx";
 
 afterEach(() => {
+  cleanup();
   document.body.replaceChildren();
 });
 
@@ -27,13 +28,15 @@ describe("ChatTopChromeStack", () => {
     const stack = screen.getByTestId("chat-top-chrome-stack");
     expect(stack.querySelectorAll("[data-slot]")).toHaveLength(0);
 
-    setPresent(true);
+    flush(() => setPresent(true));
     expect(
       [...stack.querySelectorAll("[data-slot]")].map((el) =>
         el.getAttribute("data-slot"),
       ),
     ).toEqual(["session"]);
     expect(screen.getByTestId("notice-body")).toBeTruthy();
+    flush(() => setPresent(false));
+    expect(screen.queryByTestId("notice-body")).toBeNull();
   });
 
   it("renders present slots in the locked top-to-bottom order", () => {
@@ -80,8 +83,8 @@ describe("ChatTopChromeStack", () => {
         session={{ present: () => churn() >= 0, children: () => <Card /> }}
       />
     ));
-    setChurn(1);
-    setChurn(2);
+    flush(() => setChurn(1));
+    flush(() => setChurn(2));
     expect(built).toBe(1);
   });
 

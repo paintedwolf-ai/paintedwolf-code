@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import {
@@ -57,19 +58,19 @@ describe("PeerViewSwitcher", () => {
         onOpenChange={onOpenChange}
       />
     ));
-    handle?.open();
+    flush(() => handle?.open());
     expect(onOpenChange).toHaveBeenCalledWith(true);
     const dialog = screen.getByTestId("peer-view-switcher");
     expect(dialog).toBeTruthy();
     expect(screen.getAllByTestId("peer-view-switcher-row")).toHaveLength(2);
 
-    fireEvent.keyDown(dialog, { key: "ArrowDown" });
+    flush(() => fireEvent.keyDown(dialog, { key: "ArrowDown" }));
     fireEvent.keyDown(dialog, { key: "Enter" });
     expect(onFocus).toHaveBeenCalledWith(VIEWS[1]);
     expect(onOpenChange).toHaveBeenCalledWith(false);
 
-    handle?.open();
-    fireEvent.blur(window);
+    flush(() => handle?.open());
+    flush(() => fireEvent.blur(window));
     expect(screen.queryByTestId("peer-view-switcher")).toBeNull();
   });
 
@@ -86,7 +87,7 @@ describe("PeerViewSwitcher", () => {
         onClose={onClose}
       />
     ));
-    handle?.open();
+    flush(() => handle?.open());
     fireEvent.click(screen.getAllByTestId("peer-view-switcher-close")[0]!);
     expect(onClose).toHaveBeenCalledWith(VIEWS[0]);
     expect(onFocus).not.toHaveBeenCalled();
@@ -105,7 +106,7 @@ describe("PeerViewSwitcher", () => {
         onClose={onClose}
       />
     ));
-    handle?.open();
+    flush(() => handle?.open());
     expect(screen.getAllByTestId("peer-view-switcher-row")[0]!.textContent).toContain("Main window");
     expect(screen.getAllByTestId("peer-view-switcher-close")).toHaveLength(1);
     const dialog = screen.getByTestId("peer-view-switcher");

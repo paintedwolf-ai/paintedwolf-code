@@ -231,18 +231,17 @@ export function StandingWatchesSection(props: Props) {
 
                 return (
                   <li
-                    class="flex flex-col gap-den-2 rounded-den-md border bg-den-bg-surface p-den-3"
-                    classList={{
+                    class={["flex flex-col gap-den-2 rounded-den-md border bg-den-bg-surface p-den-3", {
                       "border-den-accent": isSelected(),
                       "border-den-line": !isSelected(),
-                    }}
+                    }]}
                     data-testid={`standing-watch-row-${w.watch_id}`}
                   >
                     <div class="flex items-start justify-between gap-den-2">
                       <button
                         type="button"
                         class="flex flex-1 flex-col gap-den-1 text-left"
-                        aria-expanded={isSelected()}
+                        aria-expanded={isSelected() ? "true" : "false"}
                         data-testid={`standing-watch-select-${w.watch_id}`}
                         onClick={() => {
                           if (isSelected()) {

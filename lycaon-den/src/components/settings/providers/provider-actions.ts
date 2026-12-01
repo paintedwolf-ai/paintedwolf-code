@@ -1,5 +1,4 @@
-import { createEffect } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createEffect, createStore } from "solid-js";
 import type { ProviderMeta } from "../../../api/types.ts";
 import { nextNumberedProviderLabel, providerKindIsCustom, uniqueProviderId } from "../../../settings/providers/models-editor-model.ts";
 import { kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
@@ -30,21 +29,19 @@ type ProviderActionsOptions = {
 export function createProviderActions(options: ProviderActionsOptions) {
   const { client, providers, settingsStore, form, setForm, kinds, selectedTemplate, existingIds,
     selectedId, setSelectedId, setShowAddForm, notifyAddOpenChange, removeProviderFromSettings } = options;
-  const [cardUI, setCardUI] = createStore<Record<string, ProviderCardDraft>>({});
+  const cards = new Map<string, ProviderCardDraft>();
+  const [publishedCards, publishCard] = createStore<Record<string, ProviderCardDraft>>({});
   const validationVersions = new Map<string, number>();
-  const card = (id: string): ProviderCardDraft => cardUI[id] ?? emptyCardUI();
+  const readCard = (id: string) => {
+    void publishedCards[id];
+    return cards.get(id);
+  };
+  const card = (id: string): ProviderCardDraft => readCard(id) ?? emptyCardUI();
 
   const patchCard = (id: string, patch: Partial<ProviderCardDraft>) => {
-    if (cardUI[id] === undefined) {
-      setCardUI(id, { ...emptyCardUI(), ...patch });
-      return;
-    }
-    for (const [key, value] of Object.entries(patch) as [
-      keyof ProviderCardDraft,
-      ProviderCardDraft[keyof ProviderCardDraft],
-    ][]) {
-      setCardUI(id, key, value);
-    }
+    const next = { ...(cards.get(id) ?? emptyCardUI()), ...patch };
+    cards.set(id, next);
+    publishCard(draft => { draft[id] = next; });
   };
 
   const invalidateValidation = (id: string) => {
@@ -314,23 +311,21 @@ export function createProviderActions(options: ProviderActionsOptions) {
   };
 
   const observeProviders = () => {
-    createEffect(() => {
-      for (const provider of providers()) {
-        const ui = cardUI[provider.id];
-        if (ui === undefined) {
-          setCardUI(provider.id, {
-            ...emptyCardUI(),
-            baseUrl: provider.base_url ?? "",
-            models: formatConfiguredModels(provider),
-          });
-          continue;
+    createEffect(
+      () => providers().map(provider => ({ provider, baseUrl: readCard(provider.id)?.baseUrl })),
+      (catalog) => {
+        for (const { provider, baseUrl } of catalog) {
+          if (baseUrl === undefined) {
+            patchCard(provider.id, {
+              baseUrl: provider.base_url ?? "",
+              models: formatConfiguredModels(provider),
+            });
+          } else if (!baseUrl.trim() && provider.base_url) {
+            patchCard(provider.id, { baseUrl: provider.base_url });
+          }
         }
-        if (!ui.baseUrl.trim() && provider.base_url) {
-          setCardUI(provider.id, "baseUrl", provider.base_url);
-        }
-      }
-    });
-
+      },
+    );
   };
   return { card, patchCard, onKindChange, addProvider, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders };
 }

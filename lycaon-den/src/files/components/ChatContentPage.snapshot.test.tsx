@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackgroundProcessOutput, ChatContentPage as ContentPage, ChatContentReference } from "../../api/types.ts";
 import { applyBackgroundProcessEvent, applyBackgroundProcessOutputs, getBackgroundProcessText, resetBackgroundProcessStoreForTests } from "../../chat/tool/background-process-store.ts";
@@ -35,6 +35,7 @@ describe("process snapshot readiness", () => {
     event("a", " second");
     expect(body()).toBe("first");
     fireEvent.click(view.getByTestId("chat-process-pretty-refresh"));
+    flush();
     expect(body()).toBe("first second");
   });
 

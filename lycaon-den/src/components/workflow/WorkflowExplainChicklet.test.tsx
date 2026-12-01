@@ -1,6 +1,6 @@
 import { disclosureToggle, expectSameCollapsedFace } from "../../test/transcript-disclosure-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SecurityFullPass, SecurityOverview, WorkflowExplainMeta, WorkflowRun } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";

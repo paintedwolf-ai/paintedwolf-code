@@ -1,6 +1,6 @@
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { Show } from "solid-js";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 
 /** Icon + title header row shared by settings/context editors. */

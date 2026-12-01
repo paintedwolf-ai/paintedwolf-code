@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { createEffect, type ComponentProps } from "solid-js";
+import { createEffect, flush } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createShellOnboarding, ShellOnboardingGate } from "./shell-onboarding.tsx";
 import { createAppStore } from "../../store/app-state.ts";
@@ -12,7 +13,7 @@ vi.mock("../../settings/system/onboarding-prefs.ts", () => ({ localModelPromptHa
 vi.mock("../../contributions/contribution-store.ts", () => ({ contributionFrameReady: () => seams.frameReady }));
 vi.mock("../../platform/connection/boot-fallback.ts", () => ({ dismissBootFallback: seams.dismiss }));
 vi.mock("../../platform/connection/app-connection.ts", () => { const client = { listProviders: seams.providers, getModelPolicySettings: seams.policy }; return { getLycaonClient: () => client }; });
-vi.mock("../onboarding/OnboardingGate.tsx", () => ({ OnboardingGate: (p: typeof seams.gate) => { createEffect(() => { seams.gate = { ...p }; }); return <div data-testid="setup-gate" />; } }));
+vi.mock("../onboarding/OnboardingGate.tsx", () => ({ OnboardingGate: (p: typeof seams.gate) => { createEffect(() => ({ ...p }), (next) => { seams.gate = next; }); return <div data-testid="setup-gate" />; } }));
 
 function mountGate() {
   const appStore = createAppStore(); const settingsStore = createSettingsStore();
@@ -41,17 +42,17 @@ describe("shell onboarding authority", () => {
     const { settingsStore } = mountGate();
     expect(screen.getByTestId("workspace")).toBeTruthy();
     const runtime = { state: "idle", recovery_action: "none" } as const;
-    settingsStore.actions.setProviders([includedProvider({...runtime, available_models: []})]);
+    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, available_models: []})]));
     expect(screen.getByTestId("workspace")).toBeTruthy();
-    settingsStore.actions.setProviders([includedProvider({...runtime, available_models: [{...publishedTier, download_available: false}]})]);
+    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, available_models: [{...publishedTier, download_available: false}]})]));
     expect(screen.queryByTestId("setup-gate")).toBeNull();
-    settingsStore.actions.setProviders([includedProvider({...runtime, available_models: [{...publishedTier, eligible:false}]})]);
+    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, available_models: [{...publishedTier, eligible:false}]})]));
     expect(screen.getByTestId("workspace")).toBeTruthy();
-    settingsStore.actions.setProviders([includedProvider({...runtime, selected_model: "from-cli", available_models: [publishedTier]})]);
+    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, selected_model: "from-cli", available_models: [publishedTier]})]));
     expect(screen.queryByTestId("setup-gate")).toBeNull();
-    settingsStore.actions.setProviders([includedProvider({...runtime, state:"unavailable", selection_state:"opted_out", available_models:[publishedTier]})]);
+    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, state:"unavailable", selection_state:"opted_out", available_models:[publishedTier]})]));
     expect(screen.queryByTestId("setup-gate")).toBeNull();
-    settingsStore.actions.setProviders([includedProvider({...runtime, available_models: [publishedTier]})]);
+    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, available_models: [publishedTier]})]));
     expect(screen.getByTestId("setup-gate")).toBeTruthy();
   });
 
@@ -66,7 +67,7 @@ describe("shell onboarding authority", () => {
 
   it("keeps the workspace covered while first-run preferences are unresolved", () => {
     seams.prefsReady = false; seams.completed = false;
-    const { appStore } = mountGate(); appStore.actions.setSidecarStatus("disconnected"); expect(screen.getByTestId("onboarding-first-run-pending")).toBeTruthy();
+    const { appStore } = mountGate(); flush(() => appStore.actions.setSidecarStatus("disconnected")); expect(screen.getByTestId("onboarding-first-run-pending")).toBeTruthy();
     expect(screen.queryByTestId("workspace")).toBeNull(); expect(seams.dismiss).toHaveBeenCalled();
   });
 });

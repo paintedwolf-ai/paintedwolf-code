@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
 import { AssistantProseBody } from "../../components/transcript/AssistantProseBody.tsx";
@@ -15,6 +15,7 @@ describe("AssistantProseBody", () => {
     setSource(source());
     expect(prose.firstElementChild).toBe(heading);
     setSource("## Updated\n\nAll new text is ready.");
+    flush();
     expect(prose.textContent).toContain("All new text is ready.");
   });
 
@@ -22,12 +23,10 @@ describe("AssistantProseBody", () => {
     // A transcript row measures itself from an effect created before its body.
     let measured = "";
     render(() => {
-      let row: HTMLDivElement | undefined;
-      createEffect(() => {
-        measured = row?.textContent ?? "";
-      });
+      const [row, setRow] = createSignal<HTMLDivElement>();
+      createEffect(row, (element) => { measured = element?.textContent ?? ""; });
       return (
-        <div ref={row}>
+        <div ref={setRow}>
           <AssistantProseBody source={"Measured **at mount**."} />
         </div>
       );

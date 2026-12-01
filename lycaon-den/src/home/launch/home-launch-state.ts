@@ -1,4 +1,4 @@
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 import type { CompositionRecord, HostBinding, LaunchRecord } from "./home-launch-model.ts";
 import { homeOutbox } from "./home-outbox.ts";
 

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ChatContentDocument } from "./chat-content-document.ts";
 import { createChatContentAccess, type ChatContentAccess } from "./chat-content-reader.ts";
@@ -14,7 +14,7 @@ export function useChatContentAccess(document: Accessor<ChatContentDocument>, cl
     const value = document(), connection = client(), content = value.content;
     if (value.kind !== "tool" || content.kind !== "retained" || !connection) return undefined;
     return { client: connection, sessionId: value.sessionId, messageId: value.messageId, reference: content.reference };
-  }, undefined, {
+  }, {
     equals: (previous, next) => previous === next || !!previous && !!next &&
       previous.client === next.client && previous.sessionId === next.sessionId &&
       previous.messageId === next.messageId && previous.reference.field === next.reference.field &&
@@ -25,34 +25,38 @@ export function useChatContentAccess(document: Accessor<ChatContentDocument>, cl
     const value = document(), connection = client(), content = value.content;
     if (content.kind !== "command_receipts" || !connection) return undefined;
     return { client: connection, sessionId: value.sessionId, scopes: content.scopes };
-  }, undefined, {
+  }, {
     equals: (previous, next) => previous === next || !!previous && !!next && previous.client === next.client &&
       previous.sessionId === next.sessionId && JSON.stringify(previous.scopes) === JSON.stringify(next.scopes),
   });
-  const [receiptAccess, setReceiptAccess] = createSignal<ChatContentAccess>();
+  type ReceiptSource = NonNullable<ReturnType<typeof receiptSource>>;
+  const [receipt, setReceipt] = createSignal<{ source: ReceiptSource; access: ChatContentAccess }>();
   const [attempt, setAttempt] = createSignal(0);
   let failedAt: number | undefined;
-  createEffect(on(() => document().openSeq, seq => {
-    if (failedAt !== undefined && seq !== failedAt) { failedAt = undefined; setAttempt(value => value + 1); }
-  }, { defer: true }));
-  createEffect(() => {
-    const source = receiptSource();
-    attempt();
-    setReceiptAccess(undefined);
+  createEffect(() => document().openSeq ?? 0, (seq) => {
+    if (failedAt !== undefined && seq !== failedAt) {
+      failedAt = undefined;
+      setAttempt(value => value + 1);
+    }
+  }, { defer: true });
+  createEffect(() => ({ source: receiptSource(), attempt: attempt() }), ({ source }) => {
+    setReceipt(undefined);
     failedAt = undefined;
     if (!source) return;
     const abort = new AbortController();
-    onCleanup(() => abort.abort());
     void openCommandReceiptAccess({ ...source, signal: abort.signal })
-      .then(opened => { if (!abort.signal.aborted) setReceiptAccess(() => opened); })
+      .then(access => { if (!abort.signal.aborted) setReceipt({ source, access }); })
       .catch(cause => {
         if (abort.signal.aborted) return;
-        failedAt = untrack(() => document().openSeq) ?? 0;
+        failedAt = untrack(() => document().openSeq, false) ?? 0;
         onError(cause);
       });
+    return () => abort.abort();
   });
   return createMemo<ChatContentAccess | undefined>(() => {
     const source = retainedSource();
-    return source ? createChatContentAccess(source) : receiptAccess();
+    if (source) return createChatContentAccess(source);
+    const opened = receipt();
+    return opened && opened.source === receiptSource() ? opened.access : undefined;
   });
 }

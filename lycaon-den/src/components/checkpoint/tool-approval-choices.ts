@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createEffect, on } from "solid-js";
+import { createMemo, createSignal, createEffect } from "solid-js";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { optionForSlot } from "../../chat/checkpoint/approval-slots.ts";
 import { presenceAvailable } from "../../platform/presence.ts";
@@ -9,7 +9,7 @@ export function useToolApprovalChoices(props: ApprovalCardProps) {
   const copy = APPROVALS_COPY.card;
   const plan = () => props.checkpoint.tool_approval?.plan;
   const [chosenDirectory, setChosenDirectory] = createSignal("");
-  createEffect(on(() => plan()?.id, () => setChosenDirectory("")));
+  createEffect(() => plan()?.id, () => { setChosenDirectory(""); });
   const directoryScopes = createMemo(() => plan()?.directory_scopes ?? []);
   const directoryScope = createMemo(() => directoryScopes().includes(chosenDirectory())
     ? chosenDirectory() : directoryScopes()[0] ?? "");

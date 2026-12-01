@@ -1,4 +1,5 @@
-import { For, Show, createResource, createSignal } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
+import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ApprovalRecentAskRow } from "../../../api/types.ts";
 import { gateLabel } from "../../../chat/checkpoint/gate-copy.ts";
@@ -14,13 +15,15 @@ type Props = {
 // Recent approval counts come from the local authorization ledger.
 // A grant is offered only when every subject names the same site.
 export function RecentAsksStrip(props: Props) {
-  const [rows, { refetch }] = createResource(
-    () => props.days ?? 7,
-    async (days) => {
-      const res = await props.client.listApprovalAsks(days);
-      return res.asks ?? (res as any).rows ?? [];
+  const rows = createSurfaceQuery({
+    name: "recent-approval-asks",
+    required: false,
+    source: () => ({ client: props.client, key: String(props.days ?? 7) }),
+    load: async ({ client, key }) => {
+      const response = await client.listApprovalAsks(Number(key));
+      return response.asks ?? (response as { rows?: ApprovalRecentAskRow[] }).rows ?? [];
     },
-  );
+  });
   const [busy, setBusy] = createSignal<string | undefined>();
   const [done, setDone] = createSignal<Record<string, string>>({});
   const [error, setError] = createSignal<string | undefined>();
@@ -38,7 +41,7 @@ export function RecentAsksStrip(props: Props) {
       });
       setDone((prev) => ({ ...prev, [row.gate]: pattern }));
       refreshApprovalGrantsCache();
-      void refetch();
+      void rows.refresh();
     } catch {
       setError(SAVED_APPROVALS_COPY.recentWidenError);
     } finally {
@@ -60,12 +63,12 @@ export function RecentAsksStrip(props: Props) {
         )}
       </Show>
       <Show
-        when={!rows.loading}
+        when={!rows.loading()}
         fallback={<p class="den-settings-hint">{SAVED_APPROVALS_COPY.recentLoading}</p>}
       >
-        <Show when={!rows.error} fallback={<p class="den-settings-hint">{SAVED_APPROVALS_COPY.recentLoadError}</p>}>
+        <Show when={!rows.error()} fallback={<p class="den-settings-hint">{SAVED_APPROVALS_COPY.recentLoadError}</p>}>
           <Show
-            when={(rows() ?? []).length > 0}
+            when={(rows.value() ?? []).length > 0}
             fallback={
               <p class="den-settings-hint" data-testid="saved-approvals-recent-empty">
                 {SAVED_APPROVALS_COPY.recentEmpty}
@@ -73,7 +76,7 @@ export function RecentAsksStrip(props: Props) {
             }
           >
             <ul class="den-saved-approvals-list">
-              <For each={rows() ?? []}>
+              <For each={rows.value() ?? []}>
                 {(row) => (
                   <li data-testid="saved-approvals-recent-row" data-gate={row.gate}>
                     <div class="den-saved-approvals-row">

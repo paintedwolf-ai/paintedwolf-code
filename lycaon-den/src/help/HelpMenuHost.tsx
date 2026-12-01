@@ -1,6 +1,6 @@
 /** Help menu destinations that open over whatever view is showing. */
-import { Show, createSignal, onCleanup, onMount } from "solid-js";
-import type { JSX } from "solid-js";
+import { Show, createSignal, createEffect } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { WEBSITE_URL } from "../../shared/brand.ts";
 import { WhatsNewDialog } from "../components/home/WhatsNewDialog.tsx";
 import { ReportBugDialog } from "../components/report-a-bug/ReportBugDialog.tsx";
@@ -23,7 +23,7 @@ export function HelpMenuHost(): JSX.Element {
   const [release, setRelease] = createSignal<ReleaseNotes | null>(null);
   const [saving, setSaving] = createSignal(false);
 
-  onMount(() => {
+  createEffect(() => undefined, () => {
     const detachers = [
       registerCommandHandler("help.whatsNew", () => {
         const version = lastSeenHealth()?.version;
@@ -44,9 +44,9 @@ export function HelpMenuHost(): JSX.Element {
         });
       }),
     ];
-    onCleanup(() => {
+    return () => {
       for (const detach of detachers) detach();
-    });
+    };
   });
 
   // Reading the notes here acknowledges them the same way Home's card does.

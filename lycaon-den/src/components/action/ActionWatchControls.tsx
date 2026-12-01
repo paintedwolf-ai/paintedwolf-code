@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AgentWatch, AgentWatchReceipt } from "../../api/types.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
@@ -89,13 +89,17 @@ export function ActionWatchControls(props: Props) {
     );
   });
 
-  createEffect(() => {
-    const sid = props.sessionId?.trim();
-    const client = resolveClient();
-    if (sid && client && isRelevantTool()) {
-      ensureSessionWatchesHydrated(client, sid);
-    }
-  });
+  createEffect(
+    () => {
+      if (!isRelevantTool()) return;
+      const sid = props.sessionId?.trim();
+      const client = resolveClient();
+      return sid && client ? { client, sid } : undefined;
+    },
+    (request) => {
+      if (request) untrack(() => ensureSessionWatchesHydrated(request.client, request.sid), false);
+    },
+  );
 
   const matchedWatches = createMemo((): AgentWatch[] => {
     const sid = props.sessionId?.trim();

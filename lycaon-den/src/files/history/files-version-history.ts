@@ -1,4 +1,4 @@
-import { createComputed, createSignal, on, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { FilesScope } from "../components/files-scope.ts";
 import { emptyFileVersionHistory, type FileVersionHistory } from "./file-version.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
@@ -33,8 +33,25 @@ export function createFilesVersionHistory({ projectId, client, sourceSessionId, 
   const [fileVersionHistories, setFileVersionHistories] = createSignal(
     new Map<FileBufferKey, FileVersionHistory>(),
   );
-  const versionHistoryForBuffer = (buffer: HistoryBuffer): FileVersionHistory =>
-    fileVersionHistories().get(buffer.key) ?? emptyFileVersionHistory();
+  const scope = createMemo(() => ({ client: client(), workspace: filesWorkspaceId() }));
+  type HistoryScope = ReturnType<typeof scope>;
+  let appliedScope = untrack(scope);
+  const canRetain = (previous: HistoryScope, next: HistoryScope) =>
+    previous.client === next.client && (previous.workspace === next.workspace || previous.workspace === "");
+  const applyScope = (next: HistoryScope) => {
+    const previous = appliedScope;
+    appliedScope = next;
+    // A workspace's first answer keeps what already loaded.
+    if (canRetain(previous, next)) return;
+    epoch += 1;
+    cancelRequests();
+    setFileVersionHistories(new Map());
+  };
+  const versionHistoryForBuffer = (buffer: HistoryBuffer): FileVersionHistory => {
+    const histories = fileVersionHistories();
+    if (!canRetain(appliedScope, scope())) return emptyFileVersionHistory();
+    return histories.get(buffer.key) ?? emptyFileVersionHistory();
+  };
   const updateVersionHistory = (
     key: FileBufferKey,
     value: FileVersionHistory,
@@ -61,17 +78,12 @@ export function createFilesVersionHistory({ projectId, client, sourceSessionId, 
     const message = gitLaneNotice(state);
     if (message) reportSurfaceFailure(gitHistoryFailure, message, projectId());
   };
-  createComputed(on(() => [client(), filesWorkspaceId()] as const, ([c, workspace], previous) => {
-    const [previousClient, previousWorkspace] = previous ?? [];
-    // A workspace's first answer keeps what already loaded; only another workspace replaces it.
-    if (previousClient === c && previousWorkspace === "" && workspace !== "") return;
-    epoch += 1;
-    cancelRequests();
-    setFileVersionHistories(new Map());
-  }));
+  createEffect(scope, applyScope);
   onCleanup(cancelRequests);
   const loadVersionHistory = (buffer: HistoryBuffer) => {
-    const c = client();
+    const readScope = scope();
+    applyScope(readScope);
+    const c = readScope.client;
     if (isComposedBufferKind(buffer.kind) || buffer.jobId || !buffer.fileId || !c) return;
     const fileId = buffer.fileId;
     const key = buffer.key;
@@ -79,14 +91,13 @@ export function createFilesVersionHistory({ projectId, client, sourceSessionId, 
       emptyFileVersionHistory();
     // Refreshes retain visible rows.
     if (
-      held.status === "loading" || held.gitStatus === "loading" ||
+      historyRequests.has(key) || held.status === "loading" || held.gitStatus === "loading" ||
       held.loadingMore
     ) return;
-    historyRequests.get(key)?.abort();
     const request = new AbortController();
     const sessionId = sourceSessionId();
     const readEpoch = epoch;
-    const isCurrent = () => !request.signal.aborted && historyRequests.get(key) === request && client() === c && epoch === readEpoch;
+    const isCurrent = () => !request.signal.aborted && historyRequests.get(key) === request && canRetain(readScope, scope()) && epoch === readEpoch;
     historyRequests.set(key, request);
     updateVersionHistory(key, {
       ...held,
@@ -150,25 +161,28 @@ export function createFilesVersionHistory({ projectId, client, sourceSessionId, 
           loadingMore: false,
         });
         reportSurfaceFailure(versionHistoryFailure, cause, projectId());
+      } finally {
+        if (historyRequests.get(key) === request) historyRequests.delete(key);
       }
     })();
   };
 
   const loadEarlierVersions = (buffer: HistoryBuffer) => {
-    const c = client();
+    const readScope = scope();
+    applyScope(readScope);
+    const c = readScope.client;
     const fileId = buffer.fileId?.trim() ?? "";
     const held = untrack(fileVersionHistories).get(buffer.key);
     if (
-      !c || !fileId || !held || held.loadingMore ||
+      !c || !fileId || !held || historyRequests.has(buffer.key) || held.loadingMore ||
       held.status === "loading" || held.gitStatus === "loading" ||
       (held.nextVersionsCursor === null && held.nextGitCursor === null)
     ) return;
     const key = buffer.key;
-    historyRequests.get(key)?.abort();
     const request = new AbortController();
     const sessionId = sourceSessionId();
     const readEpoch = epoch;
-    const isCurrent = () => !request.signal.aborted && historyRequests.get(key) === request && client() === c && epoch === readEpoch;
+    const isCurrent = () => !request.signal.aborted && historyRequests.get(key) === request && canRetain(readScope, scope()) && epoch === readEpoch;
     historyRequests.set(key, request);
     updateVersionHistory(key, { ...held, loadingMore: true });
     // Each lane continues with the cursor its own listing issued.
@@ -212,7 +226,9 @@ export function createFilesVersionHistory({ projectId, client, sourceSessionId, 
         updateVersionHistory(key, { ...held, loadingMore: false });
         reportSurfaceFailure(versionHistoryFailure, cause, projectId());
       },
-    );
+    ).finally(() => {
+      if (historyRequests.get(key) === request) historyRequests.delete(key);
+    });
   };
 
   return { versionHistoryForBuffer, loadVersionHistory, loadEarlierVersions, forgetVersionHistory };

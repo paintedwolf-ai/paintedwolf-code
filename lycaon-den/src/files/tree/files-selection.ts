@@ -1,8 +1,7 @@
-import { createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 import { editorRevealInTreePref } from "../../settings/editor/editor-prefs.ts";
 import { hasFilesTreeAddress } from "./files-tree-reveal.ts";
 import type { FilesTreeEntrySelection } from "./files-tree-context.ts";
-import type { FileBufferKey } from "../components/project-files-model.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
 type FilesSelectionOptions = Pick<FilesScope, "filesRoots" | "state"> & {
@@ -14,12 +13,13 @@ export function createFilesSelection(options: FilesSelectionOptions) {
   const [selectedEntry, setSelectedEntry] =
     createSignal<FilesTreeEntrySelection | null>(null);
   let initialRootSelectionEstablished = false;
-  createEffect(() => {
-    const firstRoot = filesRoots()[0];
-    if (!firstRoot || initialRootSelectionEstablished) return;
+  createEffect(() => ({
+    rootId: filesRoots()[0]?.id,
+    hasSelection: Boolean(state().activeKey || selectedEntry()),
+  }), ({ rootId, hasSelection }) => {
+    if (!rootId || initialRootSelectionEstablished) return;
     initialRootSelectionEstablished = true;
-    if (state().activeKey || selectedEntry()) return;
-    setSelectedEntry({ rootId: firstRoot.id, path: ".", kind: "folder" });
+    if (!hasSelection) setSelectedEntry({ rootId, path: ".", kind: "folder" });
   });
   const selectedFolderContext = createMemo(() => {
     const selection = selectedEntry();
@@ -35,29 +35,24 @@ export function createFilesSelection(options: FilesSelectionOptions) {
     const selection = selectedFolderContext();
     return selection && selection.path !== "." ? selection : null;
   });
-  const selectFileBuffer = (key: FileBufferKey) => {
-    const buffer = state().byKey[key];
-    if (!buffer) return;
-    setSelectedEntry({
-      rootId: buffer.rootId,
-      path: buffer.path,
-      kind: "file",
-    });
-  };
   let selectedAimRevision = -1;
   createEffect(() => {
-    if (!editorRevealInTreePref()) {
+    if (!editorRevealInTreePref()) return;
+    const { aimRevision, pendingKey, activeKey, byKey } = state();
+    const key = pendingKey ?? activeKey;
+    const buffer = key ? byKey[key] : undefined;
+    const address = buffer && hasFilesTreeAddress(buffer) ? { rootId: buffer.rootId, path: buffer.path } : undefined;
+    return { revision: aimRevision, address };
+  }, (aim) => {
+    if (!aim) {
       selectedAimRevision = -1;
       return;
     }
-    const revision = state().aimRevision;
-    if (revision === selectedAimRevision) return;
-    selectedAimRevision = revision;
-    const key = state().pendingKey ?? state().activeKey;
-    const buffer = key ? state().byKey[key] : undefined;
-    if (!buffer || !hasFilesTreeAddress(buffer)) return;
+    if (aim.revision === selectedAimRevision) return;
+    selectedAimRevision = aim.revision;
+    if (!aim.address) return;
     setFilterQuery("");
-    untrack(() => selectFileBuffer(buffer.key));
+    setSelectedEntry({ ...aim.address, kind: "file" });
   });
   return { selectedEntry, setSelectedEntry, selectedProjectRoot, selectedFolder };
 }

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import type { McpProvider } from "../../../api/types.ts";
 import type { AppNotice } from "../../../notices/notice-model.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
@@ -92,12 +92,15 @@ export function createMcpSignIn({ currentClient, projectId, live,
 
   const observeSignIn = () => {
     // Close the dialog when the host reports a completed sign-in.
-    createEffect(() => {
+    createEffect(
+      () => {
         const pending = oauthPending();
         if (!live() || !pending || typeof window === "undefined") return;
-        const client = currentClient();
-        const pid = projectId();
-        const setProviders = providerWriter();
+        return [pending, currentClient(), projectId(), providerWriter()] as const;
+      },
+      (active) => {
+        if (!active) return;
+        const [pending, client, pid, setProviders] = active;
         let stopped = false;
         const timer = window.setInterval(() => {
           void (async () => {
@@ -116,11 +119,12 @@ export function createMcpSignIn({ currentClient, projectId, live,
             }
           })();
         }, OAUTH_POLL_MS);
-        onCleanup(() => {
+        return () => {
           stopped = true;
           window.clearInterval(timer);
-        });
-    });
+        };
+      },
+    );
   };
 
   return { oauthBusyId, oauthPending, oauthCode, setOauthCode, oauthError, oauthManual,

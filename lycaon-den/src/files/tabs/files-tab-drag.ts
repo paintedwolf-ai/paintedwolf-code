@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import { cancelPointerChatAttachmentDrag, finishPointerChatAttachmentDrag, updatePointerChatAttachmentDrag } from "../../chat/composer/chat-attachment-drag.ts";
 import { clearFileTabDropTarget, commitFileTabTransfer, listenFileTabWindowDrag, returnFileTabTransfer, updateFileTabDropTarget, type FileTabWindowDrag, type FileTabWindowDragEvent, type ItemWindowDropPosition } from "../../platform/windows/item-windows.ts";
 import { createFilesTabTransfers } from "./files-tab-transfer.ts";
@@ -398,66 +398,66 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
   };
 
   const observeDrops = () => {
-  onMount(() => {
-    const tabsScrollerEl = scrollerElement();
-    let disposed = false;
-    let stopDragEvents: (() => void) | null = null;
-    let stopTransferEvents: (() => void) | null = null;
-    void transfers.observe()
-      .then((stop) => { if (disposed) stop(); else stopTransferEvents = stop; })
-      .catch((err) => console.debug("[item-window] listen for tab transfer failed", err));
-    scheduleFileTabDropTargetSync();
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(scheduleFileTabDropTargetSync);
-    const stopLayoutSettle = onShellLayoutSettled(scheduleFileTabDropTargetSync);
-    if (tabsScrollerEl) observer?.observe(tabsScrollerEl);
-    window.addEventListener("resize", scheduleFileTabDropTargetSync);
-    void listenFileTabWindowDrag((event) => {
-      if (event.projectId !== projectId()) return;
-      if (event.phase === "leave") {
-        if (externalDrop()?.dragLabel === event.dragLabel)
-          setExternalDrop(null);
-        return;
-      }
-      const target = dropTargetFromPoint(event.positionX);
-      if (event.phase === "hover") {
-        setExternalDrop({ dragLabel: event.dragLabel, target });
-        return;
-      }
-      const accepted = acceptExternalTabDrop(event, target);
-      if (externalDrop()?.dragLabel === event.dragLabel) setExternalDrop(null);
-      if (!event.transfer) return;
-      const settle = accepted ? commitFileTabTransfer : returnFileTabTransfer;
-      void settle(event.dragLabel).catch((err) => console.debug("[item-window] settle tab transfer failed", err));
-    })
-      .then((stop) => {
-        if (disposed) stop();
-        else {
-          stopDragEvents = stop;
-          fileTabDropReady = true;
-          scheduleFileTabDropTargetSync();
+    createEffect(() => true, () => {
+      const tabsScrollerEl = scrollerElement();
+      let disposed = false;
+      let stopDragEvents: (() => void) | null = null;
+      let stopTransferEvents: (() => void) | null = null;
+      void transfers.observe()
+        .then((stop) => { if (disposed) stop(); else stopTransferEvents = stop; })
+        .catch((err) => console.debug("[item-window] listen for tab transfer failed", err));
+      scheduleFileTabDropTargetSync();
+      const observer =
+        typeof ResizeObserver === "undefined"
+          ? null
+          : new ResizeObserver(scheduleFileTabDropTargetSync);
+      const stopLayoutSettle = onShellLayoutSettled(scheduleFileTabDropTargetSync);
+      if (tabsScrollerEl) observer?.observe(tabsScrollerEl);
+      window.addEventListener("resize", scheduleFileTabDropTargetSync);
+      void listenFileTabWindowDrag((event) => {
+        if (event.projectId !== projectId()) return;
+        if (event.phase === "leave") {
+          if (externalDrop()?.dragLabel === event.dragLabel)
+            setExternalDrop(null);
+          return;
         }
+        const target = dropTargetFromPoint(event.positionX);
+        if (event.phase === "hover") {
+          setExternalDrop({ dragLabel: event.dragLabel, target });
+          return;
+        }
+        const accepted = acceptExternalTabDrop(event, target);
+        if (externalDrop()?.dragLabel === event.dragLabel) setExternalDrop(null);
+        if (!event.transfer) return;
+        const settle = accepted ? commitFileTabTransfer : returnFileTabTransfer;
+        void settle(event.dragLabel).catch((err) => console.debug("[item-window] settle tab transfer failed", err));
       })
-      .catch((err) =>
-        console.debug("[item-window] listen for tab drag failed", err),
-      );
-    onCleanup(() => {
-      disposed = true;
-      fileTabDropReady = false;
-      fileTabDropTargetFingerprint = null;
-      observer?.disconnect();
-      stopLayoutSettle();
-      window.removeEventListener("resize", scheduleFileTabDropTargetSync);
-      stopDragEvents?.();
-      stopTransferEvents?.();
-      setExternalDrop(null);
-      void clearFileTabDropTarget().catch((err) =>
-        console.debug("[item-window] clear tab drop target failed", err),
-      );
+        .then((stop) => {
+          if (disposed) stop();
+          else {
+            stopDragEvents = stop;
+            fileTabDropReady = true;
+            scheduleFileTabDropTargetSync();
+          }
+        })
+        .catch((err) =>
+          console.debug("[item-window] listen for tab drag failed", err),
+        );
+      return () => {
+        disposed = true;
+        fileTabDropReady = false;
+        fileTabDropTargetFingerprint = null;
+        observer?.disconnect();
+        stopLayoutSettle();
+        window.removeEventListener("resize", scheduleFileTabDropTargetSync);
+        stopDragEvents?.();
+        stopTransferEvents?.();
+        setExternalDrop(null);
+        void clearFileTabDropTarget().catch((err) =>
+          console.debug("[item-window] clear tab drop target failed", err),
+        );
+      };
     });
-  });
 
   };
   return { dragKey, visibleDropAt, pullOffPreview, onTabPointerDown, observeDrops };

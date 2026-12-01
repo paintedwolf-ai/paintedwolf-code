@@ -1,5 +1,6 @@
 import { contextAction, bindContextAction } from "./context-actions.ts";
-import { Show, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useTranscriptEntry } from "../chat/transcript/presentation/transcript-entry.ts";
 import { TurnLoadFootLine } from "./tool/TurnLoadFootLine.tsx";
 import {
@@ -102,24 +103,23 @@ function runTaskCardTextFade(node: HTMLParagraphElement | undefined) {
 /** Commits the leading change and one trailing change per cooldown. */
 function TaskCardFadingActivity(props: { class: string; text: () => string }) {
   let el: HTMLParagraphElement | undefined;
-  const [displayed, setDisplayed] = createSignal(props.text());
+  let committed = untrack(props.text, false);
+  const [displayed, setDisplayed] = createSignal(committed);
   const [fadeTick, setFadeTick] = createSignal(0);
-  let initial = true;
   let pending: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Set on the first committed change.
   let lastCommitAt: number | undefined;
 
-  createEffect(() => {
-    fadeTick();
-    if (fadeTick() === 0) return;
-    runTaskCardTextFade(el);
+  createEffect(fadeTick, (tick) => {
+    if (tick > 0) runTaskCardTextFade(el);
   });
 
   const commit = (next: string) => {
     pending = undefined;
     lastCommitAt = Date.now();
-    if (next === displayed()) return;
+    if (next === committed) return;
+    committed = next;
     setDisplayed(next);
     setFadeTick((t) => t + 1);
   };
@@ -136,14 +136,8 @@ function TaskCardFadingActivity(props: { class: string; text: () => string }) {
     }, TASK_CARD_ACTIVITY_COOLDOWN_MS);
   };
 
-  createEffect(() => {
-    const incoming = props.text();
-    if (initial) {
-      // Commit the first update immediately.
-      initial = false;
-      return;
-    }
-    if (incoming === displayed()) {
+  createEffect(() => props.text(), (incoming) => {
+    if (incoming === committed) {
       pending = undefined;
       return;
     }
@@ -298,11 +292,10 @@ export function TaskCardShell(props: ShellProps) {
     <>
       <article
         ref={bindTranscriptEntry}
-        class="den-task-card"
-        classList={{
+        class={["den-task-card", {
           "den-task-card--clickable": isClickable(),
           "den-task-card--running": running(),
-        }}
+        }]}
         data-testid="task-card"
         data-tool-call-id={props.toolCallId}
         data-task-status={props.status()}
@@ -319,7 +312,7 @@ export function TaskCardShell(props: ShellProps) {
           e.stopPropagation();
           setMenu({ x: e.clientX, y: e.clientY });
         }}
-        tabIndex={isClickable() ? 0 : undefined}
+        tabindex={isClickable() ? 0 : undefined}
         role={isClickable() ? "button" : undefined}
         aria-label={
           isClickable() && props.onOpen
@@ -335,8 +328,7 @@ export function TaskCardShell(props: ShellProps) {
               onOpenDetail={props.onOpenEvidence}
             />
             <span
-              class={`den-task-card-status den-task-card-status--${props.status()}`}
-              classList={{ "den-task-card-status--live": running() }}
+              class={[`den-task-card-status den-task-card-status--${props.status()}`, { "den-task-card-status--live": running() }]}
               data-testid="task-card-status"
             >
               {props.stateLabel?.() ?? formatSentenceCase(props.status())}

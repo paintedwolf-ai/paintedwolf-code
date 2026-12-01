@@ -8,7 +8,7 @@ import { SearchResultsBody } from "./SearchResultsBody.tsx";
 import { createSearchResultsController } from "./search-results-controller.ts";
 import { createSearchReplacement } from "./search-replacement.ts";
 import { searchCoverageNote } from "../../search/search-status.ts";
-import { createMemo, createSignal, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import type { SearchReplacePreviewRequest } from "../../api/types.ts";
 import { getLycaonClient, noticeReporterFor } from "../../platform/connection/app-connection.ts";
 import { APP_SCOPE, projectScope } from "../../notices/notice-scope.ts";
@@ -44,7 +44,7 @@ type Props = {
 };
 
 export function GlobalSearchView(props: Props) {
-  onMount(() => requestFirstTimeTip("project-search"));
+  createEffect(() => undefined, () => { requestFirstTimeTip("project-search"); });
   const residentLive = useResidentLive();
   const { query, setQuery, matchPrefs, patchMatchPrefs, matchOptions, replaceMode, setReplaceMode,
     replacement, setReplacement, renameFrom, setRenameFrom, visibleFilterSegments,
@@ -62,7 +62,7 @@ export function GlobalSearchView(props: Props) {
   const [previewLint, setPreviewLint] = createSignal<QueryLintError | null>(null);
   const queryBarLint = () => apiLint() ?? previewLint();
   const [recent, setRecent] = createSignal(listRecentQueries());
-  const [resultsRoot, setResultsRoot] = createSignal<HTMLElement | null>(null);
+  const [resultsRoot, setResultsRoot] = createSignal<HTMLElement | null>(null, { ownedWrite: true });
 
 
   bindFindableView({

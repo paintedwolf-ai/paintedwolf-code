@@ -1,4 +1,4 @@
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush, onCleanup } from "solid-js";
 import { expect, it, vi } from "vitest";
 import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { createContextReorder } from "./context-reorder.ts";
@@ -39,6 +39,7 @@ function emit(name: string, source: string, target?: string, canceled = false) {
   adapter.listeners.get(name)!({
     canceled, operation: { source: { id: source }, target: target ? { id: target } : undefined },
   });
+  flush();
 }
 
 it("previews displaced rows and commits only a changed drop between current rows", () => {
@@ -51,7 +52,9 @@ it("previews displaced rows and commits only a changed drop between current rows
       const row = document.createElement("li");
       Object.defineProperty(row, "offsetTop", { value: index * 32 });
       Object.defineProperty(row, "offsetHeight", { value: 28 });
-      reorder.register(id, index, row, document.createElement("div"), document.createElement("button"));
+      onCleanup(reorder.register(
+        id, index, row, document.createElement("div"), document.createElement("button"),
+      ).dispose);
     });
     return { reorder, dispose };
   });
@@ -76,6 +79,7 @@ it("previews displaced rows and commits only a changed drop between current rows
     emit("dragend", "security", "security");
 
     setOrder(["search", "files"]);
+    flush();
     emit("dragend", "search", "security");
     expect(commit).not.toHaveBeenCalled();
     emit("dragend", "search", "files");

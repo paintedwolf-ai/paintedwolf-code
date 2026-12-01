@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { createEffect, createRoot } from "solid-js";
+import { createEffect, createRoot, untrack } from "solid-js";
 import { StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, showTooltip, hoverTooltip, type DecorationSet, type Tooltip, type ViewUpdate } from "@codemirror/view";
 import type { DocumentReplica } from "./document-replica.ts";
@@ -60,9 +60,10 @@ function tooltip(peer: PeerRange): Tooltip {
 
 function peerRanges(replica: DocumentReplica, palette: ReturnType<typeof readWindowPalette>): PeerRange[] {
   const peers: PeerRange[] = [];
+  const windows = untrack(itemWindowViews, false);
   for (const participant of replica.accepted.participants) {
     if (participant.client_id === replica.clientId) continue;
-    const window = editorWindow(participant, itemWindowViews());
+    const window = editorWindow(participant, windows);
     if (!window) continue;
     for (const [index, selected] of participant.ranges.entries()) {
       try {
@@ -102,10 +103,14 @@ export function documentPresence(replica: DocumentReplica): Extension {
       this.palette = readWindowPalette(root);
       this.stops.push(replica.subscribe(() => this.refresh()));
       this.stops.push(watchPaletteTheme(root, () => { this.palette = readWindowPalette(root); this.refresh(); }));
-      this.stops.push(createRoot(dispose => {
-        createEffect(() => { itemWindowViews(); this.refresh(); });
-        return dispose;
-      }));
+      // CodeMirror can construct the plugin while rendering an editor effect.
+      queueMicrotask(() => {
+        if (!this.alive) return;
+        this.stops.push(createRoot(dispose => {
+          createEffect(itemWindowViews, () => { this.refresh(); });
+          return dispose;
+        }));
+      });
       this.rebuild();
       this.refresh();
     }

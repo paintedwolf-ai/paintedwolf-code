@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createSignal, createEffect } from "solid-js";
 import {
   AnchoredSurface,
   type AnchoredSide,
@@ -100,7 +100,7 @@ export function TooltipHost() {
     }, TOOLTIP_DELAY_MS);
   };
 
-  onMount(() => {
+  createEffect(() => undefined, () => {
     const setProbed = (next: HTMLElement | null) => {
       if (probed === next) return;
       probed = next;
@@ -180,7 +180,7 @@ export function TooltipHost() {
     document.addEventListener("mouseleave", onMouseLeave);
     document.addEventListener("focusin", onFocusIn);
     document.addEventListener("focusout", onFocusOut);
-    onCleanup(() => {
+    return () => {
       clearTimer();
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("mouseover", onMouseOver);
@@ -189,7 +189,7 @@ export function TooltipHost() {
       document.removeEventListener("mouseleave", onMouseLeave);
       document.removeEventListener("focusin", onFocusIn);
       document.removeEventListener("focusout", onFocusOut);
-    });
+    };
   });
 
   return (

@@ -78,7 +78,7 @@ export function TurnTail(props: {
     <p
       class="den-turn-tail"
       data-testid="turn-tail"
-      aria-hidden={props.item.settledAt === null ? true : undefined}
+      aria-hidden={props.item.settledAt === null ? "true" : undefined}
       {...chromeProps()}
     >
       <Show when={props.item.settledAt === null ? undefined : { at: props.item.settledAt }}>

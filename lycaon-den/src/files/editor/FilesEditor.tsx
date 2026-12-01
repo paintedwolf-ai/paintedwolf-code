@@ -1,4 +1,4 @@
-import { Show, onCleanup } from "solid-js";
+import { Show, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { CodeScanEvent, ProjectRoot, SourceDefinitionCandidate, SourceFileVersion } from "../../api/types.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
@@ -7,7 +7,7 @@ import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
 import { copyTextToClipboard } from "../../utils/clipboard.ts";
 import type { EolKind } from "../../components/source/editor/eol.ts";
 import type { SourceReaderHandle } from "../../components/source/reader/SourceReader.tsx";
-import { LAYOUT_BAND_SCALES, bindLayoutBand } from "../../layout/layout-bands.ts";
+import { LAYOUT_BAND_SCALES, createLayoutBandRef } from "../../layout/layout-bands.ts";
 import type { EditorWindow } from "../../platform/windows/editor-windows.ts";
 import { DocumentWindows } from "../components/DocumentWindows.tsx";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
@@ -100,6 +100,8 @@ type FilesEditorProps = {
 };
 
 export function FilesEditor(props: FilesEditorProps) {
+  onCleanup(() => props.onDockMount?.(null));
+  const editorBand = createLayoutBandRef(LAYOUT_BAND_SCALES.filesEditor);
   const historicalActive = () => props.version != null;
   const cm = useFilesEditorCodeMirror({
     projectId: () => props.projectId, sessionId: () => props.sessionId,
@@ -163,7 +165,7 @@ export function FilesEditor(props: FilesEditorProps) {
 
   return (
     <div
-      ref={(el) => bindLayoutBand(el, LAYOUT_BAND_SCALES.filesEditor)}
+      ref={editorBand}
       class="den-files-editor"
       data-testid="files-editor"
     >
@@ -278,7 +280,7 @@ export function FilesEditor(props: FilesEditorProps) {
         class="den-files-editor__document-stage"
         aria-busy={
           history.historyPending() || annotations.previewPending() ||
-          editorIdentity().id === "opening" || editorIdentity().id === "reconnecting"
+          editorIdentity().id === "opening" || editorIdentity().id === "reconnecting" ? "true" : "false"
         }
       >
         <div
@@ -288,10 +290,10 @@ export function FilesEditor(props: FilesEditorProps) {
             (historicalActive() && history.versionDisplayed()) || history.currentAbsent()
           }
           data-retained={annotations.showPreviewWait() ? "true" : "false"}
-          aria-hidden={annotations.previewActive() || historicalActive() ? true : undefined}
+          aria-hidden={annotations.previewActive() || historicalActive() ? "true" : undefined}
           inert={annotations.previewActive() || historicalActive() ? true : undefined}
         >
-          <div class="den-files-editor__host" data-testid="files-editor-host" tabIndex={-1} ref={cm.setHostElement} />
+          <div class="den-files-editor__host" data-testid="files-editor-host" tabindex={-1} ref={cm.setHostElement} />
           <Show when={history.condensedContext()}>
             <div class="den-document-actions">
               <button data-testid="full-file" type="button" class="den-document-action" onClick={history.expandCondensedContext}>Full file</button>
@@ -309,8 +311,7 @@ export function FilesEditor(props: FilesEditorProps) {
         <FilesEditorGitReviewPreview projectId={props.projectId} buffer={props.buffer} />
         <Show when={historicalActive()}>
           <div
-            class="den-file-version__document"
-            classList={{ "den-files-editor__preview--preparing": !history.versionDisplayed() }}
+            class={["den-file-version__document", { "den-files-editor__preview--preparing": !history.versionDisplayed() }]}
           >
             <FileVersionDocument
               client={props.client}
@@ -335,7 +336,7 @@ export function FilesEditor(props: FilesEditorProps) {
               }
               onHandle={history.setVersionHandle}
               onReady={(ready) => {
-                history.setReadyVersion(ready ? props.version ?? undefined : undefined);
+                history.setReadyVersion(ready ? untrack(() => props.version, false) ?? undefined : undefined);
                 if (ready) history.setVersionDisplayed(true);
               }}
             />
@@ -396,7 +397,7 @@ export function FilesEditor(props: FilesEditorProps) {
       </div>
       <div
         class="den-files-editor-dock"
-        ref={(element) => { props.onDockMount?.(element); onCleanup(() => props.onDockMount?.(null)); }}
+        ref={element => props.onDockMount?.(element)}
       />
       <FilesEditorStatus
         identity={editorIdentity()}

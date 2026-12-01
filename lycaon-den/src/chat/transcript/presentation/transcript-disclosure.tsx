@@ -4,11 +4,11 @@ import {
   createContext,
   createSignal,
   createUniqueId,
-  splitProps,
+  omit,
   useContext,
   type Accessor,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useTranscriptViewport } from "../../stream/transcript-viewport.tsx";
 import { webkitAtspiWorkaroundActive } from "../../../platform/desktop/webkit-atspi-workaround.ts";
 import {
@@ -16,12 +16,15 @@ import {
   heightToggleDirectionFor,
   type HeightToggleDirection,
 } from "../../../ui/height-toggle-motion.ts";
-import { bindDisclosureSummary } from "../../../ui/disclosure-summary.ts";
+import { createDisclosureSummaryRef } from "../../../ui/disclosure-summary.ts";
 import type { TranscriptDisclosureKey } from "./transcript-disclosure-key.ts";
-import { isTranscriptDisclosureOpen, isTranscriptDisclosureShell } from "./transcript-disclosure-shell.ts";
+import {
+  isTranscriptDisclosureOpen,
+  isTranscriptDisclosureShell,
+  TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT,
+} from "./transcript-disclosure-shell.ts";
 
-export const TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT =
-  "den:transcript-disclosure-layout";
+export { TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT } from "./transcript-disclosure-shell.ts";
 
 function notifyDisclosureLayout(shell: HTMLElement): void {
   shell.dispatchEvent(
@@ -59,6 +62,7 @@ export function animateDisclosureHeight(
   const direction = opts.direction ?? heightToggleDirectionFor(shell, isTranscriptDisclosureOpen(shell));
   animateHeightToggle(shell, {
     direction,
+    deferOpeningMeasurement: true,
     showBody: () => {
       setBodiesHidden(shell, header, false);
       applyOpen(true);
@@ -167,7 +171,8 @@ type ShellProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, "ref"> & {
 
 /** A transcript card that opens and closes through its toggle. */
 export function TranscriptDisclosureShell(props: ShellProps) {
-  const [local, rest] = splitProps(props, ["disclosure", "ref", "children"]);
+  const local = props;
+  const rest = omit(props, "disclosure", "ref", "children");
   return (
     <div
       {...rest}
@@ -182,20 +187,21 @@ export function TranscriptDisclosureShell(props: ShellProps) {
 }
 
 /** Registers the toggle of the summary that holds it. */
-const SummaryToggleContext = createContext<(toggle: HTMLElement) => void>();
+const SummaryToggleContext = createContext<((toggle: HTMLElement) => void) | null>(null);
 
 type SummaryProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, "ref"> & { disclosure: TranscriptDisclosure };
 
 /** A card header that holds its toggle beside other content; a click anywhere in it reaches the toggle. */
 export function TranscriptDisclosureSummary(props: SummaryProps) {
-  const [local, rest] = splitProps(props, ["disclosure", "children"]);
+  const local = props;
+  const rest = omit(props, "disclosure", "children");
   const [toggle, setToggle] = createSignal<HTMLElement>();
   return (
-    <SummaryToggleContext.Provider value={setToggle}>
-      <div {...rest} ref={(element) => bindDisclosureSummary(element, toggle)}>
+    <SummaryToggleContext value={setToggle}>
+      <div {...rest} ref={createDisclosureSummaryRef(toggle)}>
         {local.children}
       </div>
-    </SummaryToggleContext.Provider>
+    </SummaryToggleContext>
   );
 }
 
@@ -207,8 +213,10 @@ type ToggleProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "ref" | "ty
 
 /** The button that opens a transcript card; it is the card header unless a summary holds it. */
 export function TranscriptDisclosureToggle(props: ToggleProps) {
-  const [local, rest] = splitProps(props, ["disclosure", "ref", "class", "onClick", "children"]);
+  const local = props;
+  const rest = omit(props, "disclosure", "ref", "class", "onClick", "children");
   const registerInSummary = useContext(SummaryToggleContext);
+  const bindSummary = registerInSummary ? undefined : createDisclosureSummaryRef((element) => element);
   const classes = () =>
     ["den-transcript-disclosure-toggle", registerInSummary ? "" : "den-transcript-disclosure-header", local.class ?? ""]
       .filter(Boolean)
@@ -219,11 +227,11 @@ export function TranscriptDisclosureToggle(props: ToggleProps) {
       ref={(element) => {
         local.ref?.(element);
         if (registerInSummary) registerInSummary(element);
-        else bindDisclosureSummary(element, () => element);
+        else bindSummary?.(element);
       }}
       type="button"
       class={classes()}
-      aria-expanded={local.disclosure.open()}
+      aria-expanded={local.disclosure.open() ? "true" : "false"}
       // The WebKitGTK AT-SPI workaround mounts the panel only while open.
       aria-controls={!webkitAtspiWorkaroundActive() || local.disclosure.open() ? local.disclosure.panelId : undefined}
       onClick={(event) => {
@@ -243,7 +251,8 @@ type PanelProps = JSX.HTMLAttributes<HTMLDivElement> & { disclosure: TranscriptD
  * WebKitGTK AT-SPI workaround it is mounted only while open instead.
  */
 export function TranscriptDisclosurePanel(props: PanelProps) {
-  const [local, rest] = splitProps(props, ["disclosure", "children"]);
+  const local = props;
+  const rest = omit(props, "disclosure", "children");
   return (
     <Show
       when={webkitAtspiWorkaroundActive()}

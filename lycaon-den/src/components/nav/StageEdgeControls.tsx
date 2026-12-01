@@ -58,8 +58,7 @@ export function StageEdgeControls(props: StageEdgePanes & { edge: Side }) {
       </Show>
       <Show when={props.nav.collapsed && props.nav.side === props.edge}>
         <span
-          class="den-stage-nav-restore"
-          classList={{ "den-nav-split-fallback": props.nav.onlyWhenNarrow }}
+          class={["den-stage-nav-restore", { "den-nav-split-fallback": props.nav.onlyWhenNarrow }]}
         >
           <Show
             when={props.nav.automatic}

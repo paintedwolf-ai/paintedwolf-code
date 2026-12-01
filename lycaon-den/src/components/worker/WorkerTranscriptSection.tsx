@@ -1,6 +1,7 @@
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import type { IconSlot } from "../../contributions/theme-vocabulary.generated.ts";
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 
 export type WorkerSectionKey =
@@ -64,8 +65,7 @@ export function WorkerTranscriptSection(props: Props) {
   return (
     <div
       id={props.id}
-      class={`den-worker-transcript-section ${props.class ?? ""}`}
-      classList={{ ...props.classList }}
+      class={[`den-worker-transcript-section ${props.class ?? ""}`, { ...props.classList }]}
       data-section={props.sectionKey}
       data-testid={props["data-testid"]}
       data-evidence-outcome={props["data-evidence-outcome"]}
@@ -92,7 +92,7 @@ export function WorkerTranscriptSection(props: Props) {
           )}
         </Show>
       </button>
-      <div class="den-worker-transcript-section-body" ref={props.bodyRef} aria-busy={props.busy || undefined}>
+      <div class="den-worker-transcript-section-body" ref={props.bodyRef} aria-busy={props.busy ? "true" : undefined}>
         {props.children}
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { WorkflowSummary } from "../../api/types.ts";
 import { composerDraftForSession, flushComposerDraftsToDisk } from "../../chat/composer/composer-drafts.ts";
 import { filterWorkflowSlashSuggestions } from "../../chat/composer/composer-workflow-triggers.ts";
@@ -72,6 +72,7 @@ export type UseComposerDraftSizingOptions = {
   rehydrateDraftPulse: () => number | undefined;
   text: () => string;
   setText: (value: string) => void;
+  deferDraftMirror: (sessionId: string, draft: string) => boolean;
   setComposerError: (target: ChatDestination, message: string | null) => void;
   inputRef: () => HTMLTextAreaElement | undefined;
   footerRef: () => HTMLElement | undefined;
@@ -120,17 +121,17 @@ export function useComposerDraftSizing(options: UseComposerDraftSizingOptions) {
     else mutate();
   };
 
-  onMount(() => {
+  createEffect(() => true, () => {
     const footer = options.footerRef();
     const body = options.bodyRef();
     if (!footer || !body) return;
     const follow = followBodyHeight(footer, body);
     composerHeight = follow;
     snapDraft();
-    onCleanup(() => {
+    return () => {
       if (composerHeight === follow) composerHeight = undefined;
       follow.dispose();
-    });
+    };
   });
 
   /** Native deletion preserves undo for marked text. */
@@ -157,10 +158,8 @@ export function useComposerDraftSizing(options: UseComposerDraftSizingOptions) {
       options.setComposerError(target, INLINE_TEXT_TOO_LARGE_MESSAGE);
       return false;
     }
-    batch(() => {
-      replaceText(value);
-      updateComposerDocumentDraft(target, value);
-    });
+    replaceText(value);
+    updateComposerDocumentDraft(target, value);
     return true;
   };
 
@@ -168,8 +167,8 @@ export function useComposerDraftSizing(options: UseComposerDraftSizingOptions) {
   const walkPromptRecall = (direction: "older" | "newer"): boolean => {
     if (options.composeBlocked()) return false;
     const sessionId = options.sessionId();
-    if (options.text().length > 0 && !inRecall(sessionId)) return false;
     const el = options.inputRef();
+    if ((el?.value ?? options.text()).length > 0 && !inRecall(sessionId)) return false;
     if (
       el &&
       !caretAtRecallEdge(
@@ -217,18 +216,14 @@ export function useComposerDraftSizing(options: UseComposerDraftSizingOptions) {
     slashSuggestions().length > 0 &&
     dismissedSlashText() !== options.text();
 
-  createEffect(() => {
-    const count = slashSuggestions().length;
-    if (!showSlashSuggestions() || count === 0) {
-      setActiveSlashSuggestion(0);
-      return;
-    }
-    setActiveSlashSuggestion((index) => Math.min(index, count - 1));
-  });
+  createEffect(
+    () => showSlashSuggestions() ? slashSuggestions().length : 0,
+    count => { setActiveSlashSuggestion(index => count ? Math.min(index, count - 1) : 0); },
+  );
 
   const applySlashSuggestion = (trigger: string) => {
-    writeDraft(`${trigger} `);
-    setDismissedSlashText(options.text());
+    const draft = `${trigger} `;
+    if (writeDraft(draft)) setDismissedSlashText(draft);
     queueMicrotask(() => {
       growDraft();
       options.focusInput();
@@ -252,76 +247,58 @@ export function useComposerDraftSizing(options: UseComposerDraftSizingOptions) {
   };
 
   // Peer views share one host-managed chat document.
-  createEffect(() => {
-    const target = options.destination();
+  createEffect(options.destination, target => untrack(() => {
     const targetKey = `${target.projectId}\0${target.sessionId}`;
     if (targetKey === resolvedDocumentKey) return;
     resolvedDocumentKey = targetKey;
     void ensureComposerDocument(target);
-  });
+  }, false));
 
   // Mirror explicit shared-document updates into the mounted field.
-  createEffect(() => {
-    const stored = composerDraftForSession(options.sessionId());
-    if (stored === options.text()) return;
-    replaceText(stored);
-    queueMicrotask(growDraft);
-  });
-
   createEffect(
-    on(
-      options.sessionId,
-      (sessionId, prevSessionId) => {
-        if (prevSessionId) void flushComposerDraftsToDisk();
-        replaceText(composerDraftForSession(sessionId));
+    () => ({ sessionId: options.sessionId(), draft: composerDraftForSession(options.sessionId()) }),
+    ({ draft, sessionId }, previous) => untrack(() => {
+      if (previous && previous.sessionId !== sessionId) {
+        if (previous.sessionId) void flushComposerDraftsToDisk();
+        replaceText(draft);
         queueMicrotask(snapDraft);
-      },
-      { defer: true },
-    ),
+      } else if (!options.deferDraftMirror(sessionId, draft) && draft !== options.text()) {
+        replaceText(draft);
+        queueMicrotask(growDraft);
+      }
+    }, false),
   );
 
-  createEffect(
-    on(options.focusWhen, (focusWhen) => {
-      if (!focusWhen || options.composeBlocked()) return;
-      options.scheduleFocus();
-    }),
-  );
+  createEffect(options.focusWhen, focusWhen => untrack(() => {
+    if (focusWhen && !options.composeBlocked()) options.scheduleFocus();
+  }, false));
 
   // Unblocking returns the caret unless another text field holds it.
+  createEffect(options.composeBlocked, (isDisabled, wasDisabled) => untrack(() => {
+    if (isDisabled || wasDisabled !== true || !options.focusWhen()) return;
+    if (!isEditableTarget(document.activeElement)) options.scheduleFocus();
+  }, false));
+
   createEffect(
-    on(options.composeBlocked, (isDisabled, wasDisabled) => {
-      if (isDisabled || wasDisabled !== true || !options.focusWhen()) return;
-      if (isEditableTarget(document.activeElement)) return;
-      options.scheduleFocus();
-    }),
+    () => ({ pulse: options.refocusPulse() }),
+    (_, previous) => untrack(() => {
+      if (previous && !options.composeBlocked()) options.scheduleFocus();
+    }, false),
   );
 
   createEffect(
-    on(
-      options.refocusPulse,
-      () => {
-        if (options.composeBlocked()) return;
-        options.scheduleFocus();
-      },
-      { defer: true },
-    ),
-  );
-
-  createEffect(
-    on(
-      options.rehydrateDraftPulse,
-      () => {
-        replaceText(composerDraftForSession(options.sessionId()));
-        queueMicrotask(() => {
-          const el = options.inputRef();
-          if (!el) return;
-          growDraft();
-          // Explicit edit preloads place the caret after the draft.
-          el.setSelectionRange(el.value.length, el.value.length);
-        });
-      },
-      { defer: true },
-    ),
+    () => ({ pulse: options.rehydrateDraftPulse() }),
+    (_, previous) => untrack(() => {
+      if (!previous) return;
+      replaceText(composerDraftForSession(options.sessionId()));
+      queueMicrotask(() => {
+        const el = options.inputRef();
+        if (!el) return;
+        growDraft();
+        // Explicit edit preloads place the caret after the draft.
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    }, false),
   );
 
   return {

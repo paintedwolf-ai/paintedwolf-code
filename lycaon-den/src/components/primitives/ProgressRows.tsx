@@ -1,4 +1,4 @@
-import { Index, Show } from "solid-js";
+import { For, Show } from "solid-js";
 
 export type ProgressRow = {
   key: string;
@@ -25,7 +25,7 @@ export function ProgressRows(props: Props) {
   return (
     <Show when={props.rows.length > 0}>
       <ul class="den-progress-rows" data-testid={props.testId}>
-        <Index each={props.rows}>
+        <For each={props.rows} keyed={false}>
           {(row) => (
             <li data-state={row().state} data-row-key={row().key}>
               <p class="den-progress-rows__head">
@@ -53,7 +53,7 @@ export function ProgressRows(props: Props) {
               </Show>
             </li>
           )}
-        </Index>
+        </For>
       </ul>
     </Show>
   );

@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import { TranscriptVisualFilmstrip } from "./TranscriptVisualFilmstrip.tsx";
 import { stubClient } from "../../test/client-fixture.ts";
-import { ErrorBoundary } from "solid-js";
+import { Errored, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { at } from "../../test/at.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -46,11 +46,13 @@ describe("TranscriptVisualArtifact filmstrip", () => {
     const first = mounted.container.querySelector("img")?.getAttribute("src");
     expect(first).toMatch(/^blob:/);
     setId("second");
+    flush();
     expect(mounted.container.querySelector("img")).toBeNull();
     finishSecond(zipAsBlob(buildTestFilmstripZip(), FILMSTRIP_MIME));
     await screen.findByTestId("transcript-visual-filmstrip-rail");
     expect(mounted.container.querySelector("img")?.getAttribute("src")).not.toBe(first);
     setId("first");
+    flush();
     expect(mounted.container.querySelector("img")?.getAttribute("src")).toBe(first);
     expect(getSessionArtifact).toHaveBeenCalledTimes(2);
     mounted.unmount();
@@ -111,6 +113,7 @@ ${JSON.stringify({
     expect(at(steps, 0).getAttribute("aria-label")).toBe("initial");
     expect(at(steps, 1).getAttribute("aria-label")).toBe("click #load");
     fireEvent.click(at(steps, 1));
+    flush();
     expect(at(steps, 1).getAttribute("aria-selected")).toBe("true");
     await waitFor(() => {
       expect(
@@ -130,7 +133,7 @@ describe("TranscriptVisualArtifact filmstrip refused fetch", () => {
     });
 
     render(() => (
-      <ErrorBoundary
+      <Errored
         fallback={(err) => {
           stageFailed(err);
           return <p data-testid="stage-boundary">Reload view</p>;
@@ -142,7 +145,7 @@ describe("TranscriptVisualArtifact filmstrip refused fetch", () => {
           client={client}
           entryKey="visual:art-gone"
         />
-      </ErrorBoundary>
+      </Errored>
     ));
 
     await screen.findByTestId("transcript-visual-filmstrip-error");

@@ -139,7 +139,7 @@ export function ManagedSecretsPanel(props: Props) {
   };
 
   const presence = useResidentPresence();
-  createEffect(() => { if (presence() !== "active") hideReveal(); });
+  createEffect(presence, (current) => { if (current !== "active") hideReveal(); });
   // Native authentication can take focus, so blur preserves the pending reveal request.
   const hideOnBlur = () => clearReveal();
   const hideWhenHidden = () => {
@@ -182,10 +182,8 @@ export function ManagedSecretsPanel(props: Props) {
     }
   };
 
-  createEffect(() => {
-    props.client;
-    props.projectId;
-    untrack(hideReveal);
+  createEffect(() => ({ client: props.client, projectId: props.projectId }), () => {
+    hideReveal();
     setSelectedId(undefined);
     usesRequest++;
     setUses([]);
@@ -193,7 +191,7 @@ export function ManagedSecretsPanel(props: Props) {
     setAdding(false);
     setPage(0);
     setFilter(DEFAULT_SECRET_FILTER);
-    void load(false);
+    untrack(() => { void load(false); }, false);
   });
 
   const sorted = createMemo(() => sortSecretsByNewest(items()));
@@ -203,7 +201,9 @@ export function ManagedSecretsPanel(props: Props) {
 
   createEffect(() => {
     const clamped = paged().page;
-    if (clamped !== page()) setPage(clamped);
+    return clamped !== page() ? clamped : undefined;
+  }, (clamped) => {
+    if (clamped !== undefined) setPage(clamped);
   });
 
   const groups = createMemo(() => {
@@ -264,17 +264,15 @@ export function ManagedSecretsPanel(props: Props) {
     void loadUses(id);
   };
 
-  let wasActive = presence() === "active";
-  createEffect(() => {
-    const active = presence() === "active";
-    if (active && !wasActive) untrack(() => {
+  createEffect(() => presence() === "active", (active) => {
+    if (!active) return;
+    untrack(() => {
       if (adding() || mode() !== "facts") return;
       void load(true);
       const id = selectedId();
       if (id) void loadUses(id);
-    });
-    wasActive = active;
-  });
+    }, false);
+  }, { defer: true });
 
   const closeDetail = () => {
     hideReveal();

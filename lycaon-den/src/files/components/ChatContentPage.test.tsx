@@ -1,6 +1,6 @@
 import { expectPaneChrome } from "../../test/files-pane-chrome.ts";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import type { ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatContentPage } from "./ChatContentPage.tsx";
@@ -148,6 +148,7 @@ describe("chat content Files pane", () => {
     const find = assertNamedControl(view.getAllByTestId("files-readonly-find")[0]!, "button");
     expect(find.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(find);
+    flush();
     expect(find.getAttribute("aria-expanded")).toBe("true");
     expect(find.getAttribute("aria-controls")).toBe(FIND_BAR_ID);
     expect(assertNamedControl(view.getAllByTestId("files-readonly-goto")[0]!, "button").getAttribute("aria-expanded")).toBe("false");
@@ -339,6 +340,7 @@ describe("chat content Files pane", () => {
 
     // Leaving Pretty returns to live output and removes Snapshot/Refresh indicators.
     fireEvent.click(view.getByTestId("files-editor-layout-off"));
+    flush();
     expect(view.queryByTestId("chat-process-pretty-snapshot")).toBeNull();
     expect(view.container.querySelectorAll(".pw-pretty-break").length).toBe(0);
     applyBackgroundProcessEvent({
@@ -381,6 +383,7 @@ describe("chat content Files pane", () => {
     ));
     await waitFor(() => expect(paged.container.querySelector(".cm-content")?.textContent).toContain('"row":0'));
     fireEvent.click(assertNamedControl(paged.getByTestId("files-readonly-goto"), "button"));
+    flush();
     expect(paged.getByTestId("files-readonly-goto").getAttribute("aria-expanded")).toBe("true");
   });
 

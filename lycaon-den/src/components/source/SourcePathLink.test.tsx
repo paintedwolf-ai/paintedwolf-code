@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { SourcePathLink } from "./SourcePathLink.tsx";
 import { SourceUrlLink } from "./SourceUrlLink.tsx";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
 import { SourceContextProvider } from "./annotations/source-context.ts";
 
@@ -55,7 +55,9 @@ describe("SourcePathLink", () => {
     render(() => <SourcePathLink projectId="p1" path={path()} line={12}
       rootRefs={[{ id: "root-1", path: "/repo" }]} />);
     fireEvent.contextMenu(screen.getByTestId("source-path-link"));
+    flush();
     setPath("second.ts");
+    flush();
     fireEvent.click(screen.getByTestId("path-menu-open"));
     expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({ path: "first.ts", rootId: "root-1", line: 12 }));
   });
@@ -68,10 +70,12 @@ describe("SourcePathLink", () => {
     ]} />);
     const link = screen.getByTestId("source-path-link");
     setPath("@other/second");
+    flush();
     expect(link.textContent).toBe("@other/second");
     fireEvent.click(link);
     expect(openSourceLocation).toHaveBeenLastCalledWith(expect.objectContaining({ rootId: "other", path: "second" }));
     fireEvent.contextMenu(link);
+    flush();
     fireEvent.click(screen.getByTestId("path-menu-open"));
     expect(openSourceLocation).toHaveBeenLastCalledWith(expect.objectContaining({ rootId: "other", path: "second" }));
   });

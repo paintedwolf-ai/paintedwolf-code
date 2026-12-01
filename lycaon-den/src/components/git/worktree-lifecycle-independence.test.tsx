@@ -183,7 +183,7 @@ describe("WT07 worktree inspection and lifecycle independence", () => {
 
     // Trigger is enabled for viewing even while busy=true!
     const trigger = await screen.findByTestId("git-branch");
-    expect(trigger.getAttribute("aria-disabled")).toBeNull();
+    await waitFor(() => expect(trigger.getAttribute("aria-disabled")).toBeNull());
 
     // Lifecycle mutation buttons stay disabled while busy=true.
     expect((screen.getByTestId("git-worktree-land") as HTMLButtonElement).disabled).toBe(true);

@@ -1,5 +1,5 @@
 import { render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { ResidentPortal } from "./ResidentPortal.tsx";
@@ -14,9 +14,11 @@ describe("resident portals", () => {
     </ResidentPresenceProvider>);
     const input = screen.getByRole("textbox");
     setInteractive(false);
+    flush();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(input.closest("[data-resident-portal]")?.getAttribute("data-resident-portal")).toBe("active");
     setInteractive(true);
+    flush();
     expect(screen.getByRole("textbox")).toBe(input);
   });
 
@@ -28,9 +30,11 @@ describe("resident portals", () => {
     const input = screen.getByRole("textbox") as HTMLInputElement;
     input.value = "unsaved";
     setPresence("idle");
+    flush();
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect((input.closest("[data-resident-portal]") as HTMLElement).inert).toBe(true);
+    expect(input.closest("[data-resident-portal]")?.hasAttribute("inert")).toBe(true);
     setPresence("active");
+    flush();
     expect(screen.getByRole("textbox")).toBe(input);
     expect(input.value).toBe("unsaved");
   });

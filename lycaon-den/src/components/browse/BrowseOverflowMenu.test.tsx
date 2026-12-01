@@ -18,7 +18,7 @@ describe("BrowseOverflowMenu", () => {
     await waitFor(() => expect(document.activeElement).toBe(child));
     fireEvent.keyDown(child, { key: "Enter" });
     expect(onSelect).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("menu")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
   it("keeps a disabled icon trigger visible without opening its menu", () => {

@@ -1,6 +1,7 @@
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setChatTabRailBindings } from "../../chat/composer/chat-tab-rail-bindings.ts";
+import type { RoutedReturn } from "../../shell/routed-return.ts";
 import type { ActiveChat } from "../../shell/stage-scope.ts";
 import type { Nav } from "./shell-navigation-state.ts";
 import { createShellWorkspaceContext } from "./shell-workspace-context.ts";
@@ -33,6 +34,7 @@ function fixture() {
   const [foreground, setForeground] = createSignal<Nav>("files");
   const [conversation, setConversation] = createSignal(true);
   const [split, setSplit] = createSignal(true);
+  const [routedReturn] = createSignal<RoutedReturn<Nav> | null>({ stage: "files", from: "projects" });
   const showConversation = vi.fn(async () => true);
   const claim = vi.fn();
   const readProject = vi.fn(() => "project");
@@ -49,7 +51,7 @@ function fixture() {
     stageSurfaceShown: () => true,
     nav: foreground,
     setNav: setForeground,
-    routedReturn: () => ({ stage: "files", from: "projects" }),
+    routedReturn,
     splitLive: split,
     showConversation,
     splitFitClaim: { claim },
@@ -60,8 +62,8 @@ function fixture() {
   return {
     controller, readProject, showConversation, claim, closeDrawer, reopenFiles,
     setPresented: (value: ActiveChat | null) => { chat = value; },
-    hideConversation: () => { setConversation(false); },
-    singleView: () => { setSplit(false); },
+    hideConversation: () => { flush(() => setConversation(false)); },
+    singleView: () => { flush(() => setSplit(false)); },
     foreground,
   };
 }
@@ -90,6 +92,7 @@ describe("shell workspace context", () => {
     f.hideConversation();
     expect(f.controller.shownWorkspaceContexts()).toEqual([{ kind: "stage", projectId: "project", stageId: "files" }]);
     f.controller.backFor("files", "files-back")!.onBack();
+    flush();
     expect(f.foreground()).toBe("projects");
     expect(f.claim).toHaveBeenCalledOnce();
     expect(f.showConversation).not.toHaveBeenCalled();
@@ -135,8 +138,8 @@ describe("shell workspace context", () => {
   describe("session tabs in the stage title bar", () => {
     const claim = {};
     const serveTabsFrom = (sessionId: string) =>
-      setChatTabRailBindings({ sessionId } as never, claim);
-    afterEach(() => setChatTabRailBindings(null, claim));
+      flush(() => setChatTabRailBindings({ sessionId } as never, claim));
+    afterEach(() => flush(() => setChatTabRailBindings(null, claim)));
 
     it("carries the presented session's tabs only while its conversation is off screen", () => {
       const f = fixture();
@@ -174,6 +177,7 @@ describe("shell workspace context", () => {
       const f = fixture();
       f.singleView();
       f.controller.stageTabs.showConversation();
+      flush();
       expect(f.foreground()).toBe("projects");
       expect(f.showConversation).not.toHaveBeenCalled();
     });

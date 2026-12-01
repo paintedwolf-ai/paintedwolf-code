@@ -30,12 +30,20 @@ type WorkspaceViewPresentation = {
 };
 
 const currentViewId = windowViewId();
-const [currentContexts, setCurrentContexts] = createSignal<
-  readonly WorkspaceContext[]
->([]);
-const [presentations, setPresentations] = createSignal<
-  readonly WorkspaceViewPresentation[]
->([]);
+let currentContexts: readonly WorkspaceContext[] = [];
+let currentPresentations: readonly WorkspaceViewPresentation[] = [];
+const [contexts, publishContexts] = createSignal(currentContexts);
+const [presentations, publishPresentations] = createSignal(currentPresentations);
+
+function setCurrentContexts(next: readonly WorkspaceContext[]): void {
+  currentContexts = next;
+  publishContexts(next);
+}
+
+function setPresentations(next: readonly WorkspaceViewPresentation[]): void {
+  currentPresentations = next;
+  publishPresentations(next);
+}
 let mirrorListening = false;
 let lastPublished = "";
 let lastRequested = "";
@@ -112,9 +120,10 @@ export function workspaceContextEqual(
 
 /** True when this is a peer view and the main window presents an exact context. */
 export function mainWorkspaceViewPresents(context: WorkspaceContext): boolean {
+  presentations();
   return (
     currentViewId !== "main" &&
-    presentations().some(
+    currentPresentations.some(
       (view) =>
         view.label === "main" &&
         view.contexts.some((row) => workspaceContextEqual(row, context)),
@@ -124,10 +133,12 @@ export function mainWorkspaceViewPresents(context: WorkspaceContext): boolean {
 
 /** True when an exact context is visible in any workspace view. */
 export function workspaceContextIsOpen(context: WorkspaceContext): boolean {
-  if (currentContexts().some((row) => workspaceContextEqual(row, context))) {
+  contexts();
+  if (currentContexts.some((row) => workspaceContextEqual(row, context))) {
     return true;
   }
-  return presentations().some(
+  presentations();
+  return currentPresentations.some(
     (view) =>
       view.viewId !== currentViewId &&
       view.contexts.some((row) => workspaceContextEqual(row, context)),

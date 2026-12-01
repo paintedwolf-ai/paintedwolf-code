@@ -1,4 +1,4 @@
-import { createMemo, createResource } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { CommandProgramReceipt } from "../../api/types.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
@@ -13,6 +13,12 @@ const COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_BYTES = 512 * 1024;
 type ClientSnapshotCache = {
   inFlight: Map<string, Promise<CommandProgramReceipt>>;
   settled: ByteCache<string, CommandProgramReceipt>;
+};
+
+type SnapshotBatch = {
+  session: string;
+  client: LycaonClient;
+  results: Map<string, CommandProgramReceipt>;
 };
 
 const clientCaches = new WeakMap<LycaonClient, ClientSnapshotCache>();
@@ -87,6 +93,21 @@ export function preferredCommandProgram(canonical: CommandProgramReceipt | null 
   return (observed.activity_revision ?? 0) >= (canonical.activity_revision ?? 0) ? observed : canonical;
 }
 
+async function loadSnapshotBatch(
+  session: string,
+  client: LycaonClient,
+  programs: readonly CommandProgramReceipt[],
+): Promise<SnapshotBatch> {
+  const results = new Map<string, CommandProgramReceipt>();
+  for (let offset = 0; offset < programs.length; offset += 2) {
+    await Promise.all(programs.slice(offset, offset + 2).map(async program => {
+      const receipt = await fetchSharedSummary(client, session, program);
+      results.set(program.id, receipt);
+    }));
+  }
+  return { session, client, results };
+}
+
 /**
  * Retained transcripts resolve their activity projection before mounting its rows.
  * A persisted program needs the host's receipt unless a live event already
@@ -97,14 +118,14 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
     const session = sessionId();
     const client = getLycaonClient();
     if (!session || !client) return undefined;
-    const cache = cacheForClient(client);
+    const cache = clientCaches.get(client);
     const byId = new Map<string, CommandProgramReceipt>();
     for (const entry of entries()) {
       if (entry.kind !== "tool") continue;
       const program = entry.part.commandProgram;
       if (!program || liveCommandProgram(session, entry.part.toolCallId)) continue;
       if (!commandProgramActive(program) && program.activities?.some(fact => fact.steps !== undefined)) continue;
-      if (cache.settled.get(summaryCacheKey(session, program.id, program.activity_revision))) continue;
+      if (cache?.settled.get(summaryCacheKey(session, program.id, program.activity_revision))) continue;
       const previous = byId.get(program.id);
       byId.set(program.id, previous ? preferredCommandProgram(previous, program) ?? program : program);
     }
@@ -112,16 +133,19 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
     if (!programs.length) return undefined;
     const key = programs.map(program => `${program.id}@${program.activity_revision ?? 0}:${program.state}`).join("|");
     return { session, client, programs, key };
-  }, undefined, { equals: (a, b) => a?.session === b?.session && a?.client === b?.client && a?.key === b?.key });
-  const [snapshots] = createResource(requests, async ({ session, client, programs }) => {
-    const results = new Map<string, CommandProgramReceipt>();
-    for (let offset = 0; offset < programs.length; offset += 2) {
-      await Promise.all(programs.slice(offset, offset + 2).map(async program => {
-        const receipt = await fetchSharedSummary(client, session, program);
-        results.set(program.id, receipt);
-      }));
-    }
-    return { session, client, results };
+  }, { equals: (a, b) => a?.session === b?.session && a?.client === b?.client && a?.key === b?.key });
+  const [settled, setSettled] = createSignal<SnapshotBatch>();
+  const [failed, setFailed] = createSignal<ReturnType<typeof requests>>();
+  createEffect(requests, request => {
+    setFailed(undefined);
+    if (!request) return;
+    let current = true;
+    void loadSnapshotBatch(request.session, request.client, request.programs).then(
+      batch => { if (current) setSettled(batch); },
+      () => { if (current) setFailed(request); },
+    );
+    // Shared reads may finish for another consumer. Only this consumer's publication stops.
+    return () => { current = false; };
   });
   return (part: ToolPartView): CommandProgramReceipt | undefined => {
     const session = sessionId();
@@ -136,8 +160,9 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
       );
       if (warm) return warm;
     }
-    if (snapshots.state === "errored") return { ...program, activities: undefined };
-    const latest = snapshots.latest;
+    const request = requests();
+    if (request && failed() === request) return { ...program, activities: undefined };
+    const latest = settled();
     const retained = latest?.session === session && latest?.client === client
       ? latest?.results.get(program.id)
       : undefined;
@@ -147,7 +172,7 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
       }
       return retained;
     }
-    if (!requests()?.programs.some(value => value.id === program.id)) return undefined;
+    if (!request?.programs.some(value => value.id === program.id)) return undefined;
     // An unsettled program keeps its recorded rows until the receipt arrives.
     return commandProgramActive(program) ? program : { ...program, activities: [] };
   };

@@ -35,10 +35,9 @@ export function SearchToolbar(props: Props) { return (
                     return (
                       <button
                         type="button"
-                        class="den-browse-filter-toggle"
-                        classList={{ "den-browse-filter-toggle--on": on() }}
+                        class={["den-browse-filter-toggle", { "den-browse-filter-toggle--on": on() }]}
                         data-testid={`search-type-${resultType.id}`}
-                        aria-pressed={on()}
+                        aria-pressed={on() ? "true" : "false"}
                         onClick={() => props.toggleSearchType(resultType)}
                       >
                         {resultType.label}

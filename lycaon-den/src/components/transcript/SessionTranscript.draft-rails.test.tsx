@@ -3,7 +3,7 @@ import {
 
 } from "./session-transcript-chat-test-harness.ts";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
@@ -110,7 +110,7 @@ describe("SessionTranscript draft rails", () => {
     expect(summary?.textContent).toContain("Reading the build layout");
     const toggle = screen.getByTestId("draft-rail-toggle");
     expect(container.querySelector('[data-testid="draft-rail-expanded-body"]')).toBeNull();
-    fireEvent.click(toggle);
+    flush(() => fireEvent.click(toggle));
     const expanded = container.querySelector('[data-testid="draft-rail-expanded-body"]');
     expect(expanded?.textContent).toContain(
       "dispatch the worker fan-out",

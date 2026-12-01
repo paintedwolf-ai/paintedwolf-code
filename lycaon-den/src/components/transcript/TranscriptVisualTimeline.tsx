@@ -1,12 +1,12 @@
-import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { VisualArtifact } from "../../api/types.ts";
 import { useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import { useArtifactDedup } from "../../chat/visual/artifact-dedup-context.tsx";
 import { useArtifactDeletion } from "../../chat/visual/artifact-change-store.ts";
-import { timelineCache } from "../../chat/visual/frame-archive-cache.ts";
-import { frameIndexAt, timelineClock } from "../../chat/visual/timeline-archive.ts";
+import { timelineCache, type FrameArchiveLease } from "../../chat/visual/frame-archive-cache.ts";
+import { frameIndexAt, timelineClock, type TimelineRecording } from "../../chat/visual/timeline-archive.ts";
 import { type TimelineMarker, timelineFacts, timelineMarkers, timelineMomentText } from "../../chat/visual/timeline-lanes.ts";
 import { artifactFetchPath } from "../../chat/visual/visual-artifact-model.ts";
 import { visualArtifactIntroDone } from "../../chat/visual/visual-artifact-reveal.ts";
@@ -27,31 +27,58 @@ export function TranscriptVisualTimeline(props: Props) {
   const dedup = useArtifactDedup();
   const sessionId = () => props.sessionId?.trim() ?? "";
   const artifactId = () => props.artifact.id.trim();
-  const skipIntro = visualArtifactIntroDone(artifactId());
+  const skipIntro = untrack(() => visualArtifactIntroDone(artifactId()), false);
   let scrubberEl: HTMLInputElement | undefined;
   // A reference elsewhere scrolls here, then lands keyboard focus on the scrubber.
-  createEffect(() => {
+  const canonical = createMemo(() => {
     const id = artifactId();
     const key = props.entryKey?.trim() ?? "";
-    if (!dedup || !id || !key) return;
-    onCleanup(dedup.registerCanonical(id, key, () => scrubberEl?.focus({ preventScroll: true })));
+    if (dedup && id && key && dedup.isCanonicalEntry(id, key)) return { id, key };
+  }, { equals: (a, b) => a?.id === b?.id && a?.key === b?.key });
+  createEffect(canonical, target => {
+    if (dedup && target) {
+      return untrack(
+        () => dedup.registerCanonical(target.id, target.key, () => scrubberEl?.focus({ preventScroll: true })),
+        false,
+      );
+    }
   });
 
-  const lease = createMemo(() => {
+  const request = createMemo(() => {
     const client = props.client;
     const sid = sessionId();
     const id = artifactId();
-    if (!client || !sid || !id) return null;
-    const acquired = timelineCache.acquire(client, sid, id);
-    onCleanup(() => acquired.release());
-    return acquired;
+    return client && sid && id ? { client, sid, id } : undefined;
+  }, { equals: (a, b) => a?.client === b?.client && a?.sid === b?.sid && a?.id === b?.id });
+  type Request = NonNullable<ReturnType<typeof request>>;
+  const [settled, setSettled] = createSignal<{ request: Request; lease: FrameArchiveLease<TimelineRecording>; error?: unknown }>();
+  createEffect(request, target => {
+    if (!target) return;
+    let current = true;
+    const lease = timelineCache.acquire(target.client, target.sid, target.id);
+    setSettled({ request: target, lease });
+    if (!lease.value) void lease.ready.then(
+      () => { if (current) setSettled({ request: target, lease }); },
+      error => { if (current) setSettled({ request: target, lease, error }); },
+    );
+    return () => {
+      current = false;
+      lease.release();
+    };
   });
-  const [loaded] = createResource(lease, (current) => current.value ?? current.ready);
-  useArtifactDeletion(artifactId, () => loaded.error);
+  const currentResult = () => {
+    const result = settled();
+    return result?.request === request() ? result : undefined;
+  };
+  const recordingError = () => currentResult()?.error;
+  useArtifactDeletion(artifactId, recordingError);
+  const isDeletedRecordingError = () => {
+    const error = recordingError();
+    return error instanceof LycaonApiError && error.code === "artifact_deleted";
+  };
   const recording = () => {
-    if (loaded.error !== undefined) return undefined;
-    loaded();
-    return lease()?.value;
+    const result = currentResult();
+    return result?.error === undefined ? result?.lease.value : undefined;
   };
 
   const duration = () => recording()?.manifest.duration_ms ?? 0;
@@ -88,8 +115,8 @@ export function TranscriptVisualTimeline(props: Props) {
   };
 
   // Playback runs at recorded speed; a recording is short, so it stops at the end.
-  createEffect(() => {
-    if (!playing()) return;
+  createEffect(playing, running => {
+    if (!running) return;
     let last = performance.now();
     let handle = requestAnimationFrame(function step(now) {
       const next = time() + (now - last);
@@ -102,7 +129,7 @@ export function TranscriptVisualTimeline(props: Props) {
       setTime(next);
       handle = requestAnimationFrame(step);
     });
-    onCleanup(() => cancelAnimationFrame(handle));
+    return () => cancelAnimationFrame(handle);
   });
 
   const togglePlay = () => {
@@ -139,12 +166,11 @@ export function TranscriptVisualTimeline(props: Props) {
   return (
     <div ref={bindTranscriptEntry} class="den-transcript-visual-host" data-artifact-path={artifactFetchPath(sessionId(), artifactId())}>
       <figure
-        class="den-transcript-visual den-transcript-visual--timeline"
-        classList={{
+        class={["den-transcript-visual den-transcript-visual--timeline", {
           "den-transcript-visual--prominent": !!props.prominent,
           "den-transcript-visual--ready": !!recording(),
           "den-transcript-visual--instant": skipIntro,
-        }}
+        }]}
         data-testid="transcript-visual-timeline"
         data-artifact-id={artifactId()}
         data-artifact-canonical={props.entryKey?.trim() || artifactId()}
@@ -160,17 +186,17 @@ export function TranscriptVisualTimeline(props: Props) {
           </Show>
         </header>
         <Show
-          when={loaded.error === undefined}
+          when={recordingError() === undefined}
           fallback={
             <p class="den-transcript-visual-timeline__status" role="status" data-testid="transcript-visual-timeline-error">
-              {loaded.error instanceof LycaonApiError && loaded.error.code === "artifact_deleted"
+              {isDeletedRecordingError()
                 ? "This artifact was deleted." : "This recording could not be loaded."}
             </p>
           }
         >
           <div
             class="den-transcript-visual__frame den-transcript-visual-timeline__frame"
-            aria-busy={!recording()}
+            aria-busy={!recording() ? "true" : "false"}
             style={{ "aspect-ratio": aspectRatio() }}
           >
             <Show when={frame()}>
@@ -193,7 +219,7 @@ export function TranscriptVisualTimeline(props: Props) {
                     type="button"
                     class="den-transcript-visual-timeline__play den-inset-icon-btn"
                     aria-label={playing() ? "Pause recording" : "Play recording"}
-                    aria-pressed={playing()}
+                    aria-pressed={playing() ? "true" : "false"}
                     onClick={togglePlay}
                     data-testid="transcript-visual-timeline-play"
                   >
@@ -232,8 +258,7 @@ export function TranscriptVisualTimeline(props: Props) {
                           {(marker) => (
                             <button
                               type="button"
-                              class="den-transcript-visual-timeline__marker"
-                              classList={{ "den-transcript-visual-timeline__marker--span": marker.endMs !== undefined }}
+                              class={["den-transcript-visual-timeline__marker", { "den-transcript-visual-timeline__marker--span": marker.endMs !== undefined }]}
                               data-tone={marker.tone}
                               style={{
                                 left: position(marker.atMs),

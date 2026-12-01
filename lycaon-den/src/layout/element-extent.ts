@@ -2,7 +2,6 @@ import {
   createMemo,
   createRenderEffect,
   createSignal,
-  onCleanup,
   type Accessor,
 } from "solid-js";
 import { observeSharedContentBox } from "./shared-resize-observer.ts";
@@ -16,17 +15,20 @@ export type ElementExtent = {
 export function observeElementExtent(
   element: Accessor<HTMLElement | undefined>,
 ): ElementExtent {
-  const [box, setBox] = createSignal<{ width: number; height: number }>();
+  // Rebinding the DOM observer also clears or initializes its published box.
+  const [box, setBox] = createSignal<{ width: number; height: number } | undefined>(
+    undefined,
+    { ownedWrite: true },
+  );
 
-  createRenderEffect(() => {
-    const el = element();
+  createRenderEffect(element, (el) => {
     setBox(undefined);
     if (!el) return;
     if (typeof ResizeObserver === "undefined") {
       setBox({ width: el.clientWidth, height: el.clientHeight });
       return;
     }
-    onCleanup(observeSharedContentBox(el, (next) => setBox(next)));
+    return observeSharedContentBox(el, setBox);
   });
 
   return { width: createMemo(() => box()?.width), height: createMemo(() => box()?.height) };

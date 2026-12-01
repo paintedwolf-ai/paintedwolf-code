@@ -1,4 +1,5 @@
-import { createContext, Show, useContext, type JSX } from "solid-js";
+import { createContext, Show, useContext } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { ChromeCloseButton } from "./ChromeCloseButton.tsx";
@@ -8,9 +9,9 @@ const ContextDrawerHostContext = createContext(false);
 
 export function ContextDrawerHost(props: { children: JSX.Element }) {
   return (
-    <ContextDrawerHostContext.Provider value>
+    <ContextDrawerHostContext value>
       {props.children}
-    </ContextDrawerHostContext.Provider>
+    </ContextDrawerHostContext>
   );
 }
 
@@ -34,7 +35,7 @@ export function ContextDrawer(props: Props) {
       data-testid={props.testId}
       role="dialog"
       aria-labelledby={props.titleId}
-      tabIndex={-1}
+      tabindex="-1"
       ref={(el) => {
         queueMicrotask(() => el.focus());
       }}

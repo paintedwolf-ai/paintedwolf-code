@@ -87,11 +87,13 @@ export function createContextReorder(
         // Solid moves the actual rows after the preference is committed.
         plugins: [SortableKeyboardPlugin],
       }, manager);
-      onCleanup(() => {
-        rows.delete(id);
-        sortable.destroy();
-      });
-      return sortable;
+      return {
+        setIndex: (next: number) => { sortable.index = next; },
+        dispose: () => {
+          if (rows.get(id) === row) rows.delete(id);
+          sortable.destroy();
+        },
+      };
     },
     offsetFor(id: ContextNavItemId) {
       const from = source();

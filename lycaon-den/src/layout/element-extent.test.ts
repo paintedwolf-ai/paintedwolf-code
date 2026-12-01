@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   beginShellLayoutBusy,
@@ -60,6 +60,7 @@ function flushResizeDelivery(): void {
   const deliveries = resizeDeliveries;
   resizeDeliveries = [];
   for (const deliver of deliveries) deliver();
+  flush();
 }
 
 afterEach(async () => {
@@ -102,8 +103,6 @@ describe("observeElementExtent", () => {
   it("clears the extent and unobserves when the element goes away", () => {
     const el = document.createElement("div");
     const [target, setTarget] = createSignal<HTMLElement | undefined>(el);
-    // Signal writes inside the root callback stay batched until it returns, so
-    // the re-observe has to be driven from outside it.
     const { extent, dispose } = createRoot((dispose) => ({
       extent: observeElementExtent(target),
       dispose,
@@ -114,6 +113,7 @@ describe("observeElementExtent", () => {
     expect(extent.width()).toBe(500);
 
     setTarget(undefined);
+    flush();
     expect(unobserves).toHaveBeenCalledTimes(1);
     // Stale geometry for a detached element would clamp panes against a box
     // that no longer exists.
@@ -135,11 +135,15 @@ describe("observeElementExtent", () => {
     expect(extent.width()).toBe(800);
 
     setTarget(second);
+    flush();
+    expect(extent.width()).toBeUndefined();
+    emit(first, 900, 700);
     emit(second, 400, 300);
     flushResizeDelivery();
     expect(extent.width()).toBe(400);
     expect(unobserves).toHaveBeenCalledTimes(1);
     dispose();
+    expect(unobserves).toHaveBeenCalledTimes(2);
   });
 
   it("publishes live boxes during a resize and remains current through settle", async () => {

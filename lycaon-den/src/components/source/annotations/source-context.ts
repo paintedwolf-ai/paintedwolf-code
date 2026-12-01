@@ -1,4 +1,4 @@
-import { createContext, useContext } from "solid-js";
+import { createComponent, createContext, useContext, type Accessor, type ParentProps } from "solid-js";
 import type { ResolveProjectRoot } from "../../../api/project-path.ts";
 
 /** Supplies project and overlay identity to rendered source links. */
@@ -10,10 +10,15 @@ export type SourceContextValue = {
   jobId?: string;
 };
 
-const SourceContext = createContext<SourceContextValue>();
+const SourceContext = createContext<Accessor<SourceContextValue> | null>(null);
 
-export const SourceContextProvider = SourceContext.Provider;
+export function SourceContextProvider(props: ParentProps<{ value: SourceContextValue }>) {
+  return createComponent(SourceContext, {
+    value: () => props.value,
+    get children() { return props.children; },
+  });
+}
 
-export function useSourceContext(): SourceContextValue | undefined {
-  return useContext(SourceContext);
+export function useSourceContext(): Accessor<SourceContextValue | undefined> {
+  return useContext(SourceContext) ?? (() => undefined);
 }

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { SecurityFullPass, SecurityOverview } from "../../api/types.ts";
 import type { DisplayedFullPass } from "../../lib/scan-coverage.ts";
 import { Linger, type Lingered } from "../../ui/linger.ts";
@@ -18,11 +18,13 @@ export function createDisplayedFullPass(
     { lingerMs, same: (current, next) => current.assessment_id === next.assessment_id },
   );
 
-  createEffect(on(scope, () => linger.clear(), { defer: true }));
-  createEffect(() => {
-    const running = overview()?.running;
-    linger.update(running ? new Map([[running.assessment_id, running]]) : new Map());
-  });
+  createEffect(
+    () => ({ projectId: scope(), running: overview()?.running }),
+    ({ projectId, running }, previous) => {
+      if (previous && previous.projectId !== projectId) linger.clear();
+      linger.update(running ? new Map([[running.assessment_id, running]]) : new Map());
+    },
+  );
   onCleanup(() => linger.dispose());
 
   return () => {

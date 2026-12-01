@@ -33,15 +33,20 @@ export function LaunchConversation(props: Props) {
   const record = () => homeLaunches.record(props.launchId);
   const runtime = () => homeLaunches.runtime(props.launchId);
   const [editing, setEditing] = createSignal(false);
-  const [draft, setDraft] = createSignal("");
+  const [draft, publishDraft] = createSignal("");
+  let currentDraft = "";
+  const setDraft = (value: string) => {
+    currentDraft = value;
+    publishDraft(value);
+  };
   let regionRef: HTMLElement | undefined;
   let fileInput: HTMLInputElement | undefined;
   let replacing: string | undefined;
 
   const interactive = useResidentInteractive();
-  createEffect(() => {
-    if (interactive()) regionRef?.focus({ preventScroll: true });
-  });
+  createEffect(interactive, (active) => {
+    if (active) regionRef?.focus({ preventScroll: true });
+  }, { schedule: true });
 
   const pending = createMemo((): PendingSend | undefined => {
     const current = record();
@@ -144,7 +149,9 @@ export function LaunchConversation(props: Props) {
                     data-testid="launch-edit-save"
                     disabled={!draft().trim()}
                     onClick={() => {
-                      props.controller.edit(props.launchId, draft().trim());
+                      const next = currentDraft.trim();
+                      if (!next) return;
+                      props.controller.edit(props.launchId, next);
                       setEditing(false);
                     }}
                   >

@@ -1,4 +1,4 @@
-import { batch, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import type { ListPaneAxis } from "../list/list-pane-model.ts";
 import type { ResizeSession } from "./resize-session.ts";
 import { beginShellLayoutBusy, endShellLayoutBusy } from "../shell/shell-layout-busy.ts";
@@ -18,11 +18,17 @@ type ResizeTransaction = {
   commit: (value: number) => void;
 };
 
-const [resize, setResize] = createSignal<ResizeTransaction | null>(null);
+let transaction: ResizeTransaction | null = null;
+const [resize, publishResize] = createSignal<ResizeTransaction | null>(transaction);
+const setResize = (next: ResizeTransaction | null) => {
+  transaction = next;
+  publishResize(next);
+};
 let nextResizeId = 0;
 
 export function columnResizePreview(surface: string): { column: string; width: number } | null {
-  const current = resize();
+  resize();
+  const current = transaction;
   const prefix = `column:${surface}:`;
   return current?.key.startsWith(prefix)
     ? { column: current.key.slice(prefix.length), width: current.previewValue }
@@ -30,30 +36,29 @@ export function columnResizePreview(surface: string): { column: string; width: n
 }
 
 export function resizePreview(key: ResizeKey): number | null {
-  const current = resize();
+  resize();
+  const current = transaction;
   return current?.key === key ? current.previewValue : null;
 }
 
 function finishResize(id: number, outcome: "commit" | "cancel"): void {
-  const current = resize();
+  const current = transaction;
   if (!current || current.id !== id) return;
   try {
-    batch(() => {
-      setResize(null);
-      if (
-        outcome === "commit" &&
-        Math.abs(current.previewValue - current.startValue) >= current.movementThreshold
-      ) {
-        current.commit(current.previewValue);
-      }
-    });
+    setResize(null);
+    if (
+      outcome === "commit" &&
+      Math.abs(current.previewValue - current.startValue) >= current.movementThreshold
+    ) {
+      current.commit(current.previewValue);
+    }
   } finally {
     endShellLayoutBusy();
   }
 }
 
 export function cancelActiveResize(): void {
-  const current = resize();
+  const current = transaction;
   if (current) finishResize(current.id, "cancel");
 }
 
@@ -81,13 +86,9 @@ export function beginResize(
     preview(value) {
       if (!Number.isFinite(value)) return;
       const next = normalize(value);
-      setResize((current) => {
-        if (!current || current.id !== id || current.previewValue === next) return current;
-        return {
-          ...current,
-          previewValue: next,
-        };
-      });
+      const current = transaction;
+      if (!current || current.id !== id || current.previewValue === next) return;
+      setResize({ ...current, previewValue: next });
     },
     commit() {
       finishResize(id, "commit");

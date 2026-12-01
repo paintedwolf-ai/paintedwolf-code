@@ -1,5 +1,5 @@
 import { render } from "@solidjs/testing-library";
-import { createMemo, createRoot, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createRoot, flush, Show } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { useStageHandoff } from "../ui/surface-reveal.ts";
 import { createAppStore } from "../store/app-state.ts";
@@ -45,74 +45,77 @@ function splitColumn({ shell, appStore }: Stores) {
   );
 }
 
-function splitHarness() {
+function withSplitHarness(run: (harness: Stores & { column: ReturnType<typeof splitColumn> }) => void) {
   const s = stores();
-  return { ...s, column: splitColumn(s) };
+  const harness = createRoot((dispose) => ({ ...s, column: splitColumn(s), dispose }));
+  try {
+    run(harness);
+  } finally {
+    harness.dispose();
+  }
 }
 
 const LIVE = { splitLive: true, stageId: "files" } as const;
 
 describe("split liveness across a chat switch", () => {
   it("holds the companion stage while the next chat in the project hydrates", () => {
-    createRoot((dispose) => {
-      const { shell, appStore, column } = splitHarness();
-
+    withSplitHarness(({ shell, appStore, column }) => {
       shell.beginStageSwitch({ projectId: "p1", kind: "same-project" });
       shell.commitStageScope({ projectId: "p1", sessionId: "s1" });
       appStore.actions.setCurrentSession(session("s1", "p1"));
+      flush();
       expect(column()).toEqual(LIVE);
 
       // runResumeSession, same-project: lock, then move the foreground.
       appStore.actions.beginSessionResumeSwitch("s2");
+      flush();
       expect(column()).toEqual(LIVE);
       shell.commitStageScope({ projectId: "p1", sessionId: "s2" });
+      flush();
       expect(column()).toEqual(LIVE);
       appStore.actions.setCurrentSession(session("s2", "p1"));
       appStore.actions.completeChatSessionHydration();
+      flush();
       expect(column()).toEqual(LIVE);
-
-      dispose();
     });
   });
 
   it("holds it across a new chat, whose transcript clear has no ready session", () => {
-    createRoot((dispose) => {
-      const { shell, appStore, column } = splitHarness();
-
+    withSplitHarness(({ shell, appStore, column }) => {
       shell.commitStageScope({ projectId: "p1", sessionId: "s1" });
       appStore.actions.setCurrentSession(session("s1", "p1"));
+      flush();
       expect(column()).toEqual(LIVE);
 
       // runCreateSession: wildcard clear, pending foreground, then the server row.
       appStore.actions.clearChatForSessionSwitch("*");
+      flush();
       expect(column()).toEqual(LIVE);
       shell.commitStageScope({
         projectId: "p1",
         sessionId: SESSION_CREATE_PENDING_ID,
       });
+      flush();
       expect(column()).toEqual(LIVE);
       shell.commitStageScope({ projectId: "p1", sessionId: "s2" });
       appStore.actions.setCurrentSession(session("s2", "p1"));
       appStore.actions.completeChatSessionHydration();
+      flush();
       expect(column()).toEqual(LIVE);
-
-      dispose();
     });
   });
 
   it("does not carry a project's split into another project", () => {
-    createRoot((dispose) => {
-      const { shell, appStore, column } = splitHarness();
-
+    withSplitHarness(({ shell, appStore, column }) => {
       shell.commitStageScope({ projectId: "p1", sessionId: "s1" });
       appStore.actions.setCurrentSession(session("s1", "p1"));
+      flush();
       expect(column()).toEqual(LIVE);
 
       shell.beginStageSwitch({ projectId: "p2", kind: "cross-project" });
       appStore.actions.clearChatForSessionSwitch("*");
+      flush();
       expect(column()).toEqual({ splitLive: false, stageId: null });
-
-      dispose();
     });
   });
 
@@ -134,14 +137,13 @@ describe("split liveness across a chat switch", () => {
       return (
         <Show when={handoff()} keyed>
           {(stage) => {
-            onMount(() => {
-              mounts += 1;
-            });
+            createEffect(() => undefined, () => { mounts += 1; }, { schedule: true });
             return <div data-testid="stage-pane">{stage}</div>;
           }}
         </Show>
       );
     });
+    flush();
     expect(mounts).toBe(1);
 
     // Resume another chat.
@@ -149,6 +151,7 @@ describe("split liveness across a chat switch", () => {
     shell.commitStageScope({ projectId: "p1", sessionId: "s2" });
     appStore.actions.setCurrentSession(session("s2", "p1"));
     appStore.actions.completeChatSessionHydration();
+    flush();
     expect(mounts).toBe(1);
 
     // Start a new one.
@@ -160,21 +163,20 @@ describe("split liveness across a chat switch", () => {
     shell.commitStageScope({ projectId: "p1", sessionId: "s3" });
     appStore.actions.setCurrentSession(session("s3", "p1"));
     appStore.actions.completeChatSessionHydration();
+    flush();
     expect(mounts).toBe(1);
   });
 
   it("drops the split when the foreground chat goes away", () => {
-    createRoot((dispose) => {
-      const { shell, appStore, column } = splitHarness();
-
+    withSplitHarness(({ shell, appStore, column }) => {
       shell.commitStageScope({ projectId: "p1", sessionId: "s1" });
       appStore.actions.setCurrentSession(session("s1", "p1"));
+      flush();
       expect(column()).toEqual(LIVE);
 
       shell.evictConversation("p1", "s1");
+      flush();
       expect(column()).toEqual({ splitLive: false, stageId: null });
-
-      dispose();
     });
   });
 });

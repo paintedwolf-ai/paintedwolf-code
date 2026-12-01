@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { expectPaneChrome } from "../../test/files-pane-chrome.ts";
 import { sourceEffectFixture } from "../source/source-effect-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -110,6 +111,7 @@ describe("WalkStepPage", () => {
       kind: "walk", walkStep: updated, name: walkPageTitle(updated),
       rootId: "", rootLabel: "", path: "", intent: "permanent",
     });
+    flush();
     expect(screen.getAllByTestId("walk-page-file")).toHaveLength(2);
     expect(screen.getByTestId("walk-page").querySelector("article")).toBe(article);
     expect(screen.getByTestId("walk-page-title")).toBe(heading);
@@ -151,6 +153,7 @@ describe("WalkStepPage", () => {
     const row = screen.getByTestId("walk-page-file");
 
     fireEvent.click(row);
+    flush();
     expect(row.getAttribute("aria-busy")).toBe("true");
     expect(row.textContent).toContain("Opening…");
 

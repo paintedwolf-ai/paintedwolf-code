@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { stubClient } from "../../test/client-fixture.ts";
 
-import { createRoot, createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createRoot, createSignal, createStore } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { Message } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -75,15 +74,16 @@ describe("paint interest live streams", () => {
     await settleEffects();
     expect(requestSignals).toHaveLength(1);
 
-    setState("messages", 0, {
-      ...state.messages[0]!,
-      content: "two",
+    setState((draft) => {
+      draft.messages[0] = { ...draft.messages[0]!, content: "two" };
     });
     await settleEffects();
     expect(requestSignals).toHaveLength(1);
     expect(requestSignals[0]?.aborted).toBe(false);
 
-    setState("messages", 0, "status", "complete");
+    setState((draft) => {
+      draft.messages[0]!.status = "complete";
+    });
     await settleEffects();
     expect(requestSignals[0]?.aborted).toBe(true);
     dispose();

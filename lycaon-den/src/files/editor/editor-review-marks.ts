@@ -1,7 +1,7 @@
 import type { FindingDiagnosticHandlers } from "../../components/source/annotations/findings-diagnostics.ts";
 import type { FindingLineMark } from "../../components/source/annotations/knowing-gutter-model.ts";
 import type { AttributionMark } from "../../components/source/annotations/knowing-gutter-model.ts";
-import { createEffect, onCleanup, untrack } from "solid-js";
+import { createEffect, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { FilesEditorScope } from "../components/files-scope.ts";
 import type { SecurityFinding, SourceAttributionResponse } from "../../api/types.ts";
@@ -33,66 +33,65 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
   let displayedComparisonSHA: string | undefined;
   // Another window may acknowledge this file while this view is still reading.
   createEffect(() => {
-    // Idle views release their retained comparison.
-    const v = editorView();
-    if (!live()) {
+    const view = editorView();
+    if (!live()) return { kind: "idle" as const, view };
+    const comparisonRevision = editorScopeRevision();
+    const client = currentClient();
+    const file = buffer();
+    const { path, rootId } = file;
+    const sha = (file.baseSha256 ?? "").trim();
+    if (!path || !rootId || file.kind !== "text" || file.jobId || historicalActive()) {
+      return { kind: "clear" as const, view };
+    }
+    const projectId = currentProjectId();
+    const changeKind = scopeChangeKindFor(projectId, rootId, path);
+    if (changeKind === "deleted" || file.deleted != null || file.loadError != null) {
+      return { kind: "clear" as const, view };
+    }
+    if (!chromeReady() || !view) return { kind: "wait" as const, view };
+    return {
+      kind: "read" as const, view, fileId: file.fileId, projectId, client, changeKind, sha, comparisonRevision,
+      change: scopeEffectFor(projectId, rootId, path), baseline: scopeBaseline(projectId),
+      target: scopeComparisonTarget(projectId, rootId, path), sessionId: currentSessionId(),
+    };
+  }, (scope) => {
+    const clear = () => { if (scope.view) applyEditorScopeDiff(scope.view, null); };
+    const dropCondense = () => untrack(dropCondenseRequest);
+    if (scope.kind === "idle") {
       presentedRange = null;
       comparisonRequest = undefined;
       displayedComparisonRevision = undefined;
       displayedComparisonSHA = undefined;
-      if (v) applyEditorScopeDiff(v, null);
+      clear();
       return;
     }
-    const comparisonRevision = editorScopeRevision();
-    const c = currentClient();
-    const path = buffer().path;
-    const rootId = buffer().rootId;
-    const sha = (buffer().baseSha256 ?? "").trim();
-    const clear = () => {
-      if (v) applyEditorScopeDiff(v, null);
-    };
-    if (
-      !path ||
-      !rootId ||
-      buffer().kind !== "text" ||
-      buffer().jobId ||
-      historicalActive()
-    ) {
+    if (scope.kind === "clear") {
       presentedRange = null;
       clear();
-      dropCondenseRequest();
+      dropCondense();
       return;
     }
-    const changeKind = scopeChangeKindFor(currentProjectId(), rootId, path);
-    if (changeKind === "deleted" || buffer().deleted != null || buffer().loadError != null) {
-      presentedRange = null;
-      clear();
-      dropCondenseRequest();
-      return;
-    }
-    if (!chromeReady() || !v) return;
-    const change = scopeEffectFor(currentProjectId(), rootId, path);
-    const baseline = scopeBaseline(currentProjectId());
-    if (baseline !== "presentation" || (presentedRange && buffer().fileId && presentedRange.fileId !== buffer().fileId)) {
+    if (scope.kind === "wait") return;
+    const { fileId, projectId, client, changeKind, sha, comparisonRevision, change, baseline, sessionId } = scope;
+    if (baseline !== "presentation" || (presentedRange && fileId && presentedRange.fileId !== fileId)) {
       presentedRange = null;
     }
     const held = presentedRange;
-    if (!c || !baseline || (!change && !held) || !sha) {
+    if (!client || !baseline || (!change && !held) || !sha) {
       clear();
-      dropCondenseRequest();
+      dropCondense();
       return;
     }
     // Comparison marks map from saved text through unsaved edits.
     // Pending scope updates preserve the displayed comparison.
     if (change && sha !== tipSha(change.tip)) return;
     if (changeKind === "added" && !held) clear();
-    const scopeTarget = scopeComparisonTarget(currentProjectId(), rootId, path);
-    const target = held && "fileId" in scopeTarget
-      ? { ...scopeTarget, fileId: held.fileId, presentationAfterOrdinal: held.afterOrdinal }
-      : scopeTarget;
-    const requestKey = JSON.stringify([currentProjectId(), currentSessionId(), target, sha, comparisonRevision]);
-    if (comparisonRequest?.key !== requestKey || comparisonRequest.client !== c) {
-      comparisonRequest = { client: c, key: requestKey, result: c.getProjectSourceComparison(currentProjectId(), target, { sessionId: currentSessionId() }) };
+    const target = held && "fileId" in scope.target
+      ? { ...scope.target, fileId: held.fileId, presentationAfterOrdinal: held.afterOrdinal }
+      : scope.target;
+    const requestKey = JSON.stringify([projectId, sessionId, target, sha, comparisonRevision]);
+    if (comparisonRequest?.key !== requestKey || comparisonRequest.client !== client) {
+      comparisonRequest = { client, key: requestKey, result: client.getProjectSourceComparison(projectId, target, { sessionId }) };
     }
     let cancelled = false;
     const request = comparisonRequest;
@@ -102,7 +101,7 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
           const endpoints = comparisonEndpoints(d);
           if (!endpoints) {
             clear();
-            dropCondenseRequest();
+            dropCondense();
             return;
           }
           const { before, after } = endpoints;
@@ -111,7 +110,7 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
           }
           if (before.availability !== "available") {
             clear();
-            dropCondenseRequest();
+            dropCondense();
             return;
           }
           // A changed disk revision requires a fresh comparison.
@@ -130,20 +129,19 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
           if (comparisonRequest === request) comparisonRequest = undefined;
           if (!cancelled) {
             clear();
-            dropCondenseRequest();
+            dropCondense();
           }
         },
       );
-    onCleanup(() => {
-      cancelled = true;
-    });
+    return () => { cancelled = true; };
   });
 
   // Review opens can reuse the displayed comparison.
   createEffect(() => {
     if (!buffer().condenseContext || !chromeReady() || displayedComparisonRevision !== editorScopeRevision() || displayedComparisonSHA !== buffer().baseSha256) return;
-    const v = editorView();
-    if (v) condenseIfRequested(v);
+    return editorView();
+  }, (view) => {
+    if (view) untrack(() => condenseIfRequested(view));
   });
 
 }
@@ -165,31 +163,24 @@ export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
   // Attribution follows lines in the active comparison.
   createEffect(() => {
     if (!live()) return;
-    const c = currentClient();
+    const client = currentClient();
     const projectId = currentProjectId();
     const sessionId = currentSessionId();
-    void scanUpdate()?.scan_id;
-    void scanUpdate()?.status;
-    const path = buffer().path;
-    const rootId = buffer().rootId;
-    const sha = (buffer().baseSha256 ?? "").trim();
-    // Typing carries the marks already shown; a save or scan refreshes them.
-    const dirty = untrack(() => buffer().dirty);
-    const kind = buffer().kind;
-    if (
-      !chromeReady() ||
-      !c ||
-      !path ||
-      !rootId ||
-      kind !== "text" ||
-      buffer().jobId ||
-      historicalActive()
-    ) {
+    const scan = scanUpdate();
+    const file = buffer();
+    return { client, projectId, sessionId, path: file.path, rootId: file.rootId, key: file.key,
+      sha: (file.baseSha256 ?? "").trim(), eligible: chromeReady() && !!file.path && !!file.rootId
+        && file.kind === "text" && !file.jobId && !historicalActive(),
+      scanId: scan?.scan_id, scanStatus: scan?.status };
+  }, (scope) => {
+    if (!scope) return;
+    const { client, projectId, sessionId, path, rootId, sha, key, eligible } = scope;
+    if (!eligible || !client) {
       setAttrMarks([]);
       setFindingMarks([]);
       setFindingRecords([]);
       setFindingsScanId("");
-      clearFilesEditorFindings(buffer().key);
+      clearFilesEditorFindings(key);
       if (binding.view) {
         setLineGutterAttribution(binding.view, []);
         setLineGutterFindings(binding.view, []);
@@ -215,7 +206,7 @@ export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
       setFindingMarks(nextFindings);
       setFindingRecords(nextRecords);
       setFindingsScanId(scanId);
-      setFilesEditorFindings(buffer().key, nextFindings);
+      setFilesEditorFindings(key, nextFindings);
       if (binding.view) {
         setLineGutterAttribution(binding.view, nextAttr);
         setLineGutterFindings(binding.view, nextFindings);
@@ -228,13 +219,14 @@ export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
       }
     };
 
-    if (dirty) return;
+    // Typing carries the marks already shown; a save or scan refreshes them.
+    if (untrack(() => buffer().dirty)) return;
     if (!sha) {
       applyHonest("", [], [], "");
       return;
     }
 
-    void loadEditorAnnotations(c, { projectId, rootId, path, sessionId }).then((result) => {
+    void loadEditorAnnotations(client, { projectId, rootId, path, sessionId }).then((result) => {
       if (cancelled) return;
       applyHonest(
         result.attribution.head_sha256 ?? "",
@@ -243,9 +235,7 @@ export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
         result.scanId,
       );
     });
-    onCleanup(() => {
-      cancelled = true;
-    });
+    return () => { cancelled = true; };
   });
 
 }

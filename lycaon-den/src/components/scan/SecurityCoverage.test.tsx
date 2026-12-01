@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import type { SecurityOverview } from "../../api/types.ts";
@@ -79,14 +80,14 @@ describe("SecurityCoverage", () => {
         } }],
       },
     });
-    fireEvent.click(screen.getByTestId("scans-full-scan-toggle"));
+    flush(() => fireEvent.click(screen.getByTestId("scans-full-scan-toggle")));
     expect(screen.getByRole("progressbar").getAttribute("aria-label")).toBe(`${label} progress`);
     expect(screen.getByTestId("scans-full-scan-panel").textContent).not.toContain("retired-internal-id");
   });
 
   it("checks available scanners by default and explains unavailable ones", () => {
     mount(overview);
-    fireEvent.click(screen.getByTestId("scans-full-scan-toggle"));
+    flush(() => fireEvent.click(screen.getByTestId("scans-full-scan-toggle")));
     const sast = screen.getByTestId("scans-full-scan-scanner-sast") as HTMLInputElement;
     const secrets = screen.getByTestId("scans-full-scan-scanner-secrets") as HTMLInputElement;
     const sca = screen.getByTestId("scans-full-scan-scanner-sca") as HTMLInputElement;
@@ -103,15 +104,15 @@ describe("SecurityCoverage", () => {
 
   it("starts with the checked scanner ids only", () => {
     const { onStart } = mount(overview);
-    fireEvent.click(screen.getByTestId("scans-full-scan-toggle"));
-    fireEvent.click(screen.getByTestId("scans-full-scan-scanner-secrets"));
+    flush(() => fireEvent.click(screen.getByTestId("scans-full-scan-toggle")));
+    flush(() => fireEvent.click(screen.getByTestId("scans-full-scan-scanner-secrets")));
     fireEvent.click(screen.getByTestId("scans-full-scan-start"));
     expect(onStart).toHaveBeenCalledWith(["sast"]);
   });
 
   it("shows the running pass with progress and withdraws Start", () => {
     mount(runningOverview);
-    fireEvent.click(screen.getByTestId("scans-full-scan-toggle"));
+    flush(() => fireEvent.click(screen.getByTestId("scans-full-scan-toggle")));
     expect(screen.queryByTestId("scans-full-scan-scanners")).toBeNull();
     const readouts = screen.getAllByTestId("scans-full-scan-readout").map((el) => el.textContent);
     expect(readouts).toEqual(["4 of 7 chunks · 12,702 files", "Complete"]);
@@ -153,7 +154,7 @@ describe("SecurityCoverage", () => {
         ],
       },
     });
-    fireEvent.click(screen.getByTestId("scans-full-scan-toggle"));
+    flush(() => fireEvent.click(screen.getByTestId("scans-full-scan-toggle")));
     const statuses = screen.getAllByTestId("scans-full-scan-status").map((el) => el.textContent);
     expect(statuses).toEqual(["Waiting", "Waiting"]);
     const readouts = screen.getAllByTestId("scans-full-scan-readout").map((el) => el.textContent);

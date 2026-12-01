@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, it } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../shared/app-state-types.ts";
-import type { AgentWatch } from "../api/types.ts";
+import type { AgentWatch, StandingWatch } from "../api/types.ts";
+import { createNoticeStore } from "../notices/notice-store.ts";
+import { stubClient } from "../test/client-fixture.ts";
+import { mountStandingWatchNotices } from "./mount-standing-watch-notices.ts";
 import { loadAppState } from "../platform/persistence/app-state.ts";
 import { parseAppState } from "../platform/persistence/app-state-parse.ts";
 import {
@@ -20,6 +24,7 @@ import {
 import {
   hideProposalOverflow,
   isProposalOverflowHidden,
+  refreshProjectWatches,
   retainProjectWatchesProject,
   syncHiddenProposalOverflowsFromSnapshot,
 } from "./watches-store.ts";
@@ -144,4 +149,69 @@ describe("watches-store hiddenProposalOverflows persistence and hydration", () =
     await flushAppState();
     await pending;
   });
+});
+
+it("publishes and clears standing-watch conditions within their project", async () => {
+  retainProjectWatchesProject(null);
+  const noticeStore = createNoticeStore();
+  const unmountNotices = mountStandingWatchNotices({ notices: noticeStore });
+  const paused: StandingWatch = {
+    watch_id: "00000000-0000-4000-8000-000000000201",
+    project_id: PROJ_ID,
+    owner_person_id: "00000000-0000-4000-8000-000000000003",
+    name: "Release check",
+    prompt: "Verify release branch tests",
+    conditions: [{ kind: "timer", every_minutes: 90 }],
+    condition_summary: "Every 90 minutes",
+    min_gap_minutes: 15,
+    target: { kind: "new_chat" },
+    workflow_id: "default",
+    model_id: "mock:fast",
+    run_spend_limit_nano_usd: 2_000_000_000,
+    allow_unpriced: false,
+    daily_run_cap: 8,
+    time_zone: "UTC",
+    state: "paused",
+    state_reason: "consecutive_failures",
+    revision: 1,
+    created_at: "2026-04-20T10:00:00Z",
+    updated_at: "2026-04-20T10:00:00Z",
+  };
+  const disabled: StandingWatch = {
+    ...paused,
+    watch_id: "00000000-0000-4000-8000-000000000202",
+    state: "disabled",
+  };
+
+  try {
+    await refreshProjectWatches(
+      stubClient({
+        listProjectWatches: async () => ({
+          watches: [paused, disabled].map((watch) => ({
+            watch_id: watch.watch_id,
+            owner_kind: "person" as const,
+            project_id: PROJ_ID,
+            revision: watch.revision,
+            standing_watch: watch,
+          })),
+          daily_spend_cap_nano_usd: 16_000_000_000,
+          has_unpriced_standing_watch: false,
+          enabled_standing_total: 0,
+        }),
+      }),
+      PROJ_ID,
+    );
+    flush();
+    const scopes = [...noticeStore.index().keys()];
+    expect(scopes).toEqual([`project:${PROJ_ID}`]);
+    expect(noticeStore.index().get(`project:${PROJ_ID}`)?.map((notice) => notice.code))
+      .toEqual(["standing_watch_paused", "standing_watch_disabled"]);
+
+    retainProjectWatchesProject(null);
+    flush();
+    expect(noticeStore.index().size).toBe(0);
+  } finally {
+    unmountNotices();
+    retainProjectWatchesProject(null);
+  }
 });

@@ -88,20 +88,18 @@ function deterministicDetail(row: ReviewListRow): string {
 export function ReviewFileRow(props: Props) {
   return (
     <div
-      class="den-review-file"
-      classList={{
+      class={["den-review-file", {
         "den-review-file--seen": props.seen === true,
         "den-review-file--arrived": props.arrived === true,
-      }}
+      }]}
     >
       <div class="den-review-file__line">
         <button
           type="button"
-          class="den-review-row"
-          classList={{
+          class={["den-review-row", {
             "den-review-row--open": props.expanded,
             "den-review-row--live": props.row.liveVerb !== null,
-          }}
+          }]}
           data-testid={
             props.row.liveVerb && props.row.steps.length === 0
               ? "changes-row-live"
@@ -111,7 +109,7 @@ export function ReviewFileRow(props: Props) {
           data-live-phase={props.row.livePhase ?? undefined}
           data-root-id={props.row.rootId}
           data-path={props.row.path}
-          draggable={props.chatRef ? true : undefined}
+          draggable={props.chatRef ? "true" : undefined}
           onDragStart={(event) => startChatAttachmentDrag(event, props.chatRef)}
           data-tip={props.row.path}
           onClick={() => props.onOpen()}
@@ -200,8 +198,7 @@ export function ReviewFileRow(props: Props) {
         <Show when={props.onRevert && !props.row.liveVerb && (!props.row.commit || (props.row.headMatch !== "same" && ["available", "absent"].includes(props.row.commit.availability)))}>
           <button
             type="button"
-            class="den-review-revert den-icon-target"
-            classList={{ "den-review-revert--ready": props.row.op === "delete" }}
+            class={["den-review-revert den-icon-target", { "den-review-revert--ready": props.row.op === "delete" }]}
             data-testid="changes-row-revert"
             aria-label={props.row.commit ? `Restore working file ${props.row.basename} to last commit` : `Restore ${props.row.basename} to comparison baseline`}
             data-tip={props.row.commit ? "Restore working file to last commit; staged changes stay in the index" : "Discard changes since the comparison baseline"}

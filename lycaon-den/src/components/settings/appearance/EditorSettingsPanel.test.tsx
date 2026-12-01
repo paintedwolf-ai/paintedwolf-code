@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { EditorSettingsPanel } from "./EditorSettingsPanel.tsx";
@@ -28,6 +29,7 @@ vi.mock("../../../platform/runtime.ts", () => ({
 
 function renderedOptions(el: HTMLElement): { values: (string | null)[]; labels: string[] } {
   el.click();
+  flush();
   const options = screen.getAllByRole("option");
   const result = {
     values: options.map((option) => option.getAttribute("data-value")),
@@ -58,6 +60,7 @@ describe("EditorSettingsPanel — in-app prefs", () => {
     render(() => <EditorSettingsPanel />);
     await waitFor(() => expect((screen.getByTestId("editor-walk-controls-docked") as HTMLButtonElement).disabled).toBe(false));
     screen.getByTestId("editor-walk-controls-docked").click();
+    flush();
     await waitFor(() => expect(vi.mocked(patchAppState)).toHaveBeenCalledWith(
       expect.objectContaining({ editor: expect.objectContaining({ walkControlsDefault: "docked", walkControlsLocation: undefined }) }),
       expect.anything(),
@@ -72,7 +75,9 @@ describe("EditorSettingsPanel — in-app prefs", () => {
     expect(control.textContent).toContain("5 levels (default)");
     for (const value of ["3", "10", "0"]) {
       control.click();
+      flush();
       screen.getAllByRole("option").find(option => option.getAttribute("data-value") === value)!.click();
+      flush();
       await waitFor(() => expect(vi.mocked(patchAppState)).toHaveBeenCalledWith(
         expect.objectContaining({ editor: expect.objectContaining({ treeVisibleLevels: Number(value) }) }), expect.anything(),
       ));
@@ -124,6 +129,7 @@ describe("EditorSettingsPanel — in-app prefs", () => {
     await waitFor(() => expect(toggle.disabled).toBe(false));
     expect(toggle.checked).toBe(true);
     toggle.click();
+    flush();
     await waitFor(() => expect(patchAppState).toHaveBeenCalledWith(
       expect.objectContaining({ editor: expect.objectContaining({ revealInTree: false }) }), expect.anything(),
     ));
@@ -138,15 +144,19 @@ describe("EditorSettingsPanel — in-app prefs", () => {
       ).toBe(false),
     );
     screen.getByTestId("editor-scrollbar-ticks-matches").click();
+    flush();
     const { editorScrollbarTickKindsPref, editorScrollbarTicksPref } =
       await import("../../../settings/editor/editor-prefs.ts");
     expect(editorScrollbarTickKindsPref().matches).toBe(false);
     const windows = screen.getByTestId("editor-scrollbar-ticks-windows") as HTMLInputElement;
     expect(windows.checked).toBe(true);
     windows.click();
+    flush();
     expect(editorScrollbarTickKindsPref().windows).toBe(false);
 
     screen.getByTestId("editor-scrollbar-ticks").click();
+
+    flush();
     expect(editorScrollbarTicksPref()).toBe(false);
     const group = () =>
       screen.getByTestId("editor-scrollbar-ticks-symbols").closest("fieldset");
@@ -163,11 +173,13 @@ describe("EditorSettingsPanel — in-app prefs", () => {
       await import("../../../settings/editor/editor-prefs.ts");
     expect(master.checked).toBe(true);
     screen.getByTestId("editor-agent-activity-reads").click();
+    flush();
     await waitFor(() => expect(patchAppState).toHaveBeenCalledWith(
       expect.objectContaining({ editor: expect.objectContaining({ agentActivityKinds: expect.objectContaining({ reads: false }) }) }),
       expect.anything(),
     ));
     master.click();
+    flush();
     expect(editorShownAgentActivity()).toEqual({ reads: false, changes: false, fileNames: false });
     expect(editorAgentActivityKindsPref()).toEqual({ reads: false, changes: true, fileNames: true });
     const group = () => screen.getByTestId("editor-agent-activity-reads").closest("fieldset");
@@ -185,6 +197,8 @@ describe("EditorSettingsPanel — in-app prefs", () => {
 
     screen.getByTestId("editor-version-comparison-before").click();
 
+    flush();
+
     const { editorVersionComparisonPref } =
       await import("../../../settings/editor/editor-prefs.ts");
     expect(editorVersionComparisonPref()).toBe("before");
@@ -199,13 +213,18 @@ describe("EditorSettingsPanel — in-app prefs", () => {
     );
     expect(screen.getByTestId("editor-font-preview").textContent).toContain("13px");
     screen.getByTestId("editor-font-size-inc").click();
+    flush();
     await waitFor(() =>
       expect(screen.getByTestId("editor-font-preview").textContent).toContain("14px"),
     );
     screen.getByTestId("editor-indent-tabs").click();
+    flush();
     screen.getByTestId("editor-indent-width-2").click();
+    flush();
     screen.getByTestId("editor-indent-guides").click();
+    flush();
     screen.getByTestId("editor-whitespace").click();
+    flush();
     const { editorIndentStylePref, editorIndentWidthPref, editorIndentGuidesPref, editorWhitespacePref } =
       await import("../../../settings/editor/editor-prefs.ts");
     expect(editorIndentStylePref()).toBe("tabs");

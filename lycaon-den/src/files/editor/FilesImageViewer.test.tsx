@@ -1,7 +1,8 @@
 import { stubClient } from "../../test/client-fixture.ts";
-import { cleanup, render, screen, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
+import { setFilesStore } from "../documents/files-buffer-state.ts";
 import { FilesImageViewer } from "./FilesImageViewer.tsx";
 import { createSignal } from "solid-js";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
@@ -12,8 +13,15 @@ import {
 } from "../components/project-files-view-test-harness.ts";
 
 describe("FilesImageViewer workspace binding", () => {
-  beforeEach(resetProjectFilesViewTest);
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+  beforeEach(() => {
+    resetProjectFilesViewTest();
+    sessionStorage.removeItem("den.files.imageZoomMode");
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    sessionStorage.removeItem("den.files.imageZoomMode");
+  });
 
   it("waits for decoding and reuses the image across resident activation", async () => {
     let finishDecode!: () => void;
@@ -87,19 +95,37 @@ describe("FilesImageViewer workspace binding", () => {
     expect(image.getAttribute("src")).toBe("blob:image-2");
   });
 
-  it("reloads image bytes when the source revision changes at the same path", async () => {
+  it("reloads image bytes in the bound checkout and keeps keyboard focus during zoom", async () => {
     const buffer = loadedBuffer({ path: "logo.png", kind: "image" });
+    setFilesStore("p1", (state) => {
+      state.byKey[buffer.key]!.worktreeId = "image-checkout";
+    });
     const getProjectSourceRaw = vi.fn(async () => new Blob(["image"], { type: "image/png" }));
     render(() => <FilesImageViewer projectId="p1" buffer={buffer} roots={ROOTS}
       client={stubClient({ getProjectSourceRaw })}
       onInnerLayerChange={vi.fn()} onRevealSegment={vi.fn()} />);
     await waitFor(() => expect(getProjectSourceRaw).toHaveBeenCalledOnce());
+    expect(getProjectSourceRaw).toHaveBeenLastCalledWith("p1", "logo.png", expect.objectContaining({
+      rootId: "r1", worktreeId: "image-checkout",
+    }));
+    const stage = screen.getByTestId("files-image-stage");
+    const viewport = stage.querySelector<HTMLElement>('[role="img"][tabindex="0"]')!;
+    viewport.focus();
+    fireEvent.dblClick(viewport);
+    await waitFor(() => expect(stage.classList.contains("den-files-image__stage--actual")).toBe(true));
+    expect(document.activeElement).toBe(viewport);
+    fireEvent.keyDown(viewport, { key: "ArrowDown" });
+    expect(viewport.scrollTop).toBe(40);
     applyFilesBufferLoad("p1", buffer.key, {
       file_id: "", version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
       path: "logo.png", content: "", binary: true, over_limit: false, writable: true,
       size_bytes: 100, mime: "image/png",
     });
     await waitFor(() => expect(getProjectSourceRaw).toHaveBeenCalledTimes(2));
+    expect(getProjectSourceRaw).toHaveBeenLastCalledWith("p1", "logo.png", expect.objectContaining({
+      rootId: "r1", worktreeId: "image-checkout",
+    }));
+    expect(document.activeElement).toBe(viewport);
   });
 
 });

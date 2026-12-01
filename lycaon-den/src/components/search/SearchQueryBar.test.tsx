@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { SearchQueryBar } from "./SearchQueryBar.tsx";
 import type { ResidentPresence } from "../../ui/resident-surfaces.ts";
@@ -227,10 +227,12 @@ describe("SearchQueryBar", () => {
     ));
     const input = screen.getByTestId("search-query-input") as HTMLInputElement;
     fireEvent.focus(input);
+    flush();
     // Each input event carries the field's complete value.
     const target = "auth handle:foo";
     for (let i = 1; i <= target.length; i++) {
       fireEvent.input(input, { target: { value: target.slice(0, i) } });
+      flush();
     }
     expect(input.value).toBe("auth handle:foo");
     expect(query()).toBe("auth handle:foo");
@@ -252,10 +254,12 @@ describe("SearchQueryBar", () => {
     ) as HTMLDivElement;
     input.scrollLeft = 96;
     fireEvent.scroll(input);
+    flush();
     expect(highlight.scrollLeft).toBe(96);
 
     const longer = `${input.value} with more terms than the visible field can show`;
     fireEvent.input(input, { target: { value: longer } });
+    flush();
     expect(input.value).toBe(longer);
     expect(query()).toBe(longer);
   });
@@ -272,9 +276,11 @@ describe("SearchQueryBar", () => {
     ));
     const input = screen.getByTestId("search-query-input") as HTMLInputElement;
     fireEvent.focus(input);
+    flush();
     const target = "kind:web auth";
     for (let i = 1; i <= target.length; i++) {
       fireEvent.input(input, { target: { value: target.slice(0, i) } });
+      flush();
     }
     expect(input.value).toBe("kind:web auth");
     expect(query()).toBe("kind:web auth project:current");
@@ -301,6 +307,7 @@ describe("SearchQueryBar", () => {
       }),
     );
 
+    flush();
     expect(input.value).toBe("kind:code a");
     expect(query()).toBe("kind:code a project:current");
   });
@@ -318,6 +325,7 @@ describe("SearchQueryBar", () => {
     const input = screen.getByTestId("search-query-input") as HTMLInputElement;
     input.setSelectionRange(6, 6);
     fireEvent.input(input, { target: { value: "kind:xcode" } });
+    flush();
 
     expect(input.value).toBe("kind:xcode");
     expect(query()).toBe("kind:xcode");
@@ -348,17 +356,22 @@ describe("SearchQueryBar", () => {
     ));
     const input = screen.getByTestId("search-query-input") as HTMLInputElement;
     fireEvent.focus(input);
+    flush();
     fireEvent.input(input, { target: { value: "ki" } });
+    flush();
     expect(
       (await screen.findByTestId("search-field-suggestions-scroll")).hasAttribute(
         "data-den-scrollport",
       ),
     ).toBe(true);
     fireEvent.keyDown(input, { key: "Escape" });
+    flush();
     expect(screen.queryByTestId("search-field-suggestions")).toBeNull();
     fireEvent.input(input, { target: { value: "ki" } });
+    flush();
     expect(await screen.findByTestId("search-field-suggestions")).toBeTruthy();
     fireEvent.click(screen.getByTestId("search-suggestions-close"));
+    flush();
     expect(screen.queryByTestId("search-field-suggestions")).toBeNull();
   });
 
@@ -383,7 +396,9 @@ describe("SearchQueryBar", () => {
     ));
     const input = screen.getByTestId("search-query-input") as HTMLInputElement;
     fireEvent.focus(input);
+    flush();
     fireEvent.input(input, { target: { value: "kind:" } });
+    flush();
     const list = await screen.findByRole("listbox");
     const options = screen.getAllByRole("option");
 
@@ -391,6 +406,7 @@ describe("SearchQueryBar", () => {
     expect(input.getAttribute("aria-controls")).toBe(list.id);
     expect(input.getAttribute("aria-activedescendant")).toBe(options[0]!.id);
     fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
     expect(input.getAttribute("aria-activedescendant")).toBe(options[1]!.id);
     expect(options[1]!.getAttribute("aria-selected")).toBe("true");
   });

@@ -2,7 +2,8 @@ import { isDisclosureOpen } from "../test/transcript-disclosure-fixture.ts";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { applyWebEngineFact } from "../platform/desktop/webkit-atspi-workaround.ts";
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal, type JSX } from "solid-js";
+import { createSignal, flush } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   closeFind,
   findController,
@@ -92,7 +93,9 @@ describe("tool body find + collapsed reveal", () => {
     setFindQuery("TOOL_BODY_FIND_NEEDLE");
     expect(findController.collapsedCount()).toBeGreaterThanOrEqual(1);
 
+    flush();
     findNext();
+    flush();
     expect(isDisclosureOpen(card)).toBe(true);
     expect(findController.collapsedCount()).toBe(0);
     expect(
@@ -100,6 +103,7 @@ describe("tool body find + collapsed reveal", () => {
     ).toBeGreaterThanOrEqual(1);
 
     closeFind();
+    flush();
     expect(isDisclosureOpen(card)).toBe(false);
   });
 
@@ -170,7 +174,9 @@ describe("tool body find + collapsed reveal", () => {
     expect(findController.collapsedCount()).toBeGreaterThanOrEqual(1);
     expect(isDisclosureOpen(span)).toBe(false);
 
+    flush();
     findNext();
+    flush();
     expect(isDisclosureOpen(span)).toBe(true);
     const nested = cards().find(
       (c) => c.getAttribute("data-tool-call-id") === "r2",
@@ -179,6 +185,7 @@ describe("tool body find + collapsed reveal", () => {
     expect(findController.collapsedCount()).toBe(0);
 
     closeFind();
+    flush();
     expect(isDisclosureOpen(span)).toBe(false);
     expect(isDisclosureOpen(cards().find((c) => c.getAttribute("data-tool-call-id") === "r2"))).toBe(false);
   });
@@ -190,7 +197,9 @@ describe("tool body find + collapsed reveal", () => {
     openFind();
     setFindQuery("TOOL_BODY_FIND_NEEDLE");
     expect(findController.collapsedCount()).toBeGreaterThan(0);
+    flush();
     findNext();
+    flush();
     await waitFor(() => expect(sink).toHaveBeenCalled());
     const request = sink.mock.lastCall?.[0];
     expect(request).toMatchObject({ kind: "chat-content", projectId: "project", document: {
@@ -287,6 +296,7 @@ describe("tool body find + collapsed reveal", () => {
       });
 
       closeFind();
+      flush();
       expect(isDisclosureOpen(span)).toBe(false);
     },
   );

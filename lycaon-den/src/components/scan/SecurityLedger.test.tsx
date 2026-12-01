@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   CodeScan,
@@ -290,7 +290,7 @@ describe("Security ledger", () => {
     renderStage();
     await screen.findByTestId("ledger-rows");
     fireEvent.click(screen.getByTestId("ledger-tab-all"));
-    openFilterPanel();
+    flush(openFilterPanel);
     for (const state of ["fixed", "unverified", "not_observed", "ignored"]) {
       expect(screen.getByTestId(`ledger-filter-state-${state}`)).toBeTruthy();
     }
@@ -310,6 +310,26 @@ describe("Security ledger", () => {
     await vi.waitFor(() => expect(lastLedgerRequest().sort).toBe("last_seen"));
     // Filtering returns to the first page.
     expect(lastLedgerRequest().cursor).toBeUndefined();
+  });
+
+  it("clears applied filters and returns to the Open tab query without changing sort", async () => {
+    renderStage();
+    await screen.findByTestId("ledger-rows");
+    fireEvent.input(screen.getByTestId("ledger-filter-input"), { target: { value: "authz" } });
+    await vi.waitFor(() => expect(lastLedgerRequest().text).toBe("authz"));
+    fireEvent.click(screen.getByTestId("list-sort-last_seen"));
+    await vi.waitFor(() => expect(lastLedgerRequest().sort).toBe("last_seen"));
+    flush(openFilterPanel);
+    fireEvent.click(await screen.findByTestId("ledger-filter-state-reopened"));
+    await vi.waitFor(() => expect(lastLedgerRequest().states).toEqual(["reopened"]));
+
+    fireEvent.click(screen.getByTestId("ledger-filter-clear"));
+    await vi.waitFor(() => {
+      expect(lastLedgerRequest()).toMatchObject({ states: ["open", "reopened"], sort: "last_seen" });
+      expect(lastLedgerRequest().text).toBeUndefined();
+    });
+    expect(screen.getByTestId("ledger-filter-input")).toHaveProperty("value", "");
+    expect(screen.queryByTestId("ledger-filter-clear")).toBeNull();
   });
 
   it("says what a bounded pass established, which is nothing", async () => {
@@ -546,7 +566,7 @@ describe("Security ledger", () => {
         "Full scan · 1 of 2 done",
       ),
     );
-    fireEvent.click(toggle);
+    flush(() => fireEvent.click(toggle));
     const readouts = screen.getAllByTestId("scans-full-scan-readout").map((el) => el.textContent);
     expect(readouts).toEqual(["Complete", "2 of 8 chunks · 900 files"]);
   });
@@ -565,10 +585,10 @@ describe("Security ledger", () => {
     ));
     await screen.findByTestId("scans-empty-progress");
 
-    setPresence("idle");
+    flush(() => setPresence("idle"));
     let settle!: (page: FindingLedgerResponse) => void;
     client.queryProjectFindings.mockImplementationOnce(() => new Promise((resolve) => { settle = resolve; }));
-    setPresence("active");
+    flush(() => setPresence("active"));
 
     await vi.waitFor(() => expect(settle).toBeTypeOf("function"));
     expect(screen.queryByTestId("scans-empty")).toBeNull();

@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,11 +24,13 @@ describe("SearchFilterChip", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
     fireEvent.click(trigger);
+    flush();
     const panel = assertNamedControl(screen.getByTestId("search-filter-panel"), "dialog");
     expect(panel.dataset.denAnchoredSurface).toBeTruthy();
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.pointerDown(document.body);
+    flush();
     expect(screen.queryByTestId("search-filter-panel")).toBeNull();
   });
 
@@ -62,10 +65,12 @@ describe("SearchFilterChip", () => {
     ));
     const trigger = screen.getByTestId("search-filter");
     fireEvent.click(trigger);
+    flush();
     const firstChoice = screen.getByTestId("search-filter-verified-any");
     await waitFor(() => expect(document.activeElement).toBe(firstChoice));
 
     fireEvent.keyDown(firstChoice, { key: "Escape" });
+    flush();
     await waitFor(() =>
       expect(screen.queryByTestId("search-filter-panel")).toBeNull(),
     );

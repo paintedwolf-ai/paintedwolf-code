@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import type { VirtualItem } from "@tanstack/virtual-core";
 import { createElementVirtualizer } from "../../layout/element-virtualizer.ts";
 import type { Token } from "marked";
@@ -53,11 +53,13 @@ describe("Markdown preview scroll window", () => {
     receivers.get(0)!(tokens(0));
     receivers.get(1)!(tokens(1));
     await waitFor(() => expect(ready).toHaveBeenCalledOnce());
+    expect(measureElement).toHaveBeenCalledTimes(2);
     expect(view.container.textContent).toContain("Section 0");
 
     setItems([row(10), row(11)]);
     motion.input.beginThumbGesture();
     motion.commit(1000, "thumb_drag");
+    flush();
     expect(view.container.querySelector('[data-retained="true"]')).not.toBeNull();
     expect(view.container.textContent).toContain("Section 0");
     expect((view.container.querySelector('[data-index="0"]') as HTMLElement).style.transform).toBe("translateY(1000px)");
@@ -65,20 +67,25 @@ describe("Markdown preview scroll window", () => {
     expect(instance.shouldAdjustScrollPositionOnItemSizeChange!(row(0), 100, instance)).toBe(false);
     motion.input.endThumbGesture();
     receivers.get(10)!(tokens(10));
+    flush();
     expect(view.container.textContent).not.toContain("Section 10");
     receivers.get(11)!(tokens(11));
+    flush();
     expect(view.container.textContent).toContain("Section 10");
     expect(view.container.textContent).not.toContain("Section 0");
 
     setItems([row(0), row(1)]);
     motion.commit(0, "thumb_drag");
+    flush();
     expect(view.container.textContent).toContain("Section 0");
     expect(view.container.querySelector('[data-retained="true"]')).toBeNull();
     expect(read.mock.calls.map(([index]) => index)).toEqual([0, 1, 10, 11]);
     setItems([row(0), row(1), row(2)]);
+    flush();
     expect(view.container.querySelector('[data-retained="true"]')).toBeNull();
     expect(view.container.textContent).toContain("Section 0");
     setItems([row(15), row(16)]);
+    flush();
     expect(receivers.size).toBe(2);
     view.unmount();
     expect(receivers.size).toBe(0);

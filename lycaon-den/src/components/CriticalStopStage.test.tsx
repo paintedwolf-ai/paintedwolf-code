@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { updateFixture, stagedFixture } from "../settings/system/update-test-fixture.ts";
 import { findByTestId, render, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -159,12 +160,31 @@ describe("createCriticalStop", () => {
   it.each(["schema_mismatch", "integrity_failed"] as const)("can update in %s recovery without a working data client", async (reason) => {
     noteHealthResponse({ ...recoveryHealth, recovery_reason: reason });
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
     const root = rendered.baseElement as HTMLElement;
-    const check = await findByTestId(root, "updates-check-now");
-    await waitFor(() => expect((check as HTMLButtonElement).disabled).toBe(false));
-    check.click();
-    const install = await findByTestId(root, "updates-install");
+    const updates = await findByTestId(root, "recovery-updates") as HTMLDetailsElement;
+    updates.open = true;
+    const check = await findByTestId(root, "updates-check-now") as HTMLButtonElement;
+    await waitFor(() => expect(check.disabled).toBe(false));
+    let finishCheck!: (state: ReturnType<typeof nativeUpdateState>) => void;
+    checkNativeUpdate.mockImplementationOnce(() => new Promise((resolve) => {
+      finishCheck = resolve;
+    }));
+    flush(() => check.click());
+    expect(checkNativeUpdate).toHaveBeenCalledOnce();
+    const install = await findByTestId(root, "updates-install") as HTMLButtonElement;
+    expect(install.disabled).toBe(true);
+
+    // A host status refresh must not replace the controls or lose the active request.
+    flush(() => noteHealthResponse({ ...recoveryHealth, recovery_reason: reason, store_revision: 2 }));
+    expect(root.querySelector('[data-testid="recovery-updates"]')).toBe(updates);
+    expect(updates.open).toBe(true);
+    expect(root.querySelector('[data-testid="updates-check-now"]')).toBe(check);
+    expect(root.querySelector('[data-testid="updates-install"]')).toBe(install);
+    expect(install.disabled).toBe(true);
+    finishCheck(nativeUpdateState());
+    await waitFor(() => expect(install.disabled).toBe(false));
+
     install.click();
     await waitFor(() => expect(installNativeUpdate).toHaveBeenCalledWith("release-1"));
     expect(resetStore).not.toHaveBeenCalled();
@@ -184,18 +204,20 @@ describe("createCriticalStop", () => {
 
   it("keeps an established workspace available offline and still blocks store recovery", () => {
     const { appStore, handle } = mount();
-    noteHealthResponse(readyHealth);
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => {
+      noteHealthResponse(readyHealth);
+      appStore.actions.setSidecarStatus("connected");
+    });
     expect(handle().spec()).toBeUndefined();
-    appStore.actions.setSidecarStatus("disconnected");
+    flush(() => appStore.actions.setSidecarStatus("disconnected"));
     expect(handle().spec()).toBeUndefined();
-    noteHealthResponse(recoveryHealth);
+    flush(() => noteHealthResponse(recoveryHealth));
     expect(handle().spec()?.code).toBe("store_incompatible");
   });
 
   it("renders nothing while the backend is reachable", () => {
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
     expect(
       rendered.baseElement.querySelector('[data-testid="critical-stop"]'),
     ).toBeNull();
@@ -282,7 +304,7 @@ describe("createCriticalStop", () => {
   it("prefers the host remedy over the retry note", async () => {
     setPreflightReport(BLOCKED_REPORT);
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     await waitFor(async () => {
@@ -297,7 +319,7 @@ describe("createCriticalStop", () => {
   it("reports a failed readiness recheck on the stop", async () => {
     setPreflightReport(BLOCKED_REPORT);
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     (await findByTestId(root, "critical-stop-primary")).click();
@@ -320,7 +342,7 @@ describe("createCriticalStop", () => {
       noteHealthResponse(readyHealth);
     });
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     const action = await findByTestId(root, "critical-stop-primary");
@@ -344,7 +366,7 @@ describe("createCriticalStop", () => {
       noteHealthResponse(readyHealth);
     });
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     const action = await findByTestId(root, "critical-stop-primary");
@@ -366,7 +388,7 @@ describe("createCriticalStop", () => {
     });
     restartAppBackend.mockRejectedValueOnce(new Error("restart failed"));
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     (await findByTestId(root, "critical-stop-primary")).click();
@@ -401,7 +423,7 @@ describe("createCriticalStop", () => {
       new LycaonApiError("different schema", 409, "backup_incompatible"),
     );
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     (await findByTestId(root, "critical-stop-primary")).click();
@@ -435,7 +457,7 @@ describe("createCriticalStop", () => {
       noteHealthResponse(readyHealth);
     });
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     const action = await findByTestId(root, "critical-stop-primary");
@@ -460,7 +482,7 @@ describe("createCriticalStop", () => {
       noteHealthResponse(readyHealth);
     });
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     const action = await findByTestId(root, "critical-stop-secondary");
@@ -484,7 +506,7 @@ describe("createCriticalStop", () => {
     recoveryClient = { restoreRecoverySnapshot, resetStore };
     confirmDestructive.mockResolvedValue(false);
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     (await findByTestId(root, "critical-stop-secondary")).click();
@@ -503,7 +525,7 @@ describe("createCriticalStop", () => {
     });
     restartAppBackend.mockRejectedValueOnce(new Error("restart failed"));
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     (await findByTestId(root, "critical-stop-secondary")).click();
@@ -529,7 +551,7 @@ describe("createCriticalStop", () => {
       noteHealthResponse(readyHealth);
     });
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     (await findByTestId(root, "critical-stop-secondary")).click();
@@ -549,7 +571,7 @@ describe("createCriticalStop", () => {
     );
     restartAppBackend.mockRejectedValueOnce(new Error("restart failed"));
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     (await findByTestId(root, "critical-stop-secondary")).click();
@@ -579,7 +601,7 @@ describe("createCriticalStop", () => {
       noteHealthResponse(readyHealth);
     });
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     (await findByTestId(root, "critical-stop-primary")).click();
@@ -594,7 +616,7 @@ describe("createCriticalStop", () => {
   it("saves the diagnostics bundle from a host-declared stop", async () => {
     setPreflightReport(BLOCKED_REPORT);
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     const save = (await findByTestId(
@@ -615,7 +637,7 @@ describe("createCriticalStop", () => {
     saveDiagnosticsBundle.mockResolvedValue({ kind: "failed", detail: "disk full" });
     setPreflightReport(BLOCKED_REPORT);
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     (await findByTestId(root, "critical-stop-secondary")).click();
@@ -634,7 +656,7 @@ describe("createCriticalStop", () => {
     saveDiagnosticsBundle.mockResolvedValue({ kind: "cancelled" });
     setPreflightReport(BLOCKED_REPORT);
     const { appStore, rendered } = mount();
-    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setSidecarStatus("connected"));
 
     const root = rendered.baseElement as HTMLElement;
     (await findByTestId(root, "critical-stop-secondary")).click();

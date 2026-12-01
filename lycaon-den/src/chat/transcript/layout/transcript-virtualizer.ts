@@ -3,6 +3,8 @@ import { createTranscriptRowMeasurements, type RowSize } from "./transcript-row-
 import {
   createTranscriptRunwayBudget,
   measureTranscriptResidentRows,
+  transcriptUnmountedSpace,
+  type TranscriptUnmountedSpace,
   type TranscriptRunwayState,
   type TranscriptUnloadedOrds,
 } from "../history/transcript-runway.ts";
@@ -13,7 +15,7 @@ import {
   type VirtualizerOptions,
 } from "@tanstack/virtual-core";
 import { createElementVirtualizer } from "../../../layout/element-virtualizer.ts";
-import { batch, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { observeSharedContentBox } from "../../../layout/shared-resize-observer.ts";
 import { bufferedVirtualRange } from "../../../layout/virtual-runway.ts";
 import { scrollportMotionForViewport } from "../../../platform/scrolling/scrollport-motion.ts";
@@ -149,29 +151,14 @@ export type MeasuredTranscriptVirtualizer = TranscriptVirtualizer & {
   ) => { firstIndex: number; lastIndex: number } | null;
 };
 
-export type TranscriptUnmountedSpace = {
-  beforePx: number;
-  afterPx: number;
-};
-
-function nonNegativeFinite(value: number): number {
-  return Number.isFinite(value) ? Math.max(0, value) : 0;
-}
-
-/** Unmounted space keeps the end sentinel at the full transcript height. */
-export function transcriptUnmountedSpace(
-  rows: readonly Pick<VirtualItem, "start" | "end">[],
-  totalSize: number,
-  originPx = 0,
-): TranscriptUnmountedSpace {
-  const total = nonNegativeFinite(totalSize);
-  const first = rows[0];
-  const last = rows[rows.length - 1];
-  if (!first || !last) return { beforePx: 0, afterPx: total };
-  return {
-    beforePx: nonNegativeFinite(first.start - originPx),
-    afterPx: nonNegativeFinite(total - nonNegativeFinite(last.end - originPx)),
-  };
+export function createTranscriptRunwaySpace(
+  rows: () => readonly Pick<VirtualItem, "start" | "end">[],
+  totalSize: () => number,
+  origin: () => number,
+): () => TranscriptUnmountedSpace {
+  return createMemo(() => transcriptUnmountedSpace(rows(), totalSize(), origin()), {
+    equals: (a, b) => a.beforePx === b.beforePx && a.afterPx === b.afterPx,
+  });
 }
 
 /** Initial tail offset in the shared scrollport. */
@@ -575,7 +562,6 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
   // Key changes invalidate memoized row measurements.
   const itemKeys = createMemo(
     () => opts.items().map((item) => item.key),
-    [] as (string | number)[],
     {
       equals: (a, b) => a.length === b.length && a.every((key, i) => key === b[i]),
     },
@@ -693,9 +679,7 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
     }
     measurementDepth++;
     try {
-      batch(() => {
-        for (const { index, size } of sizes) virtualizer.resizeItem(index, size);
-      });
+      for (const { index, size } of sizes) virtualizer.resizeItem(index, size);
     } finally {
       measurementDepth--;
       if (measurementDepth === 0) measurementAnchorIndex = undefined;

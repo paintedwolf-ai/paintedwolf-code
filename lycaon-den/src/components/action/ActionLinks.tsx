@@ -1,4 +1,4 @@
-import { Index, Match, Show, Switch, createMemo } from "solid-js";
+import { For, Match, Show, Switch, createMemo } from "solid-js";
 import type { ActionLink, ActionOpener, BriefingEvidenceRef } from "../../api/types.ts";
 import type { CardAction } from "../../chat/action/action-merge.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
@@ -74,7 +74,7 @@ export function ActionLinks(props: Props) {
       return [{ label, document: toolContentDocument(identity, { ...record, label }) }];
     });
   };
-  const opener = createMemo(() => props.action.opener, undefined, { equals: sameShape });
+  const opener = createMemo(() => props.action.opener, { equals: sameShape });
   // The call's output as a chat attachment, citing its session and call.
   const outputRef = createMemo(() => chatRefForToolRaw({
     projectId: props.projectId?.trim() ?? "", sessionId: props.sessionId?.trim() ?? "",
@@ -82,11 +82,11 @@ export function ActionLinks(props: Props) {
   }));
   return (
     <nav class="den-action-card__links" aria-label="Activity records" data-testid="action-links"
-      draggable={outputRef() ? true : undefined} onDragStart={(event) => startChatAttachmentDrag(event, outputRef())}>
-      <Index each={links()}>
+      draggable={outputRef() ? "true" : undefined} onDragStart={(event) => startChatAttachmentDrag(event, outputRef())}>
+      <For each={links()} keyed={false}>
         {(link) => {
           // Descriptors arrive as new objects on every update; a link stays mounted while it opens the same record.
-          const record = createMemo(() => targetRecord(link()), undefined, { equals: sameShape });
+          const record = createMemo(() => targetRecord(link()), { equals: sameShape });
           return (
             <Show when={record()} keyed>
               {(shown) => (
@@ -97,7 +97,7 @@ export function ActionLinks(props: Props) {
             </Show>
           );
         }}
-      </Index>
+      </For>
       <Show when={hostDecisions(props.part)} keyed>
         {(text) => (
           <ToolContentLink short label="Host decisions" testId="command-activity-decisions"

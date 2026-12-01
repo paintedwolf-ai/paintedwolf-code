@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
 import { attachThemedViewportScrollbar } from "../../platform/scrolling/themed-scrollbars.ts";
 import { DEN_SCROLLPORT_AXIS_ATTR, DEN_SCROLLPORT_CLASS, DEN_SCROLLPORT_CONTENT_CLASS, DEN_SCROLLPORT_VIEWPORT_CLASS } from "../../platform/scrolling/scrollport-frame-dom.ts";
 import { WorkflowStartProposalCard } from "../workflow/WorkflowStartProposalCard.tsx";
@@ -51,6 +51,30 @@ export function ChatViewTranscript(options: TranscriptOptions) {
   const { streamEl, setStreamEl } = options.runtime;
   const { workers, spanBlocks, presentation, chatLive, activeRun } = options.activity;
   const { recovery, turnHasProgress, retryLastAsk, keepGoingLastAsk, rewindAndRetryLastAsk } = options.recoveryState;
+  const [viewportEl, setViewportEl] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
+  createEffect(viewportEl, el => {
+    if (!el) return;
+    let current = true;
+    let detachScrollbar: (() => void) | undefined;
+    queueMicrotask(() => {
+      const frame = el.parentElement;
+      if (!current || !el.isConnected || !(frame instanceof HTMLDivElement)) return;
+      const body = el.querySelector<HTMLElement>(".den-chat-stream-body");
+      detachScrollbar = attachThemedViewportScrollbar(frame, el, {
+        axis: "y",
+        ...(body ? { extent: body } : {}),
+      });
+      // Stream publication follows motion-controller attachment.
+      viewport.attachStream(el);
+      setStreamEl(el);
+    });
+    return () => untrack(() => {
+      current = false;
+      if (streamEl() === el) setStreamEl(undefined);
+      if (viewport.stream() === el) viewport.attachStream(null);
+      detachScrollbar?.();
+    }, false);
+  });
   // Block writes a global deny and mirrors it optimistically.
   const [blockedHosts, setBlockedHosts] = createSignal<ReadonlySet<string>>(
     new Set(),
@@ -129,31 +153,12 @@ export function ChatViewTranscript(options: TranscriptOptions) {
             >
             <div
               class={`${DEN_SCROLLPORT_VIEWPORT_CLASS} den-chat-stream`}
-              ref={(el) => {
-                let detachScrollbar: (() => void) | undefined;
-                queueMicrotask(() => {
-                  const frame = el.parentElement;
-                  if (!el.isConnected || !(frame instanceof HTMLDivElement)) return;
-                  const body = el.querySelector<HTMLElement>(".den-chat-stream-body");
-                  detachScrollbar = attachThemedViewportScrollbar(frame, el, {
-                    axis: "y",
-                    ...(body ? { extent: body } : {}),
-                  });
-                  // Stream publication follows motion-controller attachment.
-                  viewport.attachStream(el);
-                  setStreamEl(el);
-                });
-                onCleanup(() => {
-                  if (streamEl() === el) setStreamEl(undefined);
-                  if (viewport.stream() === el) viewport.attachStream(null);
-                  detachScrollbar?.();
-                });
-              }}
+              ref={setViewportEl}
               data-testid="chat-stream"
               data-session-id={props.sessionId}
             >
               <div class={`${DEN_SCROLLPORT_CONTENT_CLASS} den-chat-stream-body`}>
-                <NetworkActionContext.Provider value={networkActions}>
+                <NetworkActionContext value={networkActions}>
                   <Show when={presentation()?.sessionId} keyed>{owner => (
                     <ChatDestinationScope destination={chatDestinationOf(props.projectId, owner)}>
                       <ChatSpanBlocks
@@ -207,7 +212,7 @@ export function ChatViewTranscript(options: TranscriptOptions) {
                       />
                     </ChatDestinationScope>
                   )}</Show>
-                </NetworkActionContext.Provider>
+                </NetworkActionContext>
               </div>
             </div>
             </div>

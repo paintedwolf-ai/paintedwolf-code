@@ -1,4 +1,4 @@
-import { batch, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
   CodeScan,
@@ -150,18 +150,18 @@ export function useSecurityFindingsActions(options: UseSecurityFindingsActionsOp
         }),
         contextAction("ignoreRules", {
           testId: "ledger-open-catalog",
-          onSelect: () => batch(options.onOpenCatalog),
+          onSelect: options.onOpenCatalog,
         }),
         contextAction("scanRuns", {
           testId: "ledger-open-runs",
-          onSelect: () => batch(options.onOpenRuns),
+          onSelect: options.onOpenRuns,
         }),
       ];
     }
     const items: ContextMenuItem[] = [
       contextAction("backToFindings", {
         testId: "scans-back-to-ledger",
-        onSelect: () => batch(options.onBackToLedger),
+        onSelect: options.onBackToLedger,
       }),
       contextAction("exportSarif", {
         testId: "scans-export-run-sarif",

@@ -51,9 +51,9 @@ import {
   openVerifiedFileTarget,
 } from "./file-open-target.ts";
 import {
-  adoptFilesWorkspaceRoots,
   resetWorkspaceRootCheckoutsForTests,
 } from "./files-checkout-scope.ts";
+import { adoptFilesWorkspaceRoots } from "./adopt-files-workspace-roots.ts";
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const ROOT_ID = "22222222-2222-4222-8222-222222222222";
@@ -793,7 +793,7 @@ describe("WT06 checkout and revision open targets", () => {
     ));
 
     fireEvent.click(screen.getByTestId("git-count"));
-    fireEvent.click(screen.getByTestId("git-file-diff"));
+    fireEvent.click(await screen.findByTestId("git-file-diff"));
 
     await waitFor(() => {
       expect(getGitDiff).toHaveBeenCalledWith(

@@ -223,12 +223,9 @@ export function DenSelect(props: Props) {
     }
   };
 
-  createEffect(() => {
-    if (!open()) return;
-    queueMicrotask(() => {
-      focusActive();
-    });
-  });
+  createEffect(open, (isOpen) => {
+    if (isOpen) queueMicrotask(focusActive);
+  }, { schedule: true });
 
   onCleanup(() => {
     if (typeaheadTimer) clearTimeout(typeaheadTimer);
@@ -252,7 +249,7 @@ export function DenSelect(props: Props) {
         aria-label={props["aria-label"]}
         aria-describedby={props["aria-describedby"]}
         aria-haspopup="listbox"
-        aria-expanded={open()}
+        aria-expanded={open() ? "true" : "false"}
         aria-controls={open() ? listboxId() : undefined}
         onClick={() => (open() ? close() : show())}
         onKeyDown={onKeyDown}
@@ -301,14 +298,13 @@ export function DenSelect(props: Props) {
                     </Show>
                     <div
                       id={optionId(index())}
-                      class="den-select__option"
-                      classList={{
+                      class={["den-select__option", {
                         "den-select__option--active": active() === index(),
-                      }}
+                      }]}
                       role="option"
                       data-testid={props["data-testid"] ? `${props["data-testid"]}-option-${option.value}` : `den-select-option-${option.value}`}
-                      aria-selected={currentValue() === option.value}
-                      aria-disabled={disabled() || option.disabled || undefined}
+                      aria-selected={currentValue() === option.value ? "true" : "false"}
+                      aria-disabled={disabled() || option.disabled ? "true" : undefined}
                       data-option-index={index()}
                       data-value={option.value}
                       onPointerMove={() => {

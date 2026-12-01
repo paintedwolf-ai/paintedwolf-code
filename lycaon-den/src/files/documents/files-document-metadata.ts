@@ -1,7 +1,7 @@
 import { documentOutbox } from "./document-outbox.ts";
 import { itemWindowViews, itemWindowInventoryReady } from "../../platform/windows/item-windows.ts";
 import { isTauriRuntime } from "../../platform/runtime.ts";
-import { createEffect, onCleanup, untrack } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
 import { applyFilesBufferDocumentStatus, markFilesDocumentUnavailable, projectFilesState } from "./files-buffer-state.ts";
@@ -63,6 +63,7 @@ export function createFileDocumentMetadata(projectId: string, client: () => Lyca
     return publishing;
   };
   const schedule = (): void => {
+    if (disposed) return;
     void (async () => {
       if (!isTauriRuntime() && typeof navigator !== "undefined" && navigator.locks?.query) {
         await prepareClientIdentity();
@@ -77,19 +78,25 @@ export function createFileDocumentMetadata(projectId: string, client: () => Lyca
   };
   const republish = (): void => { acknowledged = ""; schedule(); };
   publishers.set(projectId, republish);
-  let wasReachable = true;
-  createEffect(() => {
-    client();
-    // After an outage the host may have swept this window's marks; the same set publishes again.
-    const up = reachable();
-    if (up && !wasReachable) acknowledged = "";
-    wasReachable = up;
-    retainedClients = isTauriRuntime() && itemWindowInventoryReady()
-      ? [...new Set(["window:main", clientIdentity(), ...itemWindowViews().map(view => `window:${view.label}`)])].sort()
-      : undefined;
-    desired = [...new Set(Object.values(projectFilesState(projectId).byKey).flatMap(buffer => buffer.documentId ? [buffer.documentId] : []))].sort();
-    untrack(schedule);
-  });
+  createEffect(
+    () => {
+      void client();
+      return {
+        reachable: reachable(),
+        retainedClients: isTauriRuntime() && itemWindowInventoryReady()
+          ? [...new Set(["window:main", clientIdentity(), ...itemWindowViews().map(view => `window:${view.label}`)])].sort()
+          : undefined,
+        desired: [...new Set(Object.values(projectFilesState(projectId).byKey).flatMap(buffer => buffer.documentId ? [buffer.documentId] : []))].sort(),
+      };
+    },
+    (inputs, previous) => {
+      // The host may sweep this window's marks during an outage.
+      if (inputs.reachable && previous?.reachable === false) acknowledged = "";
+      retainedClients = inputs.retainedClients;
+      desired = inputs.desired;
+      queueMicrotask(schedule);
+    },
+  );
   const timer = setInterval(schedule, 15_000);
   onCleanup(() => {
     disposed = true;

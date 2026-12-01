@@ -1,6 +1,6 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EditorDocumentChanges } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -86,6 +86,7 @@ describe("recent edits presentation", () => {
     await vi.advanceTimersByTimeAsync(0);
     fireEvent.click(assertNamedControl(screen.getByTestId("earlier-edits"), "button"));
     setDocumentId("other");
+    flush();
     expect(screen.queryByTestId("document-change-author")?.textContent).not.toBe("From First edit · turn 1");
     await vi.advanceTimersByTimeAsync(0);
     earlier.resolve(page("Old page"));

@@ -1,5 +1,5 @@
 import { type ShellScope } from "./shell-scope.ts";
-import { createEffect, createMemo } from "solid-js";
+import { createEffect, createMemo, untrack } from "solid-js";
 import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { type WindowSubject } from "../../platform/windows/window-subject.ts";
 import { isContextNavItemId } from "../../settings/editor/context-nav-prefs.ts";
@@ -81,43 +81,34 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
     });
   };
 
+  const fileSubject = itemSubject?.kind === "file" ? itemSubject : null;
   let itemFileOpened = false;
   createEffect(() => {
-    if (
-      itemFileOpened ||
-      itemSubject?.kind !== "file" ||
-      appStore.state.sidecarStatus !== "connected"
-    ) {
-      return;
-    }
-    // Subject hydration retriggers navigation.
-    const project = projects.byId(itemSubject.projectId);
-    if (!project) return;
-    // Files mounts after its project is bound.
-    if (shell.state.activeProjectId !== itemSubject.projectId) {
-      shell.beginStageSwitch({
-        projectId: itemSubject.projectId,
-        kind: "cross-project",
-      });
-    }
+    if (!fileSubject || itemFileOpened || appStore.state.sidecarStatus !== "connected") return;
+    return projects.byId(fileSubject.projectId);
+  }, (project) => {
+    if (!project || !fileSubject || itemFileOpened) return;
     itemFileOpened = true;
-    void (async () => {
+    void untrack(async () => {
+      // Bind the project before the Files stage mounts.
+      if (shell.state.activeProjectId !== fileSubject.projectId) {
+        shell.beginStageSwitch({ projectId: fileSubject.projectId, kind: "cross-project" });
+      }
       const resolved = resolveSourceRequest(
         {
-          projectId: itemSubject.projectId,
-          rootId: itemSubject.rootId,
-          path: itemSubject.path,
+          projectId: fileSubject.projectId,
+          rootId: fileSubject.rootId,
+          path: fileSubject.path,
           intent: "permanent",
         },
         () => ({
-          roots: project.roots.filter((root) => root.id === itemSubject.rootId),
+          roots: project.roots.filter((root) => root.id === fileSubject.rootId),
         }),
       );
       if (resolved.status !== "resolved") {
         itemFileOpened = false;
         return;
       }
-      // Mount Files while its requested document loads.
       openStage("files");
       openSourceInFilesStage({
         request: resolved.request,
@@ -125,32 +116,27 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
           project.roots.find((root) => root.id === rootId)?.label ?? rootId,
         navigate: () => openStage("files"),
       });
-    })().catch((err) => {
+    }).catch((err) => {
       itemFileOpened = false;
       console.debug("[item-window] open file failed", err);
     });
-  });
+  }, { schedule: true });
 
+  const contextSubject = itemSubject?.kind === "context" ? itemSubject : null;
   let itemContextOpened = false;
   createEffect(() => {
-    if (
-      itemContextOpened ||
-      itemSubject?.kind !== "context" ||
-      appStore.state.sidecarStatus !== "connected"
-    ) {
-      return;
-    }
-    // Registry hydration retriggers peer project binding.
-    if (!projects.byId(itemSubject.projectId)) return;
+    if (!contextSubject || itemContextOpened || appStore.state.sidecarStatus !== "connected") return false;
+    return projects.byId(contextSubject.projectId) != null;
+  }, (projectReady) => {
+    if (!projectReady || !contextSubject || itemContextOpened) return;
     itemContextOpened = true;
-    if (shell.state.activeProjectId !== itemSubject.projectId) {
-      shell.beginStageSwitch({
-        projectId: itemSubject.projectId,
-        kind: "cross-project",
-      });
-    }
-    openStage(itemSubject.stageId as ContextNavItemId);
-  });
+    untrack(() => {
+      if (shell.state.activeProjectId !== contextSubject.projectId) {
+        shell.beginStageSwitch({ projectId: contextSubject.projectId, kind: "cross-project" });
+      }
+      openStage(contextSubject.stageId as ContextNavItemId);
+    });
+  }, { schedule: true });
 
   const sessionWindowViewNumbers = createMemo(() => {
     const numbers = new Map<string, number[]>();

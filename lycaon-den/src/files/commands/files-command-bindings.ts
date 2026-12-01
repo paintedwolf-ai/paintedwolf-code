@@ -13,7 +13,7 @@ import { createVersionNavigation } from "../history/version-navigation.ts";
 import { createSourceHistoryCommands } from "../history/project-files-history.ts";
 import { createFilesTreeReveal } from "../tree/files-tree-reveal.ts";
 import type { EditorView } from "@codemirror/view";
-import { createEffect, onCleanup, onMount } from "solid-js";
+import { createEffect } from "solid-js";
 import { editorIndentStylePref, editorIndentWidthPref } from "../../settings/editor/editor-prefs.ts";
 import { attachDispatcher, registerCommandHandler } from "../../shortcuts/dispatcher.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
@@ -78,9 +78,12 @@ export function bindFilesCommands(options: CommandBindings): void {
     buildEditorActionContext, abortEditorAction } = editorActions;
   // Retained views stay mounted; only an active one answers commands.
   const presence = useResidentPresence();
-  createEffect(() => {
-    if (presence() !== "active") return;
-    const on = (id: string, run: Parameters<typeof registerCommandHandler>[1]) => onCleanup(registerCommandHandler(id, run));
+  createEffect(presence, (phase) => {
+    if (phase !== "active") return;
+    const releases: Array<() => void> = [];
+    const on = (id: string, run: Parameters<typeof registerCommandHandler>[1]) => {
+      releases.push(registerCommandHandler(id, run));
+    };
     // Editor commands act on the active text editor; edits also need it writable.
     const withEditor = (run: (view: EditorView) => unknown, edits = false) => () => {
       const buf = activeBuffer();
@@ -262,10 +265,14 @@ export function bindFilesCommands(options: CommandBindings): void {
     for (const id of EDITOR_EDITING_COMMAND_IDS) on(id, withEditor((view) => EDITOR_COMMAND_IMPL[id](view), true));
     on("editor.convertIndentationToSpaces", convertIndent("spaces"));
     on("editor.convertIndentationToTabs", convertIndent("tabs"));
+    return () => { for (const release of releases) release(); };
   });
-  onMount(() => {
-    onCleanup(attachDispatcher());
-    onCleanup(abortEditorAction);
+  createEffect(() => true, () => {
+    const detach = attachDispatcher();
+    return () => {
+      detach();
+      abortEditorAction();
+    };
   });
 
 }

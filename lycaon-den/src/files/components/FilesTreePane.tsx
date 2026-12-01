@@ -1,11 +1,12 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { LycaonClient } from "../../api/client.ts";
 import { BrowseSegmented } from "../../components/browse/BrowseSegmented.tsx";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
 import { Scrollport } from "../../components/primitives/Scrollport.tsx";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
 import { SidebarScopePicker } from "../../components/project/SidebarScopePicker.tsx";
-import { bindLayoutBand, LAYOUT_BAND_SCALES } from "../../layout/layout-bands.ts";
+import { createLayoutBandRef, LAYOUT_BAND_SCALES } from "../../layout/layout-bands.ts";
 import { tauriDragRegionProps } from "../../platform/runtime.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { chromeProps } from "../../styling/ui-chrome.ts";
@@ -39,10 +40,11 @@ export function FilesTreePane(props: {
   tree: JSX.Element;
 }) {
   const hiddenPane = (mode: string) => props.paneMode !== mode;
+  const treeBandRef = createLayoutBandRef(LAYOUT_BAND_SCALES.filesTree);
   return (
     <div
       class="den-files-tree-pane"
-      ref={(el) => bindLayoutBand(el, LAYOUT_BAND_SCALES.filesTree)}
+      ref={treeBandRef}
       data-testid="files-tree-pane"
       hidden={props.hidden}
       style={props.style}
@@ -128,20 +130,19 @@ export function FilesTreePane(props: {
           }}
           contentClass="den-files-tree-body"
           hidden={hiddenPane("review") ? true : undefined}
-          aria-hidden={hiddenPane("review")}
+          aria-hidden={hiddenPane("review") ? "true" : "false"}
           inert={hiddenPane("review") ? true : undefined}
           data-testid="files-review-scroll"
         >
           {props.review}
         </Scrollport>
         <div
-          class="den-files-tree-body__pane den-files-tree-scroll-frame"
-          {...chromeProps()}
-          classList={{
+          class={["den-files-tree-body__pane den-files-tree-scroll-frame", {
             "den-files-tree-body__pane--hidden": hiddenPane("files"),
-          }}
+          }]}
+          {...chromeProps()}
           hidden={hiddenPane("files") ? true : undefined}
-          aria-hidden={hiddenPane("files")}
+          aria-hidden={hiddenPane("files") ? "true" : "false"}
           inert={hiddenPane("files") ? true : undefined}
           data-testid="files-tree-scroll-frame"
         >

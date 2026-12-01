@@ -1,5 +1,5 @@
 import { DEFAULT_HOME_SECTION, type HomeSection } from "../../home/home-model.ts";
-import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createSignal, createStore, onCleanup } from "solid-js";
 import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
 import { DEFAULT_PROJECT_CONTEXT_SECTION, DEFAULT_SETTINGS_SECTION, type AdvancedSettingsTab, type GeneralSettingsTab, type ProjectContextSection, type SettingsSection } from "../../settings/settings-nav-model.ts";
@@ -27,19 +27,27 @@ export function createShellNavigationState(
   revealContext: () => void = () => {},
 ) {
   const [homeSection, setHomeSection] = createSignal<HomeSection>(DEFAULT_HOME_SECTION);
-  const [nav, setNavForeground] = createSignal<Nav>("projects");
+  let current = { foreground: "projects" as Nav, layoutRaised: false };
+  const [published, publish] = createStore(current);
+  const updateNavigation = (patch: Partial<typeof current>) => {
+    current = { ...current, ...patch };
+    publish((next) => { Object.assign(next, patch); });
+  };
+  // Navigation actions can compose before Solid publishes the next frame.
+  const nav = () => { void published.foreground; return current.foreground; };
   const navigationIntent = createPresentationIntent();
   onCleanup(navigationIntent.dispose);
-  createEffect(on(activeProjectId, navigationIntent.cancel));
+  createEffect(activeProjectId, navigationIntent.cancel, { defer: true });
   let settingsReturnFocus: HTMLElement | null = null;
   let settingsReturnNav: Nav = "projects";
   /** Layout and Settings share one tray slot. */
-  const [layoutTrayRaised, setLayoutTrayRaised] = createSignal(false);
-  const dockTray = (): NavDockTray =>
-    navDockTray({
+  const dockTray = (): NavDockTray => {
+    void published.layoutRaised;
+    return navDockTray({
       settingsForeground: nav() === "settings",
-      layoutRaised: layoutTrayRaised(),
+      layoutRaised: current.layoutRaised,
     });
+  };
 
   const setNav = (next: Nav) => {
     navigationIntent.cancel();
@@ -50,8 +58,8 @@ export function createShellNavigationState(
         ? document.activeElement
         : null;
     }
-    if (next === "settings") setLayoutTrayRaised(false);
-    return setNavForeground(next);
+    updateNavigation(next === "settings" ? { foreground: next, layoutRaised: false } : { foreground: next });
+    return next;
   };
 
   // Routed visits retain a return target until navigation leaves the stage.
@@ -65,7 +73,9 @@ export function createShellNavigationState(
   };
   createEffect(() => {
     const record = routedReturn();
-    if (record && nav() !== record.stage) setRoutedReturn(null);
+    return record != null && nav() !== record.stage;
+  }, (leftStage) => {
+    if (leftStage) setRoutedReturn(null);
   });
 
   const [settingsSection, setSettingsSection] = createSignal<SettingsSection>(DEFAULT_SETTINGS_SECTION);
@@ -89,9 +99,9 @@ export function createShellNavigationState(
 
   const openLayoutTray = () => {
     if (nav() === "settings") setNav("projects");
-    setLayoutTrayRaised(true);
+    updateNavigation({ layoutRaised: true });
   };
-  const closeLayoutTray = () => setLayoutTrayRaised(false);
+  const closeLayoutTray = () => updateNavigation({ layoutRaised: false });
   const toggleLayoutTray = () => {
     if (dockTray() === "layout") closeLayoutTray();
     else openLayoutTray();

@@ -14,9 +14,17 @@ import {
   type ComposerPendingAttachment,
 } from "./composer-attachments.ts";
 
-const [bySession, setBySession] = createSignal<
-  Record<string, ComposerPendingAttachment[]>
->({});
+type AttachmentsBySession = Record<string, ComposerPendingAttachment[]>;
+let bySession: AttachmentsBySession = {};
+const [attachmentRevision, bumpAttachmentRevision] = createSignal(0);
+
+function setBySession(update: (previous: AttachmentsBySession) => AttachmentsBySession): void {
+  const next = update(bySession);
+  if (next === bySession) return;
+  // Budget and duplicate checks must see all edits staged in this turn.
+  bySession = next;
+  bumpAttachmentRevision(revision => revision + 1);
+}
 
 /** Reactive pending attachments for a session (empty when none). */
 export function pendingAttachmentsForSession(
@@ -24,7 +32,8 @@ export function pendingAttachmentsForSession(
 ): ComposerPendingAttachment[] {
   const id = sessionId?.trim();
   if (!id) return [];
-  return bySession()[id] ?? [];
+  attachmentRevision();
+  return bySession[id] ?? [];
 }
 
 function addResult(
@@ -81,7 +90,7 @@ export function addPendingAttachments(
     for (const attachment of attachments) revokeComposerAttachment(attachment);
     return { ok: false, reason: "Choose a chat before attaching." };
   }
-  const current = bySession()[id] ?? [];
+  const current = bySession[id] ?? [];
   const additions: ComposerPendingAttachment[] = [];
   const duplicates: ComposerPendingAttachment[] = [];
   for (const attachment of attachments) {
@@ -161,9 +170,9 @@ export function clearPendingAttachments(
 
 /** Reset module state between test cases. */
 export function resetComposerAttachmentsForTests(): void {
-  const snap = bySession();
+  const snap = bySession;
   for (const list of Object.values(snap)) {
     for (const att of list) revokeComposerAttachment(att);
   }
-  setBySession({});
+  setBySession(() => ({}));
 }

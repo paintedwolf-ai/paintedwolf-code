@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { render, cleanup, screen, fireEvent } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createReaderFacts } from "./source-reader-facts.tsx";
@@ -59,40 +60,40 @@ describe("createReaderFacts", () => {
       return facts.card;
     });
 
-    facts.show(editor, 1, cell1.cell, false);
+    flush(() => facts.show(editor, 1, cell1.cell, false));
     expect(cell1.cell.classList.contains("is-open")).toBe(true);
     expect(cell1.button.getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByRole("dialog")).toBeTruthy();
 
-    facts.show(editor, 1, cell1.cell, false);
+    flush(() => facts.show(editor, 1, cell1.cell, false));
     expect(cell1.cell.classList.contains("is-open")).toBe(false);
     expect(cell1.button.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    facts.show(editor, 1, cell1.cell, false);
-    facts.show(editor, 1, cell1.cell, true);
+    flush(() => facts.show(editor, 1, cell1.cell, false));
+    flush(() => facts.show(editor, 1, cell1.cell, true));
     expect(cell1.cell.classList.contains("is-open")).toBe(true);
     expect(cell1.button.getAttribute("aria-expanded")).toBe("true");
 
-    facts.show(editor, 2, cell2.cell, false);
+    flush(() => facts.show(editor, 2, cell2.cell, false));
     expect(cell1.cell.classList.contains("is-open")).toBe(false);
     expect(cell1.button.getAttribute("aria-expanded")).toBe("false");
     expect(cell2.cell.classList.contains("is-open")).toBe(true);
     expect(cell2.button.getAttribute("aria-expanded")).toBe("true");
 
-    facts.hide();
+    flush(() => facts.hide());
     expect(cell2.cell.classList.contains("is-open")).toBe(false);
     expect(cell2.button.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    facts.show(editor, 1, cell1.cell, true);
+    flush(() => facts.show(editor, 1, cell1.cell, true));
     const rowButton = document.querySelector<HTMLButtonElement>(".files-line-facts__row")!;
     rowButton.focus();
     fireEvent.keyDown(rowButton, { key: "Escape" });
     expect(document.activeElement).toBe(cell1.button);
     expect(cell1.cell.classList.contains("is-open")).toBe(false);
 
-    facts.show(editor, 2, cell2.cell, false);
+    flush(() => facts.show(editor, 2, cell2.cell, false));
     fireEvent.click(document.querySelector<HTMLButtonElement>(".files-line-facts__row")!);
     expect(activate).toHaveBeenCalledWith(expect.objectContaining({ session_id: "session-2" }), 2);
     expect(cell2.cell.classList.contains("is-open")).toBe(false);
@@ -117,10 +118,10 @@ describe("createReaderFacts", () => {
       return facts.card;
     });
 
-    facts.show(editor, 1, cell1.cell, false);
+    flush(() => facts.show(editor, 1, cell1.cell, false));
     expect(cell1.button.getAttribute("aria-expanded")).toBe("true");
 
-    facts.show(editor, 2, cell2.cell, false);
+    flush(() => facts.show(editor, 2, cell2.cell, false));
     expect(cell1.cell.classList.contains("is-open")).toBe(false);
     expect(cell1.button.getAttribute("aria-expanded")).toBe("false");
   });

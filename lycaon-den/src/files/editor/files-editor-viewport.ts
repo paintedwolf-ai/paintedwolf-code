@@ -10,7 +10,7 @@ import { documentSynchronization } from "../documents/document-editor-binding.ts
 import { editorReplica } from "../documents/editor-document.ts";
 import { Compartment, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createMemo, on, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, untrack } from "solid-js";
 import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
 import { modPressed } from "../../shortcuts/platform.ts";
 import {
@@ -102,24 +102,14 @@ export function createFilesEditorViewport({ projectId: currentProjectId, buffer,
     && (buffer().baseSha256 != null || !!filesBufferText(buffer())));
 
   // Buffer identity controls view lifetime; editability updates separately.
-  createEffect(on([
-    () => currentProjectId(),
-    () => buffer().key,
-    () => buffer().path,
-    editorReady,
-    live,
-  ], () => {
-    if (!live()) return;
-    const key = buffer().key;
-    const path = buffer().path;
-    if (buffer().loadError) return;
-    if (buffer().baseSha256 == null && !filesBufferText(buffer())) return;
-    const el = hostElement();
-    if (!el) return;
+  createEffect(() => live() && editorReady() ? {
+    projectId: currentProjectId(), key: buffer().key, path: buffer().path, host: hostElement(),
+  } : undefined, (scope) => untrack(() => {
+    if (!scope?.host) return;
+    const { projectId, key, path, host: el } = scope;
     const canEdit = untrack(() => editable());
     const draft = untrack(() => filesBufferText(buffer()));
     const prefs = untrack(() => currentDisplayPrefs(buffer()));
-    const projectId = currentProjectId();
     const initialPretty = untrack(() => prettyConfigFor(buffer(), editorPrettyPref()));
 
     const wireHandlers = (handlers: SourceEditorHandlers) => {
@@ -283,7 +273,7 @@ export function createFilesEditorViewport({ projectId: currentProjectId, buffer,
         }, el);
       }
     }
-    onCleanup(() => {
+    return () => untrack(() => {
       cancelChrome?.();
       setChromeReady(false);
       flushFilesDraftSyncFor(projectId, key);
@@ -300,46 +290,31 @@ export function createFilesEditorViewport({ projectId: currentProjectId, buffer,
         return;
       }
       destroyFilesEditor(projectId, key, { dropHandlers: true });
-    });
-  }));
+    }, false);
+  }, false));
 
-  createEffect(() => {
-    const config = prettyConfigFor(buffer(), editorPrettyPref());
-    const v = editorView();
-    if (!v) return;
-    untrack(() => {
-      applyPrettyConfig(
-        v,
-        config,
-        [documentSynchronization.of(true)],
-      );
-    });
+  createEffect(() => ({
+    config: prettyConfigFor(buffer(), editorPrettyPref()),
+    view: editorView(),
+  }), ({ config, view }) => {
+    if (view) applyPrettyConfig(view, config, [documentSynchronization.of(true)]);
   });
 
   // Joining rebinds the document while preserving editor chrome.
-  createEffect(() => {
-    const replica = editorReplica(buffer().documentId);
-    const current = editorView();
-    if (!current) return;
-    untrack(() => {
-      const restore = replica && canRestoreFilesCollaborationView(current);
-      if (rebindFilesCollaboration(current, replica)) {
-        applyEditable(current, editable());
-        if (restore) tryRestoreBufferViewState(buffer(), current);
+  createEffect(() => ({ replica: editorReplica(buffer().documentId), view: editorView() }),
+    ({ replica, view }) => untrack(() => {
+      if (!view) return;
+      const restore = replica && canRestoreFilesCollaborationView(view);
+      if (rebindFilesCollaboration(view, replica)) {
+        applyEditable(view, editable());
+        if (restore) tryRestoreBufferViewState(buffer(), view);
       }
-    });
-  });
-
-  // Editability changes preserve the live caret, selection, and scroll.
-  createEffect(
-    on(
-      () => editable(),
-      (canEdit) => {
-        const v = binding.view;
-        if (v) applyEditable(v, canEdit);
-      },
-      { defer: true },
-    ),
+    }, false),
   );
 
+  // Editability changes preserve the live caret, selection, and scroll.
+  createEffect(editable, (canEdit, previous) => {
+    const view = binding.view;
+    if (previous !== undefined && view) untrack(() => applyEditable(view, canEdit), false);
+  });
 }

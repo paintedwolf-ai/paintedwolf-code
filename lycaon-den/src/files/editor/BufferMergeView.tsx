@@ -1,4 +1,4 @@
-import { Show, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
@@ -25,13 +25,14 @@ const mergeHostTheme = EditorView.theme({
 
 /** Editable merge view with chunk controls. */
 export function BufferMergeView(props: Props) {
-  let host: HTMLDivElement | undefined;
+  const [host, setHost] = createSignal<HTMLDivElement>();
   let view: EditorView | undefined;
 
-  onMount(() => {
-    if (!host) return;
+  createEffect(host, (element) => {
+    if (!element) return;
+    const model = untrack(() => props.model, false);
     const state = EditorState.create({
-      doc: props.model.mine,
+      doc: model.mine,
       extensions: [
         editorCspNonce(),
         history(),
@@ -48,7 +49,7 @@ export function BufferMergeView(props: Props) {
         ]),
         lineGutterExtension,
         unifiedMergeView({
-          original: props.model.theirs,
+          original: model.theirs,
           mergeControls: true,
           // Conflict diffs do not show provenance.
           gutter: false,
@@ -59,12 +60,11 @@ export function BufferMergeView(props: Props) {
         EditorView.editable.of(true),
       ],
     });
-    view = new EditorView({ state, parent: host });
-  });
-
-  onCleanup(() => {
-    view?.destroy();
-    view = undefined;
+    view = new EditorView({ state, parent: element });
+    return () => {
+      view?.destroy();
+      view = undefined;
+    };
   });
 
   const submit = async () => {
@@ -83,7 +83,7 @@ export function BufferMergeView(props: Props) {
           </span>
         </Show>
       </div>
-      <div class="den-files-merge__host" data-testid="files-buffer-merge-host" ref={host} />
+      <div class="den-files-merge__host" data-testid="files-buffer-merge-host" ref={element => { setHost(element); }} />
       <div class="den-files-merge__footer">
         <DenButton
           variant="primary"

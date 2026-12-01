@@ -1,4 +1,4 @@
-import { createSignal, on, createEffect, onCleanup } from "solid-js";
+import { createSignal, createEffect, onCleanup, untrack } from "solid-js";
 
 export const THINKING_LABEL_HOLD_MS = 5000;
 
@@ -102,11 +102,12 @@ export function createThinkingLabelHold(
 
   let wasImmediate = false;
   createEffect(
-    on(options.visible, (visible, prevVisible) => {
+    options.visible,
+    (visible, prevVisible) => {
       if (visible === prevVisible) return;
       if (!visible) wasImmediate = false;
-      engine.handleVisibilityChange(visible);
-    }),
+      untrack(() => engine.handleVisibilityChange(visible), false);
+    },
   );
   onCleanup(() => engine.dispose());
 

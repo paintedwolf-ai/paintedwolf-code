@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { SourceOperationStoppedError } from "../../api/source-operation.ts";
 import type { SourceOperationStatus } from "../../api/types.ts";
@@ -27,10 +27,11 @@ export function FileOperationStatus(props: Props) {
   const [retrying, setRetrying] = createSignal<Set<string>>(new Set());
   const [cancelling, setCancelling] = createSignal<Set<string>>(new Set());
   const requests = () => sourceOperationsFor(props.projectId);
-  createEffect(() => {
-    const client = props.client;
-    const projectId = props.projectId;
-    sourceOperationsResyncRevision();
+  createEffect(() => ({
+    client: props.client,
+    projectId: props.projectId,
+    revision: sourceOperationsResyncRevision(),
+  }), ({ client, projectId }) => {
     setDismissed(new Set<string>());
     setConnectionError(null);
     setActionError(null);
@@ -46,19 +47,19 @@ export function FileOperationStatus(props: Props) {
         ? "Connection interrupted. File operations continue on the host."
         : error instanceof Error ? error.message : "Could not read file operation status.");
     });
-    onCleanup(() => { disposed = true; });
+    return () => { disposed = true; };
   });
   // A completion counts once the operation was seen in an earlier state.
   const observed = new Map<string, string>();
-  createEffect(() => {
+  createEffect(requests, (entries) => {
     const completed: SourceOperationStatus[] = [];
-    for (const entry of requests()) {
+    for (const entry of entries) {
       const previous = observed.get(entry.operation_id);
       if (previous !== undefined && previous !== entry.state && entry.state === "completed") completed.push(entry);
     }
     observed.clear();
-    for (const entry of requests()) observed.set(entry.operation_id, entry.state);
-    for (const entry of completed) untrack(() => props.onComplete(entry));
+    for (const entry of entries) observed.set(entry.operation_id, entry.state);
+    for (const entry of completed) props.onComplete(entry);
   });
   const hasCompleted = () => requests().some((entry) => entry.state === "completed" && !dismissed().has(entry.operation_id));
   const now = useNow("second", hasCompleted);

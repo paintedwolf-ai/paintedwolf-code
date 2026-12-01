@@ -8,21 +8,27 @@ import { persistAppStateInBackground } from "../../store/app-state-background-wr
 
 const DEFAULT_MESSAGE_TIMES: DenMessageTimes = "hover";
 
-const [messageTimes, setMessageTimes] = createSignal<DenMessageTimes>(DEFAULT_MESSAGE_TIMES);
-const [defaultSessionMode, setDefaultSessionMode] = createSignal<SessionMode>("agent");
-const [prefsReady, setPrefsReady] = createSignal(false);
+const [reactiveMessageTimes, publishMessageTimes] = createSignal<DenMessageTimes>(DEFAULT_MESSAGE_TIMES);
+const [reactiveDefaultSessionMode, publishDefaultSessionMode] = createSignal<SessionMode>("agent");
+const [reactivePrefsReady, publishPrefsReady] = createSignal(false);
+let messageTimes: DenMessageTimes = DEFAULT_MESSAGE_TIMES;
+let defaultSessionMode: SessionMode = "agent";
+let prefsReady = false;
 
 export function chatPrefsReady(): boolean {
-  return prefsReady();
+  void reactivePrefsReady();
+  return prefsReady;
 }
 
 export function defaultSessionModePref(): SessionMode {
-  return defaultSessionMode();
+  void reactiveDefaultSessionMode();
+  return defaultSessionMode;
 }
 
 export async function saveDefaultSessionMode(mode: SessionMode): Promise<void> {
-  if (defaultSessionMode() === mode) return;
-  setDefaultSessionMode(mode);
+  if (defaultSessionMode === mode) return;
+  defaultSessionMode = mode;
+  publishDefaultSessionMode(mode);
   await persistAppStateInBackground({
     chat: { ...getAppStateSnapshot().chat, defaultSessionMode: mode },
   });
@@ -30,7 +36,8 @@ export async function saveDefaultSessionMode(mode: SessionMode): Promise<void> {
 
 /** When the person's own messages show their time. */
 export function messageTimesPref(): DenMessageTimes {
-  return messageTimes();
+  void reactiveMessageTimes();
+  return messageTimes;
 }
 
 export function resolveMessageTimes(prefs?: DenChatPrefs): DenMessageTimes {
@@ -39,13 +46,18 @@ export function resolveMessageTimes(prefs?: DenChatPrefs): DenMessageTimes {
 
 export function syncChatPrefsFromSnapshot(): void {
   const prefs = getAppStateSnapshot().chat;
-  setMessageTimes(resolveMessageTimes(prefs));
-  setDefaultSessionMode(prefs?.defaultSessionMode === "ask" ? "ask" : "agent");
-  setPrefsReady(true);
+  // Session admission may use the newly synchronized preferences this turn.
+  messageTimes = resolveMessageTimes(prefs);
+  defaultSessionMode = prefs?.defaultSessionMode === "ask" ? "ask" : "agent";
+  prefsReady = true;
+  publishMessageTimes(messageTimes);
+  publishDefaultSessionMode(defaultSessionMode);
+  publishPrefsReady(prefsReady);
 }
 
 export async function saveMessageTimes(value: DenMessageTimes): Promise<void> {
-  setMessageTimes(value);
+  messageTimes = value;
+  publishMessageTimes(value);
   await persistAppStateInBackground({
     chat: {
       ...getAppStateSnapshot().chat,

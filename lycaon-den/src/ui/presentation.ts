@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
 
 export const PRESENTATION_LOADING_GRACE_MS = 300;
 
@@ -6,13 +6,13 @@ export const PRESENTATION_LOADING_GRACE_MS = 300;
 export function createPresentationWaiting(pending: Accessor<boolean>): Accessor<boolean> {
   const isPending = createMemo(pending);
   const [waiting, setWaiting] = createSignal(false);
-  createEffect(() => {
-    if (!isPending()) {
+  createEffect(isPending, pending => {
+    if (!pending) {
       setWaiting(false);
       return;
     }
     const timer = setTimeout(() => setWaiting(true), PRESENTATION_LOADING_GRACE_MS);
-    onCleanup(() => clearTimeout(timer));
+    return () => clearTimeout(timer);
   });
   return waiting;
 }
@@ -37,15 +37,24 @@ type Participant = ParticipantReport & {
 
 /** Tracks render dependencies outside the DOM. */
 export function createPreparation() {
-  const [participants, setParticipants] = createSignal<ReadonlyMap<symbol, Participant>>(new Map());
-  const unsettled = () => [...participants().values()].filter((item) => !item.ready());
+  // Descendants register while rendering so preparation counts them on its first frame.
+  const participants = new Map<symbol, Participant>();
+  const [revision, setRevision] = createSignal(0, { ownedWrite: true });
+  const current = () => {
+    revision();
+    return participants.values();
+  };
+  const unsettled = () => [...current()].filter((item) => !item.ready());
   const ready = () => unsettled().length === 0;
   return {
     ready,
-    empty: () => participants().size === 0,
-    retryable: () => [...participants().values()].some((item) => item.retry && item.notice?.()?.tone === "error"),
+    empty: () => {
+      revision();
+      return participants.size === 0;
+    },
+    retryable: () => [...current()].some((item) => item.retry && item.notice?.()?.tone === "error"),
     retry() {
-      for (const item of participants().values()) {
+      for (const item of [...current()]) {
         if (item.notice?.()?.tone === "error") item.retry?.();
       }
     },
@@ -57,13 +66,11 @@ export function createPreparation() {
     notice: () => unsettled().map((item) => item.notice?.()).find((notice) => notice != null) ?? null,
     register(name: string, settled: Accessor<boolean>, report: ParticipantReport = {}) {
       const token = Symbol(name);
-      setParticipants((current) => new Map(current).set(token, { ...report, name, ready: settled }));
-      return () => setParticipants((current) => {
-        if (!current.has(token)) return current;
-        const next = new Map(current);
-        next.delete(token);
-        return next;
-      });
+      participants.set(token, { ...report, name, ready: settled });
+      setRevision((previous) => previous + 1);
+      return () => {
+        if (participants.delete(token)) setRevision((previous) => previous + 1);
+      };
     },
   };
 }

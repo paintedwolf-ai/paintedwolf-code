@@ -1,5 +1,6 @@
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { TrustSurfaceSetting } from "../../../api/types.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import { TRUST_COPY, trustSurfaceHint } from "../../../settings/security/trust-copy.ts";

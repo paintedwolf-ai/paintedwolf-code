@@ -3,8 +3,8 @@ import {
   createMemo,
   useContext,
   type Accessor,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { ResidentPresence } from "./resident-surfaces.ts";
 
 const ResidentPresenceContext = createContext<{
@@ -23,9 +23,9 @@ export function ResidentPresenceProvider(props: {
   const interactive = createMemo(() =>
     parent.interactive() && presence() === "active" && props.interactive !== false);
   return (
-    <ResidentPresenceContext.Provider value={{ presence, interactive }}>
+    <ResidentPresenceContext value={{ presence, interactive }}>
       {props.children}
-    </ResidentPresenceContext.Provider>
+    </ResidentPresenceContext>
   );
 }
 

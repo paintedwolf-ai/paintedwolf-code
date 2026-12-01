@@ -1,4 +1,4 @@
-import { reconcile } from "solid-js/store";
+import { reconcile } from "solid-js";
 import { launchStore } from "../home/launch/home-launch-state.ts";
 import { memoryHomeOutbox } from "../home/launch/home-outbox-memory.ts";
 import type { HomeOutbox } from "../home/launch/home-outbox.ts";

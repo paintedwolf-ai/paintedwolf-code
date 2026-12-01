@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { createRoot } from "solid-js";
-import { produce } from "solid-js/store";
 import { afterEach, expect, it, vi } from "vitest";
 import { filesControllerFixture, controllerSource } from "../../test/files-controller-fixture.ts";
 import { applyBufferSourceChanged, setBufferLiveHandlers } from "./buffer-live.ts";
@@ -39,7 +38,7 @@ it("refreshes EditorConfig and clean source presentation through live events", a
 });
 
 it.each(["diverged", "failed"] as const)("handles a current clean document that %s", async outcome => {
-  const f = fixture(); setFilesStore(f.projectId, produce(state => { state.byKey[f.key]!.documentId = "document"; }));
+  const f = fixture(); setFilesStore(f.projectId, state => { state.byKey[f.key]!.documentId = "document"; });
   if (outcome === "diverged") vi.mocked(observeEditorDocument).mockResolvedValueOnce({ diverged: true } as Awaited<ReturnType<typeof observeEditorDocument>>);
   else vi.mocked(observeEditorDocument).mockRejectedValueOnce(new Error("read failed"));
   f.emit();

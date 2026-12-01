@@ -8,14 +8,9 @@ import type {
   AgentSessionPresence,
 } from "../../api/types.ts";
 
-type ProjectAgentPresence = {
-  readonly projectId: string;
-  /** Chats with presence, by root session id. */
-  readonly sessions: ReadonlyMap<string, AgentSessionPresence>;
-};
-
 type ProjectState = {
   sessions: Map<string, AgentSessionPresence>;
+  snapshot: ReadonlyMap<string, AgentSessionPresence>;
   /** Newest event revision applied per chat since the stream opened. */
   revisions: Map<string, number>;
   /** Events at or below the last snapshot's revision are already reflected. */
@@ -25,26 +20,21 @@ type ProjectState = {
 
 const EMPTY_SESSIONS: ReadonlyMap<string, AgentSessionPresence> = new Map();
 const states = new Map<string, ProjectState>();
-const [published, setPublished] = createSignal<ReadonlyMap<string, ProjectAgentPresence>>(new Map());
+const [version, bumpVersion] = createSignal(0);
 
 function state(projectId: string): ProjectState {
   let found = states.get(projectId);
   if (!found) {
-    found = { sessions: new Map(), revisions: new Map(), floor: 0, generation: 0 };
+    found = { sessions: new Map(), snapshot: EMPTY_SESSIONS, revisions: new Map(), floor: 0, generation: 0 };
     states.set(projectId, found);
   }
   return found;
 }
 
-function publish(projectId: string): void {
-  const next = new Map(published());
-  const current = states.get(projectId);
-  if (current && current.sessions.size > 0) {
-    next.set(projectId, { projectId, sessions: new Map(current.sessions) });
-  } else {
-    next.delete(projectId);
-  }
-  setPublished(next);
+function publish(project: ProjectState): void {
+  // Stream updates can arrive in the same turn. Publish each project's snapshot immediately.
+  project.snapshot = project.sessions.size > 0 ? new Map(project.sessions) : EMPTY_SESSIONS;
+  bumpVersion(value => value + 1);
 }
 
 function hasAgentPresence(presence: AgentSessionPresence): boolean {
@@ -54,7 +44,8 @@ function hasAgentPresence(presence: AgentSessionPresence): boolean {
 
 /** Reactive presence for one project; empty until the host reports any. */
 export function agentPresenceFor(projectId: string): ReadonlyMap<string, AgentSessionPresence> {
-  return published().get(projectId.trim())?.sessions ?? EMPTY_SESSIONS;
+  version();
+  return states.get(projectId.trim())?.snapshot ?? EMPTY_SESSIONS;
 }
 
 /** Applies one chat's complete presence from the event stream. */
@@ -73,7 +64,7 @@ export function applyAgentPresenceEvent(event: AgentPresenceEvent): void {
   } else {
     return;
   }
-  publish(projectId);
+  publish(s);
 }
 
 /** Merges a snapshot with events that arrived while it was loading. */
@@ -96,7 +87,7 @@ export function applyAgentPresenceSnapshot(snapshot: AgentPresenceSnapshot): voi
   for (const [sessionId, revision] of s.revisions) {
     if (revision <= snapshot.revision) s.revisions.delete(sessionId);
   }
-  publish(projectId);
+  publish(s);
 }
 
 /** Reconnecting clears stream watermarks because a restarted host resets revisions. */
@@ -121,10 +112,10 @@ export function retainAgentPresenceProject(projectId: string | null): void {
     states.delete(id);
     changed = true;
   }
-  if (changed) setPublished(new Map([...published()].filter(([id]) => id === keep)));
+  if (changed) bumpVersion(value => value + 1);
 }
 
 export function resetAgentPresenceForTests(): void {
   states.clear();
-  setPublished(new Map());
+  bumpVersion(value => value + 1);
 }

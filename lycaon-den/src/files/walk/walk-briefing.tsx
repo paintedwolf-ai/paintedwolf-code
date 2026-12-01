@@ -1,4 +1,5 @@
-import { Show, createMemo, createSignal, type Accessor, type JSX } from "solid-js";
+import { Show, createMemo, createSignal, type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ContextMenu, type ContextMenuAnchor } from "../../components/ContextMenu.tsx";
 import type { SourceStepBriefingTarget } from "../../api/types.ts";
 import { BriefingEvidenceLink, BriefingSummary, snapshotSections } from "../../briefing/BriefingSummary.tsx";
@@ -31,7 +32,7 @@ export function useWalkStepBriefing(
     const descriptor = key ? targets()?.get(key) : undefined;
     if (!descriptor || !fileSummariesSettingKnown() || !fileSummariesEnabled()) return null;
     return { profileId: "source_step", ref: descriptor as unknown as Record<string, unknown> };
-  }, null, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  }, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const view = useBriefing(projectId, target);
   const sentence = createMemo(() => {
     const sections = snapshotSections(view().snapshot, view().stalled);

@@ -1,5 +1,5 @@
-// @vitest-environment jsdom
-import { expect, it } from "vitest";
+import { render } from "@solidjs/testing-library";
+import { expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { createContext, createRoot, getOwner, onCleanup, useContext } from "solid-js";
 import { SolidBlockViews, SolidBlockWidget, frameBlockViews, readBlockFrame } from "./solid-block-widget.ts";
@@ -7,27 +7,28 @@ import { SolidBlockViews, SolidBlockWidget, frameBlockViews, readBlockFrame } fr
 const Named = createContext<string>();
 
 it("renders its view with the surface's context and disposes it with the surface", () => {
-  createRoot((disposeRoot) => {
-    let scope = getOwner();
-    let seen = "";
-    Named.Provider({
-      value: "surface",
-      get children() {
-        scope = getOwner();
-        return null;
-      },
-    });
-    const views = new SolidBlockViews(4);
-    const widget = new SolidBlockWidget("section-a", views, scope, () => {
-      seen = useContext(Named) ?? "none";
-      return null;
-    }, 24);
-    const dom = widget.toDOM();
-    expect(dom.className).toBe("cm-den-block");
+  let scope: ReturnType<typeof getOwner> = null;
+  function Surface() {
+    scope = getOwner();
+    return null;
+  }
+  render(() => <Named value="surface"><Surface /></Named>);
+  const views = new SolidBlockViews(4);
+  const stopped = vi.fn();
+  let seen = "";
+  const widget = new SolidBlockWidget("section-a", views, scope, () => {
+    seen = useContext(Named);
+    onCleanup(stopped);
+    return null;
+  }, 24);
+  try {
+    expect(widget.toDOM().className).toBe("cm-den-block");
     expect(seen).toBe("surface");
+    expect(stopped).not.toHaveBeenCalled();
+  } finally {
     views.destroy();
-    disposeRoot();
-  });
+  }
+  expect(stopped).toHaveBeenCalledOnce();
 });
 
 it("keeps a mounted view across rebuilds with the same key", () => {

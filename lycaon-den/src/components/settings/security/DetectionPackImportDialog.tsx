@@ -1,7 +1,7 @@
 import { ChromeDragSurface } from "../../shell/ChromeDragSurface.tsx";
 import { PreparedSurface } from "../../primitives/PreparedSurface.tsx";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
-import { For, Show, createSignal, onMount } from "solid-js";
+import { For, Show, createSignal, createEffect } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import { LycaonApiError } from "../../../api/http.ts";
 import type {
@@ -102,7 +102,7 @@ export function DetectionPackImportDialog(props: Props) {
     }
   };
 
-  onMount(() => {
+  createEffect(() => undefined, () => {
     void runPreview(false);
   });
 

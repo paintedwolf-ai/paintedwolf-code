@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
   ProjectRoot,
@@ -9,7 +9,7 @@ import type {
 } from "../../api/types.ts";
 import { reportProjectNoticeError } from "../../notices/notice-store.ts";
 import { createPresentation } from "../../ui/presentation.ts";
-import { createResidentActivity } from "../../ui/resident-activity.ts";
+import { useResidentLive } from "../../ui/resident-activity.ts";
 import { restoreFilesHotExitForProject } from "../documents/files-hot-exit.ts";
 import {
   WORKSPACE_IDENTITY_RECONCILE_LIMIT,
@@ -19,7 +19,7 @@ import {
 } from "./files-workspace-fault.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { dropFilesBuffersForRoot } from "../documents/project-files-buffer-lifecycle.ts";
-import { adoptFilesWorkspaceRoots } from "./files-checkout-scope.ts";
+import { adoptFilesWorkspaceRoots } from "./adopt-files-workspace-roots.ts";
 import { type FileBuffer } from "../documents/files-buffer-state.ts";
 import { connectSourceTreeWorkspace, prepareSourceTreeWorkspace, type SourceTreeConnection } from "../tree/source-tree-store.ts";
 import { sourceWatchNotice } from "./source-watch-notice.ts";
@@ -63,12 +63,11 @@ export function createFilesWorkspace(options: {
   const chatSessionId = options.chatSessionId;
   const worktrees = () => { const ids = options.worktreeIds?.(); return ids && ids.length > 0 ? ids : undefined; };
   let previousRootIds: Set<string> | undefined;
-  createEffect(() => {
-    const current = new Set(options.roots().map((root) => root.id));
+  createEffect(() => new Set(options.roots().map((root) => root.id)), (current) => {
     if (previousRootIds) {
       for (const rootId of previousRootIds) {
         if (!current.has(rootId)) {
-          dropFilesBuffersForRoot(options.projectId, rootId);
+          untrack(() => dropFilesBuffersForRoot(options.projectId, rootId), false);
         }
       }
     }
@@ -80,7 +79,6 @@ export function createFilesWorkspace(options: {
   onCleanup(workspacePresentation.dispose);
   const displayedWorkspace = workspacePresentation.displayed;
   const filesWorkspaceId = createMemo(() => displayedWorkspace()?.workspaceId ?? "");
-  const displayedClient = createMemo(() => displayedWorkspace()?.client ?? null);
   /** The chat that addresses this workspace: itself for its own worktree, none for a shared checkout. */
   const filesSourceAddress = createMemo(() => {
     const shown = displayedWorkspace();
@@ -120,12 +118,11 @@ export function createFilesWorkspace(options: {
     return sourceWatchNotice(watchCoverage()[buffer.rootId]);
   };
   const [workspaceRefreshRevision, setWorkspaceRefreshRevision] = createSignal(0);
-  createEffect(() => {
-    const c = client();
+  createEffect(() => ({ c: client() }), ({ c }) => {
     if (!c) return;
-    onCleanup(observeWorkspaceInvalidation(c, options.projectId, chatSessionId, () => {
+    return observeWorkspaceInvalidation(c, options.projectId, chatSessionId, () => {
       setWorkspaceRefreshRevision((revision) => revision + 1);
-    }));
+    });
   });
   const sourceRootsIdentity = createMemo(() =>
     options.roots()
@@ -146,140 +143,145 @@ export function createFilesWorkspace(options: {
     setWorkspaceRefreshRevision((revision) => revision + 1);
     return true;
   };
-  const [treeSettled, setTreeSettled] = createSignal(options.roots().length === 0);
-  createResidentActivity(() => {
-    createEffect(() => {
-      const c = client();
-      const reachable = options.reachable();
-      const sessionId = chatSessionId();
-      const wt = worktrees();
-      const scopeKey = JSON.stringify([options.projectId, sourceRootsIdentity()]);
-      workspaceRefreshRevision();
-      const request = ++workspaceRequest;
-      const candidate = untrack(workspacePresentation.begin);
-      if (!reachable) {
-        if (!sessionId) {
-          candidate.publish({
+  const [treeSettled, setTreeSettled] = createSignal(untrack(options.roots).length === 0);
+  const live = useResidentLive();
+  createEffect(() => live() ? {
+    c: client(),
+    reachable: options.reachable(),
+    sessionId: chatSessionId(),
+    wt: worktrees(),
+    scopeKey: JSON.stringify([options.projectId, sourceRootsIdentity()]),
+    revision: workspaceRefreshRevision(),
+  } : undefined, (input) => {
+    if (!input) return;
+    const { c, reachable, sessionId, wt, scopeKey } = input;
+    const roots = untrack(options.roots, false);
+    const request = ++workspaceRequest;
+    const candidate = untrack(workspacePresentation.begin);
+    if (!reachable) {
+      if (!sessionId) {
+        candidate.publish({
+          client: c,
+          scopeKey,
+          workspaceId: "",
+          roots,
+          address: undefined,
+        });
+      }
+      setTreeSettled(true);
+      setWorkspaceSettled(untrack(filesRoots, false).length > 0 || roots.length === 0);
+      return;
+    }
+    if (!c) {
+      setTreeSettled(true);
+      setWorkspaceSettled(untrack(filesWorkspaceId, false).length > 0 || roots.length === 0);
+      return;
+    }
+    const current = untrack(displayedWorkspace);
+    const retainWorkspace = current?.client === c && current.scopeKey === scopeKey;
+    if (!retainWorkspace) {
+      setTreeSettled(false);
+      setWorkspaceSettled(false);
+    }
+    setWorkspaceFault(null);
+    let disposed = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    // A listing naming another workspace re-resolves a bounded number of times.
+    let identityReconciliations = 0;
+    const resolveWorkspace = (attempt: number) => {
+      if (disposed || request !== workspaceRequest) return;
+      void (wt ? c.getSourceWorkspace(options.projectId, sessionId, wt) : c.getSourceWorkspace(options.projectId, sessionId))
+        .then(async (workspace: SourceWorkspace) => {
+          if (disposed || request !== workspaceRequest) return;
+          const workspaceId = workspace.workspace_id.trim();
+          if (!workspaceId) {
+            throw new Error("Files workspace response is missing its identity.");
+          }
+          const address = workspace.session_scoped ? sessionId : undefined;
+          recordOutsideRoot(options.projectId, workspace.outside_root_id);
+          if (filesWorkspaceId() !== workspaceId) {
+            setWorkspaceSettled(false);
+            setTreeSettled(false);
+          }
+          const resolvedRoots = resolveSourceWorkspaceRoots(
+            roots,
+            workspace.roots,
+          );
+          recordWatchCoverage(workspace.roots);
+          await prepareSourceTreeWorkspace({
+            projectId: options.projectId,
+            workspaceId,
+            rootIds: resolvedRoots.map((root) => root.id),
+            browse: (rootId, dir) =>
+              wt ? c.browseProjectSource(options.projectId, { rootId, dir }, address, wt) : c.browseProjectSource(options.projectId, { rootId, dir }, address),
+          });
+          if (disposed || request !== workspaceRequest) return;
+          adoptFilesWorkspaceRoots(options.projectId, workspace);
+          const answer: FilesWorkspacePresentation = {
             client: c,
             scopeKey,
-            workspaceId: "",
-            roots: options.roots(),
-            address: undefined,
-          });
-        }
-        setTreeSettled(true);
-        setWorkspaceSettled(filesRoots().length > 0 || options.roots().length === 0);
-        return;
-      }
-      if (!c) {
-        setTreeSettled(true);
-        setWorkspaceSettled(filesWorkspaceId().length > 0 || options.roots().length === 0);
-        return;
-      }
-      const current = untrack(displayedWorkspace);
-      const retainWorkspace = current?.client === c && current.scopeKey === scopeKey;
-      if (!retainWorkspace) {
-        setTreeSettled(false);
-        setWorkspaceSettled(false);
-      }
-      setWorkspaceFault(null);
-      let disposed = false;
-      let retryTimer: ReturnType<typeof setTimeout> | undefined;
-      // A listing naming another workspace re-resolves a bounded number of times.
-      let identityReconciliations = 0;
-      onCleanup(() => {
-        disposed = true;
-        if (retryTimer) clearTimeout(retryTimer);
-      });
-      const resolveWorkspace = (attempt: number) => {
-        if (disposed || request !== workspaceRequest) return;
-        void (wt ? c.getSourceWorkspace(options.projectId, sessionId, wt) : c.getSourceWorkspace(options.projectId, sessionId))
-          .then(async (workspace: SourceWorkspace) => {
-            if (disposed || request !== workspaceRequest) return;
-            const workspaceId = workspace.workspace_id.trim();
-            if (!workspaceId) {
-              throw new Error("Files workspace response is missing its identity.");
-            }
-            const address = workspace.session_scoped ? sessionId : undefined;
-            recordOutsideRoot(options.projectId, workspace.outside_root_id);
-            if (filesWorkspaceId() !== workspaceId) {
-              setWorkspaceSettled(false);
-              setTreeSettled(false);
-            }
-            const resolvedRoots = resolveSourceWorkspaceRoots(
-              options.roots(),
-              workspace.roots,
+            workspaceId,
+            roots: resolvedRoots,
+            address,
+            worktreeIds: wt,
+          };
+          const published = samePresentation(untrack(displayedWorkspace), answer)
+            ? candidate.retain()
+            : candidate.publish(answer);
+          if (!published) return;
+          // A tree settles itself once its first rows or a preparing view paint; no roots means no tree.
+          setWorkspaceError(null);
+          setWorkspaceFault(null);
+          if (resolvedRoots.length === 0) setTreeSettled(true);
+          if (options.restoreHotExit() !== false && !hotExitRestored) {
+            hotExitRestored = true;
+            restoreFilesHotExitForProject(options.projectId, resolvedRoots);
+          }
+          setWorkspaceSettled(true);
+        })
+        .catch((err: unknown) => {
+          if (disposed || request !== workspaceRequest) return;
+          setWorkspaceSettled(false);
+          if (
+            workspaceMismatchId(err) &&
+            identityReconciliations < WORKSPACE_IDENTITY_RECONCILE_LIMIT
+          ) {
+            identityReconciliations += 1;
+            resolveWorkspace(attempt + 1);
+            return;
+          }
+          if (workspaceLookupRetryable(err)) {
+            setWorkspaceError(workspaceRetryMessage(err));
+            retryTimer = setTimeout(
+              () => resolveWorkspace(attempt + 1),
+              Math.min(15_000, 1000 * 2 ** Math.min(attempt, 4)),
             );
-            recordWatchCoverage(workspace.roots);
-            await prepareSourceTreeWorkspace({
-              projectId: options.projectId,
-              workspaceId,
-              rootIds: resolvedRoots.map((root) => root.id),
-              browse: (rootId, dir) =>
-                wt ? c.browseProjectSource(options.projectId, { rootId, dir }, address, wt) : c.browseProjectSource(options.projectId, { rootId, dir }, address),
-            });
-            if (disposed || request !== workspaceRequest) return;
-            adoptFilesWorkspaceRoots(options.projectId, workspace);
-            const answer: FilesWorkspacePresentation = {
-              client: c,
-              scopeKey,
-              workspaceId,
-              roots: resolvedRoots,
-              address,
-              worktreeIds: wt,
-            };
-            const published = samePresentation(untrack(displayedWorkspace), answer)
-              ? candidate.retain()
-              : candidate.publish(answer);
-            if (!published) return;
-            // A tree settles itself once its first rows or a preparing view paint; no roots means no tree.
-            batch(() => {
-              setWorkspaceError(null);
-              setWorkspaceFault(null);
-              if (resolvedRoots.length === 0) setTreeSettled(true);
-              if (options.restoreHotExit() !== false && !hotExitRestored) {
-                hotExitRestored = true;
-                restoreFilesHotExitForProject(options.projectId, resolvedRoots);
-              }
-              setWorkspaceSettled(true);
-            });
-          })
-          .catch((err: unknown) => {
-            if (disposed || request !== workspaceRequest) return;
-            setWorkspaceSettled(false);
-            if (
-              workspaceMismatchId(err) &&
-              identityReconciliations < WORKSPACE_IDENTITY_RECONCILE_LIMIT
-            ) {
-              identityReconciliations += 1;
-              resolveWorkspace(attempt + 1);
-              return;
-            }
-            if (workspaceLookupRetryable(err)) {
-              setWorkspaceError(workspaceRetryMessage(err));
-              retryTimer = setTimeout(
-                () => resolveWorkspace(attempt + 1),
-                Math.min(15_000, 1000 * 2 ** Math.min(attempt, 4)),
-              );
-              return;
-            }
-            setWorkspaceError(null);
-            setWorkspaceFault(workspaceFaultMessage(err));
-            reportProjectNoticeError(err, options.projectId);
-          });
-      };
-      resolveWorkspace(0);
-    });
+            return;
+          }
+          setWorkspaceError(null);
+          setWorkspaceFault(workspaceFaultMessage(err));
+          reportProjectNoticeError(err, options.projectId);
+        });
+    };
+    resolveWorkspace(0);
+    return () => {
+      disposed = true;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+    };
   });
 
   const [listingConnection, setListingConnection] = createSignal<SourceTreeConnection>();
   const [listingRevision, setListingRevision] = createSignal(0);
-  createEffect(() => {
-    const c = displayedClient();
-    const workspaceId = filesWorkspaceId();
-    const address = filesSourceAddress();
-    const wt = filesWorktreeIds();
-    if (!c || !workspaceId) return;
+  createEffect(() => ({
+    c: displayedWorkspace()?.client ?? null,
+    workspaceId: filesWorkspaceId(),
+    address: filesSourceAddress(),
+    wt: filesWorktreeIds(),
+  }), ({ c, workspaceId, address, wt }) => {
+    if (!c || !workspaceId) {
+      setListingConnection(undefined);
+      return;
+    }
     const connection = connectSourceTreeWorkspace({
       projectId: options.projectId,
       workspaceId,
@@ -288,11 +290,10 @@ export function createFilesWorkspace(options: {
     // Read the same projection as the tree without adding watched directories.
     setListingConnection(connection);
     const unsubscribe = connection.subscribe(() => setListingRevision((revision) => revision + 1));
-    onCleanup(() => {
+    return () => {
       unsubscribe();
       connection.disconnect();
-      setListingConnection(undefined);
-    });
+    };
   });
   const observeDirectory = (rootId: string, dir: string) => {
     const connection = listingConnection();

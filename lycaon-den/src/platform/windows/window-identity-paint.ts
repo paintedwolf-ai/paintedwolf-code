@@ -16,9 +16,10 @@ export function startWindowIdentityPaint(root = document.documentElement): () =>
   return createRoot(dispose => {
     const [revision, setRevision] = createSignal(0);
     const stop = watchPaletteTheme(root, () => setRevision(value => value + 1));
-    createEffect(() => {
-      revision();
-      const identity = editorWindow({ client_id: clientIdentity(), window_number: browserWindowNumber() }, itemWindowViews());
+    createEffect(() => ({
+      revision: revision(),
+      identity: editorWindow({ client_id: clientIdentity(), window_number: browserWindowNumber() }, itemWindowViews()),
+    }), ({ identity }) => {
       const color = identity ? readWindowPalette(root)?.(identity.slot) : undefined;
       const values = [color?.caret ?? "var(--den-accent-signal)", color?.selection ?? "var(--den-selection)",
         color?.selectionStrong ?? "var(--den-selection-strong)"];

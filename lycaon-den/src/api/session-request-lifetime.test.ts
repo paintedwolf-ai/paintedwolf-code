@@ -11,7 +11,7 @@ it("cancels a pending chat read and suppresses later chrome, artifacts and seen 
     calls.push(path);
     if (path.endsWith("/progress") && !pending) {
       pending = true;
-      return new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(new DOMException("Canceled", "AbortError")), { once: true }));
+      return new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason instanceof Error ? init.signal.reason : new DOMException("Request aborted", "AbortError")), { once: true }));
     }
     return init.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({ artifacts: [] });
   }));

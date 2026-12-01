@@ -4,10 +4,18 @@ import { nativeUpdateService, type NativeUpdateState, type UpdateService } from 
 import { updateError, type UpdateError } from "./update-error.ts";
 
 export function createUpdateState(service: UpdateService) {
-  const [state, setState] = createSignal<NativeUpdateState | null>(null);
+  const [publishedState, publishState] = createSignal<NativeUpdateState | null>(null);
   const [error, setError] = createSignal<UpdateError | null>(null);
   const [running, setRunning] = createSignal(false);
   const [confirming, setConfirming] = createSignal(false);
+  const [requestedAutomaticUpdates, setRequestedAutomaticUpdates] = createSignal<boolean | null>(null);
+  let currentState: NativeUpdateState | null = null;
+  const state = () => {
+    publishedState();
+    return currentState;
+  };
+  let operationActive = false;
+  let confirmationActive = false;
   // A pending command or an open restart confirmation both hold the controls.
   const busy = () => running() || confirming();
   const retired = new Set<string>();
@@ -16,11 +24,12 @@ export function createUpdateState(service: UpdateService) {
   let unlisten = () => {};
 
   const accept = (next: NativeUpdateState) => {
-    const previous = state();
+    const previous = currentState;
     if (retired.has(next.service_instance_id)) return;
     if (previous?.service_instance_id === next.service_instance_id && next.revision < previous.revision) return;
     if (previous && previous.service_instance_id !== next.service_instance_id) retired.add(previous.service_instance_id);
-    setState(next);
+    currentState = next;
+    publishState(next);
   };
 
   const subscribe = async (generation: number) => {
@@ -61,7 +70,8 @@ export function createUpdateState(service: UpdateService) {
   };
 
   const run = async (operation: () => Promise<NativeUpdateState | void>) => {
-    if (running()) return;
+    if (operationActive) return;
+    operationActive = true;
     setRunning(true);
     setError(null);
     try {
@@ -75,14 +85,28 @@ export function createUpdateState(service: UpdateService) {
         // Native events retain the last known state.
       }
     } finally {
+      operationActive = false;
       setRunning(false);
     }
   };
 
+  const automaticUpdatesEnabled = () => requestedAutomaticUpdates() ?? state()?.automatic_updates_enabled ?? false;
+
+  const setAutomaticUpdatesEnabled = async (enabled: boolean) => {
+    if (operationActive || confirmationActive) return;
+    setRequestedAutomaticUpdates(enabled);
+    try {
+      await run(() => service.setAutomaticUpdatesEnabled(enabled));
+    } finally {
+      setRequestedAutomaticUpdates(null);
+    }
+  };
+
   const restart = async () => {
-    const current = state();
+    const current = currentState;
     const id = current?.staged_release_id;
-    if (!id || !current.capabilities.can_restart_to_update || busy()) return;
+    if (!current || !id || !current.capabilities.can_restart_to_update || operationActive || confirmationActive) return;
+    confirmationActive = true;
     setConfirming(true);
     let confirmed = false;
     try {
@@ -94,12 +118,13 @@ export function createUpdateState(service: UpdateService) {
         destructive: false,
       });
     } finally {
+      confirmationActive = false;
       setConfirming(false);
     }
-    if (confirmed && state()?.staged_release_id === id) await run(() => service.restart(id));
+    if (confirmed && currentState?.staged_release_id === id) await run(() => service.restart(id));
   };
 
-  return { state, error, busy, mount, run, restart, service };
+  return { state, error, busy, mount, run, restart, service, automaticUpdatesEnabled, setAutomaticUpdatesEnabled };
 }
 
 export const nativeUpdateState = createUpdateState(nativeUpdateService);

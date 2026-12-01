@@ -1,13 +1,14 @@
-import type {
-  CitationGrounding,
-  NavigationReference,
-} from "../../api/types.ts";
+import type { CitationGrounding } from "../../api/types.ts";
 import { escapeHtml } from "./html-escape.ts";
 import { renderProjectPathButton } from "./markdown-project-path-link.ts";
 import {
   parseProsePathCandidate,
   type ProsePathTarget,
 } from "./prose-path-parse.ts";
+
+import { navigationOccurrence, type ProseNavigationIndex } from "./prose-navigation-index.ts";
+
+export { buildProseNavigationIndex, navigationOccurrence, type ProseNavigationIndex } from "./prose-navigation-index.ts";
 
 export type ProseCitationIndex = {
   /** Identical citation sets share a cache key. */
@@ -18,16 +19,6 @@ export type ProseCitationIndex = {
   endLines: Map<string, number>;
   /** Host-marked non-openable cited paths. */
   blocked: ReadonlySet<string>;
-};
-
-export type ProseNavigationIndex = {
-  /** Identical reference sets share a cache key. */
-  key: string;
-  /** Mention lookup for the current occurrence. */
-  mentions: Map<string, NavigationReference>;
-  references: Map<string, NavigationReference>;
-  occurrences: Map<string, NavigationReference[]>;
-  positions: Map<string, number>;
 };
 
 export type ProsePathResolveOpts = {
@@ -84,34 +75,6 @@ export function buildProseCitationIndex(
     ...[...blocked].sort().map((p) => `!${p}`),
   ].join("\u0002");
   return { key, paths, endLines, blocked };
-}
-
-export function buildProseNavigationIndex(
-  refs: readonly NavigationReference[] | null | undefined,
-): ProseNavigationIndex | undefined {
-  if (!refs || refs.length === 0) return undefined;
-  const mentions = new Map<string, NavigationReference>();
-  const references = new Map<string, NavigationReference>();
-  const occurrences = new Map<string, NavigationReference[]>();
-  for (const ref of refs) {
-    if (!ref.mention || !ref.path || !ref.project_id || !ref.status) continue;
-    mentions.set(ref.mention, ref);
-    references.set(ref.id, ref);
-    const key = JSON.stringify([ref.syntax, ref.mention]);
-    occurrences.set(key, [...(occurrences.get(key) ?? []), ref]);
-  }
-  if (references.size === 0) return undefined;
-  return { key: JSON.stringify(refs), mentions, references, occurrences, positions: new Map() };
-
-}
-
-export function navigationOccurrence(candidate: string, syntax: string, index?: ProseNavigationIndex): ProseNavigationIndex | undefined {
-  if (!index) return undefined;
-  const key = JSON.stringify([syntax, candidate]);
-  const position = index.positions.get(key) ?? 0;
-  index.positions.set(key, position + 1);
-  const ref = index.occurrences.get(key)?.[position];
-  return { ...index, mentions: new Map(ref ? [[candidate, ref]] : []) };
 }
 
 export function renderNavigationRequest(

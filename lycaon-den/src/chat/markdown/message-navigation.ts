@@ -2,7 +2,7 @@ import { createMemo, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { NavigationReference } from "../../api/types.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
-import { buildProseNavigationIndex, type ProseNavigationIndex } from "./prose-path-opens.ts";
+import { buildProseNavigationIndex, type ProseNavigationIndex } from "./prose-navigation-index.ts";
 
 export async function navigationContentHash(source: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));

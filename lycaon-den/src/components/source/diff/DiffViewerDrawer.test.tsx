@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../../test/controls.ts";
 import { diffViewerFixture } from "../../../test/source-reader-fixture.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -120,19 +121,27 @@ describe("DiffViewerDrawer", () => {
       />
     ));
     fireEvent.click(screen.getByTestId("diff-viewer-more"));
+    flush();
     fireEvent.click(await screen.findByTestId("open-in-menu"));
+    flush();
     fireEvent.click(await screen.findByTestId("open-in-editor"));
+    flush();
     expect(openInExternalEditor).toHaveBeenCalledOnce();
 
     fireEvent.click(screen.getByTestId("diff-viewer-more"));
+    flush();
     fireEvent.click(await screen.findByTestId("open-in-menu"));
+    flush();
     fireEvent.click(await screen.findByTestId("open-in-file-manager"));
+    flush();
     expect(revealInFileManager).toHaveBeenCalledWith("/repo/src/app.ts", [
       "/repo",
     ]);
 
     fireEvent.click(screen.getByTestId("diff-viewer-more"));
+    flush();
     fireEvent.click(await screen.findByTestId("diff-viewer-add-to-chat"));
+    flush();
     expect(addToChat).toHaveBeenCalledWith({
       kind: "path-file",
       projectId: "p1",
@@ -185,12 +194,14 @@ describe("DiffViewerDrawer", () => {
     const split = screen.getByTestId("diff-viewer-split");
     expect(unified.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(split);
+    flush();
     await waitFor(() => {
       expect(split.getAttribute("aria-pressed")).toBe("true");
     });
     expect(unified.getAttribute("aria-pressed")).toBe("false");
     await waitFor(() => expect(document.querySelectorAll(".cm-editor")).toHaveLength(2));
     fireEvent.click(unified);
+    flush();
     await waitFor(() => expect(document.querySelectorAll(".cm-editor")).toHaveLength(1));
   });
 
@@ -205,7 +216,9 @@ describe("DiffViewerDrawer", () => {
       openDiffViewer(diffViewerFixture(request));
       render(() => <DiffViewerDrawer request={diffViewerFixture(request)} rootRefs={[{ id: "r1", path: "/repo" }]} />);
       fireEvent.click(screen.getByTestId("diff-viewer-more"));
+      flush();
       fireEvent.click(await screen.findByTestId("diff-viewer-reveal-tree"));
+      flush();
       expect(sink).toHaveBeenCalledWith(expect.objectContaining({ action: "reveal", rootId: "r1", path: "src/app.ts" }));
       await waitFor(() => expect(diffViewerRequest()).toBeNull());
     } finally { stop(); stopLookup(); }

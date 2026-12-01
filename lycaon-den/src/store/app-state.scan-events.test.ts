@@ -1,4 +1,3 @@
-import { createComputed, createRoot } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { CodeScanEvent } from "../api/types.ts";
 import { createAppStore } from "./app-state.ts";
@@ -9,23 +8,20 @@ describe("scan event occurrences", () => {
     ["running", "failed", "pending", "running", "complete"],
     ["complete", "complete", "complete"],
   ] as const)("publishes each occurrence without mutating earlier summaries: %j", (...statuses) => {
-    createRoot((dispose) => {
-      try {
-        const store = createAppStore();
-        const seen: CodeScanEvent[] = [];
-        createComputed(() => {
-          const event = store.state.latestCodeScan;
-          if (event) seen.push(event);
-        });
-        for (const status of statuses) {
-          store.actions.addCodeScan({ scan_id: "same-scan", status, categories: ["sast"], findings_count: 1, long_running: false });
-        }
-        expect(seen.map((event) => event.status)).toEqual(statuses);
-        expect(new Set(seen).size).toBe(statuses.length);
-      } finally {
-        dispose();
-      }
+    const store = createAppStore();
+    const seen: CodeScanEvent[] = [];
+    const unsubscribe = store.subscribeCodeScans((event) => {
+      expect(store.state.latestCodeScan).toEqual(event);
+      seen.push(event);
     });
+    for (const status of statuses) {
+      store.actions.addCodeScan({ scan_id: "same-scan", status, categories: ["sast"], findings_count: 1, long_running: false });
+    }
+    expect(seen.map((event) => event.status)).toEqual(statuses);
+    expect(new Set(seen).size).toBe(statuses.length);
+    unsubscribe();
+    store.actions.addCodeScan({ scan_id: "same-scan", status: "complete", categories: ["sast"], findings_count: 1, long_running: false });
+    expect(seen).toHaveLength(statuses.length);
   });
 
   it("drops facts omitted by the next scan instead of carrying them forward", () => {

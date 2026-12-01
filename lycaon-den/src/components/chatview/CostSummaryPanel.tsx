@@ -1,6 +1,7 @@
 import { CacheSavingsNote } from "../../cost/CacheSavingsNote.tsx";
 import { CostAmount } from "../../cost/CostAmount.tsx";
-import { Index, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { CostSummary, TokenTotals } from "../../api/types.ts";
 import {
   callCount,
@@ -110,8 +111,8 @@ export function CostSummaryPanel(props: Props) {
                     {tokenNote(s().token_totals)}
                   </dd>
                 </div>
-                {/* Index, not For: fixed rows whose figures tick during a run. */}
-                <Index each={costRoles(s())}>
+                {/* Keep row positions stable as figures tick during a run. */}
+                <For each={costRoles(s())} keyed={false}>
                   {(role) => (
                     <div>
                       <dt>{role().label} (estimated)</dt>
@@ -123,7 +124,7 @@ export function CostSummaryPanel(props: Props) {
                       </dd>
                     </div>
                   )}
-                </Index>
+                </For>
               </dl>
 
               <p class="den-settings-hint" data-testid="cost-summary-source">

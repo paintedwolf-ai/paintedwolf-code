@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 import { LycaonApiError } from "../../api/http.ts";
 import type { HomeStart, PromptRequest, SessionMode } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";

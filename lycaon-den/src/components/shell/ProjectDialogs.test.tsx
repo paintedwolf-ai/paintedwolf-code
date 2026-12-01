@@ -1,5 +1,6 @@
 import { render } from "@solidjs/testing-library";
-import { createSignal, type ComponentProps } from "solid-js";
+import { createSignal, flush } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectDialogs } from "./ProjectDialogs.tsx";
 import type { MoveToProjectDialog } from "../home/MoveToProjectDialog.tsx";
@@ -28,8 +29,11 @@ vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient:
 function mountDialogs() {
   const [promotion, setPromotion] = createSignal<string>("copying");
   const [panel, setPanel] = createSignal<string | null>("project");
+  const [moveTarget] = createSignal<string | null>("project");
+  const [moveBusy] = createSignal(false);
+  const [moveError] = createSignal<string | null>(null);
   const lifecycle = {
-    moveTarget: () => "project", moveBusy: () => false, moveError: () => null,
+    moveTarget, moveBusy, moveError,
     setMoveError: vi.fn(), submitMove: vi.fn(async () => undefined), setMoveTarget: vi.fn(),
     dialogError: (error: unknown) => (error as Error).message, detachProjectRoot: vi.fn(async () => undefined),
   };
@@ -56,7 +60,7 @@ describe("workspace project dialogs", () => {
   it("keeps promotion busy until committed and routes picker errors to the correct dialog", async () => {
     const { lifecycle, opening, setPromotion } = mountDialogs();
     expect(seams.move.busy).toBe(true);
-    setPromotion("committed");
+    flush(() => setPromotion("committed"));
     expect(seams.move.busy).toBe(false);
     seams.pick.mockResolvedValueOnce("/move");
     expect(await seams.move.onPickFolder()).toBe("/move");
@@ -99,6 +103,6 @@ describe("workspace project dialogs", () => {
     projects.upsert.mockClear();
     await seams.folders.onAttach("/offline"); await seams.folders.onSetPrimary("attached"); await seams.folders.onRenameLabel("attached", "Offline");
     expect(projects.upsert).not.toHaveBeenCalled();
-    seams.folders.onClose(); expect(panel()).toBeNull();
+    flush(seams.folders.onClose); expect(panel()).toBeNull();
   });
 });

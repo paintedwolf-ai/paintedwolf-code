@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render } from "@solidjs/testing-library";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
@@ -27,9 +28,12 @@ describe("execution capability approval cards", () => {
     const expectedLabel = kind === "host_execution" ? "host execution" : kind === "credential_store" ? "OS credential store access" : "process control";
     expect(elevated.getAttribute("data-tip")).toContain(expectedLabel);
     fireEvent.click(view.getByTestId("approval-card-minimize"));
+    flush();
     fireEvent.click(view.getByTestId("approval-card-expand"));
+    flush();
     expect(primary.textContent).toContain("Allow for this chat");
     fireEvent.click(primary);
+    flush();
     expect(approve).toHaveBeenCalledWith("approve", { optionId: "execution_chat" });
   });
   it("does not mark a one-time action as saved elevated access", () => {

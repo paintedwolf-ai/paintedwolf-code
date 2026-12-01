@@ -1,5 +1,5 @@
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
-import { Show, createEffect, createResource, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { ProjectSummary } from "../../project/project-summary.ts";
 import { ProjectThumbnail } from "./ProjectThumbnail.tsx";
 import { productCoverRef, resolveProjectCardThumbSrc } from "../../home/project-cover-src.ts";
@@ -23,36 +23,46 @@ export function ProjectCard(props: Props) {
   const [renaming, setRenaming] = createSignal(false);
   let menuTriggerEl: HTMLButtonElement | undefined;
 
-  const coverKey = () => {
+  const coverKey = createMemo(() => {
     const ref = productCoverRef(props.project);
     const client = getLycaonClient();
     if (!ref || !client || artifactWasDeleted(ref.artifactId)) return null;
     return { client, ...ref };
-  };
-  const [coverResource] = createResource(coverKey, async (key) =>
-    key.client.getSessionArtifact(key.sessionId, key.artifactId),
-  );
-  // Reading the accessor rethrows a failed fetch; the guard keeps a missing
-  // cover on the generated thumbnail instead of escaping to the stage boundary.
-  useArtifactDeletion(() => productCoverRef(props.project)?.artifactId ?? "", () => coverResource.error);
-  const coverBlob = () =>
-    !artifactWasDeleted(productCoverRef(props.project)?.artifactId ?? "") &&
-    coverResource.error === undefined ? coverResource() : undefined;
-  const [coverObjectUrl, setCoverObjectUrl] = createSignal<string | null>(null);
-  createEffect(() => {
-    const b = coverBlob();
-    if (!b) {
-      setCoverObjectUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(b);
-    setCoverObjectUrl(url);
-    onCleanup(() => URL.revokeObjectURL(url));
+  }, {
+    equals: (previous, next) =>
+      previous === next ||
+      (previous?.client === next?.client &&
+        previous?.sessionId === next?.sessionId &&
+        previous?.artifactId === next?.artifactId),
   });
-  const thumbSrc = () => resolveProjectCardThumbSrc(props.project, coverObjectUrl());
-  /** Stay blank while a cover may still arrive. */
-  const coverPending = () =>
-    Boolean(coverKey()) && !coverObjectUrl() && coverResource.loading;
+  const [coverResult, setCoverResult] = createSignal<{
+    key: NonNullable<ReturnType<typeof coverKey>>;
+    url?: string;
+    error?: unknown;
+  } | null>(null);
+  createEffect(coverKey, (key) => {
+    if (!key) return;
+    let active = true;
+    let url: string | undefined;
+    void key.client.getSessionArtifact(key.sessionId, key.artifactId).then((blob) => {
+      if (!active) return;
+      url = URL.createObjectURL(blob);
+      setCoverResult({ key, url });
+    }).catch((error: unknown) => {
+      if (active) setCoverResult({ key, error });
+    });
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  });
+  const currentCover = () => {
+    const result = coverResult();
+    return result?.key === coverKey() ? result : null;
+  };
+  useArtifactDeletion(() => currentCover()?.key.artifactId ?? "", () => currentCover()?.error);
+  const thumbSrc = () => resolveProjectCardThumbSrc(props.project, currentCover()?.url);
+  const coverPending = () => Boolean(coverKey()) && !currentCover();
 
   const startRename = () => {
     setRenaming(true);
@@ -113,10 +123,9 @@ export function ProjectCard(props: Props) {
         </div>
         <button
           type="button"
-          class="project-card__star den-inset-icon-btn"
-          classList={{ "project-card__star--on": props.project.starred }}
+          class={["project-card__star den-inset-icon-btn", { "project-card__star--on": props.project.starred }]}
           aria-label={props.project.starred ? "Unstar project" : "Star project"}
-          aria-pressed={props.project.starred}
+          aria-pressed={props.project.starred ? "true" : "false"}
           data-testid={`project-card-star-${props.project.id}`}
           onClick={() => props.onToggleStar(props.project.id, !props.project.starred)}
         >
@@ -128,7 +137,7 @@ export function ProjectCard(props: Props) {
             class="project-card__menu-btn den-inset-icon-btn"
             aria-label="Project actions"
             aria-haspopup="menu"
-            aria-expanded={menuOpen()}
+            aria-expanded={menuOpen() ? "true" : "false"}
             data-testid={`project-card-menu-${props.project.id}`}
             ref={(element) => {
               menuTriggerEl = element;

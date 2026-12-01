@@ -75,21 +75,23 @@ export type ChatTabRailBindings = {
 };
 
 const bindings = createClaimable<ChatTabRailBindings>();
-const [boundSessionId, setBoundSessionId] = createSignal<string | null>(null);
+const [sessionRevision, bumpSessionRevision] = createSignal(0);
 
 /** Only the owning resident chat can release its bindings. */
 export function setChatTabRailBindings(
   next: ChatTabRailBindings | null,
   claimToken: object,
 ): void {
+  const previousSession = bindings.get()?.sessionId;
   if (next !== null) bindings.claim(next, claimToken);
   else bindings.release(claimToken);
-  setBoundSessionId(bindings.get()?.sessionId ?? null);
+  if (bindings.get()?.sessionId !== previousSession) bumpSessionRevision(revision => revision + 1);
 }
 
 /** The session whose chat view currently serves the tab rail; tracked. */
 export function chatTabRailSessionId(): string | null {
-  return boundSessionId();
+  sessionRevision();
+  return bindings.get()?.sessionId ?? null;
 }
 
 export function chatTabRailBindings(): ChatTabRailBindings | null {

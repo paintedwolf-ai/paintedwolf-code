@@ -1,4 +1,4 @@
-import { createSignal, createEffect, on, onCleanup } from "solid-js";
+import { createSignal, createEffect, onCleanup, untrack } from "solid-js";
 
 /** Delay before removing a composer status surface so brief gaps don’t thrash layout. */
 export const COMPOSER_STATUS_HIDE_SETTLE_MS = 480;
@@ -61,13 +61,9 @@ export function createSettledVisibility(
 ): () => boolean {
   const [revision, setRevision] = createSignal(0);
   const bump = () => setRevision((n) => n + 1);
-  const engine = new SettledVisibilityEngine(settleMs, desired, bump);
+  const engine = new SettledVisibilityEngine(settleMs, () => untrack(desired, false), bump);
 
-  createEffect(
-    on(desired, (next) => {
-      engine.handleDesired(next);
-    }),
-  );
+  createEffect(desired, next => { engine.handleDesired(next); });
   onCleanup(() => engine.dispose());
 
   return () => {

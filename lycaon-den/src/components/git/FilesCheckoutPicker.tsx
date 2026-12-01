@@ -5,8 +5,8 @@ import {
   createMemo,
   createSignal,
   createUniqueId,
-  on,
   onCleanup,
+  untrack,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { GitRepoEntry, GitWorktreeEntry, GitWorktreesView } from "../../api/types.ts";
@@ -77,16 +77,20 @@ export function FilesCheckoutPicker(props: FilesCheckoutPickerProps) {
   });
 
   const loadRepoCheckouts = async () => {
-    const c = props.client;
-    const pid = props.projectId.trim();
+    const { c, pid, session, inventory } = untrack(() => ({
+      c: props.client,
+      pid: props.projectId.trim(),
+      session: sessionId(),
+      inventory: repos(),
+    }), false);
     if (!c || !pid || !("listGitWorktrees" in c) || typeof c.listGitWorktrees !== "function") return;
     const gen = ++fetchGeneration;
     setLoading(true);
     setError(undefined);
     try {
-      let availableRepos = repos();
+      let availableRepos = inventory;
       if (availableRepos.length === 0 && "listGitRepos" in c && typeof c.listGitRepos === "function") {
-        const repoView = await c.listGitRepos(pid, sessionId());
+        const repoView = await c.listGitRepos(pid, session);
         if (gen !== fetchGeneration) return;
         setLocalRepos(repoView.repos);
         availableRepos = repoView.repos.filter((r) => r.available && !!r.repo_id?.trim());
@@ -95,7 +99,7 @@ export function FilesCheckoutPicker(props: FilesCheckoutPickerProps) {
       for (const repo of availableRepos) {
         const rid = repo.repo_id?.trim();
         if (!rid) continue;
-        const view = await c.listGitWorktrees(pid, rid, sessionId());
+        const view = await c.listGitWorktrees(pid, rid, session);
         if (gen !== fetchGeneration) return;
         nextViews[rid] = view;
         reconcileRepoWorktreeSelection(props.appStore, pid, rid, view);
@@ -111,22 +115,19 @@ export function FilesCheckoutPicker(props: FilesCheckoutPickerProps) {
   };
 
   createEffect(
-    on(
-      () => [props.projectId.trim(), sessionId() ?? "", props.client != null] as const,
-      ([pid, , hasClient]) => {
-        setViewsByRepo({});
-        setLocalRepos([]);
-        setSelectedRepoId("");
-        if (pid && hasClient) void loadRepoCheckouts();
-      },
-    ),
+    () => ({ pid: props.projectId.trim(), session: sessionId(), client: props.client }),
+    ({ pid, client }) => {
+      setViewsByRepo({});
+      setLocalRepos([]);
+      setSelectedRepoId("");
+      if (pid && client) void loadRepoCheckouts();
+      return () => { fetchGeneration++; };
+    },
   );
 
-  createEffect(
-    on(open, (isOpen) => {
-      if (isOpen) void loadRepoCheckouts();
-    }),
-  );
+  createEffect(open, (isOpen) => {
+    if (isOpen) void loadRepoCheckouts();
+  });
 
   const invalidationRefresh = createBoundedDebouncedAsyncScheduler(
     async () => {
@@ -226,7 +227,7 @@ export function FilesCheckoutPicker(props: FilesCheckoutPickerProps) {
         data-testid="files-checkout-picker"
         aria-label={`Inspect checkout: ${buttonLabel()}`}
         aria-haspopup="dialog"
-        aria-expanded={open()}
+        aria-expanded={open() ? "true" : "false"}
         aria-controls={`${id}-popover`}
         onClick={() => setOpen((v) => !v)}
       >
@@ -255,7 +256,7 @@ export function FilesCheckoutPicker(props: FilesCheckoutPickerProps) {
                     type="button"
                     class="git-strip__scope-unpin"
                     data-testid="files-checkout-repo"
-                    aria-pressed={repo.repo_id === activeRepoId()}
+                    aria-pressed={repo.repo_id === activeRepoId() ? "true" : "false"}
                     onClick={() => setSelectedRepoId(repo.repo_id ?? "")}
                   >
                     {repo.label}

@@ -38,7 +38,9 @@ type FunctionNode =
   | ts.GetAccessorDeclaration
   | ts.SetAccessorDeclaration;
 
-const REACTIVE_SCOPES = new Set(["createEffect", "createRenderEffect", "createComputed", "on"]);
+const REACTIVE_SCOPES = new Set([
+  "createEffect", "createRenderEffect", "createComputed", "createTrackedEffect", "on",
+]);
 const MOUNT_SCOPES = new Set(["onMount", "untrack", "batch", "runWithOwner"]);
 /** Callbacks that run during the caller's own turn or shortly after it. */
 const SAME_TURN_CALLBACKS = new Set([
@@ -126,6 +128,21 @@ function calleeName(call: ts.CallExpression): string | undefined {
   if (ts.isIdentifier(callee)) return callee.text;
   if (ts.isPropertyAccessExpression(callee)) return callee.name.text;
   return undefined;
+}
+
+/** A Solid 2 effect with an explicit constant input runs for the mount. */
+function hasReactiveLifetime(call: ts.CallExpression, name: string): boolean {
+  if (name !== "createEffect" && name !== "createRenderEffect") return true;
+  const compute = call.arguments[0];
+  if (call.arguments.length < 2 || !compute || !ts.isArrowFunction(compute)) return true;
+  const body = compute.body;
+  return !(
+    ts.isLiteralExpression(body) ||
+    body.kind === ts.SyntaxKind.NullKeyword ||
+    body.kind === ts.SyntaxKind.TrueKeyword ||
+    body.kind === ts.SyntaxKind.FalseKeyword ||
+    (ts.isIdentifier(body) && body.text === "undefined")
+  );
 }
 
 /** True when `target` runs only while a condition inside `fn` holds. */
@@ -224,12 +241,13 @@ export class RegistrationLifetimes {
     node: ts.Node,
     via: readonly string[],
     visited: Set<ts.Node>,
+    guarded = false,
   ): RegistrationHolder[] {
     const fn = enclosingFunction(node);
     if (!fn || visited.has(fn)) return [];
     visited.add(fn);
     try {
-      return this.#holdersOfFunction(file, fn, node, via, visited);
+      return this.#holdersOfFunction(file, fn, node, via, visited, guarded);
     } finally {
       visited.delete(fn);
     }
@@ -241,6 +259,7 @@ export class RegistrationLifetimes {
     target: ts.Node,
     via: readonly string[],
     visited: Set<ts.Node>,
+    guarded: boolean,
   ): RegistrationHolder[] {
     const componentName = this.isComponent(fn) ? boundName(fn) : undefined;
     if (componentName) {
@@ -261,12 +280,17 @@ export class RegistrationLifetimes {
         ? this.#solid(file).get(parent.expression.text)
         : undefined;
       if (solid && REACTIVE_SCOPES.has(solid)) {
-        if (conditionallyReached(fn, target)) return this.#transient(file, parent, [...via, solid], visited);
+        if (hasReactiveLifetime(parent, solid) && (guarded || conditionallyReached(fn, target))) {
+          return this.#transient(file, parent, [...via, solid], visited);
+        }
         // `on(deps, fn)` lives inside the effect that receives it.
         return this.#holdersFrom(file, parent, [solid, ...via], visited);
       }
       if (solid && MOUNT_SCOPES.has(solid)) {
-        return this.#holdersFrom(file, parent, [solid, ...via], visited);
+        return this.#holdersFrom(
+          file, parent, [solid, ...via], visited,
+          solid === "untrack" && (guarded || conditionallyReached(fn, target)),
+        );
       }
       if (name && SAME_TURN_CALLBACKS.has(name)) {
         return this.#holdersFrom(file, parent, [name, ...via], visited);
@@ -292,7 +316,10 @@ export class RegistrationLifetimes {
     const holders: RegistrationHolder[] = [];
     if (!isModuleExported(fn)) {
       // Local helper: its lifetime is its callers'.
-      holders.push(...this.#referenceHolders(file, declarationScope(fn), name.text, name, via, visited));
+      holders.push(...this.#referenceHolders(
+        file, declarationScope(fn), name.text, name, via, visited,
+        guarded || conditionallyReached(fn, target),
+      ));
       return holders;
     }
     // Library module (.ts) exports are shared infrastructure; a component module's exports are part of its components.
@@ -320,6 +347,7 @@ export class RegistrationLifetimes {
     declaration: ts.Identifier,
     via: readonly string[],
     visited: Set<ts.Node>,
+    guarded = false,
   ): RegistrationHolder[] {
     const holders: RegistrationHolder[] = [];
     const visit = (node: ts.Node) => {
@@ -327,13 +355,17 @@ export class RegistrationLifetimes {
       if (ts.isIdentifier(node) && node.text === text && node !== declaration) {
         const reference = node.parent;
         if (ts.isCallExpression(reference) && reference.expression === node) {
-          holders.push(...this.#holdersFrom(file, reference, [text, ...via], visited));
+          holders.push(...this.#holdersFrom(file, reference, [text, ...via], visited, guarded));
         } else if (ts.isCallExpression(reference) && reference.arguments.includes(node)) {
           const solid = ts.isIdentifier(reference.expression)
             ? this.#solid(file).get(reference.expression.text)
             : undefined;
-          if (solid && (MOUNT_SCOPES.has(solid) || REACTIVE_SCOPES.has(solid))) {
-            holders.push(...this.#holdersFrom(file, reference, [solid, text, ...via], visited));
+          if (solid && REACTIVE_SCOPES.has(solid) && guarded && hasReactiveLifetime(reference, solid)) {
+            holders.push(...this.#transient(file, reference, [...via, solid, text], visited));
+          } else if (solid && (MOUNT_SCOPES.has(solid) || REACTIVE_SCOPES.has(solid))) {
+            holders.push(...this.#holdersFrom(
+              file, reference, [solid, text, ...via], visited, solid === "untrack" && guarded,
+            ));
           } else {
             holders.push(...this.#transient(file, reference, [...via, text], visited));
           }
@@ -371,7 +403,9 @@ export class RegistrationLifetimes {
     const sites = new Map<string, Host[]>();
     for (const file of this.#corpus.files) {
       if (!file.rel.endsWith(".tsx")) continue;
-      const renders = namedImports(file.ast, (specifier) => specifier === "solid-js/web");
+      const renders = namedImports(file.ast, (specifier) =>
+        specifier === "@solidjs/web" || specifier === "solid-js/web"
+      );
       const control = this.#solid(file);
       const visit = (node: ts.Node) => {
         const tag = ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node) ? node.tagName : undefined;

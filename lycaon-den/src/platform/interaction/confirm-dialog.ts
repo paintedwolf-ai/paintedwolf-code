@@ -15,8 +15,11 @@ let presenter: ConfirmDestructivePresenter | null = null;
 
 export function setConfirmDestructivePresenter(
   next: ConfirmDestructivePresenter | null,
-): void {
+): () => void {
   presenter = next;
+  return () => {
+    if (presenter === next) presenter = null;
+  };
 }
 
 export async function confirmDestructive(

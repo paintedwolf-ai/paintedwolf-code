@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +7,7 @@ import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.t
 import { approvalOptionFixture, toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 
 import { ApprovalCard as ApprovalCardView } from "./ApprovalCard.tsx";
-import type { ComponentProps } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 vi.mock("../../platform/navigation/open-files-surface.ts", () => ({openFilesSurface: vi.fn()}));
 function ApprovalCard(props: ComponentProps<typeof ApprovalCardView>) {
@@ -76,6 +77,7 @@ describe("ApprovalCard content plan", () => {
     for (const checkbox of view.getAllByRole("checkbox")) {
       fireEvent.click(checkbox);
     }
+    flush();
     expect(
       (view.getByTestId("content-apply-approve") as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -352,6 +354,7 @@ it("writes a reviewed project ignore without resolving the held approval", async
   fireEvent.click(assertNamedControl(screen.getByTestId("ignore-this-value-in-this-project"), "button"));
   const reason = await screen.findByTestId("ignore-secret-reason");
   fireEvent.input(reason, { target: { value: "Published example" } });
+  flush();
   fireEvent.click(assertNamedControl(screen.getByTestId("ignore-secret-save"), "button"));
   await waitFor(() => expect(add).toHaveBeenCalledOnce());
   expect(approve).not.toHaveBeenCalled();
@@ -464,10 +467,13 @@ describe("directory scope", () => {
     const selector = assertNamedControl(view.getByTestId("approval-directory-scope"), "button");
     expect(selector.textContent).toContain(narrow);
     fireEvent.keyDown(selector, {key:"Enter"});
+    flush();
     expect(onToolApproval).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("option", {name:broad}));
+    flush();
     expect(selector.textContent).toContain(broad);
     fireEvent.keyDown(view.getByTestId("tool-approval-card"), {key:"3"});
+    flush();
     expect(onToolApproval).toHaveBeenCalledWith("approve", {optionId:"chat-1"});
   });
 });

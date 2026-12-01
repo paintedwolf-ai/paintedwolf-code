@@ -5,14 +5,12 @@ import {
   createMemo,
   createSignal,
   createUniqueId,
-  on,
   onCleanup,
   untrack,
   type Component,
-  type JSX,
 } from "solid-js";
-import { LAYOUT_BAND_SCALES, bindLayoutBand } from "../../layout/layout-bands.ts";
-import { Dynamic } from "solid-js/web";
+import { Dynamic, type JSX } from "@solidjs/web";
+import { LAYOUT_BAND_SCALES, createLayoutBandRef } from "../../layout/layout-bands.ts";
 import {
   TAB_PANEL_TRANSITION_MS,
   type TabId,
@@ -98,10 +96,9 @@ export function TabBar(props: TabBarProps) {
   const isOpen = () => selectedSpec() != null;
 
   // Mounted content survives the closing animation.
-  const [mounted, setMounted] = createSignal<TabId | null>(
-    isOpen() ? open() : null,
-  );
-  const [contentVisible, setContentVisible] = createSignal<boolean>(isOpen());
+  const initiallyOpen = untrack(() => isOpen() ? open() : null);
+  const [mounted, setMounted] = createSignal<TabId | null>(initiallyOpen);
+  const [contentVisible, setContentVisible] = createSignal(initiallyOpen !== null);
   const showContent = () => mounted() != null;
 
   const railCompact = () => open() == null && mounted() == null;
@@ -413,17 +410,13 @@ export function TabBar(props: TabBarProps) {
     });
   };
 
-  createEffect(on(open, runTransition));
+  createEffect(open, () => untrack(runTransition));
 
   createEffect(
-    on(
-      () => props.retracted ?? false,
-      (retracted, prev) => {
-        if (prev === undefined) return;
-        if (!isOpen()) return;
-        runRetractSlide(retracted);
-      },
-    ),
+    () => props.retracted ?? false,
+    (retracted, previous) => {
+      if (previous !== undefined) untrack(() => runRetractSlide(retracted));
+    },
   );
 
   onCleanup(() => {
@@ -436,15 +429,13 @@ export function TabBar(props: TabBarProps) {
   return (
     <Show when={tabIds().length > 0 || props.leading != null || props.trailing != null}>
       <div
-        class="tabs"
-        classList={{ "tabs--stage": inStage() }}
+        class={["tabs", { "tabs--stage": inStage() }]}
         data-testid={testId("tabs")}
       >
         <div
-          class="tabs__rail"
-          classList={{
+          class={["tabs__rail", {
             "tabs__rail--compact": railCompact(),
-          }}
+          }]}
           {...chromeProps()}
         >
           {props.windowControlsStart}
@@ -468,8 +459,7 @@ export function TabBar(props: TabBarProps) {
             >
               <Show when={mounted() != null}>
                 <div
-                  class="tabs__panel-fade"
-                  classList={{ "tabs__panel-fade--hidden": props.retracted === true }}
+                  class={["tabs__panel-fade", { "tabs__panel-fade--hidden": props.retracted === true }]}
                 />
               </Show>
             </div>
@@ -487,8 +477,7 @@ export function TabBar(props: TabBarProps) {
                     // Guidance anchors to the conversation's chip.
                     const firstTimeTip = () =>
                       inStage() ? undefined : tab()?.firstTimeTip;
-                    createEffect(() => {
-                      const tip = firstTimeTip();
+                    createEffect(firstTimeTip, (tip) => {
                       if (tip) requestFirstTimeTip(tip);
                     });
                     const chipShown = () =>
@@ -497,14 +486,13 @@ export function TabBar(props: TabBarProps) {
                     return (
                       <button
                         type="button"
-                        class="tabs__chip"
-                        classList={{
+                        class={["tabs__chip", {
                           "tabs__chip--shown": chipShown(),
                           "tabs__chip--empty": !chipShown() && empty(),
                           "tabs__chip--active": tab()?.active === true,
                           "tabs__chip--with-icon": tab()?.icon != null,
-                        }}
-                        aria-expanded={open() === id}
+                        }]}
+                        aria-expanded={open() === id ? "true" : "false"}
                         aria-controls={panelId}
                         aria-label={tab()?.label}
                         data-tip={tab()?.icon ? tab()?.label : undefined}
@@ -552,14 +540,14 @@ export function TabBar(props: TabBarProps) {
                       {(id) => {
                         // Untracking preserves the mounted panel when tab metadata changes.
                         const Panel = untrack(() => specFor(id)?.panel);
+                        const panelRef = createLayoutBandRef(LAYOUT_BAND_SCALES.tabsPanel);
                         return (
                           <div
-                            ref={(el) => bindLayoutBand(el, LAYOUT_BAND_SCALES.tabsPanel)}
+                            ref={panelRef}
                             id={panelId}
-                            class="tabs__panel"
-                            classList={{
+                            class={["tabs__panel", {
                               "tabs__panel--hidden": !contentVisible(),
-                            }}
+                            }]}
                             role="region"
                             aria-label={specFor(id)?.label ?? "Panel"}
                             data-testid={testId("tabs-panel")}

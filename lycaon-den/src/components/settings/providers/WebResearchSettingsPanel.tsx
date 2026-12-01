@@ -5,7 +5,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  untrack,
   For,
   onCleanup,
   Show,
@@ -104,11 +103,8 @@ export function WebResearchSettingsPanel(props: Props) {
     if (!next) return;
     providers.publish(next);
   };
-  createEffect(() => {
-    const next = settings();
-    if (next) untrack(() => {
-      if (pendingPrefs === 0) syncPrefs(next);
-    });
+  createEffect(settings, (next) => {
+    if (next && pendingPrefs === 0) syncPrefs(next);
   });
 
   const queuePrefs = (snap: ReturnType<typeof prefsSnapshot>) => {
@@ -242,10 +238,10 @@ export function WebResearchSettingsPanel(props: Props) {
                     type="button"
                     role="tab"
                     id={`web-research-tab-${t.id}`}
-                    aria-selected={tab() === t.id}
+                    aria-selected={tab() === t.id ? "true" : "false"}
                     aria-controls={`web-research-panel-${t.id}`}
                     class="den-underline-tab"
-                    data-active={tab() === t.id}
+                    data-active={tab() === t.id ? "true" : "false"}
                     data-testid={`web-research-tab-${t.id}`}
                     onClick={() => setTab(t.id)}
                   >

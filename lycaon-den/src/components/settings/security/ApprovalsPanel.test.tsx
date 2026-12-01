@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
@@ -133,9 +134,9 @@ describe("ApprovalsPanel", () => {
       ...INITIAL_SETTINGS_STATE,
       approvals: approvals(),
     });
-    const updateApprovalsSettings = vi
-      .fn()
-      .mockResolvedValue(approvals({ ai_rationale_enabled: false }));
+    let finish!: (response: ApprovalConfigResponse) => void;
+    const pending = new Promise<ApprovalConfigResponse>((resolve) => { finish = resolve; });
+    const updateApprovalsSettings = vi.fn(() => pending);
     const client = stubClient({ updateApprovalsSettings });
 
     render(() => (
@@ -148,13 +149,19 @@ describe("ApprovalsPanel", () => {
     expect(toggle.checked).toBe(true);
 
     fireEvent.click(toggle);
+    flush();
+    expect(updateApprovalsSettings).toHaveBeenCalledWith(
+      { ai_rationale_enabled: false },
+      undefined,
+    );
+    expect(toggle.checked).toBe(true);
+    expect(toggle.disabled).toBe(true);
 
+    finish(approvals({ ai_rationale_enabled: false }));
     await vi.waitFor(() => {
-      expect(updateApprovalsSettings).toHaveBeenCalledWith(
-        { ai_rationale_enabled: false },
-        undefined,
-      );
       expect(settingsStore.state.approvals?.ai_rationale_enabled).toBe(false);
+      expect(toggle.checked).toBe(false);
+      expect(toggle.disabled).toBe(false);
     });
   });
 
@@ -209,6 +216,7 @@ describe("ApprovalsPanel", () => {
     expect(screen.queryByTestId("saved-approvals-panel")).toBeNull();
 
     fireEvent.click(screen.getByTestId("approvals-tab-saved"));
+    flush();
 
     expect(screen.getByTestId("approvals-panel-saved").hidden).toBe(false);
     expect(await screen.findByTestId("saved-approvals-panel")).toBeTruthy();
@@ -231,6 +239,7 @@ describe("ApprovalsPanel", () => {
     expect(screen.getByTestId("approvals-panel-saved").hidden).toBe(false);
     expect(await screen.findByTestId("saved-approvals-panel")).toBeTruthy();
     fireEvent.click(screen.getByTestId("approvals-tab-ask"));
+    flush();
     expect(screen.getByTestId("project-settings-override")).toBeTruthy();
     expect(screen.queryByTestId("approvals-tab-detections")).toBeNull();
   });
@@ -251,6 +260,7 @@ describe("ApprovalsPanel", () => {
 
     expect(screen.getByTestId("approvals-tab-detections")).toBeTruthy();
     fireEvent.click(screen.getByTestId("approvals-tab-detections"));
+    flush();
 
     expect(screen.getByTestId("approvals-panel-detections").hidden).toBe(
       false,

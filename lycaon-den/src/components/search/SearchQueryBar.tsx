@@ -105,17 +105,17 @@ export function SearchQueryBar(props: Props) {
     syncHighlightScroll();
   };
 
-  const [scoped, setScoped] = createSignal(projectScopeIsCurrent(props.query));
+  const initialQuery = untrack(() => props.query, false);
+  const [scoped, setScoped] = createSignal(projectScopeIsCurrent(initialQuery));
   // Scope state is independent of transient filter text.
   let pendingPublishedQuery: string | undefined;
 
   // Local text preserves the caret while external controls update the query.
   const [editableQuery, setEditableQuery] = createSignal(
-    stripProjectScopeToken(props.query),
+    stripProjectScopeToken(initialQuery),
   );
   const collapseWhitespace = (text: string) => text.replace(/\s+/g, " ").trim();
-  createEffect(() => {
-    const published = props.query;
+  createEffect(() => props.query, (published) => {
     if (published === pendingPublishedQuery) {
       pendingPublishedQuery = undefined;
       return;
@@ -123,7 +123,7 @@ export function SearchQueryBar(props: Props) {
     setScoped(projectScopeIsCurrent(published));
     const incoming = stripProjectScopeToken(published);
     // Untracked local text distinguishes external updates.
-    if (collapseWhitespace(incoming) !== collapseWhitespace(untrack(editableQuery))) {
+    if (collapseWhitespace(incoming) !== collapseWhitespace(untrack(editableQuery, false))) {
       setEditableQuery(incoming);
     }
   });
@@ -294,8 +294,7 @@ export function SearchQueryBar(props: Props) {
           </div>
         </Show>
         <div
-          class="den-search-query__field"
-          classList={{ "den-search-query__field--error": !!lint() }}
+          class={["den-search-query__field", { "den-search-query__field--error": !!lint() }]}
           data-first-time-tip-anchor="project-search"
           ref={(element) => {
             fieldEl = element;
@@ -332,7 +331,7 @@ export function SearchQueryBar(props: Props) {
               }
               aria-label="Search query"
               aria-autocomplete="list"
-              aria-expanded={showSuggestions()}
+              aria-expanded={showSuggestions() ? "true" : "false"}
               aria-controls={showSuggestions() ? suggestionListId : undefined}
               aria-activedescendant={activeSuggestionId()}
               onFocus={() => {
@@ -421,7 +420,7 @@ export function SearchQueryBar(props: Props) {
                 class="den-search-query__toggle"
                 data-tip="Match case"
                 aria-label="Match case"
-                aria-pressed={!!props.match?.caseSensitive}
+                aria-pressed={!!props.match?.caseSensitive ? "true" : "false"}
                 data-testid="search-toggle-case"
                 onClick={() =>
                   props.onMatchChange?.({
@@ -436,7 +435,7 @@ export function SearchQueryBar(props: Props) {
                 class="den-search-query__toggle"
                 data-tip="Whole word"
                 aria-label="Whole word"
-                aria-pressed={!!props.match?.wholeWord}
+                aria-pressed={!!props.match?.wholeWord ? "true" : "false"}
                 data-testid="search-toggle-word"
                 onClick={() =>
                   props.onMatchChange?.({
@@ -451,7 +450,7 @@ export function SearchQueryBar(props: Props) {
                 class="den-search-query__toggle"
                 data-tip="Regular expression"
                 aria-label="Regular expression"
-                aria-pressed={!!props.match?.regex}
+                aria-pressed={!!props.match?.regex ? "true" : "false"}
                 data-testid="search-toggle-regex"
                 onClick={() =>
                   props.onMatchChange?.({ regex: !props.match?.regex })
@@ -466,7 +465,7 @@ export function SearchQueryBar(props: Props) {
               type="button"
               class="den-search-query__toggle den-search-query__toggle--replace"
               aria-label="Replace"
-              aria-pressed={!!props.replaceMode}
+              aria-pressed={!!props.replaceMode ? "true" : "false"}
               data-testid="search-toggle-replace"
               onClick={() => props.onReplaceModeChange?.(!props.replaceMode)}
             >
@@ -514,20 +513,18 @@ export function SearchQueryBar(props: Props) {
                           id={suggestionId(index())}
                           type="button"
                           role="option"
-                          class="den-search-query__suggestion"
-                          classList={{
+                          class={["den-search-query__suggestion", {
                             "den-search-query__suggestion--active": index() === activeSuggestion(),
-                          }}
-                          aria-selected={index() === activeSuggestion()}
+                          }]}
+                          aria-selected={index() === activeSuggestion() ? "true" : "false"}
                           data-testid={`search-suggestion-${item.kind}-${suggestionLabel(item)}`}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => acceptSuggestion(item)}
                         >
                           <span
-                            class="den-search-query__suggestion-field"
-                            classList={{
+                            class={["den-search-query__suggestion-field", {
                               "den-search-query__suggestion-field--value": item.kind === "value",
-                            }}
+                            }]}
                           >
                             <Show when={item.kind === "field" ? item : undefined}>
                               {(fieldItem) => (

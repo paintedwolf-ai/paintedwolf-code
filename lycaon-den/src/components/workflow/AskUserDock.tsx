@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { PromptSecretReferencePart, WorkflowFeedbackMeta } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -88,24 +88,51 @@ export function AskUserDock(props: Props) {
   const compareOption = (index: number) =>
     options()[index] ?? COMPARE_LABELS[index] ?? String(index + 1);
 
-  const [singleChoice, setSingleChoice] = createSignal<string | null>(null);
-  const [compareChoice, setCompareChoice] = createSignal<string | null>(null);
-  const [multi, setMulti] = createSignal<Record<string, boolean>>({});
+  let pickedSingle: string | null = null;
+  let pickedCompare: string | null = null;
+  let pickedMulti = new Set<string>();
+  let submittingNow = false;
+  let secretDraft = "";
+  let disposed = false;
+  const [singleChoice, publishSingleChoice] = createSignal<string | null>(pickedSingle);
+  const [compareChoice, publishCompareChoice] = createSignal<string | null>(pickedCompare);
+  const [multi, publishMulti] = createSignal<ReadonlySet<string>>(pickedMulti);
   const [submitting, setSubmitting] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  const [secretValue, setSecretValue] = createSignal("");
+  const [secretValue, publishSecretValue] = createSignal(secretDraft);
   const [secretVisible, setSecretVisible] = createSignal(false);
+
+  const setSingleChoice = (choice: string) => {
+    pickedSingle = choice;
+    publishSingleChoice(choice);
+  };
+  const setCompareChoice = (choice: string) => {
+    pickedCompare = choice;
+    publishCompareChoice(choice);
+  };
+  const setSecretValue = (value: string) => {
+    secretDraft = value;
+    publishSecretValue(value);
+  };
+  onCleanup(() => {
+    disposed = true;
+    secretDraft = "";
+  });
 
   const promptPeek = createMemo(() =>
     props.meta.prompt.replace(/\s+/g, " ").trim(),
   );
 
-  const toggleMulti = (key: string) =>
-    setMulti((m) => ({ ...m, [key]: !m[key] }));
+  const toggleMulti = (key: string, checked: boolean) => {
+    pickedMulti = new Set(pickedMulti);
+    if (checked) pickedMulti.add(key);
+    else pickedMulti.delete(key);
+    publishMulti(pickedMulti);
+  };
 
   const composedChoices = (composerText: string): string[] => {
     const other = composerText.trim();
-    const picked = options().filter((o) => multi()[o]);
+    const picked = options().filter((o) => pickedMulti.has(o));
     if (other) picked.push(other);
     return picked;
   };
@@ -152,7 +179,7 @@ export function AskUserDock(props: Props) {
     submittedChoices: string[],
     secrets?: PromptSecretReferencePart[],
   ) => {
-    if (submitting()) return false;
+    if (disposed || submittingNow) return false;
     const phaseId = props.meta.phase_id;
     if (!phaseId) return false;
     if (!props.runId || props.runRevision < 1) {
@@ -166,6 +193,7 @@ export function AskUserDock(props: Props) {
     }
     const optimistic = composeFeedbackSubmitAnswer(rt, submittedText, submittedChoices);
     const stampedId = stampOptimisticAnswer(optimistic, "user");
+    submittingNow = true;
     setSubmitting(true);
     setError(null);
     const submitAtRevision = (revision: number) => {
@@ -197,23 +225,25 @@ export function AskUserDock(props: Props) {
       setError(err instanceof Error ? err.message : String(err));
       return false;
     } finally {
+      submittingNow = false;
       setSubmitting(false);
     }
   };
 
   const resolveSecret = async () => {
-    if (submitting() || secretValue().length === 0) return false;
+    if (disposed || submittingNow || secretDraft.length === 0) return false;
     const phaseId = props.meta.phase_id;
     if (!phaseId || !props.runId || props.runRevision < 1) {
       setError("This workflow changed. Refresh it before answering.");
       return false;
     }
+    submittingNow = true;
     setSubmitting(true);
     setError(null);
     try {
       await props.client.resolveWorkflowSecret(props.runId, phaseId, {
         expected_revision: props.runRevision,
-        secret_value: secretValue(),
+        secret_value: secretDraft,
       });
       setSecretValue("");
       setSecretVisible(false);
@@ -229,6 +259,7 @@ export function AskUserDock(props: Props) {
       setError(err instanceof Error ? err.message : String(err));
       return false;
     } finally {
+      submittingNow = false;
       setSubmitting(false);
     }
   };
@@ -253,15 +284,14 @@ export function AskUserDock(props: Props) {
     // Composer text overrides a selected option.
     const other = composerText.trim();
     if (other) return resolveWith("single_choice", "", [other], secrets);
-    const picked = isCompare() ? compareChoice() : singleChoice();
+    const picked = isCompare() ? pickedCompare : pickedSingle;
     return resolveWith("single_choice", "", picked ? [picked] : [], secrets);
   };
 
-  createEffect(() => {
-    const register = props.registerSubmit;
+  createEffect(() => ({ register: props.registerSubmit }), ({ register }) => {
     if (!register) return;
     register(submitFromComposer);
-    onCleanup(() => register(undefined));
+    return () => register(undefined);
   });
 
   /** Selection-only submission state. */
@@ -269,12 +299,15 @@ export function AskUserDock(props: Props) {
     if (isSecret()) return secretValue().length > 0;
     if (isCompare()) return Boolean(compareChoice());
     if (isText() || options().length === 0) return false;
-    if (isMulti()) return options().some((opt) => multi()[opt]);
+    if (isMulti()) return options().some((opt) => multi().has(opt));
     return Boolean(singleChoice());
   });
 
-  createEffect(() => props.onAnswerReadyChange?.(answerReady()));
-  onCleanup(() => props.onAnswerReadyChange?.(false));
+  createEffect(
+    () => ({ ready: answerReady(), notify: props.onAnswerReadyChange }),
+    ({ ready, notify }) => { notify?.(ready); },
+  );
+  onCleanup(() => untrack(() => props.onAnswerReadyChange?.(false), false));
 
   const hint = createMemo(() => {
     if (isSecret()) return "The agent receives only a managed reference, never this value.";
@@ -339,13 +372,12 @@ export function AskUserDock(props: Props) {
           if (ids.length === 0) return null;
           return (
               <div
-                class="den-workflow-feedback-card-compare-grid"
-                classList={{
+                class={["den-workflow-feedback-card-compare-grid", {
                   "den-workflow-feedback-card-compare-grid--pair": ids.length === 2,
                   "den-workflow-feedback-card-compare-grid--trio": ids.length === 3,
                   "den-workflow-feedback-card-compare-grid--quad": ids.length >= 4,
                   "den-ask-user-dock-superseded": composerArmed(),
-                }}
+                }]}
                 data-testid="workflow-feedback-compare-grid"
               >
                 <For each={ids}>
@@ -404,9 +436,9 @@ export function AskUserDock(props: Props) {
                 <label class="den-ask-user-dock-opt" data-testid="workflow-feedback-option">
                   <DenCheckboxControl
                     value={opt}
-                    checked={Boolean(multi()[opt])}
+                    checked={multi().has(opt)}
                     disabled={submitting()}
-                    onChange={() => toggleMulti(opt)}
+                    onChange={(event) => toggleMulti(opt, event.currentTarget.checked)}
                   />
                   <span class="den-ask-user-dock-opt-label">{opt}</span>
                 </label>
@@ -433,7 +465,7 @@ export function AskUserDock(props: Props) {
                 onInput={(event) => setSecretValue(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (isImeComposition(event)) return;
-                  if (event.key === "Enter" && answerReady()) {
+                  if (event.key === "Enter" && secretDraft.length > 0) {
                     event.preventDefault();
                     void resolveSecret();
                   }
@@ -444,7 +476,7 @@ export function AskUserDock(props: Props) {
                 class="den-ask-user-dock-secret-visibility"
                 data-testid="workflow-secret-visibility"
                 aria-label={secretVisible() ? "Hide secret" : "Show secret"}
-                aria-pressed={secretVisible()}
+                aria-pressed={secretVisible() ? "true" : "false"}
                 disabled={submitting()}
                 onClick={() => setSecretVisible((visible) => !visible)}
               >
@@ -485,7 +517,7 @@ export function AskUserDock(props: Props) {
       <Show when={showsRail()}>
         <button
           type="button"
-          classList={{
+          class={{
             "den-ask-user-dock-rail": true,
             "den-ask-user-dock-rail--armed": composerArmed(),
           }}

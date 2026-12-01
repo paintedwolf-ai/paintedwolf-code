@@ -1,7 +1,9 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createEffect, createSignal, type ComponentProps } from "solid-js";
+import { createEffect, createSignal, flush } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
+import { focusRegion, isFocusRegionMounted } from "../../shortcuts/focus-region.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import type { FocusedProjectNav } from "../nav/FocusedProjectNav.tsx";
 import type { LayoutDockTray } from "./LayoutDock.tsx";
@@ -10,8 +12,8 @@ const seams = vi.hoisted(() => ({
   layout: null as unknown as ComponentProps<typeof LayoutDockTray>,
   pin: vi.fn(async () => undefined), movePin: vi.fn(async () => undefined), focus: vi.fn(async () => undefined), close: vi.fn(async () => undefined),
 }));
-vi.mock("../nav/FocusedProjectNav.tsx", () => ({ FocusedProjectNav: (p: typeof seams.nav) => { createEffect(() => { seams.nav = { ...p }; }); return <button class="focused-session-list__row" aria-current="true">Current chat</button>; } }));
-vi.mock("./LayoutDock.tsx", () => ({ LayoutDockTray: (p: typeof seams.layout) => { createEffect(() => { seams.layout = { ...p }; }); return null; }, LayoutDockButton: () => null }));
+vi.mock("../nav/FocusedProjectNav.tsx", () => ({ FocusedProjectNav: (p: typeof seams.nav) => { createEffect(() => ({ ...p }), (next) => { seams.nav = next; }); return <button class="focused-session-list__row" aria-current="true">Current chat</button>; } }));
+vi.mock("./LayoutDock.tsx", () => ({ LayoutDockTray: (p: typeof seams.layout) => { createEffect(() => ({ ...p }), (next) => { seams.layout = next; }); return null; }, LayoutDockButton: () => null }));
 vi.mock("../chatview/ComposerStatusChips.tsx", () => ({ ComposerStatusChips: () => null }));
 vi.mock("../../chat/session/session-retirement.ts", () => ({ setSessionPinned: seams.pin, moveSessionPin: seams.movePin }));
 vi.mock("../../platform/windows/item-windows.ts", () => ({ focusItemWindow: seams.focus, closeItemWindow: seams.close }));
@@ -75,20 +77,32 @@ describe("workspace sidebar composition", () => {
     await Promise.resolve();
   });
 
+  it("forwards sidebar entry to the current chat and releases its claim on unmount", () => {
+    const view = mountSidebar();
+    expect(focusRegion("sidebar")).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Current chat" }));
+    view.unmount();
+    expect(focusRegion("sidebar")).toBe(false);
+  });
+
   it("routes settings and layout placement and releases sidebar focus when collapsed", async () => {
     const { calls, search, setNav, setStage, setCollapsed } = mountSidebar();
     const settings = screen.getByTestId("nav-settings");
     fireEvent.click(settings); expect(calls.openSettings).toHaveBeenCalledOnce(); expect(search.closeSearch).toHaveBeenCalledOnce();
-    setNav("settings"); fireEvent.click(settings); expect(calls.closeSettingsNav).toHaveBeenCalledOnce();
+    flush(() => setNav("settings")); fireEvent.click(settings); expect(calls.closeSettingsNav).toHaveBeenCalledOnce();
     expect(seams.layout.widensFor?.("split")).toBe(true);
     seams.layout.onPlacement?.("split"); expect(calls.applyStagePlacement).toHaveBeenCalledWith("files", "split");
     seams.layout.onStageWindowChange?.(true); seams.layout.onStageWindowChange?.(false);
     expect(calls.detachStageToWindow).toHaveBeenCalledWith("files"); expect(calls.closeStageWindows).toHaveBeenCalledWith("files");
     seams.layout.onToggleConversation?.(); seams.layout.onToggleContext?.();
     expect(calls.toggleConversation).toHaveBeenCalledOnce(); expect(calls.toggleContext).toHaveBeenCalledOnce();
-    setStage(null); seams.layout.onPlacement?.("inline"); expect(calls.applyStagePlacement).toHaveBeenCalledOnce();
-    setCollapsed(true); expect(document.querySelector("aside")?.getAttribute("aria-hidden")).toBe("true");
-    setCollapsed(false); expect(document.querySelector("aside")?.getAttribute("aria-hidden")).toBe("false");
+    flush(() => setStage(null)); seams.layout.onPlacement?.("inline"); expect(calls.applyStagePlacement).toHaveBeenCalledOnce();
+    flush(() => setCollapsed(true));
+    expect(document.querySelector("aside")?.getAttribute("aria-hidden")).toBe("true");
+    expect(isFocusRegionMounted("sidebar")).toBe(false);
+    flush(() => setCollapsed(false));
+    expect(document.querySelector("aside")?.getAttribute("aria-hidden")).toBe("false");
+    expect(isFocusRegionMounted("sidebar")).toBe(true);
     await Promise.resolve();
   });
 });

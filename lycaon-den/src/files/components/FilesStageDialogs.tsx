@@ -69,7 +69,7 @@ export function FilesStageDialogs(props: {
           />
         )}
       </Show>
-      <Show when={props.client} keyed>{(client) => (
+      <Show when={props.client ? { client: props.client } : null} keyed>{({ client }) => (
         <Show when={props.editorActions.ignoreSecretTarget()} keyed>{(target) => (
           <IgnoreSecretDialog client={client} target={target} onClose={() => props.editorActions.setIgnoreSecretTarget(null)} />
         )}</Show>

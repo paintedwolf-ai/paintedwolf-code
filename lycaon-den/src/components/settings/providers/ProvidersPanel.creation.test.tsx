@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { providerModel } from "../../../test/provider-fixtures.ts";
 import { ProvidersPanel } from "./ProvidersPanel.tsx";
 import { kinds, bedrockKind } from "../../../test/provider-panel-fixture.tsx";
+
+afterEach(cleanup);
 
 describe("ProvidersPanel add-form API key", () => {
   it("controls modal focus, Escape, background inertness, and focus return", async () => {
@@ -230,7 +232,7 @@ describe("ProvidersPanel add-form API key", () => {
     render(() => <ProvidersPanel client={client as never} settingsStore={settingsStore} providers={[]} onRemoveProvider={() => { }} />);
     fireEvent.click(await screen.findByTestId("providers-add"));
     fireEvent.click(await screen.findByTestId("add-provider-kind-fireworks"));
-    fireEvent.input(screen.getByTestId("add-provider-label"), { target: { value: "Connection check" } });
+    fireEvent.input(await screen.findByTestId("add-provider-label"), { target: { value: "Connection check" } });
     fireEvent.input(screen.getByTestId("add-provider-api-key"), { target: { value: "fixture-key" } });
     fireEvent.click(screen.getByTestId("add-provider-btn"));
     await waitFor(() => expect(screen.getByTestId("providers-add-dialog").querySelector('[role="alert"]')?.textContent).toBe("Provider configuration could not be saved"));

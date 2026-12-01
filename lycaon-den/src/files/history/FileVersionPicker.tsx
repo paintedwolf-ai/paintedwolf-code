@@ -130,7 +130,7 @@ export function FileVersionPicker(props: Props) {
   ) => {
     const version = row.version;
     const selected = () => !props.selected?.reviewedThroughOrdinal && props.selected?.versionId === version.id;
-    const reason = props.restoreReason({ kind: "version", version });
+    const reason = createMemo(() => props.restoreReason({ kind: "version", version }));
     const meta = [
       fileVersionBranchLabel(version),
       version.git_change ? gitChangeRefs(version.git_change) || "Git" : fileVersionActor(version),
@@ -146,11 +146,10 @@ export function FileVersionPicker(props: Props) {
     };
     return (
       <div
-        class="den-file-version__option den-file-version__option--tl"
-        classList={{ "den-file-version__option--selected": selected() }}
+        class={["den-file-version__option den-file-version__option--tl", { "den-file-version__option--selected": selected() }]}
         role="menuitemradio"
-        tabIndex={0}
-        aria-checked={selected()}
+        tabindex={0}
+        aria-checked={selected() ? "true" : "false"}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
@@ -158,10 +157,9 @@ export function FileVersionPicker(props: Props) {
         }}
         ref={(element) => {
           // Long histories open at the selected version.
-          if (!selected()) return;
-          queueMicrotask(() =>
-            revealElementInScrollport(element, { block: "center" }),
-          );
+          queueMicrotask(() => {
+            if (element.isConnected && selected()) revealElementInScrollport(element, { block: "center" });
+          });
         }}
         onClick={activate}
       >
@@ -173,13 +171,12 @@ export function FileVersionPicker(props: Props) {
                 when={version.git_change && row.commits.length === 0}
                 fallback={
                   <span
-                    class="den-file-version__glyph"
-                    classList={{
+                    class={["den-file-version__glyph", {
                       "den-file-version__glyph--ai": versionGlyphVariant(row) === "ai",
                       "den-file-version__glyph--you": versionGlyphVariant(row) === "you",
                       "den-file-version__glyph--muted": versionGlyphVariant(row) === "muted",
                       "den-file-version__glyph--ringed": row.commits.length > 0,
-                    }}
+                    }]}
                   />
                 }
               >
@@ -215,7 +212,7 @@ export function FileVersionPicker(props: Props) {
         <span class="den-file-version__when">
           {relativeTimeLabel(version.created_at)}
         </span>
-        <Show when={!reason}>
+        <Show when={!reason()}>
           <button
             type="button"
             class="den-file-version__restore"
@@ -237,21 +234,20 @@ export function FileVersionPicker(props: Props) {
   const commitRow = (entry: FileHistoryCommit, nested: boolean) => {
     const commit = entry.commit;
     const selected = () => props.selected?.commit?.commit === commit.commit;
-    const reason = props.restoreReason({ kind: "commit", entry });
+    const reason = createMemo(() => props.restoreReason({ kind: "commit", entry }));
     const activate = () => {
       dismiss();
       props.onSelectCommit(entry);
     };
     return (
       <div
-        class="den-file-version__option den-file-version__option--tl"
-        classList={{
+        class={["den-file-version__option den-file-version__option--tl", {
           "den-file-version__option--selected": selected(),
           "den-file-version__option--nested": nested,
-        }}
+        }]}
         role="menuitemradio"
-        tabIndex={0}
-        aria-checked={selected()}
+        tabindex={0}
+        aria-checked={selected() ? "true" : "false"}
         data-testid="file-version-commit"
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== " ") return;
@@ -279,7 +275,7 @@ export function FileVersionPicker(props: Props) {
         <span class="den-file-version__when">
           {relativeTimeLabel(commit.committed_at)}
         </span>
-        <Show when={!reason}>
+        <Show when={!reason()}>
           <button
             type="button"
             class="den-file-version__restore"
@@ -341,16 +337,15 @@ export function FileVersionPicker(props: Props) {
     <div class="den-file-version">
       <button
         type="button"
-        class="den-file-version__trigger"
-        classList={{
+        class={["den-file-version__trigger", {
           "den-file-version__trigger--historical": props.selected != null,
-        }}
+        }]}
         data-testid="file-version-trigger"
         data-tip={tipWithShortcut("File history", "files.openVersionHistory")}
         data-tip-pos="below"
         aria-label={`File version: ${selectedLabel(props.selected)}`}
         aria-haspopup="menu"
-        aria-expanded={open()}
+        aria-expanded={open() ? "true" : "false"}
         ref={(element) => {
           triggerEl = element;
         }}
@@ -379,13 +374,12 @@ export function FileVersionPicker(props: Props) {
             <div class="den-file-version__heading">File history</div>
             <button
               type="button"
-              class="den-file-version__option"
-              classList={{
+              class={["den-file-version__option", {
                 "den-file-version__option--selected": props.selected == null,
-              }}
+              }]}
               data-testid="file-version-current"
               role="menuitemradio"
-              aria-checked={props.selected == null}
+              aria-checked={props.selected == null ? "true" : "false"}
               onClick={() => {
                 dismiss();
                 props.onCurrent();

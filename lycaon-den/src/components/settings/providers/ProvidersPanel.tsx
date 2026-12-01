@@ -4,10 +4,9 @@ import { createProviderActions } from "./provider-actions.ts";
 import { settingControl, settingLabel } from "../../../settings/settings-registry.ts";
 import { ChromeDragSurface } from "../../shell/ChromeDragSurface.tsx";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
-import { For, Show, createEffect, createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { For, Show, createEffect, createSignal, createStore, untrack } from "solid-js";
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { createModalFocusTrap, shellChromeInertTargets } from "../../../platform/interaction/modal-focus-trap.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ProviderMeta } from "../../../api/types.ts";
@@ -66,14 +65,21 @@ type Props = {
 };
 
 export function ProvidersPanel(props: Props) {
+  let currentForm = emptyForm();
+  const [form, publishForm] = createStore({ ...currentForm });
+  const setForm = (patch: Partial<NewProviderForm>) => {
+    // A save can follow an input event before the rendered form has updated.
+    currentForm = { ...currentForm, ...patch };
+    publishForm(draft => { Object.assign(draft, patch); });
+  };
   const { card, patchCard, onKindChange, addProvider, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders } = createProviderActions({
     client: () => props.client,
     providers: () => props.providers,
     settingsStore: () => props.settingsStore,
-    form: () => form,
-    setForm: (patch) => setForm(patch),
+    form: () => currentForm,
+    setForm,
     kinds: () => kinds(),
-    selectedTemplate: () => selectedTemplate(),
+    selectedTemplate: () => templateFor(currentForm.kind),
     existingIds: () => existingIds(),
     selectedId: () => selectedId(),
     setSelectedId: (id) => setSelectedId(id),
@@ -85,48 +91,51 @@ export function ProvidersPanel(props: Props) {
     () => props.client,
     (providers) => props.settingsStore.actions.setProviders(providers),
   );
-  const [form, setForm] = createStore<NewProviderForm>(emptyForm());
   const kinds = () => props.settingsStore.state.providerKinds ?? [];
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [renaming, setRenaming] = createSignal(false);
   const [showAddForm, setShowAddForm] = createSignal(false);
   const [kindQuery, setKindQuery] = createSignal("");
-  let addDialogRef: HTMLDivElement | undefined;
+  const [addDialogRef, setAddDialogRef] = createSignal<HTMLDivElement>();
   let kindFilterRef: HTMLInputElement | undefined;
   let providerLabelRef: HTMLInputElement | undefined;
-
-  createEffect(() => {
-    void props.client
-      .listProviderKinds()
-      .then(props.settingsStore.actions.setProviderKinds)
-      .catch((err: unknown) => {
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
-        );
-      });
-  });
-
-  observeProviders();
-
-  createEffect(() => {
-    if (props.addOpen) setShowAddForm(true);
-  });
-
-  createEffect(() => {
-    const visible = flattenGroupedProviders(groups());
-    const current = selectedId();
-    if (current && !visible.some((p) => p.id === current)) {
-      setSelectedId(null);
-    }
-  });
 
   const groups = () => groupProvidersByKind(props.providers, kinds());
   const kindGroups = () => providerKindTemplateGroups(kinds());
   const filteredKindGroups = () => filterProviderKindGroups(kindGroups(), kindQuery());
   const existingIds = () => new Set(props.providers.map((p) => p.id));
-  const selectedTemplate = () => kinds().find((k) => k.kind === form.kind);
+  const templateFor = (kind: string) => kinds().find((template) => template.kind === kind);
+  const selectedTemplate = () => templateFor(form.kind);
   const selectedProvider = () =>
     props.providers.find((p) => p.id === selectedId()) ?? null;
+  const canAddProvider = (draft: NewProviderForm) =>
+    !draft.busy && !!draft.kind &&
+    !providerEndpointError(draft.kind, draft.baseUrl) &&
+    (endpointStyle(templateFor(draft.kind)?.endpoint_style) === "derived" || !!draft.baseUrl.trim()) &&
+    (draft.kind !== "azure" || parseConfiguredModels(draft.models).length > 0);
+
+  createEffect(
+    () => [props.client, props.settingsStore] as const,
+    ([client, settingsStore]) => {
+      let active = true;
+      void client.listProviderKinds().then((available) => {
+        if (active) settingsStore.actions.setProviderKinds(available);
+      }).catch((err: unknown) => {
+        if (active) settingsStore.actions.setError(err instanceof Error ? err.message : String(err));
+      });
+      return () => { active = false; };
+    },
+  );
+  observeProviders();
+  createEffect(() => props.addOpen, (open) => { if (open) setShowAddForm(true); });
+  createEffect(
+    () => {
+      const current = selectedId();
+      return current && !flattenGroupedProviders(groups()).some((provider) => provider.id === current)
+        ? current : null;
+    },
+    (missing) => { if (missing && untrack(selectedId) === missing) setSelectedId(null); },
+  );
 
   const closeDetail = () => {
     setRenaming(false);
@@ -153,23 +162,26 @@ export function ProvidersPanel(props: Props) {
     props.onAddOpenChange?.(true);
   };
 
-  createModalFocusTrap(showAddForm, () => addDialogRef, {
+  createModalFocusTrap(showAddForm, addDialogRef, {
     onEscape: () => {
-      if (!form.busy) closeAddDialog();
+      if (!currentForm.busy) closeAddDialog();
     },
     inertTarget: () =>
       document.getElementById("root") ?? shellChromeInertTargets(),
   });
 
-  createEffect(() => {
-    if (!showAddForm() || form.kind) return;
-    queueMicrotask(() => kindFilterRef?.focus());
-  });
-
-  createEffect(() => {
-    if (!showAddForm() || !form.kind) return;
-    queueMicrotask(() => providerLabelRef?.focus());
-  });
+  createEffect(
+    () => showAddForm() ? (form.kind ? "label" : "filter") : undefined,
+    (target) => {
+      if (!target) return;
+      let active = true;
+      queueMicrotask(() => {
+        if (active) (target === "label" ? providerLabelRef : kindFilterRef)?.focus();
+      });
+      return () => { active = false; };
+    },
+    { schedule: true },
+  );
 
   const providerCount = () =>
     flattenGroupedProviders(groups()).length;
@@ -206,7 +218,7 @@ export function ProvidersPanel(props: Props) {
           data-testid="add-provider-label"
           placeholder={MODELS_SETTINGS_COPY.providerLabelPlaceholder}
           value={form.label}
-          onInput={(e) => setForm("label", e.currentTarget.value)}
+          onInput={(e) => setForm({ label: e.currentTarget.value })}
         />
       </DenField>
       <Show
@@ -216,7 +228,7 @@ export function ProvidersPanel(props: Props) {
           <CloudflareAccountField
             baseUrl={form.baseUrl}
             testId="add-provider-account-id"
-            onInput={(baseUrl) => setForm("baseUrl", baseUrl)}
+            onInput={(baseUrl) => setForm({ baseUrl })}
           />
         </Show>
         <DenField
@@ -240,7 +252,7 @@ export function ProvidersPanel(props: Props) {
                 : "https://…"
             }
             value={form.baseUrl}
-            onInput={(e) => setForm("baseUrl", e.currentTarget.value)}
+            onInput={(e) => setForm({ baseUrl: e.currentTarget.value })}
           />
         </DenField>
         <Show when={providerEndpointError(form.kind, form.baseUrl)}>
@@ -269,7 +281,7 @@ export function ProvidersPanel(props: Props) {
             data-testid="add-provider-models"
             placeholder={MODELS_SETTINGS_COPY.providerDeploymentsPlaceholder}
             value={form.models}
-            onInput={(e) => setForm("models", e.currentTarget.value)}
+            onInput={(e) => setForm({ models: e.currentTarget.value })}
           />
         </DenField>
         <p class="den-settings-hint">
@@ -280,7 +292,7 @@ export function ProvidersPanel(props: Props) {
         <DenCheckbox
           data-testid="add-provider-require-api-key"
           checked={form.requireApiKey}
-          onChange={(e) => setForm("requireApiKey", e.currentTarget.checked)}
+          onChange={(e) => setForm({ requireApiKey: e.currentTarget.checked })}
         >
           {MODELS_SETTINGS_COPY.providerRequireApiKey}
         </DenCheckbox>
@@ -297,7 +309,7 @@ export function ProvidersPanel(props: Props) {
               name="add-provider-credential-mode"
               data-testid="add-provider-credential-mode-api-key"
               checked={form.requireApiKey}
-              onChange={() => setForm("requireApiKey", true)}
+              onChange={() => setForm({ requireApiKey: true })}
             >
               {MODELS_SETTINGS_COPY.providerApiKeyLabel}
             </DenRadio>
@@ -331,7 +343,7 @@ export function ProvidersPanel(props: Props) {
             data-testid="add-provider-api-key"
             placeholder={MODELS_SETTINGS_COPY.providerApiKeyPlaceholder}
             value={form.apiKey}
-            onInput={(e) => setForm("apiKey", e.currentTarget.value)}
+            onInput={(e) => setForm({ apiKey: e.currentTarget.value })}
           />
         </DenField>
         <p class="den-settings-hint" data-testid="add-provider-api-key-hint">
@@ -349,14 +361,14 @@ export function ProvidersPanel(props: Props) {
           data-testid="providers-add-dialog"
           data-settings-overlay="true"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !form.busy) {
+            if (e.target === e.currentTarget && !currentForm.busy) {
               closeAddDialog();
             }
           }}
         >
           <ChromeDragSurface class="den-dialog-backdrop__chrome-drag" />
           <div
-            ref={addDialogRef}
+            ref={setAddDialogRef}
             class="den-dialog den-dialog--sheet"
             role="dialog"
             aria-modal="true"
@@ -454,16 +466,8 @@ export function ProvidersPanel(props: Props) {
                   variant="primary"
                   compact
                   data-testid="add-provider-btn"
-                  disabled={
-                    form.busy ||
-                    !!providerEndpointError(form.kind, form.baseUrl) ||
-                    (endpointStyle(selectedTemplate()?.endpoint_style) !==
-                      "derived" &&
-                      !form.baseUrl.trim()) ||
-                    (form.kind === "azure" &&
-                      parseConfiguredModels(form.models).length === 0)
-                  }
-                  onClick={() => void addProvider()}
+                  disabled={!canAddProvider(form)}
+                  onClick={() => { if (canAddProvider(currentForm)) void addProvider(); }}
                 >
                   {MODELS_SETTINGS_COPY.addProvider}
                 </DenButton>
@@ -551,7 +555,7 @@ export function ProvidersPanel(props: Props) {
                         status={
                           <span
                             class="den-settings-provider-status"
-                            data-configured={providerIsReady(provider)}
+                            data-configured={String(providerIsReady(provider))}
                           >
                             {providerStatusLabel(provider)}
                           </span>

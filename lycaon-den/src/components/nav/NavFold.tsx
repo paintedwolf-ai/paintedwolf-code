@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 type Props = {
   open: boolean;
@@ -9,9 +9,8 @@ type Props = {
 export function NavFold(props: Props) {
   return (
     <div
-      class="den-shell-nav-fold"
-      classList={{ "den-shell-nav-fold-open": props.open }}
-      aria-hidden={!props.open}
+      class={["den-shell-nav-fold", { "den-shell-nav-fold-open": props.open }]}
+      aria-hidden={!props.open ? "true" : "false"}
       inert={!props.open}
     >
       <div class="den-shell-nav-fold-inner">{props.children}</div>

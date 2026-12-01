@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Elements } from "overlayscrollbars";
-import { createMemo, createRoot } from "solid-js";
+import { createMemo, createRoot, flush, untrack } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindOverlayScrollbarInput } from "../../../platform/scrolling/overlay-scrollbar-input.ts";
 import {
@@ -63,6 +63,8 @@ function createSweepHarness(sessionLength: number, sessionId: string) {
     },
   );
 
+  flush();
+
   const viewportHeight = 500;
   let scrollTop = 0;
   const scroller = document.createElement("div");
@@ -115,10 +117,16 @@ function createSweepHarness(sessionLength: number, sessionId: string) {
   const root = createRoot((dispose) => {
     const motion = bindScrollportMotion(scroller, scroller, scroller);
     const stopNativeInput = bindScrollportNativeInput(motion);
-    const presentedMessages = createMemo(() =>
-      contiguousWindowRows(appStore.state.transcript),
-    );
-    const items = createMemo(() => fixture.projectItems(presentedMessages()));
+    const presentedMessages = createMemo(() => {
+      const transcript = appStore.state.transcript;
+      // In-place row patches also publish a window revision.
+      void transcript.revision;
+      return untrack(() => contiguousWindowRows(transcript), false);
+    });
+    const items = createMemo(() => {
+      const messages = presentedMessages();
+      return untrack(() => fixture.projectItems(messages), false);
+    });
     const historyView = createTranscriptHistoryView({
       enabled: () => true,
       messages: presentedMessages,
@@ -184,6 +192,7 @@ function createSweepHarness(sessionLength: number, sessionId: string) {
 
       const applied = baseLoadPage(request, page);
       if (applied) {
+        flush();
         if (appStore.state.transcript.hasTailGap) tailGapEverSet = true;
         const pageOrds = residentPageOrds(appStore.state.transcript.pages);
         if (pageOrds > maxResidentPageOrds) maxResidentPageOrds = pageOrds;

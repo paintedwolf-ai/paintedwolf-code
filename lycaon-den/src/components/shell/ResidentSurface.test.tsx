@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import { PRESENTATION_LOADING_GRACE_MS, createPreparation } from "../../ui/presentation.ts";
-import { createSignal, For, onMount } from "solid-js";
+import { createEffect, createSignal, flush, For } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@solidjs/testing-library";
+import { cleanup, render, screen } from "@solidjs/testing-library";
 import { useResidentStack } from "../../ui/resident-surfaces.ts";
 import { ResidentSurface } from "./ResidentSurface.tsx";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
@@ -28,7 +28,7 @@ function BootBody(props: {
 }
 
 function MountProbe(props: { id: string; onMountCount: () => void }) {
-  onMount(() => props.onMountCount());
+  createEffect(() => undefined, () => props.onMountCount(), { schedule: true });
   return (
     <div data-testid={`body-${props.id}`} data-boot="ready">
       {props.id}
@@ -46,10 +46,12 @@ describe("ResidentSurface", () => {
   let frameCallbacks = new Map<number, FrameRequestCallback>();
 
   const flushPaint = (frames = 4) => {
+    flush();
     for (let i = 0; i < frames; i++) {
       const callbacks = [...frameCallbacks.values()];
       frameCallbacks = new Map();
       for (const callback of callbacks) callback(performance.now());
+      flush();
     }
   };
 
@@ -66,6 +68,7 @@ describe("ResidentSurface", () => {
   });
 
   afterEach(() => {
+    cleanup();
     frameCallbacks.clear();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -117,21 +120,30 @@ describe("ResidentSurface", () => {
   it("lets pending focus requests re-check a region once its surface becomes reachable", async () => {
     const [presence, setPresence] = createSignal<"pending" | "active">("pending");
     const claim = {};
+    const Composer = () => {
+      let field: HTMLTextAreaElement | undefined;
+      createEffect(() => undefined, () => {
+        if (!field) return;
+        registerFocusRegion("composer", field, claim);
+        return () => releaseFocusRegion("composer", claim);
+      }, { schedule: true });
+      return <textarea data-testid="composer" ref={field} />;
+    };
     render(() => (
       <ResidentSurface surfaceKey="chat" presence={presence()}>
-        <textarea data-testid="composer" ref={(el) => registerFocusRegion("composer", el, claim)} />
+        <Composer />
       </ResidentSurface>
     ));
     flushPaint();
     await Promise.resolve();
     expect(isFocusRegionMounted("composer")).toBe(false);
     const before = focusRegionsVersion();
-    setPresence("active");
+    flush(() => setPresence("active"));
     flushPaint();
     await Promise.resolve();
+    flush();
     expect(focusRegionsVersion()).toBeGreaterThan(before);
     expect(isFocusRegionMounted("composer")).toBe(true);
-    releaseFocusRegion("composer", claim);
   });
 
   it("keeps idle surfaces mounted and inert", () => {
@@ -167,7 +179,7 @@ describe("ResidentSurface", () => {
     expect(idle?.getAttribute("data-resident")).toBe("idle");
     expect(idle?.classList.contains("den-resident-surface--idle")).toBe(true);
     expect(idle?.getAttribute("aria-hidden")).toBe("true");
-    expect((idle as HTMLElement | undefined)?.inert).toBe(true);
+    expect(idle?.hasAttribute("inert")).toBe(true);
   });
 
   it("holds the outgoing surface until pending boot becomes ready", () => {
@@ -205,11 +217,11 @@ describe("ResidentSurface", () => {
     expect(a()?.getAttribute("data-resident")).toBe("active");
     expect(a()?.getAttribute("data-retained")).toBe("false");
     expect(a()?.getAttribute("aria-hidden")).toBe("true");
-    expect((a() as HTMLElement | undefined)?.inert).toBe(true);
+    expect(a()?.hasAttribute("inert")).toBe(true);
     expect(b()?.getAttribute("data-resident")).toBe("pending");
     expect(b()?.getAttribute("aria-hidden")).toBe("true");
-    expect((b() as HTMLElement | undefined)?.inert).toBe(true);
-    vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS);
+    expect(b()?.hasAttribute("inert")).toBe(true);
+    flush(() => vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS));
     expect(a()?.getAttribute("data-retained")).toBe("true");
     expect(screen.getByRole("status").textContent).toBe("Loading…");
     setBoot("ready");
@@ -243,10 +255,10 @@ describe("ResidentSurface", () => {
       screen.getAllByTestId("resident-surface").find((el) => el.getAttribute("data-resident-key") === key);
     setActive("b");
     flushPaint();
-    setActive("a");
+    flush(() => setActive("a"));
     expect(surface("a")?.getAttribute("data-resident")).toBe("active");
 
-    setBoot("pending");
+    flush(() => setBoot("pending"));
     setActive("b");
     flushPaint();
     expect(surface("a")?.getAttribute("data-resident")).toBe("active");
@@ -285,7 +297,7 @@ describe("ResidentSurface", () => {
     setActive("b");
     flushPaint();
     expect(mounts).toBe(2);
-    setActive("a");
+    flush(() => setActive("a"));
     expect(screen.getByTestId("body-a").getAttribute("data-boot")).toBe("ready");
     expect(mounts).toBe(2);
   });
@@ -303,11 +315,11 @@ describe("ResidentSurface", () => {
     const surface = screen.getByTestId("resident-surface");
     expect(surface.style.getPropertyValue("--den-parked-width")).toBe("");
 
-    setPresence("idle");
+    flush(() => setPresence("idle"));
     expect(surface.style.getPropertyValue("--den-parked-width")).toBe("640px");
     expect(surface.style.getPropertyValue("--den-parked-height")).toBe("480px");
 
-    setPresence("active");
+    flush(() => setPresence("active"));
     expect(surface.style.getPropertyValue("--den-parked-width")).toBe("");
     expect(surface.style.getPropertyValue("--den-parked-height")).toBe("");
   });
@@ -344,7 +356,7 @@ describe("ResidentSurface", () => {
     const Probe = () => {
       const presence = useResidentPresence();
       const live = useResidentLive();
-      return <div data-testid="nested-presence" data-live={live()}>{presence()}</div>;
+      return <div data-testid="nested-presence" data-live={String(live())}>{presence()}</div>;
     };
     render(() => <ResidentSurface surfaceKey="workspace" presence={parent()}>
       <ResidentSurface surfaceKey="section" presence="active"><Probe /></ResidentSurface>
@@ -356,9 +368,9 @@ describe("ResidentSurface", () => {
     setParent("active");
     flushPaint();
     expect(nested.textContent).toBe("active");
-    setParent("idle");
+    flush(() => setParent("idle"));
     expect(nested.textContent).toBe("idle");
     expect(nested.getAttribute("data-live")).toBe("false");
-    expect((nested.closest(".den-resident-surface") as HTMLElement).inert).toBe(true);
+    expect(nested.closest(".den-resident-surface")?.hasAttribute("inert")).toBe(true);
   });
 });

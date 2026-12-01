@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type { AttentionRow } from "../../api/types.ts";
 import { SplitFitRestoreButton } from "./SplitFitRestore.tsx";
@@ -77,7 +77,7 @@ describe("split fit restore", () => {
     const widen = screen.getByTestId("split-fit-restore-conversation");
     expect(widen.hasAttribute("data-refused")).toBe(false);
 
-    setRefusals(1);
+    flush(() => setRefusals(1));
     // The nudge runs toward the edge the column would have returned from.
     expect(widen.getAttribute("data-refused")).toBe("right");
     // The refusal updates both the accessible label and tooltip.
@@ -91,7 +91,12 @@ describe("split fit restore", () => {
     // The refusal stands until the claim re-arms; only the motion was brief.
     expect(widen.getAttribute("aria-label")).toContain("No room to widen");
 
-    setRefusals(0);
+    flush(() => setRefusals(2));
+    expect(widen.getAttribute("data-refused")).toBe("right");
+    await elapse(200);
+    expect(widen.hasAttribute("data-refused")).toBe(false);
+
+    flush(() => setRefusals(0));
     expect(widen.getAttribute("aria-label")).toBe(
       "Widen window to show conversation",
     );
@@ -110,7 +115,7 @@ describe("split fit restore", () => {
       />
     ));
     const widen = screen.getByTestId("split-fit-restore-conversation");
-    setRefusals(1);
+    flush(() => setRefusals(1));
     expect(widen.getAttribute("aria-label")).toBe(
       "No room to widen — the window already fills the display — Waiting on approval",
     );

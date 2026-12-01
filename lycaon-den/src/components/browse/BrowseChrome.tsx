@@ -1,9 +1,9 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { tauriDragRegionProps } from "../../platform/runtime.ts";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { StageBackChip, type StageBack } from "../shell/StageBackChip.tsx";
 import { ChromeDragSurface } from "../shell/ChromeDragSurface.tsx";
-import { cn } from "../../shared/cn.ts";
 
 export type BrowseChromeProps = {
   back?: StageBack | null;
@@ -32,12 +32,11 @@ export function BrowseChrome(props: BrowseChromeProps) {
   return (
     <Show when={hasPrimary() || hasChips()}>
       <header
-        class={cn("den-browse-chrome", props.class)}
-        classList={{
+        class={["den-browse-chrome", props.class, {
           "den-browse-chrome--stage": variant() === "stage",
           "den-browse-chrome--embed": variant() === "embed",
           "den-browse-chrome--tabs": variant() === "tabs",
-        }}
+        }]}
         data-testid={props.testId ?? "browse-chrome"}
         // Empty chrome space remains draggable.
         {...chromeProps()}

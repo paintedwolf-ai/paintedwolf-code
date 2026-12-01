@@ -1,6 +1,6 @@
 import { assertNamedControl } from "../../test/controls.ts";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@solidjs/testing-library";
 
@@ -74,6 +74,7 @@ describe("paged Files tree", () => {
     const view = mount();
     await findFileRow("README.md");
     fireEvent.click(button("README.md"));
+    flush();
     expect(view.selection()).toEqual({ rootId: "r1", path: "README.md", kind: "file" });
     expect(view.onOpenFile).toHaveBeenCalledWith({ rootId: "r1", rootLabel: "repo", path: "README.md" }, "permanent");
     expect(view.fixture.requests.filter(request => request.path.includes("/rows?")).length).toBeLessThanOrEqual(2);
@@ -111,9 +112,7 @@ describe("paged Files tree", () => {
     const fixture = treeViewFixture(empty ? [] : undefined);
     const [workspaceSettled, setWorkspaceSettled] = createSignal(false);
     const ready = vi.fn();
-    mount(fixture, { onInitialLoadSettled: workspace => {
-      if (workspaceSettled()) ready(workspace);
-    } });
+    mount(fixture, { workspaceReady: workspaceSettled, onInitialLoadSettled: ready });
     if (empty) await waitFor(() => expect(fixture.requests.some(request => request.method === "POST" && request.path.endsWith("/views"))).toBe(true));
     else await findFileRow("README.md");
     expect(ready).not.toHaveBeenCalled();
@@ -299,6 +298,7 @@ describe("Files interactions with host rows", () => {
       expect((await screen.findByTestId("files-tree-drop-hint")).textContent).toBe("Move to docs");
       window.dispatchEvent(new MouseEvent("pointerup", { clientX: 40, clientY: 60 }));
       expect(onMovePath).toHaveBeenCalledWith("r1", "README.md", "docs", false);
+      flush();
       expect(screen.queryByTestId("files-tree-drop-hint")).toBeNull();
       expect((await screen.findByTestId("files-tree-move-status")).textContent).toBe("Moving README.md to docs…");
       finishMove();
@@ -329,6 +329,7 @@ describe("Files interactions with host rows", () => {
     expect(button("docs").getAttribute("aria-current")).toBe("true");
     expect(view.onOpenFile).not.toHaveBeenCalled();
     fireEvent.click(button("README.md"));
+    flush();
     expect(button("docs").getAttribute("aria-current")).toBeNull();
     expect(button("README.md").getAttribute("aria-current")).toBe("true");
     expect(view.onOpenFile).toHaveBeenCalledOnce();
@@ -444,6 +445,7 @@ describe("Files interactions with host rows", () => {
     const row = await findFileRow("README.md");
     expect(row.parentElement?.querySelector('[data-kind="changed"]')).toBeTruthy();
     setMarked(false);
+    flush();
     expect(getFileRow("README.md")).toBe(row);
     expect(row.parentElement?.querySelector('[data-kind="changed"]')).toBeNull();
   });
@@ -483,6 +485,7 @@ describe("Files interactions with host rows", () => {
     await screen.findByTestId("files-tree-filter-empty");
     expect(fixture.commands).toContainEqual({ kind: "filter", query: "missing" });
     fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
+    flush();
     expect(query()).toBe("");
   });
 });

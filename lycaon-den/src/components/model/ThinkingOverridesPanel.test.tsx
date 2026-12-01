@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type { ModelPolicy } from "../../api/types.ts";
 import { ThinkingOverridesPanel } from "./ThinkingOverridesPanel.tsx";
@@ -17,6 +17,7 @@ describe("thinking section opt-in", () => {
     fireEvent.click(
       assertNamedControl(screen.getByTestId("thinking-overrides-toggle"), "checkbox"),
     );
+    flush();
     expect(within(screen.getByTestId("thinking-overrides-group")).getByRole("heading")).toBeTruthy();
     expect(change).not.toHaveBeenCalled();
   });
@@ -28,6 +29,7 @@ describe("thinking section opt-in", () => {
     fireEvent.click(
       assertNamedControl(screen.getByTestId("thinking-overrides-toggle"), "checkbox"),
     );
+    flush();
     await waitFor(() => expect(change).toHaveBeenCalledWith([]));
     expect(screen.queryByTestId("thinking-overrides-group")).toBeNull();
   });
@@ -37,6 +39,7 @@ describe("thinking section opt-in", () => {
     fireEvent.click(
       assertNamedControl(screen.getByTestId("thinking-overrides-toggle"), "checkbox"),
     );
+    flush();
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not save"));
     expect(within(screen.getByTestId("thinking-overrides-group")).getByRole("heading")).toBeTruthy();
   });

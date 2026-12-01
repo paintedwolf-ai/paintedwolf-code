@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { assertNamedControl } from "../../test/controls.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { PRESENTATION_LOADING_GRACE_MS } from "../../ui/presentation.ts";
 import type {
   EditorDocumentChange,
@@ -16,6 +16,11 @@ import {
   type FileVersionHistory,
   type FileVersionView,
 } from "./file-version.ts";
+
+function click(element: HTMLElement): void {
+  fireEvent.click(element);
+  flush();
+}
 
 function version(id: string, op: SourceFileVersion["op"] = "write"): SourceFileVersion {
   return {
@@ -148,11 +153,11 @@ describe("FileVersionPicker", () => {
       history: history({ versions: [edited, created], commits: [commit()] }),
       documentHistory: { client, projectId: "project", documentId: "game", onApplied: vi.fn() },
     });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     await screen.findByText("50 edits from this turn");
-    fireEvent.click(screen.getByRole("button", { name: "Load earlier document edits" }));
+    click(screen.getByRole("button", { name: "Load earlier document edits" }));
     await screen.findByText("100 edits from this turn");
-    fireEvent.click(screen.getByRole("button", { name: "Load earlier document edits" }));
+    click(screen.getByRole("button", { name: "Load earlier document edits" }));
     const summary = await screen.findByText("124 edits from this turn");
     const details = summary.closest("details")!;
     const [editedRow, createdRow] = screen.getAllByTestId("file-version-title");
@@ -167,19 +172,20 @@ describe("FileVersionPicker", () => {
 
     details.open = true;
     fireEvent(details, new Event("toggle"));
+    flush();
     expect(screen.getAllByRole("button", { name: /^Undo edit/ })).toHaveLength(5);
     expect(screen.getByText("Page 1 of 25")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getAllByRole("button", { name: /^Undo edit/ })).toHaveLength(5);
     expect(screen.getByText("Page 2 of 25")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Undo edit 119" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    click(screen.getByRole("button", { name: "Previous" }));
     expect(screen.getByText("Page 1 of 25")).toBeTruthy();
   });
 
   it("marks an AI edit the working file never received", () => {
     mount({ history: history({ versions: [heldVersion("c9")] }) });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
 
     expect(screen.getByTestId("file-version-meta").textContent).toBe("AI · Never saved to disk");
     expect(screen.getByText(fileVersionTitle(heldVersion("c9")))).toBeTruthy();
@@ -196,28 +202,28 @@ describe("FileVersionPicker", () => {
       }),
     });
 
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     expect(props.onOpen).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("menuitemradio", { name: /Edited/ }).getAttribute(
         "aria-checked",
       ),
     ).toBe("true");
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Created/ }));
+    click(screen.getByRole("menuitemradio", { name: /Created/ }));
     expect(props.onSelect).toHaveBeenCalledWith(older);
 
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
-    fireEvent.click(screen.getByTestId("file-version-current"));
+    click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-current"));
     expect(props.onCurrent).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
-    fireEvent.click(assertNamedControl(screen.getByTestId("file-version-load-earlier"), "button"));
+    click(screen.getByTestId("file-version-trigger"));
+    click(assertNamedControl(screen.getByTestId("file-version-load-earlier"), "button"));
     expect(props.onLoadMore).toHaveBeenCalledOnce();
   });
 
   it("describes Current as the deletion when no working file exists", () => {
     mount({ currentAbsent: true, history: history({ versions: [version("c3", "delete")] }) });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
 
     const current = screen.getByTestId("file-version-current");
     expect(current.getAttribute("aria-checked")).toBe("true");
@@ -225,9 +231,9 @@ describe("FileVersionPicker", () => {
 
   it("asks for a fresh history on every open, so recent versions appear", () => {
     const props = mount({ history: history({ versions: [version("v1")] }) });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     expect(props.onOpen).toHaveBeenCalledTimes(2);
   });
 
@@ -238,7 +244,7 @@ describe("FileVersionPicker", () => {
     caused.git_change = checkout;
     mount({ history: history({ versions: [caused] }) });
 
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     const row = screen.getByRole("menuitemradio", { name: /Git checkout/ });
     expect(row.textContent).toContain("Git checkout");
     expect(row.textContent).toContain("main → feature-x");
@@ -255,7 +261,7 @@ describe("FileVersionPicker", () => {
     worker.workspace_kind = "worker";
 
     mount({ history: history({ versions: [worker, baseline] }) });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     expect(screen.getByRole("menuitemradio", { name: /Earlier state/ }))
       .toBeTruthy();
     expect(screen.getByRole("menuitemradio", { name: /Worker branch/ }))
@@ -271,7 +277,7 @@ describe("FileVersionPicker", () => {
         commits: [commit({ matches_version_id: "v-saved" })],
       }),
     });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
 
     const rows = screen.getAllByRole("menuitemradio");
     const versionRow = rows.find((row) => row.textContent?.includes("Edited"));
@@ -294,7 +300,7 @@ describe("FileVersionPicker", () => {
         commits: [commit({ matches_version_id: "v-restored" })],
       }),
     });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
 
     const row = screen.getByRole("menuitemradio", { name: /Restored/ });
     expect(row.textContent).not.toContain("committed");
@@ -315,7 +321,7 @@ describe("FileVersionPicker", () => {
         ],
       }),
     });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
 
     expect(screen.getByTestId("file-version-arrival").textContent)
       .toContain("Arrived with git pull");
@@ -324,7 +330,7 @@ describe("FileVersionPicker", () => {
     expect(row.textContent).toContain("Sam Okafor");
     expect(row.textContent).toContain("Fix parser edge case");
 
-    fireEvent.click(row);
+    click(row);
     expect(props.onSelectCommit).toHaveBeenCalledOnce();
   });
 
@@ -337,7 +343,7 @@ describe("FileVersionPicker", () => {
         commits: [commit({ commit: "8f21d0cabc", subject: "Extract rail pitch helper" })],
       }),
     });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
 
     const boundary = screen.getByTestId("file-version-boundary");
     const commitRow = screen.getByTestId("file-version-commit");
@@ -355,10 +361,10 @@ describe("FileVersionPicker", () => {
         commits: [commit({ commit: "cccc2222" })],
       }),
     });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     const actions = screen.getAllByTestId("file-version-restore-row");
     expect(actions).toHaveLength(2);
-    fireEvent.click(actions[0]!);
+    click(actions[0]!);
     expect(props.onRestoreVersion).toHaveBeenCalledOnce();
     expect(props.onSelect).not.toHaveBeenCalled();
 
@@ -367,7 +373,7 @@ describe("FileVersionPicker", () => {
       history: history({ versions: [version("v1")] }),
       restoreReason: () => "Save or discard the current draft before restoring.",
     });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     expect(screen.queryByTestId("file-version-restore-row")).toBeNull();
   });
 
@@ -383,10 +389,11 @@ describe("FileVersionPicker", () => {
         versions: [localVersion],
       }),
     });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     expect(screen.getByText(fileVersionTitle(localVersion))).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
     vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS);
+    flush();
     expect(screen.getByTestId("file-version-git-loading").textContent)
       .toBe("Loading Git history…");
     expect(screen.queryByTestId("file-version-empty")).toBeNull();
@@ -408,9 +415,10 @@ describe("FileVersionPicker", () => {
         onLoadMore={vi.fn()}
       />
     ));
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     expect(screen.queryByRole("status")).toBeNull();
     vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS);
+    flush();
     unmount();
 
     mount({
@@ -419,7 +427,7 @@ describe("FileVersionPicker", () => {
         current: null,
       }),
     });
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByTestId("file-version-empty")).toBeNull();
   });
@@ -431,17 +439,20 @@ describe("FileVersionPicker", () => {
       onCurrent={vi.fn()} onSelect={vi.fn()} onSelectCommit={vi.fn()}
       onRestoreVersion={vi.fn()} onRestoreCommit={vi.fn()} restoreReason={() => null}
       onOpen={vi.fn()} onLoadMore={vi.fn()} />);
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS - 1);
+    flush();
     expect(screen.queryByRole("status")).toBeNull();
     setValue(history({ gitStatus: "loading" }));
     vi.advanceTimersByTime(1);
+    flush();
     expect(screen.getByTestId("file-version-git-loading")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
     expect(screen.queryByRole("status")).toBeNull();
     setValue(history());
     vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS);
+    flush();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByTestId("file-version-empty")).toBeTruthy();
   });
@@ -449,7 +460,7 @@ describe("FileVersionPicker", () => {
   it.each(["timed_out" as const, "failed" as const])("does not claim no history when the Git lane %s", (state) => {
     mount({ history: history({ gitHistoryState: state }) });
 
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
 
     expect(screen.queryByTestId("file-version-empty")).toBeNull();
   });
@@ -457,7 +468,7 @@ describe("FileVersionPicker", () => {
   it("still says no earlier versions once the lane has actually answered", () => {
     mount({ history: history({ gitHistoryState: "available" }) });
 
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
 
     expect(screen.getByTestId("file-version-empty")).toBeTruthy();
   });
@@ -465,7 +476,7 @@ describe("FileVersionPicker", () => {
   it("stays silent when there is no repository to ask", () => {
     mount({ history: history({ gitHistoryState: "no_repository" }) });
 
-    fireEvent.click(screen.getByTestId("file-version-trigger"));
+    click(screen.getByTestId("file-version-trigger"));
 
     expect(screen.getByTestId("file-version-empty")).toBeTruthy();
   });

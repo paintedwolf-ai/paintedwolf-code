@@ -1,5 +1,5 @@
 import { type ShellScope } from "./shell-scope.ts";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { companionPref, layoutViewportWidthPx, stagePlacementMode, preferredChatWidthPx, preferredNavWidthPx, saveStagePlacementMode, startupCompanionPref } from "../../shell/workspace-layout.ts";
@@ -94,42 +94,45 @@ export function createShellStagePlacement({ isPeerWindow, activeProjectId, windo
   // Startup width is claimed before the workspace becomes visible.
   let startupWidthClaimed = isPeerWindow;
   createEffect(() => {
-    if (startupWidthClaimed) return;
+    if (startupWidthClaimed) return null;
     const projectId = activeProjectId();
-    if (!projectId || suppressShellForFirstRun()) return;
+    if (!projectId || suppressShellForFirstRun()) return null;
     const launch = startupCompanionPref();
-    if (!launch && stagePlacementMode() !== "split") {
-      startupWidthClaimed = true;
-      return;
-    }
-    const stage = resolveSplitCompanion(launch ?? companionPref(), stageAvailable);
-    if (!stage) return;
+    const stage = launch || stagePlacementMode() === "split"
+      ? resolveSplitCompanion(launch ?? companionPref(), stageAvailable)
+      : null;
+    return { projectId, stage };
+  }, (request) => {
+    if (!request || startupWidthClaimed) return;
     startupWidthClaimed = true;
-    void workspacePreparation(projectId).run("launch-layout-width", () => claimStageChrome(true, stage));
+    const { projectId, stage } = request;
+    if (stage) {
+      void workspacePreparation(projectId).run("launch-layout-width", () =>
+        untrack(() => claimStageChrome(true, stage)));
+    }
   });
 
   // Peer views open inline; the primary window uses its launch preference.
   let startupPlacementSettled = isPeerWindow;
   createEffect(() => {
-    if (startupPlacementSettled) return;
-    const launch = startupCompanionPref();
+    if (startupPlacementSettled) return null;
     const decision = startupPlacementDecision({
       firstRunPending: suppressShellForFirstRun(),
       chatLive: chatReady(),
-      launchCompanion: launch,
+      launchCompanion: startupCompanionPref(),
       splitMode: stagePlacementMode() === "split",
       persistedCompanion: companionPref(),
       isAvailable: stageAvailable,
     });
-    if (!decision.settled) return;
+    return decision.settled ? { projectId: activeProjectId(), stage: decision.openStage } : null;
+  }, (request) => {
+    if (!request || startupPlacementSettled) return;
     startupPlacementSettled = true;
-    const projectId = activeProjectId();
-    const stage = decision.openStage;
+    const { projectId, stage } = request;
     if (stage && projectId) {
       // The window claim for the launch layout lands under the veil.
       void workspacePreparation(projectId).run("launch-layout", () =>
-        applyStagePlacement(stage, "split"),
-      );
+        untrack(() => applyStagePlacement(stage, "split")));
     }
   });
 
@@ -144,17 +147,27 @@ export function createStageAvailability(props: Pick<ShellScope, "appStore" | "sh
   });
   const stageAvailable = (id: ContextNavItemId): boolean =>
     stageFeatureEnabled(id, stageFeatureFlags());
-  createEffect(() => {
-    props.appStore.state.extensionsRevision;
+  const featureRequest = () => {
     const client = getLycaonClient();
-    if (!client) return;
-    void workspacePreparation(props.shell.state.activeProjectId ?? "app").run(
+    const projectId = props.shell.state.activeProjectId;
+    const revision = props.appStore.state.extensionsRevision;
+    return client ? { client, projectId, revision } : null;
+  };
+  createEffect(featureRequest, (request) => {
+    if (!request) return;
+    const { client, projectId, revision } = request;
+    let active = true;
+    void workspacePreparation(projectId ?? "app").run(
       "project-stage-features",
       () => client.getSecurityScannersSettings(),
-    ).then(
-      (res) => setSecurityScannersFeatureOn(res.enabled),
-      () => undefined,
-    );
+    ).then((res) => {
+      if (!active) return;
+      const current = featureRequest();
+      if (current?.client === client && current.projectId === projectId && current.revision === revision) {
+        setSecurityScannersFeatureOn(res.enabled);
+      }
+    }, () => undefined);
+    return () => { active = false; };
   });
 
   const setSecurityScannersFeature = (enabled: boolean) => {

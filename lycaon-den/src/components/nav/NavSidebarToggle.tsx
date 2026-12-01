@@ -66,8 +66,7 @@ export function NavSidebarExpandButton(props: ToggleProps) {
   return (
     <button
       type="button"
-      class="den-inset-icon-btn den-shell-nav-sidebar-btn-expand"
-      classList={{ "den-pane-toggle--labelled": props.labelled }}
+      class={["den-inset-icon-btn den-shell-nav-sidebar-btn-expand", { "den-pane-toggle--labelled": props.labelled }]}
       data-testid="nav-expand-btn"
       aria-label="Show sidebar"
       data-tip={tipWithShortcut("Show sidebar", "nav.toggle")}
@@ -86,8 +85,7 @@ export function NavSidebarAutoRestoreButton(props: ToggleProps) {
   return (
     <button
       type="button"
-      class="den-auto-restore-control den-inset-icon-btn den-shell-nav-sidebar-btn-expand"
-      classList={{ "den-pane-toggle--labelled": props.labelled }}
+      class={["den-auto-restore-control den-inset-icon-btn den-shell-nav-sidebar-btn-expand", { "den-pane-toggle--labelled": props.labelled }]}
       data-testid="nav-auto-restore-btn"
       aria-label={label}
       data-tip={tipWithShortcut(label, "nav.toggle")}

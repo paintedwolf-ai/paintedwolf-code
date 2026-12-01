@@ -1,5 +1,5 @@
-import { onMount, splitProps, type JSX } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { omit, onSettled } from "solid-js";
+import { dynamic, type JSX } from "@solidjs/web";
 import { syncThemedScrollbar } from "../../platform/scrolling/themed-scrollbars.ts";
 import {
   type ScrollportAxis,
@@ -44,42 +44,40 @@ export type ScrollportProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, "class" |
  * so the thumb never rides the scrolling thread ahead of the main thread.
  */
 export function Scrollport(props: ScrollportProps) {
-  const [local, frameProps] = splitProps(props, [
+  const frameProps = omit(props,
     "class", "classList", "contentClass", "contentClassList", "contentAs", "axis", "eager", "defer",
     "ref", "viewportRef", "contentRef", "viewport", "content", "children",
-  ]);
+  );
+  const Content = dynamic(() => props.contentAs ?? "div");
   let frame!: HTMLDivElement;
-  onMount(() => {
-    if (local.eager) syncThemedScrollbar(frame);
+  onSettled(() => {
+    if (props.eager) syncThemedScrollbar(frame);
   });
   return (
     <div
       {...frameProps}
       ref={(el) => {
         frame = el;
-        local.ref?.(el);
+        props.ref?.(el);
       }}
-      class={local.class ? `${DEN_SCROLLPORT_CLASS} ${local.class}` : DEN_SCROLLPORT_CLASS}
-      classList={local.classList}
+      class={[DEN_SCROLLPORT_CLASS, props.class, props.classList]}
       {...{
-        [DEN_SCROLLPORT_AXIS_ATTR]: local.axis ?? "y",
-        [DEN_SCROLLPORT_DEFER_ATTR]: local.defer ? "" : undefined,
+        [DEN_SCROLLPORT_AXIS_ATTR]: props.axis ?? "y",
+        [DEN_SCROLLPORT_DEFER_ATTR]: props.defer ? "" : undefined,
       }}
     >
       <div
-        {...local.viewport}
-        ref={(el) => local.viewportRef?.(el)}
+        {...props.viewport}
+        ref={(el) => props.viewportRef?.(el)}
         class={DEN_SCROLLPORT_VIEWPORT_CLASS}
       >
-        <Dynamic
-          component={local.contentAs ?? "div"}
-          {...local.content}
-          ref={(el: HTMLElement) => local.contentRef?.(el)}
-          class={local.contentClass ? `${DEN_SCROLLPORT_CONTENT_CLASS} ${local.contentClass}` : DEN_SCROLLPORT_CONTENT_CLASS}
-          classList={local.contentClassList}
+        <Content
+          {...props.content}
+          ref={(el: HTMLElement) => props.contentRef?.(el)}
+          class={[DEN_SCROLLPORT_CONTENT_CLASS, props.contentClass, props.contentClassList]}
         >
-          {local.children}
-        </Dynamic>
+          {props.children}
+        </Content>
       </div>
     </div>
   );

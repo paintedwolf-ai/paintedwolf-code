@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { For, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, createEffect, createSignal, flush, onCleanup } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { describe, expect, it, vi } from "vitest";
 import { StageSplitHost } from "./StageSplitHost.tsx";
 import { WindowControls } from "./WindowControls.tsx";
@@ -114,12 +115,14 @@ describe("StageSplitHost", () => {
     const input = screen.getByTestId("stage-body") as HTMLInputElement;
     input.value = "Retain the editor";
     setHidden(true);
+    flush();
     expect(screen.getByTestId("split-col-stage").getAttribute("aria-hidden")).toBe("true");
-    expect(screen.getByTestId("split-col-stage").inert).toBe(true);
+    expect(screen.getByTestId("split-col-stage").hasAttribute("inert")).toBe(true);
     setHidden(false);
+    flush();
     expect(screen.getByTestId("stage-body")).toBe(input);
     expect(input.value).toBe("Retain the editor");
-    expect(screen.getByTestId("split-col-stage").inert).toBeFalsy();
+    expect(screen.getByTestId("split-col-stage").hasAttribute("inert")).toBe(false);
   });
 
   it("keeps both views mounted in inline and split layouts", () => {
@@ -195,7 +198,7 @@ describe("StageSplitHost", () => {
 
   it("hears a column entry a child handler stops from bubbling", () => {
     const onChatEnter = vi.fn();
-    render(() => (
+    const { unmount } = render(() => (
       <StageSplitHost
         splitLive
         stageColumnOccupied
@@ -225,8 +228,12 @@ describe("StageSplitHost", () => {
       />
     ));
 
+    const column = screen.getByTestId("split-col-chat");
     fireEvent.pointerDown(screen.getByTestId("chat-swallow"));
-    expect(onChatEnter).toHaveBeenCalled();
+    expect(onChatEnter).toHaveBeenCalledOnce();
+    unmount();
+    fireEvent.pointerDown(column);
+    expect(onChatEnter).toHaveBeenCalledOnce();
   });
 
   it("publishes column occupancy so an empty column can collapse in CSS", () => {
@@ -262,7 +269,7 @@ describe("StageSplitHost", () => {
     const mounted = vi.fn();
     const disposed = vi.fn();
     const StatefulChat = () => {
-      onMount(mounted);
+      createEffect(() => undefined, mounted, { schedule: true });
       onCleanup(disposed);
       return <input data-testid="chat-input" />;
     };
@@ -293,6 +300,7 @@ describe("StageSplitHost", () => {
     input.focus();
 
     setSplitLive(false);
+    flush();
     expect(screen.queryByTestId("split-divider")).toBeNull();
     expect(screen.getByTestId("split-col-chat")).toBe(chatCol);
     expect(screen.getByTestId("chat-input")).toBe(input);
@@ -300,6 +308,7 @@ describe("StageSplitHost", () => {
     expect(document.activeElement).toBe(input);
 
     setSplitLive(true);
+    flush();
     expect(screen.getByTestId("split-divider")).toBeTruthy();
     expect(screen.getByTestId("chat-input")).toBe(input);
     expect(mounted).toHaveBeenCalledOnce();
@@ -313,7 +322,7 @@ describe("StageSplitHost", () => {
     const mounted = vi.fn();
     const disposed = vi.fn();
     const StatefulChat = () => {
-      onMount(mounted);
+      createEffect(() => undefined, mounted, { schedule: true });
       onCleanup(disposed);
       return <input data-testid="chat-input" />;
     };
@@ -346,6 +355,7 @@ describe("StageSplitHost", () => {
     const orderBefore = [...host.children];
 
     setOrientation("mirrored");
+    flush();
     expect(host.getAttribute("data-stage-leading")).toBe("false");
     expect([...host.children]).toEqual(orderBefore);
     expect(screen.getByTestId("split-col-chat")).toBe(chat);
@@ -371,7 +381,7 @@ describe("StageSplitHost", () => {
     const mounted = vi.fn();
     const disposed = vi.fn();
     const StatefulChat = () => {
-      onMount(mounted);
+      createEffect(() => undefined, mounted, { schedule: true });
       onCleanup(disposed);
       return <input data-testid="chat-input" />;
     };
@@ -404,18 +414,21 @@ describe("StageSplitHost", () => {
 
     // A drag preview keeps the column reachable and the divider under the pointer.
     setHidden("preview");
+    flush();
     expect(host.getAttribute("data-conversation-hidden")).toBe("preview");
-    expect(chat.inert).toBeFalsy();
+    expect(chat.hasAttribute("inert")).toBe(false);
     expect(screen.getByTestId("split-divider")).toBeTruthy();
 
     setHidden("hidden");
+    flush();
     expect(host.getAttribute("data-conversation-hidden")).toBe("hidden");
     expect(host.classList.contains("den-shell-stage-host--split")).toBe(true);
-    expect(chat.inert).toBe(true);
+    expect(chat.hasAttribute("inert")).toBe(true);
     expect(chat.getAttribute("aria-hidden")).toBe("true");
 
     setHidden(null);
-    expect(chat.inert).toBeFalsy();
+    flush();
+    expect(chat.hasAttribute("inert")).toBe(false);
     expect(screen.getByTestId("split-col-chat")).toBe(chat);
     expect(screen.getByTestId("chat-input")).toBe(input);
     expect(input.value).toBe("half-typed message");
@@ -434,9 +447,11 @@ describe("StageSplitHost", () => {
 
     // The stylesheet reads this; nothing here measures a width to set it.
     setSurvivor("stage");
+    flush();
     expect(host.getAttribute("data-narrow-survivor")).toBe("stage");
 
     setLive(false);
+    flush();
     expect(host.hasAttribute("data-narrow-survivor")).toBe(false);
   });
 
@@ -465,13 +480,13 @@ describe("StageSplitHost", () => {
     expect(
       screen.getByTestId("shell-stage-host").hasAttribute("data-conversation-hidden"),
     ).toBe(false);
-    expect(screen.getByTestId("split-col-chat").inert).toBeFalsy();
+    expect(screen.getByTestId("split-col-chat").hasAttribute("inert")).toBe(false);
   });
 
   it("holds the drawer in its own layer, outside the columns a hidden pane makes inert", () => {
     render(() => <Host contextHidden />);
     const drawer = screen.getByTestId("drawer");
-    expect(screen.getByTestId("split-col-stage").inert).toBe(true);
+    expect(screen.getByTestId("split-col-stage").hasAttribute("inert")).toBe(true);
     expect(screen.getByTestId("split-col-stage").contains(drawer)).toBe(false);
     expect(screen.getByTestId("split-col-chat").contains(drawer)).toBe(false);
     expect(screen.getByTestId("shell-stage-host").contains(drawer)).toBe(true);
@@ -503,12 +518,14 @@ describe("StageSplitHost", () => {
     expect(layer.hasAttribute("data-window-edge")).toBe(false);
 
     setOpen(true);
+    flush();
     expect(layer.contains(closeButton())).toBe(true);
     expect(layer.getAttribute("data-window-edge")).toBe("right");
     fireEvent.click(closeButton());
     await vi.waitFor(() => expect(closeWindow).toHaveBeenCalledTimes(1));
 
     setOpen(false);
+    flush();
     expect(screen.getByTestId("chat-body").contains(closeButton())).toBe(true);
     expect(layer.hasAttribute("data-window-edge")).toBe(false);
   });

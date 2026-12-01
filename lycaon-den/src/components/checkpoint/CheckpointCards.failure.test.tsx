@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { LycaonApiError } from "../../api/http.ts";
@@ -44,7 +45,9 @@ it("removes the path's review rule before applying when review is skipped for go
   const getReviewSettings = vi.fn().mockResolvedValue({ review_paths: [{ path: "notes.txt" }, { path: "other.txt" }] });
   mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, updateReviewSettings, getReviewSettings }));
   fireEvent.click(screen.getByTestId("content-apply-skip-face"));
+  flush();
   fireEvent.click(screen.getByTestId("approval-grant-menu").querySelector('[data-offer-id="always"]')!);
+  flush();
   await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledOnce());
   expect(updateReviewSettings).toHaveBeenCalledWith({ review_paths: [{ path: "other.txt" }] }, "project");
   expect(resolveCheckpoint.mock.calls[0]?.[2]).toMatchObject({ kind: "content_apply", decision: "approve" });

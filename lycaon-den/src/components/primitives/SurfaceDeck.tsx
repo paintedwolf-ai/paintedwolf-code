@@ -1,4 +1,5 @@
-import { For, createEffect, on, onCleanup, untrack, type JSX } from "solid-js";
+import { For, createEffect, onCleanup, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useResidentStack } from "../../ui/resident-surfaces.ts";
 import { ResidentPresenceProvider, useResidentPresence } from "../../ui/resident-presence-context.tsx";
 import { ResidentSurface } from "../shell/ResidentSurface.tsx";
@@ -26,10 +27,15 @@ export function SurfaceDeck<K extends string>(props: {
     canPublish: (key) => props.canPublish?.(key as K) ?? true,
     get retainOutgoing() { return props.retainOutgoing; },
   });
-  createEffect(on(stack.displayed, (key) => props.onDisplayedChange?.(key as K | null)));
-  createEffect(() => {
+  const publishing = () => {
     const key = props.active;
-    props.onPublishingChange?.(key && stack.displayed() !== key && stack.presence(key) !== "idle" ? key : null);
+    return key && stack.displayed() !== key && stack.presence(key) !== "idle" ? key : null;
+  };
+  createEffect(() => [stack.displayed() as K | null, props.onDisplayedChange] as const, ([key, onDisplayedChange]) => {
+    onDisplayedChange?.(key);
+  });
+  createEffect(() => [publishing(), props.onPublishingChange] as const, ([key, onPublishingChange]) => {
+    onPublishingChange?.(key);
   });
   onCleanup(() => {
     props.onDisplayedChange?.(null);
@@ -39,8 +45,8 @@ export function SurfaceDeck<K extends string>(props: {
     <ResidentPresenceProvider presence={presence()} interactive={props.interactive}>
       <div
         class={`den-surface-deck ${props.class ?? ""}`}
-        aria-busy={stack.pending() !== null}
-        aria-hidden={props.interactive === false ? true : undefined}
+        aria-busy={stack.pending() !== null ? "true" : "false"}
+        aria-hidden={props.interactive === false ? "true" : undefined}
         inert={props.interactive === false ? true : undefined}
       >
         <For each={stack.keys()}>

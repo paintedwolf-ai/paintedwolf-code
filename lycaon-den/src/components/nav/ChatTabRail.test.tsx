@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatTabRail } from "./ChatTabRail.tsx";
@@ -96,6 +97,7 @@ describe("ChatTabRail git status", () => {
   it("dims the Git tab only once a resolved read reports no changes", () => {
     const { appStore, preparation, chip } = mountRail();
     appStore.actions.setGitStatus(status());
+    flush();
     expect(dimmed(chip)).toBe(true);
     expect(badge(chip)).toBeNull();
     expect(preparation.pending()).not.toContain("git-status");

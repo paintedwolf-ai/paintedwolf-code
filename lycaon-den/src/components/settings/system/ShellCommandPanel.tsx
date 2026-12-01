@@ -1,6 +1,6 @@
 import { usePresentationParticipant } from "../../../ui/presentation-context.tsx";
-import { Show, createSignal, onMount } from "solid-js";
-import type { JSX } from "solid-js";
+import { Show, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import {
   installShellCommand,
@@ -27,9 +27,7 @@ export function ShellCommandPanel(): JSX.Element {
     }
   };
 
-  onMount(() => {
-    void refresh();
-  });
+  void refresh();
 
   const run = async (action: () => Promise<ShellCommandStatus>) => {
     setBusy(true);

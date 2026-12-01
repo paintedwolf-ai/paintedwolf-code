@@ -3,7 +3,7 @@ import { ChromeDragSurface } from "../shell/ChromeDragSurface.tsx";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { Show, createSignal } from "solid-js";
 import { ResidentPortal } from "../primitives/ResidentPortal.tsx";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { getBackendConnection } from "../../platform/connection/backend.ts";
 import { createModalFocusTrap } from "../../platform/interaction/modal-focus-trap.ts";
 import { OpenInButton } from "../OpenInButton.tsx";

@@ -23,7 +23,7 @@ export function LineFactsBriefing(props: Props) {
   const target = createMemo<BriefingTarget | null>(() => {
     if (!fileSummariesSettingKnown() || !fileSummariesEnabled()) return null;
     return { profileId: "source_step", ref: { kind: "effect", target_key: props.effectId, scope_fingerprint: "", scope: { kind: "file", root_ids: [] } } };
-  }, null, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  }, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const view = useBriefing(() => props.projectId, target);
   const sentence = createMemo(() => {
     const sections = snapshotSections(view().snapshot, view().stalled);

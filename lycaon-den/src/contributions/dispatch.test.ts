@@ -1,7 +1,10 @@
 import { stubClient } from "../test/client-fixture.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { flush } from "solid-js";
 import { COMMAND_DECLINED, registerCommandHandler, resetDispatcherForTests } from "../shortcuts/dispatcher.ts";
 import type { LycaonClient } from "../api/client.ts";
+import { APP_SCOPE, noticeScopeKey, projectScope } from "../notices/notice-scope.ts";
+import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
 import {
   resetContributionStoreForTest,
   seedContributionFrameForTest,
@@ -16,6 +19,7 @@ import {
   nativeCommandId,
   registerUIEffectSink,
   registerCommandContextProvider,
+  reportDispatchFailure,
 } from "./dispatch.ts";
 
 function frameWith(commands: ContributionCommand[]): ContributionFrameResponse {
@@ -90,6 +94,24 @@ describe("nativeCommandId", () => {
 });
 
 describe("contribution dispatch", () => {
+  it("publishes a dispatch failure in the registered app or project notice scope", () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    try {
+      reportDispatchFailure({ ok: false, reason: "no_client" }, null, "Open connection");
+      reportDispatchFailure({ ok: false, reason: "no_session" }, "project", "Start review");
+      flush();
+      expect(notices.index().get(noticeScopeKey(APP_SCOPE))).toMatchObject([
+        { title: "Open connection", message: "The engine connection is down." },
+      ]);
+      expect(notices.index().get(noticeScopeKey(projectScope("project")))).toMatchObject([
+        { title: "Start review", message: "Open a chat to run this command." },
+      ]);
+    } finally {
+      registerNoticePublisher(null);
+    }
+  });
+
   it("carries project-scoped editor coordinates and respects a captured target", async () => {
     seedContributionFrameForTest(frameWith([navigateCommand]));
     const client = invokeClient({ status: "completed", frame_revision: "frame-1" });

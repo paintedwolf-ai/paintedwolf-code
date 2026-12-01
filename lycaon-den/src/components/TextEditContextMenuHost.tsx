@@ -1,6 +1,6 @@
 import { linkMenuItems } from "./link-menu-items.ts";
 import { dispatchKeyboardContextMenu } from "./context-menu-open.ts";
-import { Show, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import {
   ContextMenu,
   type ContextMenuAnchor,
@@ -25,7 +25,7 @@ type MenuState = {
 export function TextEditContextMenuHost() {
   const [menu, setMenu] = createSignal<MenuState | null>(null);
 
-  onMount(() => {
+  createEffect(() => undefined, () => {
     const open = (event: MouseEvent, items: ContextMenuItem[]) => {
       event.preventDefault();
       setMenu({
@@ -72,12 +72,12 @@ export function TextEditContextMenuHost() {
     document.addEventListener("keydown", dispatchKeyboardContextMenu);
     // Register after the editable listener in the bubble phase.
     if (!import.meta.env.DEV) setupContextMenuGuard();
-    onCleanup(() => {
+    return () => {
       document.removeEventListener("contextmenu", onSelectionCapture, true);
       document.removeEventListener("contextmenu", onBubble);
       document.removeEventListener("keydown", dispatchKeyboardContextMenu);
       teardownContextMenuGuard();
-    });
+    };
   });
 
   return (

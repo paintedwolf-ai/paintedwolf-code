@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import {
   getLivePreviewsForSession,
@@ -60,28 +60,27 @@ export function createInvocationLiveToolRecording(opts: {
       }),
     );
 
-  createEffect(() => {
-    const unsub = subscribeLivePreviewStore(() =>
-      setPreviewTick((n) => n + 1),
-    );
-    onCleanup(unsub);
-  });
+  createEffect(() => true, () => subscribeLivePreviewStore(() => setPreviewTick(n => n + 1)));
 
   createEffect(() => {
     previewTick();
     const sessionId = opts.sessionId().trim();
-    const active = opts.isActive?.() ?? true;
-    if (!sessionId || !active) {
+    if (sessionId && (opts.isActive?.() ?? true)) {
+      return { sessionId, previews: getLivePreviewsForSession(sessionId) };
+    }
+  }, request => untrack(() => {
+    if (!request) {
       disposeEpisodes();
       recordingSessionId = "";
       return;
     }
+    const { sessionId, previews } = request;
     if (recordingSessionId !== sessionId) {
       disposeEpisodes();
       recordingSessionId = sessionId;
     }
     const seen = new Set<string>();
-    for (const snapshot of getLivePreviewsForSession(sessionId)) {
+    for (const snapshot of previews) {
       const key = `${snapshot.holderSessionId}\u0000${snapshot.pageId}`;
       seen.add(key);
       let episode = recordingEpisodes.get(key);
@@ -96,7 +95,7 @@ export function createInvocationLiveToolRecording(opts: {
       episode.dispose();
       recordingEpisodes.delete(key);
     }
-  });
+  }, false));
 
   onCleanup(() => {
     disposeEpisodes();

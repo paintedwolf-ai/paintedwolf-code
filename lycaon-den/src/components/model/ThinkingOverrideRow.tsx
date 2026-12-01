@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, createUniqueId, on } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, createUniqueId } from "solid-js";
 import type { ModelRef, ThinkingCapabilities, ThinkingOverride } from "../../api/types.ts";
 import { thinkingOptions, thinkingOverrideValid, thinkingValue, thinkingValueLabel } from "../../settings/providers/thinking-overrides.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
@@ -36,13 +36,13 @@ export function ThinkingOverrideRow(props: Props) {
   const savedBudget = createMemo(() => props.override?.budget_tokens);
   const minimumBudget = createMemo(() => props.capabilities.budget?.min);
   const savedChoice = createMemo(() => thinkingValue(props.override));
-  createEffect(on([savedBudget, minimumBudget], ([saved, minimum]) => {
+  createEffect(() => [savedBudget(), minimumBudget()] as const, ([saved, minimum]) => {
     setBudget(saved ?? minimum);
-  }));
-  createEffect(on(savedChoice, (choice) => {
+  });
+  createEffect(savedChoice, (choice) => {
     setBudgetMode(choice === "budget");
     if (choice) setEditing(false);
-  }));
+  });
   const choose = (value: string) => {
     setBudgetMode(value === "budget");
     if (value === "budget") return;

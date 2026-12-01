@@ -70,7 +70,7 @@ export function HunkReviewPanel(props: Props) {
         (hunk.afterEnd - hunk.afterStart);
       setAfter(next);
       setHeadSha256(res.sha256);
-      setHunks((rows) => rows
+      const remaining = hunks()
         .filter((candidate) => candidate !== hunk)
         .map((candidate) =>
           candidate.afterStart >= hunk.afterEnd
@@ -80,9 +80,10 @@ export function HunkReviewPanel(props: Props) {
                 afterEnd: candidate.afterEnd + lineDelta,
               }
             : candidate
-        ));
+        );
+      setHunks(remaining);
       props.onRejected?.();
-      if (hunks().length === 0) props.onClose();
+      if (remaining.length === 0) props.onClose();
     } catch (err) {
       setNote(err instanceof Error ? err.message : "Reject failed");
     } finally {

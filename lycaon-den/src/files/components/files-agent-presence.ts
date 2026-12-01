@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { agentColorStyle, readAgentPalette } from "../../contributions/agent-color-palette.ts";
 import { type WindowColor } from "../../contributions/window-color-palette.ts";
 import { watchPaletteTheme } from "../../contributions/palette-cache.ts";
@@ -117,32 +117,30 @@ export function createFilesAgentPresence(options: {
     (shown) => setShownNames(new Map([...shown].map(([key, entry]) => [key, shownName(entry)]))),
     { lingerMs: AGENT_LINGER_MS, same: sameName, lingers: (fact) => fact.lingers },
   );
-  onCleanup(watchAgentPalette());
+  createEffect(() => true, watchAgentPalette);
   onCleanup(() => {
     chips.dispose();
     names.dispose();
   });
-  createEffect(on(options.projectId, () => {
-    chips.clear();
-    names.clear();
-  }, { defer: true }));
-  const files = createMemo(() => {
-    const kinds = editorShownAgentActivity();
-    return kinds.fileNames
-      ? projectAgentFiles(agentPresenceFor(options.projectId()), kinds, options.openSessionId())
-      : new Map<string, AgentFilePresence>();
-  });
-  let shownKinds: AgentActivityKinds | null = null;
+  let shownProject: string | undefined;
+  let shownKinds: AgentActivityKinds | undefined;
   createEffect(() => {
+    const projectId = options.projectId();
     const kinds = editorShownAgentActivity();
-    // Activity a person turns off goes at once instead of lingering.
-    if (shownKinds && !sameKinds(shownKinds, kinds)) {
+    const files = kinds.fileNames
+      ? projectAgentFiles(agentPresenceFor(projectId), kinds, options.openSessionId())
+      : new Map<string, AgentFilePresence>();
+    return { projectId, kinds, files };
+  }, ({ projectId, kinds, files }) => {
+    // Activity from another project or a disabled kind must not linger.
+    if (shownProject !== projectId || (shownKinds && !sameKinds(shownKinds, kinds))) {
       chips.clear();
       names.clear();
     }
+    shownProject = projectId;
     shownKinds = kinds;
-    chips.update(chipFacts(files()));
-    names.update(nameFacts(files()));
+    chips.update(chipFacts(files));
+    names.update(nameFacts(files));
   });
   return (rootId, path) => {
     const key = agentFileKey(rootId, path);

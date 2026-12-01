@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode } from "../../api/http.ts";
 import type { ActionFact, CommandObservationStatus } from "../../api/types.ts";
@@ -43,8 +43,7 @@ export function useActionCoverage(
     return client && projectId && sessionId && ids ? { client, projectId, sessionId, ids } : null;
   });
   const [loaded, setLoaded] = createSignal<{ address: ReturnType<typeof address>; coverage: FolderCoverage[]; unavailable: boolean }>();
-  createEffect(() => {
-    const requested = address();
+  createEffect(address, (requested) => {
     if (!requested) return;
     const { client, projectId, sessionId, ids } = requested;
     let disposed = false;
@@ -79,11 +78,11 @@ export function useActionCoverage(
     const unsubscribe = subscribeSourceInvalidation((event) => {
       if (event.projectId === projectId && pending.size) void refresh();
     });
-    onCleanup(() => {
-      unsubscribe();
-      disposed = true;
-    });
     void refresh();
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
   });
   return createMemo(() => {
     const current = action();

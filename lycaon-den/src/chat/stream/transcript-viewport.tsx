@@ -9,6 +9,8 @@ import {
   createEffect,
   createRoot,
   createSignal,
+  getOwner,
+  runWithOwner,
   untrack,
   useContext,
   type Accessor,
@@ -84,8 +86,19 @@ export function transcriptViewportForSession(
 export function createTranscriptViewportController(opts: {
   sessionId: Accessor<string>;
 }): TranscriptViewportController {
+  const owner = getOwner();
   let stream: HTMLElement | null = null;
-  const [following, setFollowingSignal] = createSignal(true);
+  let followsTail = true;
+  const [publishedFollowing, publishFollowing] = createSignal(followsTail);
+  const following = () => {
+    void publishedFollowing();
+    return followsTail;
+  };
+  const setFollowingSignal = (next: boolean) => {
+    // Scrollport geometry can change before Solid publishes the new reader mode.
+    followsTail = next;
+    publishFollowing(next);
+  };
   /** Where the reader is while not following. */
   let position: TranscriptReadingPosition | null = null;
   /** A saved position waiting for its row to become resident. */
@@ -109,8 +122,16 @@ export function createTranscriptViewportController(opts: {
   } | undefined;
   const openTailDisclosures = new Set<TranscriptDisclosureKey | undefined>();
   const [streamVersion, setStreamVersion] = createSignal(0);
-  const [historyGap, setHistoryGap] = createSignal<() => boolean>(() => false);
-  const presentsLiveTail = () => !historyGap()();
+  let historyGap = () => false;
+  const [historyGapRevision, publishHistoryGap] = createSignal(0);
+  const setHistoryGap = (read: () => boolean) => {
+    historyGap = read;
+    publishHistoryGap((revision) => revision + 1);
+  };
+  const presentsLiveTail = () => {
+    void historyGapRevision();
+    return !historyGap();
+  };
   /** Drops older pages cut off by a gap so the live tail is presented again. */
   let closeHistoryGap = () => {};
   const scheduleSave = () => {
@@ -122,7 +143,7 @@ export function createTranscriptViewportController(opts: {
   };
   // Jump motion and active search suspend the tail pin.
   const tailPinned = () =>
-    following() && !gliding && !findSearchesChat() &&
+    followsTail && !gliding && !untrack(findSearchesChat, false) &&
     stream !== null && canPresentProse(stream);
 
   const disclosures = createTranscriptDisclosureStore(scheduleSave);
@@ -301,17 +322,18 @@ export function createTranscriptViewportController(opts: {
       if (!target) return () => {};
       runtimeBound = true;
       const transcript = () => runtime.appStore.state.transcript;
-      setHistoryGap(() => () => transcript().hasTailGap);
+      setHistoryGap(() => transcript().hasTailGap);
       closeHistoryGap = () => {
         if (transcript().hasTailGap) runtime.appStore.actions.resetOlderTranscriptPages();
       };
       // A following reader is at the live tail, so history cut off from it is dropped.
-      const stopGapRule = createRoot((dispose) => {
-        createEffect(() => {
-          if (following() && !presentsLiveTail()) untrack(closeHistoryGap);
-        });
+      const stopGapRule = runWithOwner(owner, () => createRoot(dispose => {
+        createEffect(
+          () => following() && !presentsLiveTail(),
+          (shouldCloseGap) => { if (shouldCloseGap) closeHistoryGap(); },
+        );
         return dispose;
-      });
+      }));
       // Hidden resident surfaces can lose their native scroll offset.
       if (!following() && position) pendingRestore ??= position;
       const onScroll = () => {
@@ -411,7 +433,7 @@ export function createTranscriptViewportController(opts: {
       return () => {
         runtimeBound = false;
         stopGapRule();
-        setHistoryGap(() => () => false);
+        setHistoryGap(() => false);
         closeHistoryGap = () => {};
         proseDelivery.cancel();
         controller.saveSession();
@@ -603,18 +625,18 @@ export function createTranscriptViewportController(opts: {
   return controller;
 }
 
-const TranscriptViewportContext = createContext<TranscriptViewportController>();
+const TranscriptViewportContext = createContext<TranscriptViewportController | null>(null);
 
 export function TranscriptViewportProvider(
   props: ParentProps<{ value: TranscriptViewportController }>,
 ) {
   return (
-    <TranscriptViewportContext.Provider value={props.value}>
+    <TranscriptViewportContext value={props.value}>
       {props.children}
-    </TranscriptViewportContext.Provider>
+    </TranscriptViewportContext>
   );
 }
 
 export function useTranscriptViewport(): TranscriptViewportController | undefined {
-  return useContext(TranscriptViewportContext);
+  return useContext(TranscriptViewportContext) ?? undefined;
 }

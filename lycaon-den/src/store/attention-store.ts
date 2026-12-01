@@ -1,12 +1,12 @@
-import { createStore } from "solid-js/store";
+import { createSignal } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import type { AttentionRow, AttentionView } from "../api/types.ts";
 import { indexAttention, type AttentionIndex } from "../attention/attention-model.ts";
 
-export type AttentionStoreState = {
+type AttentionStoreState = {
   /** Non-idle sessions across every project, worst class first (host order). */
-  rows: AttentionRow[];
-  loaded: boolean;
+  readonly rows: readonly AttentionRow[];
+  readonly loaded: boolean;
 };
 
 export type AttentionSseBus = {
@@ -18,16 +18,30 @@ export function createAttentionStore(
   getClient: () => LycaonClient | null,
   sse: AttentionSseBus,
 ) {
-  const [state, setState] = createStore<AttentionStoreState>({
-    rows: [],
-    loaded: false,
-  });
+  let current: AttentionStoreState = { rows: [], loaded: false };
+  const [published, publish] = createSignal(current);
+  const state: AttentionStoreState = {
+    get rows() {
+      published();
+      return current.rows;
+    },
+    get loaded() {
+      published();
+      return current.loaded;
+    },
+  };
+
+  function replace(rows: readonly AttentionRow[], loaded = current.loaded): void {
+    // SSE and retirement callers can read the replacement before Solid flushes.
+    current = { rows, loaded };
+    publish(current);
+  }
 
   let revision = 0;
 
   function apply(view: AttentionView | null | undefined): void {
     revision++;
-    setState({ rows: [...(view?.rows ?? [])], loaded: true });
+    replace([...(view?.rows ?? [])], true);
   }
 
   sse.onAttentionEvent(apply);
@@ -65,17 +79,17 @@ export function createAttentionStore(
       const id = sessionId.trim();
       if (!id) return;
       revision++;
-      setState({ rows: state.rows.filter((row) => row.session_id !== id) });
+      replace(current.rows.filter((row) => row.session_id !== id));
     },
     dropProject(projectId: string): void {
       const id = projectId.trim();
       if (!id) return;
       revision++;
-      setState({ rows: state.rows.filter((row) => row.project_id !== id) });
+      replace(current.rows.filter((row) => row.project_id !== id));
     },
     clear(): void {
       revision++;
-      setState({ rows: [], loaded: false });
+      replace([], false);
     },
   };
 }

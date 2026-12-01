@@ -1,5 +1,5 @@
 import { type ShellScope } from "./shell-scope.ts";
-import { onCleanup, onMount } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
 import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { registerComposerAttachmentSink } from "../../chat/composer/add-to-chat.ts";
 import { composerComposeBlockReason } from "../../chat/composer/composer-rules.ts";
@@ -52,28 +52,29 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
   openRunningForProject, openSearch, openNotificationSession, revealConversation,
   resumeSession, activeChat, openWorkers, closeSearch, closeCrossbar, setNav, openSettings,
   selectContextSection, showNoProviderBanner }: NavigationSinkDependencies) {
-  // Provider nudges share shell-level navigation.
-  const openProvidersSettings = () => openSettings("providers");
-  setShellNoticeActionSinks({ openAIProviders: openProvidersSettings });
-  onCleanup(() => setShellNoticeActionSinks(null));
-
-  // Status chips route through the current shell.
-  setStatusChipNavigationSink((target) => {
-    if (target.kind === "project-context") {
-      openStageWithPlacement(target.stage, "routed");
-      return;
-    }
-    if (target.kind === "project-configuration") {
-      selectContextSection(target.section);
-      return;
-    }
-    openSettings(target.section);
-  });
-  onCleanup(() => setStatusChipNavigationSink(null));
+  // Provider nudges and status chips route through this mounted shell.
+  createEffect(() => undefined, () => {
+    setShellNoticeActionSinks({ openAIProviders: () => openSettings("providers") });
+    setStatusChipNavigationSink((target) => {
+      if (target.kind === "project-context") {
+        openStageWithPlacement(target.stage, "routed");
+        return;
+      }
+      if (target.kind === "project-configuration") {
+        selectContextSection(target.section);
+        return;
+      }
+      openSettings(target.section);
+    });
+    return () => {
+      setShellNoticeActionSinks(null);
+      setStatusChipNavigationSink(null);
+    };
+  }, { schedule: true });
 
   // The visible chat is the local add-to-chat target.
-  onMount(() => {
-    const detach = registerComposerAttachmentSink({
+  createEffect(() => undefined, () =>
+    registerComposerAttachmentSink({
       sessionId: () => activeChat()?.sessionId ?? "",
       blockReason: () =>
         composerComposeBlockReason(
@@ -104,32 +105,39 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
         setNav("projects");
         void revealConversation();
       },
-    });
-    onCleanup(detach);
-  });
+    }),
+    { schedule: true },
+  );
 
-  const stopWindowResize = installWindowResizeEpoch();
   // Chat marking follows the Walk playhead.
-  const stopWalkMark = installWalkTranscriptMark();
-  onCleanup(stopWalkMark);
-  let mirrorsDisposed = false;
-  let stopItemWindowMirror: (() => void) | undefined;
-  let stopWorkspaceViewMirror: (() => void) | undefined;
+  onCleanup(installWalkTranscriptMark());
   onCleanup(startWindowIdentityPaint());
-  void startItemWindowViewMirror()
-    .then((stop) => {
-      if (mirrorsDisposed) stop();
-      else stopItemWindowMirror = stop;
-    })
-    .catch((err) => console.debug("[item-window] registry mirror unavailable", err));
-  void startWorkspaceViewPresentationMirror()
-    .then((stop) => {
-      if (mirrorsDisposed) stop();
-      else stopWorkspaceViewMirror = stop;
-    })
-    .catch((err) =>
-      console.debug("[workspace-views] presentation mirror unavailable", err),
-    );
+  createEffect(() => undefined, () => {
+    const stopWindowResize = installWindowResizeEpoch();
+    let mirrorsDisposed = false;
+    let stopItemWindowMirror: (() => void) | undefined;
+    let stopWorkspaceViewMirror: (() => void) | undefined;
+    void startItemWindowViewMirror()
+      .then((stop) => {
+        if (mirrorsDisposed) stop();
+        else stopItemWindowMirror = stop;
+      })
+      .catch((err) => console.debug("[item-window] registry mirror unavailable", err));
+    void startWorkspaceViewPresentationMirror()
+      .then((stop) => {
+        if (mirrorsDisposed) stop();
+        else stopWorkspaceViewMirror = stop;
+      })
+      .catch((err) =>
+        console.debug("[workspace-views] presentation mirror unavailable", err),
+      );
+    return () => {
+      mirrorsDisposed = true;
+      stopItemWindowMirror?.();
+      stopWorkspaceViewMirror?.();
+      stopWindowResize();
+    };
+  }, { schedule: true });
 
   const unregisterOpenInSearch = registerOpenInSearchSink((req) => {
     // Detached Search requests open locally.
@@ -224,10 +232,6 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
   });
 
   onCleanup(() => {
-    mirrorsDisposed = true;
-    stopItemWindowMirror?.();
-    stopWorkspaceViewMirror?.();
-    stopWindowResize();
     unregisterOpenInSearch();
     unregisterOpenSource();
     unregisterOpenFilesSurface();

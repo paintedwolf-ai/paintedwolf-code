@@ -1,5 +1,5 @@
-import { splitProps } from "solid-js";
-import type { JSX } from "solid-js";
+import { omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cn } from "../../shared/cn.ts";
 
 type Props = {
@@ -23,18 +23,18 @@ export function fieldNumber(field: HTMLInputElement): number | null | undefined 
 }
 
 export function DenNumberInput(props: Props) {
-  const [local, rest] = splitProps(props, ["class", "onNumber", "onInput"]);
+  const rest = omit(props, "class", "onNumber", "onInput");
 
   const onInput: JSX.InputEventHandler<HTMLInputElement, InputEvent> = (event) => {
-    const handler = local.onInput;
+    const handler = props.onInput;
     if (typeof handler === "function") handler(event);
     else if (handler) handler[0](handler[1], event);
     const value = fieldNumber(event.currentTarget);
-    if (value !== undefined) local.onNumber?.(value);
+    if (value !== undefined) props.onNumber?.(value);
   };
 
   return (
-    <span class={cn("den-number-input", local.class)}>
+    <span class={cn("den-number-input", props.class)}>
       <input
         type="number"
         class="den-input den-number-input__field"

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { applyChatVault, chatVault } from "../../chat/vault/chat-vault-store.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
@@ -43,18 +43,19 @@ export function createComposerVaultUnlock(options: Options) {
     required: false,
     load: ({ client, sessionId }) => client.getChatVault(sessionId),
   });
-  createEffect(() => {
-    const state = query.value();
-    if (state) applyChatVault(state);
+  createEffect(query.value, value => {
+    if (value) untrack(() => applyChatVault(value), false);
   });
   const state = () => chatVault(options.sessionId());
   // The engine announces an idle or ceiling end within its sweep; reading
   // at the deadline keeps the chip from outliving the unlock.
   createEffect(() => {
-    const closes = Date.parse(state()?.closes_at ?? "");
-    if (!state()?.unlocked || !Number.isFinite(closes)) return;
+    const vault = state();
+    if (vault?.unlocked) return Date.parse(vault.closes_at ?? "");
+  }, closes => {
+    if (closes === undefined || !Number.isFinite(closes)) return;
     const timer = setTimeout(() => void query.refresh(), Math.min(2_147_483_647, Math.max(100, closes - Date.now() + 50)));
-    onCleanup(() => clearTimeout(timer));
+    return () => clearTimeout(timer);
   });
   const [locking, setLocking] = createSignal(false);
   const [failed, setFailed] = createSignal(false);

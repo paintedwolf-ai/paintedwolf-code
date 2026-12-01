@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { FocusedProjectNav } from "./FocusedProjectNav.tsx";
 import type { SidebarChatRow } from "../../store/projects-sidebar-model.ts";
 import {
@@ -159,12 +159,14 @@ describe("FocusedProjectNav", () => {
     const sessionList = screen.getByTestId("focused-session-list");
 
     setActiveProject(summary("p1", "Alpha renamed"));
+    flush();
     expect(screen.getByTestId("rail-status-probe")).toBe(chips);
     expect(screen.getByTestId("new-chat-btn")).toBe(newChat);
     expect(screen.getByTestId("focused-session-list")).toBe(sessionList);
     expect(screen.getByLabelText(/Switch project — Alpha renamed/i)).toBeTruthy();
 
     setActiveProject(summary("p2", "Beta"));
+    flush();
     expect(screen.getByTestId("rail-status-probe")).not.toBe(chips);
     expect(screen.getByTestId("new-chat-btn")).not.toBe(newChat);
     expect(screen.getByLabelText(/Switch project — Beta/i)).toBeTruthy();
@@ -202,6 +204,7 @@ describe("FocusedProjectNav", () => {
     const slot = chips.parentElement!;
     expect(slot.getAttribute("data-presentation")).toBe("preparing");
     setRevealed(true);
+    flush();
     expect(slot.getAttribute("data-presentation")).toBe("published");
     expect(screen.getByTestId("rail-status-probe")).toBe(chips);
   });

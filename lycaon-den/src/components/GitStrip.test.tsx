@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { GitStrip } from "./GitStrip.tsx";
 import { applySourceChangesEvent, requestSourceProjectionResync } from "../files/source/source-events.ts";
 import { SOURCE_REFRESH_IDLE_MS } from "../files/source/source-refresh.ts";
@@ -10,6 +10,17 @@ import type {
   GitRepoEntry,
 } from "../api/types.ts";
 import type { GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
+
+// Complete the DOM publication between separate user actions.
+function click(element: HTMLElement) {
+  fireEvent.click(element);
+  flush();
+}
+
+function inputEvent(element: HTMLElement, init: Parameters<typeof fireEvent.input>[1]) {
+  fireEvent.input(element, init);
+  flush();
+}
 
 const noop = () => {};
 const noDraft = () => Promise.resolve("");
@@ -164,6 +175,7 @@ describe("GitStrip", () => {
     await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
     expect(refresh).toHaveBeenCalledOnce();
     setBusy(false);
+    flush();
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
@@ -188,7 +200,7 @@ describe("GitStrip", () => {
       />
     ));
     expect(screen.getByTestId("git-strip").textContent).toMatch(/not a git/i);
-    fireEvent.click(screen.getByTestId("git-init"));
+    click(screen.getByTestId("git-init"));
     expect(onInit).toHaveBeenCalledWith("root-1");
   });
 
@@ -241,7 +253,7 @@ describe("GitStrip", () => {
       />
     ));
 
-    fireEvent.click(screen.getByTestId("git-scope"));
+    click(screen.getByTestId("git-scope"));
     expect(screen.getByTestId("git-scope-list").textContent).toMatch(
       /checking changes/i,
     );
@@ -287,7 +299,7 @@ describe("GitStrip", () => {
     render(() => <GitStrip {...base} status={loaded(dirty)} />);
     expect(screen.getByTestId("git-count").textContent).toMatch(/2 changed/);
     expect(screen.queryByTestId("git-files")).toBeNull();
-    fireEvent.click(screen.getByTestId("git-count"));
+    click(screen.getByTestId("git-count"));
     const list = screen.getByTestId("git-files");
     expect(list.textContent).toContain("src/api/auth.go");
     expect(list.textContent).toContain("src/ui/login.tsx");
@@ -308,7 +320,7 @@ describe("GitStrip", () => {
     render(() => (
       <GitStrip {...base} status={loaded(status)} projectId="proj-1" />
     ));
-    fireEvent.click(screen.getByTestId("git-count"));
+    click(screen.getByTestId("git-count"));
     const unlinked = screen.getByTestId("git-file-unlinked");
     expect(unlinked.textContent).toBe("outside/file.txt");
     expect(unlinked.closest("a")).toBeNull();
@@ -322,9 +334,9 @@ describe("GitStrip", () => {
     const commit = screen.getByTestId("git-commit") as HTMLButtonElement;
     expect(commit.disabled).toBe(true);
     const input = screen.getByTestId("git-message") as HTMLInputElement;
-    fireEvent.input(input, { target: { value: "feat: x" } });
+    inputEvent(input, { target: { value: "feat: x" } });
     expect(commit.disabled).toBe(false);
-    fireEvent.click(commit);
+    click(commit);
     expect(onCommit).toHaveBeenCalledWith("feat: x");
     await waitFor(() => expect(input.value).toBe(""));
   });
@@ -333,9 +345,9 @@ describe("GitStrip", () => {
     render(() => <GitStrip {...base} status={loaded(dirty)} />);
     const ta = screen.getByTestId("git-message") as HTMLTextAreaElement;
     expect(ta.style.height).toBe("");
-    fireEvent.input(ta, { target: { value: "feat: x" } });
+    inputEvent(ta, { target: { value: "feat: x" } });
     expect(ta.style.height).not.toBe("");
-    fireEvent.input(ta, { target: { value: "" } });
+    inputEvent(ta, { target: { value: "" } });
     expect(ta.style.height).toBe("");
   });
 
@@ -351,10 +363,11 @@ describe("GitStrip", () => {
       render(() => <GitStrip {...base} status={loaded(repoState())} sessionId={session()} onCommit={onCommit} onDraftMessage={onDraftMessage} />);
       const input = screen.getByTestId("git-message") as HTMLTextAreaElement;
       const button = screen.getByTestId("git-commit") as HTMLButtonElement;
-      fireEvent.input(input, { target: { value: "Original commit message" } });
-      if (change === "new message") fireEvent.click(screen.getByTestId("git-ai"));
+      inputEvent(input, { target: { value: "Original commit message" } });
+      if (change === "new message") click(screen.getByTestId("git-ai"));
       fireEvent.click(button);
       fireEvent.keyDown(input, { key: "Enter" });
+      flush();
       expect(onCommit).toHaveBeenCalledTimes(1);
       expect(button.disabled).toBe(true);
       expect(input.value).toBe("Original commit message");
@@ -376,7 +389,7 @@ describe("GitStrip", () => {
       <GitStrip {...base} status={loaded(dirty)} onCommit={onCommit} />
     ));
     const ta = screen.getByTestId("git-message") as HTMLTextAreaElement;
-    fireEvent.input(ta, { target: { value: "feat: x" } });
+    inputEvent(ta, { target: { value: "feat: x" } });
     fireEvent.keyDown(ta, { key: "Enter", ...modifiers });
     expect(onCommit).not.toHaveBeenCalled();
     fireEvent.keyDown(ta, { key: "Enter" });
@@ -394,7 +407,7 @@ describe("GitStrip", () => {
         onDraftMessage={onDraftMessage}
       />
     ));
-    fireEvent.click(screen.getByTestId("git-ai"));
+    click(screen.getByTestId("git-ai"));
     expect(onDraftMessage).toHaveBeenCalledOnce();
     await waitFor(() =>
       expect(
@@ -412,7 +425,7 @@ describe("GitStrip", () => {
         onGroupCommit={onGroupCommit}
       />
     ));
-    fireEvent.click(screen.getByTestId("git-group-commit"));
+    click(screen.getByTestId("git-group-commit"));
     expect(onGroupCommit).toHaveBeenCalledOnce();
   });
 
@@ -421,7 +434,7 @@ describe("GitStrip", () => {
     render(() => (
       <GitStrip {...base} status={loaded(dirty)} onStash={onStash} />
     ));
-    fireEvent.click(screen.getByTestId("git-stash"));
+    click(screen.getByTestId("git-stash"));
     expect(onStash).toHaveBeenCalledOnce();
   });
 
@@ -442,12 +455,11 @@ describe("GitStrip", () => {
         onCheckout={onCheckout}
       />
     ));
-    fireEvent.click(screen.getByTestId("git-branch"));
+    click(screen.getByTestId("git-branch"));
     expect(onListBranches).toHaveBeenCalledOnce();
-    await waitFor(() => screen.getByTestId("git-branches"));
-    const items = screen.getAllByTestId("git-branch-item");
+    const items = await screen.findAllByTestId("git-branch-item");
     const other = items.find((el) => el.textContent?.includes("feat/login"))!;
-    fireEvent.click(other);
+    click(other);
     expect(onCheckout).toHaveBeenCalledWith("feat/login", false);
   });
 
@@ -457,10 +469,10 @@ describe("GitStrip", () => {
       <GitStrip {...base} status={loaded(dirty)} onDiscard={onDiscard} />
     ));
     expect(screen.queryByTestId("git-discard-modal")).toBeNull();
-    fireEvent.click(screen.getByTestId("git-discard"));
+    click(screen.getByTestId("git-discard"));
     expect(onDiscard).not.toHaveBeenCalled();
     expect(screen.getByTestId("git-discard-modal")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("git-discard-confirm"));
+    click(screen.getByTestId("git-discard-confirm"));
     expect(onDiscard).toHaveBeenCalledOnce();
   });
 
@@ -469,8 +481,8 @@ describe("GitStrip", () => {
     render(() => (
       <GitStrip {...base} status={loaded(dirty)} onDiscard={onDiscard} />
     ));
-    fireEvent.click(screen.getByTestId("git-discard"));
-    fireEvent.click(screen.getByTestId("git-discard-cancel"));
+    click(screen.getByTestId("git-discard"));
+    click(screen.getByTestId("git-discard-cancel"));
     expect(onDiscard).not.toHaveBeenCalled();
     expect(screen.queryByTestId("git-discard-modal")).toBeNull();
   });
@@ -488,9 +500,9 @@ describe("GitStrip", () => {
     ));
     expect(screen.getByTestId("git-ahead").textContent).toContain("2");
     expect(screen.getByTestId("git-behind").textContent).toContain("1");
-    fireEvent.click(screen.getByTestId("git-push"));
+    click(screen.getByTestId("git-push"));
     expect(onPush).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByTestId("git-pull"));
+    click(screen.getByTestId("git-pull"));
     expect(onPull).toHaveBeenCalledOnce();
   });
 
@@ -508,7 +520,7 @@ describe("GitStrip", () => {
           const pull = screen.getByTestId("git-pull") as HTMLButtonElement;
           expect(pull.disabled).toBe(busy);
           if (!busy) {
-            fireEvent.click(pull);
+            click(pull);
             expect(onPull).toHaveBeenCalledOnce();
           }
         });
@@ -528,13 +540,13 @@ describe("GitStrip", () => {
         onCheckout={onCheckout}
       />
     ));
-    fireEvent.click(screen.getByTestId("git-branch"));
-    fireEvent.click(screen.getByTestId("git-new-branch-open"));
+    click(screen.getByTestId("git-branch"));
+    click(screen.getByTestId("git-new-branch-open"));
     await waitFor(() => screen.getByTestId("git-new-branch"));
-    fireEvent.input(screen.getByTestId("git-new-branch"), {
+    inputEvent(screen.getByTestId("git-new-branch"), {
       target: { value: "feat/new" },
     });
-    fireEvent.click(screen.getByTestId("git-create-branch"));
+    click(screen.getByTestId("git-create-branch"));
     expect(onCheckout).toHaveBeenCalledWith("feat/new", true);
   });
 
@@ -547,7 +559,7 @@ describe("GitStrip", () => {
         activeRepoId="ra"
       />
     ));
-    fireEvent.click(screen.getByTestId("git-scope"));
+    click(screen.getByTestId("git-scope"));
     expect(screen.getByTestId("git-scope-list")).toBeTruthy();
     expect(screen.getByTestId("git-scope-all").textContent).toMatch(
       /All repositories/,
@@ -569,9 +581,9 @@ describe("GitStrip", () => {
         }
       />
     ));
-    fireEvent.click(screen.getByTestId("git-branch"));
+    click(screen.getByTestId("git-branch"));
     await waitFor(() => screen.getByTestId("git-branches"));
-    fireEvent.click(screen.getByTestId("git-scope"));
+    click(screen.getByTestId("git-scope"));
     expect(screen.queryByTestId("git-branches")).toBeNull();
     expect(screen.getByTestId("git-scope-list")).toBeTruthy();
   });
@@ -589,9 +601,9 @@ describe("GitStrip", () => {
         onSelectRepo={onSelectRepo}
       />
     ));
-    fireEvent.click(screen.getByTestId("git-scope"));
+    click(screen.getByTestId("git-scope"));
     const items = screen.getAllByTestId("git-scope-item");
-    fireEvent.click(items[1]!);
+    click(items[1]!);
     expect(onScopePin).toHaveBeenCalledWith({ kind: "repo", repoId: "rb" });
     expect(onSelectRepo).toHaveBeenCalledWith("rb");
   });
@@ -657,7 +669,7 @@ describe("GitStrip", () => {
     expect(screen.getByTestId("git-strip").textContent).toMatch(
       /Initializes in scratch, not the primary root/,
     );
-    fireEvent.click(screen.getByTestId("git-init"));
+    click(screen.getByTestId("git-init"));
     expect(onInit).toHaveBeenCalledWith("root-x");
   });
 
@@ -718,6 +730,7 @@ describe("GitStrip", () => {
       await vi.advanceTimersByTimeAsync(2_000);
       expect(refresh).toHaveBeenCalledTimes(1);
       setBusy(false);
+    flush();
       await vi.advanceTimersByTimeAsync(300);
       expect(refresh).toHaveBeenCalledTimes(2);
       setRepos([repo({ repo_id: "rtest", label: "Orchard", status_pending: false })]);

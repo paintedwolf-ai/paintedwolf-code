@@ -1,4 +1,4 @@
-import { Show, createEffect, createResource, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import { ResidentPortal } from "../primitives/ResidentPortal.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import type { LycaonClient } from "../../api/client.ts";
@@ -26,33 +26,40 @@ export function FeedbackArtifactThumb(props: {
   onSelect?: () => void;
 }) {
   const [lightbox, setLightbox] = createSignal(false);
-  const [blobResource] = createResource(
-    () => artifactWasDeleted(props.artifactId) ? null : `${props.sessionId}\0${props.artifactId}`,
-    async (key) => {
-      const [sid, id] = key.split("\0");
-      if (!sid || !id) throw new Error("artifact fetch missing session or id");
-      return props.client.getSessionArtifact(sid, id);
+  const [blob, setBlob] = createSignal<Blob>();
+  const [failure, setFailure] = createSignal<unknown>();
+  const [src, setSrc] = createSignal<string | null>(null);
+  createEffect(
+    () => [props.client, props.sessionId, props.artifactId, artifactWasDeleted(props.artifactId)] as const,
+    ([client, sessionId, artifactId, deleted]) => {
+      setBlob(undefined);
+      setFailure(undefined);
+      if (deleted) return;
+      if (!sessionId || !artifactId) {
+        setFailure(new Error("Artifact preview is missing its session or artifact ID."));
+        return;
+      }
+      let current = true;
+      void client.getSessionArtifact(sessionId, artifactId).then((payload) => {
+        if (current) setBlob(payload);
+      }, (cause) => {
+        if (current) setFailure(() => cause);
+      });
+      return () => { current = false; };
     },
   );
-  // Reading the accessor rethrows a failed fetch; the guard keeps it in the
-  // thumb instead of escaping to the stage boundary.
-  useArtifactDeletion(() => props.artifactId, () => blobResource.error);
-  const blobFailed = () => blobResource.error !== undefined;
-  const blob = () =>
-    !artifactWasDeleted(props.artifactId) && blobResource.error === undefined ? blobResource() : undefined;
-  const [src, setSrc] = createSignal<string | null>(null);
-  createEffect(() => {
-    const b = blob();
-    if (!b) {
+  useArtifactDeletion(() => props.artifactId, failure);
+  createEffect(blob, (payload) => {
+    if (!payload) {
       setSrc(null);
       return;
     }
-    const url = URL.createObjectURL(b);
+    const url = URL.createObjectURL(payload);
     setSrc(url);
-    onCleanup(() => URL.revokeObjectURL(url));
+    return () => URL.revokeObjectURL(url);
   });
-  createEffect(() => {
-    if (!lightbox()) return;
+  createEffect(lightbox, (open) => {
+    if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -60,17 +67,18 @@ export function FeedbackArtifactThumb(props: {
       }
     };
     window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   const title = () => (props.label ? `Variant ${props.label}` : "Attached visual");
   const isVideo = () => isVisualVideoMime(blob()?.type);
   const fallback = () => {
+    const cause = failure();
     if (artifactWasDeleted(props.artifactId) ||
-      (blobResource.error instanceof LycaonApiError && blobResource.error.code === "artifact_deleted")) {
+      (cause instanceof LycaonApiError && cause.code === "artifact_deleted")) {
       return <p class="den-workflow-feedback-card-artifact-loading" role="status" data-testid="artifact-tombstone">This artifact was deleted.</p>;
     }
-    if (blobFailed()) {
+    if (cause !== undefined) {
       return <p class="den-workflow-feedback-card-artifact-loading" role="status" data-testid="artifact-preview-unavailable">Preview unavailable.</p>;
     }
     return <p class="den-workflow-feedback-card-artifact-loading" aria-busy="true">Loading preview…</p>;
@@ -78,11 +86,10 @@ export function FeedbackArtifactThumb(props: {
 
   return (
     <div
-      class="den-workflow-feedback-card-artifact"
-      classList={{
+      class={["den-workflow-feedback-card-artifact", {
         "den-workflow-feedback-card-artifact--selectable": props.selectable,
         "den-workflow-feedback-card-artifact--selected": props.selectable && props.selected,
-      }}
+      }]}
       data-testid="workflow-feedback-artifact"
       data-artifact-id={props.artifactId}
       data-compare-label={props.label || undefined}

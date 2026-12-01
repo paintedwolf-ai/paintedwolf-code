@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { createMemo, createRoot } from "solid-js";
-import { unwrap } from "solid-js/store";
+import { createMemo, createRoot, snapshot, untrack } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import type { Message, MessageEvent, Session, SessionTranscriptPage } from "../../api/types.ts";
@@ -241,7 +240,19 @@ function mountView(store: AppStore): View {
   let items!: () => readonly TranscriptItem[];
   let resolve!: View["resolve"];
   const dispose = createRoot((d) => {
-    items = createMemo(() => groupRows(presentedRows(store)));
+    const window = createMemo(() => {
+      const transcript = store.state.transcript;
+      // Replacements publish a new window; in-place row patches bump its revision.
+      return { transcript, revision: transcript.revision };
+    });
+    items = createMemo(() => {
+      window();
+      return untrack(() => groupRows(presentedRows(store)), false);
+    });
+    const unloaded = createMemo(() => {
+      const { transcript } = window();
+      return untrack(() => unloadedTranscriptOrds(transcript), false);
+    });
     resolve = bindTranscriptSpanAnchors({ items, isOpen: () => true, rename: () => {} });
     virtualizer = createTranscriptVirtualizer({
       items,
@@ -249,7 +260,7 @@ function mountView(store: AppStore): View {
       resolveLostAnchor: resolve,
       rowSizeHint: (item) => (item.kind === "activity_span" ? item.entries.length * ENTRY_PX : ROW_PX),
       contentRevision: (item) => (item.kind === "activity_span" ? String(item.entries.length) : item.kind),
-      unloadedOrds: () => unloadedTranscriptOrds(store.state.transcript),
+      unloadedOrds: unloaded,
       revealOffset: (offset) => {
         domOffset = offset;
       },
@@ -343,7 +354,7 @@ class ModelRun {
   }
 
   presented(): Message[] {
-    return unwrap(presentedRows(this.store)) as Message[];
+    return snapshot(presentedRows(this.store)) as Message[];
   }
 
   deliver(sid: string, row: Message, op: "append" | "patch"): void {
@@ -436,6 +447,7 @@ class ModelRun {
     this.store.actions.setCurrentSession(this.host.session);
     this.hydrate(this.current);
     this.view = mountView(this.store);
+    await this.view.settle();
     await this.moveReader(this.rng.pick(this.presented()));
     this.check();
   }
@@ -445,7 +457,7 @@ class ModelRun {
     const position = transcriptReadingPosition(view.virtualizer, () => true, view.virtualizer.scrollOffset);
     expect(position, "reading position when leaving").not.toBeNull();
     this.saved.set(this.current, {
-      transcript: structuredClone(unwrap(this.store.state.transcript)),
+      transcript: structuredClone(snapshot(this.store.state.transcript)),
       reader: this.reader!,
       position: position!,
     });
@@ -459,8 +471,9 @@ class ModelRun {
   async restoreReader(sid: string): Promise<void> {
     const saved = this.saved.get(sid);
     expect(saved, `restored ${sid} was left earlier`).toBeDefined();
-    expect(unwrap(this.store.state.transcript), "restored window").toEqual(saved!.transcript);
+    expect(snapshot(this.store.state.transcript), "restored window").toEqual(saved!.transcript);
     this.view = mountView(this.store);
+    await this.view.settle();
     const offset = transcriptOffsetForPosition(this.view.virtualizer, saved!.position, this.view.resolve);
     expect(offset, `restored position ${JSON.stringify(saved!.position)}`).not.toBeNull();
     this.view.scrollTo(offset!);
@@ -503,6 +516,7 @@ class ModelRun {
       await this.view.settle();
     } else {
       this.view = mountView(this.store);
+      await this.view.settle();
       await this.moveReader(this.rng.pick(this.presented()));
     }
   }
@@ -602,8 +616,8 @@ class ModelRun {
   checkWindow(): void {
     const rows = this.host.rows;
     const newest = rows.length;
-    const tw = unwrap(this.store.state.transcript) as TranscriptWindow;
-    const messages = unwrap(this.store.state.messages) as Message[];
+    const tw = snapshot(this.store.state.transcript) as TranscriptWindow;
+    const messages = snapshot(this.store.state.messages) as Message[];
     expect(this.store.state.transcriptSessionId, "store names the session").toBe(this.current);
     const ids = new Set<string>();
     messages.forEach((row, i) => {
@@ -643,14 +657,14 @@ class ModelRun {
   /** Trimming leaves only the reader's pages above the budget. */
   checkTrimmed(): void {
     const ord = ordOf(this.reader!.id);
-    const pages = Object.values(unwrap(this.store.state.transcript).pages);
+    const pages = Object.values(snapshot(this.store.state.transcript).pages);
     const touching = pages.some((page) =>
       page[0]!.ord! <= ord + REACH_ORDS && page.at(-1)!.ord! >= ord - REACH_ORDS);
     if (!touching) expect(residentPageOrds(this.store.state.transcript.pages), "trimmed pages").toBeLessThanOrEqual(TRANSCRIPT_RESIDENT_ORD_BUDGET);
   }
 
   describeWindow(): string {
-    const tw = unwrap(this.store.state.transcript);
+    const tw = snapshot(this.store.state.transcript);
     const span = (rows: readonly Message[]) => (rows.length ? `${rows[0]!.id}..${rows.at(-1)!.ord}` : "empty");
     return `session ${this.store.state.transcriptSessionId} tail ${span(tw.tail)} pages [${Object.keys(tw.pages).join(" ")}]` +
       ` gap ${tw.hasTailGap} before ${tw.hasMoreBefore} after ${tw.hasMoreAfter} host ${this.host.rows.length}`;

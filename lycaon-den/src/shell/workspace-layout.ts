@@ -32,9 +32,8 @@ import {
 import { currentPreferences, commitPreferences } from "../layout/layout-preferences.ts";
 import { resizePreview, beginResize, cancelActiveResize } from "../layout/resize-transaction.ts";
 
-const [viewportWidthPx, setViewportWidthPx] = createSignal(
-  typeof window === "undefined" ? 0 : Math.round(window.innerWidth),
-);
+let viewportWidth = typeof window === "undefined" ? 0 : Math.round(window.innerWidth);
+const [publishedViewportWidth, publishViewportWidth] = createSignal(viewportWidth);
 const [splitHostWidth, setSplitHostWidthSignal] = createSignal(0);
 const [splitProjectId, setSplitProjectIdSignal] = createSignal<string | null>(
   null,
@@ -46,11 +45,13 @@ const [splitFocusRegion, setSplitFocusRegionSignal] = createSignal<
 >(SPLIT_COLUMN_DEFAULT);
 
 export function setLayoutViewportWidth(px: number): void {
-  setViewportWidthPx(Number.isFinite(px) ? Math.max(0, Math.round(px)) : 0);
+  viewportWidth = Number.isFinite(px) ? Math.max(0, Math.round(px)) : 0;
+  publishViewportWidth(viewportWidth);
 }
 
 export function layoutViewportWidthPx(): number {
-  return viewportWidthPx();
+  publishedViewportWidth();
+  return viewportWidth;
 }
 
 export function preferredNavWidthPx(): number {
@@ -61,7 +62,7 @@ export function effectiveNavWidthPx(): number {
   const preview = resizePreview("nav");
   return clampNavWidthPx(
     preview == null || preview === PANE_HIDDEN_PX ? preferredNavWidthPx() : preview,
-    viewportWidthPx() || undefined,
+    layoutViewportWidthPx() || undefined,
   );
 }
 
@@ -76,7 +77,7 @@ export function navCollapsedPref(): boolean {
 
 /** With `onHide`, a drag may preview and commit {@link PANE_HIDDEN_PX}. */
 export function beginNavWidthResize(onHide?: () => void): ResizeSession {
-  const viewport = viewportWidthPx() || undefined;
+  const viewport = layoutViewportWidthPx() || undefined;
   const normalize = (value: number) =>
     onHide && value === PANE_HIDDEN_PX ? value : clampNavWidthPx(value, viewport);
   const startValue = untrack(effectiveNavWidthPx);
@@ -292,9 +293,7 @@ export function setSplitFocusRegion(region: "stage" | "chat"): void {
 }
 
 export function resetWorkspaceLayoutForTests(): void {
-  setViewportWidthPx(
-    typeof window === "undefined" ? 0 : Math.round(window.innerWidth),
-  );
+  setLayoutViewportWidth(typeof window === "undefined" ? 0 : window.innerWidth);
   setSplitHostWidth(0);
   setSplitProjectIdSignal(null);
   setSplitFocusRegionSignal(SPLIT_COLUMN_DEFAULT);

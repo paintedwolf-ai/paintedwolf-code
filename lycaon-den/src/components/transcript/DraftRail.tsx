@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { DraftVersion } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { loadDraftVersions } from "../../chat/draft/draft-versions-load.ts";
@@ -39,15 +39,22 @@ export function DraftRail(props: {
   const bodyText = () => props.body?.trim() ?? "";
 
   createEffect(() => {
-    if (!expanded() || variantA()) return;
+    if (!expanded()) return;
+    const count = priorCount();
+    if (count === 0) return;
     const sid = props.sessionId?.trim();
     const slot = props.slotId?.trim();
     const client = props.client;
-    if (!sid || !slot || !client) return;
-
+    if (sid && slot && client) return { client, sid, slot, count };
+  }, (request) => {
+    if (!request) {
+      setLoading(false);
+      return;
+    }
+    const { client, sid, slot, count } = request;
     let cancelled = false;
     setLoading(true);
-    void loadDraftVersions(client, sid, slot, priorCount())
+    void loadDraftVersions(client, sid, slot, count)
       .then((rows) => {
         if (cancelled) return;
         setVersions(rows);
@@ -60,9 +67,9 @@ export function DraftRail(props: {
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
-    onCleanup(() => {
+    return () => {
       cancelled = true;
-    });
+    };
   });
 
   const sortedVersions = createMemo(() => {
@@ -118,8 +125,7 @@ export function DraftRail(props: {
   return (
     <aside
       ref={(element) => bindTranscriptEntry(element)}
-      class="den-draft-rail"
-      classList={{ "den-draft-rail--live": props.live }}
+      class={["den-draft-rail", { "den-draft-rail--live": props.live }]}
       data-testid="draft-rail"
       data-draft-slot-id={props.slotId}
       data-draft-live={props.live ? "true" : "false"}
@@ -141,7 +147,7 @@ export function DraftRail(props: {
             type="button"
             class="den-draft-rail-toggle"
             data-testid="draft-rail-toggle"
-            aria-expanded={expanded()}
+            aria-expanded={expanded() ? "true" : "false"}
             onClick={() => toggleExpanded()}
           >
             {toggleLabel()}
@@ -163,9 +169,8 @@ export function DraftRail(props: {
                 <button
                   type="button"
                   role="tab"
-                  class="den-draft-rail-tab"
-                  classList={{ "den-draft-rail-tab--active": index() === selected() }}
-                  aria-selected={index() === selected()}
+                  class={["den-draft-rail-tab", { "den-draft-rail-tab--active": index() === selected() }]}
+                  aria-selected={index() === selected() ? "true" : "false"}
                   data-testid={`draft-rail-tab-v${version.version_index}`}
                   onClick={() => setSelected(index())}
                 >

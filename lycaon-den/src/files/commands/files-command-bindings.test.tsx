@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { render, cleanup } from "@solidjs/testing-library";
 import { afterEach, expect, it, vi } from "vitest";
 import { filesControllerFixture } from "../../test/files-controller-fixture.ts";
@@ -10,7 +10,6 @@ import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx
 import { applyFilesBufferDraft } from "../documents/project-files-buffer-io.ts";
 import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
 import { setFilesStore } from "../documents/files-buffer-state.ts";
-import { produce } from "solid-js/store";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { requestScopePicker, toggleComparison, toggleDeletedLines, cycleSidebarScope } from "../review/review-pane.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
@@ -29,7 +28,7 @@ function fixture() {
   let aimed: string | null = key;
   const pane = document.createElement("div"); const versionButton = document.createElement("button");
   versionButton.dataset.testid = "file-version-trigger"; pane.append(versionButton); const clicked = vi.fn(); versionButton.onclick = clicked;
-  const performSave = vi.fn(async (savedKey: string) => { setFilesStore(f.projectId, produce(state => { if (state.byKey[savedKey]) state.byKey[savedKey]!.dirty = false; })); return true; });
+  const performSave = vi.fn(async (savedKey: string) => { setFilesStore(f.projectId, state => { if (state.byKey[savedKey]) state.byKey[savedKey]!.dirty = false; }); return true; });
   const options = {
     scope: { ...f.scope, aimedKey: () => aimed, versionForBuffer: () => null, setSaveError: vi.fn() }, appStore: createAppStore(),
     tree: () => ({ startCreate: vi.fn(), collapseAll: vi.fn(), expandAll: vi.fn(), confirmChange: vi.fn(), revealPath: vi.fn() }),
@@ -55,8 +54,12 @@ it("routes tab navigation and stops answering when retained", () => {
   invokeCommand("files.nextTab"); invokeCommand("files.prevTab"); expect(f.options.tabs.cycleTab.mock.calls).toEqual([[1], [-1]]);
   invokeCommand("files.openFilesList"); invokeCommand("files.reopenClosedTab");
   expect(f.options.tabs.openFilesList).toHaveBeenCalledOnce(); expect(f.options.tabs.reopenClosedTab).toHaveBeenCalledOnce();
-  f.setPresence("idle"); expect(invokeCommand("files.nextTab")).toBe("missing");
-  f.setPresence("active"); invokeCommand("files.nextTab"); expect(f.options.tabs.cycleTab).toHaveBeenCalledTimes(3);
+  f.setPresence("idle");
+  flush();
+  expect(invokeCommand("files.nextTab")).toBe("missing");
+  f.setPresence("active");
+  flush();
+  invokeCommand("files.nextTab"); expect(f.options.tabs.cycleTab).toHaveBeenCalledTimes(3);
 });
 
 it("routes editor, history, and surface actions to their owning controller", () => {
@@ -109,7 +112,11 @@ it("updates editor preferences through command handlers", () => {
 
 it("moves between Off, Wrap and Pretty, and leaves Pretty for the stored Wrap choice", () => {
   fixture(); resetEditorPrefsForTests({ wordWrap: true });
-  const after = (command: string) => { expect(invokeCommand(command)).toBe("ran"); return editorLineLayoutPref(); };
+  const after = (command: string) => {
+    expect(invokeCommand(command)).toBe("ran");
+    flush();
+    return editorLineLayoutPref();
+  };
   expect(after("editor.togglePretty")).toBe("pretty");
   expect(after("editor.togglePretty")).toBe("wrap");
   expect(after("editor.toggleWrap")).toBe("off");

@@ -1,6 +1,7 @@
 import { registerFocusRegion, releaseFocusRegion } from "../../shortcuts/focus-region.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
-import { For, Show, createMemo, onCleanup, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { type ContextMenuAnchor } from "../../components/ContextMenu.tsx";
 import { SidebarAutomaticExpandIcon, SidebarCollapseIcon, SidebarExpandIcon } from "../../components/nav/NavSidebarToggle.tsx";
 import { tauriDragRegionProps } from "../../platform/runtime.ts";
@@ -40,7 +41,7 @@ function FilesTabStripShell(props: StripShellProps & { children: JSX.Element }) 
         aria-label={
           props.treeCollapsed ? "Show file navigator" : "Hide file navigator"
         }
-        aria-pressed={!props.treeCollapsed}
+        aria-pressed={!props.treeCollapsed ? "true" : "false"}
         data-testid="files-tree-toggle"
         onClick={props.onToggleTree}
       >
@@ -81,6 +82,7 @@ export function EmptyFilesTabStrip(props: StripShellProps) {
         <div class="den-files-tabs-scroller">
           <div
             class="den-files-tabs"
+            tabindex={-1}
             role="tablist"
             aria-label="Open files"
             data-testid="files-tabs"
@@ -109,9 +111,20 @@ export function FilesTabStrip(props: StripShellProps & {
   onScrollerElement: (element: HTMLDivElement) => void;
   onTabsElement: (element: HTMLDivElement) => void;
 }) {
-  let tabsEl: HTMLDivElement | undefined;
+  const [tabsEl, setTabsEl] = createSignal<HTMLDivElement>();
+  createEffect(tabsEl, (element) => {
+    if (!element) return;
+    const claim = {};
+    const focusCurrent = () => element.querySelector<HTMLElement>('[role="tab"][tabindex="0"]')?.focus();
+    registerFocusRegion("filesTabs", element, claim);
+    element.addEventListener("focus", focusCurrent);
+    return () => {
+      element.removeEventListener("focus", focusCurrent);
+      releaseFocusRegion("filesTabs", claim);
+    };
+  });
   let overflowBtnEl: HTMLButtonElement | undefined;
-  const openListAnchor = (): HTMLElement | null => overflowBtnEl ?? tabsEl ?? null;
+  const openListAnchor = (): HTMLElement | null => overflowBtnEl ?? tabsEl() ?? null;
   const state = () => props.scope.state();
   const change = (buffer: FileBuffer) => {
     void props.scopeMarksVersion();
@@ -162,10 +175,9 @@ export function FilesTabStrip(props: StripShellProps & {
     >
       <div class="den-files-tabs-wrap">
         <div
-          class="den-files-tabs-fade den-files-tabs-fade--leading"
-          classList={{
+          class={["den-files-tabs-fade den-files-tabs-fade--leading", {
             "den-files-tabs-fade--visible": props.showLeadingFade,
-          }}
+          }]}
           aria-hidden="true"
         />
         <div
@@ -179,15 +191,11 @@ export function FilesTabStrip(props: StripShellProps & {
         >
           <div
             ref={(el) => {
-              tabsEl = el;
+              setTabsEl(el);
               props.onTabsElement(el);
-              el.tabIndex = -1;
-              const claim = {};
-              registerFocusRegion("filesTabs", el, claim);
-              el.addEventListener("focus", () => el.querySelector<HTMLElement>('[role="tab"][tabindex="0"]')?.focus());
-              onCleanup(() => releaseFocusRegion("filesTabs", claim));
             }}
             class="den-files-tabs"
+            tabindex={-1}
             role="tablist"
             aria-label="Open files"
             data-testid="files-tabs"
@@ -226,10 +234,9 @@ export function FilesTabStrip(props: StripShellProps & {
           </div>
         </div>
         <div
-          class="den-files-tabs-fade den-files-tabs-fade--trailing"
-          classList={{
+          class={["den-files-tabs-fade den-files-tabs-fade--trailing", {
             "den-files-tabs-fade--visible": props.showTrailingFade,
-          }}
+          }]}
           aria-hidden="true"
         />
       </div>
@@ -240,7 +247,7 @@ export function FilesTabStrip(props: StripShellProps & {
           class="den-files-tabs-overflow"
           data-testid="files-tabs-overflow"
           aria-haspopup="dialog"
-          aria-expanded={props.tabs.filesOpenListOpen()}
+          aria-expanded={props.tabs.filesOpenListOpen() ? "true" : "false"}
           aria-label={`Show all open files, ${props.hiddenTabCount} hidden`}
           onClick={props.tabs.toggleFilesOpenList}
         >

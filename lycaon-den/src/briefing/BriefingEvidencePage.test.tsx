@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { EditorView } from "@codemirror/view";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -176,6 +177,7 @@ describe("BriefingEvidencePage", () => {
     expect(nearly.hasAttribute("data-clamped")).toBe(false);
 
     fireEvent.click(controls()[0]!);
+    flush();
     const body = long.querySelector(".den-briefing-evidence__body")!;
     expect(body.hasAttribute("data-expanded")).toBe(true);
     expect(body.hasAttribute("data-clamped")).toBe(false);
@@ -183,6 +185,7 @@ describe("BriefingEvidencePage", () => {
 
     // A grown input can be held again; however large it is, the page gets its length back.
     fireEvent.click(controls()[0]!);
+    flush();
     expect(body.hasAttribute("data-expanded")).toBe(false);
     expect(body.hasAttribute("data-clamped")).toBe(true);
     expect(controls().map((control) => control.getAttribute("aria-expanded"))).toEqual(["false"]);
@@ -205,6 +208,7 @@ describe("BriefingEvidencePage", () => {
     const links = within(within(withRecords).getByTestId("briefing-evidence-records")).getAllByTestId("briefing-evidence-record");
     expect(links).toHaveLength(2);
     fireEvent.click(links[1]!);
+    flush();
     expect(openFilesSurface).toHaveBeenCalledExactlyOnceWith({ kind: "chat-content", projectId: "p", document: documents[1] });
   });
 
@@ -230,6 +234,7 @@ describe("BriefingEvidencePage", () => {
     render(() => <BriefingEvidencePage projectId="p" recordId={returned.record_id} client={client(async () => returned)} />);
     const back = await screen.findByRole("button", { name: copy.back("activity") });
     fireEvent.click(back);
+    flush();
     expect(focus).toHaveBeenCalledOnce();
   });
 });

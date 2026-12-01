@@ -1,8 +1,8 @@
 import { stubClient } from "../../test/client-fixture.ts";
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { ErrorBoundary } from "solid-js";
+import { Errored } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearVisualArtifactSrcs } from "../../chat/visual/visual-artifact-src.ts";
+import { clearVisualArtifactSrcs } from "../../chat/visual/visual-artifact-cache.ts";
 import { LiveToolRecordingPlayer } from "./LiveToolRecordingPlayer.tsx";
 
 describe("LiveToolRecordingPlayer", () => {
@@ -35,14 +35,10 @@ describe("LiveToolRecordingPlayer", () => {
   });
 
   it("keeps a stable media frame while the recording blob loads", async () => {
-    let resolveBlob: (blob: Blob) => void = () => {};
+    let resolveBlob!: (blob: Blob) => void;
+    const blob = new Promise<Blob>((resolve) => { resolveBlob = resolve; });
     const client = stubClient({
-      getSessionArtifact: vi.fn(
-        () =>
-          new Promise<Blob>((resolve) => {
-            resolveBlob = resolve;
-          }),
-      ),
+      getSessionArtifact: vi.fn(() => blob),
     });
 
     render(() => (
@@ -75,9 +71,9 @@ describe("LiveToolRecordingPlayer", () => {
     });
 
     render(() => (
-      <ErrorBoundary
+      <Errored
         fallback={(err) => {
-          stageFailed(err);
+          stageFailed(err());
           return <p data-testid="stage-boundary">Reload view</p>;
         }}
       >
@@ -86,7 +82,7 @@ describe("LiveToolRecordingPlayer", () => {
           sessionId="session-1"
           artifactId="recording-gone"
         />
-      </ErrorBoundary>
+      </Errored>
     ));
 
     await screen.findByTestId("live-tool-recording-player-error");

@@ -1,4 +1,5 @@
-import { For, Show, batch, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
   CodeScan,
@@ -153,7 +154,7 @@ export function SecurityFindingsChipsBar(props: SecurityFindingsChipsBarProps) {
               label="Back to findings"
               tone="action"
               testId="scans-runs-back"
-              onClick={() => batch(props.onBackFromRuns)}
+              onClick={props.onBackFromRuns}
             />
           }
         >
@@ -183,7 +184,7 @@ export function SecurityFindingsChipsBar(props: SecurityFindingsChipsBarProps) {
               ]}
               value={props.ledger.tab()}
               onChange={(next) =>
-                batch(() => props.onSelectLedgerTab(next as "open" | "all"))
+                props.onSelectLedgerTab(next as "open" | "all")
               }
               ariaLabel="Findings"
               testId="ledger-tabs"
@@ -219,10 +220,9 @@ export function SecurityFindingsChipsBar(props: SecurityFindingsChipsBarProps) {
                 return (
                   <button
                     type="button"
-                    class="den-browse-filter-toggle"
-                    classList={{ "den-browse-filter-toggle--on": on() }}
+                    class={["den-browse-filter-toggle", { "den-browse-filter-toggle--on": on() }]}
                     data-testid={`scans-severity-chip-${row.level}`}
-                    aria-pressed={on()}
+                    aria-pressed={on() ? "true" : "false"}
                     aria-label={`${row.label} ${row.count}`}
                     onClick={() => props.onToggleRunSeverity(row.level)}
                   >

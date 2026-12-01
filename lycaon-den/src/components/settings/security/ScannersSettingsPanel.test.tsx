@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { ScannersSettingsPanel } from "./ScannersSettingsPanel.tsx";
@@ -396,6 +397,7 @@ describe("ScannersSettingsPanel", () => {
     fireEvent.input(screen.getByTestId("scanners-custom-command"), {
       target: { value: "acme-scan --sarif" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("scanners-custom-submit"));
 
     await waitFor(() => {
@@ -424,8 +426,11 @@ describe("ScannersSettingsPanel", () => {
     fireEvent.click(screen.getByTestId("scanners-add-custom"));
     await waitFor(() => expect(screen.getByTestId("scanners-custom-dialog")).toBeTruthy());
     fireEvent.input(screen.getByTestId("scanners-custom-id"), { target: { value: "my-ext" } });
+    flush();
     fireEvent.input(screen.getByTestId("scanners-custom-command"), { target: { value: "acme-scan" } });
+    flush();
     fireEvent.input(screen.getByTestId("scanners-custom-hard-limit"), { target: { value: "10" } });
+    flush();
     fireEvent.click(screen.getByTestId("scanners-custom-submit"));
 
     expect(client.createScanner).not.toHaveBeenCalled();

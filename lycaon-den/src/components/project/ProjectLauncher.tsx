@@ -1,7 +1,7 @@
 import { ChromeDragSurface } from "../shell/ChromeDragSurface.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { ProjectSummary } from "../../project/project-summary.ts";
 import {
   LAUNCHER_RENDER_CAP,
@@ -47,10 +47,8 @@ export function ProjectLauncher(props: ProjectLauncherProps) {
     props.onSwitch(row.id);
   };
 
-  createEffect(() => {
-    if (!props.open) {
-      return;
-    }
+  createEffect(() => props.open, (open) => {
+    if (!open) return;
     const detachUp = registerCommandHandler("list.up", () => {
       setActiveIndex((i) => nextIndex(i, filtered().length, -1));
     });
@@ -68,15 +66,15 @@ export function ProjectLauncher(props: ProjectLauncherProps) {
       submitActive();
     });
     const detachListener = attachDispatcher();
-    onCleanup(() => {
+    return () => {
       detachUp();
       detachDown();
       detachFirst();
       detachLast();
       detachConfirm();
       detachListener();
-    });
-  });
+    };
+  }, { schedule: true });
 
   return (
     <Show when={props.open}>
@@ -113,9 +111,8 @@ export function ProjectLauncher(props: ProjectLauncherProps) {
                 <li>
                   <button
                     type="button"
-                    class="den-launcher__row"
+                    class={["den-launcher__row", { "den-launcher__row--active": idx() === activeIndex() }]}
                     data-testid={`project-launcher-row-${summary.id}`}
-                    classList={{ "den-launcher__row--active": idx() === activeIndex() }}
                     onClick={() => props.onSwitch(summary.id)}
                   >
                     <span class="den-launcher__glyph" aria-hidden="true">

@@ -1,7 +1,7 @@
 import { type Nav, type ShellNavigation } from "./shell-navigation-state.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import { createProjectLifecycle } from "./project-lifecycle.ts";
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { type Project } from "../../api/types.ts";
 import { moveSessionPin, setSessionPinned } from "../../chat/session/session-retirement.ts";
@@ -236,22 +236,11 @@ export function WorkspaceSidebar(props: Props) {
   const noticeIndex = () => props.notices.index();
   const sidebarFocusClaim = {};
   const [sidebarEl, setSidebarEl] = createSignal<HTMLElement | null>(null);
-  createEffect(() => {
-    const el = sidebarEl();
-    if (el && !windowNavCollapsed()) {
-      el.tabIndex = -1;
-      registerFocusRegion("sidebar", el, sidebarFocusClaim);
-      const onFocus = () => {
-        if (!isRegionEntry(el)) return;
-        regionEntryTarget(el, SIDEBAR_ENTRY_PRIORITY)?.focus();
-      };
-      el.addEventListener("focus", onFocus);
-      onCleanup(() => el.removeEventListener("focus", onFocus));
-    } else {
-      releaseFocusRegion("sidebar", sidebarFocusClaim);
-    }
+  createEffect(() => windowNavCollapsed() ? null : sidebarEl(), (el) => {
+    if (!el) return;
+    registerFocusRegion("sidebar", el, sidebarFocusClaim);
+    return () => releaseFocusRegion("sidebar", sidebarFocusClaim);
   });
-  onCleanup(() => releaseFocusRegion("sidebar", sidebarFocusClaim));
   let navDockEl: HTMLDivElement | undefined;
 
   dismissLayoutDockOnOutsidePress({
@@ -266,9 +255,14 @@ export function WorkspaceSidebar(props: Props) {
         style={{ "--den-nav-slot-width": navSlotWidthCss() }}
         {...windowEdgeAttributes(windowEdgeClaims("nav")[0])}
         {...chromeProps()}
-        aria-hidden={windowNavCollapsed()}
+        aria-hidden={windowNavCollapsed() ? "true" : "false"}
         inert={windowNavCollapsed() ? true : undefined}
+        tabindex="-1"
         ref={setSidebarEl}
+        onFocus={(event) => {
+          const el = event.currentTarget;
+          if (isRegionEntry(el)) regionEntryTarget(el, SIDEBAR_ENTRY_PRIORITY)?.focus();
+        }}
       >
         <div class="den-shell-aside-main">
           <div class="den-shell-aside-titlebar">
@@ -469,10 +463,9 @@ export function WorkspaceSidebar(props: Props) {
             <div class="den-shell-nav-dock-row">
               <button
                 type="button"
-                class="den-shell-dock-link"
+                class={["den-shell-dock-link", { "den-shell-dock-link-active": nav() === "settings" }]}
                 data-testid="nav-settings"
-                classList={{ "den-shell-dock-link-active": nav() === "settings" }}
-                aria-expanded={nav() === "settings"}
+                aria-expanded={nav() === "settings" ? "true" : "false"}
                 onClick={() => {
                   closeSearch();
                   if (nav() === "settings") {

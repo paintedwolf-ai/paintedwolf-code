@@ -3,7 +3,8 @@ import { createShellSessionDrawer } from "./shell-session-drawer.ts";
 import { createShellPaneVisibility } from "./shell-pane-visibility.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import { type LycaonClient } from "../../api/client.ts";
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ChatTabChromeProvider } from "../../chat/composer/chat-tab-chrome.tsx";
 import { coordinatorModelVisionSupport } from "../../chat/composer/composer-vision.ts";
 import { hasSpendRecoveryDraft } from "../../chat/recovery/spend-ceiling-recovery.ts";
@@ -330,11 +331,10 @@ export function ChatWorkspace(props: Props) {
     return (
     <ChatTabChromeProvider sessionKey={layer.chat.sessionId}>
         <div
-          class="den-shell-stage--chat den-shell-stage"
-          classList={{
+          class={["den-shell-stage--chat den-shell-stage", {
             "den-stage-boot": layer.pending() === true,
             "den-stage-enter-fade": layer.pending() === true,
-          }}
+          }]}
           data-boot={layer.pending() ? "ready" : undefined}
         >
           <header

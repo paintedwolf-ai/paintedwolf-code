@@ -1,5 +1,4 @@
 import type { ComparisonSnapshot } from "../../api/source-reader.ts";
-import { batch } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 
 import { latestWalkTurnStart, walkChapterStart } from "./walk-chapters.ts";
@@ -168,9 +167,7 @@ function commit(projectId: string, next: WalkState): WalkState {
   const held = states.get(projectId);
   if (held && sameWalkState(held, next)) return held;
   states.set(projectId, next);
-  batch(() => {
-    for (const fn of listeners) fn(projectId);
-  });
+  for (const fn of listeners) fn(projectId);
   return next;
 }
 

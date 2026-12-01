@@ -1,5 +1,5 @@
 import { render } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPresentationWaiting, PRESENTATION_LOADING_GRACE_MS } from "./presentation.ts";
 
@@ -15,10 +15,13 @@ describe("presentation waiting", () => {
     });
     vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS - 1);
     setPhase("history");
+    flush();
     expect(view.container.textContent).toBe("");
     vi.advanceTimersByTime(1);
+    flush();
     expect(view.container.textContent).toBe("Waiting");
     setPhase("ready");
+    flush();
     expect(view.container.textContent).toBe("");
   });
 
@@ -29,9 +32,13 @@ describe("presentation waiting", () => {
       return <span>{waiting() ? "Waiting" : ""}</span>;
     });
     setPending(false);
+    flush();
     vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS);
+    flush();
     expect(view.container.textContent).toBe("");
     setPending(true);
+    flush();
+    expect(vi.getTimerCount()).toBe(1);
     view.unmount();
     expect(vi.getTimerCount()).toBe(0);
   });

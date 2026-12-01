@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -31,6 +32,7 @@ async function mount(count = 240) {
 function browse(viewport: HTMLElement, left: number) {
   viewport.scrollLeft = left;
   fireEvent.scroll(viewport);
+  flush();
 }
 function current() { return document.querySelector<HTMLButtonElement>('[data-testid="step-bar-dot"][aria-current="step"]')!; }
 function stepDot(step: number) {
@@ -67,6 +69,7 @@ describe("long walk browsing", () => {
   it("seeks using scrolled coordinates and dismisses a stale tooltip", async () => {
     const { viewport } = await mount();
     fireEvent.mouseEnter(current());
+    flush();
     expect(screen.getByTestId("step-bar-tooltip")).toBeTruthy();
     browse(viewport, 400);
     expect(screen.queryByTestId("step-bar-tooltip")).toBeNull();
@@ -142,6 +145,7 @@ describe("long walk browsing", () => {
     await mount();
     const counter = screen.getByTestId("step-bar-read");
     fireEvent.click(counter);
+    flush();
     await waitFor(() => expect(document.activeElement).toBe(assertNamedControl(screen.getByTestId("walk-navigator-search"), "searchbox")));
     const history = assertNamedControl(screen.getByTestId("walk-navigator-toolbar"), "toolbar");
     expect(history.querySelectorAll("button[data-walk-destination]")).toHaveLength(240);
@@ -153,17 +157,24 @@ describe("long walk browsing", () => {
     await waitFor(() => expect(walkState("p1").at).toBe(96));
     expect(document.activeElement).toBe(counter);
     fireEvent.click(counter);
+    flush();
     fireEvent.input(screen.getByRole("searchbox"), { target: { value: "Make change 20" } });
+    flush();
     expect(screen.getByTestId("walk-navigator-toolbar").querySelectorAll("button[data-walk-destination]")).toHaveLength(10);
     expect(screen.getAllByTestId("walk-navigator-turn").map((heading) => heading.textContent)).not.toContain("Turn 19");
     fireEvent.input(screen.getByRole("searchbox"), { target: { value: "" } });
+    flush();
     expect(screen.getByTestId("walk-navigator-toolbar").querySelectorAll("button[data-walk-destination]")).toHaveLength(240);
     fireEvent.input(screen.getByRole("searchbox"), { target: { value: "Make change 20" } });
+    flush();
     fireEvent.click(screen.getByRole("button", { name: /a\.ts\s*Step 191\s*Modified/ }));
     await waitFor(() => expect(walkState("p1").at).toBe(190));
     fireEvent.click(counter);
+    flush();
     fireEvent.input(screen.getByRole("searchbox"), { target: { value: "no-such-file" } });
+    flush();
     fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
+    flush();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(counter);
     expect(isWalking("p1")).toBe(true);

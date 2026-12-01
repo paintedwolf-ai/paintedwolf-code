@@ -43,8 +43,7 @@ export function ConversationExpandButton(
   return (
     <button
       type="button"
-      class="den-inset-icon-btn den-pane-toggle"
-      classList={{ "den-pane-toggle--labelled": props.labelled }}
+      class={["den-inset-icon-btn den-pane-toggle", { "den-pane-toggle--labelled": props.labelled }]}
       data-testid="conversation-expand-btn"
       aria-label={label()}
       data-tip={tipWithShortcut(label(), "layout.toggleConversation")}

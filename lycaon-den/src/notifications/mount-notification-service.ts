@@ -14,7 +14,7 @@ import { finishedRun } from "./finished-run.ts";
 import { openSessionFromNotification } from "./notification-open.ts";
 
 export type NotificationMountStores = {
-  attention: AttentionStore;
+  attention: Pick<AttentionStore, "state">;
   getClient: () => LycaonClient | null;
 };
 
@@ -37,8 +37,14 @@ export function mountNotificationService(stores: NotificationMountStores): () =>
       ensurePermission: ensureNotificationPermission,
       onPermissionResult: recordNotificationPermission,
     });
-    createEffect(() => svc.observe(stores.attention.state.rows, stores.attention.state.loaded));
-    createEffect(() => void setWaitingBadge(stores.attention.state.rows.filter(row => row.class === "needs_you").length));
+    createEffect(
+      () => ({ rows: stores.attention.state.rows, loaded: stores.attention.state.loaded }),
+      ({ rows, loaded }) => svc.observe(rows, loaded),
+    );
+    createEffect(
+      () => stores.attention.state.rows.filter(row => row.class === "needs_you").length,
+      (count) => { void setWaitingBadge(count); },
+    );
     const unsubClick = onNotificationActivated((sessionId) => {
       openSessionFromNotification(sessionId);
     });

@@ -19,14 +19,18 @@ type Review = {
 export function createProjectRemovalReview() {
   const [pending, setPending] = createSignal<Review | null>(null);
   const queue: Review[] = [];
+  // A second request can arrive while publication of the first is still queued.
+  let active: Review | null = null;
   let disposed = false;
   const settle = (ids: string[] | null) => {
-    pending()?.resolve(ids);
-    setPending(queue.shift() ?? null);
+    active?.resolve(ids);
+    active = queue.shift() ?? null;
+    setPending(active);
   };
   onCleanup(() => {
     disposed = true;
-    pending()?.resolve(null);
+    active?.resolve(null);
+    active = null;
     for (const request of queue.splice(0)) request.resolve(null);
   });
   return {
@@ -40,8 +44,11 @@ export function createProjectRemovalReview() {
       if (disposed) return Promise.resolve(null);
       return new Promise((resolve) => {
         const request = { assessment, projectName, onOpenRunning, resolve };
-        if (pending()) queue.push(request);
-        else setPending(request);
+        if (active) queue.push(request);
+        else {
+          active = request;
+          setPending(request);
+        }
       });
     },
   };
@@ -72,8 +79,7 @@ const checkReasons: Record<NonNullable<ProjectRemovalCheck["reason"]>, string> =
 export function ProjectRemovalDialog(props: { review: ReturnType<typeof createProjectRemovalReview> }) {
   let dialog: HTMLDivElement | undefined;
   const [selected, setSelected] = createSignal<string[]>([]);
-  createEffect(() => {
-    props.review.pending();
+  createEffect(props.review.pending, () => {
     setSelected([]);
   });
   createModalFocusTrap(() => props.review.pending() != null, () => dialog, {

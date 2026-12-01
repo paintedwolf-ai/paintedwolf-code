@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import "../../test/document-outbox-fixture.ts";
 import { stubFilesClient } from "../../test/source-client-fixture.ts";
 import { PROJECT, ROOTS, BLUEPRINT_PATH, resetProjectFilesViewTest, sourceWorkspace } from "./project-files-view-test-harness.ts";
@@ -31,6 +32,7 @@ describe("ProjectFilesView stage chrome", () => {
     const toggle = screen.getByTestId("files-tree-toggle");
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(toggle);
+    flush();
 
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     expect(screen.getByTestId("files-tree-pane").hidden).toBe(true);
@@ -59,9 +61,11 @@ describe("ProjectFilesView stage chrome", () => {
 
     const toggle = screen.getByTestId("files-tree-toggle");
     fireEvent.click(toggle);
+    flush();
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
 
     fireEvent.click(toggle);
+    flush();
     const view = screen.getByTestId("project-files-view");
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     expect(view.classList.contains("project-files-view--tree-claimed")).toBe(
@@ -236,6 +240,7 @@ describe("ProjectFilesView stage chrome", () => {
         ).toBe("true"),
     );
     fireEvent.click(screen.getByRole("button", { name: "@docs" }));
+    flush();
 
     expect(screen.getByTestId("files-root-summary-path").textContent).toBe(
       "/packages/docs",
@@ -290,6 +295,7 @@ describe("ProjectFilesView stage chrome", () => {
         ).toBe("true"),
     );
     fireEvent.click(await screen.findByRole("button", { name: "docs" }));
+    flush();
 
     expect(screen.getByTestId("files-folder-summary")).toBeTruthy();
     expect(screen.queryByTestId("files-root-summary")).toBeNull();

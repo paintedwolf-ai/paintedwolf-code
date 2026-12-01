@@ -14,7 +14,7 @@ import { createFilesTreeReveal } from "../tree/files-tree-reveal.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { SourceChange } from "../../api/types.ts";
-import { createResidentActivity } from "../../ui/resident-activity.ts";
+import { useResidentLive } from "../../ui/resident-activity.ts";
 import { type ContextMenuAnchor, type ContextMenuItem } from "../../components/ContextMenu.tsx";
 import { recordInventoryOpen } from "../tree/file-inventory.ts";
 import { createFilesWorkspace } from "../source/files-workspace.ts";
@@ -137,10 +137,8 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     rootLabelFor: scope.rootLabelFor,
   });
 
-  createEffect(() => {
-    props.projectId;
-    client();
-    void sourceHistory.refreshSourceHistory();
+  createEffect(() => ({ projectId: props.projectId, client: client() }), () => {
+    void untrack(sourceHistory.refreshSourceHistory);
   });
 
   const resolveRootId = (rootId: string) =>
@@ -180,12 +178,14 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
   createEffect(() => {
     const request = requestedTreeReveal();
     if (!request || !workspaceSettled() || mountedTreeWorkspace() !== filesWorkspaceId()) return;
-    untrack(() => {
-      setRequestedTreeReveal(null);
-      if (!request.current()) return;
-      const address = treeAddress(props.projectId, outsideRootId(props.projectId), request.rootId, request.path);
-      if (address) tree?.revealPath(address.rootId, address.path, request.isDir);
-    });
+    const projectId = props.projectId;
+    return { request, address: treeAddress(projectId, outsideRootId(projectId), request.rootId, request.path) };
+  }, (ready) => {
+    if (!ready) return;
+    const { request, address } = ready;
+    setRequestedTreeReveal(null);
+    if (!request.current()) return;
+    if (address) untrack(() => tree?.revealPath(address.rootId, address.path, request.isDir), false);
   });
 
   const { ctxActions, openContextMenu } = createFileContextActions({
@@ -202,23 +202,18 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     revealInTree, treeReveal, activeInfoActions: () => activeInfoActions(), editorContextActions, setCtxMenu,
   });
 
-  createResidentActivity(() => {
-    createEffect(() => {
-      const folder = selectedFolder();
-      if (folder && workspaceSettled()) onCleanup(observeDirectory(folder.root.id, folder.path));
-    });
+  const live = useResidentLive();
+  createEffect(() => live() && workspaceSettled() ? selectedFolder() : null, (folder) => {
+    if (folder) return untrack(() => observeDirectory(folder.root.id, folder.path));
   });
 
   const { copyAbsolutePathRef, copyRelativePathRef, addPathToChat, explainFileInReview, activeInfoActions } =
     createFilePathIntents({ ...scope, openReviewRowFile });
 
-  createEffect(() => {
-    const stage = stageEl();
+  createEffect(stageEl, (stage) => {
     if (!stage) return;
     stage.addEventListener("contextmenu", openContextMenu);
-    onCleanup(() => {
-      stage.removeEventListener("contextmenu", openContextMenu);
-    });
+    return () => stage.removeEventListener("contextmenu", openContextMenu);
   });
 
   const createEntry = async (

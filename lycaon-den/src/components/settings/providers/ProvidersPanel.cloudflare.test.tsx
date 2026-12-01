@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { ProviderMeta } from "../../../api/types.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
@@ -47,7 +48,7 @@ describe("Cloudflare provider setup", () => {
     };
     const client = setup([provider]);
     fireEvent.click(screen.getByTestId(`providers-row-${provider.id}`));
-    fireEvent.click(screen.getByTestId(`provider-test-${provider.id}`));
+    fireEvent.click(await screen.findByTestId(`provider-test-${provider.id}`));
     await waitFor(() => expect(client.testProvider).toHaveBeenCalledWith(provider.id));
   });
 
@@ -56,7 +57,7 @@ describe("Cloudflare provider setup", () => {
     fireEvent.click(screen.getByTestId("providers-add"));
     await waitFor(() => expect(screen.getByTestId("add-provider-kind-cloudflare-workers-ai")).toBeTruthy());
     fireEvent.click(screen.getByTestId("add-provider-kind-cloudflare-workers-ai"));
-    const account = screen.getByTestId("add-provider-account-id") as HTMLInputElement;
+    const account = await screen.findByTestId<HTMLInputElement>("add-provider-account-id");
     const endpoint = screen.getByTestId("add-provider-base-url") as HTMLInputElement;
     const add = screen.getByTestId("add-provider-btn") as HTMLButtonElement;
     expect(account.value).toBe("");
@@ -65,12 +66,15 @@ describe("Cloudflare provider setup", () => {
     fireEvent.click(add);
     expect(client.createProvider).not.toHaveBeenCalled();
     fireEvent.input(account, { target: { value: accountId } });
+    flush();
     expect(endpoint.value).toBe(completeUrl);
     expect(add.disabled).toBe(false);
+    fireEvent.click(add);
     fireEvent.click(add);
     await waitFor(() => expect(client.createProvider).toHaveBeenCalledWith(
       expect.objectContaining({ id: "cloudflare-workers-ai-1", base_url: completeUrl }),
     ));
+    expect(client.createProvider).toHaveBeenCalledOnce();
   });
 
   it("repairs an existing incomplete provider without replacing its identity or key", async () => {
@@ -87,18 +91,22 @@ describe("Cloudflare provider setup", () => {
     const client = setup([provider]);
     const row = screen.getByTestId(`providers-row-${provider.id}`);
     fireEvent.click(row);
-    const account = screen.getByTestId(`provider-account-id-${provider.id}`) as HTMLInputElement;
+    const account = await screen.findByTestId<HTMLInputElement>(`provider-account-id-${provider.id}`);
     const endpoint = screen.getByTestId(`provider-endpoint-${provider.id}`) as HTMLInputElement;
     const save = screen.getByTestId(`provider-save-endpoint-${provider.id}`) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     expect(screen.queryByTestId(`provider-discovery-failure-${provider.id}`)).toBeNull();
     fireEvent.input(account, { target: { value: accountId } });
+    flush();
     expect(endpoint.value).toBe(completeUrl);
     fireEvent.input(endpoint, { target: { value: completeUrl.replace(accountId, "second-account") } });
+    flush();
     expect(account.value).toBe("second-account");
     fireEvent.input(account, { target: { value: "" } });
+    flush();
     expect(save.disabled).toBe(true);
     fireEvent.input(account, { target: { value: accountId } });
+    flush();
     fireEvent.click(save);
     await waitFor(() => expect(client.updateProvider).toHaveBeenCalledWith(provider.id, { base_url: completeUrl }));
   });

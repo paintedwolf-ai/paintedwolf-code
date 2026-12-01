@@ -1,15 +1,13 @@
 import { offerSecurityViewFacet } from "./security-view-facet.ts";
 import {
   Show,
-  batch,
-  createComputed,
   createEffect,
   createMemo,
   createSignal,
   onCleanup,
   untrack,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type {
   CodeScanEvent,
   FindingLedgerEntry,
@@ -52,7 +50,7 @@ import {
 import { useSettingsBackend } from "../../settings/settings-backend.ts";
 import { SECURITY_SCANNERS_SECTION_LABEL } from "../../settings/settings-nav-model.ts";
 import { scannerJobLabel } from "../../settings/extensions/scanners-catalog-model.ts";
-import type { AppStore } from "../../store/app-state-model.ts";
+import type { AppStore, CodeScanSubscription } from "../../store/app-state-model.ts";
 import { BrowseStagePanel } from "../browse/BrowseStagePanel.tsx";
 import type { StageBack } from "../shell/StageBackChip.tsx";
 import { emptyReasonFor } from "./SecurityEmptyState.tsx";
@@ -84,6 +82,7 @@ type Props = {
   roots?: readonly ProjectRoot[];
   latestScanId?: string;
   liveScan?: CodeScanEvent;
+  subscribeCodeScans?: CodeScanSubscription;
   back?: StageBack | null;
 };
 
@@ -149,11 +148,10 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
   const [ignoreOpen, setIgnoreOpen] = createSignal(false);
   const [catalogOpen, setCatalogOpen] = createSignal(false);
 
-  const resetHistory = () =>
-    batch(() => {
-      setHistoryPage(0);
-      setHistoryCursors([""]);
-    });
+  const resetHistory = () => {
+    setHistoryPage(0);
+    setHistoryCursors([""]);
+  };
 
   const catalogQuery = createSurfaceQuery({
     name: "scan-catalog",
@@ -224,6 +222,7 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
     projectId: () => props.projectId?.trim(),
     scanId: selectedId,
     liveScan: () => props.liveScan,
+    subscribeCodeScans: () => props.subscribeCodeScans,
     fixedSince: () => (newSince() ? baselineTime() : undefined),
   });
 
@@ -241,14 +240,10 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
   };
 
   // Reset scroll only when displayed result set changes.
-  createEffect(() => {
-    if (isLedger()) {
-      ledger.shownKey();
-    } else {
-      findingsPage();
-    }
-    untrack(resetListScroll);
-  });
+  createEffect(
+    () => isLedger() ? ledger.shownKey() : findingsPage(),
+    resetListScroll,
+  );
 
   const restartRunView = () => {
     setFindingsPage(0);
@@ -283,33 +278,28 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
     finding: () => (isLedger() ? selectedLedgerEntry()?.finding : selectedRunFinding()),
   });
 
-  const clearRunSelection = () =>
-    batch(() => {
-      setError(null);
-      setStartingFullScan(false);
-      restartRunView();
-      setSeverityFilter(new Set() as Set<FindingLevel>);
-      setDrillId(null);
-      setSelectedId(null);
-    });
+  const clearRunSelection = () => {
+    setError(null);
+    setStartingFullScan(false);
+    restartRunView();
+    setSeverityFilter(new Set() as Set<FindingLevel>);
+    setDrillId(null);
+    setSelectedId(null);
+  };
 
   const selectScan = (scanId: string, options?: { restart?: boolean }) => {
     if (!options?.restart && scanId === selectedId()) return;
-    batch(() => {
-      setError(null);
-      setDrillId(null);
-      restartRunView();
-      setSeverityFilter(new Set() as Set<FindingLevel>);
-      setSelectedId(scanId);
-    });
+    setError(null);
+    setDrillId(null);
+    restartRunView();
+    setSeverityFilter(new Set() as Set<FindingLevel>);
+    setSelectedId(scanId);
   };
 
   const openRun = (scanId: string) => {
-    batch(() => {
-      setView("runs");
-      setLedgerKey(null);
-      selectScan(scanId, { restart: true });
-    });
+    setView("runs");
+    setLedgerKey(null);
+    selectScan(scanId, { restart: true });
   };
 
   const toggleRunSeverity = (level: FindingLevel) => {
@@ -327,47 +317,27 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
       ledger.clearFilters();
       return;
     }
-    batch(() => {
-      setSeverityFilter(new Set() as Set<FindingLevel>);
-      setNewSince(false);
-      restartRunView();
-    });
+    setSeverityFilter(new Set() as Set<FindingLevel>);
+    setNewSince(false);
+    restartRunView();
   };
 
   const refreshScans = async () => {
     await historyQuery.refresh();
   };
 
-  let previousProject: string | undefined;
-  createComputed(() => {
-    const projectId = props.projectId;
-    if (projectId === previousProject) return;
-    previousProject = projectId;
-    liveListGate.reset();
+  // The keyed folder owner resets project-local selection, pagination, and scan gates.
+  createEffect(historyQuery.value, (page) => {
+    if (!page) return;
     untrack(() => {
-      clearRunSelection();
-      resetHistory();
-      setNewSince(false);
-      setLedgerKey(null);
-      ledger.clearFilters();
+      if (selectedId()) return;
+      const nextId = pickDefaultScanId(page.scans, props.latestScanId);
+      if (nextId) selectScan(nextId);
+      else clearRunSelection();
     });
   });
 
-  createEffect(() => {
-    const page = historyQuery.value();
-    if (!page) return;
-    untrack(() =>
-      batch(() => {
-        if (selectedId()) return;
-        const nextId = pickDefaultScanId(page.scans, props.latestScanId);
-        if (nextId) selectScan(nextId);
-        else clearRunSelection();
-      }),
-    );
-  });
-
-  createEffect(() => {
-    const value = detail.results.value();
+  createEffect(detail.results.value, (value) => {
     if (!value) return;
     untrack(() => {
       const pages = Math.ceil((value.findings?.length ?? 0) / FINDINGS_PAGE_SIZE);
@@ -376,7 +346,6 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
     });
   });
 
-  /** Finding focus resolves across scanners through the project ledger. */
   const applyFindingFocus = async () => {
     const request = takeFindingFocusRequest();
     if (!request) return;
@@ -389,44 +358,53 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
       setDrillId(request.fingerprint);
       return;
     }
-    batch(() => {
-      setView("ledger");
-      ledger.clearFilters();
-      ledger.setFingerprint(request.fingerprint);
-    });
+    setView("ledger");
+    ledger.clearFilters();
+    ledger.setFingerprint(request.fingerprint);
     await ledger.query.refresh();
     const match = untrack(() => ledger.entries())[0];
     if (match) setLedgerKey(ledgerEntryKey(match));
   };
 
-  createEffect(() => {
-    props.projectId;
-    client();
-    if (!residentLive()) return;
-    const unsubscribe = onFindingFocusRequest(() => {
-      void applyFindingFocus();
-    });
-    void applyFindingFocus();
-    onCleanup(unsubscribe);
-  });
+  createEffect(
+    () => [props.projectId, client(), residentLive()] as const,
+    ([, , active]) => {
+      if (!active) return;
+      const apply = () => void untrack(applyFindingFocus);
+      const unsubscribe = onFindingFocusRequest(apply);
+      apply();
+      return unsubscribe;
+    },
+  );
 
-  createEffect(() => {
-    const live = props.liveScan;
-    const active = residentLive();
-    if (!live?.scan_id) return;
-    untrack(() => {
-      const decision = liveListGate.decide(live, history());
-      const previous = historyQuery.value();
-      if (previous && decision.rows !== previous.scans) {
-        historyQuery.publish({ ...previous, scans: decision.rows });
-      }
-      if (active && decision.shouldList) void refreshScans();
-      if (active) {
-        void securityQuery.refresh();
-        void ledger.query.refresh();
-      }
-    });
-  });
+  const handleLiveScan = (event: CodeScanEvent | undefined, active: boolean) => {
+    if (!event?.scan_id) return;
+    const decision = liveListGate.decide(event, history());
+    const previous = historyQuery.value();
+    if (previous && decision.rows !== previous.scans) {
+      historyQuery.publish({ ...previous, scans: decision.rows });
+    }
+    if (active && decision.shouldList) void refreshScans();
+    if (active) {
+      void securityQuery.refresh();
+      void ledger.query.refresh();
+    }
+  };
+  createEffect(
+    () => props.subscribeCodeScans,
+    (subscribe) => subscribe?.((event) => untrack(() => handleLiveScan(event, residentLive()))),
+  );
+  createEffect(
+    () => {
+      const active = residentLive();
+      const subscribed = props.subscribeCodeScans !== undefined;
+      return {
+        active,
+        event: subscribed ? (active ? untrack(() => props.liveScan) : undefined) : props.liveScan,
+      };
+    },
+    ({ active, event }) => untrack(() => handleLiveScan(event, active)),
+  );
 
   const livePoll = createAdaptivePoller(
     async () => {
@@ -443,8 +421,8 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
     const wantsRefresh =
       scansWantLiveRefresh(history(), props.liveScan, selectedScan()) ||
       securityOverviewRunning(overview());
-    livePoll.setEnabled(Boolean(c && projectId && residentLive() && wantsRefresh));
-  });
+    return Boolean(c && projectId && residentLive() && wantsRefresh);
+  }, livePoll.setEnabled);
 
   const startFullScan = async (scannerIds: string[]) => {
     const c = client();
@@ -573,19 +551,15 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
           onSelectScan={selectScan}
           runSortKey={runSortKey()}
           runSortDir={runSortDir()}
-          onRunSortKeyChange={(key) =>
-            batch(() => {
-              setRunSortDir(nextRunSortDirection(runSortKey(), key, runSortDir()));
-              setRunSortKey(key);
-              resetHistory();
-            })
-          }
-          onRunSortDirToggle={() =>
-            batch(() => {
-              setRunSortDir((dir) => (dir === "asc" ? "desc" : "asc"));
-              resetHistory();
-            })
-          }
+          onRunSortKeyChange={(key) => {
+            setRunSortDir(nextRunSortDirection(runSortKey(), key, runSortDir()));
+            setRunSortKey(key);
+            resetHistory();
+          }}
+          onRunSortDirToggle={() => {
+            setRunSortDir((dir) => (dir === "asc" ? "desc" : "asc"));
+            resetHistory();
+          }}
           historyPage={historyPage()}
           shownHistoryPage={shownHistoryPage()}
           onHistoryPageChange={(page) => {

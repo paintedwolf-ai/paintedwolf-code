@@ -95,12 +95,25 @@ describe("update settings", () => {
     expect(screen.queryByTestId("updates-package-upgrade")).toBeNull();
     expect(screen.queryByTestId("updates-install")).toBeNull();
   });
-  it("retains the existing preference control and changes its native authority", async () => {
-    const setAutomaticUpdatesEnabled = vi.fn(async (enabled: boolean) => updateFixture({ automatic_updates_enabled: enabled }));
+  it.each(["accepts", "rejects"] as const)("holds the selected preference until the native service %s it", async (outcome) => {
+    let complete!: () => void;
+    const setAutomaticUpdatesEnabled = vi.fn((enabled: boolean) => new Promise<ReturnType<typeof updateFixture>>((resolve, reject) => {
+      complete = () => {
+        if (outcome === "accepts") resolve(updateFixture({ automatic_updates_enabled: enabled }));
+        else reject(new Error("Preference could not be saved"));
+      };
+    }));
     render(() => <UpdatesSettingsPanel updateService={updateServiceFixture({ setAutomaticUpdatesEnabled })} />);
     const toggle = assertNamedControl(await screen.findByTestId("updates-check-enabled"), "checkbox");
-    await waitFor(() => expect(toggle).toHaveProperty("disabled", false)); fireEvent.click(toggle);
-    await waitFor(() => expect(setAutomaticUpdatesEnabled).toHaveBeenCalledWith(false));
+    await waitFor(() => expect(toggle).toHaveProperty("disabled", false));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveProperty("disabled", true));
+    expect(toggle).toHaveProperty("checked", false);
+    expect(setAutomaticUpdatesEnabled).toHaveBeenCalledExactlyOnceWith(false);
+
+    complete();
+    await waitFor(() => expect(toggle).toHaveProperty("disabled", false));
+    expect(toggle).toHaveProperty("checked", outcome === "rejects");
   });
   it("keeps a committed recovery failure distinct from an installed update", async () => {
     const state = updateFixture({ installation: "recovery_required", last_error: { code: "recovery_required" }, capabilities: { can_check: false, can_download: false, can_restart_to_update: false, can_install_automatically: false, blocked_reason: "recovery_required" } });

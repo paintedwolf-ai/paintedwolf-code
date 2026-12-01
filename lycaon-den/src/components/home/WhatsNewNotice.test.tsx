@@ -96,7 +96,7 @@ describe("WhatsNewNotice", () => {
       screen.getAllByTestId("notice-action").find((el) => el.getAttribute("data-action-id") === "read_release_notes")!,
       "button",
     ));
-    expect(screen.getByTestId("whats-new-dialog-notes").textContent).toMatch(
+    expect((await screen.findByTestId("whats-new-dialog-notes")).textContent).toMatch(
       /Cool feature/,
     );
 
@@ -143,7 +143,7 @@ describe("WhatsNewNotice", () => {
       screen.getAllByTestId("notice-action").find((el) => el.getAttribute("data-action-id") === "read_release_notes")!,
       "button",
     ));
-    fireEvent.click(screen.getByTestId("whats-new-dialog-close"));
+    fireEvent.click(await screen.findByTestId("whats-new-dialog-close"));
 
     expect(screen.getByTestId("notice-rail")).toBeTruthy();
     expect(saveLatch).not.toHaveBeenCalled();

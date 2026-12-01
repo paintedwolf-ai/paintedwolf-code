@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { createEffect, createRoot, flush } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FileVersionView } from "./file-version.ts";
 import { fileBufferKey } from "../components/project-files-model.ts";
 import {
@@ -32,6 +33,32 @@ describe("files version selection", () => {
     setSelectedFileVersion("p2", KEY, version("v2"));
     expect(selectedFileVersion("p1", KEY)?.versionId).toBe("v1");
     expect(selectedFileVersion("p2", KEY)?.versionId).toBe("v2");
+  });
+
+  it("publishes the same version reference and comparison after same-turn writes", () => {
+    const observe = vi.fn();
+    const dispose = createRoot((dispose) => {
+      createEffect(() => [selectedFileVersion("p1", KEY), selectedVersionComparison("p1", KEY)] as const, observe);
+      return dispose;
+    });
+    try {
+      const selected = { ...version("v1"), initialComparison: "before" as const };
+      flush();
+      expect(observe).toHaveBeenCalledTimes(1);
+
+      setSelectedFileVersion("p1", KEY, selected);
+      expect(selectedFileVersion("p1", KEY)).toBe(selected);
+      expect(toggleVersionComparison("p1", KEY, selected)).toBe("current");
+      expect(selectedVersionComparison("p1", KEY)).toBe("current");
+
+      flush();
+      expect(observe).toHaveBeenCalledTimes(2);
+      const [published, comparison] = observe.mock.lastCall?.[0] ?? [];
+      expect(published).toBe(selected);
+      expect(comparison).toBe("current");
+    } finally {
+      dispose();
+    }
   });
 
   it("returns to the working file when cleared", () => {

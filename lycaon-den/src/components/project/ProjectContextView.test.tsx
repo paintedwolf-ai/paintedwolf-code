@@ -1,7 +1,7 @@
 import { stubClient } from "../../test/client-fixture.ts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { createAppStore } from "../../store/app-state.ts";
 import {
   createSettingsStore,
@@ -146,7 +146,7 @@ describe("ProjectContextView", () => {
     ));
 
     expect(await screen.findByTestId("approvals-settings")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("approvals-tab-ask"));
+    flush(() => fireEvent.click(screen.getByTestId("approvals-tab-ask")));
     const lede = screen.getByTestId("settings-scope-lede");
     expect(lede.getAttribute("data-scope")).toBe("project");
     expect(lede.textContent).toContain(APPROVALS_SETTINGS_COPY.intro);
@@ -210,7 +210,7 @@ describe("ProjectContextView", () => {
     expect(panel).toBeTruthy();
     const bootBefore = panel!.getAttribute("data-boot");
 
-    fireEvent.click(screen.getByTestId("project-context-entry-approvals"));
+    flush(() => fireEvent.click(screen.getByTestId("project-context-entry-approvals")));
 
     // Retained tabs preserve element identity.
     expect(screen.getByTestId("project-configuration-header")).toBe(header);

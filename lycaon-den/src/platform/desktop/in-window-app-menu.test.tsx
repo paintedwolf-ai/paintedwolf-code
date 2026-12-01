@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flush } from "solid-js";
 import { cleanup, render, screen } from "@solidjs/testing-library";
 import type { ContextMenuItem } from "../../components/ContextMenu.tsx";
 
@@ -57,8 +58,8 @@ beforeEach(() => {
 
 afterEach(() => {
   tauri = true;
-  document.body.replaceChildren();
   cleanup();
+  document.body.replaceChildren();
   resetDispatcherForTests();
   resetContributionStoreForTest();
   setShortcutPlatformForTests(null);
@@ -193,14 +194,14 @@ describe("inWindowAppMenuItems", () => {
     await vi.waitFor(() => expect(toggleMaximize).toHaveBeenCalledTimes(1));
     expect(minimize).toHaveBeenCalledTimes(1);
 
-    setWindowMaximizedForTests(true);
+    flush(() => setWindowMaximizedForTests(true));
     expect(section(inWindowAppMenuItems(), "Window").submenu[1]?.label).toBe("Restore");
 
     const view = section(inWindowAppMenuItems(), "View");
     const fullscreen = view.submenu[view.submenu.length - 1]!;
     fullscreen.onSelect?.();
     await vi.waitFor(() => expect(setFullscreen).toHaveBeenCalledWith(true));
-    setWindowFullscreenForTests(true);
+    flush(() => setWindowFullscreenForTests(true));
   });
 });
 
@@ -218,9 +219,9 @@ describe("AppMenuButton", () => {
       const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
       expect(trigger.dispatchEvent(down)).toBe(false);
       expect(document.activeElement).toBe(textarea);
-      trigger.click();
+      flush(() => trigger.click());
     } else {
-      requestAppMenuOpen();
+      flush(requestAppMenuOpen);
     }
     const edit = await vi.waitFor(() => screen.getByTestId("app-menu-section-edit"));
     edit.click();
@@ -238,24 +239,30 @@ describe("AppMenuButton", () => {
     const trigger = screen.getByTestId("window-app-menu");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
-    trigger.click();
+    flush(() => trigger.click());
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     await vi.waitFor(() => expect(screen.getByTestId("app-menu-section-help")).toBeTruthy());
 
-    trigger.click();
+    flush(() => trigger.click());
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
     const before = appMenuOpenRequests();
-    requestAppMenuOpen();
+    flush(requestAppMenuOpen);
     expect(appMenuOpenRequests()).toBe(before + 1);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    requestAppMenuOpen();
+    flush(requestAppMenuOpen);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    flush(() => {
+      requestAppMenuOpen();
+      requestAppMenuOpen();
+    });
+    expect(appMenuOpenRequests()).toBe(before + 4);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("opens from F10 like a menu bar, with its first section current", async () => {
     render(() => <AppMenuButton side="right" />);
-    requestAppMenuOpen();
+    flush(requestAppMenuOpen);
     const first = await vi.waitFor(() => {
       const item = screen.getByTestId("app-menu-section-app");
       expect(document.activeElement).toBe(item);
@@ -274,13 +281,13 @@ describe("AppMenuButton", () => {
 
 describe("Install pw command", () => {
   it("is offered while no package owns the command", () => {
-    seedStockFrame({ shellCommandPackaged: false });
+    flush(() => seedStockFrame({ shellCommandPackaged: false }));
     const app = section(inWindowAppMenuItems(), "Painted Wolf Code");
     expect(labels(app.submenu)).toContain("Install pw command");
   });
 
   it("is left out where the system package installs the command", () => {
-    seedStockFrame({ shellCommandPackaged: true });
+    flush(() => seedStockFrame({ shellCommandPackaged: true }));
     const app = section(inWindowAppMenuItems(), "Painted Wolf Code");
     expect(labels(app.submenu)).not.toContain("Install pw command");
   });
@@ -288,7 +295,7 @@ describe("Install pw command", () => {
 
 describe("Line layout", () => {
   it("pulls the modes out of View with the current one checked", () => {
-    seedStockFrame({ lineLayout: "wrap" });
+    flush(() => seedStockFrame({ lineLayout: "wrap" }));
     const view = section(inWindowAppMenuItems(), "View");
     const pullOut = view.submenu.find((item) => item.submenu !== undefined);
     expect(pullOut?.label).toBe("Line layout");

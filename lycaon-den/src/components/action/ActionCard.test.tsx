@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import type { ActionDescriptor, BackgroundProcessEvent } from "../../api/types.ts";
@@ -38,6 +38,7 @@ const descriptor: ActionDescriptor = {
 
 function open(container: HTMLElement) {
   fireEvent.click(container.querySelector('[data-testid="action-card"] > button')!);
+  flush();
 }
 
 describe("ActionCard", () => {
@@ -57,21 +58,26 @@ describe("ActionCard", () => {
     const shell = card.getByTestId("action-card");
     const exit: BackgroundProcessEvent = { session_id: sessionId, process_id: "p1", stream: "exit", end_offset: 0, running: false, exit_code: 1 };
     applyBackgroundProcessEvent({ ...exit, process_id: "unrelated", activity: { state: "failed", outcome: "Failed · exit 1" } });
+    flush();
     expect(shell.getAttribute("data-status")).toBe("running");
 
     applyBackgroundProcessEvent({ ...exit, activity: { state: "completed", outcome: "Completed · exit 1" } });
+    flush();
     expect(shell.getAttribute("data-status")).toBe("done");
     expect(shell.textContent).toContain("Completed · exit 1");
 
     applyBackgroundProcessOutputs(sessionId, [{ process_id: "p1", chunks: [], running: false, exit_code: 2, activity: { state: "failed", outcome: "Failed · exit 2" } }]);
+    flush();
     expect(shell.getAttribute("data-status")).toBe("error");
     expect(shell.textContent).toContain("Failed · exit 2");
 
     applyBackgroundProcessEvent({ ...exit, termination_reason: "stopped_by_user", activity: { state: "interrupted", outcome: "Interrupted" } });
+    flush();
     expect(shell.getAttribute("data-status")).toBe("done");
     expect(shell.textContent).toContain("Stopped by you");
 
     applyBackgroundProcessEvent({ ...exit, termination_reason: "timed_out", activity: { state: "failed", outcome: "Timed out" } });
+    flush();
     expect(shell.getAttribute("data-status")).toBe("error");
     expect(shell.textContent).toContain("Timed out");
     resetBackgroundProcessStoreForTests();
@@ -190,9 +196,9 @@ describe("ActionCard", () => {
     const actions = { isBlocked: (host: string) => blocked.has(host), blockHost: async (host: string) => { blocked.add(host); setTick((n) => n + 1); } };
     const network: CardAction = { ...descriptor, facts: [{ kind: "network", hosts: ["a.test", "b.test"], egress: "proxy_only" }], row: ["network"], preview: undefined };
     const { container } = render(() => (
-      <NetworkActionContext.Provider value={actions}>
+      <NetworkActionContext value={actions}>
         <ActionCard part={{ ...reached("a.test", "allow"), foldMembers: [reached("b.test", "deny")] }} action={network} layout="chat" />
-      </NetworkActionContext.Provider>
+      </NetworkActionContext>
     ));
     open(container);
     const body = container.querySelector('[data-testid="action-card-body"]')!;
@@ -256,7 +262,10 @@ describe("ActionCard", () => {
     open(container);
     const output = container.querySelector('[data-testid="action-link-output"]');
     const opener = container.querySelector('[data-testid="action-opener"]');
+    expect(output).not.toBeNull();
+    expect(opener).not.toBeNull();
     setCurrent(structuredClone(descriptor));
+    flush();
     expect(container.querySelector('[data-testid="action-link-output"]')).toBe(output);
     expect(container.querySelector('[data-testid="action-opener"]')).toBe(opener);
   });

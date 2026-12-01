@@ -4,6 +4,7 @@ import {
   denSourceRoot,
   loadTypeScriptCorpus,
   requireNonEmpty,
+  SourceCorpus,
   type TypeScriptSourceFile,
 } from "../test/source-corpus.ts";
 import {
@@ -64,6 +65,57 @@ function registrations(file: TypeScriptSourceFile): Registration[] {
   }
   return out;
 }
+
+it("distinguishes guarded Solid 2 subscriptions from retained mount registrations", () => {
+  const text = `
+    import { createEffect, untrack } from "solid-js";
+    import { render } from "@solidjs/web";
+    function Singleton() {
+      createEffect(() => undefined, () => mark("singleton"));
+      return <div />;
+    }
+    function Surface() {
+      const registerGuarded = () => {
+        if (active()) mark("helper");
+      };
+      const registerOnMount = () => {
+        if (config) mark("mount helper");
+      };
+      createEffect(active, () => registerGuarded());
+      createEffect(() => undefined, () => registerOnMount());
+      createEffect(active, (open) => untrack(() => {
+        if (!open) return;
+        mark("untrack");
+      }));
+      createEffect(active, () => mark("unconditional repeated mount"));
+      return <div />;
+    }
+    render(() => <><Singleton /><Surface /><Surface /></>, root);
+  `;
+  const filePath = "/fixture/root.tsx";
+  const ast = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const source = { path: filePath, rel: "root.tsx", text, ast };
+  const lifetimes = new RegistrationLifetimes(new SourceCorpus("/fixture", [source]));
+  const holders: Record<string, (readonly [string, boolean])[]> = {};
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "mark") {
+      const label = node.arguments[0];
+      if (label && ts.isStringLiteral(label)) {
+        holders[label.text] = lifetimes.holders({ file: source, call: node })
+          .map(({ lifetime, singleton }) => [lifetime, singleton]);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  expect(holders).toEqual({
+    singleton: [["mount", true]],
+    helper: [["transient", false]],
+    "mount helper": [["mount", false]],
+    untrack: [["transient", false]],
+    "unconditional repeated mount": [["mount", false]],
+  });
+});
 
 // One corpus and one lifetime index serve both whole-program scans.
 const corpus = loadTypeScriptCorpus(denSourceRoot, { excludeTests: true });

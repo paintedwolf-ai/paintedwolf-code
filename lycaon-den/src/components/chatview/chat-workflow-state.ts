@@ -86,8 +86,8 @@ export function createChatWorkflowState(
     return deps.appStore.state.currentSession?.ui?.pending_workflow_start ?? null;
   };
 
-  createEffect(() => {
-    deps.sessionId();
+  createEffect(deps.sessionId, (_, previous) => {
+    if (previous === undefined) return;
     setProposalDismissed(false);
     setArmed(null);
   });
@@ -96,8 +96,9 @@ export function createChatWorkflowState(
   // session leaves a pending Blueprints arm in place.
   createEffect(() => {
     const run = deps.catalogRun();
+    return run?.session_id === deps.sessionId() ? run : undefined;
+  }, run => {
     if (!run) return;
-    if (run.session_id !== deps.sessionId()) return;
     setProposalDismissed(false);
     setArmed(null);
     clearPendingArmWorkflow();

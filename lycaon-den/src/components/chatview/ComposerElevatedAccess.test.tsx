@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, cleanup } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ElevatedAccessSummary } from "../../api/types.ts";
 import { setStatusChipNavigationSink } from "../../chat/status/status-navigation-sink.ts";
@@ -59,6 +59,7 @@ describe("composer elevated access", () => {
     const h = setup();
     const button = await screen.findByTestId("composer-elevated-access") as HTMLButtonElement;
     h.setConnected(false);
+    flush();
     expect(button.disabled).toBe(true);
     expect(button.getAttribute("aria-label")).toContain("unavailable");
     fireEvent.click(button);

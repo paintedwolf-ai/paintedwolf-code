@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { createModalFocusTrap } from "../../platform/interaction/modal-focus-trap.ts";
 import { ChromeDragSurface } from "../shell/ChromeDragSurface.tsx";
 

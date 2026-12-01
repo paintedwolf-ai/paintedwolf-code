@@ -14,7 +14,7 @@ import {
   clearVisualArtifactSrcs,
   visualArtifactSrc,
   visualArtifactSrcSync,
-} from "../../chat/visual/visual-artifact-src.ts";
+} from "../../chat/visual/visual-artifact-cache.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { resetSurfaceQueriesForTests } from "../../ui/surface-query.ts";

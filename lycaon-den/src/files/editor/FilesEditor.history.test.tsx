@@ -27,7 +27,7 @@ import {
   waitFor,
 } from "@solidjs/testing-library";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { createPreparation } from "../../ui/presentation.ts";
 import { PresentationProvider } from "../../ui/presentation-context.tsx";
@@ -57,11 +57,12 @@ describe("FilesEditor", () => {
     setVersion(fileVersionFromSnapshot({ rootId: buffer.rootId, path: buffer.path, before: "", after: "historical contents\n" }));
     await waitFor(() => expect(rows).toHaveBeenCalled());
     expect(host.parentElement!.hidden).toBe(false);
-    expect(host.parentElement!.inert).toBe(true);
+    expect(host.parentElement!.hasAttribute("inert")).toBe(true);
     expect(host.querySelector(".cm-editor")).toBe(editor);
     release();
     await waitFor(() => expect(host.parentElement!.hidden).toBe(true));
     setVersion(null);
+    flush();
     expect(host.parentElement!.hidden).toBe(false);
     expect(host.querySelector(".cm-editor")).toBe(editor);
   });
@@ -263,11 +264,12 @@ availability: "available", source: { kind: "text" as const, before: "", after: "
   it("uses absent comparison endpoints even when listed history omits creation", async () => {
     const content = "export const first = 1;\nexport const second = 2;\n";
     const buf = loadedBuffer({ content });
-    await seedScope(PROJECT, [{ rootId: "r1", path: buf.path, changeId: "recent-edit", sha: buf.baseSha256!, op: "write" }]);
+    const sha = buf.baseSha256!;
+    await seedScope(PROJECT, [{ rootId: "r1", path: buf.path, changeId: "recent-edit", sha, op: "write" }]);
     const compare = vi.fn(async () => ({
       in_range: true, location_changed: false,
       before: { state: "absent", availability: "absent", size_bytes: 0 },
-      after: { state: "content", availability: "available", content, sha256: buf.baseSha256!, size_bytes: content.length },
+      after: { state: "content", availability: "available", content, sha256: sha, size_bytes: content.length },
     }));
     const { container } = render(() => <FilesEditor {...editorProps(buf)} client={stubClient({ getProjectSourceComparison: compare })} />);
     await waitFor(() => expect(compare).toHaveBeenCalled());
@@ -277,10 +279,11 @@ availability: "available", source: { kind: "text" as const, before: "", after: "
 
   it("shows a version that created the file as the file, untinted and unfolded", async () => {
     const content = "a\nb\nc\nd\ne\nf\ng\nh\n";
-    const showVersion = (before: { content: string; availability: "absent" | "available" }) =>
-      render(() => (
+    const showVersion = (before: { content: string; availability: "absent" | "available" }) => {
+      const buffer = loadedBuffer();
+      return render(() => (
         <FilesEditor
-          {...editorProps(loadedBuffer())}
+          {...editorProps(buffer)}
           client={stubClient(sourceReaderFixture().methods)}
           version={{ versionId: "version-created",
 fileId: "file-main",
@@ -295,6 +298,7 @@ availability: "available",
 initialComparison: "before", source: { kind: "text" as const, before: before.content, after: content } }}
         />
       ));
+    };
 
     const edited = showVersion({ content: "a\nb\nc\nd\ne\nf\ng\n", availability: "available" });
     await waitFor(() => {

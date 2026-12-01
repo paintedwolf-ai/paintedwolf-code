@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setThemeGlyphs } from "../../contributions/theme-icons.ts";
 import { TooltipHost } from "../../components/primitives/TooltipHost.tsx";
@@ -52,6 +52,7 @@ describe("special tab icons", () => {
     fireEvent.click(icon);
     expect(activate).toHaveBeenCalledOnce();
     fireEvent.mouseOut(icon, { relatedTarget: tab });
+    flush();
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
@@ -60,8 +61,10 @@ describe("special tab icons", () => {
     const { container } = render(() => <FilesTabKindIcon buffer={{ kind: kind() }} />);
     expect(container.querySelector("[data-tip]")?.getAttribute("data-tip")).toBe("Chat content");
     setKind("trust");
+    flush();
     expect(container.querySelector("[data-tip]")?.getAttribute("data-tip")).toBe("Trust changes");
     setKind("text");
+    flush();
     expect(container.childElementCount).toBe(0);
   });
 
@@ -70,6 +73,7 @@ describe("special tab icons", () => {
     const { container } = render(() => <FilesTabKindIcon buffer={{ kind: "chat", chatContent: { kind: kind() } }} />);
     expect(container.querySelector("[data-tip]")?.getAttribute("data-tip")).toBe("Tool call details");
     setKind("approval");
+    flush();
     expect(container.querySelector("[data-tip]")?.getAttribute("data-tip")).toBe("Approval details");
   });
 
@@ -77,6 +81,7 @@ describe("special tab icons", () => {
     const [previous, setPrevious] = createSignal(true);
     const { container } = render(() => <FilesTabKindIcon buffer={{ kind }} previousVersion={previous()} />);
     setPrevious(false);
+    flush();
     expect(container.childElementCount).toBe(0);
   });
 });

@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
 import { SourcePathLink } from "../../components/source/SourcePathLink.tsx";
 import { SourceChangeChip } from "../../components/source/diff/SourceChangeChip.tsx";
@@ -42,24 +42,30 @@ export function DiffsSectionHeader(props: Props) {
   const hasRevisions = () => revisions().length > 1;
   const change = () => props.source.change(props.revision);
   const path = () => props.source.path(props.revision);
-  const [hostStat, setHostStat] = createSignal<SourceComparisonSummary | null>(null);
-  const [statError, setStatError] = createSignal<unknown>();
   const access = createMemo(() => props.source.access(props.revision));
+  const measurement = () => props.revision === null ? undefined : access();
+  const [settled, setSettled] = createSignal<{
+    reader: NonNullable<ReturnType<typeof access>>;
+    summary?: SourceComparisonSummary;
+    error?: unknown;
+  }>();
+  const currentMeasurement = () => {
+    const result = settled();
+    return result?.reader === measurement() ? result : undefined;
+  };
+  const hostStat = () => currentMeasurement()?.summary;
+  const statError = () => currentMeasurement()?.error;
   const stat = () => props.source.stat(props.revision) ?? hostStat();
 
-  createEffect(() => {
-    const reader = access();
-    setHostStat(null);
-    setStatError(undefined);
-    if (!reader || props.revision === null) return;
+  createEffect(measurement, (reader) => {
+    if (!reader) return;
     let cancelled = false;
     void reader.summary().then((summary) => {
-      if (cancelled) return;
-      setHostStat(summary);
-    }).catch((cause) => {
-      if (!cancelled) setStatError(cause);
+      if (!cancelled) setSettled({ reader, summary });
+    }).catch((error) => {
+      if (!cancelled) setSettled({ reader, error });
     });
-    onCleanup(() => { cancelled = true; });
+    return () => { cancelled = true; };
   });
 
   observeSurfaceFailure(SOURCE_COMPARISON_FAILURE, statError, () => props.source.projectId);
@@ -86,7 +92,7 @@ export function DiffsSectionHeader(props: Props) {
       data-expanded={props.open ? "true" : "false"}
       data-reloading={props.reloading ? "" : undefined}
     >
-      <div class="den-diffs-section__band" onClick={props.onToggle}>
+      <div class="den-diffs-section__band" onClick={() => props.onToggle()}>
         <Show when={removed()} fallback={<PathLink source={props.source} revision={props.revision} />}>
           {/* A removed path has no file to open, so it opens the comparison. */}
           <button
@@ -128,7 +134,7 @@ export function DiffsSectionHeader(props: Props) {
         <button
           type="button"
           class="den-file-edit-diff-disclosure"
-          aria-expanded={props.open}
+          aria-expanded={props.open ? "true" : "false"}
           aria-label={`${props.open ? "Collapse" : "Show"} diff for ${path()}`}
           onClick={(event) => { event.stopPropagation(); props.onToggle(); }}
         >
@@ -148,7 +154,7 @@ export function DiffsSectionHeader(props: Props) {
           <button
             type="button"
             class="den-file-edit-diff-step"
-            aria-pressed={props.revision === null}
+            aria-pressed={props.revision === null ? "true" : "false"}
             onClick={() => props.onRevision(null)}
           >
             {props.source.netLabel}
@@ -159,7 +165,7 @@ export function DiffsSectionHeader(props: Props) {
               <button
                 type="button"
                 class="den-file-edit-diff-step"
-                aria-pressed={props.revision === index()}
+                aria-pressed={props.revision === index() ? "true" : "false"}
                 aria-label={entry.ariaLabel}
                 onClick={() => props.onRevision(index())}
               >

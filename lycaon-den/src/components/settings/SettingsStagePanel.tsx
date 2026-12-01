@@ -1,4 +1,5 @@
-import { Show, onCleanup, type JSX } from "solid-js";
+import { Show, onCleanup } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { useSettingsBackend } from "../../settings/settings-backend.ts";
@@ -33,6 +34,21 @@ const SETTINGS_ENTRY_PRIORITY = ["input, select, textarea, button, [tabindex='0'
 export function SettingsStagePanel(props: Props) {
   const { backendConnecting, client } = useSettingsBackend(props.appStore);
   const settingsFocusClaim = {};
+  let detachFocus: (() => void) | undefined;
+  onCleanup(() => detachFocus?.());
+  const setPanel = (element: HTMLDivElement) => {
+    detachFocus?.();
+    registerFocusRegion("settings", element, settingsFocusClaim);
+    const onFocus = () => {
+      if (!isRegionEntry(element)) return;
+      regionEntryTarget(element, SETTINGS_ENTRY_PRIORITY)?.focus();
+    };
+    element.addEventListener("focus", onFocus);
+    detachFocus = () => {
+      element.removeEventListener("focus", onFocus);
+      releaseFocusRegion("settings", settingsFocusClaim);
+    };
+  };
 
   // Reveal after connection settles; panels keep local loading state.
   const boot = useSurfaceReveal({
@@ -44,25 +60,13 @@ export function SettingsStagePanel(props: Props) {
 
   return (
     <div
-      class="den-settings-panel"
+      class={["den-settings-panel", bootAttrs().classList]}
       tabindex="-1"
-      classList={bootAttrs().classList}
       data-boot={bootAttrs()["data-boot"]}
-      aria-busy={bootAttrs()["aria-busy"]}
-      aria-hidden={bootAttrs()["aria-hidden"]}
+      aria-busy={bootAttrs()["aria-busy"] ? "true" : "false"}
+      aria-hidden={bootAttrs()["aria-hidden"] ? "true" : "false"}
       inert={bootAttrs().inert}
-      ref={(el) => {
-        registerFocusRegion("settings", el, settingsFocusClaim);
-        const onFocus = () => {
-          if (!isRegionEntry(el)) return;
-          regionEntryTarget(el, SETTINGS_ENTRY_PRIORITY)?.focus();
-        };
-        el.addEventListener("focus", onFocus);
-        onCleanup(() => {
-          el.removeEventListener("focus", onFocus);
-          releaseFocusRegion("settings", settingsFocusClaim);
-        });
-      }}
+      ref={setPanel}
     >
       <Show when={props.back} keyed>
         {(back) => (

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
-import { batch, createSignal, onMount } from "solid-js";
+import { createEffect, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import { createResidentActivity } from "../../ui/resident-activity.ts";
@@ -12,10 +12,12 @@ describe("prepared tabs", () => {
   let nextFrame = 0;
   const paint = () => {
     for (let i = 0; i < 4; i++) {
+      flush();
       const callbacks = [...frames.values()];
       frames.clear();
       for (const callback of callbacks) callback(performance.now());
     }
+    flush();
   };
   const surface = (key: string) => screen.getAllByTestId("resident-surface")
     .find((element) => element.dataset.residentKey === key)!;
@@ -31,7 +33,7 @@ describe("prepared tabs", () => {
 
   function Tab(props: { id: string; ready: boolean; mounted: () => void; activity: Set<string> }) {
     usePresentationParticipant("tab-content", () => props.ready);
-    onMount(props.mounted);
+    createEffect(() => undefined, () => { props.mounted(); });
     createResidentActivity(() => {
       props.activity.add(props.id);
       return () => { props.activity.delete(props.id); };
@@ -51,8 +53,10 @@ describe("prepared tabs", () => {
     paint();
     expect(publishing.at(-1)).toBeNull();
     select("b");
+    flush();
     expect(publishing.at(-1)).toBe("b");
     settle(true);
+    flush();
     expect(publishing.at(-1)).toBe("b");
     paint();
     expect(publishing.at(-1)).toBeNull();
@@ -80,6 +84,7 @@ describe("prepared tabs", () => {
     expect(surface("b").dataset.resident).toBe("active");
     expect(activity).toEqual(new Set(["b"]));
     select("a");
+    flush();
     expect(screen.getByLabelText("Draft a")).toBe(input);
     expect(input.value).toBe("continued typing");
     expect(mounted).toHaveBeenCalledTimes(2);
@@ -97,11 +102,11 @@ describe("prepared tabs", () => {
     }</SurfaceDeck>);
     paint();
     select("b"); paint();
-    batch(() => { replace(2); mount(false); });
+    replace(2); mount(false);
     select("a"); paint();
     expect(surface("b").dataset.resident).toBe("active");
     expect(surface("a").dataset.presentation).toBe("preparing");
-    batch(() => { settle(false); mount(true); });
+    settle(false); mount(true);
     paint();
     expect(surface("b").dataset.resident).toBe("active");
     settle(true); paint();
@@ -122,7 +127,7 @@ describe("prepared tabs", () => {
     }}</SurfaceDeck>);
     paint();
     expect(surface("a").dataset.presentation).toBe("published");
-    batch(() => { setKeys(["b"]); select("b"); });
+    setKeys(["b"]); select("b");
     expect(surface("a").dataset.presentation).toBe("published");
     paint();
     expect(surface("a").dataset.resident).toBe("active");
@@ -169,9 +174,11 @@ describe("prepared tabs", () => {
     await Promise.resolve();
     const menu = screen.getByRole("menu");
     setInteractive(false);
+    flush();
     expect(surface("a").dataset.resident).toBe("active");
     expect(screen.queryByRole("menu")).toBeNull();
     setInteractive(true);
+    flush();
     await Promise.resolve();
     expect(screen.getByRole("menu")).toBe(menu);
     select("b");
@@ -183,6 +190,7 @@ describe("prepared tabs", () => {
     expect(chosen).not.toHaveBeenCalled();
     expect(dismissed).not.toHaveBeenCalled();
     select("a");
+    flush();
     await Promise.resolve();
     expect(screen.getByRole("menu")).toBe(menu);
     fireEvent.keyDown(document, { key: "Enter" });

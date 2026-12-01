@@ -1,6 +1,7 @@
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
-import { CriticalStop } from "./CriticalStop.tsx";
+import { CriticalStop, type CriticalStopAction } from "./CriticalStop.tsx";
 
 describe("CriticalStop", () => {
   it("renders the condition and fires its recovery", () => {
@@ -22,6 +23,40 @@ describe("CriticalStop", () => {
 
     fireEvent.click(screen.getByTestId("critical-stop-primary"));
     expect(onConnect).toHaveBeenCalledOnce();
+  });
+
+  it.each(["primary", "secondary"] as const)("retains the %s button through action updates and dismisses it", (kind) => {
+    const previous = vi.fn();
+    const current = vi.fn();
+    const [action, setAction] = createSignal<CriticalStopAction | undefined>({
+      label: "Try again", onClick: previous,
+    });
+    render(() => (
+      <CriticalStop code="offline" title="Could not start" message="…"
+        primaryAction={kind === "primary" ? action() : undefined}
+        secondaryAction={kind === "secondary" ? action() : undefined}
+      />
+    ));
+
+    const id = `critical-stop-${kind}`;
+    const button = screen.getByTestId(id) as HTMLButtonElement;
+    button.focus();
+    flush(() => setAction({ label: "Reconnect", onClick: current }));
+    expect(screen.getByTestId(id)).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(button.textContent).toBe("Reconnect");
+    button.click();
+    expect(current).toHaveBeenCalledOnce();
+    expect(previous).not.toHaveBeenCalled();
+
+    flush(() => setAction({ label: "Checking…", onClick: current, disabled: true }));
+    expect(screen.getByTestId(id)).toBe(button);
+    expect(button.disabled).toBe(true);
+    button.click();
+    expect(current).toHaveBeenCalledOnce();
+
+    flush(() => setAction(undefined));
+    expect(screen.queryByTestId(id)).toBeNull();
   });
 
   it("announces assertively — the stage is gone, not merely degraded", () => {

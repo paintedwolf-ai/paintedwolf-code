@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../../test/controls.ts";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -50,6 +51,7 @@ function mockClient(overrides: Record<string, unknown> = {}) {
 
 async function openCustomAdd(kind: "local" | "web" = "local") {
   fireEvent.click(screen.getByTestId("mcp-add-provider"));
+  flush();
   await waitFor(() => {
     expect(
       screen.getByTestId(
@@ -62,6 +64,7 @@ async function openCustomAdd(kind: "local" | "web" = "local") {
       kind === "web" ? "mcp-recipe-custom-web" : "mcp-recipe-custom-local",
     ),
   );
+  flush();
   await waitFor(() => {
     expect(screen.getByTestId("mcp-editor-id")).toBeTruthy();
   });
@@ -110,6 +113,7 @@ describe("McpSettingsPanel", () => {
     });
 
     fireEvent.click(getByTestId("mcp-test-connection"));
+    flush();
 
     await waitFor(() => {
       expect(client.checkMcpProviders).toHaveBeenCalledTimes(1);
@@ -141,12 +145,14 @@ describe("McpSettingsPanel", () => {
       expect(getByTestId("mcp-provider-opengrep")).toBeTruthy();
     });
     fireEvent.click(getByTestId("mcp-provider-opengrep"));
+    flush();
 
     await waitFor(() => {
       expect(getByTestId("mcp-enable-opengrep")).toBeTruthy();
     });
 
     fireEvent.click(getByTestId("mcp-enable-opengrep"));
+    flush();
 
     await waitFor(() => {
       expect(client.updateMcpProvider).toHaveBeenCalledWith(
@@ -171,8 +177,10 @@ describe("McpSettingsPanel", () => {
     ));
     await waitFor(() => expect(getByTestId("mcp-provider-opengrep")).toBeTruthy());
     fireEvent.click(getByTestId("mcp-provider-opengrep"));
+    flush();
     await waitFor(() => expect(getByTestId("mcp-always-load-opengrep")).toBeTruthy());
     fireEvent.click(getByTestId("mcp-always-load-opengrep"));
+    flush();
     await waitFor(() => {
       expect(client.updateMcpProvider).toHaveBeenCalledWith(
         "opengrep",
@@ -194,6 +202,7 @@ describe("McpSettingsPanel", () => {
     expect(queryByTestId("mcp-provider-detail-opengrep")).toBeNull();
 
     fireEvent.click(getByTestId("mcp-provider-opengrep"));
+    flush();
     await waitFor(() => {
       expect(getByTestId("mcp-provider-detail-opengrep")).toBeTruthy();
       expect(getByTestId("mcp-back")).toBeTruthy();
@@ -201,6 +210,7 @@ describe("McpSettingsPanel", () => {
     });
 
     fireEvent.click(getByTestId("mcp-back"));
+    flush();
     await waitFor(() => {
       expect(queryByTestId("mcp-provider-detail-opengrep")).toBeNull();
       expect(getByTestId("mcp-provider-list")).toBeTruthy();
@@ -238,6 +248,7 @@ describe("McpSettingsPanel", () => {
       expect(getByTestId("mcp-rejected-row")).toBeTruthy();
     });
     fireEvent.click(getByTestId("mcp-rejected-row"));
+    flush();
     await waitFor(() => {
       expect(getByTestId("mcp-rejected-notice").textContent).toContain(
         "cannot run a local MCP program",
@@ -266,9 +277,11 @@ describe("McpSettingsPanel", () => {
     fireEvent.input(screen.getByTestId("mcp-editor-id"), {
       target: { value: "local-http" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("mcp-editor-url"), {
       target: { value: "127.0.0.1:8765/mcp" },
     });
+    flush();
     expect(screen.getByTestId("mcp-editor-url").getAttribute("placeholder")).toBe(
       MCP_SETTINGS_COPY.urlPlaceholder,
     );
@@ -279,6 +292,7 @@ describe("McpSettingsPanel", () => {
     );
     expect(screen.queryByTestId("mcp-editor-allow-remote")).toBeNull();
     fireEvent.click(screen.getByTestId("mcp-editor-save"));
+    flush();
 
     await waitFor(() => {
       expect(client.createMcpProvider).toHaveBeenCalledWith(
@@ -306,13 +320,16 @@ describe("McpSettingsPanel", () => {
     fireEvent.input(screen.getByTestId("mcp-editor-id"), {
       target: { value: "coropa" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("mcp-editor-url"), {
       target: { value: "http://172.17.0.2:8080/mcp" },
     });
+    flush();
     expect(
       screen.getByTestId("mcp-editor-url").closest(".den-field")?.querySelector(".den-field-error"),
     ).toBeTruthy();
     fireEvent.click(screen.getByTestId("mcp-editor-save"));
+    flush();
     expect(client.createMcpProvider).not.toHaveBeenCalled();
   });
 
@@ -339,10 +356,13 @@ describe("McpSettingsPanel", () => {
     fireEvent.input(screen.getByTestId("mcp-editor-id"), {
       target: { value: "coropa" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("mcp-editor-url"), {
       target: { value: "http://127.0.0.1:8765/mcp" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("mcp-editor-save"));
+    flush();
 
     await waitFor(() => {
       const el = screen.getByTestId("mcp-editor-error");
@@ -368,10 +388,12 @@ describe("McpSettingsPanel", () => {
     expect(document.activeElement).toBe(idInput);
 
     fireEvent.input(idInput, { target: { value: "a" } });
+    flush();
     expect(document.activeElement).toBe(idInput);
     expect(idInput.value).toBe("a");
 
     fireEvent.input(idInput, { target: { value: "ab" } });
+    flush();
     expect(document.activeElement).toBe(idInput);
     expect(idInput.value).toBe("ab");
   });
@@ -440,7 +462,9 @@ describe("McpSettingsPanel", () => {
       expect(getByTestId("mcp-provider-fetch")).toBeTruthy();
     });
     fireEvent.click(getByTestId("mcp-provider-fetch"));
+    flush();
     fireEvent.click(getByTestId("mcp-tools-fetch"));
+    flush();
 
     await waitFor(() => {
       expect(client.listMcpProviderTools).toHaveBeenCalledWith("fetch", undefined);
@@ -462,7 +486,9 @@ describe("McpSettingsPanel", () => {
       expect(getByTestId("mcp-provider-fetch")).toBeTruthy();
     });
     fireEvent.click(getByTestId("mcp-provider-fetch"));
+    flush();
     fireEvent.click(getByTestId("mcp-tools-fetch"));
+    flush();
 
     await screen.findByTestId("mcp-tools-unavailable-fetch");
     expect(screen.queryByTestId("mcp-tools-empty-fetch")).toBeNull();
@@ -485,19 +511,25 @@ describe("McpSettingsPanel", () => {
     });
     render(() => <McpSettingsPanel client={client as never} />);
     fireEvent.click(await screen.findByTestId("mcp-provider-fetch"));
+    flush();
     fireEvent.click(screen.getByTestId("mcp-tools-fetch"));
+    flush();
     await screen.findByTestId("mcp-tool-fetch-old_tool");
     fireEvent.input(screen.getByTestId("mcp-editor-url"), {
       target: { value: "http://127.0.0.1:55616/mcp" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("mcp-save-connection-fetch"));
+    flush();
     await screen.findByTestId("mcp-tools-unavailable-fetch");
     expect(screen.queryByTestId("mcp-tool-fetch-old_tool")).toBeNull();
     expect(screen.queryByTestId("mcp-tools-empty-fetch")).toBeNull();
     fireEvent.input(screen.getByTestId("mcp-editor-url"), {
       target: { value: provider.url },
     });
+    flush();
     fireEvent.click(screen.getByTestId("mcp-save-connection-fetch"));
+    flush();
     await screen.findByTestId("mcp-tool-fetch-recovered_tool");
     expect(screen.queryByTestId("mcp-tools-unavailable-fetch")).toBeNull();
     expect(client.listMcpProviderTools).toHaveBeenCalledTimes(3);
@@ -523,13 +555,16 @@ describe("McpSettingsPanel", () => {
     });
     render(() => <McpSettingsPanel client={client as never} />);
     fireEvent.click(await screen.findByTestId("mcp-provider-fetch"));
+    flush();
     fireEvent.click(screen.getByTestId("mcp-tools-fetch"));
+    flush();
     await waitFor(() => expect(client.listMcpProviderTools).toHaveBeenCalledTimes(1));
     if (outcome === "loaded") {
       resolveOld([{ name: "old_tool" }]);
       await screen.findByTestId("mcp-tool-fetch-old_tool");
     }
     fireEvent.click(screen.getByTestId("mcp-enable-fetch"));
+    flush();
     await screen.findByTestId("mcp-tools-disabled-fetch");
     if (outcome === "late success") resolveOld([{ name: "old_tool" }]);
     if (outcome === "late failure") rejectOld(new Error("old connection failed"));
@@ -539,6 +574,7 @@ describe("McpSettingsPanel", () => {
     expect(screen.queryByTestId("mcp-tools-unavailable-fetch")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(screen.getByTestId("mcp-enable-fetch"));
+    flush();
     await screen.findByTestId("mcp-tool-fetch-current_tool");
     expect(screen.queryByTestId("mcp-tools-disabled-fetch")).toBeNull();
     expect(client.listMcpProviderTools).toHaveBeenCalledTimes(2);
@@ -563,12 +599,16 @@ describe("McpSettingsPanel", () => {
     });
     render(() => <McpSettingsPanel client={client as never} />);
     fireEvent.click(await screen.findByTestId("mcp-provider-fetch"));
+    flush();
     fireEvent.click(screen.getByTestId("mcp-tools-fetch"));
+    flush();
     await waitFor(() => expect(client.listMcpProviderTools).toHaveBeenCalledTimes(1));
     fireEvent.input(screen.getByTestId("mcp-editor-url"), {
       target: { value: "http://127.0.0.1:52354/mcp" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("mcp-save-connection-fetch"));
+    flush();
     await screen.findByTestId("mcp-tool-fetch-current_tool");
     if (outcome === "success") resolveOld([{ name: "stale_tool" }]);
     else rejectOld(new Error("old connection failed"));
@@ -591,7 +631,9 @@ describe("McpSettingsPanel", () => {
       expect(getByTestId("mcp-provider-fetch")).toBeTruthy();
     });
     fireEvent.click(getByTestId("mcp-provider-fetch"));
+    flush();
     fireEvent.click(getByTestId("mcp-tools-fetch"));
+    flush();
 
     await waitFor(() => {
       expect(getByTestId("mcp-tools-empty-fetch")).toBeTruthy();
@@ -661,6 +703,7 @@ describe("McpSettingsPanel", () => {
     );
 
     fireEvent.click(getByTestId("project-override-toggle"));
+    flush();
 
     await waitFor(() => {
       expect(client.updateMcpProvider).toHaveBeenCalledWith(
@@ -700,6 +743,7 @@ describe("McpSettingsPanel", () => {
     expect(queryByTestId("mcp-add-provider")).toBeNull();
 
     fireEvent.click(getByTestId("project-override-toggle"));
+    flush();
 
     await waitFor(() => {
       expect(getByTestId("mcp-add-provider")).toBeTruthy();
@@ -736,6 +780,7 @@ describe("McpSettingsPanel", () => {
       expect(getByTestId("mcp-provider-playwright")).toBeTruthy();
     });
     fireEvent.click(getByTestId("mcp-provider-playwright"));
+    flush();
 
     expect(
       (getByTestId("mcp-enable-playwright") as HTMLInputElement).disabled,
@@ -757,6 +802,7 @@ describe("McpSettingsPanel", () => {
     ));
     await waitFor(() => expect(view.getByTestId("mcp-provider-loopback")).toBeTruthy());
     fireEvent.click(view.getByTestId("mcp-provider-loopback"));
+    flush();
     expect(view.getByTestId("mcp-tools-loopback")).toBeTruthy();
     expect(view.queryByTestId("mcp-oauth-signin-loopback")).toBeNull();
     expect(view.queryByTestId("mcp-oauth-signout-loopback")).toBeNull();
@@ -816,12 +862,14 @@ describe("McpSettingsPanel", () => {
       expect(getByTestId("mcp-provider-remote")).toBeTruthy();
     });
     fireEvent.click(getByTestId("mcp-provider-remote"));
+    flush();
     await waitFor(() => {
       expect(getByTestId("mcp-oauth-signin-remote")).toBeTruthy();
     });
     expect(getByTestId("mcp-auth-flags-remote")).toBeTruthy();
 
     fireEvent.click(getByTestId("mcp-oauth-signin-remote"));
+    flush();
 
     await waitFor(() => {
       expect(startMcpOAuth).toHaveBeenCalledWith("remote");
@@ -835,13 +883,16 @@ describe("McpSettingsPanel", () => {
 
     // Manual code entry stays available.
     fireEvent.click(screen.getByTestId("mcp-oauth-manual"));
+    flush();
     await waitFor(() => {
       expect(screen.getByTestId("mcp-oauth-code")).toBeTruthy();
     });
     fireEvent.input(screen.getByTestId("mcp-oauth-code"), {
       target: { value: "auth-code" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("mcp-oauth-complete-remote"));
+    flush();
 
     await waitFor(() => {
       expect(completeMcpOAuth).toHaveBeenCalledWith("remote", {
@@ -864,11 +915,15 @@ describe("McpSettingsPanel", () => {
     });
     render(() => <McpSettingsPanel client={client as never} />);
     fireEvent.click(await screen.findByTestId("mcp-provider-remote"));
+    flush();
     fireEvent.click(await screen.findByTestId("mcp-oauth-signin-remote"));
+    flush();
     const backdrop = await screen.findByTestId("mcp-oauth-complete-dialog");
     if (dismiss === "button") fireEvent.click(assertNamedControl(screen.getByTestId("cancel"), "button"));
+    flush();
     if (dismiss === "escape") fireEvent.keyDown(screen.getByTestId("mcp-oauth-complete-dialog").querySelector('[role="dialog"]') as HTMLElement, { key: "Escape" });
     if (dismiss === "backdrop") fireEvent.click(backdrop);
+    flush();
     await waitFor(() => expect(cancelMcpOAuth).toHaveBeenCalledWith("remote", { state: "attempt-1" }));
     await waitFor(() => expect(screen.queryByTestId("mcp-oauth-complete-dialog")).toBeNull());
     expect(client.revokeMcpOAuth).not.toHaveBeenCalled();
@@ -885,12 +940,16 @@ describe("McpSettingsPanel", () => {
     });
     render(() => <McpSettingsPanel client={client as never} />);
     fireEvent.click(await screen.findByTestId("mcp-provider-remote"));
+    flush();
     fireEvent.click(await screen.findByTestId("mcp-oauth-signin-remote"));
+    flush();
     await screen.findByTestId("mcp-oauth-complete-dialog");
     fireEvent.click(assertNamedControl(screen.getByTestId("cancel"), "button"));
+    flush();
     await waitFor(() => expect(screen.getByTestId("mcp-oauth-error")).toBeTruthy());
     expect(screen.getByTestId("mcp-oauth-complete-dialog")).toBeTruthy();
     fireEvent.click(assertNamedControl(screen.getByTestId("cancel"), "button"));
+    flush();
     await waitFor(() => expect(screen.queryByTestId("mcp-oauth-complete-dialog")).toBeNull());
     expect(cancelMcpOAuth.mock.calls).toEqual([
       ["remote", { state: "attempt-retry" }], ["remote", { state: "attempt-retry" }],
@@ -945,6 +1004,7 @@ describe("McpSettingsPanel", () => {
       expect(screen.getByTestId("mcp-add-provider")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("mcp-add-provider"));
+    flush();
     await waitFor(() => {
       expect(screen.getByTestId("mcp-recipe-github-local")).toBeTruthy();
     });
@@ -952,10 +1012,12 @@ describe("McpSettingsPanel", () => {
       "GitHub Enterprise host",
     );
     fireEvent.click(screen.getByTestId("mcp-recipe-docs-github-local"));
+    flush();
     expect(confirmAndOpenExternalLink).toHaveBeenCalledWith(
       "https://github.com/github/github-mcp-server",
     );
     fireEvent.click(screen.getByTestId("mcp-recipe-github-local"));
+    flush();
     await waitFor(() => {
       expect(createMcpProvider).toHaveBeenCalledWith({ source: "recipe", recipe_id: "github-local" }, undefined);
       expect(screen.getByTestId("mcp-provider-github-local")).toBeTruthy();
@@ -987,6 +1049,7 @@ describe("McpSettingsPanel", () => {
       expect(getByTestId("mcp-provider-github")).toBeTruthy();
     });
     fireEvent.click(getByTestId("mcp-provider-github"));
+    flush();
     await waitFor(() => {
       expect(getByTestId("mcp-save-connection-github")).toBeTruthy();
     });
@@ -1014,19 +1077,25 @@ describe("McpSettingsPanel", () => {
     fireEvent.input(screen.getByTestId("mcp-editor-id"), {
       target: { value: "pd-eu" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("mcp-editor-url"), {
       target: { value: "https://mcp.eu.pagerduty.com/mcp" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("mcp-editor-credential-wire"));
+    flush();
     const tokenWire = screen
       .getAllByRole("option")
       .find((option) => option.getAttribute("data-value") === "token_token");
     if (!tokenWire) throw new Error("Missing token wire option");
     fireEvent.click(tokenWire);
+    flush();
     fireEvent.input(screen.getByTestId("mcp-editor-token"), {
       target: { value: "u+secret" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("mcp-editor-save"));
+    flush();
 
     await waitFor(() => {
       expect(client.createMcpProvider).toHaveBeenCalledWith(

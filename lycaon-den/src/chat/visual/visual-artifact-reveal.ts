@@ -1,5 +1,5 @@
 import { buildCanonicalArtifactPlacement } from "./visual-artifact-canonical.ts";
-import { clearVisualArtifactSrcs } from "./visual-artifact-src.ts";
+import { clearVisualArtifactSrcs } from "./visual-artifact-cache.ts";
 import { clearFrameArchives } from "./frame-archive-cache.ts";
 import { clearArtifactDeletionMemory } from "./artifact-change-store.ts";
 

@@ -79,8 +79,7 @@ function Tree() {
       <For each={TREE}>
         {(row) => (
           <span
-            class="onboarding-layout-preview__row"
-            classList={{ "onboarding-layout-preview__row--on": row.open === true }}
+            class={["onboarding-layout-preview__row", { "onboarding-layout-preview__row--on": row.open === true }]}
             data-depth={row.depth}
           >
             <Show when={row.folder}>
@@ -109,8 +108,7 @@ function Editor() {
         <For each={CODE}>
           {(line) => (
             <span
-              class="onboarding-layout-preview__line"
-              classList={{ "onboarding-layout-preview__line--added": line.added === true }}
+              class={["onboarding-layout-preview__line", { "onboarding-layout-preview__line--added": line.added === true }]}
               data-indent={line.indent}
             >
               <For each={line.tokens}>
@@ -207,13 +205,12 @@ export function OnboardingLayoutPreview(props: {
 }) {
   return (
     <span
-      class="onboarding-layout-preview"
-      classList={{
+      class={["onboarding-layout-preview", {
         "onboarding-layout-preview--chat": props.kind === "chat",
         "onboarding-layout-preview--split": props.kind === "split",
         "onboarding-layout-preview--mirrored": props.mirrored,
         "onboarding-layout-preview--chat-first": props.kind === "split" && props.chatFirst,
-      }}
+      }]}
       data-testid={`onboarding-layout-preview-${props.kind}`}
     >
       <PreviewTitlebar />

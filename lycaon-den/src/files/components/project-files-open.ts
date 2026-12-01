@@ -1,4 +1,3 @@
-import { batch } from "solid-js";
 import type { OpenSourceRequest } from "../../platform/navigation/open-source.ts";
 import { markFilesBufferLoading } from "../documents/project-files-buffer-io.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
@@ -23,46 +22,43 @@ export function openSourceInFilesStage(args: {
   if (!projectId) return;
   const jobId = request.jobId?.trim() || undefined;
 
-  const bufferKey = batch(() => {
-    leaveWalk(projectId);
-    if (request.fileId && !jobId && !request.worktreeId) {
-      const key = fileBufferKey(request.rootId, request.path, undefined, request.fileId);
-      const current = projectFilesState(projectId).byKey[key];
-      if (current && (current.rootId !== request.rootId || current.path !== request.path)) {
-        retargetOpenFilesUnderPath(projectId, current.rootId, current.path, request.path, request.rootId);
-      }
+  leaveWalk(projectId);
+  if (request.fileId && !jobId && !request.worktreeId) {
+    const key = fileBufferKey(request.rootId, request.path, undefined, request.fileId);
+    const current = projectFilesState(projectId).byKey[key];
+    if (current && (current.rootId !== request.rootId || current.path !== request.path)) {
+      retargetOpenFilesUnderPath(projectId, current.rootId, current.path, request.path, request.rootId);
     }
-    const checkoutSummary = request.worktreeId ? knownCheckoutSummary(projectId, request.worktreeId) : undefined;
-    const checkoutLabel = checkoutSummary
-      ? checkoutSummary.isProjectCheckout
-        ? "Project folder"
-        : formatCheckoutBranchLabel({
-            branch: checkoutSummary.branch,
-            detached: checkoutSummary.detached,
-            head_short: checkoutSummary.headShort,
-          })
-      : undefined;
-    const key = openFilesBuffer(projectId, {
-      rootId: request.rootId,
-      fileId: request.fileId,
-      rootLabel: rootLabelFor(request.rootId),
-      path: request.path,
-      intent: request.intent,
-      jobId,
-      worktreeId: request.worktreeId,
-      checkoutLabel,
-      revealLine: request.line,
-      revealColumn: request.column,
-      revealEndLine: request.endLine,
-      revealFocus: request.focus,
-    });
-    setSelectedFileVersion(projectId, key, null);
-    flushFilesDraftSyncFor(projectId, key);
-    // A reopen rechecks the path, which may have been deleted or recreated; a draft is kept.
-    const buffer = projectFilesState(projectId).byKey[key];
-    if (buffer && !buffer.loading && !buffer.dirty) markFilesBufferLoading(projectId, key);
-    return key;
+  }
+  const checkoutSummary = request.worktreeId ? knownCheckoutSummary(projectId, request.worktreeId) : undefined;
+  const checkoutLabel = checkoutSummary
+    ? checkoutSummary.isProjectCheckout
+      ? "Project folder"
+      : formatCheckoutBranchLabel({
+          branch: checkoutSummary.branch,
+          detached: checkoutSummary.detached,
+          head_short: checkoutSummary.headShort,
+        })
+    : undefined;
+  const bufferKey = openFilesBuffer(projectId, {
+    rootId: request.rootId,
+    fileId: request.fileId,
+    rootLabel: rootLabelFor(request.rootId),
+    path: request.path,
+    intent: request.intent,
+    jobId,
+    worktreeId: request.worktreeId,
+    checkoutLabel,
+    revealLine: request.line,
+    revealColumn: request.column,
+    revealEndLine: request.endLine,
+    revealFocus: request.focus,
   });
+  setSelectedFileVersion(projectId, bufferKey, null);
+  flushFilesDraftSyncFor(projectId, bufferKey);
+  // A reopen rechecks the path, which may have been deleted or recreated; a draft is kept.
+  const buffer = projectFilesState(projectId).byKey[bufferKey];
+  if (buffer && !buffer.loading && !buffer.dirty) markFilesBufferLoading(projectId, bufferKey);
 
   pushProjectJump(projectId, {
     bufferKey,

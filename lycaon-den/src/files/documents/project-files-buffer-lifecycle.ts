@@ -1,5 +1,4 @@
-import { batch } from "solid-js";
-import { produce, unwrap } from "solid-js/store";
+import { snapshot } from "solid-js";
 import { chatContentDocumentKey, type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { defaultEol } from "../../components/source/editor/eol.ts";
 import { isComposedBufferKind, type FileBufferKind } from "./project-files-buffer-kind.ts";
@@ -41,14 +40,14 @@ import {
   type GitReviewSelection,
   type ProjectFilesState,
   bufferKeyAtAddress,
+  clearFilesStoresForTests,
   emptyFilesState,
   ensureProject,
-  filesStore,
   focusBuffer,
   nextBufferPayloadGeneration,
   projectFilesState,
+  projectFilesStateIfPresent,
   setFilesStore,
-  setFilesStoreRaw,
 } from "./files-buffer-state.ts";
 import { discardFilesBufferDraft } from "./project-files-buffer-io.ts";
 import { documentResidency, documentResourceKey } from "./document-residency.ts";
@@ -133,7 +132,7 @@ export function openFilesBuffer(
     : args.kind === "walk" && args.walkStep ? walkPageBufferKey(args.walkStep.key)
     : args.kind === "diffs" && args.diffs ? diffsBufferKey(diffsAddressKey(args.diffs))
     : fileBufferKey(args.rootId, args.path, jobId, args.fileId, keyBranchTag);
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     if (!composed && !args.fileId && !args.documentId && !state.byKey[key]) {
       const addressed = bufferKeyAtAddress(state, args.rootId, args.path, jobId, resolvedBranchId);
       if (addressed) key = addressed;
@@ -232,7 +231,7 @@ export function openFilesBuffer(
     // Restored pinned tabs stay in the pinned group.
     if (pinned) state.order = orderWithPinnedGroup(state.order, state.byKey);
     focusBuffer(state, key, origin);
-  }));
+  });
   return key;
 }
 
@@ -292,7 +291,7 @@ function restoreClosedBuffer(
   let restored = false;
   setFilesStore(
     projectId,
-    produce((state) => {
+    (state) => {
       if (state.byKey[buffer.key]) return;
       if (bufferKeyAtAddress(state, buffer.rootId, buffer.path, buffer.jobId, buffer.branchId)) return;
       const suspended = buffer.content.state === "document" && !editorReplica(buffer.documentId);
@@ -306,7 +305,7 @@ function restoreClosedBuffer(
       state.order = orderWithPinnedGroup(state.order, state.byKey);
       if (!state.activeKey && !state.pendingKey) focusBuffer(state, buffer.key, "reader");
       restored = true;
-    }),
+    },
   );
   return restored;
 }
@@ -334,9 +333,10 @@ export function closeFilesBuffer(
   ensureProject(projectId);
   // Materialize typed input before the buffer leaves the store.
   flushFilesDraftSyncFor(projectId, key);
-  const state = filesStore[projectId]!;
+  let state = projectFilesState(projectId);
   if (options.discardDraft && state.byKey[key]?.dirty && !state.byKey[key]?.documentId) {
     discardFilesBufferDraft(projectId, key);
+    state = projectFilesState(projectId);
   }
   const buffer = state.byKey[key];
   if (!buffer) return null;
@@ -344,14 +344,14 @@ export function closeFilesBuffer(
   const discard = options.discardDraft === true && buffer.dirty && buffer.documentId != null;
   if (buffer.dirty && buffer.documentId && !discard) scheduleEditorDocumentDraft(projectId, buffer);
   const index = state.order.indexOf(key);
-  const snapshot: FileBuffer = { ...unwrap(buffer), closeError: null };
-  setFilesStore(projectId, produce((current) => detachBuffer(current, key)));
+  const closed = { ...snapshot(buffer), closeError: null };
+  setFilesStore(projectId, (current) => detachBuffer(current, key));
 
   const closing = closingBuffers.get(projectId) ?? new Set<ClosingBuffer>();
   closingBuffers.set(projectId, closing);
   const entry: ClosingBuffer = {
-    buffer: snapshot,
-    released: releaseClosedBuffer(projectId, snapshot, index, discard).finally(() => {
+    buffer: closed,
+    released: releaseClosedBuffer(projectId, closed, index, discard).finally(() => {
       closing.delete(entry);
       if (closing.size === 0 && closingBuffers.get(projectId) === closing) {
         closingBuffers.delete(projectId);
@@ -384,7 +384,7 @@ export function retargetFilesBufferStoreUnderPath(
   ensureProject(projectId);
   setFilesStore(
     projectId,
-    produce((state) => {
+    (state) => {
       const updates: { oldKey: FileBufferKey; buf: FileBuffer }[] = [];
       for (const key of state.order) {
         const buf = state.byKey[key];
@@ -413,7 +413,7 @@ export function retargetFilesBufferStoreUnderPath(
         if (state.activeKey === oldKey) state.activeKey = newKey;
         if (state.pendingKey === oldKey) state.pendingKey = newKey;
       }
-    }),
+    },
   );
 }
 
@@ -423,7 +423,7 @@ export function closeFilesBuffersUnderPath(
   path: string,
 ): boolean {
   ensureProject(projectId);
-  const state = filesStore[projectId];
+  const state = projectFilesStateIfPresent(projectId);
   if (!state) return true;
   const keys: FileBufferKey[] = [];
   for (const key of state.order) {
@@ -448,14 +448,14 @@ export async function prepareFilesRootDetach(
       .filter((closing) => closing.buffer.rootId === rootId)
       .map((closing) => closing.released),
   );
-  const state = filesStore[projectId];
+  const state = projectFilesStateIfPresent(projectId);
   if (!state) return;
   const documentIds: string[] = [];
   for (const key of state.order) {
     const buffer = state.byKey[key];
     if (!buffer || buffer.rootId !== rootId) continue;
     flushFilesDraftSyncFor(projectId, key);
-    const current = filesStore[projectId]?.byKey[key];
+    const current = projectFilesStateIfPresent(projectId)?.byKey[key];
     if (current?.dirty && !current.jobId && !current.documentId) {
       throw new Error(`Couldn't preserve the unsaved draft for ${current.path}.`);
     }
@@ -466,7 +466,7 @@ export async function prepareFilesRootDetach(
 
 /** Successful root detach retires its local buffers. */
 export function dropFilesBuffersForRoot(projectId: string, rootId: string): void {
-  const state = filesStore[projectId];
+  const state = projectFilesStateIfPresent(projectId);
   if (!state) return;
   const keys = state.order.filter((key) => state.byKey[key]?.rootId === rootId);
   retireFilesBuffers(projectId, keys);
@@ -474,16 +474,14 @@ export function dropFilesBuffersForRoot(projectId: string, rootId: string): void
 
 /** Buffer identity survives project registry removal. */
 export function dropFilesBuffersForProject(projectId: string): void {
-  const state = filesStore[projectId];
+  const state = projectFilesStateIfPresent(projectId);
   if (!state) return;
-  batch(() => {
-    retireFilesBuffers(projectId, [...state.order]);
-    setFilesStore(projectId, emptyFilesState());
-  });
+  retireFilesBuffers(projectId, [...state.order]);
+  setFilesStore(projectId, emptyFilesState());
 }
 
 function retireFilesBuffers(projectId: string, keys: readonly FileBufferKey[]): void {
-  const state = filesStore[projectId];
+  const state = projectFilesStateIfPresent(projectId);
   if (!state) return;
   for (const key of keys) {
     cancelFilesDraftSyncFor(projectId, key);
@@ -491,7 +489,7 @@ function retireFilesBuffers(projectId: string, keys: readonly FileBufferKey[]): 
   }
   setFilesStore(
     projectId,
-    produce((current) => {
+    (current) => {
       const removed = new Set(keys);
       current.order = current.order.filter((key) => !removed.has(key));
       for (const key of keys) delete current.byKey[key];
@@ -501,7 +499,7 @@ function retireFilesBuffers(projectId: string, keys: readonly FileBufferKey[]): 
       if (current.activeKey && removed.has(current.activeKey)) {
         current.activeKey = current.order[0] ?? null;
       }
-    }),
+    },
   );
 }
 
@@ -511,7 +509,7 @@ export function dirtyFilesBuffersUnderPath(
   rootId: string,
   path: string,
 ): FileBuffer[] {
-  const state = filesStore[projectId];
+  const state = projectFilesStateIfPresent(projectId);
   if (!state) return [];
   const out: FileBuffer[] = [];
   for (const key of state.order) {
@@ -528,16 +526,12 @@ export function resetProjectFilesForTests(): void {
   resetFilesDraftSyncForTests();
   resetWorkspaceRootCheckoutsForTests();
   closingBuffers.clear();
-  setFilesStoreRaw(
-    produce((all) => {
-      for (const k of Object.keys(all)) delete all[k];
-    }),
-  );
+  clearFilesStoresForTests();
 }
 
 export function setWalkGitSelection(projectId: string, key: FileBufferKey, selection: GitReviewSelection): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buffer = state.byKey[key];
     if (buffer?.kind === "walk") buffer.walkGitSelection = selection;
-  }));
+  });
 }

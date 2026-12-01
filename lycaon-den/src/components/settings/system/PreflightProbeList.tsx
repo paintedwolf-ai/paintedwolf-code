@@ -4,7 +4,7 @@ import {
   refreshPreflight,
 } from "../../../platform/persistence/preflight-store.ts";
 import { For, Show } from "solid-js";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { PreflightProbe } from "../../../api/types.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { SettingsListRow } from "../SettingsListRow.tsx";

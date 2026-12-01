@@ -1,12 +1,23 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { resetSecurityFoldersForTests } from "../../platform/files/security-folder-selection.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { at } from "../../test/at.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { SCANS_LIVE_REFRESH_MS, scanEmptyState } from "../../lib/scan-display.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { SecurityFindingsPane } from "./SecurityFindingsPane.tsx";
+
+// A user click completes before the next interaction or assertion.
+function click(element: HTMLElement) {
+  fireEvent.click(element);
+  flush();
+}
+
+function useScanPollClock() {
+  // Keep jsdom's interval-driven rendering clock outside the simulated poll clock.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+}
 
 const addFindingsToChat = vi.hoisted(() => vi.fn());
 vi.mock("./add-findings-to-chat.ts", () => ({
@@ -186,8 +197,8 @@ vi.mock("../../platform/connection/app-connection.ts", async (importOriginal) =>
 });
 
 async function selectRunsView() {
-  fireEvent.click(await screen.findByTestId("scans-overflow-trigger"));
-  fireEvent.click(await screen.findByTestId("ledger-open-runs"));
+  click(await screen.findByTestId("scans-overflow-trigger"));
+  click(await screen.findByTestId("ledger-open-runs"));
   // Opening the run view starts its queries.
   await screen.findByTestId("scans-run-picker");
 }
@@ -219,7 +230,7 @@ async function renderPane(
 function clickChip(testId: string) {
   const chip = screen.getByTestId(testId);
   const btn = chip.querySelector("button");
-  fireEvent.click(btn ?? chip);
+  click(btn ?? chip);
 }
 
 describe("SecurityFindingsPane", () => {
@@ -247,8 +258,8 @@ describe("SecurityFindingsPane", () => {
       : Promise.resolve({ ...completeOverview, coverage_status: "bounded" }));
     setLive({ scan_id: "scan-1", categories: ["sast"], status: "complete", findings_count: 2, long_running: false });
     await waitFor(() => expect(resolvePrimary).toBeTypeOf("function"));
-    fireEvent.click(assertNamedControl(screen.getByTestId("scans-folder-select"), "button"));
-    fireEvent.click(screen.getByRole("option", { name: "Secondary fixture" }));
+    click(assertNamedControl(screen.getByTestId("scans-folder-select"), "button"));
+    click(await screen.findByRole("option", { name: "Secondary fixture" }));
     await waitFor(() => expect(client.getProjectSecurity).toHaveBeenCalledWith("proj-1", "root-secondary"));
     await selectRunsView();
     await waitFor(() => expect(screen.getByTestId("scans-coverage-chip").textContent).toBe("Bounded"));
@@ -298,7 +309,7 @@ describe("SecurityFindingsPane", () => {
     render(() => <SecurityFindingsPane appStore={appStore} projectId="proj-1" liveScan={event()} />);
     await selectRunsView();
     await screen.findByTestId("scans-empty");
-    fireEvent.click(screen.getByTestId("scans-new-since-chip"));
+    click(screen.getByTestId("scans-new-since-chip"));
     expect(client.queryCodeScan).not.toHaveBeenCalled();
     expect(screen.queryByTestId("scans-counts")).toBeNull();
     expect(screen.queryByTestId("scans-error")).toBeNull();
@@ -327,12 +338,12 @@ describe("SecurityFindingsPane", () => {
     expect(screen.getByTestId("scans-empty").textContent).toContain("Recorded scanner outcome");
     expect(client.queryCodeScan).not.toHaveBeenCalled();
     expect(screen.queryByTestId("scans-counts")).toBeNull();
-    fireEvent.click(screen.getByTestId("scans-overflow-trigger"));
+    click(screen.getByTestId("scans-overflow-trigger"));
     expect(screen.getByTestId("scans-export-run-sarif").hasAttribute("disabled")).toBe(true);
   });
 
   it("polls a selected run after it leaves the history page and recovers a missed completion event", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    useScanPollClock();
     try {
       let current: CodeScan = { ...summaryScan, status: "running", findings_count: 0, findings_stored: 0 };
       client.listCodeScans.mockResolvedValueOnce({ scans: [current] })
@@ -361,7 +372,7 @@ describe("SecurityFindingsPane", () => {
     expect(screen.getByTestId("scans-run-picker").textContent).toContain("Completed");
     expect(screen.queryByTestId("scans-counts")).toBeNull();
     expect(screen.queryByTestId("scans-empty")).toBeNull();
-    fireEvent.click(assertNamedControl(await screen.findByTestId("retry-loading"), "button"));
+    click(assertNamedControl(await screen.findByTestId("retry-loading"), "button"));
     await screen.findAllByTestId("scans-finding-row");
     expect(screen.queryByTestId("scans-error")).toBeNull();
   });
@@ -371,7 +382,7 @@ describe("SecurityFindingsPane", () => {
     await renderPane();
     await screen.findByText("Coverage unavailable");
     expect(screen.queryByTestId("scans-coverage-chip")).toBeNull();
-    fireEvent.click(assertNamedControl(await screen.findByTestId("retry-loading"), "button"));
+    click(assertNamedControl(await screen.findByTestId("retry-loading"), "button"));
     await waitFor(() => expect(screen.getByTestId("scans-coverage-chip").textContent).toBe("Complete"));
     expect(screen.queryByTestId("scans-error")).toBeNull();
   });
@@ -382,7 +393,7 @@ describe("SecurityFindingsPane", () => {
     await screen.findAllByTestId("scans-finding-row");
     expect(screen.getAllByTestId("scans-finding-row")).toHaveLength(2);
     expect(screen.getByTestId("scans-new-since-chip").getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(screen.getByTestId("scans-new-since-chip"));
+    click(screen.getByTestId("scans-new-since-chip"));
     await screen.findByTestId("scans-filter-empty");
     expect(screen.getByTestId("scans-history-unavailable").textContent).toContain("Introduction time is unavailable for 2 findings");
   });
@@ -396,8 +407,8 @@ describe("SecurityFindingsPane", () => {
         ? new Promise<CodeScan>((resolve) => { finish = resolve; }) : summaryScan);
     await renderPane();
     await screen.findAllByTestId("scans-finding-row");
-    fireEvent.click(screen.getByTestId("scans-run-picker"));
-    fireEvent.click(screen.getAllByTestId("scans-run-card")[1]!);
+    click(screen.getByTestId("scans-run-picker"));
+    click(screen.getAllByTestId("scans-run-card")[1]!);
     await waitFor(() => expect(client.getCodeScan).toHaveBeenCalledWith("proj-1", "queued", "summary"));
     expect(screen.queryByTestId("scans-finding-row")).toBeNull();
     finish(pending);
@@ -407,7 +418,7 @@ describe("SecurityFindingsPane", () => {
   });
 
   it("suspends selected-run polling while inactive and reads completion on return", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    useScanPollClock();
     try {
       let current: CodeScan = { ...summaryScan, status: "running", findings_count: 0, findings_stored: 0 };
       client.listCodeScans.mockImplementation(async () => ({ scans: [current] }));
@@ -421,12 +432,14 @@ describe("SecurityFindingsPane", () => {
       await vi.advanceTimersByTimeAsync(0);
       await selectRunsView();
       setPresence("idle");
+      flush();
       await vi.advanceTimersByTimeAsync(0);
       const reads = client.getCodeScan.mock.calls.length;
       await vi.advanceTimersByTimeAsync(60_000);
       expect(client.getCodeScan).toHaveBeenCalledTimes(reads);
       current = summaryScan;
       setPresence("active");
+      flush();
       await vi.advanceTimersByTimeAsync(0);
       expect(screen.getAllByTestId("scans-finding-row")).toHaveLength(2);
     } finally {
@@ -441,9 +454,10 @@ describe("SecurityFindingsPane", () => {
     render(() => <SecurityFindingsPane appStore={appStore} projectId="proj-1" liveScan={event()} />);
     await selectRunsView();
     await screen.findAllByTestId("scans-finding-row");
-    const pane = screen.getByTestId("security-findings-pane");
-    await waitFor(() => expect(pane.getAttribute("data-boot")).toBe("ready"));
-    fireEvent.click(screen.getByTestId("scans-full-scan-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("security-findings-pane").dataset.boot).toBe("ready");
+    });
+    click(screen.getByTestId("scans-full-scan-toggle"));
     const pending: CodeScan = { ...summaryScan, id: "external", status: "pending", findings_count: 0, findings_stored: 0 };
     const pass: SecurityFullPass = {
       assessment_id: "external-pass", requested_at: "2026-01-03T10:00:00Z", started_at: "2026-01-03T10:00:00Z",
@@ -451,12 +465,14 @@ describe("SecurityFindingsPane", () => {
     };
     client.getProjectSecurity.mockResolvedValue({ ...completeOverview, running: pass });
     setEvent({ scan_id: pending.id, categories: pending.categories, status: pending.status, findings_count: 0, long_running: false });
+    flush();
     await waitFor(() => expect(screen.getByTestId("scans-full-scan-status").textContent).toBe("Pending"));
     expect((await screen.findByRole("progressbar")).hasAttribute("aria-valuenow")).toBe(false);
     client.getProjectSecurity.mockResolvedValue({ ...completeOverview, coverage_status: "unavailable",
       last_full: { ...pass, completed_at: "2026-01-03T10:01:00Z", coverage_status: "unavailable",
         members: [{ scanner_id: pending.scanner_id ?? "", phase: "started", scan: { ...pending, status: "timed_out" } }] } });
     setEvent({ scan_id: pending.id, categories: pending.categories, status: "timed_out", findings_count: 0, long_running: false });
+    flush();
     await waitFor(() => expect(screen.getByTestId("scans-full-scan-status").textContent).toBe("Timed out"));
     expect((screen.getByTestId("scans-full-scan-start") as HTMLButtonElement).disabled).toBe(false);
   });
@@ -471,15 +487,15 @@ describe("SecurityFindingsPane", () => {
     render(() => <SecurityFindingsPane appStore={appStore} projectId={projectId()} />);
     await selectRunsView();
     await screen.findAllByTestId("scans-finding-row");
-    fireEvent.click(screen.getByTestId("scans-full-scan-toggle"));
-    fireEvent.click(screen.getByTestId("scans-full-scan-start"));
+    click(screen.getByTestId("scans-full-scan-toggle"));
+    click(screen.getByTestId("scans-full-scan-start"));
     await waitFor(() => expect(client.startFullScan).toHaveBeenCalled());
     setProjectId("proj-2");
     await waitFor(() => expect(client.getProjectSecurity).toHaveBeenCalledWith("proj-2"));
     expect(screen.queryByTestId("scans-full-scan-panel")).toBeNull();
     fail(new Error("Previous project scan failed"));
     await selectRunsView();
-    fireEvent.click(await screen.findByTestId("scans-full-scan-toggle"));
+    click(await screen.findByTestId("scans-full-scan-toggle"));
     await waitFor(() => expect((screen.getByTestId("scans-full-scan-start") as HTMLButtonElement).disabled).toBe(false));
     expect(screen.queryByTestId("scans-error")).toBeNull();
   });
@@ -494,14 +510,14 @@ describe("SecurityFindingsPane", () => {
     await screen.findAllByTestId("scans-finding-row");
     expect(list).toHaveBeenLastCalledWith("proj-1", { limit: 6, cursor: "", sort: "date", order: "desc" });
     const detailReads = client.getCodeScan.mock.calls.length;
-    fireEvent.click(screen.getByTestId("scans-run-picker"));
-    fireEvent.click(screen.getByTestId("scans-history-pager-next"));
+    click(screen.getByTestId("scans-run-picker"));
+    click(screen.getByTestId("scans-history-pager-next"));
     await waitFor(() => expect(list).toHaveBeenLastCalledWith("proj-1", { limit: 6, cursor: "older-page", sort: "date", order: "desc" }));
     await waitFor(() => expect(screen.getByTestId("scans-history").textContent).toContain("older-engine"));
     expect(client.getCodeScan.mock.calls).toHaveLength(detailReads);
     expect(screen.getAllByTestId("scans-finding-row")).toHaveLength(2);
-    fireEvent.click(screen.getByTestId("scans-history-sort"));
-    fireEvent.click(assertNamedControl(await screen.findByTestId("scans-history-sort-option-engine"), "option"));
+    click(screen.getByTestId("scans-history-sort"));
+    click(assertNamedControl(await screen.findByTestId("scans-history-sort-option-engine"), "option"));
     await waitFor(() => expect(list).toHaveBeenLastCalledWith("proj-1", { limit: 6, cursor: "", sort: "engine", order: "asc" }));
     expect(client.listProjectScanners).toHaveBeenCalledTimes(1);
   });
@@ -529,11 +545,13 @@ describe("SecurityFindingsPane", () => {
     const rows = await screen.findAllByTestId("scans-finding-row");
     client.queryCodeScan.mockRejectedValueOnce(new Error("Findings unavailable"));
     setPresence("idle");
+    flush();
     setPresence("active");
+    flush();
     await waitFor(() => expect(screen.getByTestId("scans-error").textContent).toContain("Findings unavailable"));
     expect(screen.getAllByTestId("scans-finding-row")[0]).toBe(rows[0]);
     expect(screen.queryByTestId("scans-empty")).toBeNull();
-    fireEvent.click(assertNamedControl(await screen.findByTestId("retry-loading"), "button"));
+    click(assertNamedControl(await screen.findByTestId("retry-loading"), "button"));
     await waitFor(() => expect(screen.queryByTestId("scans-error")).toBeNull());
   });
 
@@ -547,16 +565,16 @@ describe("SecurityFindingsPane", () => {
     await renderPane();
     const rows = await screen.findAllByTestId("scans-finding-row");
     expect(screen.queryByTestId("scans-limitations")).toBeNull();
-    fireEvent.click(assertNamedControl(await screen.findByTestId("scans-issues-trigger"), "button"));
+    click(assertNamedControl(await screen.findByTestId("scans-issues-trigger"), "button"));
     await screen.findByTestId("scans-issues-alert");
     expect(screen.getAllByTestId("scans-finding-row")[0]).toBe(rows[0]);
-    fireEvent.click(assertNamedControl(screen.getByTestId("scans-issues-close"), "button"));
-    fireEvent.click(at(rows, 0));
+    click(assertNamedControl(screen.getByTestId("scans-issues-close"), "button"));
+    click(at(rows, 0));
     expect(await screen.findByTestId("scans-drill-down")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("scans-overflow-trigger"));
+    click(screen.getByTestId("scans-overflow-trigger"));
     const exportItem = screen.getByTestId("scans-export-run-sarif");
     expect(exportItem.hasAttribute("disabled")).toBe(false);
-    fireEvent.click(exportItem);
+    click(exportItem);
     await waitFor(() => expect(client.exportCodeScanSARIF).toHaveBeenCalledWith("proj-1", "scan-1"));
     expect(screen.queryByTestId("scans-empty")).toBeNull();
   });
@@ -597,8 +615,8 @@ describe("SecurityFindingsPane", () => {
   it("adds a historical finding with its scan identity to chat", async () => {
     addFindingsToChat.mockReset().mockResolvedValue({ ok: true });
     await renderPane();
-    fireEvent.click(at(await screen.findAllByTestId("scans-finding-row"), 0));
-    fireEvent.click(await screen.findByTestId("scans-add-to-chat"));
+    click(at(await screen.findAllByTestId("scans-finding-row"), 0));
+    click(await screen.findByTestId("scans-add-to-chat"));
     await vi.waitFor(() => expect(addFindingsToChat).toHaveBeenCalledWith("proj-1", [{
       finding: fullScan.findings![0],
       last_scan_id: "scan-1",
@@ -608,12 +626,12 @@ describe("SecurityFindingsPane", () => {
   it("drill-down shows rule, fingerprint, advisory fields and the hint overlay", async () => {
     await renderPane();
     const row = await screen.findAllByTestId("scans-finding-row");
-    fireEvent.click(at(row, 0));
+    click(at(row, 0));
     const drill = await screen.findByTestId("scans-drill-down");
     expect(drill.textContent).toContain("opengrep:sql");
     expect(drill.textContent).toContain("fp-one");
     expect(drill.textContent).toContain("parameterized");
-    fireEvent.click(screen.getByTestId("scans-hints-toggle"));
+    click(screen.getByTestId("scans-hints-toggle"));
     expect(screen.getByTestId("scans-hints-snippet").textContent).toContain("SCAN_SQL");
   });
 
@@ -655,7 +673,7 @@ describe("SecurityFindingsPane", () => {
     };
     await renderPane();
     const rows = await screen.findAllByTestId("scans-finding-row");
-    fireEvent.click(at(rows, 0));
+    click(at(rows, 0));
     const drill = await screen.findByTestId("scans-drill-down");
     expect(drill.textContent).toContain("MAL-2025-2544 · GHSA-6vm3-jj99-7229");
   });
@@ -769,7 +787,7 @@ describe("SecurityFindingsPane", () => {
   });
 
   it("treats an empty completed findings query as loaded", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    useScanPollClock();
     const runningScan: CodeScan = {
       ...summaryScan,
       id: "scan-running",
@@ -833,7 +851,7 @@ describe("SecurityFindingsPane", () => {
     expect(at(await screen.findAllByTestId("scans-finding-row"), 0).textContent)
       .toContain("Finding 0");
 
-    fireEvent.click(screen.getByTestId("list-sort-location"));
+    click(screen.getByTestId("list-sort-location"));
     let rows = await screen.findAllByTestId("scans-finding-row");
     expect(at(rows, 0).textContent).toContain("file-0.go:1");
     expect(
@@ -843,11 +861,11 @@ describe("SecurityFindingsPane", () => {
         ?.getAttribute("aria-sort"),
     ).toBe("ascending");
 
-    fireEvent.click(screen.getByTestId("list-sort-location"));
+    click(screen.getByTestId("list-sort-location"));
     rows = await screen.findAllByTestId("scans-finding-row");
     expect(at(rows, 0).textContent).toContain("file-2.go:3");
 
-    fireEvent.click(screen.getByTestId("list-sort-location"));
+    click(screen.getByTestId("list-sort-location"));
     rows = await screen.findAllByTestId("scans-finding-row");
     expect(at(rows, 0).textContent).toContain("Finding 0");
   });
@@ -890,7 +908,7 @@ describe("SecurityFindingsPane", () => {
     expect(frame.nextElementSibling).toBe(pager);
 
     scroller.scrollTop = 240;
-    fireEvent.click(screen.getByTestId("scans-findings-pager-next"));
+    click(screen.getByTestId("scans-findings-pager-next"));
     await waitFor(() => {
       expect(
         at(screen.getAllByTestId("scans-finding-row"), 0).textContent,
@@ -900,7 +918,7 @@ describe("SecurityFindingsPane", () => {
 
     bindScrollportMotion(frame, scroller, content);
     scroller.scrollTop = 180;
-    fireEvent.click(screen.getByTestId("list-sort-location"));
+    click(screen.getByTestId("list-sort-location"));
     await waitFor(() => {
       expect(
         at(screen.getAllByTestId("scans-finding-row"), 0).textContent,
@@ -913,9 +931,9 @@ describe("SecurityFindingsPane", () => {
   it("closes the detail pane from the shared close control", async () => {
     await renderPane();
     const rows = await screen.findAllByTestId("scans-finding-row");
-    fireEvent.click(at(rows, 0));
+    click(at(rows, 0));
     await screen.findByTestId("scans-drill-down");
-    fireEvent.click(screen.getByTestId("detail-close"));
+    click(screen.getByTestId("detail-close"));
     await waitFor(() => {
       expect(screen.queryByTestId("scans-drill-down")).toBeNull();
     });
@@ -1031,7 +1049,7 @@ describe("SecurityFindingsPane", () => {
         "Static analysis",
       );
     });
-    fireEvent.click(screen.getByTestId("scans-run-picker"));
+    click(screen.getByTestId("scans-run-picker"));
     await waitFor(() => {
       expect(screen.getAllByTestId("scans-run-card").length).toBeGreaterThan(0);
     });
@@ -1041,25 +1059,30 @@ describe("SecurityFindingsPane", () => {
     expect(secretsCard).toBeTruthy();
     expect(scaCard).toBeTruthy();
 
-    fireEvent.click(secretsCard!);
+    click(secretsCard!);
     await waitFor(() => {
-      expect(secretsCard!.getAttribute("aria-selected")).toBe("true");
+      expect(screen.getByTestId("scans-run-picker").textContent).toContain("Secrets");
       expect(screen.getByTestId("scans-finding-row").textContent).toContain("API token");
     });
 
-    fireEvent.click(screen.getByTestId("scans-run-picker"));
+    click(screen.getByTestId("scans-run-picker"));
     await waitFor(() => {
       expect(screen.getAllByTestId("scans-run-card").length).toBeGreaterThan(0);
     });
     const scaCards = screen.getAllByTestId("scans-run-card");
+    expect(scaCards.find((card) => card.textContent?.includes("Secrets"))?.getAttribute("aria-selected")).toBe("true");
     const scaCardAgain = scaCards.find((c) => c.textContent?.includes("Supply chain"));
-    fireEvent.click(scaCardAgain!);
+    click(scaCardAgain!);
     await waitFor(() => {
-      expect(scaCardAgain!.getAttribute("aria-selected")).toBe("true");
+      expect(screen.getByTestId("scans-run-picker").textContent).toContain("Supply chain");
       expect(screen.getByTestId("scans-finding-row").textContent).toContain(
         "Vulnerable dep",
       );
     });
+    click(screen.getByTestId("scans-run-picker"));
+    expect(screen.getAllByTestId("scans-run-card").find(
+      (card) => card.textContent?.includes("Supply chain"),
+    )?.getAttribute("aria-selected")).toBe("true");
   });
 
   it("filters findings by severity chip and exports SARIF for the full run", async () => {
@@ -1075,9 +1098,9 @@ describe("SecurityFindingsPane", () => {
       );
     });
 
-    fireEvent.click(screen.getByTestId("scans-overflow-trigger"));
+    click(screen.getByTestId("scans-overflow-trigger"));
     expect(screen.getByTestId("scans-export-visible-csv")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("scans-export-run-sarif"));
+    click(screen.getByTestId("scans-export-run-sarif"));
     await waitFor(() => {
       expect(client.exportCodeScanSARIF).toHaveBeenCalledWith("proj-1", "scan-1");
       expect(downloadExport).toHaveBeenCalled();
@@ -1113,11 +1136,11 @@ describe("SecurityFindingsPane", () => {
 
   it("reads coverage from the overview: no full pass, complete, bounded", async () => {
     client.getProjectSecurity.mockResolvedValue(incrementalOverview);
-    const { unmount } = render(() => {
-      const appStore = createAppStore();
-      appStore.actions.setSidecarStatus("connected");
-      return <SecurityFindingsPane appStore={appStore} projectId="proj-1" latestScanId="scan-1" />;
-    });
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    const { unmount } = render(() =>
+      <SecurityFindingsPane appStore={appStore} projectId="proj-1" latestScanId="scan-1" />,
+    );
     // Coverage is hidden on an empty ledger but visible in the run view.
     await selectRunsView();
     await waitFor(() => expect(screen.getByTestId("scans-coverage-line").textContent).toMatch(/^Incremental since .*· no full scan yet$/));
@@ -1157,7 +1180,7 @@ describe("SecurityFindingsPane", () => {
     await renderPane();
     await waitFor(() => expect(screen.getAllByTestId("scans-finding-row")).toHaveLength(2));
     expect(screen.getByTestId("scans-new-since-chip").getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(screen.getByTestId("scans-new-since-chip"));
+    click(screen.getByTestId("scans-new-since-chip"));
     await waitFor(() => expect(screen.getAllByTestId("scans-finding-row")).toHaveLength(1));
     const chip = screen.getByTestId("scans-new-since-chip");
     expect(chip.getAttribute("aria-pressed")).toBe("true");
@@ -1168,7 +1191,7 @@ describe("SecurityFindingsPane", () => {
     expect(screen.getByTestId("scans-fixed-row").textContent).toContain("Secret token");
     expect(client.queryCodeScan).toHaveBeenCalledWith("proj-1", "scan-1", { fixed_since_at: "2026-01-01T09:41:00Z", limit: expect.any(Number) });
 
-    fireEvent.click(chip);
+    click(chip);
     await waitFor(() => expect(screen.getAllByTestId("scans-finding-row")).toHaveLength(2));
     expect(chip.getAttribute("aria-pressed")).toBe("false");
     expect(screen.queryByTestId("scans-fixed")).toBeNull();
@@ -1179,7 +1202,7 @@ describe("SecurityFindingsPane", () => {
     await renderPane();
     await waitFor(() => expect(screen.getAllByTestId("scans-finding-row")).toHaveLength(2));
     await waitFor(() => expect(screen.getByTestId("scans-new-since-chip").getAttribute("aria-pressed")).toBe("false"));
-    fireEvent.click(screen.getByTestId("scans-new-since-chip"));
+    click(screen.getByTestId("scans-new-since-chip"));
     // The later full pass is the baseline, and nothing was introduced after it.
     await screen.findByTestId("scans-filter-empty");
     expect(screen.getByTestId("scans-new-since-chip").getAttribute("aria-pressed")).toBe("true");
@@ -1206,12 +1229,12 @@ describe("SecurityFindingsPane", () => {
     const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
     await renderPane();
     await waitFor(() => expect(screen.getByTestId("scans-coverage-line").textContent).toMatch(/^Complete as of /));
-    fireEvent.click(screen.getByTestId("scans-full-scan-toggle"));
-    fireEvent.click(screen.getByTestId("scans-full-scan-scanner-gitleaks"));
+    click(screen.getByTestId("scans-full-scan-toggle"));
+    click(screen.getByTestId("scans-full-scan-scanner-gitleaks"));
     // The command answers with the overview that already holds its pass.
     client.startFullScan.mockResolvedValueOnce({ passes: [running.running!], overview: running });
     client.getProjectSecurity.mockResolvedValue(running);
-    fireEvent.click(screen.getByTestId("scans-full-scan-start"));
+    click(screen.getByTestId("scans-full-scan-start"));
     await waitFor(() => expect(client.startFullScan).toHaveBeenCalledWith("proj-1", { kind: "full", scanner_ids: ["opengrep-sast"] }));
     await waitFor(() => expect(screen.getByTestId("scans-full-scan-readout").textContent).toBe("4 of 7 chunks · 12,702 files"));
     expect(screen.getByTestId("scans-full-scan-status").textContent).toBe("Running");

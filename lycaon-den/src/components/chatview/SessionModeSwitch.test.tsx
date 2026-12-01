@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionMode } from "../../api/types.ts";
@@ -22,15 +22,15 @@ describe("Session mode switch", () => {
     expect(ask.tabIndex).toBe(-1);
 
     agent.focus();
-    fireEvent.keyDown(agent, { key: "ArrowRight" });
+    flush(() => fireEvent.keyDown(agent, { key: "ArrowRight" }));
     expect(document.activeElement).toBe(ask);
     expect(ask.getAttribute("aria-checked")).toBe("true");
     expect(ask.tabIndex).toBe(0);
     expect(agent.tabIndex).toBe(-1);
 
-    fireEvent.keyDown(ask, { key: "Home" });
+    flush(() => fireEvent.keyDown(ask, { key: "Home" }));
     expect(document.activeElement).toBe(agent);
-    fireEvent.click(ask);
+    flush(() => fireEvent.click(ask));
     expect(ask.getAttribute("aria-checked")).toBe("true");
   });
 
@@ -44,9 +44,9 @@ describe("Session mode switch", () => {
     expect(ask.getAttribute("aria-checked")).toBe("true");
     expect(ask.tabIndex).toBe(0);
 
-    fireEvent.click(ask);
+    flush(() => fireEvent.click(ask));
     expect(select).not.toHaveBeenCalled();
-    fireEvent.keyDown(ask, { key: "ArrowRight" });
+    flush(() => fireEvent.keyDown(ask, { key: "ArrowRight" }));
     expect(document.activeElement).toBe(agent);
     expect(select).toHaveBeenCalledExactlyOnceWith("agent");
   });
@@ -62,15 +62,15 @@ describe("Session mode switch", () => {
     expect(agent.getAttribute("aria-checked")).toBe("true");
     expect(agent.getAttribute("aria-disabled")).toBe("true");
     expect(screen.queryByRole("status")).toBeNull();
-    fireEvent.click(agent);
-    fireEvent.click(ask);
+    flush(() => fireEvent.click(agent));
+    flush(() => fireEvent.click(ask));
     expect(select).not.toHaveBeenCalled();
 
-    setPhase("reconciling");
+    flush(() => setPhase("reconciling"));
     expect(group.hasAttribute("aria-busy")).toBe(false);
-    fireEvent.click(ask);
+    flush(() => fireEvent.click(ask));
     expect(select).not.toHaveBeenCalled();
-    fireEvent.click(agent);
+    flush(() => fireEvent.click(agent));
     expect(select).toHaveBeenCalledExactlyOnceWith("agent");
   });
 
@@ -79,8 +79,8 @@ describe("Session mode switch", () => {
     render(() => <SessionModeSwitch disabled mode="agent" onSelect={select} />);
     const agent = screen.getByRole("radio", { name: "Agent" });
     const ask = screen.getByRole("radio", { name: "Ask" });
-    fireEvent.click(ask);
-    fireEvent.keyDown(agent, { key: "ArrowRight" });
+    flush(() => fireEvent.click(ask));
+    flush(() => fireEvent.keyDown(agent, { key: "ArrowRight" }));
     expect(select).not.toHaveBeenCalled();
     expect(agent.tabIndex).toBe(0);
   });

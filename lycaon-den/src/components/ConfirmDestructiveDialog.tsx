@@ -1,5 +1,5 @@
 import { ChromeDragSurface } from "./shell/ChromeDragSurface.tsx";
-import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import { ResidentPortal } from "./primitives/ResidentPortal.tsx";
 import {
   setConfirmDestructivePresenter,
@@ -97,42 +97,37 @@ type Queued = {
 export function ConfirmDestructiveHost() {
   const [active, setActive] = createSignal<Queued | null>(null);
   const waiting: Queued[] = [];
-  let occupied = false;
+  let current: Queued | undefined;
+  let disposed = false;
 
   const settle = (ok: boolean) => {
-    const current = active();
-    if (!current) return;
-    current.resolve(ok);
-    const next = waiting.shift();
-    if (next) {
-      setActive(next);
-      return;
-    }
-    occupied = false;
-    setActive(null);
+    current?.resolve(ok);
+    current = waiting.shift();
+    setActive(current ?? null);
   };
 
-  onMount(() => {
-    setConfirmDestructivePresenter((request) => {
-      return new Promise<boolean>((resolve) => {
+  createEffect(() => undefined, () => {
+    const unregister = setConfirmDestructivePresenter((request) => (
+      new Promise<boolean>((resolve) => {
         const item: Queued = { request, resolve };
-        if (occupied) {
+        if (current) {
           waiting.push(item);
           return;
         }
-        occupied = true;
+        current = item;
         // Let the opening click (context menu dismiss) finish first.
-        queueMicrotask(() => setActive(item));
-      });
-    });
-    onCleanup(() => {
-      setConfirmDestructivePresenter(null);
-      const current = active();
-      if (current) current.resolve(false);
-      while (waiting.length > 0) waiting.shift()?.resolve(false);
-      occupied = false;
-      setActive(null);
-    });
+        queueMicrotask(() => {
+          if (!disposed && current === item) setActive(item);
+        });
+      })
+    ));
+    return () => {
+      disposed = true;
+      unregister();
+      current?.resolve(false);
+      current = undefined;
+      for (const queued of waiting.splice(0)) queued.resolve(false);
+    };
   });
 
   return (

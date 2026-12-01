@@ -1,5 +1,4 @@
-import { batch } from "solid-js";
-import { produce, reconcile } from "solid-js/store";
+import { deep, reconcile, snapshot } from "solid-js";
 import type { HomeStart, SessionMode } from "../../api/types.ts";
 import { afterPaint } from "../../ui/surface-reveal.ts";
 import {
@@ -21,8 +20,16 @@ const outbox = () => launchStore.outbox();
 
 export const homeLaunches = {
   state,
-  record: (launchId: string): LaunchRecord | undefined => state.records[launchId],
-  runtime: (launchId: string): LaunchRuntime | undefined => state.runtime[launchId],
+  record(launchId: string): LaunchRecord | undefined {
+    const record = state.records[launchId];
+    if (record) deep(record);
+    return snapshot(state.records)[launchId];
+  },
+  runtime(launchId: string): LaunchRuntime | undefined {
+    const runtime = state.runtime[launchId];
+    if (runtime) deep(runtime);
+    return snapshot(state.runtime)[launchId];
+  },
   /** Launches still waiting for a first turn, newest first. */
   pending: (): LaunchRecord[] =>
     Object.values(state.records)
@@ -37,14 +44,14 @@ function defaultRuntime(): LaunchRuntime {
 /** Loads saved launches and the last Home composition. */
 export async function loadHomeLaunches(): Promise<{ composition?: CompositionRecord; foregroundLaunchId?: string }> {
   const manifest = await outbox().read();
-  batch(() => {
+  setState((draft) => {
     for (const record of manifest.launches) {
-      setState("records", record.launchId, record);
-      setState("runtime", record.launchId, (prev) => prev ?? { ...defaultRuntime(), save: "saved" });
+      draft.records[record.launchId] = record;
+      draft.runtime[record.launchId] ??= { ...defaultRuntime(), save: "saved" };
     }
-    setState("knownHost", manifest.knownHost);
-    setState("foregroundLaunchId", manifest.foregroundLaunchId);
-    setState("loaded", true);
+    draft.knownHost = manifest.knownHost;
+    draft.foregroundLaunchId = manifest.foregroundLaunchId;
+    draft.loaded = true;
   });
   return { composition: manifest.composition, foregroundLaunchId: manifest.foregroundLaunchId };
 }
@@ -70,6 +77,7 @@ type HomeSubmission = {
 export function submitHomeLaunch(submission: HomeSubmission, onCommitted: (launchId: string) => void): string {
   const launchId = crypto.randomUUID();
   markLaunch(launchId, "submit");
+  const { knownHost } = snapshot(state);
   const record: LaunchRecord = {
     launchId,
     localRevision: 1,
@@ -80,7 +88,7 @@ export function submitHomeLaunch(submission: HomeSubmission, onCommitted: (launc
     mode: submission.mode,
     chips: submission.chips,
     intent: "send",
-    ...(state.knownHost ? { expectedHost: state.knownHost } : {}),
+    ...(knownHost ? { expectedHost: knownHost } : {}),
     promptOperationId: launchId,
   };
   let finishSubmission!: () => void;
@@ -89,10 +97,10 @@ export function submitHomeLaunch(submission: HomeSubmission, onCommitted: (launc
     pendingSubmissions.delete(launchId);
     finishSubmission();
   };
-  batch(() => {
-    setState("records", launchId, record);
-    setState("runtime", launchId, defaultRuntime());
-    setState("foregroundLaunchId", launchId);
+  setState((draft) => {
+    draft.records[launchId] = record;
+    draft.runtime[launchId] = defaultRuntime();
+    draft.foregroundLaunchId = launchId;
   });
   afterPaint(() => {
     markLaunch(launchId, "first_render");
@@ -111,10 +119,10 @@ export function submitHomeLaunch(submission: HomeSubmission, onCommitted: (launc
  * id is returned so this window can show it instead.
  */
 async function persistSubmission(launchId: string, settle: () => void): Promise<string | undefined> {
-  if (!state.records[launchId]) { settle(); return undefined; }
+  if (!snapshot(state.records)[launchId]) { settle(); return undefined; }
   let winner = launchId;
   await writeManifest((manifest) => {
-    const record = state.records[launchId];
+    const record = snapshot(state.records)[launchId];
     if (!record || manifest.forgotten?.includes(launchId)) return;
     const consumed = manifest.launches.find((other) =>
       other.launchId !== launchId &&
@@ -128,13 +136,13 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
         manifest.composition = undefined;
       }
     }
-    if (state.foregroundLaunchId === launchId) manifest.foregroundLaunchId = winner;
+    if (snapshot(state).foregroundLaunchId === launchId) manifest.foregroundLaunchId = winner;
   }, launchId, (committed) => {
     if (committed && winner !== launchId) {
-      batch(() => {
-        setState("records", produce((records) => { delete records[launchId]; }));
-        setState("runtime", produce((runtime) => { delete runtime[launchId]; }));
-        if (state.foregroundLaunchId === launchId) setState("foregroundLaunchId", winner);
+      setState((draft) => {
+        delete draft.records[launchId];
+        delete draft.runtime[launchId];
+        if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = winner;
       });
     }
     settle();
@@ -150,50 +158,60 @@ export function waitForHomeSubmission(launchId: string): Promise<void> | undefin
 
 /** Applies a local change to one launch and schedules its durable write. */
 export function updateLaunch(launchId: string, change: (record: LaunchRecord) => LaunchRecord): void {
-  const current = state.records[launchId];
+  const current = snapshot(state.records)[launchId];
   if (!current) return;
   const next = change(current);
   if (next === current) return;
-  setState("records", launchId, reconcile({ ...next, localRevision: Math.max(next.localRevision, current.localRevision + 1) }));
+  setState((draft) => {
+    reconcile({ ...next, localRevision: Math.max(next.localRevision, current.localRevision + 1) })(draft.records[launchId]!);
+  });
   void writeManifest(() => undefined, launchId);
 }
 
 /** Writes the launch again, as after a failed save. */
 export function persistLaunch(launchId: string): void {
-  if (!state.records[launchId]) return;
+  if (!snapshot(state.records)[launchId]) return;
   setLaunchRuntime(launchId, { save: "pending" });
   void writeManifest(() => undefined, launchId).catch(() => undefined);
 }
 
 export function applyHostState(launchId: string, host: HomeStart): void {
-  const current = state.records[launchId];
+  const current = snapshot(state.records)[launchId];
   if (!current) return;
   const next = withHostState(current, host);
   if (next === current) return;
-  setState("records", launchId, reconcile(next));
+  setState((draft) => { reconcile(next)(draft.records[launchId]!); });
   if (firstPromptAdmitted(next)) markLaunch(launchId, "admission");
   else if (next.hostState?.session_id && !current.hostState?.session_id) markLaunch(launchId, "binding");
   void writeManifest(() => undefined, launchId);
 }
 
 export function setLaunchRuntime(launchId: string, patch: Partial<LaunchRuntime>): void {
-  if (!state.records[launchId]) return;
-  setState("runtime", launchId, (prev) => ({ ...(prev ?? defaultRuntime()), ...patch }));
+  if (!snapshot(state.records)[launchId]) return;
+  setState((draft) => {
+    draft.runtime[launchId] = { ...(draft.runtime[launchId] ?? defaultRuntime()), ...patch };
+  });
 }
 
 export function clearLaunchBlocker(launchId: string): void {
-  setState("runtime", launchId, produce((runtime) => { delete runtime.blocker; delete runtime.slow; }));
+  setState((draft) => {
+    const runtime = draft.runtime[launchId];
+    if (!runtime) return;
+    delete runtime.blocker;
+    delete runtime.slow;
+  });
 }
 
 export function rememberHost(host: HostBinding): void {
-  if (state.knownHost?.storeId === host.storeId && state.knownHost.personId === host.personId) return;
-  setState("knownHost", host);
+  const { knownHost } = snapshot(state);
+  if (knownHost?.storeId === host.storeId && knownHost.personId === host.personId) return;
+  setState((draft) => { draft.knownHost = host; });
   void writeManifest((manifest) => { manifest.knownHost = host; });
 }
 
 export function setForegroundLaunch(launchId: string | undefined): void {
-  if (state.foregroundLaunchId === launchId) return;
-  setState("foregroundLaunchId", launchId);
+  if (snapshot(state).foregroundLaunchId === launchId) return;
+  setState((draft) => { draft.foregroundLaunchId = launchId; });
   if (launchId && pendingSubmissions.has(launchId)) return;
   void writeManifest((manifest) => { manifest.foregroundLaunchId = launchId; });
 }
@@ -201,10 +219,10 @@ export function setForegroundLaunch(launchId: string | undefined): void {
 /** Removes the launch here and from saved state; its chat, if any, keeps its history. */
 export function forgetLaunch(launchId: string): void {
   removedHere.add(launchId);
-  batch(() => {
-    setState("records", produce((records) => { delete records[launchId]; }));
-    setState("runtime", produce((runtime) => { delete runtime[launchId]; }));
-    if (state.foregroundLaunchId === launchId) setState("foregroundLaunchId", undefined);
+  setState((draft) => {
+    delete draft.records[launchId];
+    delete draft.runtime[launchId];
+    if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = undefined;
   });
   void writeManifest(() => undefined).then(() => outbox().sweep()).catch(() => undefined);
 }
@@ -224,7 +242,7 @@ export function saveComposition(composition: CompositionRecord | null): Promise<
 export async function stageLaunchBytes(itemId: string, bytes: Blob): Promise<void> {
   heldBytes.set(itemId, bytes);
   await outbox().putBlob(itemId, bytes);
-  for (const record of Object.values(state.records)) {
+  for (const record of Object.values(snapshot(state.records))) {
     if (!record.chips.some((chip) => chip.kind === "bytes" && chip.itemId === itemId && chip.snapshot !== "ready")) continue;
     updateLaunch(record.launchId, (r) => ({
       ...r,
@@ -290,7 +308,7 @@ function mergeManifest(stored: HomeOutboxManifest): HomeOutboxManifest {
   const gone = new Set(forgotten);
   const byId = new Map(stored.launches.map((record) => [record.launchId, record]));
   for (const id of gone) byId.delete(id);
-  for (const record of Object.values(state.records)) {
+  for (const record of Object.values(snapshot(state.records))) {
     if (gone.has(record.launchId) || pendingSubmissions.has(record.launchId)) continue;
     const other = byId.get(record.launchId);
     if (!other || other.localRevision < record.localRevision ||
@@ -309,19 +327,19 @@ function mergeManifest(stored: HomeOutboxManifest): HomeOutboxManifest {
 
 function adoptManifest(manifest: HomeOutboxManifest): void {
   const gone = new Set(manifest.forgotten ?? []);
-  batch(() => {
-    for (const id of Object.keys(state.records)) {
+  setState((draft) => {
+    for (const id of Object.keys(draft.records)) {
       if (!gone.has(id)) continue;
-      setState("records", produce((records) => { delete records[id]; }));
-      setState("runtime", produce((runtime) => { delete runtime[id]; }));
+      delete draft.records[id];
+      delete draft.runtime[id];
     }
     for (const record of manifest.launches) {
       if (removedHere.has(record.launchId)) continue;
-      const mine = state.records[record.launchId];
-      if (!mine || mine.localRevision < record.localRevision) {
-        setState("records", record.launchId, reconcile(record));
-        setState("runtime", record.launchId, (prev) => prev ?? { ...defaultRuntime(), save: "saved" });
-      }
+      const mine = draft.records[record.launchId];
+      if (mine && mine.localRevision >= record.localRevision) continue;
+      if (mine) reconcile(record)(mine);
+      else draft.records[record.launchId] = record;
+      draft.runtime[record.launchId] ??= { ...defaultRuntime(), save: "saved" };
     }
   });
 }

@@ -1,4 +1,5 @@
-import { createEffect, untrack, type JSX } from "solid-js";
+import { createEffect } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { LycaonClient } from "../../api/client.ts";
 import type { Project } from "../../api/types.ts";
 import type { SettingsStore } from "../../store/settings-store.ts";
@@ -29,13 +30,11 @@ export function SettingsSectionSurface(props: {
     },
   });
   let activated = false;
-  createEffect(() => {
-    const client = props.client;
-    const panel = props.panel;
-    if (!live() || !client || !panel) return;
-    if (activated) props.store.invalidate();
+  createEffect(() => [live(), props.client, props.panel, props.store] as const, ([active, client, panel, store]) => {
+    if (!active || !client || !panel) return;
+    if (activated) store.invalidate();
     activated = true;
-    untrack(() => void loadSettingsPanel(props.store, client, props.projects, panel, props.projectDir, { alwaysProjectScope: props.projectScope }));
+    void loadSettingsPanel(store, client, props.projects, panel, props.projectDir, { alwaysProjectScope: props.projectScope });
   });
   return <>{props.children}</>;
 }

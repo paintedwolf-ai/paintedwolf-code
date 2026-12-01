@@ -60,7 +60,7 @@ export function stubClient(overrides: ClientStubs = {}): LycaonClient {
         const value: unknown = Reflect.get(target, property, receiver);
         return typeof value === "function" ? probeMethod(property, value as Method) : value;
       }
-      if (property === "then") return undefined;
+      if (property === "then" || typeof property === "symbol") return undefined;
       throw new Error(`Test client did not stub ${String(property)}`);
     },
   }) as LycaonClient;

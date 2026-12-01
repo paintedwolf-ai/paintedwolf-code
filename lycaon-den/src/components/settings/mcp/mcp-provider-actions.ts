@@ -29,12 +29,12 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
   const projectOverrideEnabled = () =>
     projectOverrideDraft() ?? projectOverridePersisted();
 
-  const observeOverride = () => createEffect(() => {
-    const draft = projectOverrideDraft();
-    if (draft !== undefined && draft === projectOverridePersisted()) {
-      setProjectOverrideDraft(undefined);
-    }
-  });
+  const observeOverride = () => createEffect(
+    () => [projectOverrideDraft(), projectOverridePersisted()] as const,
+    ([draft, persisted]) => {
+      if (draft !== undefined && draft === persisted) setProjectOverrideDraft(undefined);
+    },
+  );
 
   const applyProviderUpdate = async (
     provider: McpProvider,

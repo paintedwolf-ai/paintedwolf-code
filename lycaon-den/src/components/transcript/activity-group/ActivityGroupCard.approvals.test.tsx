@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
-import { batch, createMemo, createSignal } from "solid-js";
+import { flush, createMemo, createSignal } from "solid-js";
 import type { Message } from "../../../api/types.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { approvalReviewTarget, consumeApprovalReview } from "../../../chat/checkpoint/approval-review.ts";
@@ -100,6 +100,7 @@ describe("ActivityGroupCard approvals section", () => {
     await waitFor(() => expect(revokeApprovalGrants).toHaveBeenCalledWith({ ids: ["grant-122"] }));
 
     fireEvent.click(chicklet.querySelector<HTMLElement>("button.den-transcript-disclosure-toggle")!);
+    flush();
     const showActBtn = getByTestId("checkpoint-decision-show-activity");
     fireEvent.click(showActBtn);
 
@@ -193,6 +194,7 @@ describe("ActivityGroupCard approvals section", () => {
 
     const reviewBtn = getByTestId("approvals-review-dock");
     fireEvent.click(reviewBtn);
+    flush();
     expect(approvalReviewTarget()).toEqual({
       sessionId: "s-multi-cp",
       checkpointId: "cp-pend",
@@ -203,7 +205,7 @@ describe("ActivityGroupCard approvals section", () => {
 
     // Resolving transitions the collapsed summary in place without remounting the group.
     const groupBefore = getByTestId("activity-group-card");
-    batch(() => {
+    flush(() => {
       setPending([]);
       setExtraMessages([
         {

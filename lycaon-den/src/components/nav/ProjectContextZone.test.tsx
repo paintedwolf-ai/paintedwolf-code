@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -45,12 +46,14 @@ describe("ProjectContextZone", () => {
       <ProjectContextZone {...baseProps} onOpenStage={onOpenStage} />
     ));
     fireEvent.click(screen.getByTestId("project-context-customize"));
+    flush();
     expect(screen.getByTestId("project-context-grip-search")).toBeTruthy();
     expect(screen.getByTestId("project-context-grip-files")).toBeTruthy();
     expect(screen.getByTestId("project-context-grip-security")).toBeTruthy();
     expect(screen.getByTestId("project-context-grip-cost")).toBeTruthy();
     expect(screen.getByTestId("project-context-grip-blueprints")).toBeTruthy();
     fireEvent.click(screen.getByTestId("project-search-entry"));
+    flush();
     expect(onOpenStage).not.toHaveBeenCalled();
   });
 
@@ -86,6 +89,7 @@ describe("ProjectContextZone", () => {
 
     expect(requestedFirstTimeTips()).toEqual(["files-ai-editor"]);
     fireEvent.click(entry);
+    flush();
     expect(onOpenStage).toHaveBeenCalledOnce();
   });
 
@@ -107,6 +111,7 @@ describe("ProjectContextZone", () => {
       />
     ));
     fireEvent.click(screen.getByTestId("project-files-entry"));
+    flush();
     expect(onOpenStage).toHaveBeenCalledOnce();
     expect(onOpenStage).toHaveBeenCalledWith("files");
     expect(document.activeElement).toBe(stage);
@@ -120,6 +125,7 @@ describe("ProjectContextZone", () => {
       <ProjectContextZone {...baseProps} onOpenStage={onOpenStage} />
     ));
     fireEvent.click(screen.getByTestId("project-files-entry"));
+    flush();
     expect(onOpenStage).toHaveBeenCalledOnce();
     expect(onOpenStage).toHaveBeenCalledWith("files");
   });
@@ -145,12 +151,18 @@ describe("ProjectContextZone", () => {
       />
     ));
     fireEvent.click(screen.getByTestId("project-context-views"));
+    flush();
     fireEvent.click(screen.getByTestId("project-context-focus-window"));
+    flush();
     fireEvent.click(screen.getByTestId("project-context-focus-view-6"));
+    flush();
     expect(onFocusProjectView).toHaveBeenCalledWith("context:files:6");
     fireEvent.click(screen.getByTestId("project-context-views"));
+    flush();
     fireEvent.click(screen.getByTestId("project-context-close-window"));
+    flush();
     fireEvent.click(screen.getByTestId("project-context-close-view-6"));
+    flush();
     expect(onCloseProjectView).toHaveBeenCalledWith("context:files:6");
   });
 
@@ -179,6 +191,7 @@ describe("ProjectContextZone", () => {
       <ProjectContextZone {...baseProps} onOpenStage={onOpenStage} />
     ));
     fireEvent.click(screen.getByTestId("project-search-entry"));
+    flush();
     expect(onOpenStage).toHaveBeenCalledOnce();
     expect(onOpenStage).toHaveBeenCalledWith("search");
   });
@@ -200,6 +213,7 @@ describe("ProjectContextZone", () => {
   it("opens Customize from the more cue", () => {
     render(() => <ProjectContextZone {...baseProps} />);
     fireEvent.click(screen.getByTestId("project-context-customize"));
+    flush();
     expect(screen.getByTestId("project-context-show-artifacts")).toBeTruthy();
     expect(screen.queryByTestId("project-context-customize")).toBeNull();
     expect(screen.getByTestId("project-context-done")).toBeTruthy();
@@ -208,7 +222,9 @@ describe("ProjectContextZone", () => {
   it("exits Customize from the bottom Done control", () => {
     render(() => <ProjectContextZone {...baseProps} />);
     fireEvent.click(screen.getByTestId("project-context-customize"));
+    flush();
     fireEvent.click(screen.getByTestId("project-context-done"));
+    flush();
     expect(screen.getByTestId("project-context-customize")).toBeTruthy();
     expect(screen.queryByTestId("project-context-done")).toBeNull();
   });
@@ -220,18 +236,21 @@ describe("ProjectContextZone", () => {
       "Customize",
     );
     fireEvent.click(screen.getByTestId("project-context-customize"));
+    flush();
     expect(screen.getByTestId("project-context-done")).toBeTruthy();
   });
 
   it("shows hidden items in Customize → Add to context", async () => {
     render(() => <ProjectContextZone {...baseProps} />);
     fireEvent.click(screen.getByTestId("project-context-customize"));
+    flush();
     expect(screen.queryByTestId("project-context-customize")).toBeNull();
     expect(screen.getByTestId("project-context-show-artifacts")).toBeTruthy();
     expect(screen.getByTestId("project-context-show-extensions")).toBeTruthy();
     expect(screen.queryByTestId("project-context-show-security")).toBeNull();
 
     fireEvent.click(screen.getByTestId("project-context-show-artifacts"));
+    flush();
     expect(await screen.findByTestId("project-artifacts-entry")).toBeTruthy();
   });
 
@@ -247,6 +266,7 @@ describe("ProjectContextZone", () => {
       <ProjectContextZone {...baseProps} onOpenStage={onOpenStage} />
     ));
     fireEvent.click(screen.getByTestId("project-security-entry"));
+    flush();
     expect(onOpenStage).toHaveBeenCalledWith("security");
   });
 
@@ -256,6 +276,7 @@ describe("ProjectContextZone", () => {
       <ProjectContextZone {...baseProps} onOpenStage={onOpenStage} />
     ));
     fireEvent.click(screen.getByTestId("project-cost-entry"));
+    flush();
     expect(onOpenStage).toHaveBeenCalledWith("cost");
   });
 
@@ -271,6 +292,7 @@ describe("ProjectContextZone", () => {
       <ProjectContextZone {...baseProps} onOpenStage={onOpenStage} />
     ));
     fireEvent.click(screen.getByTestId("project-artifacts-entry"));
+    flush();
     expect(onOpenStage).toHaveBeenCalledWith("artifacts");
   });
 
@@ -280,6 +302,7 @@ describe("ProjectContextZone", () => {
       <ProjectContextZone {...baseProps} onOpenStage={onOpenStage} />
     ));
     fireEvent.click(screen.getByTestId("project-blueprints-entry"));
+    flush();
     expect(onOpenStage).toHaveBeenCalledWith("blueprints");
   });
 
@@ -295,6 +318,7 @@ describe("ProjectContextZone", () => {
     expect(screen.queryByTestId("project-extensions-entry")).toBeNull();
 
     fireEvent.click(screen.getByTestId("project-context-customize"));
+    flush();
     expect(screen.getByTestId("project-context-disabled-security")).toBeTruthy();
     expect(
       screen.getByTestId("project-context-disabled-extensions"),
@@ -319,6 +343,7 @@ describe("ProjectContextZone", () => {
       <ProjectContextZone {...baseProps} onOpenStage={onOpenStage} />
     ));
     fireEvent.click(screen.getByTestId("project-extensions-entry"));
+    flush();
     expect(onOpenStage).toHaveBeenCalledWith("extensions");
   });
 
@@ -346,6 +371,7 @@ describe("ProjectContextZone", () => {
     );
     expect(screen.getByTestId("project-context-detached-files")).toBeTruthy();
     fireEvent.click(entry);
+    flush();
     expect(onOpenStage).toHaveBeenCalledOnce();
     expect(onOpenStage).toHaveBeenCalledWith("files");
     expect(onRaiseWindow).not.toHaveBeenCalled();
@@ -396,6 +422,7 @@ describe("ProjectContextZone", () => {
       />
     ));
     fireEvent.contextMenu(screen.getByTestId("project-files-entry"));
+    flush();
     expect(screen.queryByTestId("context-nav-open-window")).toBeNull();
   });
 });

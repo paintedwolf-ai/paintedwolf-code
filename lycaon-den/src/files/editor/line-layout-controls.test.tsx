@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -85,6 +86,7 @@ describe("line layout controls", () => {
     }
     for (const mode of ["off", "wrap", "pretty"] as const) {
       seedStockFrame({ lineLayout: mode });
+      flush();
       const view = buildAppMenuSpec({ platform: "linux" }).find((section) => section.menu === "view");
       const pullOuts = (view?.groups ?? []).flat().filter((item) => item.submenu);
       expect(pullOuts).toHaveLength(1);
@@ -112,17 +114,20 @@ describe("line layout controls", () => {
     const view = renderStatus();
 
     fireEvent.click(view.getByTestId("files-editor-layout-pretty"));
+    flush();
     expect(editorLineLayoutPref()).toBe("pretty");
     expect(pressed(view, "pretty")).toBe("true");
     expect(editorWordWrapPref()).toBe(false);
 
     fireEvent.click(view.getByTestId("files-editor-layout-wrap"));
+    flush();
     expect([editorPrettyPref(), editorWordWrapPref()]).toEqual([false, true]);
     expect(pressed(view, "wrap")).toBe("true");
 
     await saveEditorLineLayout("pretty");
     expect(editorWordWrapPref()).toBe(true);
     fireEvent.click(view.getByTestId("files-editor-layout-off"));
+    flush();
     expect([editorPrettyPref(), editorWordWrapPref()]).toEqual([false, false]);
     expect(pressed(view, "off")).toBe("true");
   });

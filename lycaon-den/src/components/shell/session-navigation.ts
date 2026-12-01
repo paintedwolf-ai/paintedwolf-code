@@ -1,4 +1,4 @@
-import { createEffect, createMemo } from "solid-js";
+import { createEffect, createMemo, untrack } from "solid-js";
 import { chatListSortPref } from "../../settings/chat/chat-list-prefs.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import { beginSessionSnapshotRead } from "../../api/session-snapshot-refresh.ts";
@@ -34,12 +34,12 @@ export function createSessionNavigation(options: Pick<ShellScope,
   focusComposer: () => void;
   openRunning?: () => void;
 }) {
-  // Refresh chat inventory with project and connection state.
-  createEffect(() => {
-    options.projectSessions.setProject(options.shell.state.activeProjectId ?? null);
+  // Keep the sidebar inventory bound to the current project and order.
+  createEffect(() => options.shell.state.activeProjectId, (projectId) => {
+    untrack(() => options.projectSessions.setProject(projectId));
   });
-  createEffect(() => {
-    options.projectSessions.setSort(chatListSortPref());
+  createEffect(chatListSortPref, (sort) => {
+    untrack(() => options.projectSessions.setSort(sort));
   });
 
   const activeChatScope = createMemo(() => {

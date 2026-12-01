@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { getBackgroundProcessText, prepareBackgroundProcessOutput, subscribeBackgroundProcessStore } from "../../chat/tool/background-process-store.ts";
 import type { ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
@@ -15,11 +15,10 @@ export function useChatProcessText(
   });
   const [text, setText] = createSignal("");
   let refresh: (() => void) | undefined;
-  createEffect(() => {
-    const processId = handle(), sessionId = session(), connection = client();
+  createEffect(() => ({ processId: handle(), sessionId: session(), connection: client(), freeze: pretty() }),
+    ({ processId, sessionId, connection, freeze }) => {
     setText("");
     if (!processId) return;
-    const freeze = pretty();
     let frozen = false, current = true;
     const receive = () => {
       if (!current || frozen) return;
@@ -40,7 +39,7 @@ export function useChatProcessText(
     const unsubscribe = subscribeBackgroundProcessStore(receive, () => ({ sessionId, processId }));
     refresh = prepare;
     prepare();
-    onCleanup(() => { current = false; refresh = undefined; unsubscribe(); });
+    return () => { current = false; refresh = undefined; unsubscribe(); };
   });
   return { text, refresh: () => refresh?.() };
 }

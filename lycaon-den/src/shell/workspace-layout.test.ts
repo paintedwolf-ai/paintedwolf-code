@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRoot, createComputed } from "solid-js";
+import { createEffect, createRoot, flush } from "solid-js";
 import { PANE_HIDDEN_PX } from "../layout/drag-to-hide.ts";
 import { EMPTY_APP_STATE_V1 } from "../../shared/app-state-types.ts";
 import { beginListColumnResize, beginListPaneResize, listPanePrefs } from "../list/list-layout.ts";
@@ -91,11 +91,11 @@ describe("layout contracts", () => {
       layout: { navWidthPx: 420 },
     });
     syncLayoutFromSnapshot();
-    setLayoutViewportWidth(600);
+    flush(() => setLayoutViewportWidth(600));
     expect(effectiveNavWidthPx()).toBe(270);
     expect(preferredNavWidthPx()).toBe(420);
 
-    setLayoutViewportWidth(1200);
+    flush(() => setLayoutViewportWidth(1200));
     expect(effectiveNavWidthPx()).toBe(420);
   });
 
@@ -135,16 +135,23 @@ describe("layout contracts", () => {
   it("never publishes a persisted-width rebound when committing a live resize", () => {
     setLayoutViewportWidth(1200);
     const observed: number[] = [];
-    createRoot((dispose) => {
-      createComputed(() => observed.push(effectiveNavWidthPx()));
+    const baseline = effectiveNavWidthPx();
+    const dispose = createRoot((dispose) => {
+      createEffect(effectiveNavWidthPx, (width) => { observed.push(width); });
+      return dispose;
+    });
+    try {
+      flush();
       const session = beginNavWidthResize();
-      session.preview(410);
+      flush(() => session.preview(410));
+      expect(observed).toEqual([baseline, 410]);
       observed.length = 0;
-      session.commit();
+      flush(() => session.commit());
       expect(effectiveNavWidthPx()).toBe(410);
       expect(observed.every((width) => width === 410)).toBe(true);
+    } finally {
       dispose();
-    });
+    }
   });
 
   it("persists the launch companion and clears it back to chat only", async () => {
@@ -372,15 +379,15 @@ describe("split column state", () => {
   });
 
   it("goes back to the conversation when the project changes", () => {
-    setSplitProjectId("p1");
-    setSplitFocusRegion("stage");
+    flush(() => setSplitProjectId("p1"));
+    flush(() => setSplitFocusRegion("stage"));
     expect(currentSplitFocusRegion()).toBe("stage");
 
-    setSplitProjectId("p1");
+    flush(() => setSplitProjectId("p1"));
     expect(currentSplitFocusRegion()).toBe("stage");
 
     // Column focus is per project.
-    setSplitProjectId("p2");
+    flush(() => setSplitProjectId("p2"));
     expect(currentSplitFocusRegion()).toBe("chat");
   });
 

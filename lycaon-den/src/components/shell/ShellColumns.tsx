@@ -1,4 +1,5 @@
-import { For, Show, onCleanup, type JSX } from "solid-js";
+import { For, Show, onCleanup } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
 import type { OpenWorkerOptions } from "../../chat/worker/workers-model.ts";
 import { tauriDragRegionProps } from "../../platform/runtime.ts";
@@ -35,7 +36,7 @@ const STAGE_ENTRY_PRIORITY = [
   "[tabindex='0']",
 ] as const;
 
-export function ShellStageColumn(props: {
+type ShellStageColumnProps = {
   /** Retained surfaces keep the column mounted during handoff. */
   occupied: boolean;
   stageId: ContextNavItemId | null;
@@ -56,7 +57,17 @@ export function ShellStageColumn(props: {
   preparation: Preparation | undefined;
   onReady: (key: string, generation?: number) => void;
   children: (surfaceKey: string) => JSX.Element;
-}) {
+};
+
+export function ShellStageColumn(props: ShellStageColumnProps) {
+  return (
+    <Show when={props.occupied || props.stack.keys().length > 0}>
+      <MountedShellStageColumn {...props} />
+    </Show>
+  );
+}
+
+function MountedShellStageColumn(props: ShellStageColumnProps) {
   const focusClaim = {};
   onCleanup(() => releaseFocusRegion("context", focusClaim));
   const sessionTabs = {
@@ -80,68 +91,59 @@ export function ShellStageColumn(props: {
     ),
   };
   return (
-    <Show when={props.occupied || props.stack.keys().length > 0}>
-      <div
-        class="den-shell-stage--pane den-shell-stage"
-        data-stage={props.stageId}
-        tabindex="-1"
-        ref={(el) => {
-          if (el) {
-            registerFocusRegion("context", el, focusClaim);
-            const onFocus = () => {
-              if (!isRegionEntry(el)) return;
-              // Stage content, never the title-bar chrome above it.
-              const main = el.querySelector<HTMLElement>(":scope > .den-shell-main");
-              if (main) regionEntryTarget(main, STAGE_ENTRY_PRIORITY)?.focus();
-            };
-            el.addEventListener("focus", onFocus);
-            onCleanup(() => el.removeEventListener("focus", onFocus));
-          } else {
-            releaseFocusRegion("context", focusClaim);
-          }
-        }}
+    <div
+      class="den-shell-stage--pane den-shell-stage"
+      data-stage={props.stageId}
+      tabindex="-1"
+      ref={(el) => registerFocusRegion("context", el, focusClaim)}
+      onFocus={(event) => {
+        const el = event.currentTarget;
+        if (!isRegionEntry(el)) return;
+        // Stage content, never the title-bar chrome above it.
+        const main = el.querySelector<HTMLElement>(":scope > .den-shell-main");
+        if (main) regionEntryTarget(main, STAGE_ENTRY_PRIORITY)?.focus();
+      }}
+    >
+      <header
+        class="den-shell-header"
+        {...nativeWindowEdgeAttributes(props.windowEdges)}
+        {...chromeProps()}
+        {...tauriDragRegionProps()}
       >
-        <header
-          class="den-shell-header"
-          {...nativeWindowEdgeAttributes(props.windowEdges)}
-          {...chromeProps()}
-          {...tauriDragRegionProps()}
-        >
-          {/* Title-bar restore controls preserve the stage position. */}
-          <ShellHeaderTitlebar
-            back={props.back}
-            edges={props.edges}
-            windowEdges={props.windowEdges}
-            sessionTabs={sessionTabs}
-          />
-        </header>
-        <main class="den-shell-main" aria-label="Stage">
-          {props.notifications}
-          <div class="den-resident-host">
-            <For each={props.stack.keys()}>
-              {(key) => (
-                <ResidentSurface
-                  surfaceKey={key}
-                  presence={props.stack.presence(key)}
-                  retained={
-                    props.stack.pending() !== null &&
-                    props.stack.presence(key) === "active"
-                  }
-                  onReady={props.onReady}
-                  onWithdrawn={props.stack.withdraw}
-                  waitingVisible={props.waitingVisible}
-                  preparation={props.preparation}
-                >
-                  <StageErrorBoundary stage={`stage:${key}`}>
-                    {props.children(key)}
-                  </StageErrorBoundary>
-                </ResidentSurface>
-              )}
-            </For>
-          </div>
-        </main>
-      </div>
-    </Show>
+        {/* Title-bar restore controls preserve the stage position. */}
+        <ShellHeaderTitlebar
+          back={props.back}
+          edges={props.edges}
+          windowEdges={props.windowEdges}
+          sessionTabs={sessionTabs}
+        />
+      </header>
+      <main class="den-shell-main" aria-label="Stage">
+        {props.notifications}
+        <div class="den-resident-host">
+          <For each={props.stack.keys()}>
+            {(key) => (
+              <ResidentSurface
+                surfaceKey={key}
+                presence={props.stack.presence(key)}
+                retained={
+                  props.stack.pending() !== null &&
+                  props.stack.presence(key) === "active"
+                }
+                onReady={props.onReady}
+                onWithdrawn={props.stack.withdraw}
+                waitingVisible={props.waitingVisible}
+                preparation={props.preparation}
+              >
+                <StageErrorBoundary stage={`stage:${key}`}>
+                  {props.children(key)}
+                </StageErrorBoundary>
+              </ResidentSurface>
+            )}
+          </For>
+        </div>
+      </main>
+    </div>
   );
 }
 

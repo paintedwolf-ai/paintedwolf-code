@@ -1,6 +1,6 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { SearchReplacePreview, type ReplaceApplySummary } from "./SearchReplacePreview.tsx";
 import type { FileBatchReport } from "../../files/commands/file-mutations.ts";
@@ -27,7 +27,9 @@ it("keeps revert state with its batch, including late completions", async () => 
   fireEvent.click(assertNamedControl(screen.getByTestId("search-replace-revert"), "button"));
   await waitFor(() => expect(revert).toHaveBeenCalledTimes(1));
   setCurrent(null);
+  flush();
   setCurrent(summary("b"));
+  flush();
   expect(assertNamedControl(screen.getByTestId("search-replace-revert"), "button").hasAttribute("disabled")).toBe(false);
   finish({ ok: 1, skipped: [], undos: [] });
   await Promise.resolve();
@@ -37,7 +39,9 @@ it("keeps revert state with its batch, including late completions", async () => 
   finish({ ok: 1, skipped: [], undos: [] });
   await waitFor(() => expect(screen.getByTestId("search-replace-revert-report").textContent).toContain("Reverted 1 file"));
   setCurrent(null);
+  flush();
   setCurrent(summary("c"));
+  flush();
   expect(screen.queryByTestId("search-replace-revert-report")).toBeNull();
   expect(assertNamedControl(screen.getByTestId("search-replace-revert"), "button").hasAttribute("disabled")).toBe(false);
 });

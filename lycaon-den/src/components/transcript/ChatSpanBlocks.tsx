@@ -56,25 +56,23 @@ export function ChatSpanBlocks(props: Props) {
   let announcementState: TranscriptAnnouncementState | undefined;
   let announcementEpoch = 0;
 
-  createEffect(() => {
-    const next = advanceTranscriptAnnouncement(
-      announcementState,
-      props.sessionId,
-      props.messages,
-    );
-    announcementState = next.state;
-    if (!next.announcement) {
-      announcementEpoch += 1;
+  createEffect(
+    () => advanceTranscriptAnnouncement(announcementState, props.sessionId, props.messages),
+    (next) => {
+      announcementState = next.state;
+      if (!next.announcement) {
+        announcementEpoch += 1;
+        setAnnouncement("");
+        return;
+      }
+      const epoch = ++announcementEpoch;
       setAnnouncement("");
-      return;
-    }
-    const epoch = ++announcementEpoch;
-    setAnnouncement("");
-    queueMicrotask(() => {
-      if (epoch !== announcementEpoch) return;
-      setAnnouncement(next.announcement ?? "");
-    });
-  });
+      queueMicrotask(() => {
+        if (epoch !== announcementEpoch) return;
+        setAnnouncement(next.announcement ?? "");
+      });
+    },
+  );
   onCleanup(() => {
     announcementEpoch += 1;
   });

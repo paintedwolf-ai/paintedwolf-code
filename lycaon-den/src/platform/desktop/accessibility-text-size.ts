@@ -22,18 +22,32 @@ export const LINUX_TEXT_SCALING_CATEGORY = "linux-text-scaling-factor";
 
 let operatingSystemTextScale = 1;
 let productTextScale = 1;
-const [effectiveTextScale, setEffectiveTextScale] = createSignal(1);
-const [hostTextSizeCategory, setHostTextSizeCategory] = createSignal("default");
-export { effectiveTextScale, hostTextSizeCategory };
+let currentTextScale = 1;
+let currentTextSizeCategory = "default";
+const [scale, publishScale] = createSignal(currentTextScale);
+const [category, publishCategory] = createSignal(currentTextSizeCategory);
+
+export function effectiveTextScale(): number {
+  scale();
+  return currentTextScale;
+}
+
+export function hostTextSizeCategory(): string {
+  category();
+  return currentTextSizeCategory;
+}
+
+function setHostTextSizeCategory(next: string): void {
+  currentTextSizeCategory = next;
+  publishCategory(next);
+}
 
 /** Apply the composed operating-system and product reading scale. */
 function applyEffectiveTextScale(): void {
   if (typeof document === "undefined") return;
-  document.documentElement.style.setProperty(
-    "--den-text-scale",
-    String(operatingSystemTextScale * productTextScale),
-  );
-  setEffectiveTextScale(operatingSystemTextScale * productTextScale);
+  currentTextScale = operatingSystemTextScale * productTextScale;
+  document.documentElement.style.setProperty("--den-text-scale", String(currentTextScale));
+  publishScale(currentTextScale);
   // Layout bands resolve rem thresholds against the updated root font size.
   refreshLayoutBands();
 }

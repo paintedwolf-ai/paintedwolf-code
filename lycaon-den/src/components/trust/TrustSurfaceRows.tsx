@@ -27,9 +27,11 @@ export function TrustSurfaceRows(props: Props) {
                   checked={surface.project_enabled}
                   disabled={!surface.device_enabled || props.savingId === surface.id}
                   data-testid={`${props.testIdPrefix}-toggle-${surface.id}`}
-                  onChange={(event) =>
-                    props.onToggle(surface.id, event.currentTarget.checked)
-                  }
+                  onChange={(event) => {
+                    const enabled = event.currentTarget.checked;
+                    event.currentTarget.checked = surface.project_enabled;
+                    props.onToggle(surface.id, enabled);
+                  }}
                 >
                   <span class="sr-only">{surface.label}</span>
                 </DenCheckbox>

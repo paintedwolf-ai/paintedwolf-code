@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import "../../test/document-outbox-fixture.ts";
 import { PROJECT, ROOTS, resetProjectFilesViewTest, PROJECT_SOURCE_IDENTITY, waitForFilesStageReady, deferred } from "./project-files-view-test-harness.ts";
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
@@ -52,6 +53,7 @@ describe("ProjectFilesView stage chrome", () => {
         {},
       ),
     );
+    flush();
 
     const review = screen.getByTestId("files-pane-review");
     expect(review.getAttribute("aria-pressed")).toBe("true");
@@ -81,6 +83,7 @@ describe("ProjectFilesView stage chrome", () => {
       treeFrame.classList.contains("den-files-tree-body__pane--hidden"),
     ).toBe(false);
     fireEvent.click(screen.getByTestId("files-pane-review"));
+    flush();
     expect(screen.getByTestId("files-pane-review").getAttribute("aria-pressed")).toBe(
       "true",
     );
@@ -94,6 +97,7 @@ describe("ProjectFilesView stage chrome", () => {
     expect(screen.getByTestId("files-editor-toolbar-empty")).toBe(toolbar);
     expect(screen.getByTestId("files-root-summary")).toBe(summary);
     fireEvent.click(screen.getByTestId("files-pane-files"));
+    flush();
     expect(
       treeFrame.classList.contains("den-files-tree-body__pane--hidden"),
     ).toBe(false);
@@ -168,6 +172,7 @@ describe("ProjectFilesView stage chrome", () => {
 
     await showOld();
     fireEvent.click(screen.getByTestId("file-version-exit"));
+    flush();
     await waitFor(() => {
       expect(selectedFileVersion(PROJECT, key)).toBeNull();
       expect(screen.queryByTestId("file-version-exit")).toBeNull();
@@ -242,6 +247,7 @@ describe("ProjectFilesView stage chrome", () => {
     if (!view) throw new Error("historical editor view was unavailable");
     view.dispatch({ selection: { anchor: view.posAtDOM(mark) + 1 } });
     fireEvent.contextMenu(mark, { clientX: 10, clientY: 10 });
+    flush();
 
     expect(await screen.findByTestId("files-ctx-editor-secret-fact")).toBeTruthy();
     expect(screen.queryByTestId("files-ctx-editor-track-secret")).toBeNull();
@@ -292,6 +298,7 @@ describe("ProjectFilesView stage chrome", () => {
     ));
 
     fireEvent.click(await screen.findByTestId("file-version-trigger"));
+    flush();
     expect(listProjectSourceVersions).toHaveBeenCalledWith(
       PROJECT,
       { fileId: "file-main" },
@@ -407,6 +414,7 @@ describe("ProjectFilesView stage chrome", () => {
     ));
 
     fireEvent.click(await screen.findByTestId("file-version-trigger"));
+    flush();
     versions.resolve({
       file_id: "file-main",
       current: { state: "content", sha256: "current-sha" },
@@ -539,7 +547,9 @@ describe("ProjectFilesView stage chrome", () => {
     const selected = rows.find((row) => row.textContent?.includes("b.ts"));
     expect(selected).toBeTruthy();
     fireEvent.click(selected!);
+    flush();
     fireEvent.click(screen.getByTestId("walk-button"));
+    flush();
 
     await waitFor(() => expect(walkState(PROJECT).status).toBe("ready"));
     expect(walkState(PROJECT).walk.steps).toHaveLength(2);
@@ -571,6 +581,7 @@ describe("ProjectFilesView stage chrome", () => {
     tab.getBoundingClientRect = () => box(200);
     scroller.scrollLeft = 0;
     fireEvent.click(document.querySelector('[data-testid="step-bar-dot"][aria-current="step"]')!);
+    flush();
     await waitFor(() => expect(scroller.scrollLeft).toBe(200));
     await refreshWalk(PROJECT, client);
     for (let frame = 0; frame < 3; frame++) await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));

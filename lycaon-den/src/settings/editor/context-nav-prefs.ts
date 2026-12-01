@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createEditorPreference } from "./editor-preference.ts";
 import {
   CONTEXT_NAV_CATALOG,
   DEFAULT_CONTEXT_NAV_VISIBLE,
@@ -39,7 +39,7 @@ export function resolveContextNavVisible(
   return normalizeContextNavVisible(prefs.visible);
 }
 
-const [visibleIds, setVisibleIds] = createSignal<ContextNavItemId[]>([
+const [visibleIds, setVisibleIds] = createEditorPreference<ContextNavItemId[]>([
   ...DEFAULT_CONTEXT_NAV_VISIBLE,
 ]);
 

@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 // @vitest-environment jsdom
 import {
   deleteCharBackward,
@@ -242,6 +243,7 @@ describe("FilesEditor Source-Native Editable Pretty Integration (Decisions 004 &
     const view = getFilesEditorView(PROJECT, buf.key)!;
 
     void saveEditorLineLayout("pretty");
+    flush();
     expect(editorPrettyPref()).toBe(true);
 
     // 1. Constructing a transaction with `view.state.update(...)` without dispatching must not mutate `replica`:
@@ -304,6 +306,7 @@ describe("FilesEditor Source-Native Editable Pretty Integration (Decisions 004 &
 
     // Enable Pretty
     void saveEditorLineLayout("pretty");
+    flush();
     expect(editorPrettyPref()).toBe(true);
     expect(view.dom.querySelectorAll(".pw-pretty-break").length).toBeGreaterThan(3);
 
@@ -356,6 +359,7 @@ describe("FilesEditor Source-Native Editable Pretty Integration (Decisions 004 &
       language: "python",
     });
     void saveEditorLineLayout("pretty");
+    flush();
     const props = editorProps(buf);
     render(() => <FilesEditor {...props} />);
     const view = getFilesEditorView(PROJECT, buf.key)!;

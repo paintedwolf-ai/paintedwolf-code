@@ -1,4 +1,4 @@
-import { batch, createMemo, createSignal, type Accessor } from "solid-js";
+import { createMemo, createSignal, type Accessor } from "solid-js";
 import { loaded, loading, loadFailed, unloaded, valueOf, type LoadState } from "./load-state.ts";
 
 export const PROJECTION_READ_TIMEOUT_MS = 30_000;
@@ -46,7 +46,13 @@ export type ProjectionRecord<T> = {
 };
 
 function createProjectionRecord<T>(): ProjectionRecord<T> {
-  const [state, setState] = createSignal<LoadState<T>>(unloaded());
+  let currentState = unloaded<T>();
+  const [state, setState] = createSignal<LoadState<T>>(currentState);
+  const publishState = (next: LoadState<T>) => {
+    // A command can publish and then refresh before reactive observers settle.
+    currentState = next;
+    setState(next);
+  };
   const [cause, setCause] = createSignal<unknown>();
   let revision = 0;
   let fresh = false;
@@ -62,12 +68,12 @@ function createProjectionRecord<T>(): ProjectionRecord<T> {
     read(acquire) {
       if (disposed) return Promise.resolve(undefined);
       if (inflight) return inflight;
-      if (fresh) return Promise.resolve(record.value());
+      if (fresh) return Promise.resolve(valueOf(currentState));
       controller = new AbortController();
       const signal = controller.signal;
       const requestController = controller;
       const attempt = revision;
-      const before = state();
+      const before = currentState;
       let timedOut = false;
       const timeout = setTimeout(() => {
         timedOut = true;
@@ -80,7 +86,7 @@ function createProjectionRecord<T>(): ProjectionRecord<T> {
         detachAbort = () => signal.removeEventListener("abort", onAbort);
       });
       setCause(undefined);
-      setState(loading(state()));
+      publishState(loading(before));
       const request = Promise.resolve().then(() => {
         if (signal.aborted) throw signal.reason;
         return acquire(signal);
@@ -90,19 +96,19 @@ function createProjectionRecord<T>(): ProjectionRecord<T> {
           if (disposed || signal.aborted || revision !== attempt) return undefined;
           fresh = true;
           // A re-read that returns the same data keeps the displayed identity.
-          const retained = valueOf(state());
+          const retained = valueOf(currentState);
           const next = retained !== undefined && structurallyEqual(retained, value) ? retained : value;
-          setState(loaded(next));
+          publishState(loaded(next));
           return next;
         },
         (error: unknown) => {
           if (disposed || revision !== attempt) return undefined;
-          if (!signal.aborted || timedOut) batch(() => {
+          if (!signal.aborted || timedOut) {
             setCause(() => error);
-            setState(loadFailed(error, state()));
-          });
+            publishState(loadFailed(error, currentState));
+          }
           // Abandoned by its last holder: nothing failed, so show what was there.
-          else setState(before);
+          else publishState(before);
           return undefined;
         },
       ).then(async (value) => {
@@ -130,7 +136,7 @@ function createProjectionRecord<T>(): ProjectionRecord<T> {
       controller = undefined;
       inflight = undefined;
       setCause(undefined);
-      setState(loaded(value));
+      publishState(loaded(value));
     },
     retain() {
       references++;
@@ -180,10 +186,8 @@ export function createProjectionStore<T>(capacity = 64) {
       return record;
     },
     invalidate(key?: string) {
-      batch(() => {
-        if (key !== undefined) records.get(key)?.invalidate();
-        else for (const record of records.values()) record.invalidate();
-      });
+      if (key !== undefined) records.get(key)?.invalidate();
+      else for (const record of records.values()) record.invalidate();
     },
     clear() {
       for (const record of records.values()) record.dispose();

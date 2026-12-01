@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { extractCssRuleBlock } from "./css-contract.ts";
-import { extractClassHooksFromSource } from "../test/style-contracts/jsx-classes.ts";
+import { elementClassSites, extractClassHooksFromSource } from "../test/style-contracts/jsx-classes.ts";
 
 const denSrc = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -15,8 +15,9 @@ function readText(rel: string): string {
 
 // Match co-located hooks without relying on class order.
 function classesBesideHook(source: string, hook: string): string[] {
-  const attribute = source.match(new RegExp(`class="([^"]*\\b${hook}\\b[^"]*)"`));
-  return attribute?.[1]?.trim().split(/\s+/) ?? [];
+  return elementClassSites(source)
+    .filter(site => site.always.has(hook) || site.maybe.has(hook))
+    .flatMap(site => [...site.always]);
 }
 
 describe("domain layout CSS contracts", () => {

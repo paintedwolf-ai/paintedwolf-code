@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import { expect, it, vi } from "vitest";
 import App from "./App.tsx";
@@ -60,6 +61,7 @@ it("retires update listeners and rejects late callbacks when another App binds",
   expect(getRegisteredNoticeStore()).toBe(notices);
   expect(updates.mirrors.size).toBe(1);
   for (const listener of updates.mirrors) listener({ projectId: "mirror", sessionId: "binding", draft: "replacement", attachments: [], revision: 1 });
+  flush();
   expect(composerDraftForSession("binding")).toBe("replacement");
   updates.handlers[1]!();
   expect(disconnectAppBackend).toHaveBeenCalledOnce();

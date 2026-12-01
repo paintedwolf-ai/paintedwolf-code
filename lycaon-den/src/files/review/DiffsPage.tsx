@@ -1,4 +1,4 @@
-import { Show, batch, createEffect, createMemo, createSignal, getOwner, onCleanup, untrack } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, getOwner, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { DiffRowSource } from "../../components/source/diff/diff-row-source.ts";
@@ -35,7 +35,7 @@ import { createReaderFacts } from "../../components/source/reader/source-reader-
 import { editorDisplayPrefs } from "../../components/source/editor/editor-display-prefs.ts";
 import { diffWordWrapPref, saveDiffWordWrap } from "../../settings/appearance/display-prefs.ts";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
-import { bindLayoutBand, LAYOUT_BAND_SCALES } from "../../layout/layout-bands.ts";
+import { createLayoutBandRef, LAYOUT_BAND_SCALES } from "../../layout/layout-bands.ts";
 import { observeSurfaceFailure, type SurfaceFailureCopy } from "../../notices/surface-failure.ts";
 import { registerCommandHandler } from "../../shortcuts/dispatcher.ts";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
@@ -62,6 +62,7 @@ function writeCount(count: number): string {
 /** Virtualized view displaying all diffs in a comparison as a single document. */
 export function DiffsPage(props: Props) {
   const scope = getOwner();
+  const pageBand = createLayoutBandRef(LAYOUT_BAND_SCALES.diffsPage);
   const [host, setHost] = createSignal<HTMLDivElement>();
   const [error, setError] = createSignal<string>();
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
@@ -206,10 +207,8 @@ export function DiffsPage(props: Props) {
   }
 
   function foldEvery(open: boolean): void {
-    batch(() => {
-      setAllOpen(open);
-      setCollapsed(open ? new Set<string>() : new Set(sections().map((section) => section.key)));
-    });
+    setAllOpen(open);
+    setCollapsed(open ? new Set<string>() : new Set(sections().map((section) => section.key)));
   }
 
   function chooseRevision(key: string, revision: number | null): void {
@@ -231,7 +230,7 @@ export function DiffsPage(props: Props) {
   const reader = createDiffsReader({
     scope,
     sections,
-    prefs: displayPrefs,
+    prefs: () => untrack(displayPrefs, false),
     open: isOpen,
     revision: revisionOf,
     onReloading: (key, active) => {
@@ -274,13 +273,11 @@ export function DiffsPage(props: Props) {
   });
   onCleanup(() => reader.destroy());
 
-  createEffect(() => {
-    const parent = host();
-    if (!parent) return;
-    untrack(() => reader.mount(parent, facts));
+  createEffect(host, (parent) => {
+    if (parent) untrack(() => reader.mount(parent, facts), false);
   });
-  createEffect(() => { void sections(); void collapsed(); reader.refresh(); });
-  createEffect(() => { reader.prefs(displayPrefs()); });
+  createEffect(() => [sections(), collapsed()], () => { untrack(() => reader.refresh(), false); });
+  createEffect(displayPrefs, (prefs) => { untrack(() => reader.prefs(prefs), false); });
 
   const jumpToFile = (direction: 1 | -1) => {
     const list = sections();
@@ -301,11 +298,14 @@ export function DiffsPage(props: Props) {
 
   // Retained pages stay mounted; only the displayed one answers page commands.
   const presence = useResidentPresence();
-  createEffect(() => {
-    if (presence() !== "active") return;
-    onCleanup(registerCommandHandler("files.diffNextFile", () => jumpToFile(1)));
-    onCleanup(registerCommandHandler("files.diffPrevFile", () => jumpToFile(-1)));
-    onCleanup(registerCommandHandler("files.diffToggleCollapse", () => foldEvery(!allOpen())));
+  createEffect(presence, (current) => {
+    if (current !== "active") return;
+    const releases = [
+      registerCommandHandler("files.diffNextFile", () => jumpToFile(1)),
+      registerCommandHandler("files.diffPrevFile", () => jumpToFile(-1)),
+      registerCommandHandler("files.diffToggleCollapse", () => foldEvery(!allOpen())),
+    ];
+    return () => releases.forEach(release => release());
   });
 
   const comparisonIdentity = createMemo(() => {
@@ -315,19 +315,18 @@ export function DiffsPage(props: Props) {
     const lensComparisonOff = props.address.kind === "lens" ? lens().comparisonOff : undefined;
     return `${diffsAddressKey(props.address)}\u0000${copy().title}\u0000${sessionId}\u0000${lensScope}\u0000${lensComparisonOff}\u0000${markUserEdits()}`;
   });
-  createEffect(() => {
-    void comparisonIdentity();
+  createEffect(comparisonIdentity, () => {
     untrack(() => {
       setRevisions(new Map());
       setReloading(new Set<string>());
       foldEvery(true);
       reader.reset();
-    });
+    }, false);
   });
 
   return (
     <div
-      ref={(el) => bindLayoutBand(el, LAYOUT_BAND_SCALES.diffsPage)}
+      ref={pageBand}
       class="den-diffs-page"
       data-testid="diffs-page"
       data-address={props.address.kind}
@@ -373,7 +372,7 @@ export function DiffsPage(props: Props) {
           type="button"
           class="den-files-editor__status-toggle den-inset-icon-btn den-files-editor__status-wrap"
           data-testid="diffs-page-wrap-toggle"
-          aria-pressed={diffWordWrapPref()}
+          aria-pressed={diffWordWrapPref() ? "true" : "false"}
           onClick={() => void saveDiffWordWrap(!diffWordWrapPref())}
         >
           Wrap

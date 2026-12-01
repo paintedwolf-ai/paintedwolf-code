@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { render, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import type { ResidentPresence } from "./resident-surfaces.ts";
@@ -54,9 +54,11 @@ describe("createResidentActivity", () => {
     await Promise.resolve();
     expect(focus).not.toHaveBeenCalled();
     setPresence("idle");
+    flush();
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     expect(focus).not.toHaveBeenCalled();
     setPresence("active");
+    flush();
     await waitFor(() => expect(document.activeElement).toBe(target));
     view.unmount();
     target.remove();
@@ -74,8 +76,10 @@ describe("createResidentActivity", () => {
 
     expect(setup).toHaveBeenCalledTimes(1);
     setPresence("idle");
+    flush();
     expect(cleanup).toHaveBeenCalledTimes(1);
     setPresence("pending");
+    flush();
     expect(setup).toHaveBeenCalledTimes(2);
   });
 
@@ -96,9 +100,11 @@ describe("createResidentActivity", () => {
     ));
 
     setPresence("active");
+    flush();
     expect(setup).toHaveBeenCalledTimes(1);
     expect(cleanup).not.toHaveBeenCalled();
     setPresence("idle");
+    flush();
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
@@ -114,15 +120,19 @@ describe("createResidentActivity", () => {
 
     expect(document.activeElement).not.toBe(target());
     setPresence("pending");
+    flush();
     await Promise.resolve();
     expect(document.activeElement).not.toBe(target());
 
     setPresence("active");
+    flush();
     await waitFor(() => expect(document.activeElement).toBe(target()));
 
     setPresence("idle");
+    flush();
     target()?.blur();
     setPresence("active");
+    flush();
     await waitFor(() => expect(document.activeElement).toBe(target()));
   });
 
@@ -182,21 +192,18 @@ describe("createResidentActivity", () => {
   it("repairs focus lost to the document during the activating turn", async () => {
     const target = document.createElement("button");
     document.body.append(target);
-    const afterBlur = new Promise<Element | null>((resolve) => {
-      target.addEventListener("focus", () => {
-        // Lose focus before the pending paint confirmation, even on a busy host.
-        queueMicrotask(() => {
-          target.blur();
-          resolve(document.activeElement);
-        });
-      }, { once: true });
+    // Lose focus in the activating turn before the scheduled confirmation paint.
+    const afterBlur = new Promise<Element | null>(resolve => {
+      target.addEventListener("focus", () => queueMicrotask(() => {
+        target.blur();
+        resolve(document.activeElement);
+      }), { once: true });
     });
     render(() => (
       <ResidentPresenceProvider presence="active">
         <FocusProbe target={() => target} />
       </ResidentPresenceProvider>
     ));
-
     expect(await afterBlur).toBe(document.body);
     await waitFor(() => expect(document.activeElement).toBe(target));
     target.remove();

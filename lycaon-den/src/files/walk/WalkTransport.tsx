@@ -4,9 +4,8 @@ import {
   createSignal,
   onCleanup,
   createEffect,
-  onMount,
 } from "solid-js";
-import { Portal } from "solid-js/web";
+import { Portal } from "@solidjs/web";
 import {
   editorWalkControlsPlacement,
   saveEditorWalkControlsLocation,
@@ -58,9 +57,11 @@ export function WalkTransport(props: Props) {
   let drag: Drag | null = null;
   let resizeFrame: number | undefined;
   let resizeObserver: ResizeObserver | undefined;
-  let anchor!: HTMLSpanElement;
+  const [anchor, setAnchor] = createSignal<HTMLSpanElement>();
   const [floatingHost, setFloatingHost] = createSignal<HTMLElement>();
-  onMount(() => setFloatingHost(props.host ?? anchor.parentElement ?? undefined));
+  createEffect(anchor, (element) => {
+    setFloatingHost(element?.parentElement ?? undefined);
+  });
 
   const state = createMemo(() => {
     void tick();
@@ -81,9 +82,12 @@ export function WalkTransport(props: Props) {
       (turns ? ` · ${turns} new ${turns === 1 ? "turn" : "turns"}` : "");
   });
 
-  const revealAttrs = () => surfaceRevealDom(props.presentation);
-  createEffect(() => {
-    if (state().active) return;
+  const revealPresentation = createMemo(() => {
+    const { classList, "aria-busy": busy, "aria-hidden": hidden, ...attrs } = surfaceRevealDom(props.presentation);
+    return { classes: classList, attrs, busy, hidden };
+  });
+  createEffect(() => state().active, (active) => {
+    if (active) return;
     setDockTarget(false);
     setDragging(false);
     drag = null;
@@ -116,17 +120,17 @@ export function WalkTransport(props: Props) {
     };
   };
 
-  createEffect(() => {
-    const saved = editorWalkControlsPlacement();
+  createEffect(editorWalkControlsPlacement, (saved) => {
     setDocked(saved.placement === "docked");
     setPosition(saved.placement === "floating" ? saved.position ?? null : null);
   });
 
-  const saveLocation = () => {
-    const held = position();
-    void saveEditorWalkControlsLocation(docked()
+  const commitLocation = (dock: boolean, point: Point | null) => {
+    setDocked(dock);
+    setPosition(point);
+    void saveEditorWalkControlsLocation(dock
       ? { placement: "docked" }
-      : { placement: "floating", ...(held ? { position: held } : {}) });
+      : { placement: "floating", ...(point ? { position: point } : {}) });
   };
   const restoreLocation = () => {
     const saved = editorWalkControlsPlacement();
@@ -221,12 +225,8 @@ export function WalkTransport(props: Props) {
     setDockTarget(false);
     const target = event.currentTarget as HTMLButtonElement;
     target.releasePointerCapture?.(event.pointerId);
-    if (dock) {
-      setDocked(true);
-      setPosition(null);
-      queueMicrotask(() => target.focus({ preventScroll: true }));
-    }
-    if (completed) saveLocation();
+    if (dock) queueMicrotask(() => target.focus({ preventScroll: true }));
+    if (completed) commitLocation(dock, dock ? null : position());
     else restoreLocation();
   };
 
@@ -237,17 +237,13 @@ export function WalkTransport(props: Props) {
     };
     if (event.key === "Home") {
       event.preventDefault();
-      setDocked(false);
-      setPosition(null);
-      saveLocation();
+      commitLocation(false, null);
       retainFocus();
       return;
     }
     if (event.key === "End") {
       event.preventDefault();
-      setDocked(true);
-      setPosition(null);
-      saveLocation();
+      commitLocation(true, null);
       retainFocus();
       return;
     }
@@ -265,11 +261,10 @@ export function WalkTransport(props: Props) {
     event.preventDefault();
     const step = event.shiftKey ? KEYBOARD_LARGE_STEP_PX : KEYBOARD_STEP_PX;
     const held = position() ?? localPosition();
-    setDocked(false);
-    setPosition(
-      clamped({ x: held.x + direction.x * step, y: held.y + direction.y * step }),
-    );
-    saveLocation();
+    commitLocation(false, clamped({
+      x: held.x + direction.x * step,
+      y: held.y + direction.y * step,
+    }));
     retainFocus();
   };
 
@@ -291,21 +286,21 @@ export function WalkTransport(props: Props) {
 
   return (
     <>
-      <span ref={anchor} style={{ display: "none" }} aria-hidden="true" />
-      <Show when={floatingHost()}>
-        <Portal mount={docked() ? props.dockMount ?? floatingHost() : floatingHost()} ref={element => { element.style.display = "contents"; }}>
+      <span ref={setAnchor} style={{ display: "none" }} aria-hidden="true" />
+      <Show when={host()}>
+        <Portal mount={docked() ? props.dockMount ?? host() ?? undefined : host() ?? undefined} ref={(element: HTMLDivElement) => { element.style.display = "contents"; }}>
           <Show when={state().active}>
             <Show when={dockTarget()}><div class="den-walk-dock-target" style={{ bottom: `${dockInset()}px` }} aria-hidden="true" /></Show>
             <div
-              class="den-walk-transport"
-              {...revealAttrs()}
+              {...revealPresentation().attrs}
+              aria-busy={revealPresentation().busy ? "true" : "false"}
+              aria-hidden={revealPresentation().hidden ? "true" : "false"}
               ref={attachController}
-              classList={{
-                ...revealAttrs().classList,
+              class={["den-walk-transport", revealPresentation().classes, {
                 "den-walk-transport--positioned": position() !== null,
                 "den-walk-transport--docked": docked(),
                 "den-walk-transport--dragging": dragging(),
-              }}
+              }]}
               style={customPosition()}
               data-testid="walk-transport"
             >

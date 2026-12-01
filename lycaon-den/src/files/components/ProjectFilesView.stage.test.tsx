@@ -6,7 +6,7 @@ import { PROJECT, ROOTS, loadedBuffer, resetProjectFilesViewTest, sourceWorkspac
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { applyWebEngineFact } from "../../platform/desktop/webkit-atspi-workaround.ts";
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import type { ProjectRoot } from "../../api/types.ts";
@@ -41,6 +41,7 @@ describe("ProjectFilesView stage chrome", () => {
     const current = () => required(Object.values(projectFilesState(PROJECT).byKey).find(value => value.path === buffer.path));
     await waitFor(() => expect(editorReplica(current().documentId)).toBeDefined());
     setPresence("idle");
+    flush();
     expect(await suspendFileDocument(PROJECT, buffer.rootId, buffer.path, current().documentId ?? undefined)).toBe(true);
     await waitFor(() => expect(current().content.state).toBe("suspended"));
     expect(current().loading).toBe(false);
@@ -293,6 +294,7 @@ describe("ProjectFilesView stage chrome", () => {
     });
     setFilesActiveBuffer(PROJECT, first.key);
     setFilesActiveBuffer(PROJECT, second);
+    flush();
 
     const pane = screen.getByTestId("files-pane-presentation");
     expect(projectFilesState(PROJECT).activeKey).toBe(first.key);
@@ -305,7 +307,7 @@ describe("ProjectFilesView stage chrome", () => {
       expect(pane.querySelector("[data-retained]")?.getAttribute("data-retained"))
         .toBe("true"),
     );
-    expect((pane.querySelector("[data-retained]") as HTMLElement | null)?.inert)
+    expect((pane.querySelector("[data-retained]") as HTMLElement | null)?.hasAttribute("inert"))
       .toBe(true);
 
     nextSource.resolve({
@@ -347,7 +349,7 @@ describe("ProjectFilesView stage chrome", () => {
         getSourceWorkspace.mock.calls.length > 1
           ? "workspace-current"
           : "workspace-1",
-        roots(),
+        untrack(roots, false),
       ),
     );
     const client = stubFilesClient({
@@ -387,7 +389,7 @@ describe("ProjectFilesView stage chrome", () => {
     const base = getLycaonClient()!;
     const client = stubFilesClient({
       ...base,
-      getSourceWorkspace: vi.fn(async () => sourceWorkspace("workspace-1", roots())),
+      getSourceWorkspace: vi.fn(async () => sourceWorkspace("workspace-1", untrack(roots, false))),
     });
     render(() => (
       <ProjectFilesView
@@ -428,6 +430,7 @@ describe("ProjectFilesView stage chrome", () => {
     const before = tree.textContent;
     expect(before).toContain(ROOTS[0]!.label);
     setPresence("idle");
+    flush();
     setPresence("active");
     await waitFor(() => expect(getSourceWorkspace).toHaveBeenCalledTimes(2));
     expect(screen.getByTestId("files-tree")).toBe(tree);
@@ -520,7 +523,7 @@ describe("ProjectFilesView stage chrome", () => {
     await waitFor(() =>
       expect(content?.getAttribute("data-retained")).toBe("true"),
     );
-    expect(content?.inert).toBe(true);
+    expect(content?.hasAttribute("inert")).toBe(true);
     await waitFor(() => expect(browseProjectSource).toHaveBeenCalledWith(
       PROJECT, expect.anything(), "sess-b",
     ));
@@ -537,7 +540,7 @@ describe("ProjectFilesView stage chrome", () => {
     expect(screen.getByTestId("files-tree")).toBe(tree);
     expect(tree.textContent).not.toContain("first.ts");
     expect(content?.getAttribute("data-retained")).toBe("false");
-    expect(content?.inert ?? false).toBe(false);
+    expect(content?.hasAttribute("inert") ?? false).toBe(false);
   });
 
   it("keeps everything Files shows when another chat resolves to the same project checkout", async () => {
@@ -574,7 +577,7 @@ describe("ProjectFilesView stage chrome", () => {
 
     expect(screen.getByTestId("files-tree")).toBe(tree);
     expect(content?.getAttribute("data-retained")).toBe("false");
-    expect(content?.inert ?? false).toBe(false);
+    expect(content?.hasAttribute("inert") ?? false).toBe(false);
     expect(browseProjectSource).toHaveBeenCalledTimes(listings);
     expect(createSourceView).toHaveBeenCalledTimes(openedViews);
     expect(tree.textContent).toContain("shared.ts");

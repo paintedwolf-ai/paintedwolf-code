@@ -1,3 +1,5 @@
+export const TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT = "den:transcript-disclosure-layout";
+
 /** Marks a transcript disclosure card; `data-expanded` on it carries the committed open state. */
 const TRANSCRIPT_DISCLOSURE_ATTR = "data-transcript-disclosure";
 

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, onCleanup } from "solid-js";
+import { createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { hasPromptInFlight } from "../session/session-activity.ts";
@@ -26,7 +26,6 @@ export type PaintInterestOpts = {
 export function bindPaintInterestLiveStreams(opts: PaintInterestOpts): void {
   const targets = createMemo(
     () => paintedLiveTargets(opts),
-    [] as PaintedLiveTarget[],
     { equals: samePaintedLiveTargets },
   );
 
@@ -34,19 +33,20 @@ export function bindPaintInterestLiveStreams(opts: PaintInterestOpts): void {
     const client = opts.client();
     if (!client) return;
     const currentTargets = targets();
-    if (currentTargets.length === 0) return;
-
+    if (currentTargets.length) return { client, targets: currentTargets };
+  }, request => untrack(() => {
+    if (!request) return;
     const ac = new AbortController();
-    for (const target of currentTargets) {
+    for (const target of request.targets) {
       void followSessionLiveStream({
-        client,
+        client: request.client,
         appStore: opts.appStore,
         target,
         signal: ac.signal,
       }).catch(() => undefined);
     }
-    onCleanup(() => ac.abort());
-  });
+    return () => ac.abort();
+  }, false));
 }
 
 function paintedLiveTargets(opts: PaintInterestOpts): PaintedLiveTarget[] {

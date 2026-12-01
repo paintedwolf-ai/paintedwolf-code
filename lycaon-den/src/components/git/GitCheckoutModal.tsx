@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import type { GitWorktreeView } from "../../api/types.ts";
 import type { GitWorkspaceStatus } from "../../chat/actions/git-workspace-status.ts";
 import { createModalFocusTrap } from "../../platform/interaction/modal-focus-trap.ts";
@@ -44,10 +44,7 @@ export function GitCheckoutModal(props: {
       >
         <ChromeDragSurface class="den-dialog-backdrop__chrome-drag" />
         <div
-          ref={(el) => {
-            setModal(el);
-            onCleanup(() => setModal(undefined));
-          }}
+          ref={setModal}
           class="den-dialog git-checkout-dialog"
           role="dialog"
           aria-modal="true"
@@ -66,7 +63,7 @@ export function GitCheckoutModal(props: {
           </header>
           <form
             class="git-checkout-dialog__form"
-            aria-busy={props.pending}
+            aria-busy={props.pending ? "true" : "false"}
             onSubmit={(e) => {
               e.preventDefault();
               props.onSubmit();

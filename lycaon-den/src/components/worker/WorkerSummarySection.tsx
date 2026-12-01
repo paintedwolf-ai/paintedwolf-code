@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, type Accessor } from "solid-js";
+import { Show, createEffect, createMemo, untrack, type Accessor } from "solid-js";
 import type { WorkerTask } from "../../api/types.ts";
 import { BriefingEvidenceLink, BriefingSummary, type SummarySection } from "../../briefing/BriefingSummary.tsx";
 import { useBriefing, type BriefingTarget } from "../../briefing/briefing-live.ts";
@@ -43,7 +43,6 @@ export function WorkerSummarySection(props: Props) {
       if (!resultHandle || !fileSummariesSettingKnown() || !fileSummariesEnabled()) return null;
       return { profileId: "worker_result", ref: { result_handle: resultHandle } };
     },
-    null,
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
   );
   const view = useBriefing(project, target);
@@ -65,7 +64,9 @@ export function WorkerSummarySection(props: Props) {
     return [];
   });
   const reference = () => view().snapshot?.result?.evidence_ref;
-  createEffect(() => props.onPresence?.(sections().length > 0));
+  createEffect(() => sections().length > 0, (present) => {
+    untrack(() => props.onPresence?.(present));
+  });
   const body = () => (
     <>
       <BriefingSummary sections={sections()} recordId={reference()?.record_id ?? null} />

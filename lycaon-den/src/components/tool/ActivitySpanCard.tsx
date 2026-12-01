@@ -1,4 +1,5 @@
-import { Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
+import { Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { activitySpanEnterFadeKey, useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import {
   TranscriptDisclosurePanel,
@@ -69,12 +70,13 @@ function ActivitySpanWarmingEntryRow(props: {
     }
     return entry;
   };
+  const entryKey = untrack(() => warming().key, false);
   return (
     <IndexWarmingChicklet
       meta={warming().meta}
       layout={props.layout}
       sessionId={props.sessionId}
-      entryKey={warming().key}
+      entryKey={entryKey}
     />
   );
 }
@@ -154,10 +156,10 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
     return findMatchingActivityToolEntry(entries(), pinned.toolCallId, pinned.path)?.part.id;
   });
 
-  createEffect(() => {
-    const key = pinnedEntryKey();
-    if (key && open()) revealRow?.(key);
-  });
+  createEffect(
+    () => open() ? pinnedEntryKey() : undefined,
+    (key) => { if (key) untrack(() => revealRow?.(key), false); },
+  );
 
   const revealTool = (toolCallId: string, match: VirtualListMatch) => {
     const entry = findMatchingActivityToolEntry(entries(), toolCallId);
@@ -175,29 +177,29 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
     );
   };
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
-  createEffect(() => {
-    void findController.query();
-    void findController.isOpen();
-    restoreFind?.();
-    restoreFind = undefined;
-    setFindToolKey(undefined);
-  });
+  createEffect(
+    () => [findController.query(), findController.isOpen()] as const,
+    () => {
+      restoreFind?.();
+      restoreFind = undefined;
+      setFindToolKey(undefined);
+    },
+  );
   onCleanup(() => restoreFind?.());
-  createEffect(() => {
-    const host = hostEl();
+  createEffect(hostEl, (host) => {
     if (!host) return;
     const reveal = (event: Event) => {
       const match = (event as CustomEvent<VirtualListMatch>).detail;
       if (match.toolCallId) revealTool(match.toolCallId, match);
     };
     host.addEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal);
-    onCleanup(() => host.removeEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal));
+    return () => host.removeEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal);
   });
   const revealId = () => `activity-span-reveal:${disclosure.key ?? props.label}`;
   const collapsedToolCorpus = () =>
     entries().flatMap((entry) => (entry.kind === "tool" ? [toolPartFindCorpus(entry.part)] : [])).join("\n");
   bindFindRevealHost({
-    id: revealId(),
+    id: revealId,
     hostEl,
     isCollapsed: () => !open(),
     revealForFind: revealTemporarily,

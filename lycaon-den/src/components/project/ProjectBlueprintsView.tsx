@@ -112,7 +112,7 @@ export function ProjectBlueprintsView(props: Props) {
     createSignal<BlueprintListSortKey>("updated");
   const [listSortDir, setListSortDir] =
     createSignal<BlueprintListSortDir>("desc");
-  let selectAllRef: HTMLInputElement | undefined;
+  const [selectAllRef, setSelectAllRef] = createSignal<HTMLInputElement | undefined>(undefined, { ownedWrite: true });
 
   const blueprints = createSurfaceQuery({
     name: "project-blueprints",
@@ -151,8 +151,7 @@ export function ProjectBlueprintsView(props: Props) {
     return run ? run.total - run.pending.size : 0;
   };
 
-  createEffect(() => {
-    const alive = new Set(items().map((bp) => bp.path));
+  createEffect(() => new Set(items().map((bp) => bp.path)), (alive) => {
     setSelected((prev) => {
       let changed = false;
       const next = new Set<string>();
@@ -173,11 +172,8 @@ export function ProjectBlueprintsView(props: Props) {
     });
   });
 
-  createEffect(() => {
-    const el = selectAllRef;
-    if (!el) return;
-    const some = selectedCount() > 0;
-    el.indeterminate = some && !allSelected();
+  createEffect(() => [selectAllRef(), selectedCount() > 0 && !allSelected()] as const, ([input, indeterminate]) => {
+    if (input) input.indeterminate = indeterminate;
   });
 
   const toggleListSort = (key: BlueprintListSortKey) => {
@@ -373,7 +369,7 @@ export function ProjectBlueprintsView(props: Props) {
     <div
       class="project-blueprints-view"
       data-testid="project-blueprints-view"
-      aria-busy={resourcesPending()}
+      aria-busy={resourcesPending() ? "true" : "false"}
     >
       <BrowseStagePanel
         back={props.back}
@@ -467,7 +463,7 @@ export function ProjectBlueprintsView(props: Props) {
                 <div class="den-list-head">
                   <label class="project-list-check">
                     <DenCheckboxControl
-                      ref={selectAllRef}
+                      ref={setSelectAllRef}
                       checked={allSelected()}
                       aria-label="Select all blueprints"
                       data-testid="project-blueprints-select-all"
@@ -476,10 +472,9 @@ export function ProjectBlueprintsView(props: Props) {
                   </label>
                   <button
                     type="button"
-                    class="den-list-sort"
-                    classList={{
+                    class={["den-list-sort", {
                       "den-list-sort--active": listSortKey() === "title",
-                    }}
+                    }]}
                     aria-sort={
                       listSortKey() === "title"
                         ? listSortDir() === "asc"
@@ -498,11 +493,10 @@ export function ProjectBlueprintsView(props: Props) {
                   <span class="den-blueprints-list-head-kind">Kind</span>
                   <button
                     type="button"
-                    class="den-list-sort den-list-sort--activity"
-                    classList={{
+                    class={["den-list-sort den-list-sort--activity", {
                       "den-list-sort--active":
                         listSortKey() === "updated",
-                    }}
+                    }]}
                     aria-sort={
                       listSortKey() === "updated"
                         ? listSortDir() === "asc"
@@ -598,18 +592,17 @@ export function ProjectBlueprintsView(props: Props) {
                       const deleteFailure = () => deleteFailures().get(bp.path);
                       return (
                         <li
-                          aria-busy={pendingDelete() || undefined}
+                          aria-busy={pendingDelete() ? "true" : undefined}
                           data-testid="project-blueprint-row"
                           data-blueprint-path={bp.path}
                         >
                           <div
-                            class="den-blueprints-row"
-                            classList={{
+                            class={["den-blueprints-row", {
                               "den-blueprints-row--selected": isSelected(),
                               "den-blueprints-row--picking": picking(),
                               "den-blueprints-row--pending": pendingDelete(),
                               "den-blueprints-row--failed": Boolean(deleteFailure()),
-                            }}
+                            }]}
                           >
                             <label class="project-list-check">
                               <DenCheckboxControl
@@ -722,7 +715,7 @@ export function ProjectBlueprintsView(props: Props) {
                                 class="den-blueprints-row__menu-btn den-inset-icon-btn"
                                 aria-label="Blueprint actions"
                                 aria-haspopup="menu"
-                                aria-expanded={menuOpen()}
+                                aria-expanded={menuOpen() ? "true" : "false"}
                                 data-testid="project-blueprint-menu"
                                 disabled={busy() || deleting()}
                                 onPointerDown={(e) => {

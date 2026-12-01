@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, on } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
 import {
   appMenuOpenRequests,
   inWindowAppMenuItems,
@@ -30,7 +30,11 @@ export function AppMenuButton(props: { side: WindowChromeSide }) {
     return trigger && entries ? { anchor: trigger, entries, keyboard: fromKeyboard() } : null;
   };
   // F10 opens the menu like a menu bar, with its first entry current.
-  createEffect(on(appMenuOpenRequests, () => toggle(true), { defer: true }));
+  createEffect(appMenuOpenRequests, (requests, previous) => {
+    if (previous !== undefined && (requests - previous) % 2 !== 0) {
+      untrack(() => toggle(true));
+    }
+  }, { schedule: true });
 
   return (
     <>
@@ -40,7 +44,7 @@ export function AppMenuButton(props: { side: WindowChromeSide }) {
         tabindex="-1"
         aria-label="App menu"
         aria-haspopup="menu"
-        aria-expanded={items() !== null}
+        aria-expanded={items() !== null ? "true" : "false"}
         data-testid="window-app-menu"
         ref={(el) => {
           trigger = el;

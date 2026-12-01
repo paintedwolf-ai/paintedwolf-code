@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
 import type {
   ContributionChoice,
   ContributionCommand,
@@ -31,8 +31,19 @@ type Props = {
 
 export function ContributionCommandFlow(props: Props) {
   // A form keeps the editor target the person chose when opening it.
-  const invocationContext = commandInvokeContext(props.deps.projectId) ?? {};
-  const [answers, setAnswers] = createSignal<Record<string, unknown>>(props.initialAnswers ?? {});
+  const invocationContext = untrack(() => commandInvokeContext(props.deps.projectId), false) ?? {};
+  const initialAnswers = untrack(() => {
+    const values = { ...props.initialAnswers };
+    for (const field of props.command.input ?? []) {
+      if (field.default === undefined || values[field.id] !== undefined) continue;
+      values[field.id] = field.default;
+      for (const step of props.command.interaction?.steps ?? []) {
+        if (!predicateHolds(step, values)) delete values[step.id];
+      }
+    }
+    return values;
+  }, false);
+  const [answers, setAnswers] = createSignal<Record<string, unknown>>(initialAnswers);
   const [stepIndex, setStepIndex] = createSignal(0);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
@@ -142,22 +153,18 @@ export function ContributionCommandFlow(props: Props) {
     }
   };
 
-  onMount(() => {
-    for (const field of props.command.input ?? []) {
-      if (field.default !== undefined && answers()[field.id] === undefined) update(field.id, field.default);
-    }
-    if (props.autoSubmit || !(props.command.input?.length || props.command.interaction)) void invoke();
-    queueMicrotask(() => flowElement?.querySelector<HTMLElement>(
-      ".den-command-flow__body input, .den-command-flow__body select, .den-command-flow__body textarea, .den-command-flow__body button",
-    )?.focus());
+  createEffect(() => undefined, () => {
+    untrack(() => {
+      if (props.autoSubmit || !(props.command.input?.length || props.command.interaction)) void invoke();
+    }, false);
   });
   createEffect(() => {
     const count = steps().length;
-    if (count > 0 && stepIndex() >= count) setStepIndex(count - 1);
+    return count > 0 && stepIndex() >= count ? count - 1 : undefined;
+  }, (last) => {
+    if (last !== undefined) setStepIndex(last);
   });
-  createEffect(() => {
-    stepIndex();
-    output();
+  createEffect(() => [stepIndex(), output()], () => {
     queueMicrotask(() => flowElement?.querySelector<HTMLElement>(
       ".den-command-flow__result pre, .den-command-flow__body input, .den-command-flow__body select, .den-command-flow__body textarea, .den-command-flow__body button",
     )?.focus());
@@ -285,11 +292,11 @@ function StringListField(props: { value: unknown; onValue: (value: unknown) => v
   const parseList = (text: string) =>
     text.split("\n").map((entry) => entry.trim()).filter(Boolean);
   const external = () => (Array.isArray(props.value) ? (props.value as string[]) : []);
-  const [raw, setRaw] = createSignal(external().join("\n"));
-  let emittedSignature = JSON.stringify(external());
-  createEffect(() => {
+  const initial = untrack(external, false);
+  const [raw, setRaw] = createSignal(initial.join("\n"));
+  let emittedSignature = JSON.stringify(initial);
+  createEffect(external, (incoming) => {
     // Equivalent lists preserve the text being edited.
-    const incoming = external();
     const signature = JSON.stringify(incoming);
     if (signature === emittedSignature) return;
     emittedSignature = signature;

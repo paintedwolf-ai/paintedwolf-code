@@ -32,7 +32,7 @@ export type ArtifactDedupApi = {
   ) => () => void;
 };
 
-const ArtifactDedupContext = createContext<ArtifactDedupApi>();
+const ArtifactDedupContext = createContext<ArtifactDedupApi | null>(null);
 
 /** Per-face placement and lightbox openers for one transcript, over placements the transcript resolves once. */
 export function ArtifactDedupProvider(
@@ -102,12 +102,12 @@ export function ArtifactDedupProvider(
   };
 
   return (
-    <ArtifactDedupContext.Provider value={api}>
+    <ArtifactDedupContext value={api}>
       {props.children}
-    </ArtifactDedupContext.Provider>
+    </ArtifactDedupContext>
   );
 }
 
 export function useArtifactDedup(): ArtifactDedupApi | undefined {
-  return useContext(ArtifactDedupContext);
+  return useContext(ArtifactDedupContext) ?? undefined;
 }

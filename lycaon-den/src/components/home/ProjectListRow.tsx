@@ -38,8 +38,7 @@ export function ProjectListRow(props: Props) {
   return (
     <li data-testid={`project-list-row-${props.project.id}`}>
       <div
-        class="project-list-row"
-        classList={{ "project-list-row--selected": props.selected }}
+        class={["project-list-row", { "project-list-row--selected": props.selected }]}
       >
         <label class="project-list-check">
           <DenCheckboxControl
@@ -97,10 +96,9 @@ export function ProjectListRow(props: Props) {
         <span class="project-list-row__activity">{activity()}</span>
         <button
           type="button"
-          class="project-list-row__star den-inset-icon-btn"
-          classList={{ "project-list-row__star--on": props.project.starred }}
+          class={["project-list-row__star den-inset-icon-btn", { "project-list-row__star--on": props.project.starred }]}
           aria-label={props.project.starred ? "Unstar project" : "Star project"}
-          aria-pressed={props.project.starred}
+          aria-pressed={props.project.starred ? "true" : "false"}
           data-testid={`project-list-star-${props.project.id}`}
           onClick={() => props.onToggleStar(props.project.id, !props.project.starred)}
         >
@@ -112,7 +110,7 @@ export function ProjectListRow(props: Props) {
             class="project-list-row__menu-btn den-inset-icon-btn"
             aria-label="Project actions"
             aria-haspopup="menu"
-            aria-expanded={menuOpen()}
+            aria-expanded={menuOpen() ? "true" : "false"}
             data-testid={`project-list-menu-${props.project.id}`}
             ref={(element) => {
               menuTriggerEl = element;

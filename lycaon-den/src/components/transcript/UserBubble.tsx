@@ -110,9 +110,8 @@ export function UserBubble(props: {
     <div class="user-turn">
       <article
         ref={bindTranscriptEntry}
-        class="bubble bubble--user"
+        class={["bubble bubble--user", { "bubble--reserved": props.pending?.kind === "queue_send" }]}
         aria-label="You"
-        classList={{ "bubble--reserved": props.pending?.kind === "queue_send" }}
         data-testid={props.pending ? "pending-send-bubble" : "transcript-article-user"}
         data-operation-id={props.pending?.operationId}
         data-pending-kind={props.pending?.kind}
@@ -234,8 +233,7 @@ export function UserBubble(props: {
       </Show>
       <Show when={showFooter()}>
         <div
-          class="den-user-msg-footer"
-          classList={{ "den-user-msg-footer--actions": hasActionSlot() }}
+          class={["den-user-msg-footer", { "den-user-msg-footer--actions": hasActionSlot() }]}
         >
           <Show when={actions().length > 0}>
             <MessageActions

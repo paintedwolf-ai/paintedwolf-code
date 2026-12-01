@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
@@ -23,18 +23,20 @@ export function TurnWalkCard(props: Props) {
   const [summary, setSummary] = createSignal<SourceWalkTurnSummary | null>(
     untrack(() =>
       cachedWalkPreview(props.projectId.trim(), props.sessionId.trim(), props.messageId) ?? null,
-    ),
+    false),
   );
   createEffect(() => {
     const client = props.client;
     const projectId = props.projectId.trim();
     const sessionId = props.sessionId.trim();
-    if (!client || !projectId || !sessionId) {
+    if (client && projectId && sessionId) return { client, projectId, sessionId, messageId: props.messageId };
+  }, request => untrack(() => {
+    if (!request) {
       setSummary(null);
       return;
     }
-    onCleanup(subscribeWalkPreview(client, projectId, sessionId, props.messageId, setSummary));
-  });
+    return subscribeWalkPreview(request.client, request.projectId, request.sessionId, request.messageId, setSummary);
+  }, false));
 
   const prepare = () => {
     if (props.client && summary()) prepareWalk(props.client, props.projectId, props.sessionId, undefined, props.messageId);

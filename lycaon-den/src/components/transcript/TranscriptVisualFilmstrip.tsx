@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { ResidentPortal } from "../primitives/ResidentPortal.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import type { VisualArtifact } from "../../api/types.ts";
@@ -12,7 +12,7 @@ import {
 import {
   type FilmstripFrame,
 } from "../../chat/visual/filmstrip-zip.ts";
-import { filmstripCache } from "../../chat/visual/frame-archive-cache.ts";
+import { filmstripCache, type FrameArchiveLease } from "../../chat/visual/frame-archive-cache.ts";
 import { filmstripStepsFromToolOutput } from "../../chat/visual/filmstrip-steps.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { DenOverlay } from "../overlay/DenOverlay.tsx";
@@ -46,33 +46,50 @@ export function TranscriptVisualFilmstrip(props: Props) {
   const sessionId = () => props.sessionId?.trim() ?? "";
   const artifactId = () => props.artifact.id.trim();
   const stripCaption = () => props.artifact.caption?.trim() || "";
-  const skipIntro = visualArtifactIntroDone(artifactId());
-  createEffect(() => {
+  const skipIntro = untrack(() => visualArtifactIntroDone(artifactId()), false);
+  const canonical = createMemo(() => {
     const id = artifactId();
     const key = props.entryKey?.trim() ?? "";
-    if (!dedup || !id || !key) return;
-    const unregister = dedup.registerCanonical(id, key, () => setLightbox(true));
-    onCleanup(unregister);
+    if (dedup && id && key && dedup.isCanonicalEntry(id, key)) return { id, key };
+  }, { equals: (a, b) => a?.id === b?.id && a?.key === b?.key });
+  createEffect(canonical, target => {
+    if (dedup && target) {
+      return untrack(() => dedup.registerCanonical(target.id, target.key, () => setLightbox(true)), false);
+    }
   });
 
-  const media = createMemo(() => {
+  const request = createMemo(() => {
     const client = props.client;
     const sid = sessionId();
     const id = artifactId();
-    if (!client || !sid || !id) return null;
-    const lease = filmstripCache.acquire(client, sid, id);
-    onCleanup(() => lease.release());
-    return lease;
+    return client && sid && id ? { client, sid, id } : undefined;
+  }, { equals: (a, b) => a?.client === b?.client && a?.sid === b?.sid && a?.id === b?.id });
+  type Request = NonNullable<ReturnType<typeof request>>;
+  const [settled, setSettled] = createSignal<{ request: Request; lease: FrameArchiveLease<FilmstripFrame[]>; error?: unknown }>();
+  createEffect(request, target => {
+    if (!target) return;
+    let current = true;
+    const lease = filmstripCache.acquire(target.client, target.sid, target.id);
+    setSettled({ request: target, lease });
+    if (!lease.value) void lease.ready.then(
+      () => { if (current) setSettled({ request: target, lease }); },
+      error => { if (current) setSettled({ request: target, lease, error }); },
+    );
+    return () => {
+      current = false;
+      lease.release();
+    };
   });
-  const [framesResource] = createResource(media, (lease) => lease.value ?? lease.ready);
-  // Resource failures stay inside the artifact card.
-  useArtifactDeletion(artifactId, () => framesResource.error);
-  const framesFailed = () => framesResource.error !== undefined;
+  const currentResult = () => {
+    const result = settled();
+    return result?.request === request() ? result : undefined;
+  };
+  const framesError = () => currentResult()?.error;
+  useArtifactDeletion(artifactId, framesError);
+  const framesFailed = () => framesError() !== undefined;
   const frames = () => {
-    if (framesResource.error !== undefined) return undefined;
-    // Resource completion triggers a read of the current lease's frames.
-    framesResource();
-    return media()?.value;
+    const result = currentResult();
+    return result?.error === undefined ? result?.lease.value : undefined;
   };
 
   const steps = createMemo(() => {
@@ -91,13 +108,12 @@ export function TranscriptVisualFilmstrip(props: Props) {
   });
 
   createEffect(() => {
-    const list = frames();
-    if (!list?.length) return;
-    if (index() >= list.length) setIndex(0);
-  });
+    const count = frames()?.length ?? 0;
+    return count > 0 && index() >= count;
+  }, reset => { if (reset) setIndex(0); });
 
-  createEffect(() => {
-    if (!lightbox()) return;
+  createEffect(lightbox, open => {
+    if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -116,7 +132,7 @@ export function TranscriptVisualFilmstrip(props: Props) {
       }
     };
     window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   const active = (): FilmstripFrame | null => {
@@ -125,11 +141,10 @@ export function TranscriptVisualFilmstrip(props: Props) {
     return list[Math.min(index(), list.length - 1)] ?? null;
   };
 
-  createEffect(() => {
-    if ((frames()?.length ?? 0) > 0) {
-      markVisualArtifactIntroDone(artifactId());
-    }
-  });
+  createEffect(
+    () => (frames()?.length ?? 0) > 0 ? artifactId() : undefined,
+    id => { if (id) markVisualArtifactIntroDone(id); },
+  );
 
   const frameLabel = (fr: FilmstripFrame) => {
     const step = steps()[fr.index];
@@ -167,14 +182,18 @@ export function TranscriptVisualFilmstrip(props: Props) {
     moveRailSelection(next);
   };
 
+  const errorMessage = () => {
+    const error = framesError();
+    return error instanceof LycaonApiError && error.code === "artifact_deleted"
+      ? "This artifact was deleted." : "These capture steps could not be loaded.";
+  };
   const card = (
     <figure
-      class="den-transcript-visual den-transcript-visual--filmstrip"
-      classList={{
+      class={["den-transcript-visual den-transcript-visual--filmstrip", {
         "den-transcript-visual--prominent": !!props.prominent,
         "den-transcript-visual--ready": !!frames()?.length,
         "den-transcript-visual--instant": skipIntro,
-      }}
+      }]}
       data-testid="transcript-visual-filmstrip"
       data-artifact-id={artifactId()}
       data-artifact-canonical={props.entryKey?.trim() || artifactId()}
@@ -200,8 +219,7 @@ export function TranscriptVisualFilmstrip(props: Props) {
               role="status"
               data-testid="transcript-visual-filmstrip-error"
             >
-              {framesResource.error instanceof LycaonApiError && framesResource.error.code === "artifact_deleted"
-                ? "This artifact was deleted." : "These capture steps could not be loaded."}
+              {errorMessage()}
             </p>
           }
         >
@@ -220,7 +238,7 @@ export function TranscriptVisualFilmstrip(props: Props) {
               return fr ? `Enlarge ${frameLabel(fr)}` : "Enlarge filmstrip";
             })()}
             aria-haspopup="dialog"
-            aria-busy={!frames()?.length}
+            aria-busy={!frames()?.length ? "true" : "false"}
             disabled={!active()}
             onClick={() => setLightbox(true)}
           >
@@ -284,12 +302,11 @@ export function TranscriptVisualFilmstrip(props: Props) {
                   role="option"
                   tabindex={i() === index() ? 0 : -1}
                   data-filmstrip-index={i()}
-                  class="den-transcript-visual-filmstrip__step"
-                  classList={{
+                  class={["den-transcript-visual-filmstrip__step", {
                     "den-transcript-visual-filmstrip__step--active":
                       i() === index(),
-                  }}
-                  aria-selected={i() === index()}
+                  }]}
+                  aria-selected={i() === index() ? "true" : "false"}
                   aria-label={step()?.label || frameLabel(fr)}
                   onClick={() => setIndex(i())}
                 >

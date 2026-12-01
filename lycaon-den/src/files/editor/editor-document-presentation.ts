@@ -5,6 +5,7 @@ import type { SourceReaderHandle } from "../../components/source/reader/SourceRe
 import { editorReplica } from "../documents/editor-document.ts";
 import { EditorView } from "@codemirror/view";
 import { createEffect, onCleanup, untrack } from "solid-js";
+import { contributionFrame } from "../../contributions/contribution-store.ts";
 import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
 import { applyEditorCommandBridge, applyEditorDisplayPrefs } from "../../components/source/editor/codemirror-theme.ts";
 import { applyBufferReveal, hasPendingReveal } from "./files-editor-reveal.ts";
@@ -24,74 +25,64 @@ export function observeEditorDocumentPresentation(options: Pick<FilesEditorScope
   activeEditorView: () => EditorView | undefined;
 }) {
   createEffect(() => {
-    if (editorReplica(options.buffer().documentId)) return;
-    const draft = filesBufferText(options.buffer());
-    const v = options.currentView();
-    const known = getFilesEditorViewDoc(options.projectId(), options.buffer().key);
-    if (!v || draft === known) return;
-    if (isFilesEditorViewDocDirty(options.projectId(), options.buffer().key)) return;
-    if (options.buffer().loadError) return;
-    const live = v.state.doc.toString();
-    if (draft === live) {
-      settleFilesEditorView(options.projectId(), options.buffer().key);
-      return;
-    }
-    const head = Math.min(v.state.selection.main.head, draft.length);
-    settleFilesEditorView(options.projectId(), options.buffer().key);
-    v.dispatch({
-      changes: { from: 0, to: v.state.doc.length, insert: draft },
+    const buffer = options.buffer();
+    if (editorReplica(buffer.documentId) || buffer.loadError) return;
+    const view = options.editorView();
+    return view ? { view, draft: filesBufferText(buffer), projectId: options.projectId(), key: buffer.key } : undefined;
+  }, (current) => {
+    if (!current) return;
+    const { view, draft, projectId, key } = current;
+    if (draft === getFilesEditorViewDoc(projectId, key) || isFilesEditorViewDocDirty(projectId, key)) return;
+    const live = view.state.doc.toString();
+    settleFilesEditorView(projectId, key);
+    if (draft === live) return;
+    const head = Math.min(view.state.selection.main.head, draft.length);
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: draft },
       selection: { anchor: head },
     });
   });
 
   // Reveal targets are consumed once.
   createEffect(() => {
-    if (options.buffer().loading) return;
-    const reveal = options.buffer().revealLine;
-    const revealCol = options.buffer().revealColumn;
-    const revealFocus = options.buffer().revealFocus;
-    const reader = options.activeReaderHandle();
-    const v = options.activeEditorView();
-    if (!hasPendingReveal(options.buffer())) return;
+    const buffer = options.buffer();
+    if (buffer.loading || !hasPendingReveal(buffer)) return;
+    return {
+      projectId: options.projectId(), key: buffer.key, buffer, reveal: buffer.revealLine,
+      revealColumn: buffer.revealColumn, revealFocus: buffer.revealFocus,
+      reader: options.activeReaderHandle(), view: options.activeEditorView(),
+    };
+  }, (request) => {
+    if (!request) return;
+    const { projectId, key, buffer, reveal, revealColumn, revealFocus, reader, view } = request;
     if (reader) {
-      const key = untrack(() => options.buffer().key);
       if (reveal == null) reader.focus();
-      else {
-        void reader.revealLine(reveal, revealCol ?? undefined).then(() => {
-          // Delayed content takes focus only if it remains unclaimed.
-          if (revealFocus && (!document.activeElement || document.activeElement === document.body)) reader.focus();
-        });
-      }
-      clearFilesBufferReveal(options.projectId(), key);
-      return;
-    }
-    if (!v) return;
-    applyBufferReveal(v, options.buffer());
-    clearFilesBufferReveal(
-      options.projectId(),
-      untrack(() => options.buffer().key),
-    );
+      else void reader.revealLine(reveal, revealColumn ?? undefined).then(() => {
+        // Delayed content takes focus only if it remains unclaimed.
+        if (revealFocus && (!document.activeElement || document.activeElement === document.body)) reader.focus();
+      });
+    } else if (view) untrack(() => applyBufferReveal(view, buffer));
+    else return;
+    clearFilesBufferReveal(projectId, key);
   });
 
-  createEffect(() => {
-    const prefs = currentDisplayPrefs(options.buffer());
-    const view = options.currentView();
-    if (view && options.chromeReady()) {
-      applyEditorDisplayPrefs(view, prefs);
-    }
+  createEffect(() => ({
+    prefs: currentDisplayPrefs(options.buffer()),
+    view: options.chromeReady() ? options.editorView() : undefined,
+  }), ({ prefs, view }) => {
+    if (view) applyEditorDisplayPrefs(view, prefs);
   });
 
-  createEffect(() => {
-    const style = editorKeymapPref(), tabFocus = editorTabMovesFocusPref();
-    const view = options.editorView();
+  createEffect(() => ({
+    style: editorKeymapPref(), tabFocus: editorTabMovesFocusPref(), view: options.editorView(),
+  }), ({ style, tabFocus, view }) => {
     if (view) applyEditorEditingStyle(view, style, tabFocus);
   });
 
-  createEffect(() => {
-    const overrides = shortcutOverrides();
-    const view = options.currentView();
-    if (view) applyEditorCommandBridge(view, overrides);
-  });
+  createEffect(() => ({ frame: contributionFrame(), overrides: shortcutOverrides(), view: options.editorView() }),
+    ({ overrides, view }) => {
+      if (view) untrack(() => applyEditorCommandBridge(view, overrides), false);
+    });
 
 }
 
@@ -100,25 +91,24 @@ export function observeEditorDocumentMarks(options: Pick<FilesEditorScope, "proj
   deletedLines: () => ReturnType<typeof getDeletedLines>;
 }) {
   // Hunk rejection uses the saved file and waits for unsaved edits.
-  createEffect(() => {
-    const v = options.editorView();
-    if (!v) return;
-    const reject = options.rejectHunk();
-    setLineGutterRestoreHandler(v, !options.buffer().dirty && reject ? { onReject: reject } : null);
+  createEffect(() => ({
+    view: options.editorView(), reject: options.buffer().dirty ? undefined : options.rejectHunk(),
+  }), ({ view, reject }) => {
+    if (view) setLineGutterRestoreHandler(view, reject ? { onReject: reject } : null);
   });
 
-  createEffect(() => {
-    const v = options.editorView();
-    if (v) setScopeDeletedLines(v, options.deletedLines());
+  createEffect(() => ({ view: options.editorView(), deleted: options.deletedLines() }), ({ view, deleted }) => {
+    if (view) setScopeDeletedLines(view, deleted);
   });
 
   // Host screens replace secret marks; edits map their existing ranges.
   createEffect(() => {
-    const screen = filesEditorSecretScreen(options.buffer().key);
-    const view = getFilesEditorView(options.projectId(), options.buffer().key);
-    if (!view) return;
-    setSecretScreen(view, screen ?? null);
+    const key = options.buffer().key;
+    return { screen: filesEditorSecretScreen(key), view: options.editorView(),
+      projectId: options.projectId(), key };
+  }, ({ screen, view, projectId, key }) => {
+    const displayed = view ?? getFilesEditorView(projectId, key);
+    if (displayed) setSecretScreen(displayed, screen ?? null);
   });
   onCleanup(() => clearFilesEditorSecretScreen(options.buffer().key));
-
 }

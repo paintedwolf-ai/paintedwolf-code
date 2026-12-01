@@ -1,19 +1,20 @@
 import { createSignal } from "solid-js";
 
 /** Source history pairs this ID with the host path minus its leading slash. */
-const [outsideRoots, setOutsideRoots] = createSignal<ReadonlyMap<string, string>>(new Map());
+const outsideRoots = new Map<string, string>();
+const [outsideRootVersion, bumpOutsideRootVersion] = createSignal(0);
 
 export const OUTSIDE_ROOT_LABEL = "Outside project";
 
 export function recordOutsideRoot(projectId: string, rootId: string): void {
-  if (!rootId || outsideRoots().get(projectId) === rootId) return;
-  const next = new Map(outsideRoots());
-  next.set(projectId, rootId);
-  setOutsideRoots(next);
+  if (!rootId || outsideRoots.get(projectId) === rootId) return;
+  outsideRoots.set(projectId, rootId);
+  bumpOutsideRootVersion(value => value + 1);
 }
 
 export function outsideRootId(projectId: string): string | undefined {
-  return outsideRoots().get(projectId);
+  outsideRootVersion();
+  return outsideRoots.get(projectId);
 }
 
 export function isOutsideRoot(projectId: string, rootId: string | undefined): boolean {
@@ -21,7 +22,8 @@ export function isOutsideRoot(projectId: string, rootId: string | undefined): bo
 }
 
 export function isKnownOutsideRoot(rootId: string): boolean {
-  for (const id of outsideRoots().values()) if (id === rootId) return true;
+  outsideRootVersion();
+  for (const id of outsideRoots.values()) if (id === rootId) return true;
   return false;
 }
 

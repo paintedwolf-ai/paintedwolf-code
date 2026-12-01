@@ -1,5 +1,6 @@
-import { Show, createResource, createSignal, createUniqueId, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
+import { loaded, loadFailed, loading, valueOf, type LoadState } from "../../../store/load-state.ts";
 import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-trap.ts";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -60,18 +61,30 @@ export function IgnoreSecretDialog(props: Props) {
   let alive = true;
   onCleanup(() => { alive = false; });
   const [reason, setReason] = createSignal("");
-  const [rootId, setRootId] = createSignal(props.target.rootId ?? "");
+  const [rootId, setRootId] = createSignal(untrack(() => props.target.rootId) ?? "");
   const [expires, setExpires] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   let dialog: HTMLFormElement | undefined;
   const close = () => { if (!busy()) props.onClose(); };
   createModalFocusTrap(() => true, () => dialog, { onEscape: close });
-  const [review] = createResource(async () => {
-    const [project, value] = await Promise.all([props.client.getProject(props.target.projectId), props.target.value()]);
-    return { roots: project.roots, value };
+  type Review = { target: IgnoreSecretTarget; roots: Awaited<ReturnType<LycaonClient["getProject"]>>["roots"]; value: string };
+  const [review, setReview] = createSignal<LoadState<Review>>(loading());
+  createEffect(() => [props.client, props.target] as const, ([client, target]) => {
+    let current = true;
+    setReview(loading<Review>());
+    void Promise.all([client.getProject(target.projectId), target.value()]).then(([project, value]) => {
+      if (current) setReview(loaded({ target, roots: project.roots, value }));
+    }, (cause) => {
+      if (current) setReview(loadFailed<Review>(cause));
+    });
+    return () => { current = false; };
   });
-  const data = () => review.error ? undefined : review();
+  const data = () => {
+    const snapshot = valueOf(review());
+    return snapshot?.target === props.target ? snapshot : undefined;
+  };
+  const reviewLoading = () => review().state === "loading";
   const selectedRoot = () => rootId() || data()?.roots[0]?.id || "";
   const canSave = () => !!data() && !!reason().trim() && !!selectedRoot() && !busy();
   // The trap focuses the footer while the review is still loading, and the prepared surface
@@ -117,11 +130,11 @@ export function IgnoreSecretDialog(props: Props) {
           </header>
           <Scrollport class="den-dialog__body" contentClass="den-ignore-secret__body">
             <Show
-              when={!review.error}
+              when={review().state !== "error"}
               fallback={<p role="alert" class="den-ignore-secret__error">This value is no longer available for review. Open the detection again.</p>}
             >
-              <PreparedSurface name="secret-ignore-review" ready={() => !review.loading}>
-                <div class="den-ignore-secret__review" data-review={review.loading ? "loading" : "settled"}>
+              <PreparedSurface name="secret-ignore-review" ready={() => !reviewLoading()}>
+                <div class="den-ignore-secret__review" data-review={reviewLoading() ? "loading" : "settled"}>
                   <Show when={data()} keyed>{(current) => <>
                     <p class="den-ignore-secret__lede">Save a public example or fixture in the project’s ignore file.</p>
                     <DenField label="Exact public value" hint={valueShape(current.value)} hintId={valueHintId}>
@@ -162,8 +175,8 @@ export function IgnoreSecretDialog(props: Props) {
             </Show>
           </Scrollport>
           <footer class="den-dialog__footer">
-            <DenButton variant="ghost" disabled={busy()} onClick={close}>{review.error ? "Close" : "Cancel"}</DenButton>
-            <Show when={!review.error}>
+            <DenButton variant="ghost" disabled={busy()} onClick={close}>{review().state === "error" ? "Close" : "Cancel"}</DenButton>
+            <Show when={review().state !== "error"}>
               <DenButton variant="primary" type="submit" data-testid="ignore-secret-save" disabled={!canSave()}>{busy() ? "Saving…" : "Save project ignore"}</DenButton>
             </Show>
           </footer>

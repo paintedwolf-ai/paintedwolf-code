@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { stubClient } from "../../test/client-fixture.ts";
 import {
   resetSessionTranscriptChatTest,
@@ -94,11 +95,11 @@ describe("SessionTranscript preview and bubbles", () => {
     const spanToggle = document.querySelector<HTMLElement>(
       '[data-testid="activity-span-card"] > .den-transcript-disclosure-header',
     );
-    spanToggle?.click();
+    flush(() => spanToggle?.click());
     const cardToggle = document.querySelector<HTMLElement>(
       '[data-testid="action-card"] > .den-transcript-disclosure-header',
     );
-    cardToggle?.click();
+    flush(() => cardToggle?.click());
 
     const finalFrame = screen.getByTestId("live-preview-pane");
     const synthesis = screen.getByText("Synthesis after capture");
@@ -192,7 +193,7 @@ describe("SessionTranscript preview and bubbles", () => {
     expect(getByTestId("transcript-attachment-chip").textContent).toContain(
       "browser_nested_link_clicks.js",
     );
-    fireEvent.contextMenu(getByTestId("transcript-attachment-chip"));
+    flush(() => fireEvent.contextMenu(getByTestId("transcript-attachment-chip")));
     expect(screen.getByTestId("path-menu-reveal-tree")).toBeTruthy();
   });
 

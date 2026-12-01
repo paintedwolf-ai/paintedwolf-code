@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { disclosureToggle, isDisclosureOpen, expectSameCollapsedFace } from "../../test/transcript-disclosure-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
@@ -26,7 +27,7 @@ describe("CitationEvidenceChicklet", () => {
     const details = screen.getByTestId("citation-evidence-chicklet") as HTMLElement;
     expect(isDisclosureOpen(details)).toBe(false);
 
-    disclosureToggle(details).click();
+    flush(() => disclosureToggle(details).click());
     expect(isDisclosureOpen(details)).toBe(true);
     expect(screen.getByTestId("citation-grounding-panel")).toBeTruthy();
     expect(screen.getByText("Path citations")).toBeTruthy();
@@ -75,7 +76,8 @@ describe("CitationEvidenceChicklet", () => {
       return animation;
     });
 
-    summary.click();
+    flush(() => summary.click());
+    await Promise.resolve();
     expect(isDisclosureOpen(details)).toBe(true);
     expect(details.dataset.animating).toBe("true");
     expect(details.style.overflow).toBe("hidden");
@@ -94,7 +96,8 @@ describe("CitationEvidenceChicklet", () => {
     );
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-    summary.click();
+    flush(() => summary.click());
+    await Promise.resolve();
     expect(isDisclosureOpen(details)).toBe(true);
     expect(details.dataset.closing).toBe("true");
     expect(details.dataset.animating).toBe("true");

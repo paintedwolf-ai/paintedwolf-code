@@ -1,6 +1,7 @@
 import { RecoveryUpdates } from "./update/RecoveryUpdates.tsx";
 import { Show, createMemo, createSignal, onCleanup } from "solid-js";
-import type { Accessor, JSX } from "solid-js";
+import type { Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { LycaonApiError } from "../api/http.ts";
 import {
   criticalStopRecoveryLabel,
@@ -37,6 +38,7 @@ import { confirmDestructive } from "../platform/interaction/confirm-dialog.ts";
 import { saveStartupDiagnosticsBundle } from "../settings/system/diagnostics-export.ts";
 import type { AppStore } from "../store/app-state-model.ts";
 import { CriticalStop } from "./CriticalStop.tsx";
+import { ShowLatest } from "./primitives/ShowLatest.tsx";
 import { stopFactsLine } from "../platform/stop-facts.ts";
 import { WindowHost } from "./shell/WindowHost.tsx";
 import { DenButton } from "./primitives/DenButton.tsx";
@@ -59,10 +61,12 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
     host: hostIdentity(),
     engine: engineState(),
   });
-  const offlineAvailable = createMemo<boolean>((admitted) => admitted || (
-    facts().sidecarStatus === "connected" && facts().health?.status === "ok" &&
-    resolveCriticalStop(facts()) === undefined
-  ), false);
+  const offlineAvailable = createMemo<boolean>((admitted) => {
+    if (admitted) return true;
+    const current = facts();
+    return current.sidecarStatus === "connected" && current.health?.status === "ok" &&
+      resolveCriticalStop(current) === undefined;
+  });
   const live = (): CriticalStopSpec | undefined =>
     resolveCriticalStop({ ...facts(), offlineAvailable: offlineAvailable() });
 
@@ -324,17 +328,17 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
 
   const view = (): JSX.Element => (
     <WindowHost testId="critical-stop-host">
-      <Show when={spec()} keyed>
+      <ShowLatest when={spec()}>
         {(stop) => (
           <CriticalStop
-            code={stop.code}
-            title={stop.title}
+            code={stop().code}
+            title={stop().title}
             message={
               attemptError()
-                ? `${stop.message} ${attemptError()}`
-                : stop.message
+                ? `${stop().message} ${attemptError()}`
+                : stop().message
             }
-            detail={stop.detail}
+            detail={stop().detail}
             children={<>
               <Show when={restoreProgress()} keyed>{(progress) => <div>
                 <p role="status">{backupProgressMessage(progress)}</p>
@@ -343,43 +347,43 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
               <RecoveryUpdates /></>}
             primaryAction={{
               label: attemptInFlight() || vaultResetInFlight()
-                ? recoveryInFlightLabel(stop.recovery)
-                : criticalStopRecoveryLabel(stop.recovery),
+                ? recoveryInFlightLabel(stop().recovery)
+                : criticalStopRecoveryLabel(stop().recovery),
               disabled:
                 attemptInFlight() || freshStartInFlight() || vaultResetInFlight(),
-              onClick: () => attempt(stop),
+              onClick: () => attempt(stop()),
             }}
             secondaryAction={
-              stop.resettable
-                ? { label: vaultResetInFlight() ? "Resetting…" : "Reset vault…", disabled: attemptInFlight() || vaultResetInFlight(), onClick: () => resetVault(stop) }
-                : (stop.recovery === "restore_snapshot" ||
-                stop.recovery === "restore_backup")
+              stop().resettable
+                ? { label: vaultResetInFlight() ? "Resetting…" : "Reset vault…", disabled: attemptInFlight() || vaultResetInFlight(), onClick: () => resetVault(stop()) }
+                : (stop().recovery === "restore_snapshot" ||
+                stop().recovery === "restore_backup")
                 ? {
                     label: freshStartInFlight()
                       ? DATA_SETTINGS_COPY.startingFresh
                       : DATA_SETTINGS_COPY.startFresh,
                     disabled: attemptInFlight() || freshStartInFlight(),
-                    onClick: () => startFresh(stop),
+                    onClick: () => startFresh(stop()),
                   }
-                : (stop.recovery === "reconnect" ||
-                      (stop.recovery === "recheck" &&
-                        stop.code !== STORE_INCOMPATIBLE_STOP_CODE))
+                : (stop().recovery === "reconnect" ||
+                      (stop().recovery === "recheck" &&
+                        stop().code !== STORE_INCOMPATIBLE_STOP_CODE))
                   ? {
                       label: saving() ? "Saving…" : "Save report bundle…",
                       disabled: saving(),
                       onClick: () =>
                         saveBundle(
-                          stop.recovery === "reconnect" ? "startup" : "live",
+                          stop().recovery === "reconnect" ? "startup" : "live",
                         ),
                     }
                   : undefined
             }
-            facts={stopFactsLine(stop.catastrophicDetail, lastSeenHealth())}
-            diagnostic={stop.diagnostic}
+            facts={stopFactsLine(stop().catastrophicDetail, lastSeenHealth())}
+            diagnostic={stop().diagnostic}
             status={saveStatus()}
           />
         )}
-      </Show>
+      </ShowLatest>
     </WindowHost>
   );
 

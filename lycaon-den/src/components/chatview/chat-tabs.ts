@@ -1,4 +1,4 @@
-import { createEffect, on, type Accessor } from "solid-js";
+import { createEffect, untrack, type Accessor } from "solid-js";
 import type { ChatTabChromeValue } from "../../chat/composer/chat-tab-chrome.tsx";
 import { refreshWorkflowState } from "../../chat/workflow/workflow-actions.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -26,9 +26,9 @@ export function createChatTabsState(deps: ChatTabsStateDeps): ChatTabsState {
     else if (deps.chrome.openTab() === "workflows") deps.chrome.selectTab(null);
   };
 
-  createEffect(on(
-    [deps.sessionId, workflowsOpen, deps.offline, deps.projectDir, () => deps.projects],
-    ([sessionId, open, offline, projectDir, projects]) => {
+  createEffect(
+    () => [deps.sessionId(), workflowsOpen(), deps.offline(), deps.projectDir(), deps.projects] as const,
+    ([sessionId, open, offline, projectDir, projects]) => untrack(() => {
       if (!sessionId || !open || offline) return;
       const client = getLycaonClient();
       if (!client) return;
@@ -39,8 +39,8 @@ export function createChatTabsState(deps: ChatTabsStateDeps): ChatTabsState {
         projectDir,
         projects,
       ).catch(() => undefined);
-    },
-  ));
+    }, false),
+  );
 
   return { workflowsOpen, setWorkflowsOpen };
 }

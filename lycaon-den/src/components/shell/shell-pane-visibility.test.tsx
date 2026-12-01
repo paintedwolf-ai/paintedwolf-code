@@ -1,4 +1,4 @@
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1, type SplitOrder, type WorkspaceOrientation } from "../../../shared/app-state-types.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
@@ -40,6 +40,7 @@ function panes(orientation: WorkspaceOrientation, splitOrder: SplitOrder, hidden
       stageColumnOccupied: () => opts?.stageOccupied ?? true,
       sessionDrawerOpen: () => opts?.drawerOpen ?? false });
   });
+  flush();
   return { value, dispose };
 }
 
@@ -83,7 +84,7 @@ describe("window edge claims", () => {
       { side: "left", chrome: "native", owner: true, narrow: true }, { side: "right", chrome: "drawn", owner: false, narrow: true },
     ]);
     expect(value.windowEdgeClaims("chat")).toEqual([{ side: "right", chrome: "drawn", owner: true, narrow: false }]);
-    setDrawerOpen(true);
+    flush(() => setDrawerOpen(true));
     expect(value.windowEdgeClaims("drawer")).toEqual([{ side: "right", chrome: "drawn", owner: true, narrow: true }]);
     expect(value.windowEdgeClaims("chat")).toEqual([]);
   });
@@ -109,9 +110,11 @@ describe("explicit navigation and responsive fit", () => {
       expect(value.navAutomaticallyCollapsed()).toBe(true);
       expect(value.windowNavCollapsed()).toBe(true);
       await expect(value.showWindowNav()).resolves.toBe(true);
+      flush();
       expect(value.navAutomaticallyCollapsed()).toBe(false);
       expect(value.windowNavCollapsed()).toBe(false);
       await commitPreferences({ ...currentPreferences(), workspaceOrientation: orientation === "standard" ? "mirrored" : "standard" });
+      flush();
       expect(value.windowNavCollapsed()).toBe(false);
       expect(value.navAutomaticallyCollapsed()).toBe(false);
     } finally { dispose(); }
@@ -121,12 +124,24 @@ describe("explicit navigation and responsive fit", () => {
     const { value, dispose } = narrow();
     try {
       await value.showWindowNav();
-      setLayoutViewportWidth(799);
+      flush();
+      flush();
+      flush();
+      flush();
+      flush();
+      flush(() => setLayoutViewportWidth(799));
       expect(value.navAutomaticallyCollapsed()).toBe(true);
       await value.showWindowNav();
+      flush();
+      flush();
+      flush();
+      flush();
+      flush();
       await commitPreferences({ ...currentPreferences(), navWidthPx: 320 });
+      flush();
+      flush();
       expect(value.navAutomaticallyCollapsed()).toBe(true);
-      setLayoutViewportWidth(2400);
+      flush(() => setLayoutViewportWidth(2400));
       expect(value.navAutomaticallyCollapsed()).toBe(false);
       expect(value.windowNavCollapsed()).toBe(false);
     } finally { dispose(); }
@@ -139,8 +154,15 @@ describe("explicit navigation and responsive fit", () => {
     try {
       expect(value.navAutomaticallyCollapsed()).toBe(false);
       await value.showWindowNav();
+      flush();
+      flush();
+      flush();
+      flush();
+      flush();
       expect(value.windowNavCollapsed()).toBe(false);
       await commitPreferences({ ...currentPreferences(), navWidthPx: 320 });
+      flush();
+      flush();
       expect(value.navAutomaticallyCollapsed()).toBe(true);
     } finally { dispose(); }
   });
@@ -153,20 +175,25 @@ describe("explicit navigation and responsive fit", () => {
     };
     try {
       expect(value.navAutomaticallyCollapsed()).toBe(true);
-      value.hideWindowNav();
+      flush(() => value.hideWindowNav());
       expect(value.windowNavCollapsed()).toBe(true);
       expect(value.navAutomaticallyCollapsed()).toBe(false);
       await value.showWindowNav();
+      flush();
+      flush();
+      flush();
+      flush();
+      flush();
       expect(value.windowNavCollapsed()).toBe(false);
-      setLayoutViewportWidth(799);
+      flush(() => setLayoutViewportWidth(799));
       expect(value.navAutomaticallyCollapsed()).toBe(true);
-      hydrate(true);
+      flush(() => hydrate(true));
       expect(value.windowNavCollapsed()).toBe(true);
       expect(value.navAutomaticallyCollapsed()).toBe(false);
-      hydrate(false);
+      flush(() => hydrate(false));
       expect(value.windowNavCollapsed()).toBe(false);
       expect(value.navAutomaticallyCollapsed()).toBe(false);
-      setLayoutViewportWidth(798);
+      flush(() => setLayoutViewportWidth(798));
       expect(value.navAutomaticallyCollapsed()).toBe(true);
     } finally { dispose(); }
   });
@@ -177,11 +204,16 @@ describe("explicit navigation and responsive fit", () => {
       expect(value.windowNavCollapsed()).toBe(true);
       expect(value.navAutomaticallyCollapsed()).toBe(false);
       await value.showWindowNav();
+      flush();
+      flush();
+      flush();
+      flush();
+      flush();
       expect(value.windowNavCollapsed()).toBe(false);
-      setLayoutViewportWidth(600);
+      flush(() => setLayoutViewportWidth(600));
       expect(value.windowNavCollapsed()).toBe(false);
       expect(value.navAutomaticallyCollapsed()).toBe(false);
-      value.hideWindowNav();
+      flush(() => value.hideWindowNav());
       expect(value.windowNavCollapsed()).toBe(true);
       expect(value.navAutomaticallyCollapsed()).toBe(false);
       expect(currentPreferences().navCollapsed).toBe(false);

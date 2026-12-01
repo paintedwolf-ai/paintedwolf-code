@@ -63,7 +63,7 @@ function assertFilesChat01(): void {
   expect(view).not.toMatch(/=\{sourceSessionId\(\)\}/);
   const workspace = readSourceText(join(denSrc, "files/source/files-workspace.ts"));
   // Workspace identity is independent of the selected chat.
-  const scopeKey = /const scopeKey = JSON\.stringify\(\[(.*)\]\);/.exec(workspace)?.[1];
+  const scopeKey = /scopeKey: JSON\.stringify\(\[([^\]]*)\]\)/.exec(workspace)?.[1];
   expect(scopeKey).toBeDefined();
   expect(scopeKey).not.toMatch(/session|chat/i);
   expect(workspace).toMatch(/const address = workspace\.session_scoped \? sessionId : undefined;/);

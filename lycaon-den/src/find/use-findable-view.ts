@@ -1,7 +1,6 @@
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect, untrack } from "solid-js";
 import type { EditorView } from "@codemirror/view";
 import {
-  findController,
   registerFindableView,
   setPrimaryFindableView,
   type FindableView,
@@ -26,7 +25,7 @@ export function scrollFindMatchIntoView(match: FindMatch): void {
 }
 
 export type BindFindableViewOptions = {
-  id: string;
+  id: string | (() => string);
   root: () => HTMLElement | null | undefined;
   provider?: FindProviderKind;
   getEditorView?: () => EditorView | null | undefined;
@@ -36,35 +35,33 @@ export type BindFindableViewOptions = {
 };
 
 export function bindFindableView(opts: BindFindableViewOptions): void {
-  createEffect(() => {
-    const enabled = opts.enabled?.() ?? true;
-    const root = opts.root();
-    if (!enabled || !root) return;
-
-    const view: FindableView = {
-      id: opts.id,
-      provider: opts.provider ?? "dom",
-      rootEl: () => opts.root() ?? null,
-      scrollMatchIntoView:
-        opts.scrollMatchIntoView ?? scrollFindMatchIntoView,
-      ...(opts.getEditorView ? { getEditorView: opts.getEditorView } : {}),
-    };
-    const unregister = registerFindableView(view);
-    const primary =
-      typeof opts.primary === "function" ? opts.primary() : Boolean(opts.primary);
-    if (primary) setPrimaryFindableView(opts.id);
-
-    onCleanup(() => {
-      unregister();
-      if (primary && findController.primaryViewId() === opts.id) {
-        setPrimaryFindableView(null);
-      }
-    });
-  });
+  createEffect(
+    () => {
+      const root = opts.root();
+      if (!root || !(opts.enabled?.() ?? true)) return;
+      const primary = typeof opts.primary === "function" ? opts.primary() : Boolean(opts.primary);
+      const id = typeof opts.id === "function" ? opts.id() : opts.id;
+      return { id, primary, provider: opts.provider ?? "dom" };
+    },
+    (binding) => {
+      if (!binding) return;
+      const { id, primary, provider } = binding;
+      const view: FindableView = {
+        id,
+        provider,
+        rootEl: () => opts.root() ?? null,
+        scrollMatchIntoView: opts.scrollMatchIntoView ?? scrollFindMatchIntoView,
+        ...(opts.getEditorView ? { getEditorView: opts.getEditorView } : {}),
+      };
+      const unregister = registerFindableView(view);
+      if (primary) setPrimaryFindableView(id);
+      return () => untrack(unregister, false);
+    },
+  );
 }
 
 export type BindFindRevealHostOptions = {
-  id: string;
+  id: string | (() => string);
   hostEl: () => HTMLElement | null | undefined;
   isCollapsed: () => boolean;
   revealForFind: () => () => void;
@@ -73,22 +70,18 @@ export type BindFindRevealHostOptions = {
 };
 
 export function bindFindRevealHost(opts: BindFindRevealHostOptions): void {
-  createEffect(() => {
-    const el = opts.hostEl();
-    if (!el) return;
-
-    // Track collapse state without re-registering the host.
-    void opts.isCollapsed();
-
+  const source = opts.id;
+  const id = typeof source === "function" ? source : () => source;
+  createEffect(() => ({ element: opts.hostEl(), id: id() }), ({ element, id }) => {
+    if (!element) return;
     const host: FindRevealHost = {
-      id: opts.id,
-      hostEl: () => opts.hostEl() ?? null,
+      id,
+      hostEl: () => element,
       isCollapsed: opts.isCollapsed,
       revealForFind: opts.revealForFind,
       collapsedCorpus: opts.collapsedCorpus,
       collapsedCorpusAnchor: opts.collapsedCorpusAnchor,
     };
-    const unregister = registerFindRevealHost(host);
-    onCleanup(unregister);
+    return registerFindRevealHost(host);
   });
 }

@@ -1,5 +1,6 @@
 import { stubClient } from "./client-fixture.ts";
-import { type ComponentProps } from "solid-js";
+import { flush } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import { fireEvent, waitFor } from "@solidjs/testing-library";
 import { Composer as ComposerView } from "../components/chatview/Composer.tsx";
@@ -94,6 +95,7 @@ export function typeDraft(
   caret = value.length,
 ): void {
   fireEvent.input(input, { target: { value } });
+  flush();
   input.setSelectionRange(caret, caret);
 }
 

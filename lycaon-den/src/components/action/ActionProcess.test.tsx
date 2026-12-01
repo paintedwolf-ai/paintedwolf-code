@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import {
   applyBackgroundProcessEvent,
   applyBackgroundProcessOutputs,
@@ -36,6 +36,7 @@ describe("ActionProcess", () => {
           getSessionBackgroundProcessOutput: async () => output,
         }, "session");
       }
+      flush();
       expect(screen.getByTestId("background-process-ended")).toBeTruthy();
       expect(screen.getByTestId("background-process-exit-code").textContent).toBe(String(exitCode));
       expect(screen.queryByText("phase")).toBeNull();
@@ -48,10 +49,10 @@ describe("ActionProcess", () => {
     const [sessionId, setSessionId] = createSignal("first");
     render(() => <ActionProcess sessionId={sessionId()} processId="process" />);
     expect(screen.getByTestId("background-process-exit-code").textContent).toBe("7");
-    setSessionId("second");
+    flush(() => setSessionId("second"));
     expect(screen.queryByText("old")).toBeNull();
     expect(screen.queryByTestId("background-process-exit-code")).toBeNull();
-    applyBackgroundProcessOutputs("second", []);
+    flush(() => applyBackgroundProcessOutputs("second", []));
     expect(screen.getByTestId("background-process-unavailable")).toBeTruthy();
     expect(screen.getByTestId("background-process-unavailable-guidance")).toBeTruthy();
     expect(screen.queryByTestId("background-process-ended")).toBeNull();
@@ -75,6 +76,7 @@ describe("ActionProcess", () => {
       exit_code: -1,
       termination_reason: "stopped_by_user",
     });
+    flush();
     expect(screen.getByTestId("background-process-ended").textContent).toBe(formatBackgroundTerminationReason("stopped_by_user"));
     expect(screen.queryByTestId("background-process-stop")).toBeNull();
   });

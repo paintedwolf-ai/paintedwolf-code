@@ -7,7 +7,7 @@ import {
   applyPreviewEvent,
   resetLivePreviewStoreForTests,
 } from "../../chat/visual/preview-store.ts";
-import { clearVisualArtifactSrcs } from "../../chat/visual/visual-artifact-src.ts";
+import { clearVisualArtifactSrcs } from "../../chat/visual/visual-artifact-cache.ts";
 import { InvocationRenderingSlot } from "./InvocationRenderingSlot.tsx";
 
 function clientWithArtifacts(items: unknown[] = []): LycaonClient {

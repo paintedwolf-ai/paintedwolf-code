@@ -1,5 +1,5 @@
 import { createSettingsDraft } from "../../settings/settings-draft.ts";
-import { Show, createEffect, createSignal } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ModelPolicy, ModelPolicyPatch } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -69,13 +69,19 @@ export function ModelsEditor(props: Props) {
   const projectScope = () =>
     resolveProjectSettingsScope(props.projectDir, props.projects.state.projects);
 
-  createEffect(() => {
-    props.client;
-    props.settingsStore.state.modelPolicy;
-    void props.client
-      .getModelPolicySettings(undefined, true)
-      .then((policy) => { setSettingsSummary(modelPolicySummary(policy)); setInheritedPolicy(policy); setInheritanceError(undefined); })
-      .catch(() => { setInheritedPolicy(undefined); setInheritanceError("Device thinking settings could not be loaded. Reopen this panel to try again."); });
+  createEffect(() => [props.client, props.settingsStore.state.modelPolicy] as const, ([client]) => {
+    let active = true;
+    void client.getModelPolicySettings(undefined, true).then((policy) => {
+      if (!active) return;
+      setSettingsSummary(modelPolicySummary(policy));
+      setInheritedPolicy(policy);
+      setInheritanceError(undefined);
+    }).catch(() => {
+      if (!active) return;
+      setInheritedPolicy(undefined);
+      setInheritanceError("Device thinking settings could not be loaded. Reopen this panel to try again.");
+    });
+    return () => { active = false; };
   });
 
   const autoSave = createSettingsAutoSave({
@@ -102,16 +108,13 @@ export function ModelsEditor(props: Props) {
     },
   });
 
-  createEffect(() => {
-    const policy = props.settingsStore.state.modelPolicy;
-    if (!policy) return;
-    draftState.receive(cloneModelPolicy(policy), autoSave.runSynced);
+  createEffect(() => props.settingsStore.state.modelPolicy, (policy) => {
+    if (policy) draftState.receive(cloneModelPolicy(policy), autoSave.runSynced);
   });
-
-  createEffect(() => {
-    draft();
-    autoSave.schedule();
-  });
+  createEffect(
+    () => [draft(), props.settingsStore.state.modelPolicy] as const,
+    () => untrack(autoSave.schedule),
+  );
 
   const applyProjectOverride = async (enabled: boolean) => {
     if (enabled === projectOverrideEnabled()) return;

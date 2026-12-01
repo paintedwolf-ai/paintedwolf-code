@@ -1,14 +1,18 @@
 import { createSignal } from "solid-js";
 import type { PreflightReport } from "../../api/types.ts";
 
-const [report, setReport] = createSignal<PreflightReport | undefined>();
+let report: PreflightReport | undefined;
+const [reportRevision, bumpReportRevision] = createSignal(0);
 
 /** Undefined means readiness has not been read. */
 export function preflightReport(): PreflightReport | undefined {
-  return report();
+  reportRevision();
+  return report;
 }
 
 /** The refresh path publishes each host answer here. */
 export function setPreflightReport(next: PreflightReport | undefined): void {
-  setReport(next);
+  if (report === next) return;
+  report = next;
+  bumpReportRevision(revision => revision + 1);
 }

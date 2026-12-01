@@ -1,4 +1,4 @@
-import { createEffect, createSignal, type Accessor } from "solid-js";
+import { createEffect, createSignal, untrack, type Accessor } from "solid-js";
 import type {
   Blueprint,
   Project,
@@ -227,48 +227,56 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
   };
 
   createEffect(() => {
-    const scope = JSON.stringify([deps.sessionId(), blueprintRun()?.id, activeBlueprintPath()]);
+    const path = activeBlueprintPath();
+    return {
+      scope: JSON.stringify([deps.sessionId(), blueprintRun()?.id, path]),
+      approval: awaitingApproval(),
+      revision: deps.catalogRun()?.ui?.plan_revision_at ?? "",
+      path,
+    };
+  }, ({ scope, approval, revision, path }) => untrack(() => {
     if (scope !== lastBlueprintScope) {
       lastBlueprintScope = scope;
       lastBlueprintRevision = "";
       lastRevisionAwaiting = false;
       setRevisionChangedAtReview(false);
     }
-    if (!awaitingApproval()) setRevisionChangedAtReview(false);
-    const rev = deps.catalogRun()?.ui?.plan_revision_at ?? "";
-    if (!rev) return;
-    const blueprintPath = activeBlueprintPath();
-    const revisionChanged = Boolean(lastBlueprintRevision && rev !== lastBlueprintRevision);
+    if (!approval) setRevisionChangedAtReview(false);
+    if (!revision) return;
+    const revisionChanged = Boolean(lastBlueprintRevision && revision !== lastBlueprintRevision);
     // Changes during approval require a fresh decision.
-    if (revisionChanged && awaitingApproval() && lastRevisionAwaiting) {
+    if (revisionChanged && approval && lastRevisionAwaiting) {
       setRevisionChangedAtReview(true);
     }
     // A revised blueprint replaces its text in place.
-    if (revisionChanged && blueprintPath) fetchBlueprint(blueprintPath);
-    lastBlueprintRevision = rev;
-    lastRevisionAwaiting = awaitingApproval();
-  });
+    if (revisionChanged && path) fetchBlueprint(path);
+    lastBlueprintRevision = revision;
+    lastRevisionAwaiting = approval;
+  }, false));
 
   // Show each approval revision once its path is ready.
   createEffect(() => {
     const run = blueprintRun();
     const runId = run?.id?.trim();
     if (!runId || !awaitingApproval() || !selectedBlueprintPath()) return;
-    const key = blueprintWorkspaceOfferKey(runId, run?.ui?.plan_revision_at);
-    if (blueprintWorkspaceOffered(key)) return;
+    return blueprintWorkspaceOfferKey(runId, run?.ui?.plan_revision_at);
+  }, key => untrack(() => {
+    if (!key || blueprintWorkspaceOffered(key)) return;
     markBlueprintWorkspaceOffered(key);
     if (!reviewOpen()) openReview({ view: "preview" });
-  });
+  }, false));
 
   // Run events replace the run object; only a scope change refetches.
   let fetchedScope = "";
   createEffect(() => {
     const blueprintPath = activeBlueprintPath();
     const scope = blueprintPath && getLycaonClient() && blueprintRun() ? blueprintKey(blueprintPath) : "";
+    return { scope, blueprintPath };
+  }, ({ scope, blueprintPath }) => untrack(() => {
     if (scope === fetchedScope) return;
     fetchedScope = scope;
     if (blueprintPath && scope) fetchBlueprint(blueprintPath);
-  });
+  }, false));
 
   const bindBlueprintPath = (blueprintPath: string) => {
     const id = blueprintPath.trim();

@@ -1,5 +1,4 @@
-import { Show, createEffect, createSignal, onMount } from "solid-js";
-import type { LycaonClient } from "../../api/client.ts";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { useSettingsBackend } from "../../settings/settings-backend.ts";
 import { BrowseStagePanel } from "../browse/BrowseStagePanel.tsx";
@@ -18,12 +17,13 @@ type Props = {
 /** Project Context → Extensions — Active / Installed / Config for this workspace. */
 export function ProjectExtensionsView(props: Props) {
   const { client } = useSettingsBackend(props.appStore);
-  const [catalogReady, setCatalogReady] = createSignal(false);
-  createEffect(() => {
-    props.projectId;
-    setCatalogReady(false);
-  });
-  onMount(() => requestFirstTimeTip("project-extensions"));
+  const target = createMemo(() => {
+    const connection = client();
+    return connection ? { connection, projectId: props.projectId } : undefined;
+  }, { equals: (a, b) => a?.connection === b?.connection && a?.projectId === b?.projectId });
+  const [readyFor, setReadyFor] = createSignal<NonNullable<ReturnType<typeof target>>>();
+  const catalogReady = () => !!target() && readyFor() === target();
+  createEffect(() => undefined, () => { requestFirstTimeTip("project-extensions"); });
 
   return (
     <section
@@ -36,15 +36,15 @@ export function ProjectExtensionsView(props: Props) {
         scrollHost="main"
         contentReady={catalogReady}
       >
-        <Show when={client()} keyed>
-          {(c: LycaonClient) => (
+        <Show when={target()} keyed>
+          {(view) => (
             <ExtensionsSettingsPanel
-              client={c}
+              client={view.connection}
               surface="project"
-              projectId={props.projectId}
+              projectId={view.projectId}
               extensionsRevision={() => props.appStore.state.extensionsRevision}
               onOpenScanners={props.onOpenScanners}
-              onReadyChange={setCatalogReady}
+              onReadyChange={(ready) => setReadyFor(ready ? view : undefined)}
             />
           )}
         </Show>

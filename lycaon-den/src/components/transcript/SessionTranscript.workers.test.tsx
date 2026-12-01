@@ -9,7 +9,7 @@ import {
 import {
   registerOpenSourceProjectLookup, registerOpenSourceSink, resetOpenSourceForTests,
 } from "../../platform/navigation/open-source.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent } from "@solidjs/testing-library";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
@@ -46,19 +46,19 @@ describe("SessionTranscript workers and synthesis", () => {
       }]) }}
     />);
     expect(container.querySelector('[data-testid="diff-group"]')).toBeNull();
-    setWorkers((rows) => rows.map((row) => ({ ...row, merge_status: "merged" })));
+    flush(() => setWorkers((rows) => rows.map((row) => ({ ...row, merge_status: "merged" }))));
     expect(container.querySelector('[data-testid="diff-group"]')).toBeNull();
-    setMessages((rows) => [...rows, {
+    flush(() => setMessages((rows) => [...rows, {
       id: "promotion", ord: 5, role: "tool", origin: "host", authority: "none",
       trust_tier: "trusted", content: "", created_at: "t5",
       tool_result: { content: "", promotion_previews: [
         fileEditPreviewFixture({ root_id: "secondary", path: "new.ts", after: "merged bytes" }),
         fileEditPreviewFixture({ root_id: "secondary", path: "deleted.ts", before: "old", after: "", deleted: true }),
       ] },
-    }]);
+    }]));
     expect(container.querySelector('[data-testid="diff-group"]')?.getAttribute("data-files")).toBe("2");
-    fireEvent.click(disclosureToggle(container.querySelector('[data-testid="diff-group"]')));
-    container.querySelector<HTMLButtonElement>('[data-path="new.ts"] [data-testid="file-edit-diff-toggle"]')!.click();
+    flush(() => fireEvent.click(disclosureToggle(container.querySelector('[data-testid="diff-group"]'))));
+    flush(() => container.querySelector<HTMLButtonElement>('[data-path="new.ts"] [data-testid="file-edit-diff-toggle"]')!.click());
     const links = container.querySelectorAll<HTMLButtonElement>('[data-testid="source-path-link"]');
     expect(links).toHaveLength(1);
     links[0]!.click();
@@ -298,9 +298,9 @@ describe("SessionTranscript workers and synthesis", () => {
       ).length,
     ).toBe(1);
     expect(screen.getByTestId("citation-evidence-chicklet")).toBeTruthy();
-    container
+    flush(() => container
       .querySelector<HTMLElement>('[data-testid="activity-span-card"] > .den-transcript-disclosure-header')
-      ?.click();
+      ?.click());
     expect(container.querySelector('[data-testid="action-card"]')).toBeTruthy();
 
     const kinds = messagesToTranscriptItems(messages, {
@@ -352,9 +352,9 @@ describe("SessionTranscript workers and synthesis", () => {
       <SessionTranscript layout="chat" sessionId="s1" messages={messages()} />
     ));
     expect(container.querySelector(".assistant-prose")?.textContent).toContain("beta.");
-    setMessages((prev) => [...prev, {
+    flush(() => setMessages((prev) => [...prev, {
       id: "a1", role: "assistant", origin: "model", authority: "none", trust_tier: "trusted", content: body, created_at: "t",
-    }]);
+    }]));
     expect(container.querySelector('[data-msg-id="a1"] .assistant-prose')?.textContent).toContain("alpha ".repeat(80).trim());
   });
 
@@ -396,9 +396,9 @@ describe("SessionTranscript workers and synthesis", () => {
     ).toBeNull();
     expect(container.querySelector('[data-testid="citation-grounding-panel"]')).toBeNull();
 
-    disclosureToggle(chicklet).dispatchEvent(
+    flush(() => disclosureToggle(chicklet).dispatchEvent(
       new MouseEvent("click", { bubbles: true }),
-    );
+    ));
     expect(isDisclosureOpen(chicklet)).toBe(true);
     expect(container.querySelector('[data-testid="citation-grounding-panel"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="citation-grounding-check"]')).toBeTruthy();
@@ -547,7 +547,7 @@ describe("SessionTranscript workers and synthesis", () => {
       container.querySelector('[data-testid="synthesis-evidence-section"]'),
     ).toBeNull();
     expect(chicklet.querySelector('[data-testid="citation-grounding-panel"]')).toBeNull();
-    fireEvent.click(disclosureToggle(chicklet));
+    flush(() => fireEvent.click(disclosureToggle(chicklet)));
     expect(container.textContent).toContain("Leg evidence handles");
     const citations = chicklet.querySelector(".den-citation-grounding-citations");
     expect(citations).toBeTruthy();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { render, screen } from "@solidjs/testing-library";
 import {
   COMPOSER_CHROME_SLOT_ANIMATION_MS,
@@ -91,6 +91,7 @@ describe("ComposerChromeSlot", () => {
     expect(screen.getByTestId("slot-body")).toBeTruthy();
 
     setPresent(false);
+    flush();
     const slot = screen.getByTestId("composer-chrome-slot-arm");
     expect(slot.dataset.animating).toBe("true");
     expect(slot.dataset.closing).toBe("true");
@@ -125,6 +126,7 @@ describe("ComposerChromeSlot", () => {
 
     // Unchanged presence preserves the pending open frame.
     setPresent(true);
+    flush();
     setChurn(1);
     await flushRaf();
     expect(mock.animate).toHaveBeenCalledTimes(1);
@@ -150,6 +152,7 @@ describe("ComposerChromeSlot", () => {
     expect(screen.queryByTestId("composer-chrome-slot-ask_user")).toBeNull();
 
     setPresent(true);
+    flush();
     await flushRaf();
     const slot = screen.getByTestId("composer-chrome-slot-ask_user");
     expect(slot.dataset.animating).toBe("true");
@@ -184,6 +187,7 @@ describe("ComposerChromeSlot", () => {
 
     // Opening reserves height before the fade.
     setPresent(true);
+    flush();
     await flushRaf();
     const opening = mock.animate.mock.calls[0]?.[0] as Keyframe[];
     expect(opening[0]).toMatchObject({ opacity: 0, offset: 0 });
@@ -197,6 +201,7 @@ describe("ComposerChromeSlot", () => {
 
     // Closing fades before collapsing height.
     setPresent(false);
+    flush();
     const closing = mock.animate.mock.calls[1]?.[0] as Keyframe[];
     expect(closing[0]).toMatchObject({ opacity: 1, offset: 0 });
     expect(closing).toContainEqual({ opacity: 0, offset: 0.55 });
@@ -214,9 +219,11 @@ describe("ComposerChromeSlot", () => {
     ));
 
     setPresent(false);
+    flush();
     expect(mock.animate).toHaveBeenCalledTimes(1);
 
     setPresent(true);
+    flush();
     await flushRaf();
     expect(mock.cancel(0)).toHaveBeenCalled();
     expect(mock.animate).toHaveBeenCalledTimes(2);
@@ -243,6 +250,7 @@ describe("ComposerChromeSlot", () => {
     expect(screen.queryByTestId("composer-chrome-slot-launcher")).toBeNull();
 
     setPresent(true);
+    flush();
     await flushRaf();
     const slot = screen.getByTestId("composer-chrome-slot-launcher");
     // Entry mounts without a transition.
@@ -264,6 +272,7 @@ describe("ComposerChromeSlot", () => {
     const slot = screen.getByTestId("composer-chrome-slot-launcher");
 
     setPresent(false);
+    flush();
     // Fade-only slots keep their height unlocked.
     expect(mock.animate).toHaveBeenCalledWith(
       { opacity: [1, 0] },
@@ -295,9 +304,11 @@ describe("ComposerChromeSlot", () => {
     ));
 
     setPresent(false);
+    flush();
     expect(mock.animate).toHaveBeenCalledTimes(1);
 
     setPresent(true);
+    flush();
     await flushRaf();
     // Canceling the fill restores full opacity.
     expect(mock.cancel(0)).toHaveBeenCalled();
@@ -323,6 +334,7 @@ describe("ComposerChromeSlot", () => {
       </ComposerChromeSlot>
     ));
     setPresent(false);
+    flush();
     expect(screen.queryByTestId("composer-chrome-slot-launcher")).toBeNull();
     vi.unstubAllGlobals();
   });
@@ -337,6 +349,7 @@ describe("ComposerChromeSlot", () => {
       </ComposerChromeSlot>
     ));
     setPresent(false);
+    flush();
     expect(screen.queryByTestId("composer-chrome-slot-ask_user")).toBeNull();
     vi.unstubAllGlobals();
   });
@@ -351,6 +364,7 @@ describe("ComposerChromeSlot", () => {
     ));
 
     setPresent(false);
+    flush();
     expect(screen.queryByTestId("composer-chrome-slot-checkpoint")).toBeNull();
     vi.unstubAllGlobals();
   });
@@ -399,7 +413,9 @@ describe("ComposerChromeStack", () => {
       scrollMatchIntoView: () => {},
     });
     setPrimaryFindableView("session-transcript");
+    flush();
     openFind();
+    flush();
 
     render(() => (
       <ComposerChromeStack
@@ -437,7 +453,9 @@ describe("ComposerChromeStack", () => {
       scrollMatchIntoView: () => {},
     });
     setPrimaryFindableView("session-transcript");
+    flush();
     openFind();
+    flush();
 
     // The leaving stage withholds optional chrome.
     render(() => (

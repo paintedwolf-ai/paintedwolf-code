@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { dismissLayoutDockOnOutsidePress } from "./layout-dock-dismiss.ts";
 
@@ -38,6 +38,7 @@ function mount(open: () => boolean, dock: HTMLElement) {
       onDismiss,
     });
   });
+  flush();
   return onDismiss;
 }
 
@@ -89,6 +90,7 @@ describe("dismissLayoutDockOnOutsidePress", () => {
     const onDismiss = mount(open, dock);
     press(dock);
     setOpen(true);
+    flush();
     focus(stage);
     expect(onDismiss).not.toHaveBeenCalled();
   });
@@ -104,6 +106,20 @@ describe("dismissLayoutDockOnOutsidePress", () => {
     expect(onDismiss).not.toHaveBeenCalled();
   });
 
+  it("removes the capture listeners when the open tray owner is disposed", () => {
+    const dock = el("dock");
+    const stage = el("stage");
+    const onDismiss = mount(() => true, dock);
+    press(stage);
+    expect(onDismiss).toHaveBeenCalledOnce();
+
+    cleanups.pop()?.();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    focus(stage);
+    press(stage);
+    expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
   it("listens only while Layout is open", () => {
     const [open, setOpen] = createSignal(false);
     const dock = el("dock");
@@ -113,10 +129,12 @@ describe("dismissLayoutDockOnOutsidePress", () => {
     expect(onDismiss).not.toHaveBeenCalled();
 
     setOpen(true);
+    flush();
     press(stage);
     expect(onDismiss).toHaveBeenCalledTimes(1);
 
     setOpen(false);
+    flush();
     press(stage);
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import type { TurnClock } from "../../api/types.ts";
 import {
   COMPOSER_ACTIVITY_LEAVING_ATTR,
@@ -28,7 +28,10 @@ function finish(animation: Animation) {
 }
 
 /** Presence changes reconcile in a microtask, outside Solid's update batch. */
-const settle = () => Promise.resolve();
+const settle = async () => {
+  flush();
+  await Promise.resolve();
+};
 
 function renderPresence(initial: boolean) {
   const [present, setPresent] = createSignal(initial);
@@ -70,20 +73,27 @@ describe("ComposerActivityIndicator", () => {
     const elapsed = () => screen.getByTestId("thinking-elapsed").textContent;
     expect(elapsed()).toBe("0:00");
     vi.advanceTimersByTime(2500);
+    flush();
     expect(elapsed()).toBe("0:02");
 
     setClock({ session_id: "root", active_ms: 2500, work_ms: 2500, running: false });
+    flush();
     vi.advanceTimersByTime(60_000);
+    flush();
     expect(elapsed()).toBe("0:02");
     expect(vi.getTimerCount()).toBe(0);
 
     setClock({ ...clock(), running: true, running_at: new Date(Date.now()).toISOString() });
+    flush();
     vi.advanceTimersByTime(2000);
+    flush();
     expect(elapsed()).toBe("0:04");
 
     setClock({ ...clock(), active_ms: 0, running_at: new Date(Date.now()).toISOString() });
+    flush();
     expect(elapsed()).toBe("0:00");
     vi.advanceTimersByTime(2000);
+    flush();
     expect(elapsed()).toBe("0:02");
     expect(screen.getByTestId("thinking-elapsed").getAttribute("aria-hidden")).toBe("true");
     view.unmount();
@@ -101,6 +111,7 @@ describe("ComposerActivityIndicator", () => {
     const view = render(() => <ComposerActivityIndicator turnClock={clock} />);
     view.unmount();
     vi.advanceTimersByTime(65_000);
+    flush();
     render(() => <ComposerActivityIndicator turnClock={clock} />);
     expect(screen.getByTestId("thinking-elapsed").textContent).toBe("1:06");
   });
@@ -174,6 +185,7 @@ describe("ComposerActivityIndicator", () => {
     expect(fades[0]!.keyframes[1]?.offset).toBe(0.55);
 
     finish(fades[0]!);
+    flush();
     expect(line()).toBeNull();
   });
 
@@ -196,6 +208,7 @@ describe("ComposerActivityIndicator", () => {
 
     // A cancelled exit preserves the line.
     finish(fades[0]!);
+    flush();
     expect(line()).toBe(leaving);
   });
 

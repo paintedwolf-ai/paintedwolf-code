@@ -22,9 +22,9 @@ export function ChatDestinationScope(
   props: ParentProps<{ destination: ChatDestination | undefined }>,
 ) {
   return (
-    <ChatDestinationScopeContext.Provider value={() => props.destination}>
+    <ChatDestinationScopeContext value={() => props.destination}>
       {props.children}
-    </ChatDestinationScopeContext.Provider>
+    </ChatDestinationScopeContext>
   );
 }
 

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { batch, createRoot, createSignal, createComponent } from "solid-js";
+import { createRoot, createSignal, createComponent, flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   afterPaint,
@@ -12,7 +13,15 @@ import { createPreparation } from "./presentation.ts";
 import { PresentationProvider } from "./presentation-context.tsx";
 let preparation = createPreparation();
 function inPreparation(run: () => void) {
-  createComponent(PresentationProvider, { preparation, get children() { run(); return null; } });
+  const container = document.createElement("div");
+  const Participant = () => {
+    run();
+    return null;
+  };
+  return render(() => createComponent(PresentationProvider, {
+    preparation,
+    get children() { return createComponent(Participant, {}); },
+  }), container);
 }
 
 
@@ -21,9 +30,11 @@ describe("useSurfaceReveal", () => {
   let frameCallbacks = new Map<number, FrameRequestCallback>();
 
   const flushFrame = () => {
+    flush();
     const callbacks = [...frameCallbacks.values()];
     frameCallbacks = new Map();
     for (const callback of callbacks) callback(performance.now());
+    flush();
   };
 
   const flushPaint = () => {
@@ -161,6 +172,7 @@ describe("useSurfaceReveal", () => {
     finish({ target: root, currentTarget: root, animationName: "other" } as unknown as AnimationEvent);
     expect(boot.animate()).toBe(true);
     finish({ target: root, currentTarget: root, animationName: "den-enter-reveal" } as unknown as AnimationEvent);
+    flush();
     expect(boot.animate()).toBe(false);
     expect(boot.ready()).toBe(true);
     boot.reset();
@@ -203,10 +215,8 @@ describe("useSurfaceReveal", () => {
 
   it("holds workspace content by name while it is pending", () => {
     const [ready, setReady] = createSignal(false);
-    const dispose = createRoot((d) => {
-      inPreparation(() => useSurfaceReveal({ ready, name: "files-stage" }));
-      return d;
-    });
+    const dispose = inPreparation(() => useSurfaceReveal({ ready, name: "files-stage" }));
+    flush();
     expect(preparation.pending()).toEqual(["files-stage"]);
     setReady(true);
     flushPaint();
@@ -215,12 +225,11 @@ describe("useSurfaceReveal", () => {
   });
 
   it("releases its workspace hold when the surface goes away", () => {
-    const dispose = createRoot((d) => {
-      inPreparation(() => useSurfaceReveal({ ready: () => false, name: "files-stage" }));
-      return d;
-    });
+    const dispose = inPreparation(() => useSurfaceReveal({ ready: () => false, name: "files-stage" }));
+    flush();
     expect(preparation.pending()).toEqual(["files-stage"]);
     dispose();
+    flush();
     expect(preparation.pending()).toEqual([]);
   });
 
@@ -232,10 +241,9 @@ describe("useSurfaceReveal", () => {
       return d;
     });
     expect(boot.ready()).toBe(true);
-    batch(() => {
-      setReady(false);
-      boot.reset();
-    });
+    setReady(false);
+    boot.reset();
+    flush();
     expect(boot.ready()).toBe(false);
     expect(boot.animate()).toBe(false);
     setReady(true);
@@ -258,14 +266,14 @@ describe("useStageHandoff", () => {
     });
 
     expect(displayed()).toBe("files");
-    batch(() => {
-      setStage(null);
-      setIsChat(true);
-      setChat({ pending: true });
-    });
+    setStage(null);
+    setIsChat(true);
+    setChat({ pending: true });
+    flush();
     expect(displayed()).toBe("files");
 
     setChat({ pending: false });
+    flush();
     expect(displayed()).toBeNull();
     dispose();
   });

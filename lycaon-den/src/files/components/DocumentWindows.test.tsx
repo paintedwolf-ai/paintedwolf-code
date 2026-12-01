@@ -1,6 +1,6 @@
 import { render, fireEvent, screen, cleanup, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
 import { DocumentWindows } from "./DocumentWindows.tsx";
@@ -19,6 +19,7 @@ describe("document windows", () => {
   it("lists this window and stable peer identities, focuses exactly the selected window", async () => {
     render(() => <DocumentWindows projectId="p1" peerViews={[peer(2), peer(7)]} />);
     fireEvent.click(assertNamedControl(screen.getByTestId("document-windows"), "button"));
+    flush();
     expect(assertNamedControl(screen.getByTestId<HTMLButtonElement>("document-windows-focus-0"), "menuitem").disabled).toBe(true);
     fireEvent.click(assertNamedControl(screen.getByTestId("document-windows-focus-7"), "menuitem"));
     await waitFor(() => expect(host.focus).toHaveBeenCalledWith("file:7"));
@@ -38,13 +39,16 @@ describe("document windows", () => {
     } as unknown as DocumentReplica;
     render(() => <DocumentWindows projectId="p1" replica={replica} />);
     fireEvent.click(assertNamedControl(screen.getByTestId("document-windows"), "button"));
+    flush();
     setViews(views().filter(window => window.viewNumber === 9));
     notify();
+    flush();
     expect(screen.queryByTestId("document-windows-focus-2")).toBeNull();
     expect(screen.getByTestId("document-windows-focus-9")).toBeTruthy();
     expect(assertNamedControl(screen.getByTestId("document-windows"), "button").getAttribute("aria-label")).toBe("Open in 2 windows");
     setViews([]);
     notify();
+    flush();
     expect(screen.queryByTestId("document-windows")).toBeNull();
     expect(screen.queryByRole("menu")).toBeNull();
   });
@@ -55,6 +59,7 @@ describe("document windows", () => {
     host.focus.mockResolvedValueOnce(false);
     render(() => <DocumentWindows projectId="p1" peerViews={[peer(3)]} />);
     fireEvent.click(assertNamedControl(screen.getByTestId("document-windows"), "button"));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("document-windows-focus-3"), "menuitem"));
     await waitFor(() => expect(selectProjectNoticeGroups(notices.index()).find(group => group.projectId === "p1")?.notices[0]?.message).toContain("no longer available"));
     expect(screen.queryByRole("alert")).toBeNull();
@@ -66,10 +71,13 @@ describe("document windows", () => {
     const [peers, setPeers] = createSignal([peer(2), peer(9)]);
     render(() => <DocumentWindows projectId="p1" peerViews={peers()} />);
     fireEvent.click(assertNamedControl(screen.getByTestId("document-windows"), "button"));
+    flush();
     setPeers([peer(9)]);
+    flush();
     expect(screen.queryByTestId("document-windows-focus-2")).toBeNull();
     expect(screen.getByTestId("document-windows-focus-9")).toBeTruthy();
     setPeers([]);
+    flush();
     expect(screen.queryByTestId("document-windows")).toBeNull();
     expect(screen.queryByRole("menu")).toBeNull();
   });

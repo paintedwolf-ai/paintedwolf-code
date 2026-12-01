@@ -1,6 +1,6 @@
 import { type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
-import { createStore, produce } from "solid-js/store";
+import { $PROXY, createSignal, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
 import type { ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
 import { type IndentInfo } from "../../components/source/editor/indent-detect.ts";
 import type { EditorConfigProps } from "../../components/source/editor/editorconfig.ts";
@@ -165,33 +165,103 @@ export function emptyFilesState(): ProjectFilesState {
 /** Read-only stand-in for a project with no buffers yet. */
 const EMPTY: ProjectFilesState = Object.freeze(emptyFilesState());
 
-export const [filesStore, setFilesStoreRaw] = createStore<
-  Record<string, ProjectFilesState>
->({});
+function createFilesStore(initial: ProjectFilesState) {
+  const [store, mutate] = createStore(initial);
+  let pending = false;
+  let editing = false;
+  const views = new WeakMap<object, object>();
+
+  // Keep native property subscriptions while commands can read pending draft
+  // changes, including a load that promoted its provisional key.
+  function readCurrent<T>(read: () => T): T {
+    if (!pending || editing || getObserver()) return read();
+    let value!: T;
+    runWithOwner(null, () => mutate(() => { value = read(); }));
+    return value;
+  }
+
+  function currentView<T>(value: T): T {
+    if (!value || typeof value !== "object" || !Reflect.get(value, $PROXY)) return value;
+    const cached = views.get(value);
+    if (cached) return cached as T;
+    const view = new Proxy(value, {
+      get(target, key, receiver) {
+        return currentView(readCurrent(() => Reflect.get(target, key, receiver)));
+      },
+      has(target, key) {
+        return readCurrent(() => Reflect.has(target, key));
+      },
+      ownKeys(target) {
+        return readCurrent(() => Reflect.ownKeys(target));
+      },
+      getOwnPropertyDescriptor(target, key) {
+        return readCurrent(() => Reflect.getOwnPropertyDescriptor(target, key));
+      },
+    });
+    views.set(value, view);
+    return view;
+  }
+
+  const write: StoreSetter<ProjectFilesState> = (update) => {
+    const nested = editing;
+    editing = true;
+    try {
+      mutate(update);
+    } finally {
+      editing = nested;
+      if (!pending) {
+        pending = true;
+        queueMicrotask(() => { pending = false; });
+      }
+    }
+  };
+  return { state: currentView(store), write };
+}
+
+const projects = new Map<string, ReturnType<typeof createFilesStore>>();
+const [projectRevision, setProjectRevision] = createSignal(0);
+
 export function setFilesStore(
   projectId: string,
-  update: ProjectFilesState | ((state: ProjectFilesState) => ProjectFilesState),
+  update: ProjectFilesState | ((state: ProjectFilesState) => void | ProjectFilesState),
 ): void {
-  setFilesStoreRaw(projectId, update);
+  const project = projects.get(projectId);
+  if (project) {
+    project.write(typeof update === "function" ? update : () => update);
+  } else if (typeof update !== "function") {
+    projects.set(projectId, createFilesStore(update));
+    setProjectRevision((revision) => revision + 1);
+  }
 }
 
 export function projectFilesState(projectId: string): ProjectFilesState {
-  return filesStore[projectId] ?? EMPTY;
+  return projectFilesStateIfPresent(projectId) ?? EMPTY;
+}
+
+export function projectFilesStateIfPresent(projectId: string): ProjectFilesState | undefined {
+  projectRevision();
+  return projects.get(projectId)?.state;
 }
 
 export function openFilesProjectIds(): string[] {
-  return Object.keys(filesStore);
+  projectRevision();
+  return [...projects.keys()];
 }
 
 export function ensureProject(projectId: string): void {
-  if (!filesStore[projectId]) {
+  if (!projects.has(projectId)) {
     setFilesStore(projectId, emptyFilesState());
   }
 }
 
+export function clearFilesStoresForTests(): void {
+  projects.clear();
+  setProjectRevision((revision) => revision + 1);
+}
+
 /** Releases bodies while preserving tab identity and host status. */
 export function suspendFilesBufferContent(projectId: string, key: string, resume = false): void {
-  setFilesStore(projectId, produce(state => {
+  setFilesStore(projectId, state => {
     const buffer = state.byKey[key];
     if (!buffer) return;
     if (buffer.content.state !== "suspended") {
@@ -200,7 +270,7 @@ export function suspendFilesBufferContent(projectId: string, key: string, resume
     }
     buffer.loading = resume;
     buffer.editorOpening = undefined;
-  }));
+  });
 }
 
 export function filesBufferNeedsBody(buffer: FileBuffer): boolean {
@@ -209,7 +279,7 @@ export function filesBufferNeedsBody(buffer: FileBuffer): boolean {
 
 /** Cold tabs follow accepted status while their local recovery stays on disk. */
 export function applyFilesBufferDocumentStatus(projectId: string, document: import("../../api/types.ts").EditorDocumentStatus | import("../../api/types.ts").EditorDocumentEvent | import("../../api/types.ts").EditorDocument, synchronized = false): void {
-  setFilesStore(projectId, produce(state => {
+  setFilesStore(projectId, state => {
     for (const buffer of Object.values(state.byKey)) {
       if (buffer.documentId !== document.id || !filesBufferNeedsBody(buffer) || (buffer.documentRevision ?? 0) > document.revision) continue;
       buffer.documentRevision = document.revision;
@@ -240,7 +310,7 @@ export function applyFilesBufferDocumentStatus(projectId: string, document: impo
         buffer.baseMixedEol = document.base_mixed_eol;
       }
     }
-  }));
+  });
 }
 
 export function nextBufferPayloadGeneration(): number { return ++payloadGeneration; }
@@ -299,12 +369,12 @@ export function filesBufferKeyAtAddress(
 export function markFilesBufferCheckoutUnavailable(
   projectId: string, key: FileBufferKey, unavailable = true,
 ): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buffer = state.byKey[key];
     if (!buffer) return;
     buffer.checkoutUnavailable = unavailable;
     if (unavailable) buffer.sourcePresent = false;
-  }));
+  });
 }
 
 /** Aim the editor at `key`, presenting it once it has content. */
@@ -338,10 +408,10 @@ export function settleBufferPresentation(state: ProjectFilesState, key: FileBuff
 }
 
 export function markFilesDocumentUnavailable(projectId: string, documentId: string): void {
-  setFilesStore(projectId, produce(state => {
+  setFilesStore(projectId, state => {
     for (const buffer of Object.values(state.byKey)) {
       if (buffer.documentId !== documentId || !filesBufferNeedsBody(buffer)) continue;
       buffer.loadError = "This document is no longer available from the host. Preserved edits remain in local storage.";
     }
-  }));
+  });
 }

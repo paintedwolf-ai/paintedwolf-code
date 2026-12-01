@@ -11,7 +11,7 @@ import { createFileConfirmations } from "../commands/file-confirmations.ts";
 import { createBufferLoading } from "../documents/files-buffer-loading.ts";
 import { createFileMergeCommands } from "../documents/file-merge-commands.ts";
 import { editorDraftPersistenceError } from "../documents/editor-document.ts";
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { registerEscapeLadderLayer } from "../../find/escape-ladder.ts";
 import { isBackendReachable } from "../../platform/connection/sidecar-status.ts";
@@ -194,7 +194,7 @@ export function useProjectFilesController(options: {
       scopeContentVersion: stageOptions.scopeContentVersion,
     });
 
-    onMount(() => {
+    createEffect(() => true, () => {
       const innerLayerPresent = () =>
         confirmations.confirm() != null ||
         confirmations.deleteGuard() != null ||
@@ -202,10 +202,10 @@ export function useProjectFilesController(options: {
         tabCommands.filesOpenListOpen() ||
         innerLayerOpen();
       // Inner layers dismiss themselves; the latch keeps their Escape from falling through to the shell.
-      onCleanup(registerEscapeLadderLayer("stageLatch", {
+      return registerEscapeLadderLayer("stageLatch", {
         isOpen: innerLayerPresent,
         dismiss: () => {},
-      }));
+      });
     });
 
     bindFilesBufferSynchronization({ ...scope, flashUpdatedNote, setBulkClose, setConfirm });
@@ -220,8 +220,7 @@ export function useProjectFilesController(options: {
     });
 
     // Per-buffer transient editor state resets when the active tab changes.
-    createEffect(() => {
-      void state().activeKey;
+    createEffect(() => state().activeKey, () => {
       setInnerLayerOpen(false);
       setSaveError(null);
       setSaving(false);
@@ -237,12 +236,12 @@ export function useProjectFilesController(options: {
       if (!document || !path) return;
       const root = filesRoots().find((entry) => entry.id === document.rootId);
       if (!root) return;
-      openFilesBuffer(props.projectId, {
-        rootId: root.id,
-        rootLabel: root.label,
-        path,
-        intent: "permanent",
-      });
+      return { projectId: props.projectId, rootId: root.id, rootLabel: root.label, path };
+    }, (target) => {
+      if (target) {
+        const { projectId, ...address } = target;
+        untrack(() => openFilesBuffer(projectId, { ...address, intent: "permanent" }));
+      }
     });
 
     observeDefinitionNavigation();
@@ -253,19 +252,20 @@ export function useProjectFilesController(options: {
     });
 
     createEffect(
-      on(stageOptions.stageReady, (ready) => {
+      stageOptions.stageReady,
+      (ready) => {
         if (!ready) {
           setLoadingMounted(true);
           return;
         }
-        const layer = loadingLayer();
+        const layer = untrack(loadingLayer, false);
         const waitMs =
           layer && typeof getComputedStyle === "function"
             ? longestTransitionMs(getComputedStyle(layer))
             : 0;
         const timer = setTimeout(() => setLoadingMounted(false), waitMs);
-        onCleanup(() => clearTimeout(timer));
-      }),
+        return () => clearTimeout(timer);
+      },
     );
   };
 

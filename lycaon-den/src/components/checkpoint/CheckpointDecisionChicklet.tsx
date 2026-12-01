@@ -171,7 +171,7 @@ export function CheckpointDecisionChicklet(props: Props) {
   const grantIds = () => (props.meta.grant_ids ?? []).map((id) => id.trim()).filter(Boolean);
 
   bindFindRevealHost({
-    id: `checkpoint-reveal:${props.entryKey ?? props.meta.checkpoint_id}`,
+    id: () => `checkpoint-reveal:${props.entryKey ?? props.meta.checkpoint_id}`,
     hostEl,
     isCollapsed: () => !disclosure.open(),
     revealForFind: disclosure.revealTemporarily,
@@ -181,13 +181,16 @@ export function CheckpointDecisionChicklet(props: Props) {
     collapsedCorpusAnchor: hostEl,
   });
 
-  createEffect(() => {
-    const client = props.client;
-    const ids = grantIds();
-    if (!client || ids.length === 0) return;
-    if (isApprovalGrantsCacheLoaded() || approvalGrantsError()) return;
-    void loadApprovalGrantsCache(client).catch(() => undefined);
-  });
+  createEffect(
+    () => {
+      const client = props.client;
+      if (!client || grantIds().length === 0 || isApprovalGrantsCacheLoaded() || approvalGrantsError()) return;
+      return { client };
+    },
+    (request) => {
+      if (request) void loadApprovalGrantsCache(request.client).catch(() => undefined);
+    },
+  );
 
   const revokeCtx = createMemo(() => {
     const ids = grantIds();
@@ -223,8 +226,7 @@ export function CheckpointDecisionChicklet(props: Props) {
       fallback={
         <div
           ref={bindTranscriptEntry}
-          class={embedded() ? "den-checkpoint-decision-chicklet" : "den-transcript-card den-checkpoint-decision-chicklet"}
-          classList={statusClass()}
+          class={[embedded() ? "den-checkpoint-decision-chicklet" : "den-transcript-card den-checkpoint-decision-chicklet", statusClass()]}
           data-testid="checkpoint-decision-chicklet"
           data-chrome={chrome()}
           data-status={status()}
@@ -247,12 +249,12 @@ export function CheckpointDecisionChicklet(props: Props) {
           bindTranscriptEntry(el);
           setHostEl(el);
         }}
-        class={
+        class={[
           embedded()
             ? "den-checkpoint-decision-chicklet den-checkpoint-decision-chicklet--expandable den-transcript-disclosure-card"
-            : "den-checkpoint-decision-chicklet den-checkpoint-decision-chicklet--expandable den-transcript-card den-transcript-disclosure-card"
-        }
-        classList={statusClass()}
+            : "den-checkpoint-decision-chicklet den-checkpoint-decision-chicklet--expandable den-transcript-card den-transcript-disclosure-card",
+          statusClass(),
+        ]}
         data-testid="checkpoint-decision-chicklet"
         data-chrome={chrome()}
         data-status={status()}

@@ -49,25 +49,15 @@ export function ProjectThumbnail(props: Props) {
     });
   };
 
-  createEffect(() => {
-    const src = props.src;
-    const pending = props.pending === true;
+  createEffect(() => [props.src, props.pending === true] as const, ([src, pending]) => {
     const gen = bumpReveal();
-
-    if (src) {
+    if (src || pending) {
       setPlaceholderReady(false);
       return;
     }
-    if (pending) {
-      setPlaceholderReady(false);
-      return;
-    }
-
-    onCleanup(
-      afterPaint(() => {
-        if (gen === revealGen) setPlaceholderReady(true);
-      }),
-    );
+    return afterPaint(() => {
+      if (gen === revealGen) setPlaceholderReady(true);
+    });
   });
 
   onCleanup(() => {
@@ -85,10 +75,9 @@ export function ProjectThumbnail(props: Props) {
       data-live-ready={showLive() ? "true" : undefined}
     >
       <div
-        class="project-thumb project-thumb--placeholder"
-        classList={{
+        class={["project-thumb project-thumb--placeholder", {
           "project-thumb--ready": placeholderReady() && !showLive(),
-        }}
+        }]}
         data-tint={tint()}
         aria-hidden={showLive() ? "true" : undefined}
       >
@@ -103,8 +92,7 @@ export function ProjectThumbnail(props: Props) {
       <Show when={props.src}>
         {(src) => (
           <img
-            class="project-thumb project-thumb--live"
-            classList={{ "project-thumb--live-ready": liveReady() }}
+            class={["project-thumb project-thumb--live", { "project-thumb--live-ready": liveReady() }]}
             data-testid="project-thumbnail-live"
             src={src()}
             alt=""

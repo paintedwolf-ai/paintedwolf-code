@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import type { WorkflowExplainMeta } from "../../api/types.ts";
 import { useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import {
@@ -76,15 +76,12 @@ export function WorkflowExplainChicklet(props: Props) {
     SCANS_LIVE_REFRESH_MAX_MS,
   );
   onCleanup(() => poller.cancel());
-  createEffect(() => poller.setEnabled(live() && residentLive()));
+  createEffect(() => live() && residentLive(), poller.setEnabled);
   createEffect(
-    on(
-      () => props.appStore?.state.latestCodeScan,
-      (event) => {
-        if (event && live() && residentLive()) void security.refresh();
-      },
-      { defer: true },
-    ),
+    () => props.appStore?.subscribeCodeScans,
+    (subscribe) => subscribe?.(() => {
+      if (live() && residentLive()) void security.refresh();
+    }),
   );
 
   bindFindRevealHost({

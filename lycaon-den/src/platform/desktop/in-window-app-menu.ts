@@ -25,10 +25,14 @@ import { activateAppMenuCommand } from "./app-menu.ts";
 
 /** Each keyboard request to open the menu; the title bar button consumes them. */
 const [openRequests, setOpenRequests] = createSignal(0);
-export const appMenuOpenRequests = openRequests;
+let requestCount = 0;
+export function appMenuOpenRequests(): number {
+  openRequests();
+  return requestCount;
+}
 
 export function requestAppMenuOpen(): void {
-  setOpenRequests((count) => count + 1);
+  setOpenRequests(++requestCount);
 }
 
 function contributedItem(item: AppMenuItemSpec): ContextMenuItem {

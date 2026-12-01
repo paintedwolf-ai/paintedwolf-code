@@ -1,9 +1,8 @@
 import {
-  batch,
   createMemo,
   createSignal,
   createEffect,
-  onCleanup,
+  untrack,
 } from "solid-js";
 import { usePresentationParticipant } from "./presentation-context.tsx";
 import type { PreparationNotice } from "./presentation.ts";
@@ -56,11 +55,12 @@ export function afterPaint(run: () => void): () => void {
 export function useSurfaceReveal(options: SurfaceRevealOptions = {}): SurfaceReveal {
   const contentReady = createMemo(() => options.ready?.() ?? true);
   // Ready content skips the initial transition unless deferred.
-  const [revealed, setRevealed] = createSignal(
-    !options.deferInitialReveal && contentReady(),
-  );
-  const [animate, setAnimate] = createSignal(false);
-  const [generation, setGeneration] = createSignal(0);
+  const [state, setState] = createSignal({
+    revealed: !options.deferInitialReveal && untrack(contentReady),
+    animate: false,
+    generation: 0,
+  });
+  const revealed = () => state().revealed;
   let cancelReveal: (() => void) | undefined;
 
   const clearReveal = () => {
@@ -70,36 +70,29 @@ export function useSurfaceReveal(options: SurfaceRevealOptions = {}): SurfaceRev
 
   const reset = () => {
     clearReveal();
-    batch(() => {
-      setRevealed(false);
-      setAnimate(false);
-      // A pending reveal is already false, so reset needs its own invalidation.
-      setGeneration((value) => value + 1);
-    });
+    setState((current) => ({
+      revealed: false,
+      animate: false,
+      // A pending reveal needs to restart even when it is already hidden.
+      generation: current.generation + 1,
+    }));
   };
 
-  createEffect(() => {
-    generation();
-    if (revealed()) {
-      clearReveal();
-      return;
-    }
-    if (!contentReady()) {
-      clearReveal();
-      return;
-    }
-    clearReveal();
-    cancelReveal = afterPaint(() => {
-      cancelReveal = undefined;
-      // A child can withdraw readiness before the next paint.
-      if (!contentReady()) return;
-      batch(() => {
-        setAnimate(true);
-        setRevealed(true);
+  createEffect(
+    () => !revealed() && contentReady() ? state().generation : undefined,
+    (generation) => {
+      if (generation === undefined) return;
+      cancelReveal = afterPaint(() => {
+        cancelReveal = undefined;
+        // A child can withdraw readiness before the next paint.
+        if (!untrack(contentReady)) return;
+        setState((current) => current.generation === generation
+          ? { ...current, animate: true, revealed: true }
+          : current);
       });
-    });
-    onCleanup(clearReveal);
-  });
+      return clearReveal;
+    },
+  );
 
   if (options.participate !== false) usePresentationParticipant(
     options.name ?? "surface",
@@ -107,7 +100,12 @@ export function useSurfaceReveal(options: SurfaceRevealOptions = {}): SurfaceRev
     { notice: options.notice, pending: options.pending },
   );
 
-  return { ready: revealed, animate, finishAnimation: () => setAnimate(false), reset };
+  return {
+    ready: revealed,
+    animate: () => state().animate,
+    finishAnimation: () => setState((current) => ({ ...current, animate: false })),
+    reset,
+  };
 }
 
 /** Holds the mounted stage until the incoming surface is visible. */

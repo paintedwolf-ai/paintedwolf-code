@@ -7,8 +7,7 @@ type Props = {
 export function BrandLockup(props: Props) {
   return (
     <span
-      class="den-brand-lockup"
-      classList={{ [props.class ?? ""]: Boolean(props.class) }}
+      class={["den-brand-lockup", { [props.class ?? ""]: Boolean(props.class) }]}
     >
       <span class="den-brand-lockup__glyph" aria-hidden="true">
         <svg viewBox="0 0 64 64">

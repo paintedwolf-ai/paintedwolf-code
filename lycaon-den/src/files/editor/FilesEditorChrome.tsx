@@ -1,6 +1,7 @@
 import { editorLineLayoutPref, saveEditorLineLayout } from "../../settings/editor/editor-prefs.ts";
 import { ShowLatest } from "../../components/primitives/ShowLatest.tsx";
-import { Show, createSignal, onCleanup, type JSX } from "solid-js";
+import { Show, createSignal, onCleanup } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { EditorView } from "@codemirror/view";
 import type { ProjectRoot } from "../../api/types.ts";
 import { bindChromeContextMenu } from "../../components/context-menu-open.ts";
@@ -63,7 +64,7 @@ function StatusChipView(props: { chip: StatusChip; testId: string; class?: strin
 export function FilesEditorStatus(props: FilesEditorStatusProps) {
   return <div class="den-files-editor__status" data-files-ctx="no-menu" data-editor-identity={props.identity.id}>
     {props.windows}
-    <Show when={props.identity.id !== "editing"}><span class="den-files-editor__mode" classList={{"den-files-editor__mode--readonly":props.identity.readOnly}}
+    <Show when={props.identity.id !== "editing"}><span class={["den-files-editor__mode", {"den-files-editor__mode--readonly":props.identity.readOnly}]}
       data-testid="files-editor-mode" data-editor-identity={props.identity.id} aria-live="polite">
       <ThemeIcon slot={props.identity.icon} size={13} />{props.identity.label}
     </span></Show>
@@ -307,7 +308,7 @@ export function FilesEditorHeaderChrome(props: {
             data-tip={tipWithShortcut("Find", "find.inView")}
             data-tip-pos="below"
             aria-label="Find in file"
-            aria-expanded={props.toolbarMenus.findBarDisclosure().expanded}
+            aria-expanded={props.toolbarMenus.findBarDisclosure().expanded ? "true" : "false"}
             aria-controls={props.toolbarMenus.findBarDisclosure().controls}
             disabled={
               props.buffer.loading ||
@@ -334,7 +335,7 @@ export function FilesEditorHeaderChrome(props: {
             data-tip={tipWithShortcut("Go to line", "editor.goToLine")}
             data-tip-pos="below"
             aria-label="Go to line"
-            aria-expanded={props.toolbarMenus.gotoLineBarDisclosure().expanded}
+            aria-expanded={props.toolbarMenus.gotoLineBarDisclosure().expanded ? "true" : "false"}
             aria-controls={props.toolbarMenus.gotoLineBarDisclosure().controls}
             disabled={
               props.buffer.loading ||
@@ -353,8 +354,7 @@ export function FilesEditorHeaderChrome(props: {
           </button>
           <button
             type="button"
-            class="den-files-editor__tool den-inset-icon-btn"
-            classList={{ "den-files-editor__tool--ok": props.toolbarMenus.copiedPath() }}
+            class={["den-files-editor__tool den-inset-icon-btn", { "den-files-editor__tool--ok": props.toolbarMenus.copiedPath() }]}
             data-testid="files-editor-copy"
             data-tip-pos="below"
             aria-label="Copy path"
@@ -383,7 +383,7 @@ export function FilesEditorHeaderChrome(props: {
             data-root={props.buffer.rootId}
             data-path={seg.path}
             data-isdir="false"
-            aria-expanded={props.symbolMenuOpen}
+            aria-expanded={props.symbolMenuOpen ? "true" : "false"}
             aria-haspopup="listbox"
             onClick={(e) => props.onToggleSymbolMenu(e.currentTarget)}
           >
@@ -402,7 +402,7 @@ export function FilesEditorHeaderChrome(props: {
                 class="den-files-editor__crumb-seg den-files-editor__crumb-symbol"
                 data-testid="files-crumb-symbol-seg"
                 data-tip={`Lines ${sym().startLine}–${sym().endLine} · right-click to rename`}
-                aria-expanded={props.symbolMenuOpen}
+                aria-expanded={props.symbolMenuOpen ? "true" : "false"}
                 aria-haspopup="listbox"
                 onClick={(e) => props.onToggleSymbolMenu(e.currentTarget)}
                 onContextMenu={(e) => {

@@ -1,5 +1,5 @@
 import { stubClient } from "../../test/client-fixture.ts";
-import { Show, createMemo, createSignal } from "solid-js";
+import { Show, createMemo, createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { AskUserDock } from "./AskUserDock.tsx";
@@ -76,10 +76,12 @@ describe("AskUserDock mount identity", () => {
   it("keeps an unsent pick across unrelated reactive churn", async () => {
     const slot = mountAskSlot();
     fireEvent.click(slot.getByLabelText("blue"));
+    flush();
     expect(slot.ready[slot.ready.length - 1]).toBe(true);
 
     // A message append / run publish reaches the dock as a prop update.
     slot.setChurn(1);
+    flush();
     expect(slot.getByTestId("workflow-feedback-prompt").textContent).toContain(
       "Pick one (1)",
     );
@@ -96,9 +98,11 @@ describe("AskUserDock mount identity", () => {
   it("drops the pick when the question itself changes", () => {
     const slot = mountAskSlot();
     fireEvent.click(slot.getByLabelText("blue"));
+    flush();
     expect(slot.ready[slot.ready.length - 1]).toBe(true);
 
     slot.setPhaseId("ask-2");
+    flush();
     expect(slot.ready[slot.ready.length - 1]).toBe(false);
     expect((slot.getByLabelText("blue") as HTMLInputElement).checked).toBe(
       false,
@@ -193,6 +197,7 @@ describe("AskUserDock inside the ChatView ask slot", () => {
     });
 
     fireEvent.click(slot.getByLabelText("blue"));
+    flush();
     expect((slot.getByLabelText("blue") as HTMLInputElement).checked).toBe(true);
 
     expect(await slot.submit("")).toBe(false);
@@ -214,6 +219,7 @@ describe("AskUserDock inside the ChatView ask slot", () => {
     });
 
     fireEvent.click(slot.getByLabelText("blue"));
+    flush();
     await slot.submit("");
 
     expect(slot.answerOf()).toBeUndefined();
@@ -223,6 +229,7 @@ describe("AskUserDock inside the ChatView ask slot", () => {
     const slot = mountChatViewAskSlot(async () => ({}));
 
     fireEvent.click(slot.getByLabelText("blue"));
+    flush();
     expect(await slot.submit("")).toBe(true);
     expect(slot.answerOf()).toBe("blue");
   });

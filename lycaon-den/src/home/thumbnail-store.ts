@@ -52,15 +52,23 @@ function persist(map: ThumbnailMap, paintKey: string | null): void {
 }
 
 const initial = load();
-const [thumbnails, setThumbnails] = createSignal<ThumbnailMap>(
-  initial.thumbnails,
-);
+let thumbnails = initial.thumbnails;
+const [thumbnailVersion, bumpThumbnailVersion] = createSignal(0);
 let thumbnailPaintKey = initial.paintKey;
+
+function publishThumbnails(next: ThumbnailMap): void {
+  if (next !== thumbnails) {
+    thumbnails = next;
+    bumpThumbnailVersion(value => value + 1);
+  }
+  persist(next, thumbnailPaintKey);
+}
 
 export function projectThumbnail(projectId: string): string | null {
   const currentPaint = activeThemePaintKey();
   if (!currentPaint || thumbnailPaintKey !== currentPaint) return null;
-  return thumbnails()[projectId]?.dataUrl ?? null;
+  thumbnailVersion();
+  return thumbnails[projectId]?.dataUrl ?? null;
 }
 
 export function shouldCaptureProjectThumbnail(
@@ -70,7 +78,8 @@ export function shouldCaptureProjectThumbnail(
   const currentPaint = activeThemePaintKey();
   if (!currentPaint) return false;
   if (thumbnailPaintKey !== currentPaint) return true;
-  return shouldRecaptureThumbnail(thumbnails(), projectId, now);
+  thumbnailVersion();
+  return shouldRecaptureThumbnail(thumbnails, projectId, now);
 }
 
 export function recordProjectThumbnail(
@@ -80,9 +89,7 @@ export function recordProjectThumbnail(
 ): void {
   if (!paintKey || paintKey !== activeThemePaintKey()) return;
   reconcileThumbnailPaint(paintKey);
-  const next = putThumbnail(thumbnails(), projectId, dataUrl, Date.now());
-  setThumbnails(next);
-  persist(next, thumbnailPaintKey);
+  publishThumbnails(putThumbnail(thumbnails, projectId, dataUrl, Date.now()));
 }
 
 function reconcileThumbnailPaint(paintKey: string): void {
@@ -92,17 +99,13 @@ function reconcileThumbnailPaint(paintKey: string): void {
 }
 
 export function forgetProjectThumbnail(projectId: string): void {
-  const next = dropThumbnail(thumbnails(), projectId);
-  if (next === thumbnails()) return;
-  setThumbnails(next);
-  persist(next, thumbnailPaintKey);
+  const next = dropThumbnail(thumbnails, projectId);
+  if (next !== thumbnails) publishThumbnails(next);
 }
 
 /** Clears captured client previews without touching product covers. */
 export function forgetAllProjectThumbnails(): void {
-  const next = clearThumbnails(thumbnails());
-  if (next !== thumbnails()) setThumbnails(next);
-  persist(next, thumbnailPaintKey);
+  publishThumbnails(clearThumbnails(thumbnails));
 }
 
 /** Persisted snapshots match the palette that painted them. */

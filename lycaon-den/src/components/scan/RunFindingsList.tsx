@@ -65,7 +65,7 @@ export function RunFindingsList(props: Props) {
   return (
     <section
       class="den-scans-list-pane"
-      aria-busy={props.loading}
+      aria-busy={props.loading ? "true" : "false"}
       data-testid="run-findings-pane"
     >
       <Scrollport
@@ -143,11 +143,10 @@ export function RunFindingsList(props: Props) {
                     <li>
                       <button
                         type="button"
-                        class="den-scans-row den-list-row"
-                        classList={{
+                        class={["den-scans-row den-list-row", {
                           "den-scans-row--active":
                             props.selectedFingerprint === finding.fingerprints.primary,
-                        }}
+                        }]}
                         style={{ "--den-list-cols": fitted.template() }}
                         data-testid="scans-finding-row"
                         onClick={() => props.onSelect(finding.fingerprints.primary)}

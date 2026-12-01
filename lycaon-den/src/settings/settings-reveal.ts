@@ -1,4 +1,4 @@
-import { createEffect, createSignal, untrack } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import { focusWithoutScroll } from "../platform/interaction/focus.ts";
 import { revealElementInScrollport } from "../platform/scrolling/scrollport-motion.ts";
 import { flashRevealTarget } from "../ui/reveal-flash.ts";
@@ -19,9 +19,13 @@ export type SettingRevealRequest = {
 };
 
 const [pending, setPending] = createSignal<SettingRevealRequest | null>(null);
+let currentRequest: SettingRevealRequest | null = null;
 
 /** The request Settings has yet to land, or null. */
-export const pendingSettingReveal = pending;
+export function pendingSettingReveal(): SettingRevealRequest | null {
+  pending();
+  return currentRequest;
+}
 
 /**
  * Asks Settings to land on one row. The caller opens the section; the section's
@@ -34,6 +38,7 @@ export function requestSettingReveal(
     setting,
     expiresAt: Date.now() + SETTING_REVEAL_TIMEOUT_MS,
   };
+  currentRequest = request;
   setPending(request);
   // Expiry keeps a request whose section never opened from landing on a later visit.
   window.setTimeout(() => settleSettingReveal(request), SETTING_REVEAL_TIMEOUT_MS);
@@ -41,7 +46,9 @@ export function requestSettingReveal(
 }
 
 export function settleSettingReveal(request: SettingRevealRequest): void {
-  if (untrack(pending) === request) setPending(null);
+  if (currentRequest !== request) return;
+  currentRequest = null;
+  setPending(null);
 }
 
 /** Lets a tabbed panel select the tab a pending reveal targets. */
@@ -49,11 +56,11 @@ export function followSettingRevealTab<S extends TabbedSettingsSection>(
   section: S,
   select: (tab: SettingsSectionTabs[S]) => void,
 ): void {
-  createEffect(() => {
-    const setting = pending()?.setting;
+  createEffect(pending, (request) => {
+    const setting = request?.setting;
     if (setting?.section !== section || setting.tab === undefined) return;
     const tab = setting.tab as SettingsSectionTabs[S];
-    untrack(() => select(tab));
+    select(tab);
   });
 }
 

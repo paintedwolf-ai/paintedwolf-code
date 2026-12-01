@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect, untrack } from "solid-js";
 import { clearScopePreview } from "../../components/source/editor/codemirror-theme.ts";
 import { inlineEditOpen } from "../../components/source/inline-edit/inline-edit-controller.ts";
 import { bindFindableView } from "../../find/use-findable-view.ts";
@@ -20,16 +20,16 @@ type EditorSurface = Pick<FilesScope, "activeBuffer" | "filesRoots"> & {
 
 export function bindFilesEditorSurface(options: EditorSurface): void {
   const { projectId, activeBuffer, filesRoots, editorPaneEl, performSave } = options;
-  createEffect((wasOpen?: boolean) => {
-    const isOpen = inlineEditOpen() != null;
+  let wasOpen = false;
+  createEffect(() => inlineEditOpen() != null, (isOpen) => {
     if (wasOpen && !isOpen) {
-      const buf = activeBuffer();
+      const buf = untrack(activeBuffer);
       if (buf && !isComposedBufferKind(buf.kind)) {
         const view = getFilesEditorView(projectId, buf.key);
         if (view) clearScopePreview(view);
       }
     }
-    return isOpen;
+    wasOpen = isOpen;
   });
 
   bindFindableView({
@@ -55,9 +55,13 @@ export function bindFilesEditorSurface(options: EditorSurface): void {
     if (!document || !path) return;
     const root = filesRoots().find((entry) => entry.id === document.rootId);
     if (!root) return;
+    return { onSessionChange: document.onSessionChange, rootId: root.id, path };
+  }, (binding) => {
+    if (!binding?.onSessionChange) return;
+    const { onSessionChange, rootId, path } = binding;
     const session: ProjectFileDocumentSession = {
       save: async () => {
-        const key = filesBufferKeyAtAddress(projectId, root.id, path);
+        const key = filesBufferKeyAtAddress(projectId, rootId, path);
         if (!key) return false;
         flushFilesDraftSyncFor(projectId, key);
         const buffer = projectFilesState(projectId).byKey[key];
@@ -65,8 +69,8 @@ export function bindFilesEditorSurface(options: EditorSurface): void {
         return buffer.dirty ? performSave(key) : true;
       },
     };
-    document.onSessionChange?.(session);
-    onCleanup(() => document.onSessionChange?.(null));
+    onSessionChange(session);
+    return () => onSessionChange(null);
   });
 
 }

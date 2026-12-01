@@ -1,4 +1,4 @@
-import { For, Show, createSignal, onMount, onCleanup } from "solid-js";
+import { For, Show, createSignal, createEffect, onCleanup } from "solid-js";
 import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { knownCheckoutSummary } from "../../files/source/files-checkout-scope.ts";
@@ -30,10 +30,12 @@ export function NavigationChooser(props: {
   onRetry: () => void;
   onOpen: (target: NavigationTarget) => void;
 }) {
-  let surface: HTMLDivElement | undefined;
-  onMount(() => { if (surface) focusRetainingSelection(surface, { preventScroll: true }); });
+  const [surface, setSurface] = createSignal<HTMLDivElement>();
+  createEffect(surface, (element) => {
+    if (element) focusRetainingSelection(element, { preventScroll: true });
+  });
   onCleanup(() => {
-    if (surface?.contains(document.activeElement) && props.anchor instanceof HTMLElement && props.anchor.isConnected) focusRetainingSelection(props.anchor, { preventScroll: true });
+    if (surface()?.contains(document.activeElement) && props.anchor instanceof HTMLElement && props.anchor.isConnected) focusRetainingSelection(props.anchor, { preventScroll: true });
   });
   const [filter, setFilter] = createSignal("");
   const candidates = () => (props.reference?.candidates ?? []).filter((target) => target.path.toLocaleLowerCase().includes(filter().toLocaleLowerCase()));
@@ -60,7 +62,7 @@ export function NavigationChooser(props: {
     }
     return `${root?.label ? `@${root.label}/` : `${target.root_id}/`}${target.path}${checkout}${worker}`;
   };
-  return <AnchoredSurface ref={(element) => { surface = element; }} tabIndex={-1} chrome anchor={() => props.anchor} role="dialog" testId="navigation-chooser" ariaLabel={props.action === "reveal" ? "Reveal in tree" : "File navigation"} class="den-menu-surface flex w-[min(32rem,calc(100vw-2rem))] flex-col text-den-body text-den-text" onDismiss={props.onDismiss} dismissOnEscape>
+  return <AnchoredSurface ref={setSurface} tabIndex={-1} chrome anchor={() => props.anchor} role="dialog" testId="navigation-chooser" ariaLabel={props.action === "reveal" ? "Reveal in tree" : "File navigation"} class="den-menu-surface flex w-[min(32rem,calc(100vw-2rem))] flex-col text-den-body text-den-text" onDismiss={props.onDismiss} dismissOnEscape>
     <p class="m-0 px-den-4 py-den-3 text-den-text-muted" role="status">{props.error ?? (props.busy ? "Looking for this file…" : props.reference ? statusCopy[props.reference.status] : "File lookup is unavailable.")}</p>
     <Show when={(props.reference?.candidates?.length ?? 0) > 5}>
       <div class="px-den-3 pb-den-2">

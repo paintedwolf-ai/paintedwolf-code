@@ -1,4 +1,4 @@
-import { createRoot, createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal, flush } from "solid-js";
 import { expect, it, vi } from "vitest";
 import { createElementVirtualizer } from "./element-virtualizer.ts";
 
@@ -44,21 +44,36 @@ it("publishes core measurements and transfers ownership of scroll observers", ()
     const firstItem = virtualizer.getVirtualItems()[0];
     expect(firstItem?.key).toBe("row-0");
     expect(virtualizer.getTotalSize()).toBe(200);
-    virtualizer.resizeItem(0, 35);
-    expect(virtualizer.getVirtualItems()[0]).toBe(firstItem);
-    expect(firstItem?.size).toBe(35);
+    const observeSize = vi.fn();
+    const disposeSize = createRoot((dispose) => {
+      createEffect(() => firstItem?.size, observeSize);
+      return dispose;
+    });
+    try {
+      flush();
+      expect(observeSize).toHaveBeenLastCalledWith(20, undefined);
+      virtualizer.resizeItem(0, 35);
+      expect(firstItem?.size).toBe(35);
+      expect(virtualizer.getVirtualItems()[0]).toBe(firstItem);
+      flush();
+      expect(observeSize).toHaveBeenLastCalledWith(35, 20);
+    } finally {
+      disposeSize();
+    }
     expect(virtualizer.getTotalSize()).toBe(215);
 
     previousObservers.get(firstHost)!(38, true);
     expect(virtualizer.getVirtualItems()[0]?.key).toBe("row-1");
     expect(onChange).toHaveBeenLastCalledWith(expect.anything(), true);
     setCount(9);
+    flush();
     expect(virtualizer.getTotalSize()).toBe(195);
     scrollTo.mockClear();
     virtualizer.scrollToIndex(7, { align: "start" });
     expect(scrollTo).toHaveBeenLastCalledWith(155, expect.anything(), expect.anything());
 
     setHost(nextHost);
+    flush();
     expect(stopRect.mock.calls).toEqual([[firstHost]]);
     expect(stopOffset.mock.calls).toEqual([[firstHost]]);
     expect([...previousObservers.keys()]).toEqual([nextHost]);

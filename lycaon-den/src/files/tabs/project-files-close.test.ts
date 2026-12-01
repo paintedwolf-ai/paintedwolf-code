@@ -14,7 +14,7 @@ import {
   editorReplica,
   resolveEditorDocument,
 } from "../documents/editor-document.ts";
-import { connectFilesEditorDocuments } from "../editor/files-editor-synchronization.ts";
+import { connectFilesEditorDocuments } from "../documents/files-document-opening.ts";
 import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
 import { closeFilesBuffer, closeFilesBuffers, FILES_CLOSE_FAILED_MESSAGE, openFilesBuffer, prepareFilesRootDetach, resetProjectFilesForTests, type FilesBufferRelease } from "../documents/project-files-buffer-lifecycle.ts";
 import { focusedFilesBufferKey, setFilesActiveBuffer } from "../documents/project-files-buffers.ts";

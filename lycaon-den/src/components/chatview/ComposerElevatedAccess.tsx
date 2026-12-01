@@ -1,4 +1,4 @@
-import { createComputed, createEffect, createMemo, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createRenderEffect, Show, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { navigateFromStatusChip, statusChipNavigationAvailable } from "../../chat/status/status-navigation-sink.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
@@ -38,19 +38,23 @@ export function createComposerElevatedAccess(options: Options) {
   createEffect(() => {
     const summary = query.value();
     if (!live() || !summary?.approvals_enabled || !options.connected()) return;
-    const expiries = summary.records.flatMap((row) => row.expires_at ? [Date.parse(row.expires_at)] : []).filter(Number.isFinite);
-    if (!expiries.length) return;
-    const timer = setTimeout(() => void query.refresh(), Math.min(2_147_483_647, Math.max(100, Math.min(...expiries) - Date.now() + 50)));
-    onCleanup(() => clearTimeout(timer));
+    const expiries = summary.records.flatMap(row => row.expires_at ? [Date.parse(row.expires_at)] : []).filter(Number.isFinite);
+    if (expiries.length) return Math.min(...expiries);
+  }, expiry => {
+    if (expiry === undefined) return;
+    const timer = setTimeout(() => void query.refresh(), Math.min(2_147_483_647, Math.max(100, expiry - Date.now() + 50)));
+    return () => clearTimeout(timer);
   });
   const visible = () => query.value()?.approvals_enabled === true && (query.value()?.total ?? 0) > 0;
   let button: HTMLButtonElement | undefined;
-  let wasVisible = false;
-  createComputed(() => {
-    const showing = visible();
-    if (interactive() && wasVisible && !showing && document.activeElement === button) options.focus();
-    wasVisible = showing;
-  });
+  createRenderEffect(
+    () => ({ showing: visible(), interactive: interactive() }),
+    (current, previous) => {
+      if (current.interactive && previous?.showing && !current.showing && document.activeElement === button) {
+        untrack(options.focus, false);
+      }
+    },
+  );
   const disabled = () => !interactive() || !options.connected() || query.loading() || !!query.error() || !statusChipNavigationAvailable();
   const label = () => !options.connected() ? copy.unavailable
     : query.error() ? copy.refreshFailed : query.loading() ? copy.loading : copy.action(query.value()?.total ?? 0);

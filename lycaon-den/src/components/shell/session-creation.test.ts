@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createEffect, createRoot } from "solid-js";
+import { createEffect, createRoot, untrack } from "solid-js";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import type { Project, SessionMode, WorkflowSummary } from "../../api/types.ts";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
@@ -44,10 +44,10 @@ afterEach(() => {
 });
 
 function setup() {
+  const shell = createShellStore("connected");
+  shell.beginStageSwitch({ projectId: "outgoing", kind: "cross-project" });
   return createRoot((dispose) => {
     disposals.push(dispose);
-    const shell = createShellStore("connected");
-    shell.beginStageSwitch({ projectId: "outgoing", kind: "cross-project" });
     let resolveProject!: (project: Project) => void;
     const pending = new Promise<Project>((resolve) => { resolveProject = resolve; });
     const observed: { opening: boolean }[] = [];
@@ -93,19 +93,19 @@ describe("session creation presentation", () => {
 function setupModeEntry(defaultSessionMode: SessionMode) {
   setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, chat: { defaultSessionMode } });
   syncChatPrefsFromSnapshot();
+  const project = wireProject("/repo", "p1");
+  const session = { ...demoSession, project_id: project.id, started: false };
+  const createSession = vi.fn(async () => session);
+  const client = stubClient({ createSession, createProject: vi.fn(async () => project) });
+  connection.getLycaonClient.mockReturnValue(client);
+  const projects = createProjectsStore(() => client, { onProjectEvent: () => () => {} });
+  projects.upsert(project);
   return createRoot((dispose) => {
     disposals.push(dispose);
     const shell = createShellStore("connected");
     const appStore = createAppStore();
-    const project = wireProject("/repo", "p1");
-    const session = { ...demoSession, project_id: project.id, started: false };
-    const createSession = vi.fn(async () => session);
-    const client = stubClient({ createSession, createProject: vi.fn(async () => project) });
-    connection.getLycaonClient.mockReturnValue(client);
-    const projects = createProjectsStore(() => client, { onProjectEvent: () => () => {} });
-    projects.upsert(project);
-    createEffect(() => {
-      if (appStore.state.currentSession?.id === session.id) captureInitialSessionMode(appStore, session.id);
+    createEffect(() => appStore.state.currentSession?.id, (id) => {
+      if (id === session.id) untrack(() => captureInitialSessionMode(appStore, id));
     });
     const observedModes: (SessionMode | undefined)[] = [];
     const openSession: SessionSwitchDeps["openSession"] = (scope) => {

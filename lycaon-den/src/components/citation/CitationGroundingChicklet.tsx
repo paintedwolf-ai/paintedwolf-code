@@ -21,11 +21,10 @@ export function CitationGroundingChicklet(props: Props) {
     positive() ? GROUNDING_STATUS_GROUNDED : GROUNDING_STATUS_PARTIAL;
   return (
     <span
-      class={cn("den-citation-grounding-chicklet", props.class)}
-      classList={{
+      class={[cn("den-citation-grounding-chicklet", props.class), {
         "den-citation-grounding-chicklet--traced": positive(),
         "den-citation-grounding-chicklet--partial": !positive(),
-      }}
+      }]}
       data-outcome={props.view.outcome}
       data-host-assembled={props.view.hostAssembled ? "true" : undefined}
     >
