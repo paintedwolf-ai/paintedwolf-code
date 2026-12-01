@@ -1,5 +1,5 @@
 import { render, screen, waitFor, fireEvent, cleanup } from "@solidjs/testing-library";
-import { createSignal, type Setter } from "solid-js";
+import { createSignal, flush, type Setter } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SourceComparisonFrame, SourceReaderRow } from "../../../api/types.ts";
 import { EditorView } from "@codemirror/view";
@@ -14,7 +14,12 @@ import { receiveSourceViewEvent } from "../../../ui/paged-view/source-view-sessi
 import { mockReaderViewport } from "../../../test/reader-viewport-mock.ts";
 import { assertNamedControl } from "../../../test/controls.ts";
 
-afterEach(() => { registerNoticePublisher(null); cleanup(); });
+import {
+  closeFind, findMatchCount, findNext, openFind, resetFindControllerForTests,
+  setFindCaseSensitive, setFindQuery,
+} from "../../../find/find-controller.ts";
+
+afterEach(() => { registerNoticePublisher(null); cleanup(); resetFindControllerForTests(); });
 
 it("reports a failed comparison as a project notice and leaves the reader blank", async () => {
   const store = createNoticeStore();
@@ -171,6 +176,63 @@ it("expands only the chosen unchanged range through host intent", async () => {
   await waitFor(() => expect(value.updates.mock.calls.at(-1)?.[2]).toMatchObject({ intent: { mode: "changes", expanded: [{ start: 0, end: 497 }] } }));
   await waitFor(() => expect(editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to)).toBe("ine "));
   expect(value.create).toHaveBeenCalledTimes(created);
+});
+
+it("searches the source reader's pages and reveals the next match in the editor", async () => {
+  const source = "first needle\nsecond needle\n";
+  const value = fixture(source, source);
+  const page = { kind: "comparison" as const, view_id: value.reference.view.id,
+    projection_revision: value.reference.view.projection_revision };
+  const search = vi.spyOn(value.access, "search")
+    .mockResolvedValueOnce({ ...page, matches: [{ row: 0, from: 6, to: 12 }], next_cursor: "more", complete: false })
+    .mockResolvedValueOnce({ ...page, matches: [{ row: 1, from: 7, to: 13 }], next_cursor: "", complete: true });
+  render(() => <SourceReader primaryFind access={value.access} path="example.ts" />);
+  await screen.findByText("first needle");
+
+  flush(() => {
+    openFind();
+    setFindCaseSensitive(true);
+    setFindQuery("needle");
+  });
+  expect(screen.getByText("Finding in file…")).toBeTruthy();
+  await waitFor(() => expect(findMatchCount().total).toBe(2));
+  expect(search.mock.calls.map(([query, cursor, sensitive]) => [query, cursor, sensitive])).toEqual([
+    ["needle", undefined, true], ["needle", "more", true],
+  ]);
+  expect(screen.queryByText("Finding in file…")).toBeNull();
+
+  const editor = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  flush(findNext);
+  await waitFor(() => expect(editor.state.selection.main.from).toBe(source.lastIndexOf("needle")));
+  expect(editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to)).toBe("needle");
+
+  flush(closeFind);
+  expect(search.mock.calls[0]?.[3]?.aborted).toBe(true);
+  expect(findMatchCount().total).toBe(0);
+});
+
+it("reports a source Find cursor that stalls without publishing partial results", async () => {
+  const notices = createNoticeStore();
+  registerNoticePublisher(notices);
+  const value = fixture("needle\n", "needle\n");
+  const search = vi.spyOn(value.access, "search").mockResolvedValue({
+    kind: "comparison", view_id: value.reference.view.id, projection_revision: value.reference.view.projection_revision,
+    matches: [{ row: 0, from: 0, to: 6 }], next_cursor: "stalled", complete: false,
+  });
+  render(() => <SourceReader primaryFind projectId="project" access={value.access} path="example.ts" />);
+  await screen.findByText("needle");
+
+  flush(() => {
+    openFind();
+    setFindQuery("needle");
+  });
+  await waitFor(() => {
+    const messages = selectProjectNoticeGroups(notices.index()).find(group => group.projectId === "project")?.notices;
+    expect(messages).toMatchObject([{ code: "source_search_unavailable", message: expect.stringContaining("The search range did not advance.") }]);
+  });
+  expect(search.mock.calls.map(([, cursor]) => cursor)).toEqual([undefined, "stalled"]);
+  expect(findMatchCount().total).toBe(0);
+  expect(screen.queryByText("Finding in file…")).toBeNull();
 });
 
 it("find loads and selects a match across source fragments", async () => {

@@ -1,4 +1,7 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
+import type { SearchResponse } from "../../api/types.ts";
+import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
+import type { ResidentPresence } from "../../ui/resident-surfaces.ts";
 import { assertNamedControl } from "../../test/controls.ts";
 import {
   setupGlobalSearchViewTests,
@@ -38,6 +41,61 @@ describe("GlobalSearchView", () => {
     await waitFor(() => expect(searchMock).toHaveBeenCalled());
     const firstGroup = await screen.findByTestId("search-group-proj-a");
     expect(firstGroup).toBeTruthy();
+  });
+
+  it("pauses background search while idle and refreshes or drops the selected result on return", async () => {
+    vi.useFakeTimers();
+    const hit = {
+      hit_id: "current", hit_kind: "web" as const, source: "tool" as const,
+      project_id: "proj-a", title: "Previous result",
+    };
+    const warming: SearchResponse = {
+      hits: [hit], status: "partial", exhaustive: false, total_hits: 1,
+      count_relation: "lower_bound", facets_exhaustive: false, facets: [],
+      interpreted: { scope: "global", filters: [] },
+      issues: [{ executor: "code", reason: "index_warming" }],
+    };
+    let finishIdleSearch!: (response: SearchResponse) => void;
+    searchMock.mockResolvedValueOnce(warming)
+      .mockImplementationOnce(() => new Promise<SearchResponse>(resolve => { finishIdleSearch = resolve; }))
+      .mockResolvedValueOnce({ ...warming, hits: [{ ...hit, title: "Updated result" }] })
+      .mockResolvedValueOnce({
+        ...warming, hits: [{ ...hit, hit_id: "other", title: "Other result" }],
+        status: "complete", exhaustive: true, count_relation: "exact", issues: [],
+      });
+    const appStore = createAppStore();
+    const [presence, setPresence] = createSignal<ResidentPresence>("active");
+    render(() => (
+      <ResidentPresenceProvider presence={presence()}>
+        <GlobalSearchView projects={[]} originProjectId="proj-a" originName="Alpha" seed="auth"
+          appStore={appStore} onNavigate={vi.fn()} />
+      </ResidentPresenceProvider>
+    ));
+
+    await vi.advanceTimersByTimeAsync(280);
+    expect(searchMock).toHaveBeenCalledTimes(2);
+    flush(() => fireEvent.click(screen.getByText("Previous result")));
+    expect(screen.getByTestId("search-result-open")).toBeTruthy();
+    const firstRefresh = searchMock.mock.calls[1];
+    expect(firstRefresh?.[2]).toMatchObject({ budget: "complete" });
+
+    flush(() => setPresence("idle"));
+    expect(firstRefresh?.[3]?.aborted).toBe(true);
+    finishIdleSearch({ ...warming, hits: [{ ...hit, title: "Stale result" }] });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(searchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Stale result")).toBeNull();
+
+    flush(() => setPresence("active"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(searchMock.mock.calls[2]?.slice(0, 3)).toEqual([
+      "auth", "proj-a", expect.objectContaining({ budget: "complete" }),
+    ]);
+    expect(screen.getByTestId("search-result-open").closest("section")?.textContent).toContain("Updated result");
+
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(screen.getByText("Other result")).toBeTruthy();
+    expect(screen.queryByTestId("search-result-open")).toBeNull();
   });
 
   it("navigates cross-project hits through onNavigate", async () => {

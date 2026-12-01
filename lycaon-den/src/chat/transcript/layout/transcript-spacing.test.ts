@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
+import { flush } from "solid-js";
+import { applyTextScale, resetTextScaleForTests } from "../../../platform/desktop/accessibility-text-size.ts";
 import { CHAT_GAPS_PX } from "./chat-gap-defaults.ts";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_TRANSCRIPT_SPACING, TRANSCRIPT_SPACING, TRANSCRIPT_ROOT_REM_PX, setTranscriptSpacing, transcriptGeometryKey, transcriptInteriorSignature, transcriptSeamPx, transcriptSpacing, transcriptSpacingProperty, transcriptSpacingStyles } from "./transcript-spacing.ts";
+import { DEFAULT_TRANSCRIPT_SPACING, TRANSCRIPT_SPACING, TRANSCRIPT_ROOT_REM_PX, installTranscriptSpacing, publishTranscriptRootRemPx, setTranscriptSpacing, transcriptGeometryKey, transcriptInteriorSignature, transcriptSeamPx, transcriptSpacing, transcriptSpacingProperty, transcriptSpacingStyles } from "./transcript-spacing.ts";
 import { presentedVisualsHeight, transcriptRowContentEstimate } from "./transcript-row-content-estimate.ts";
 import { denSourceRoot, loadSourceCorpus } from "../../../test/source-corpus.ts";
 
@@ -15,6 +18,43 @@ describe("transcript spacing", () => {
       expect(styles[transcriptSpacingProperty(name as keyof typeof TRANSCRIPT_SPACING)]).toBe(`${spec.value}${spec.unit}`);
     }
     expect(styles["--transcript-paragraph-gap"]).toBe("0.9em");
+  });
+  it("keeps the installed CSS and seam geometry together through updates and detaches on disposal", () => {
+    const host = document.createElement("section");
+    host.style.fontSize = "14px";
+    document.body.append(host);
+    const dispose = installTranscriptSpacing(host);
+    try {
+      expect(host.style.getPropertyValue("--transcript-item-gap")).toBe(
+        `${DEFAULT_TRANSCRIPT_SPACING.itemGap}rem`,
+      );
+      expect(transcriptSeamPx("item")).toBeCloseTo(CHAT_GAPS_PX.betweenItems);
+
+      flush(() => setTranscriptSpacing({ ...DEFAULT_TRANSCRIPT_SPACING, itemGap: 2 }));
+      expect(host.style.getPropertyValue("--transcript-item-gap")).toBe("2rem");
+      expect(transcriptSeamPx("item")).toBe(28);
+
+      // The installed reader samples the computed font size when accessibility scale publishes.
+      flush(() => {
+        host.style.fontSize = "21px";
+        applyTextScale(1.5);
+      });
+      expect(transcriptSeamPx("item")).toBe(42);
+
+      dispose();
+      flush(() => {
+        setTranscriptSpacing({ ...DEFAULT_TRANSCRIPT_SPACING, itemGap: 3 });
+        host.style.fontSize = "28px";
+        applyTextScale(2);
+      });
+      expect(host.style.getPropertyValue("--transcript-item-gap")).toBe("2rem");
+      expect(transcriptSeamPx("item")).toBe(63);
+    } finally {
+      dispose();
+      host.remove();
+      resetTextScaleForTests();
+      publishTranscriptRootRemPx(TRANSCRIPT_ROOT_REM_PX);
+    }
   });
   it("carries every seam rung in rem so it follows the text scale", () => {
     for (const rung of ["partGap", "itemGap", "messageGap"] as const) {
