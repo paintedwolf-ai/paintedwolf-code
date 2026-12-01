@@ -25,6 +25,15 @@ type RecoveryStageOutcome struct {
 	CompletionTokens int    `json:"completion_tokens,omitempty"`
 }
 
+// PortableReplacement links a completed model call with its original failed
+// attempt. The ordinary invocation receipt records whether the tool ran.
+type PortableReplacement struct {
+	OriginalCallID string                `json:"original_call_id"`
+	Plan           *RecoveryStageOutcome `json:"plan"`
+	Action         *RecoveryStageOutcome `json:"action"`
+	ToolCallID     string                `json:"tool_call_id"`
+}
+
 // OutputTruncatedOutcome describes a turn that settled at the output ceiling.
 type OutputTruncatedOutcome struct {
 	CallID              string                `json:"call_id,omitempty"`
@@ -59,8 +68,9 @@ type Result struct {
 	Outcome   Outcome `json:"outcome,omitempty"`
 	// OutputTruncated describes the output-limit termination when Outcome is
 	// OutcomeOutputTruncated.
-	OutputTruncated *OutputTruncatedOutcome `json:"output_truncated,omitempty"`
-	CloseoutBlocked *CloseoutBlocked        `json:"closeout_blocked,omitempty"`
+	OutputTruncated     *OutputTruncatedOutcome `json:"output_truncated,omitempty"`
+	PortableReplacement *PortableReplacement    `json:"portable_replacement,omitempty"`
+	CloseoutBlocked     *CloseoutBlocked        `json:"closeout_blocked,omitempty"`
 	// Reach is what the final model request could call. It is
 	// not persisted: a replayed or recovered result carries none.
 	Reach toolreach.Request `json:"-"`

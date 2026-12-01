@@ -314,9 +314,10 @@ func (m *Service) executePromptRun(
 	if strings.TrimSpace(result.LastAssistantID) == "" {
 		if result.Outcome == promptresult.OutcomeOutputTruncated || result.Outcome == promptresult.OutcomeSpendLimit {
 			execution.Response = &promptresult.Result{
-				Outcome:         result.Outcome,
-				OutputTruncated: result.OutputTruncated,
-				Reach:           result.Reach,
+				Outcome:             result.Outcome,
+				OutputTruncated:     result.OutputTruncated,
+				PortableReplacement: result.PortableReplacement,
+				Reach:               result.Reach,
 			}
 		}
 		return execution, nil
@@ -336,10 +337,11 @@ func (m *Service) recordPromptOutcome(ctx context.Context, sessionID string, res
 		}
 	}
 	return &promptresult.Result{
-		MessageID:       result.LastAssistantID,
-		Reach:           result.Reach,
-		Outcome:         result.Outcome,
-		CloseoutBlocked: result.CloseoutBlocked,
-		OutputTruncated: result.OutputTruncated,
+		MessageID:           result.LastAssistantID,
+		Reach:               result.Reach,
+		Outcome:             result.Outcome,
+		CloseoutBlocked:     result.CloseoutBlocked,
+		OutputTruncated:     result.OutputTruncated,
+		PortableReplacement: result.PortableReplacement,
 	}
 }

@@ -126,6 +126,12 @@ func TestPortableRecoveryExecution(t *testing.T) {
 					t.Fatal("missing model-origin plan")
 				}
 			}
+			if tc.executed == 1 {
+				link := result.PortableReplacement
+				if link == nil || link.OriginalCallID == "" || link.Plan.CallID == "" || link.Action.CallID == "" || link.Plan.FinishReason != "eos" || link.Action.FinishReason != "eos" || link.ToolCallID != "one" {
+					t.Fatalf("missing settled replacement call identities: %+v", link)
+				}
+			}
 			if tc.planStop == "length" && (result.OutputTruncated == nil || result.OutputTruncated.RecoveryPlan == nil || result.OutputTruncated.RecoveryPlan.FinishReason != "length") {
 				t.Fatalf("lost actual planner stop: %+v", result.OutputTruncated)
 			}

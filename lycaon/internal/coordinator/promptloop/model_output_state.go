@@ -10,14 +10,15 @@ import (
 
 // modelOutputState tracks response validation and bounded recovery.
 type modelOutputState struct {
-	portable         *portableRecovery
-	policyCheck      tools.AgentPolicyCheck
-	id               string
-	iteration        int
-	sourceContext    *api.SourceContext
-	rejection        *guidance.Refusal
-	recovery         responserecovery.State
-	recoveryAdmitted bool
-	truncatedRetries int
-	truncatedOutcome *promptresult.OutputTruncatedOutcome
+	portable            *portableRecovery
+	portableReplacement *promptresult.PortableReplacement
+	policyCheck         tools.AgentPolicyCheck
+	id                  string
+	iteration           int
+	sourceContext       *api.SourceContext
+	rejection           *guidance.Refusal
+	recovery            responserecovery.State
+	recoveryAdmitted    bool
+	truncatedRetries    int
+	truncatedOutcome    *promptresult.OutputTruncatedOutcome
 }

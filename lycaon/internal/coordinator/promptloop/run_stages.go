@@ -543,6 +543,7 @@ func (l *PromptLoop) finalizePromptLoopRun(
 			TasksDispatchedCount: st.tasksDispatchedCount,
 			Outcome:              outcome,
 			OutputTruncated:      st.output.truncatedOutcome,
+			PortableReplacement:  st.output.portableReplacement,
 		}, nil
 	}
 	return &PromptRunResult{
@@ -554,5 +555,6 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		TasksDispatchedCount: st.tasksDispatchedCount,
 		Outcome:              outcome,
 		OutputTruncated:      st.output.truncatedOutcome,
+		PortableReplacement:  st.output.portableReplacement,
 	}, nil
 }
