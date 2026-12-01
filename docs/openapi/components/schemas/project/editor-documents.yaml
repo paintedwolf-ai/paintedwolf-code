@@ -495,14 +495,14 @@ components:
       type: object
       x-go-generate: true
       additionalProperties: false
-      required: [client_id, document_ids]
+      required: [client_id, document_ids, retained_clients]
       properties:
         client_id: {type: string, minLength: 1, maxLength: 256, pattern: '^[a-zA-Z0-9:._-]+$'}
         retained_clients:
           type: [array, "null"]
           maxItems: 16384
           uniqueItems: true
-          description: Live client identities from the native window inventory or browser window locks. Must include client_id. Only orphan references in the calling client’s window or browser namespace are swept; omit or send null until the inventory is ready.
+          description: Live client identities from the native window inventory or browser window locks. Must include client_id. Only orphan references in the calling client’s window or browser namespace are swept; send null until the inventory is ready.
           items: {type: string, minLength: 1, maxLength: 256, pattern: '^[a-zA-Z0-9:._-]+$'}
         document_ids:
           type: array

@@ -8,7 +8,7 @@ components:
       properties:
         status: {type: string}
         reason: {type: string}
-        receipt_id: {type: string}
+        receipt_id: {type: string, pattern: '^\S+$'}
         subject: {type: string}
         version: {type: string}
         assertion: {type: string}

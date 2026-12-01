@@ -59,7 +59,7 @@ export interface DocumentsClient {
 export function createDocumentsClient(j: JsonRequester): DocumentsClient {
   return {
     replaceEditorDocumentRetention: (projectId, clientId, documentIds, retainedClients) =>
-      j(operationPath("replaceEditorDocumentRetention", { id: projectId }), { ...jsonRequest("PUT", { client_id: clientId, document_ids: documentIds, retained_clients: retainedClients }), signal: AbortSignal.timeout(30_000) }),
+      j(operationPath("replaceEditorDocumentRetention", { id: projectId }), { ...jsonRequest("PUT", { client_id: clientId, document_ids: documentIds, retained_clients: retainedClients ?? null }), signal: AbortSignal.timeout(30_000) }),
     replaceProjectView: (projectId, req) =>
       j(operationPath("replaceProjectView", { id: projectId }), { ...jsonRequest("PUT", req), keepalive: true, signal: AbortSignal.timeout(30_000) }),
     readEditorDocumentStatuses: (projectId, documentIds) =>

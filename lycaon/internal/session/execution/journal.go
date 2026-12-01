@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
@@ -106,7 +105,7 @@ func (m *Journal) Finish(
 		strings.TrimSpace(finalOutputID), resultJSON, failure,
 	)
 	if err != nil {
-		return noticeerr.WithCode(fmt.Errorf("%w: %w", store.ErrSettlementPending, err), api.NoticeCodeTurnSettlementPending)
+		return fmt.Errorf("%w: %w", store.ErrSettlementPending, err)
 	}
 	return nil
 }
