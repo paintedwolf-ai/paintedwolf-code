@@ -36,6 +36,20 @@ export type ProgressStripProps = {
 
 type DisplayRow = ProgressStep & { leaving: boolean };
 
+function sameVerification(
+  previous: ProgressStep["verification"],
+  next: ProgressStep["verification"],
+): boolean {
+  return previous === next || (
+    previous?.status === next?.status &&
+    previous?.subject === next?.subject &&
+    previous?.version === next?.version &&
+    previous?.receipt_id === next?.receipt_id &&
+    previous?.reason === next?.reason &&
+    previous?.assertion === next?.assertion
+  );
+}
+
 function splitProgressColumns<T>(items: readonly T[]): [T[], T[]] {
   if (items.length === 0) return [[], []];
   const mid = Math.ceil(items.length / 2);
@@ -92,7 +106,7 @@ export function ProgressStrip(props: ProgressStripProps) {
             clearTimeout(t);
             exitTimers.delete(row.label);
           }
-          if (!row.leaving && row.state === live.state) {
+          if (!row.leaving && row.state === live.state && sameVerification(row.verification, live.verification)) {
             result.push(row);
           } else {
             result.push({ ...live, leaving: false });

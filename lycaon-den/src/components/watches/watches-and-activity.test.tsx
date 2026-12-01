@@ -1,10 +1,11 @@
-import { flush } from "solid-js";
 // @vitest-environment jsdom
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import type { LycaonClient } from "../../api/client.ts";
+import { StandingWatchRunHistory } from "./StandingWatchRunHistory.tsx";
 import type {
   ActionDescriptor,
   AgentWatch,
@@ -110,6 +111,54 @@ function makeStandingWatch(
     ...overrides,
   };
 }
+
+describe("standing watch run history", () => {
+  it("loads each cursor once and ignores a page from the previously selected watch", async () => {
+    const first = makeStandingWatch();
+    const second = makeStandingWatch({ watch_id: "second-watch", name: "Second watch" });
+    const [watch, setWatch] = createSignal(first);
+    const run = (owner: StandingWatch, id: string, timestamp: string): WatchRun => ({
+      run_id: id, watch_id: owner.watch_id, watch_name: owner.name, project_id: owner.project_id,
+      status: "completed", scheduled_at: timestamp, created_at: timestamp, missed_count: 0,
+      spend_limit_nano_usd: owner.run_spend_limit_nano_usd, allow_unpriced: false,
+    });
+    type Page = Awaited<ReturnType<LycaonClient["listWatchRuns"]>>;
+    const oldPage = Promise.withResolvers<Page>();
+    const finalPage = Promise.withResolvers<Page>();
+    const listWatchRuns = vi.fn<LycaonClient["listWatchRuns"]>()
+      .mockResolvedValueOnce({ runs: [run(first, "first", "2026-11-10T13:00:00Z")], next_cursor: "first-cursor" })
+      .mockReturnValueOnce(oldPage.promise)
+      .mockResolvedValueOnce({ runs: [run(second, "latest", "2026-11-09T13:00:00Z")], next_cursor: "second-cursor" })
+      .mockReturnValueOnce(finalPage.promise);
+    const client = stubClient({ listWatchRuns });
+    render(() => <StandingWatchRunHistory projectId={PROJ_ID} watch={watch()} client={() => client} onOpenSession={vi.fn()} />);
+
+    const more = await screen.findByRole("button", { name: "Load older runs" });
+    flush(() => {
+      fireEvent.click(more);
+      fireEvent.click(more);
+    });
+    expect((more as HTMLButtonElement).disabled).toBe(true);
+    expect(listWatchRuns).toHaveBeenCalledTimes(2);
+    expect(listWatchRuns).toHaveBeenLastCalledWith(PROJ_ID, first.watch_id, { cursor: "first-cursor", limit: 20 });
+
+    flush(() => setWatch(second));
+    await screen.findByTestId("standing-watch-history-row-latest");
+    oldPage.resolve({ runs: [run(first, "stale", "2026-11-08T13:00:00Z")], next_cursor: "stale-cursor" });
+    await oldPage.promise;
+    expect(screen.queryByTestId("standing-watch-history-row-stale")).toBeNull();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Load older runs" }));
+    expect(listWatchRuns).toHaveBeenLastCalledWith(PROJ_ID, second.watch_id, { cursor: "second-cursor", limit: 20 });
+    finalPage.resolve({ runs: [run(second, "older", "2026-11-07T13:00:00Z")] });
+    await screen.findByTestId("standing-watch-history-row-older");
+    const rows = screen.getByTestId("standing-watch-history-list").querySelectorAll("li");
+    expect([...rows].map(row => row.dataset.testid)).toEqual([
+      "standing-watch-history-row-latest", "standing-watch-history-row-older",
+    ]);
+    expect(screen.queryByRole("button", { name: "Load older runs" })).toBeNull();
+  });
+});
 
 describe("SW10 watches, proposals, transcript controls, and Activity", () => {
   beforeEach(() => {
