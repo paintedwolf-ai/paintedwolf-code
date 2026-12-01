@@ -37,8 +37,9 @@ function rootCoverage(refreshing = false): SourceIndexRootCoverage[] {
     bounded_directories: 0, failed_directories: 0 }];
 }
 
-function summaryClient(): LycaonClient {
+function summaryClient(screenedRoot: ProjectRoot = ROOT): LycaonClient {
   return stubClient({
+    getProject: vi.fn(async () => ({ id: "p1", roots: [screenedRoot] }) as Awaited<ReturnType<LycaonClient["getProject"]>>),
     listGitRepos: vi.fn(async () => ({
       active_repo_id: "repo-1",
       repos: [
@@ -120,6 +121,14 @@ function summaryClient(): LycaonClient {
 }
 
 describe("ProjectRootSummary", () => {
+  it("shows the authoritative screening issue when the cached root predates screening", async () => {
+    const issue = "Credential screening is incomplete. Restore read access.";
+    const client = summaryClient({ ...ROOT, credential_screening_issue: issue });
+    render(() => <ProjectRootSummary projectId="p1" root={ROOT} roots={[ROOT]} client={client}
+      onOpenFile={() => {}} onOpenChanges={() => {}} />);
+    expect((await screen.findByText(issue)).getAttribute("role")).toBe("status");
+  });
+
   it("does not infer a clean or detached checkout from pending Git status", async () => {
     const client = summaryClient();
     const response = await client.listGitRepos("p1");
