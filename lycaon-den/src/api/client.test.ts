@@ -212,7 +212,11 @@ describe("LycaonClient", () => {
     expect(url).toBe(
       "http://127.0.0.1:8787/v1/sessions/session-1/stream?message=message-1",
     );
-    expect(init.signal).toBe(controller.signal);
+    expect(init.signal?.aborted).toBe(false);
+    const reason = new DOMException("Stop streaming", "AbortError");
+    controller.abort(reason);
+    expect(init.signal?.aborted).toBe(true);
+    expect(init.signal?.reason).toBe(reason);
   });
 
   it("throws ApiError on non-2xx JSON body", async () => {

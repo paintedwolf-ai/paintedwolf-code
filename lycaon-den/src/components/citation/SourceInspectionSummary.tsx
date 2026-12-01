@@ -14,7 +14,7 @@ export function SourceInspectionSummary(props: { basis: SourceInspectionBasis })
   const reused = () => props.basis.reused ?? [];
   return (
     <Show when={current().length + reused().length} fallback={<small>No new sources inspected</small>}>
-      <details class="den-source-inspection">
+      <details>
         <summary>
           <span class="den-disclosure-caret" aria-hidden="true" />
           {current().length ? "Sources inspected this turn" : "Earlier sources reused"}

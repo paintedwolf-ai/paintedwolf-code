@@ -47,7 +47,7 @@ export function ProgressStepRow(props: { step: ProgressStep; leaving?: boolean }
       <div class="progress-strip__label">
         <ProgressStepLabel label={props.step.label} />
         <Show when={props.step.verification}>{(verification) =>
-          <span title={[verification().subject, verification().version, verification().receipt_id].filter(Boolean).join(" · ")}>
+          <span data-tip={[verification().subject, verification().version, verification().receipt_id].filter(Boolean).join(" · ")}>
             {verification().status}
           </span>
         }</Show>

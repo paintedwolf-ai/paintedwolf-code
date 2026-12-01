@@ -74,7 +74,7 @@ describe("gateway reachability", () => {
     await expect(lycaonFetch(connection, "/v1/projects", { signal: controller.signal }))
       .rejects.toBe(error);
     expect(error).not.toBeInstanceOf(BackendTransportError);
-    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(reachable).not.toHaveBeenCalled();
     expect(unreachable).not.toHaveBeenCalled();
   });
