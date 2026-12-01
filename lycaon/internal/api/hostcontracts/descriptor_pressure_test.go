@@ -20,6 +20,25 @@ func TestHeldEventStreamPreservesAuthorizedControl(t *testing.T) {
 	controller := descriptors.Process()
 	listener, err := controller.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "listen", err)
+	var held []*descriptors.Lease
+	for {
+		l, ok := controller.TryAcquire(descriptors.Socket, 1)
+		if !ok {
+			break
+		}
+		held = append(held, l)
+	}
+	defer func() {
+		for _, l := range held {
+			l.Release()
+		}
+	}()
+	if len(held) < 2 {
+		t.Fatal("ordinary connection allowance too small for fixture")
+	}
+	// Leave exactly one ordinary slot. The SSE will own it until this test closes its body.
+	held[len(held)-1].Release()
+	held = held[:len(held)-1]
 	server := &http.Server{Handler: handler, ConnContext: descriptors.ConnectionContext, ReadHeaderTimeout: time.Second}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
@@ -45,22 +64,6 @@ func TestHeldEventStreamPreservesAuthorizedControl(t *testing.T) {
 	if stream.StatusCode != http.StatusOK {
 		t.Fatal(stream.Status)
 	}
-	var held []*descriptors.Lease
-	for {
-		l, ok := controller.TryAcquire(descriptors.Socket, 1)
-		if !ok {
-			break
-		}
-		held = append(held, l)
-	}
-	defer func() {
-		for _, l := range held {
-			l.Release()
-		}
-	}()
-	// Consume the ordinary Accept already in flight when saturation began.
-	warm := request(ctx, "/v1/settings/approvals", true)
-	warm.Body.Close()
 	for _, tc := range []struct {
 		path   string
 		auth   bool
@@ -72,14 +75,6 @@ func TestHeldEventStreamPreservesAuthorizedControl(t *testing.T) {
 		{"/v1/settings/approvals", true, http.StatusOK},
 	} {
 		t.Run(fmt.Sprintf("%s-%t", tc.path, tc.auth), func(t *testing.T) {
-			// Release of the first ordinary connection can leave one spare. Refill it.
-			for {
-				l, ok := controller.TryAcquire(descriptors.Socket, 1)
-				if !ok {
-					break
-				}
-				held = append(held, l)
-			}
 			resp := request(ctx, tc.path, tc.auth)
 			defer resp.Body.Close()
 			if resp.StatusCode != tc.status {
