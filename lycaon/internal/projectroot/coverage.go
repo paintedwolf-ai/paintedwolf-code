@@ -3,9 +3,9 @@ package projectroot
 import (
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 )
 
@@ -39,23 +39,15 @@ func (e *CoverageDenied) RootPath() string { return e.root }
 // AccessChanged probes the failed entry without reading file contents. A
 // successful probe triggers a complete scan, which alone restores readiness.
 func (e *CoverageDenied) AccessChanged() bool {
-	root, err := os.OpenRoot(e.root)
-	if err != nil {
-		return errors.Is(err, fs.ErrNotExist)
-	}
-	defer root.Close()
-	info, err := root.Stat(e.rel)
-	if err != nil {
-		return errors.Is(err, fs.ErrNotExist)
-	}
-	if !info.IsDir() && !info.Mode().IsRegular() {
-		return true
-	}
-	f, err := root.Open(e.rel)
+	f, err := fseffect.OpenRead(fseffect.Location{Root: e.root, Rel: filepath.ToSlash(e.rel)})
 	if err != nil {
 		return errors.Is(err, fs.ErrNotExist)
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
 	if !info.IsDir() {
 		return true
 	}
@@ -66,3 +58,9 @@ func (e *CoverageDenied) AccessChanged() bool {
 func (e *CoverageDenied) Message(label, consequence string) string {
 	return fmt.Sprintf("Part of project root %q cannot be read. %s Restore read access or attach a narrower readable folder.", label, consequence)
 }
+
+// CoverageIssue carries only the user-facing description of incomplete coverage.
+type CoverageIssue struct{ Message string }
+
+func (e *CoverageIssue) Error() string { return e.Message }
+func (e *CoverageIssue) Unwrap() error { return fs.ErrPermission }

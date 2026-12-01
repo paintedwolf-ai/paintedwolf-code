@@ -7082,6 +7082,8 @@ export interface components {
             path: string;
             /** @description Canonical display label and case-insensitive @label addressing token. Draft roots use the temporary label Draft; attached roots default to the folder basename. */
             label: string;
+            /** @description A known root-wide credential screening failure and a local remediation. Model admission independently requires current coverage. */
+            credential_screening_issue?: string;
             is_primary: boolean;
             git_remote_hash?: string | null;
             /** Format: date-time */

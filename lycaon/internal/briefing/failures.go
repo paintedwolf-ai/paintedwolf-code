@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm"
@@ -86,6 +87,10 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 		cause = fallbackErr.Selected
 	}
 
+	var issue *projectroot.CoverageIssue
+	if errors.As(cause, &issue) {
+		return &SectionFailureError{SectionID: sectionID, Stage: api.BriefingFailureStageEvidenceReconciliation, Kind: api.BriefingFailureKindScreeningFailed, Summary: issue.Error(), Cause: genErr}
+	}
 	var evidenceWait *llm.ModelEvidenceWaitError
 	if errors.As(cause, &evidenceWait) && evidenceWait.Stage == secretmatch.FaultStageManagedSecretStore {
 		if errors.Is(evidenceWait.Err, context.DeadlineExceeded) || errors.Is(callerErr, context.DeadlineExceeded) {

@@ -253,9 +253,9 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 		if !root.running {
 			var denied *projectroot.CoverageDenied
 			if errors.As(root.err, &denied) {
-				message := denied.Message(root.label, "Credential screening is incomplete. Model requests and tools that require screening are paused.")
+				message := credentialCoverageMessage(denied, root.label)
 				i.mu.Unlock()
-				return false, errors.New(message)
+				return false, &projectroot.CoverageIssue{Message: message}
 			}
 			if root.err != nil && kicked {
 				err := root.err

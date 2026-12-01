@@ -5800,10 +5800,12 @@ type ProjectRoot struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
 	// Canonical display label and case-insensitive @label addressing token. Draft roots use the temporary label Draft; attached roots default to the folder basename.
-	Label         string    `json:"label"`
-	IsPrimary     bool      `json:"is_primary"`
-	GitRemoteHash *string   `json:"git_remote_hash,omitempty"`
-	AddedAt       time.Time `json:"added_at"`
+	Label string `json:"label"`
+	// A known root-wide credential screening failure and a local remediation. Model admission independently requires current coverage.
+	CredentialScreeningIssue string    `json:"credential_screening_issue,omitempty"`
+	IsPrimary                bool      `json:"is_primary"`
+	GitRemoteHash            *string   `json:"git_remote_hash,omitempty"`
+	AddedAt                  time.Time `json:"added_at"`
 	// Engine-created draft workspace or user-attached folder.
 	Kind string `json:"kind"`
 }

@@ -19200,6 +19200,9 @@ components:
           minLength: 1
           maxLength: 64
           description: Canonical display label and case-insensitive @label addressing token. Draft roots use the temporary label Draft; attached roots default to the folder basename.
+        credential_screening_issue:
+          type: string
+          description: A known root-wide credential screening failure and a local remediation. Model admission independently requires current coverage.
         is_primary:
           type: boolean
         git_remote_hash:
