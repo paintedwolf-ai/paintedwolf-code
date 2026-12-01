@@ -620,6 +620,7 @@ export const API_OPERATIONS = {
   pauseStandingWatch: { method: "POST", path: "/v1/projects/{id}/watches/{watch_id}/pause" },
   pauseWorkflowRun: { method: "POST", path: "/v1/workflow-runs/{id}/pause" },
   persistWorkflow: { method: "POST", path: "/v1/sessions/{id}/workflows/{workflow_id}/persist" },
+  prepareHomeStart: { method: "POST", path: "/v1/home-starts/preparation" },
   previewEditorSecretMark: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/secret-spans/preview" },
   previewHistoryRetention: { method: "POST", path: "/v1/history-storage/preview" },
   previewSearchReplacement: { method: "POST", path: "/v1/search/replace/preview" },
@@ -1112,6 +1113,7 @@ export type OperationPathParameters = {
   pauseStandingWatch: { id: string | number; watch_id: string | number; };
   pauseWorkflowRun: { id: string | number; };
   persistWorkflow: { id: string | number; workflow_id: string | number; };
+  prepareHomeStart: Record<string, never>;
   previewEditorSecretMark: { id: string | number; document_id: string | number; };
   previewHistoryRetention: Record<string, never>;
   previewSearchReplacement: Record<string, never>;

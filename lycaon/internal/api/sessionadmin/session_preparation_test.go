@@ -24,8 +24,8 @@ func TestSessionSeenOffersPreparationAfterSuccessfulLookup(t *testing.T) {
 	sess, err := deps.Store.Sessions.CreateWithStatus(t.Context(), api.CreateSessionRequest{ProjectID: proj.ID}, proj.ID, api.SessionStatusIdle)
 	testutil.FailErr(t, "create preparation chat", err)
 	offered := make(chan string, 1)
-	preparation := contextpreparation.New(func(ctx context.Context, id string) (contextpreparation.Candidate, error) {
-		offered <- id
+	preparation := contextpreparation.New(func(ctx context.Context, target contextpreparation.Target) (contextpreparation.Candidate, error) {
+		offered <- target.Session
 		<-ctx.Done()
 		return contextpreparation.Candidate{}, ctx.Err()
 	})

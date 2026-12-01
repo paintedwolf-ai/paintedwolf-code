@@ -35,6 +35,13 @@ func TestContextPreparationProjectsWithoutAdvancingChat(t *testing.T) {
 		sess.Status = api.SessionStatusIdle
 		sess.ProviderID, sess.Model = "preparation-test", nativegen.DefaultModelID
 	}))
+	for _, project := range []string{"", fixture.Sess.ProjectID} {
+		_, req, ok, err := manager.Coordinator.ProjectNewChatRequest(t.Context(), project, api.HomeStartChoices{ProviderID: "preparation-test", Model: nativegen.DefaultModelID})
+		testutil.FailErr(t, "project prefix without creating chat", err)
+		if !ok || len(req.Messages) == 0 || len(req.Tools) == 0 {
+			t.Fatalf("pre-session project %q: eligible=%t messages=%d tools=%d", project, ok, len(req.Messages), len(req.Tools))
+		}
+	}
 	before, err := fixture.Store.Sessions.Get(t.Context(), fixture.Sess.ID)
 	testutil.FailErr(t, "read initial chat", err)
 	candidate, err := manager.Coordinator.BuildPreparation(t.Context(), fixture.Sess.ID)
@@ -68,7 +75,7 @@ func TestEngineShutdownJoinsContextPreparation(t *testing.T) {
 	manager := fixture.Mgr
 	manager.ContextPreparation.Stop()
 	started, stopped := make(chan struct{}), make(chan struct{})
-	manager.ContextPreparation = contextpreparation.New(func(context.Context, string) (contextpreparation.Candidate, error) {
+	manager.ContextPreparation = contextpreparation.New(func(context.Context, contextpreparation.Target) (contextpreparation.Candidate, error) {
 		return contextpreparation.Candidate{Key: "candidate", Run: func(ctx context.Context) bool {
 			close(started)
 			<-ctx.Done()

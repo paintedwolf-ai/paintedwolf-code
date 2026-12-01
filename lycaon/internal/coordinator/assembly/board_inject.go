@@ -176,7 +176,7 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	}
 	includeLegend := true
 	if b.includeScanLegend != nil {
-		includeLegend = b.includeScanLegend()
+		includeLegend = b.includeScanLegend() && !reader.CompactNative()
 	}
 	block, ok := b.renderInjectBlock(ctx, reader, sess.ID, *snap, decision.Scope, omitDelegation, includeLegend, now)
 	if !ok || strings.TrimSpace(block) == "" {

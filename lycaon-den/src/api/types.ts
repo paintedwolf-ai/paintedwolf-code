@@ -64,6 +64,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/home-starts/preparation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare the selected resident model for the first Home chat */
+        post: operations["prepareHomeStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/home-starts/capabilities": {
         parameters: {
             query?: never;
@@ -11805,6 +11822,15 @@ export interface components {
             probes: components["schemas"]["PreflightProbe"][];
             attachment_capabilities: components["schemas"]["AttachmentCapabilities"];
         };
+        /** @description Immutable creation choices of one Home submission. The prompt itself is sent separately through the session prompt endpoint. */
+        HomeStartChoices: {
+            /** @description Initial chat mode. Defaults to Agent. */
+            mode?: components["schemas"]["SessionMode"];
+            /** @description Explicit coordinator provider for the chat. */
+            provider_id?: string;
+            /** @description Explicit coordinator model for the chat. */
+            model?: string;
+        };
         /** @description What a client binds a Home submission to before replaying it. A changed store or person means saved launches belong to another host. */
         HomeStartCapabilities: {
             /**
@@ -11822,15 +11848,6 @@ export interface components {
              * @description The acting person.
              */
             person_id: string;
-        };
-        /** @description Immutable creation choices of one Home submission. The prompt itself is sent separately through the session prompt endpoint. */
-        HomeStartChoices: {
-            /** @description Initial chat mode. Defaults to Agent. */
-            mode?: components["schemas"]["SessionMode"];
-            /** @description Explicit coordinator provider for the chat. */
-            provider_id?: string;
-            /** @description Explicit coordinator model for the chat. */
-            model?: string;
         };
         HomeStartFirstPrompt: {
             /**
@@ -19576,6 +19593,31 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Diagnostics export assembly failed (diagnostics_export_failed) */
             500: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    prepareHomeStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeStartChoices"];
+            };
+        };
+        responses: {
+            /** @description Accepted disposable preparation without creating a project or chat */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             default: components["responses"]["Error"];
         };
     };
@@ -33899,8 +33941,8 @@ export type CatastrophicDetail = components["schemas"]["CatastrophicDetail"];
 export type PreflightProbe = components["schemas"]["PreflightProbe"];
 export type AttachmentCapabilities = components["schemas"]["AttachmentCapabilities"];
 export type PreflightReport = components["schemas"]["PreflightReport"];
-export type HomeStartCapabilities = components["schemas"]["HomeStartCapabilities"];
 export type HomeStartChoices = components["schemas"]["HomeStartChoices"];
+export type HomeStartCapabilities = components["schemas"]["HomeStartCapabilities"];
 export type HomeStartFirstPrompt = components["schemas"]["HomeStartFirstPrompt"];
 export type HomeStartFailure = components["schemas"]["HomeStartFailure"];
 export type HomeStart = components["schemas"]["HomeStart"];

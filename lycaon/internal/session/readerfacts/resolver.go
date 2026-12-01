@@ -4,6 +4,7 @@ package readerfacts
 
 import (
 	"context"
+
 	"errors"
 	"fmt"
 	"strings"
@@ -175,6 +176,9 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 }
 
 func (r *Resolver) allowedAgents(ctx context.Context, sess *api.Session) ([]string, error) {
+	if sess.ID == "" {
+		return spawn.AmbientAllowedAgents(), nil
+	}
 	if r.runContext == nil {
 		return nil, errors.New("reader facts: coordinator run context unbound")
 	}

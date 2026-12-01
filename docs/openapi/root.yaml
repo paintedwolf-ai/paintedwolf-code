@@ -95,6 +95,8 @@ paths:
     $ref: paths/preflight.yaml#/paths/~1v1~1preflight
   /v1/diagnostics/export:
     $ref: paths/diagnostics.yaml#/paths/~1v1~1diagnostics~1export
+  /v1/home-starts/preparation:
+    $ref: paths/home-starts.yaml#/paths/~1v1~1home-starts~1preparation
   /v1/home-starts/capabilities:
     $ref: paths/home-starts.yaml#/paths/~1v1~1home-starts~1capabilities
   /v1/home-starts/{launch_id}:

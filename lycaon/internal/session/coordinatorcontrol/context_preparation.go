@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session/contextpreparation"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -38,6 +39,46 @@ func (m *Service) ProjectPreparationRequest(ctx context.Context, id string) (*ll
 	if sess.Status != api.SessionStatusIdle || sess.PromptPending || sess.ArchivedAt != nil || sess.IsWorkerChild() {
 		return nil, emptyReq, false, nil
 	}
+	return m.projectIdleRequest(ctx, sess)
+
+}
+
+// ProjectNewChatRequest uses a prospective session and an empty history. It creates
+// neither a project nor a session row, and delivers no coordinator turn effects.
+func (m *Service) ProjectNewChatRequest(ctx context.Context, projectID string, choices api.HomeStartChoices) (*llm.ModelSelection, modelcall.CompletionRequest, bool, error) {
+	mode := api.SessionModeAgent
+	if choices.Mode != nil {
+		mode = *choices.Mode
+	}
+	sess := &api.Session{AgentType: orchestration.ProfileCoordinator, Mode: mode, Posture: api.SessionPostureBuild, Status: api.SessionStatusIdle, ProjectID: projectID, ProviderID: choices.ProviderID, Model: choices.Model}
+	if projectID == "" {
+		var err error
+		ctx, err = sessionscope.WithNewDraftProjection(ctx)
+		if err != nil {
+			return nil, modelcall.CompletionRequest{}, false, err
+		}
+	}
+	if workspace := m.preparationWorkspace(); workspace != nil {
+		roots, err := workspace.Roots(ctx, sess)
+		if err != nil {
+			return nil, modelcall.CompletionRequest{}, false, err
+		}
+		for _, root := range roots {
+			if root.IsPrimary {
+				sess.WorkspaceRootID, sess.WorkspacePath = root.ID, root.Path
+				break
+			}
+		}
+	}
+	return m.projectIdleRequest(ctx, sess)
+}
+
+func (m *Service) projectIdleRequest(ctx context.Context, sess *api.Session) (*llm.ModelSelection, modelcall.CompletionRequest, bool, error) {
+	var emptyReq modelcall.CompletionRequest
+	if m.Model == nil || m.Model.LLMService == nil || m.Model.LLMService.Router == nil || m.Model.LLMService.Registry == nil {
+		return nil, emptyReq, false, nil
+	}
+	service := m.Model.LLMService
 	overlayRoots := m.Model.Workspace.SettingsRoots(ctx, sess)
 	selection, err := service.Router.WithOverlayRoots(overlayRoots).ResolveSession(ctx, sess)
 	if err != nil {
@@ -50,7 +91,7 @@ func (m *Service) ProjectPreparationRequest(ctx context.Context, id string) (*ll
 	if !ok {
 		return nil, emptyReq, false, nil
 	}
-	frame, err := projector.ProjectCoordinatorTurnFrame(ctx, id, sess)
+	frame, err := projector.ProjectCoordinatorTurnFrame(ctx, sess.ID, sess)
 	if err != nil {
 		return nil, emptyReq, false, err
 	}
@@ -67,9 +108,12 @@ func (m *Service) ProjectPreparationRequest(ctx context.Context, id string) (*ll
 		return nil, emptyReq, false, err
 	}
 	ctx = toolpolicy.WithCoordinatorTurnFrame(ctx, &frame)
-	rows, err := m.Model.History.Project(ctx, sess)
-	if err != nil {
-		return nil, emptyReq, false, err
+	var rows []api.Message
+	if sess.ID != "" {
+		rows, err = m.Model.History.Project(ctx, sess)
+		if err != nil {
+			return nil, emptyReq, false, err
+		}
 	}
 	messages, err := m.Runtime.Assembly().BuildKnownPrefix(ctx, sess, rows, frame)
 	if err != nil {
@@ -80,16 +124,25 @@ func (m *Service) ProjectPreparationRequest(ctx context.Context, id string) (*ll
 		return nil, emptyReq, false, err
 	}
 	req.Debug = modelcall.RequestDebug{
-		SessionID: id, ProjectID: sess.ProjectID, ProjectDir: sess.WorkspacePath,
-		RootSessionID: id, AgentType: sess.AgentType, ProfileID: profile,
+		SessionID: sess.ID, ProjectID: sess.ProjectID, ProjectDir: sess.WorkspacePath,
+		RootSessionID: sess.ID, AgentType: sess.AgentType, ProfileID: profile,
 	}
 	return selection, req, true, nil
 }
 
 // BuildPreparation assembles a disposable candidate from current host facts.
 func (m *Service) BuildPreparation(ctx context.Context, id string) (contextpreparation.Candidate, error) {
-	empty := contextpreparation.Candidate{}
 	selection, req, ok, err := m.ProjectPreparationRequest(ctx, id)
+	return m.preparationCandidate(id, selection, req, ok, err)
+}
+
+func (m *Service) BuildNewChatPreparation(ctx context.Context, project string, choices api.HomeStartChoices) (contextpreparation.Candidate, error) {
+	selection, req, ok, err := m.ProjectNewChatRequest(ctx, project, choices)
+	return m.preparationCandidate("", selection, req, ok, err)
+}
+
+func (m *Service) preparationCandidate(id string, selection *llm.ModelSelection, req modelcall.CompletionRequest, ok bool, err error) (contextpreparation.Candidate, error) {
+	empty := contextpreparation.Candidate{}
 	if err != nil || !ok {
 		return empty, err
 	}

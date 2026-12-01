@@ -289,6 +289,28 @@ paths:
           description: Diagnostics export assembly failed (diagnostics_export_failed)
         default:
           $ref: '#/components/responses/Error'
+  /v1/home-starts/preparation:
+    post:
+      tags:
+        - home-starts
+      operationId: prepareHomeStart
+      summary: Prepare the selected resident model for the first Home chat
+      x-person-action: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HomeStartChoices'
+      responses:
+        '204':
+          description: Accepted disposable preparation without creating a project or chat
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/home-starts/capabilities:
     get:
       tags:
@@ -31160,29 +31182,6 @@ components:
             $ref: '#/components/schemas/PreflightProbe'
         attachment_capabilities:
           $ref: '#/components/schemas/AttachmentCapabilities'
-    HomeStartCapabilities:
-      x-go-generate: true
-      type: object
-      required:
-        - protocol_version
-        - store_id
-        - person_id
-      additionalProperties: false
-      description: What a client binds a Home submission to before replaying it. A changed store or person means saved launches belong to another host.
-      properties:
-        protocol_version:
-          type: integer
-          format: int32
-          enum:
-            - 1
-        store_id:
-          type: string
-          format: uuid
-          description: Durable identity of this host store; survives restarts.
-        person_id:
-          type: string
-          format: uuid
-          description: The acting person.
     HomeStartChoices:
       x-go-generate: true
       type: object
@@ -31206,6 +31205,29 @@ components:
           type: string
           minLength: 1
           description: Explicit coordinator model for the chat.
+    HomeStartCapabilities:
+      x-go-generate: true
+      type: object
+      required:
+        - protocol_version
+        - store_id
+        - person_id
+      additionalProperties: false
+      description: What a client binds a Home submission to before replaying it. A changed store or person means saved launches belong to another host.
+      properties:
+        protocol_version:
+          type: integer
+          format: int32
+          enum:
+            - 1
+        store_id:
+          type: string
+          format: uuid
+          description: Durable identity of this host store; survives restarts.
+        person_id:
+          type: string
+          format: uuid
+          description: The acting person.
     HomeStartFirstPrompt:
       x-go-generate: true
       type: object
