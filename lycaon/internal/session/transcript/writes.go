@@ -66,6 +66,9 @@ func (m *Service) Update(ctx context.Context, sessionID, messageID string, msg a
 	if m.events != nil {
 		m.events.FlushMessagePatches(ctx, sessionID)
 	}
+	if m.Outboxed() {
+		merged = m.Streams.StampMessage(sessionID, merged)
+	}
 	stored, err := m.transcriptStore.UpdateMessage(ctx, sessionID, messageID, merged)
 	if err != nil {
 		return err

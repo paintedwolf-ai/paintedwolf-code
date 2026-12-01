@@ -55,7 +55,8 @@ func TestLiveProjectionCoalescesAndSkipsOutbox(t *testing.T) {
 	t.Cleanup(unsub)
 
 	msgID := "live-draft-1"
-	testutil.FailErr(t, "append placeholder", st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+	mgr.Runner.Transcript.Streams.CacheComposing(sess.ID, msgID, 16)
+	testutil.FailErr(t, "append placeholder", mgr.Runner.Transcript.Append(ctx, sess.ID, api.Message{
 		ID:          msgID,
 		Role:        api.MessageRoleAssistant,
 		DraftStatus: api.DraftStatusLive,
@@ -63,7 +64,16 @@ func TestLiveProjectionCoalescesAndSkipsOutbox(t *testing.T) {
 		CreatedAt:   time.Now().UTC(),
 	}))
 	waitOutboxEmpty(t, sqlDB)
-	drainMessageEvents(t, ch)
+	var appended api.MessageEvent
+	for appended.Message.ID != msgID {
+		envelope := testutil.Receive(t, "live append", ch)
+		if envelope.Topic == api.EventTopicMessage {
+			testutil.FailErr(t, "decode live append", json.Unmarshal(envelope.Data, &appended))
+		}
+	}
+	if appended.Message.Status != api.MessageLiveStatusStreaming || appended.Message.ComposingTokens != 16 {
+		t.Fatalf("outboxed append must identify the live stream: %+v", appended.Message)
+	}
 
 	for i := 1; i <= 20; i++ {
 		testutil.FailErr(t, "project live", mgr.Runner.Transcript.Streams.Project(ctx, sess.ID, api.Message{
@@ -97,6 +107,7 @@ func TestLiveProjectionCoalescesAndSkipsOutbox(t *testing.T) {
 		t.Fatalf("outbox rows after live projection = %d want 0", outboxRows)
 	}
 
+	mgr.Runner.Transcript.Streams.Finish(ctx, sess.ID)
 	testutil.FailErr(t, "settle", mgr.Runner.Transcript.Update(ctx, sess.ID, msgID, api.Message{
 		ID:         msgID,
 		Role:       api.MessageRoleAssistant,

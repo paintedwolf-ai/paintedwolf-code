@@ -117,6 +117,11 @@ describe("latestMessageSnapshot", () => {
 });
 
 describe("messagesEqual", () => {
+  it("detects a count-only composing update", () => {
+    const draft = { ...assistant("draft", ""), composing_tokens: 128 };
+    expect(messagesEqual([draft], [{ ...draft, composing_tokens: 144 }])).toBe(false);
+  });
+
   it("detects progress summary changes", () => {
     const progressMessage = (done: number): Message => ({
       id: "progress-summary",
