@@ -73,6 +73,20 @@ WHERE status = 'recovering' AND session_id = ?
 ORDER BY created_at, id
 LIMIT 256;
 
+-- name: ClaimPortableRecovery :execrows
+-- A running head has no final result yet. Its fenced reservation survives
+-- ordinary phase checkpoints and is replaced only by terminal settlement.
+UPDATE turns
+SET result_json = json_object('portable_recovery_call', CAST(sqlc.arg(call_id) AS TEXT)),
+    revision = revision + 1
+WHERE id = sqlc.arg(turn_id) AND active_attempt_id = sqlc.arg(attempt_id)
+  AND origin = 'user' AND status = 'running' AND COALESCE(result_json, '') = ''
+  AND NOT EXISTS (
+      SELECT 1 FROM invocation_receipts AS r WHERE r.session_id = turns.session_id
+        AND (r.status = 'running' OR (r.status IN ('error', 'interrupted') AND r.invoked = 1
+             AND r.lifecycle NOT IN ('read_only', 'ephemeral_control') AND r.settled_at >= turns.created_at))
+  );
+
 -- name: ListUnpublishedTurnAttempts :many
 -- Boot and explicitly fenced single-session repair share this query.
 SELECT t.id AS turn_id, a.id AS attempt_id,
@@ -81,22 +95,23 @@ SELECT t.id AS turn_id, a.id AS attempt_id,
             THEN 1 ELSE 0 END AS provider_completed
 FROM turns t JOIN turn_attempts a ON a.turn_id = t.id AND a.id = t.active_attempt_id
 WHERE (sqlc.arg(session_filter) = '' OR t.session_id = sqlc.arg(session_filter))
-  AND t.origin = 'user' AND a.phase = 'model'
+  AND t.origin = 'user' AND a.phase != 'finalizing'
   AND ((t.status = 'running' AND a.status = 'running')
        OR (t.status = 'recovering' AND a.status = 'interrupted'
            AND t.error = 'host stopped during turn execution'))
-  AND NOT EXISTS (
+  AND (json_extract(NULLIF(t.result_json, ''), '$.portable_recovery_call') IS NOT NULL OR
+       (a.phase = 'model' AND NOT EXISTS (
       SELECT 1 FROM model_outputs m
       WHERE m.turn_attempt_id = a.id AND m.session_id = t.session_id
         AND (json_extract(a.checkpoint_json, '$.provider_completed_output_id') IS NULL
              OR m.id = json_extract(a.checkpoint_json, '$.provider_completed_output_id'))
-  );
+  )));
 
 -- name: InterruptUnpublishedAttempt :execrows
 UPDATE turn_attempts SET status = 'interrupted', error = sqlc.arg(reason),
     updated_at = sqlc.arg(stamp), completed_at = sqlc.arg(stamp)
 WHERE id = sqlc.arg(attempt_id) AND turn_id = sqlc.arg(turn_id)
-  AND phase = 'model' AND status IN ('running', 'interrupted');
+  AND phase != 'finalizing' AND status IN ('running', 'interrupted');
 
 -- name: InterruptUnpublishedTurn :execrows
 UPDATE turns SET status = 'interrupted', error = sqlc.arg(reason), revision = revision + 1,

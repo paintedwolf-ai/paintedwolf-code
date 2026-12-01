@@ -124,12 +124,13 @@ type ProviderOutputTruncatedError struct {
 	// NoAutomaticRetry settles the current request when replay cannot recover its output.
 	NoAutomaticRetry bool
 	// NoCallsReleased records adapter proof that the entire incomplete batch was withheld.
-	NoCallsReleased   bool
-	ToolCallTruncated bool
-	ToolName          string
-	ToolArgsBytes     int
-	Attempts          int
-	RecoveryAttempted bool
+	CallID, Artifact, ModelTier string
+	NoCallsReleased             bool
+	ToolCallTruncated           bool
+	ToolName                    string
+	ToolArgsBytes               int
+	Attempts                    int
+	RecoveryAttempted           bool
 }
 
 // OutputLimitReached reports that the provider stopped on an output token ceiling.

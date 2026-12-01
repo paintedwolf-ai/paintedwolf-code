@@ -9,6 +9,7 @@ import (
 
 // TurnRepository persists turn execution, model output and progress records.
 type TurnRepository interface {
+	ClaimPortableRecovery(ctx context.Context, turnID, attemptID, callID string) (bool, error)
 	AdmitModelResponse(ctx context.Context, sessionID, attemptID string) error
 	BeginTurn(ctx context.Context, in TurnStart) (TurnExecution, error)
 	CheckpointTurn(ctx context.Context, turnID, attemptID string, phase TurnPhase, checkpointJSON string) error

@@ -350,6 +350,12 @@ func (r *Registry) StreamWithSelection(ctx context.Context, sel *ModelSelection,
 		return nil, fmt.Errorf("nil model selection")
 	}
 	providerID := strings.TrimSpace(sel.ProviderID)
+	if target := req.RecoveryTarget; target != nil {
+		kind, _ := r.ProviderKind(providerID)
+		if kind != "nativegen" || target.Provider != providerID || target.Model != sel.Model {
+			return nil, fmt.Errorf("recovery model selection changed")
+		}
+	}
 	configured, err := r.ensureConfigured(ctx, providerID)
 	if err != nil {
 		return nil, err

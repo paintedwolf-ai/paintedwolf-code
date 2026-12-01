@@ -122,7 +122,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 		return nil
 	}
 	completion, tokens, err := l.completeStream(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, func(partial *modelcall.Completion) {
-		if partial == nil {
+		if partial == nil || (st != nil && st.output.portable != nil) {
 			return
 		}
 		// Deltas stay private until model.output resolves.
@@ -132,6 +132,24 @@ func (l *modelTurn) runAssistantStreamTurn(
 		}
 		_ = persistPlaceholder(ctx)
 	})
+	if r := st.output.portable; r != nil {
+		if ctx.Err() != nil {
+			return api.Message{}, nil, context.Cause(ctx)
+		}
+		if err != nil {
+			return api.Message{}, nil, r.failure
+		}
+		if r.plan == nil {
+			if !r.acceptPlan(ctx, l, sess, completion) {
+				return api.Message{}, nil, r.failure
+			}
+			return api.Message{}, nil, errPortablePlanReady
+		}
+		if !r.acceptsAction(completion) {
+			return api.Message{}, nil, r.failure
+		}
+		st.output.portable = nil
+	}
 	if err != nil {
 		if state := incompleteReplyState(err); state != "" && completion != nil && completion.Content != "" {
 			writeCtx := context.WithoutCancel(ctx)
@@ -330,7 +348,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	turn, err := l.buildTurnRequest(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
 	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)
 	if err != nil {
-		if !overflowRecovered {
+		if !overflowRecovered && st.output.portable == nil {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(err); ok && tooSmall != nil {
 				finishPreparing()
 				history = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, "", tooSmall.ProviderID, tooSmall.Model, 0, tooSmall)
@@ -371,7 +389,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		}
 	}()
 
-	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
+	if st.output.portable == nil {
+		req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
+	}
 	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
 	req, sourceRequest := modelcall.CaptureSourceRequest(req)
 	if st != nil {
@@ -381,7 +401,10 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	callProvider, callModel = collected.providerID, collected.model
 	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)
 	if collectErr != nil {
-		if !overflowRecovered {
+		if st.output.portable != nil {
+			return collected.completion, nil, collectErr
+		}
+		if !overflowRecovered && st.output.portable == nil {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(collectErr); ok && tooSmall != nil {
 				suppressCallFailed = true
 				history = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, surfaceID, callProvider, callModel, transcriptEstimate, tooSmall)
@@ -427,6 +450,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		}
 	}
 	if blocked {
+		if st != nil && st.output.portable != nil {
+			return nil, nil, st.output.portable.failure
+		}
 		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != "TOOL_ACTION_IN_TEXT" {
 			return nil, nil, reject
 		}

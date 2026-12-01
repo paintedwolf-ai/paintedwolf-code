@@ -10,6 +10,7 @@ import (
 
 // modelOutputState tracks response validation and bounded recovery.
 type modelOutputState struct {
+	portable         *portableRecovery
 	policyCheck      tools.AgentPolicyCheck
 	id               string
 	iteration        int

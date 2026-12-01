@@ -12,14 +12,15 @@ import (
 )
 
 type requestAdmission struct {
-	agentTools     bool
-	exactWindow    bool
-	resampledBegin bool
-	maximum        int
-	lastWait       string
-	selection      modelstore.Selection
-	prepared       *preparedPrompt
-	deadline       time.Time
+	requiredArtifact string
+	agentTools       bool
+	exactWindow      bool
+	resampledBegin   bool
+	maximum          int
+	lastWait         string
+	selection        modelstore.Selection
+	prepared         *preparedPrompt
+	deadline         time.Time
 }
 
 // acquireGeneration waits for transient memory pressure without holding the
@@ -36,6 +37,10 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			timing.measured = time.Now()
 		}
 		prepared := a.prepared
+		if a.requiredArtifact != "" && a.requiredArtifact != prepared.artifact {
+			release()
+			return nil, nil, nil, ErrSelectionChanged
+		}
 		a.maximum = modelcall.CapOutputTokens(a.maximum, attemptCeiling(prepared.artifact, a.agentTools), 0)
 		minimum := prepared.measurement.InputTokens + a.maximum
 		if a.maximum <= 0 || minimum > p.config.ContextLimit {
@@ -67,6 +72,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 					// A real foreground turn separates idle pressure observations.
 					p.pressureSamples = 0
 				}
+				cursor.artifact = prepared.artifact
 				return work, release, cursor, nil
 			}
 			if priority == inference.Foreground && errors.As(err, &capacity) {
