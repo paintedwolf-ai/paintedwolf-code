@@ -69,8 +69,6 @@ func TranscriptMessages(msgs []api.Message) []api.Message {
 	return out
 }
 
-const UnconfirmedStepNotice = "I couldn’t confirm the result of that step."
-
 // ProjectLegacyTruncation presents historical host diagnostics as an uncertain
 // result because those records do not prove whether an invocation completed.
 func ProjectLegacyTruncation(msg api.Message) api.Message {
@@ -79,7 +77,7 @@ func ProjectLegacyTruncation(msg api.Message) api.Message {
 	}
 	for _, part := range msg.ContentParts {
 		if part.Source == "output_truncated" && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && part.TrustTier == api.ContentTrustTierTrusted {
-			msg.Content = UnconfirmedStepNotice
+			msg.Content = api.UnconfirmedStepNotice
 			msg.ContentParts = []api.MessageContentPart{{Content: msg.Content, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}}
 			return msg
 		}
