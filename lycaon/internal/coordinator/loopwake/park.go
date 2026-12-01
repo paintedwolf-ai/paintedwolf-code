@@ -268,12 +268,12 @@ func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionI
 	})
 }
 
-func (l *WaitSubscriptions) interruptUnownedLeases(ctx context.Context, sessionID, status string) {
+func (l *WaitSubscriptions) interruptUnownedLeases(ctx context.Context, sessionID, status, cause string) {
 	if _, ownsLease := l.parkedPrograms.Load(strings.TrimSpace(sessionID)); ownsLease {
 		return
 	}
 	if store := l.durableWaitStore(); store != nil {
-		_ = store.InterruptSession(ctx, sessionID, status)
+		_ = store.RetireSession(ctx, sessionID, status, cause)
 	}
 }
 

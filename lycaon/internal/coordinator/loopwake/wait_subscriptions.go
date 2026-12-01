@@ -92,19 +92,19 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 	ctx context.Context,
 	sessionID string,
 	pending pendingLoopWake,
-) bool {
+) (handled, preserveSleep bool) {
 	wake, legID, completingJobID, env := pending.wake, pending.legID, pending.completingJobID, pending.env
 	store := l.durableWaitStore()
 	if store == nil {
-		return false
+		return false, false
 	}
 	lease, active, err := store.ForSession(ctx, sessionID)
 	if err != nil {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
-		return true
+		return true, false
 	}
 	if !active {
-		return false
+		return false, false
 	}
 	// The durable subscription exists before its sleep projection is armed.
 	triggers, processHandles := triggersFromConditions(lease.Conditions)
@@ -126,29 +126,36 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		// Only a subscribed event settles a worker-owned wait.
 		if !matched {
 			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
-			return true
+			return true, false
 		}
 		won, settleErr := store.SettleLease(ctx, lease.ID, "resolved", condition)
 		if settleErr != nil || !won {
 			pending.recordLeaseRefusal(settleErr)
-			return true
+			return true, false
 		}
 		pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 		l.Waits.breakSleep(ctx, sessionID, string(wake), true)
-		return true
+		return true, false
 	}
 	var won bool
 	if matched {
 		won, err = store.SettleLease(ctx, lease.ID, "resolved", condition)
 	} else if _, parksProgram := leaseProgram(lease); parksProgram && l.interruptParkedProgram(ctx, sessionID, true) {
 		// The wake proceeds; its turn receives the interrupted program's result.
-		return false
+		return false, false
 	} else {
-		won, err = store.SettleLease(ctx, lease.ID, "interrupted", awaitstore.Condition{})
+		// An unrelated wake may be non-actionable, deferred or refused. Keep
+		// the original durable deadline and its timer until an actual new
+		// wait replaces it, or an admitted user turn explicitly interrupts.
+		if isAlwaysWakeInform(pending.inform) || isAlwaysWakeNudge(wake) {
+			return false, true
+		}
+		pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
+		return true, true
 	}
 	if err != nil || !won {
 		pending.recordLeaseRefusal(err)
-		return true
+		return true, false
 	}
 	if matched {
 		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
@@ -156,9 +163,9 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		pending.ticket.Routed(lease.ID, &winner.handoff)
 		l.Waits.breakSleep(ctx, sessionID, string(wake), false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
-		return true
+		return true, false
 	}
-	return false
+	return false, false
 }
 func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, sessionID, jobID string) {
 	store := l.durableWaitStore()
@@ -336,10 +343,13 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 		return true
 	}
 	if l.Waits.IsSleeping(sessionID) || alwaysBreaksSleep(wake, completingJobID) {
-		if l.settleDurableWaitWake(ctx, sessionID, pending) {
+		handled, preserveSleep := l.settleDurableWaitWake(ctx, sessionID, pending)
+		if handled {
 			return true
 		}
-		l.Waits.breakSleep(ctx, sessionID, string(wake), true)
+		if !preserveSleep {
+			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
+		}
 	}
 	return false
 }
