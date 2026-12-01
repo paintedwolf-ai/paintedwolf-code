@@ -124,13 +124,17 @@ class ArchLintChangesTest(unittest.TestCase):
         self.assertEqual(arch_lint_changes.host_packages(self.repo, []), [])
 
     def test_den_changes_compare_knip_findings_with_the_base(self):
-        (self.repo / "knip.json").write_text(json.dumps({"files": ["src/old.ts"]}))
+        old_issue = {"file": "src/old.ts", "files": [{"name": "src/old.ts"}]}
+        (self.repo / "knip.json").write_text(json.dumps({"issues": [old_issue]}))
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "knip base")
         base = self.git("rev-parse", "HEAD").strip()
         (self.repo / "knip.json").write_text(json.dumps({
-            "files": ["src/old.ts", "src/new.ts"],
-            "issues": [{"file": "src/a.ts", "exports": [{"name": "helper", "line": 3}], "types": [{"name": "Shape"}]}],
+            "issues": [
+                old_issue,
+                {"file": "src/new.ts", "files": [{"name": "src/new.ts"}], "exports": [], "types": []},
+                {"file": "src/a.ts", "files": [], "exports": [{"name": "helper", "line": 3}], "types": [{"name": "Shape"}]},
+            ],
         }))
         (self.repo / "lycaon-den" / "knip.json").write_text("{}")
         scope = change_report.Scope(base, "test base", ["knip.json", "lycaon-den/src/a.ts"])
