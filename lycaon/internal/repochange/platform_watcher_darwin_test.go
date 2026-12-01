@@ -10,6 +10,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 )
 
 // FSEvents exists only on macOS; platform_watcher_fsnotify_test.go tests the
@@ -22,13 +23,13 @@ func TestFSEventsWatcherIsRecursiveWithoutPerFileDescriptors(t *testing.T) {
 		name := filepath.Join(nested, time.Unix(int64(i), 0).Format("150405.000000000"))
 		testutil.FailErr(t, "write fixture", os.WriteFile(name, []byte("fixture"), 0o644))
 	}
-	before := testutil.DescriptorCount(t)
+	before := resourceguard.DescriptorCount(t)
 	w, err := newPlatformWatcher(root)
 	testutil.FailErr(t, "new watcher", err)
 	t.Cleanup(func() { _ = w.Close() })
 	testutil.FailErr(t, "add root", w.Add(root))
 	testutil.FailErr(t, "add nested", w.Add(nested))
-	after := testutil.DescriptorCount(t)
+	after := resourceguard.DescriptorCount(t)
 	// O(1) descriptors for the recursive root stream + private same-volume sentinel dir (vs 1,000 files).
 	if delta := after - before; delta > 32 {
 		t.Fatalf("FSEvents opened %d descriptors for a 1,000-file tree", delta)

@@ -12,7 +12,7 @@ import (
 	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 )
 
 // TestMain installs the shared git, guidance, and anchor fixtures and checks for leaks.
@@ -21,7 +21,7 @@ func TestMain(m *testing.M) {
 	gittestsetup.Enable()
 	guidancetestsetup.Install()
 	anchortestsetup.Install()
-	testutil.VerifyNoLeaks(m, func() {
+	resourceguard.VerifyNoLeaks(m, func() {
 		releaseWatchers()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()

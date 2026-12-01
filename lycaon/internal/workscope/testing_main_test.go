@@ -1,8 +1,8 @@
 package workscope
 
 import (
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 	"testing"
 )
 
-func TestMain(m *testing.M) { testutil.VerifyNoLeaks(m, nil) }
+func TestMain(m *testing.M) { resourceguard.VerifyNoLeaks(m, nil) }

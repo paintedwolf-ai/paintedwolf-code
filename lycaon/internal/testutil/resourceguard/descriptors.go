@@ -1,4 +1,4 @@
-package testutil
+package resourceguard
 
 import (
 	"github.com/lycaon/lycaon/internal/descriptors"

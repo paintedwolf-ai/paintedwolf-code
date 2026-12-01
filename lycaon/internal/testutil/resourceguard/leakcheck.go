@@ -1,8 +1,7 @@
-package testutil
+package resourceguard
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 	"os"
 	"testing"
 
@@ -37,7 +36,7 @@ type leakCheckedMain struct {
 }
 
 func (l leakCheckedMain) Run() int {
-	handles := resourceguard.CaptureHandles()
+	handles := CaptureHandles()
 	code := l.m.Run()
 	if l.beforeVerify != nil {
 		l.beforeVerify()
