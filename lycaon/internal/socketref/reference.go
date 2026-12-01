@@ -5,6 +5,7 @@ package socketref
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"net"
 	"os"
 	"sync"
@@ -21,6 +22,7 @@ var ErrUnsupported = errors.New("this platform cannot retain a local-service rec
 type Reference struct {
 	mu         sync.RWMutex
 	file       *os.File
+	resource   *descriptors.Lease
 	path       string
 	address    string
 	release    func() error
@@ -55,7 +57,11 @@ func (r *Reference) Close() error {
 	if r.release != nil {
 		releaseErr = r.release()
 	}
+	if r.resource != nil {
+		r.resource.BeforeClose()
+	}
 	err := errors.Join(endpointErr, releaseErr, r.file.Close())
+	r.resource.Release()
 	r.file = nil
 	return err
 }
@@ -67,6 +73,12 @@ func (r *Reference) DialContext(ctx context.Context) (net.Conn, error) {
 }
 
 func (r *Reference) dialContext(ctx context.Context, network, local string) (net.Conn, error) {
+	return descriptors.Process().Dial(func(ctx context.Context, network, local string) (net.Conn, error) {
+		return r.dialNative(ctx, network, local)
+	})(ctx, network, local)
+}
+
+func (r *Reference) dialNative(ctx context.Context, network, local string) (net.Conn, error) {
 	if r == nil {
 		return nil, ErrUnbound
 	}

@@ -5,12 +5,14 @@ package githelper
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -78,6 +80,7 @@ func TestBindingValidationFailedBindAndCleanup(t *testing.T) {
 		t.Fatal("rebound after failed bind")
 	}
 
+	before := descriptors.Process().Snapshot().ByClass
 	ln, dir, err := Listen(t.Context(), "probe")
 	testutil.FailErr(t, "listen", err)
 	socketPath := filepath.Join(dir, "probe")
@@ -91,7 +94,11 @@ func TestBindingValidationFailedBindAndCleanup(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.Close() }()
-		_, verifyErr := unverifiedBinding.Verify(context.Background(), conn, time.Now().Add(5*time.Second))
+		if got := descriptors.Process().Snapshot().ByClass[descriptors.Socket]; got != before[descriptors.Socket]+1 {
+			clientDone <- fmt.Errorf("accepted peer missing admission")
+			return
+		}
+		_, verifyErr := unverifiedBinding.Verify(context.Background(), conn.UnixConn, time.Now().Add(5*time.Second))
 		clientDone <- verifyErr
 	}()
 	dialed, err := Dial(socketPath)

@@ -24,7 +24,7 @@ func newReferenceEndpoint(*Reference, string) (serviceEndpoint, error) { return 
 
 // Open captures the socket object before its grant is offered for approval.
 // O_PATH retains the final object even if any original name is later replaced.
-func Open(path string) (*Reference, error) {
+func openNative(path string) (*Reference, error) {
 	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err

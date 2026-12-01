@@ -270,6 +270,17 @@ func (c *Controller) Acquire(ctx context.Context, class Class, slots int) (*Leas
 	}
 }
 
+// RetainSlots returns the unused part of an untagged construction envelope.
+func (l *Lease) RetainSlots(count int) {
+	c := l.owner
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !l.closed && len(l.ids) == 0 && count >= 0 && count < l.slots {
+		c.returnLocked(l.class, l.slots-count)
+		l.slots = count
+	}
+}
+
 func (l *Lease) Release() {
 	if l == nil {
 		return
