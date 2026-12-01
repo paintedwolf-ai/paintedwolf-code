@@ -227,16 +227,20 @@ func (o *Outbox) run(ctx context.Context, stopped chan struct{}) {
 	ticker := time.NewTicker(idle)
 	defer ticker.Stop()
 	for {
-		if err := o.drain(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			slog.WarnContext(ctx, "deliver event outbox", "err", err)
-		}
+		var reply chan error
 		select {
 		case <-ctx.Done():
 			return
-		case reply := <-o.syncCh:
-			reply <- o.drain(ctx)
+		case reply = <-o.syncCh:
 		case <-o.wake:
 		case <-ticker.C:
+		}
+		// Each wake, idle tick, or wait request owns a single sweep.
+		err := o.drain(ctx)
+		if reply != nil {
+			reply <- err
+		} else if err != nil && !errors.Is(err, context.Canceled) {
+			slog.WarnContext(ctx, "deliver event outbox", "err", err)
 		}
 	}
 }
