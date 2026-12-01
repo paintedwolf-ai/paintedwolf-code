@@ -161,7 +161,7 @@ def apply_wasi_package_patches(
     """Apply minimal, auditable WASI compatibility patches and refresh RECORD."""
     patches: list[dict[str, str]] = []
 
-    # Patch 1: pytest 8.4.1 _pytest/compat.py checks win32/emscripten for os.getuid()
+    # Patch 1: pytest's _pytest/compat.py checks win32/emscripten for os.getuid()
     # but omits wasi, breaking the tmp_path fixture on wasm32-wasi.
     compat_py = packages_root / "_pytest" / "compat.py"
     if compat_py.is_file():
