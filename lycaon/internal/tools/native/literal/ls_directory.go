@@ -7,6 +7,7 @@ import (
 	"path"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -102,6 +103,11 @@ func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visi
 			}
 		}
 		if err != nil {
+			var scope *sandbox.ScopeError
+			if errors.As(err, &scope) && scope.Kind == sandbox.ScopeRead {
+				// An excluded child is invisible when enumerating an admitted directory.
+				continue
+			}
 			if reason, ok := ordinary(err); ok {
 				inv.fail(1, path.Join(dir.Resolved.DisplayPath, name), reason)
 				continue
