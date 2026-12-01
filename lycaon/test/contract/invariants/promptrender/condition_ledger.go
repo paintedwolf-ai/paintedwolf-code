@@ -3,6 +3,7 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -163,89 +164,135 @@ func StockConditionLedger(ctx context.Context, s *Stock, extra ...[]hoststate.Ob
 	if err != nil {
 		return nil, err
 	}
-	targets, gapRecipients := gen.targets(first)
-	skillTargets, skillGapRecipients := skillGen.targets(first)
 	started := time.Now()
+	dispatcher := hoststate.NewCoverageTracker()
+	defer dispatcher.Install()()
+	witnessCtx := dispatcher.RuleRecordingContext(dispatcher.TemplateRecordingContext(ctx))
 	defer gen.producer.Close()
-	outcomes, err := casegen.Generate(ctx, gen.producer, targets, caseBudget)
+
+	var phases []witnessSearch
+	generate := []func() (witnessSearch, error){
+		func() (witnessSearch, error) { return generateOARWitnesses(witnessCtx, gen, first, in) },
+		func() (witnessSearch, error) {
+			kicks, err := newKickCaseProducer(s, sites)
+			if err != nil {
+				return witnessSearch{}, err
+			}
+			targets, recipients := templateTargets(first)
+			outcomes, err := casegen.Generate(witnessCtx, kicks, targets, templateCaseBudget)
+			return witnessSearch{kicks.Observations(), outcomes, recipients, kicks.runs}, err
+		},
+		func() (witnessSearch, error) {
+			targets, recipients := skillGen.targets(first)
+			outcomes, err := casegen.Generate(witnessCtx, skillGen, targets, skillCaseBudget)
+			return witnessSearch{skillGen.Observations(), outcomes, recipients, skillGen.Runs()}, err
+		},
+		func() (witnessSearch, error) {
+			observed, outcomes, recipients, runs, err := generateStandingCases(witnessCtx, s, first)
+			return witnessSearch{observed, outcomes, recipients, runs}, err
+		},
+		func() (witnessSearch, error) {
+			profiles, err := newProfileCaseProducer(s, sites)
+			if err != nil {
+				return witnessSearch{}, err
+			}
+			targets, recipients := profiles.targets(first)
+			outcomes, err := casegen.Generate(witnessCtx, profiles, targets, profileCaseBudget)
+			return witnessSearch{profiles.Observations(), outcomes, recipients, profiles.runs}, err
+		},
+	}
+	err = runOrderedSweeps(generate, func(run func() (witnessSearch, error)) (witnessSearch, error) {
+		return run()
+	}, func(result witnessSearch) {
+		phases = append(phases, result)
+	})
 	if err != nil {
 		return nil, err
 	}
-	// Generated observations can reach guards and recipients the matrix did
-	// not; their gaps get further rounds.
+
+	// Static rejects lack a render context, so guidance uses the installed recorder.
+	guidance, err := generateGuidanceCases(ctx, s, first)
+	if err != nil {
+		return nil, err
+	}
+
+	var observations [][]hoststate.ObservedCondition
+	var outcomes []casegen.Outcome
+	var recipients []string
+	var generation interactions.GenerationSummary
+	for _, phase := range append(phases, guidance) {
+		observations = append(observations, phase.observations)
+		generation.Targets += len(phase.outcomes)
+		generation.Runs += phase.runs
+		for _, outcome := range phase.outcomes {
+			if outcome.Found {
+				generation.Found++
+			}
+		}
+	}
+	// Guidance reasons supersede earlier searches for the same gap.
+	for _, phase := range phases {
+		outcomes = append(outcomes, phase.outcomes...)
+		recipients = append(recipients, phase.recipients...)
+	}
+	in.Observed = interactions.MergeObservations(observations...)
+	in.Searches = searchesOf(outcomes, recipients)
+	maps.Copy(in.Searches, searchesOf(guidance.outcomes, guidance.recipients))
+
+	ledger, err := interactions.BuildConditionLedger(in)
+	if err != nil {
+		return nil, err
+	}
+	generation.Seconds = time.Since(started).Seconds()
+	ledger.Generation = generation
+	return ledger, nil
+}
+
+type witnessSearch struct {
+	observations []hoststate.ObservedCondition
+	outcomes     []casegen.Outcome
+	recipients   []string
+	runs         int
+}
+
+func generateOARWitnesses(ctx context.Context, gen *oarCaseGenerator, first *interactions.ConditionLedger, in interactions.LedgerInput) (witnessSearch, error) {
+	targets, recipients := gen.targets(first)
+	outcomes, err := casegen.Generate(ctx, gen.producer, targets, caseBudget)
+	if err != nil {
+		return witnessSearch{}, err
+	}
+	// New observations can expose gaps hidden in the first search.
 	searched := map[string]bool{}
-	for _, t := range targets {
-		searched[interactions.SearchKey(t.Site, t.Recipient, t.Input)] = true
+	for _, target := range targets {
+		searched[interactions.SearchKey(target.Site, target.Recipient, target.Input)] = true
 	}
 	for range maxGenerationRounds - 1 {
 		in.Observed = interactions.MergeObservations(in.Observed, gen.producer.Observations())
 		next, err := interactions.BuildConditionLedger(in)
 		if err != nil {
-			return nil, err
+			return witnessSearch{}, err
 		}
 		more, moreRecipients := gen.targets(next)
 		var fresh []casegen.Target
-		for i, t := range more {
-			if key := interactions.SearchKey(t.Site, t.Recipient, t.Input); !searched[key] {
+		for i, target := range more {
+			key := interactions.SearchKey(target.Site, target.Recipient, target.Input)
+			if !searched[key] {
 				searched[key] = true
-				fresh, gapRecipients = append(fresh, t), append(gapRecipients, moreRecipients[i])
+				fresh = append(fresh, target)
+				recipients = append(recipients, moreRecipients[i])
 			}
 		}
 		if len(fresh) == 0 {
 			break
 		}
-		freshOutcomes, err := casegen.Generate(ctx, gen.producer, fresh, caseBudget)
+		added, err := casegen.Generate(ctx, gen.producer, fresh, caseBudget)
 		if err != nil {
-			return nil, err
+			return witnessSearch{}, err
 		}
-		targets, outcomes = append(targets, fresh...), append(outcomes, freshOutcomes...)
+		outcomes = append(outcomes, added...)
 	}
-	kicks, err := newKickCaseProducer(s, sites)
-	if err != nil {
-		return nil, err
-	}
-	tTargets, tRecipients := templateTargets(first)
-	tOutcomes, err := casegen.Generate(ctx, kicks, tTargets, templateCaseBudget)
-	if err != nil {
-		return nil, err
-	}
-	skillOutcomes, err := casegen.Generate(ctx, skillGen, skillTargets, skillCaseBudget)
-	if err != nil {
-		return nil, err
-	}
-	standing, sOutcomes, sRecipients, sRuns, err := generateStandingCases(ctx, s, first)
-	if err != nil {
-		return nil, err
-	}
-	profiles, err := newProfileCaseProducer(s, sites)
-	if err != nil {
-		return nil, err
-	}
-	pTargets, pRecipients := profiles.targets(first)
-	pOutcomes, err := casegen.Generate(ctx, profiles, pTargets, profileCaseBudget)
-	if err != nil {
-		return nil, err
-	}
-	in.Observed = interactions.MergeObservations(in.Observed, gen.producer.Observations(), kicks.Observations(), skillGen.Observations(), standing, profiles.Observations())
-	in.Searches = searchesOf(slices.Concat(outcomes, tOutcomes, skillOutcomes, sOutcomes, pOutcomes), slices.Concat(gapRecipients, tRecipients, skillGapRecipients, sRecipients, pRecipients))
-	guided, err := generateGuidanceCases(ctx, s, first, &in)
-	if err != nil {
-		return nil, err
-	}
-	l, err := interactions.BuildConditionLedger(in)
-	if err != nil {
-		return nil, err
-	}
-	l.Generation = interactions.GenerationSummary{
-		Targets: len(targets) + len(tTargets) + len(skillTargets) + len(sOutcomes) + len(pTargets), Runs: gen.producer.Runs() + kicks.runs + skillGen.Runs() + sRuns + profiles.runs, Seconds: time.Since(started).Seconds(),
-	}
-	for _, o := range slices.Concat(outcomes, tOutcomes, skillOutcomes, sOutcomes, pOutcomes) {
-		if o.Found {
-			l.Generation.Found++
-		}
-	}
-	addGuidanceGeneration(&l.Generation, guided)
-	return l, nil
+	observed := interactions.MergeObservations(in.Observed, gen.producer.Observations())
+	return witnessSearch{observed, outcomes, recipients, gen.producer.Runs()}, nil
 }
 
 // templateTargets turns each gap of a composed template guard into

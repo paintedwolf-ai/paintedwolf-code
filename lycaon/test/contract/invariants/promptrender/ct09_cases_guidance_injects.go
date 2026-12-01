@@ -181,6 +181,7 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 	formatter := guidance.NewStaticRejectFormatter(hints)
 	return []guidanceCase{{
 		unit: "guidance/reject/_reject.md", recipient: unscopedRecipient, knobs: knobs,
+		needsUnscopedRecorder: true,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			label := labels[knobValue[int](knobs, set, "rep")]
 			if code, ok := strings.CutPrefix(label, "hint:"); ok {

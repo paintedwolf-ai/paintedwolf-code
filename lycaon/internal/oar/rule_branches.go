@@ -1,6 +1,7 @@
 package oar
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,8 @@ type RuleBranchRecorder struct {
 	Partition         func(gc *GuardContext) string
 	Label             func() string
 	Conditions        map[string]*RuleConditionHit
+	SelectRecorder    func(context.Context) *RuleBranchRecorder
+	SelectNextSteps   func(context.Context) NextStepObserver
 }
 
 // RuleConditionVector is one observed combination of atom values for a
@@ -66,6 +69,22 @@ type RuleConditionHit struct {
 
 // ActiveRuleBranchRecorder is the opt-in recorder consulted by rule and next-step evaluation.
 var ActiveRuleBranchRecorder atomic.Pointer[RuleBranchRecorder]
+
+func selectRuleRecorder(ctx context.Context, recorder *RuleBranchRecorder) *RuleBranchRecorder {
+	if recorder != nil && recorder.SelectRecorder != nil && ctx != nil {
+		if scoped := recorder.SelectRecorder(ctx); scoped != nil {
+			return scoped
+		}
+	}
+	return recorder
+}
+
+func scopedNextStepObserver(ctx context.Context, recorder *RuleBranchRecorder, gc *GuardContext) NextStepObserver {
+	if recorder == nil || recorder.SelectNextSteps == nil || ctx == nil || (gc != nil && gc.FromScenario) {
+		return nil
+	}
+	return recorder.SelectNextSteps(ctx)
+}
 
 // NextStepObserver receives each non-scenario ResolvedSteps produced by
 // ResolveNextSteps while stored in ActiveNextStepObservers.
@@ -103,8 +122,7 @@ func recordResolvedNextSteps(r *Rule, gc *GuardContext, resolved ResolvedSteps) 
 	})
 }
 
-func recordRuleBranch(ruleID, branchID string, stepIndex int, gc *GuardContext, taken bool) {
-	rec := ActiveRuleBranchRecorder.Load()
+func recordRuleBranch(rec *RuleBranchRecorder, ruleID, branchID string, stepIndex int, gc *GuardContext, taken bool) {
 	if rec == nil || ruleID == "" {
 		return
 	}
@@ -143,8 +161,7 @@ func (r *RuleBranchRecorder) record(ruleID, branchID string, stepIndex int, take
 // observeRuleCondition records the atoms of a guarded branch's condition, each
 // evaluated on its own against the facts the occurrence published. compiled is
 // the rule's own checked condition, or nil for a step guard compiled here.
-func observeRuleCondition(ruleID, branchID, source string, compiled *oarcore.Rule, holder *evalHolder, gc *GuardContext, decision bool) {
-	rec := ActiveRuleBranchRecorder.Load()
+func observeRuleCondition(rec *RuleBranchRecorder, ruleID, branchID, source string, compiled *oarcore.Rule, holder *evalHolder, gc *GuardContext, decision bool) {
 	if rec == nil || !rec.ObserveConditions || ruleID == "" || (gc != nil && gc.FromScenario) {
 		return
 	}
@@ -207,8 +224,7 @@ func (r *RuleBranchRecorder) recordCondition(ruleID, branchID, source string, co
 }
 
 // observeRuleError records a guarded branch whose condition raised.
-func observeRuleError(ruleID, branchID, source string, handled bool, gc *GuardContext, evalErr error) {
-	rec := ActiveRuleBranchRecorder.Load()
+func observeRuleError(rec *RuleBranchRecorder, ruleID, branchID, source string, handled bool, gc *GuardContext, evalErr error) {
 	if rec == nil || !rec.ObserveConditions || ruleID == "" || (gc != nil && gc.FromScenario) {
 		return
 	}
