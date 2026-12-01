@@ -16,7 +16,7 @@ mdurl==0.1.2
 openpyxl==3.1.5
 packaging==25.0
 pluggy==1.6.0
-pygments==2.19.2
+pygments==2.20.0
 pypdf==5.9.0
 pytest==8.4.1
 pyyaml==6.0.2
