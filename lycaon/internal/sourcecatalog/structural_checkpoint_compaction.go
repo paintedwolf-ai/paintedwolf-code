@@ -126,18 +126,15 @@ func newStructuralCompaction(ctx context.Context, store *indexStore, source *str
 	if work.workspace, err = newStructuralCheckpointWorkspace(ctx); err != nil {
 		return nil, err
 	}
-	copier := structuralGenerationCopy{builder: work.builder, workspace: work.workspace}
-	err = work.source.directories.Visit(ctx, func(directory structuralDirectory) error {
-		page, err := copier.page(ctx, work.source, directory.page, 0)
-		if err != nil {
-			return err
-		}
-		directory.page = page
-		return work.builder.directories.Set(ctx, directory.observation.Path, directory)
-	})
+	copier := structuralGenerationCopy{writer: work.builder, directoryPages: work.builder.directoryPages, workspace: work.workspace}
+	root, err := copier.directory(ctx, source, source.directories.root, 0)
 	if err != nil {
 		return nil, err
 	}
+	index := structuralDirectoryIndex{root: root, count: source.directories.count, store: work.builder.directoryPages}
+	work.builder.directories.base = index
+	work.builder.directories.count = index.count
+	work.builder.directories.cached, work.builder.directories.cachedValid = index, true
 	ready = true
 	return work, nil
 }
@@ -159,7 +156,7 @@ func (w *structuralCompaction) catchUp(ctx context.Context) (bool, error) {
 	if current.value == w.source {
 		return true, nil
 	}
-	copier := structuralGenerationCopy{builder: w.builder, workspace: w.workspace}
+	copier := structuralGenerationCopy{writer: w.builder, directoryPages: w.builder.directoryPages, workspace: w.workspace}
 	err = visitDirectoryIndexDiff(ctx, w.source.directories, current.value.directories, structuralCompactionCatchUp,
 		func(key string, _ bool, _ structuralDirectory, newFound bool, value structuralDirectory) error {
 			if !newFound {
@@ -210,43 +207,4 @@ func (w *structuralCompaction) close() {
 		w.pin.Release()
 		w.pin = nil
 	}
-}
-
-type structuralGenerationCopy struct {
-	builder   *structuralBuilder
-	workspace *structuralCheckpointWorkspace
-}
-
-func (copy *structuralGenerationCopy) page(ctx context.Context, from *structuralGeneration, id uint64, depth int) (uint64, error) {
-	if id == 0 {
-		return 0, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	result, found, err := copy.workspace.beginCopy(ctx, id)
-	if err != nil || found {
-		return result, err
-	}
-	if depth > 64 {
-		return 0, pagedview.ErrRange
-	}
-	page, err := from.Read(ctx, id)
-	if err != nil {
-		return 0, err
-	}
-	for i := range page.Children {
-		page.Children[i].Page, err = copy.page(ctx, from, page.Children[i].Page, depth+1)
-		if err != nil {
-			return 0, err
-		}
-	}
-	result, err = copy.builder.Write(ctx, 0, page)
-	if err != nil {
-		return 0, err
-	}
-	if err := copy.workspace.finishCopy(ctx, id, result); err != nil {
-		return 0, err
-	}
-	return result, nil
 }
