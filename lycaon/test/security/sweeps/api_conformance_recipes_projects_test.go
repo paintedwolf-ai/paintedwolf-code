@@ -166,6 +166,12 @@ var projectRecipes = map[string]successRecipe{
 			contentType: "application/octet-stream",
 		}, nil
 	}},
+	"loadLocalGeneration": {prepare: func(_ context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+		if err := projectRecipeEnsureLocalModelRuntime(s); err != nil {
+			return successInputs{}, err
+		}
+		return successInputs{params: map[string]string{"provider_id": llm.IncludedProviderID}}, nil
+	}},
 	"repairLocalGeneration": {prepare: func(_ context.Context, _ *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 		return successInputs{params: map[string]string{"provider_id": llm.IncludedProviderID}}, nil
 	}},
