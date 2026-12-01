@@ -42,10 +42,9 @@ func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 			return err
 		}
 		for _, sessionID := range sessionIDs {
-			if err := m.sessionStore.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
+			if err := m.idleInterruptedSession(ctx, sessionID); err != nil {
 				return err
 			}
-			m.status.PublishIdle(ctx, sessionID, api.SessionIdleDispositionInterrupted)
 		}
 		if len(sessionIDs) < sessionRecoveryPageSize {
 			return nil
@@ -87,6 +86,14 @@ func (m *Recovery) RecoverOrphanedTurnsForSession(ctx context.Context, sessionID
 	}
 	if sess.Status != api.SessionStatusBusy {
 		return nil
+	}
+	return m.idleInterruptedSession(ctx, sessionID)
+}
+
+// The busy status survives terminal turn fencing, so retry still finds any live draft.
+func (m *Recovery) idleInterruptedSession(ctx context.Context, sessionID string) error {
+	if err := m.transcript.WithdrawUnsettledDrafts(ctx, sessionID); err != nil {
+		return err
 	}
 	if err := m.sessionStore.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
 		return err

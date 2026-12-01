@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -60,5 +61,84 @@ func TestRecoveryWithdrawsUnsettledLiveDrafts(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRecoveryWithdrawsDraftAfterFencingUnpublishedOutput(t *testing.T) {
+	for _, scenario := range []struct {
+		name          string
+		sessionOnly   bool
+		terminalFirst bool
+	}{
+		{name: "boot"},
+		{name: "boot after fencing", terminalFirst: true},
+		{name: "session panic", sessionOnly: true},
+		{name: "session panic after fencing", sessionOnly: true, terminalFirst: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx := t.Context()
+			database := testdbfixture.Open(t, "recover-unpublished-draft.db")
+			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+			st := store.NewSQL(database)
+			recovery := NewRecovery(st.Sessions, st.Turns, transcript.New(st.Sessions, st.Transcript, st.Turns, st.People, nil), NewStatus(st.Sessions, st.Transcript), nil)
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testutil.FailErr(t, "mark session busy", st.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+			turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+			testutil.FailErr(t, "begin turn", err)
+			placeholder := api.Message{ID: "unpublished-draft", Role: api.MessageRoleAssistant, DraftStatus: api.DraftStatusLive, Visibility: api.MessageVisibilityInternal}
+			testutil.FailErr(t, "append streamed reservation", st.Transcript.AppendMessages(ctx, sess.ID, placeholder))
+			marker := fmt.Sprintf(`{"provider_completed_attempt_id":%q,"provider_completed_output_id":"unpublished-output"}`, turn.Attempt.ID)
+			testutil.FailErr(t, "record completion marker", st.Turns.CheckpointTurn(ctx, turn.Turn.ID, turn.Attempt.ID, store.TurnPhaseModel, marker))
+
+			var otherID string
+			if scenario.sessionOnly {
+				other, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+				testutil.FailErr(t, "create other session", err)
+				otherID = other.ID
+				testutil.FailErr(t, "mark other session busy", st.Sessions.SetSessionStatus(ctx, otherID, api.SessionStatusBusy))
+				otherDraft := placeholder
+				otherDraft.ID = "other-live-draft"
+				testutil.FailErr(t, "append other live draft", st.Transcript.AppendMessages(ctx, otherID, otherDraft))
+			}
+			if scenario.terminalFirst {
+				recovering, err := st.Turns.RecoverTurnsForSession(ctx, sess.ID)
+				testutil.FailErr(t, "fence turn before draft recovery", err)
+				if len(recovering) != 0 {
+					t.Fatalf("unpublished turn offered for replay: %v", recovering)
+				}
+			}
+
+			var seq int64
+			for range 2 {
+				if scenario.sessionOnly {
+					testutil.FailErr(t, "recover session", recovery.RecoverOrphanedTurnsForSession(ctx, sess.ID))
+				} else {
+					testutil.FailErr(t, "recover boot", recovery.RecoverOrphanedTurns(ctx))
+				}
+				status, err := st.Turns.LatestTurnStatus(ctx, sess.ID)
+				testutil.FailErr(t, "read fenced turn", err)
+				state, err := st.Sessions.Get(ctx, sess.ID)
+				testutil.FailErr(t, "read recovered session", err)
+				draft, err := st.Transcript.GetMessage(ctx, sess.ID, placeholder.ID)
+				testutil.FailErr(t, "read acknowledged draft", err)
+				if status != store.TurnStatusInterrupted || state.Status != api.SessionStatusIdle || draft.DraftStatus != api.DraftStatusWithdrawn || api.IsPromptHistoryMessage(draft) {
+					t.Fatalf("recovered turn=%s session=%s draft=%s in prompt=%t", status, state.Status, draft.DraftStatus, api.IsPromptHistoryMessage(draft))
+				}
+				if seq != 0 && draft.Seq != seq {
+					t.Fatalf("repeated recovery advanced draft sequence from %d to %d", seq, draft.Seq)
+				}
+				seq = draft.Seq
+			}
+			if otherID != "" {
+				other, err := st.Sessions.Get(ctx, otherID)
+				testutil.FailErr(t, "read other session", err)
+				draft, err := st.Transcript.GetMessage(ctx, otherID, "other-live-draft")
+				testutil.FailErr(t, "read other session draft", err)
+				if other.Status != api.SessionStatusBusy || draft.DraftStatus != api.DraftStatusLive {
+					t.Fatalf("scoped recovery changed other session=%s draft=%s", other.Status, draft.DraftStatus)
+				}
+			}
+		})
 	}
 }
