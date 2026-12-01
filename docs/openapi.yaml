@@ -32917,6 +32917,33 @@ components:
         reason:
           type: string
           description: 'What a parked call waits on: the wait''s stated reason, or the statement a parked command''s program waits at (`sleep 30`, `wait %1`). Present only with state parked.'
+    WorkerFindingDisposition:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - submitted_row
+        - disposition
+      properties:
+        submitted_row:
+          type: integer
+          minimum: 1
+          description: One-based position in the submitted findings array.
+        disposition:
+          type: string
+          enum:
+            - accepted
+            - equivalent
+            - invalid
+        retained_row:
+          type: integer
+          minimum: 1
+          description: One-based position in the full durable normalized findings array.
+        reason:
+          type: string
+          enum:
+            - missing_claim_text
+            - equivalent_finding
     WorkerCoverageGap:
       x-go-generate: true
       type: object
@@ -33079,6 +33106,11 @@ components:
       required:
         - leg_status
       properties:
+        finding_dispositions:
+          type: array
+          readOnly: true
+          items:
+            $ref: '#/components/schemas/WorkerFindingDisposition'
         coverage_gaps:
           type: array
           items:

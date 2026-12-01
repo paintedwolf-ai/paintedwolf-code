@@ -10165,9 +10165,10 @@ type WorkerCompletionFinding struct {
 
 // WorkerCompletionReport
 type WorkerCompletionReport struct {
-	CoverageGaps   []WorkerCoverageGap   `json:"coverage_gaps,omitempty"`
-	CoverageReview *CoverageReview       `json:"coverage_review,omitempty"`
-	Verification   *CitationVerification `json:"verification,omitempty"`
+	FindingDispositions []WorkerFindingDisposition `json:"finding_dispositions,omitempty"`
+	CoverageGaps        []WorkerCoverageGap        `json:"coverage_gaps,omitempty"`
+	CoverageReview      *CoverageReview            `json:"coverage_review,omitempty"`
+	Verification        *CitationVerification      `json:"verification,omitempty"`
 	// Leg status the worker declared; leg_status is the host-graded status.
 	DeclaredLegStatus string `json:"declared_leg_status,omitempty"`
 	// Host-graded leg status.
@@ -10296,6 +10297,16 @@ type WorkerFailure struct {
 	Scope NoticeScope `json:"scope,omitempty"`
 	// Which declared resolution produced `tier`/`scope`.
 	Resolution string `json:"resolution,omitempty"`
+}
+
+// WorkerFindingDisposition
+type WorkerFindingDisposition struct {
+	// One-based position in the submitted findings array.
+	SubmittedRow int    `json:"submitted_row"`
+	Disposition  string `json:"disposition"`
+	// One-based position in the full durable normalized findings array.
+	RetainedRow int    `json:"retained_row,omitempty"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 // WorkerHistoryMessage
