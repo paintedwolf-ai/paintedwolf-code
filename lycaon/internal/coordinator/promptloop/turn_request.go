@@ -48,6 +48,13 @@ func (l *modelTurn) buildTurnRequest(
 		frame = &st.coordinatorFrame
 		frameValue = st.coordinatorFrame
 	}
+	if r := st.portableRecovery(); r != nil {
+		frameValue.RequestTools = []string{}
+		if r.plan != nil {
+			frameValue.RequestTools = []string{"command", "python"}
+		}
+		frame = &frameValue
+	}
 	messages, err := l.Context.Deps.BuildMessages(ctx, sess, history, frame)
 	if err != nil {
 		return coordinatorTurnRequest{}, err
@@ -55,6 +62,7 @@ func (l *modelTurn) buildTurnRequest(
 	if frame != nil {
 		frameValue = *frame
 		st.coordinatorFrame = frameValue
+		st.coordinatorFrame.RequestTools = nil
 	}
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true

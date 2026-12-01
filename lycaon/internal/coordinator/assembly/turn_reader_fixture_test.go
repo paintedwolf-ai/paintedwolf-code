@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -60,5 +61,25 @@ func declaredInvestigateReader(t *testing.T) TurnReaderSource {
 	testutil.FailErr(t, "declared reader", err)
 	return func(context.Context, *api.Session, []api.Message, inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 		return reader, nil
+	}
+}
+
+func TestRecoveryGuidanceUsesOnlyTheStageOffer(t *testing.T) {
+	engine := &AssemblyEngine{}
+	engine.SetDeps(AssemblyDeps{TurnReader: declaredInvestigateReader(t)})
+	surface, _ := newAssemblyDomains(engine.deps(), &engine.cache)
+	session := &api.Session{ID: "recover", Mode: api.SessionModeAgent}
+	turn := &TurnAssemblyScratch{}
+	for _, stage := range []struct {
+		allowed      []string
+		wantProgress bool
+	}{{nil, true}, {[]string{}, false}, {[]string{"command", "nonexistent_recovery_tool"}, false}, {nil, true}} {
+		frame := inject.CoordinatorTurnFrame{RequestTools: stage.allowed}
+		reader, err := surface.turnReader(t.Context(), session, frame, nil, turn)
+		testutil.FailErr(t, "stage reader", err)
+		tools := reader.Offered()
+		if slices.Contains(tools, "update_progress") != stage.wantProgress || slices.Contains(tools, "nonexistent_recovery_tool") || stage.allowed != nil && len(tools) > 1 {
+			t.Fatalf("allowed %v projected %v", stage.allowed, tools)
+		}
 	}
 }

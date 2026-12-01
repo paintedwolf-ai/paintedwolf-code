@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -146,7 +147,7 @@ func (e *promptSurface) resolveTurnRoster(
 // plan freezes after assembly, and nothing later adds a catalog tool the surface
 // leaves out.
 func (e *promptSurface) toolAddressable(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, tool string) bool {
-	if e == nil {
+	if e == nil || (frame.RequestTools != nil && !slices.Contains(frame.RequestTools, tool)) {
 		return false
 	}
 	profile, _ := e.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
@@ -185,15 +186,22 @@ func (e *promptSurface) turnReader(
 	}
 	// A turn that moves to another surface, as a dispatch moves it to park,
 	// is read with that surface's tools.
+	var reader prompts.Reader
 	if turn != nil && turn.Reader.Valid() && turn.Reader.SurfaceID() == profile.SurfaceID {
-		return turn.Reader, nil
+		reader = turn.Reader
+	} else {
+		var err error
+		reader, err = e.requestReader(ctx, sess, history, frame)
+		if err != nil {
+			return prompts.Reader{}, err
+		}
+		if turn != nil {
+			turn.Reader = reader
+		}
 	}
-	reader, err := e.requestReader(ctx, sess, history, frame)
-	if err != nil {
-		return prompts.Reader{}, err
-	}
-	if turn != nil {
-		turn.Reader = reader
+	if frame.RequestTools != nil {
+		offered := reader.Offered()
+		return reader.Restricted(slices.DeleteFunc(offered, func(name string) bool { return !slices.Contains(frame.RequestTools, name) }))
 	}
 	return reader, nil
 }
