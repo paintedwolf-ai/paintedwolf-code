@@ -306,10 +306,24 @@ paths:
       responses:
         '204':
           description: Home preparation focus ended
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          description: Session mode or provider discovery is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/home-starts/capabilities:
@@ -16305,20 +16319,14 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-    Forbidden:
-      description: Policy or confinement refuses the operation; `code` says which.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-    NotFound:
-      description: A resource the request addresses does not exist; `code` names the resource.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
     BadRequest:
       description: The request is malformed or names invalid values; `code` says which.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Policy or confinement refuses the operation; `code` says which.
       content:
         application/json:
           schema:
@@ -16337,6 +16345,12 @@ components:
             $ref: '#/components/schemas/Error'
     UnsupportedMediaType:
       description: Request body Content-Type is absent, malformed, or unsupported
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: A resource the request addresses does not exist; `code` names the resource.
       content:
         application/json:
           schema:
