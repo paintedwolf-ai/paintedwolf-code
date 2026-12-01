@@ -171,7 +171,7 @@ WHERE id = sqlc.arg(id) AND status = 'running'
 -- A failed write round with changes keeps them pending on its branch.
 -- name: FailWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'failed', error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
+SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
@@ -549,3 +549,24 @@ JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM w
     JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
     WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
 WHERE dependency.worker_job_id = ? ORDER BY dependency.prerequisite_id;
+
+-- name: ListFailedWorkerFindingNotes :many
+WITH RECURSIVE ancestors(id,parent_session_id) AS (
+    SELECT s.id,s.parent_session_id FROM sessions s
+    JOIN worker_jobs w ON w.parent_session_id = s.id WHERE w.id = sqlc.arg(job_id)
+    UNION ALL
+    SELECT s.id,s.parent_session_id FROM sessions s JOIN ancestors a ON s.id = a.parent_session_id
+)
+SELECT f.id, f.summary, f.ref, COUNT(*) OVER () AS total
+FROM findings f JOIN ancestors a ON a.id = f.session_id AND a.parent_session_id IS NULL
+WHERE f.agent = sqlc.arg(job_id)
+ORDER BY f.id LIMIT 8;
+
+-- name: LastFailedWorkerAcceptedReport :one
+SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance
+FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
+WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
+  AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
+  AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
+  AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
+ORDER BY m.ord DESC LIMIT 1;

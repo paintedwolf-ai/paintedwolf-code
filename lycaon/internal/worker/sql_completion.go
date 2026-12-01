@@ -164,7 +164,23 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
 	completedAt := timelayout.Format(time.Now().UTC())
+	var resultJSON sql.NullString
+	var hasOwner bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM worker_jobs w JOIN sessions s ON s.id=w.parent_session_id WHERE w.id=?)`, claimed.ID).Scan(&hasOwner); err != nil {
+		return false, err
+	}
+	if hasOwner {
+		partial, err := failedAttemptResult(ctx, q, claimed.ID)
+		if err != nil {
+			return false, err
+		}
+		resultJSON, err = db.MarshalJSON(partial)
+		if err != nil {
+			return false, err
+		}
+	}
 	n, err := q.FailWorkerJob(ctx, db.FailWorkerJobParams{
+		PartialResult:  resultJSON,
 		Error:          db.NullString(errMsg),
 		FailureJson:    failureJSON,
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
@@ -189,7 +205,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	resultID := uuid.NewString()
 	if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
 		ID: resultID, WorkerJobID: claimed.ID, Status: "failed",
-		ResultJson: sql.NullString{}, Error: errMsg, FailureJson: failureJSON,
+		ResultJson: resultJSON, Error: errMsg, FailureJson: failureJSON,
 		CreatedAt: completedAt, ClaimToken: claimed.ClaimToken,
 	}); err != nil {
 		return false, err
