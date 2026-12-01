@@ -117,6 +117,14 @@ func indexWalkFixture(t *testing.T, c *Catalog, root Root) (*indexStore, *indexW
 	return s, w
 }
 
+// A seeded scenario can finish long before its parent test's cleanup.
+func closeIndexWalkFixture(t *testing.T, w *indexWalk) {
+	t.Helper()
+	w.discard()
+	testutil.FailErr(t, "close index walk database", w.db.Close())
+	testutil.FailErr(t, "close index walk root", w.root.Close())
+}
+
 // stepIndexDir visits one frontier directory and publishes what it wrote;
 // discovery itself publishes on a cadence.
 func stepIndexDir(t *testing.T, w *indexWalk) string {
