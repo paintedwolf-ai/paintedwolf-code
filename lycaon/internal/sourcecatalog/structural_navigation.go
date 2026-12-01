@@ -31,6 +31,7 @@ func (c *Directories) OpenCompletedNavigation(ctx context.Context, project strin
 func (s *indexStore) releaseCompletedStructureLocked() {
 	if s.pins.drained {
 		s.copySpace.Close()
+		noteStructuralProgress()
 	}
 	if s.completed != nil {
 		s.completed.close()

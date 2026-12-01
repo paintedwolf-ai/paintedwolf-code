@@ -142,6 +142,7 @@ func (p *GenerationPin) Release() {
 					p.store.structure = nil
 				}
 				pin.value.close()
+				noteStructuralProgress()
 			}
 		}
 		p.store.mu.Unlock()
@@ -164,6 +165,9 @@ func (s *indexStore) installStructureLocked(next *structuralGeneration) {
 	}
 	if previous != nil && s.pins.held[previous.id] == nil {
 		previous.close()
+		if previous.encodedBytes > next.encodedBytes {
+			noteStructuralProgress()
+		}
 	}
 }
 

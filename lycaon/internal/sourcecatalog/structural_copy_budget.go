@@ -2,6 +2,7 @@ package sourcecatalog
 
 import (
 	"context"
+	"fmt"
 	"math"
 
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -74,5 +75,32 @@ func (s *indexStore) prepareCopyBudget(ctx context.Context, g *structuralGenerat
 		return err
 	}
 	g.copyBudget = precise
+	if !s.copySpace.CanResize(precise, defaultTreeStorePolicy().maxBytes) {
+		var source int64
+		for _, seg := range g.segments {
+			b := seg.bytes
+			b.mu.RLock()
+			if b.spill != nil {
+				source += catalogPageRound(b.bytes)
+			}
+			b.mu.RUnlock()
+		}
+		return &structuralPressure{source: source, replacement: precise, limit: defaultTreeStorePolicy().maxBytes, usage: scratch.CatalogWorkingSet()}
+	}
 	return nil
 }
+
+type structuralPressure struct {
+	source, replacement, limit int64
+	usage                      scratch.CatalogUsage
+}
+
+func (p *structuralPressure) intrinsic() bool { return p.source+p.replacement > p.limit }
+func (p *structuralPressure) Error() string {
+	reason := "awaiting released capacity"
+	if p.intrinsic() {
+		reason = "replacement exceeds working budget"
+	}
+	return fmt.Sprintf("source catalog %s (source=%d replacement=%d allocated=%d reserved=%d reusable=%d limit=%d)", reason, p.source, p.replacement, p.usage.Allocated, p.usage.Reserved, p.usage.Reusable, p.limit)
+}
+func (p *structuralPressure) Unwrap() error { return scratch.ErrCatalogCapacity }

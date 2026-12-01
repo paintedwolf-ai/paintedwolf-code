@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -72,7 +73,7 @@ func (c *Directories) observeUntil(ctx context.Context, store *indexStore, dir s
 	for attempt := 0; attempt < 4; attempt++ {
 		observation, err := store.observations.Join(ctx, dir, limit, func(value DirectoryObservation) int { return value.Entries }, func(ctx context.Context, publish func(DirectoryObservation), demand func() int) (DirectoryObservation, error) {
 			observation, err := c.observeDirectory(ctx, store, dir, publish, demand)
-			if err != nil && ctx.Err() == nil && !errors.Is(err, os.ErrInvalid) && !errors.Is(err, errObservationChanged) && !errors.Is(err, backgroundwork.ErrSuperseded) {
+			if err != nil && ctx.Err() == nil && !errors.Is(err, os.ErrInvalid) && !errors.Is(err, errObservationChanged) && !errors.Is(err, backgroundwork.ErrSuperseded) && !errors.Is(err, descriptors.ErrCapacity) {
 				if recorded := store.recordObservationFailure(ctx, observation, err); recorded != nil {
 					return observation, errors.Join(err, recorded)
 				}

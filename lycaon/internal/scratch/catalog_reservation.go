@@ -1,6 +1,11 @@
 package scratch
 
-import "github.com/lycaon/lycaon/internal/descriptors"
+import (
+	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
+)
+
+var ErrCatalogCapacity = fmt.Errorf("catalog working capacity unavailable: %w", descriptors.ErrCapacity)
 
 // CatalogReservation holds space for a resource outside the raw backing file,
 // such as a SQLite temporary database. Its owner caps the resource to the
@@ -22,7 +27,7 @@ func (r *CatalogReservation) ResizeFrom(size, limit int64, source *CatalogReserv
 	delta := size - r.bytes
 	transfer := source.available(delta)
 	if size < 0 || delta > 0 && delta-transfer > limit-s.catalogBytes-s.reserved {
-		return descriptors.ErrCapacity
+		return ErrCatalogCapacity
 	}
 	if source != nil {
 		source.bytes -= transfer

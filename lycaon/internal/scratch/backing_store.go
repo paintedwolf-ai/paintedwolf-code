@@ -91,7 +91,7 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *Cat
 	cost := growth * backingPageBytes
 	transfer := escrow.available(cost)
 	if !f.domain.spool && cost-transfer > limit-s.catalogBytes-s.reserved {
-		return nil, descriptors.ErrCapacity
+		return nil, ErrCatalogCapacity
 	}
 	pages := make([]int64, 0, n)
 	for id := range f.free {

@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
@@ -152,7 +153,7 @@ func scanStructure(ctx context.Context, root *os.Root, start string, options str
 		select {
 		case result := <-results:
 			if result.err != nil {
-				if result.dir == start || ctx.Err() != nil || errors.Is(result.err, errStructuralScanControl) {
+				if result.dir == start || ctx.Err() != nil || errors.Is(result.err, errStructuralScanControl) || errors.Is(result.err, descriptors.ErrCapacity) {
 					fail(result.err)
 				} else if scanErr == nil {
 					if err := emit(structuralScanFailure(result.failure, result.err)); err != nil {
