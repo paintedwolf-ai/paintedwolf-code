@@ -193,27 +193,31 @@ func provenRecoveryTarget(result *api.ToolResult, target string) bool {
 // An ordinary prose target needs a whole task phrase. Single named paths and
 // identifiers can stand on their own. A substring inside an identifier cannot.
 func humanRecoveryTarget(text, target string) bool {
-	if !strings.ContainsAny(target, "/._-") && len(strings.Fields(target)) < 2 && strings.TrimSpace(text) != target {
+	words := func(s string) []string {
+		raw := strings.FieldsFunc(s, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune("/._-", r)
+		})
+		result := raw[:0]
+		for _, field := range raw {
+			if token := strings.TrimRight(field, "."); token != "" {
+				result = append(result, token)
+			}
+		}
+		return result
+	}
+	needle := words(target)
+	if len(needle) == 0 || strings.Join(needle, " ") != target {
 		return false
 	}
-	word := func(r rune) bool {
-		return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' || r == '/' || r == '-'
+	if !strings.ContainsAny(target, "/._-") && strings.TrimSpace(text) != target &&
+		(len(needle) < 2 || utf8.RuneCountInString(strings.Join(needle, "")) < 6) {
+		return false
 	}
-	for start := 0; start < len(text); {
-		from := strings.Index(text[start:], target)
-		if from < 0 {
-			return false
-		}
-		from += start
-		end := from + len(target)
-		before, _ := utf8.DecodeLastRuneInString(text[:from])
-		after, _ := utf8.DecodeRuneInString(text[end:])
-		suffix := text[end:]
-		extendsName := len(suffix) > 1 && suffix[0] == '.' && word([]rune(suffix[1:])[0])
-		if (from == 0 || !word(before)) && (end == len(text) || !word(after) && !extendsName) {
+	haystack := words(text)
+	for i := 0; i+len(needle) <= len(haystack); i++ {
+		if slices.Equal(haystack[i:i+len(needle)], needle) {
 			return true
 		}
-		start = end
 	}
 	return false
 }
