@@ -1615,11 +1615,12 @@ type SessionProgress struct {
 }
 
 type SessionProgressItems struct {
-	SessionID string `json:"session_id"`
-	ItemID    string `json:"item_id"`
-	Ord       int64  `json:"ord"`
-	State     string `json:"state"`
-	Label     string `json:"label"`
+	SessionID        string `json:"session_id"`
+	ItemID           string `json:"item_id"`
+	Ord              int64  `json:"ord"`
+	State            string `json:"state"`
+	Label            string `json:"label"`
+	VerificationJson string `json:"verification_json"`
 }
 
 type SessionScanBindings struct {

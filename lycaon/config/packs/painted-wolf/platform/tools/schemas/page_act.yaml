@@ -9,6 +9,7 @@ schema:
     id:
       type: string
       description: Page id from page_open.
+    objective_id: {type: string, pattern: "^p[1-9][0-9]*$", description: "Verify a declared transition on this document after its specified action."}
     actions:
       type: array
       description: >-

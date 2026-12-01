@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/preview"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/heldtools"
@@ -68,7 +69,7 @@ func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgproce
 	pages.SetOnClose(func(sessionID, pageID string) { controller.Detach(context.Background(), sessionID, pageID) })
 	return nil
 }
-func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, pool *browser.Pool) error {
+func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, pool *browser.Pool, objectives ...progress.Store) error {
 	if err := heldtools.Register(reg, r.Calls); err != nil {
 		return fmt.Errorf("held call tools: %w", err)
 	}
@@ -84,7 +85,7 @@ func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, pool *browser.Pool) 
 	if err := native.RegisterMeasurePageTool(reg, pool, r.Pages, r.Processes); err != nil {
 		return fmt.Errorf("measure_page tool: %w", err)
 	}
-	if err := native.RegisterPageSessionTools(reg, pool, r.Pages, r.Processes, r.Preview); err != nil {
+	if err := native.RegisterPageSessionTools(reg, pool, r.Pages, r.Processes, r.Preview, objectives...); err != nil {
 		return fmt.Errorf("page session tools: %w", err)
 	}
 	return nil

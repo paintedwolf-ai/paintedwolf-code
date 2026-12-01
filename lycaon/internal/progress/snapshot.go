@@ -85,7 +85,7 @@ func (s Snapshot) RenderMarkdown() string { return RenderMarkdown(s.Rows) }
 
 // Equal reports whether two snapshots hold identical rows, run binding, version, and reconciliation.
 func (s Snapshot) Equal(other Snapshot) bool {
-	return slices.Equal(s.Rows, other.Rows) &&
+	return equalRows(s.Rows, other.Rows) &&
 		s.RunID == other.RunID &&
 		s.version == other.version &&
 		s.documentVersion == other.documentVersion &&

@@ -24741,6 +24741,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        verification:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ProgressVerification'
         state:
           x-go-type: string
           $ref: '#/components/schemas/ProgressState'
@@ -32150,6 +32153,25 @@ components:
           type: integer
           minimum: 1
           description: Inclusive 1-based last line of a path_file reference's scope.
+    ProgressVerification:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - status
+      properties:
+        status:
+          type: string
+        reason:
+          type: string
+        receipt_id:
+          type: string
+        subject:
+          type: string
+        version:
+          type: string
+        assertion:
+          type: string
     ProgressState:
       type: string
       description: State of one checklist row. Derived by the host from the coordinator's markdown markers; the coordinator never writes these strings directly.
@@ -32182,6 +32204,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        verification:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ProgressVerification'
         kind:
           $ref: '#/components/schemas/ProgressChangeKind'
         label:

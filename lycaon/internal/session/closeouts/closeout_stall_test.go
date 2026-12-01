@@ -18,6 +18,9 @@ func TestCloseoutStallSeedsAndPersists(t *testing.T) {
 	ctx := context.Background()
 
 	attempt, prev := mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.InvestCitationsRequiredCode, guidance.InvestCitationsRequiredCode, draftOf("The workflow system routes …"), nil)
+	if got := mgr.CloseoutStallState(ctx, sess.ID); !got.CitationRepair || !got.Draft.HasAnswer() {
+		t.Fatalf("citation repair did not retain answer: %+v", got)
+	}
 	if attempt != 1 || prev != "" {
 		t.Fatalf("first reject attempt=%d prev=%q, want 1/empty", attempt, prev)
 	}

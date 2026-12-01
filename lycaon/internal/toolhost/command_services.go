@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/progress"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
@@ -260,6 +261,9 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	programs.Recorder, programs.Blobs, programs.Projector = services.Recorder, services.Blobs, services.Projector
 	programs.Progress, programs.Sessions, programs.SourceRuns = services.Progress, services.Sessions, services.SourceRuns
 	programs.Supervisor.Interrupter = services.Recorder
+	if r.verifyTool != nil && services.Recorder != nil {
+		r.verifyTool.ChildReceipt = services.Recorder.ReadVerificationChild
+	}
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
 	r.owners.startSSH = services.GitStartSSH
@@ -342,4 +346,12 @@ func (r *CommandServices) DisposeProgramSession(ctx context.Context, sessionID s
 		return programs.Supervisor.DisposeSession(ctx, sessionID)
 	}
 	return nil
+}
+
+// SetVerificationProgress connects verification receipts to the root progress document.
+func (r *CommandServices) SetVerificationProgress(store progress.Store, root func(context.Context, string) string) {
+	if r != nil && r.verifyTool != nil {
+		r.verifyTool.Progress = store
+		r.verifyTool.RootSession = root
+	}
 }

@@ -5552,8 +5552,9 @@ type PricingSourceMeta struct {
 
 // ProgressChange
 type ProgressChange struct {
-	Kind  ProgressChangeKind `json:"kind"`
-	Label string             `json:"label"`
+	Verification *ProgressVerification `json:"verification,omitempty"`
+	Kind         ProgressChangeKind    `json:"kind"`
+	Label        string                `json:"label"`
 	// The step's prior label when it was re-scoped (updated rows only).
 	PrevLabel string `json:"prev_label,omitempty"`
 	State     string `json:"state"`
@@ -5577,8 +5578,9 @@ type ProgressEvent struct {
 
 // ProgressStep
 type ProgressStep struct {
-	State string `json:"state"`
-	Label string `json:"label"`
+	Verification *ProgressVerification `json:"verification,omitempty"`
+	State        string                `json:"state"`
+	Label        string                `json:"label"`
 }
 
 // ProgressUpdateMeta Incremental progress update. `summary` states the plan it leaves; `steps` or `changes` list its rows unless they are too many to show.
@@ -5596,6 +5598,16 @@ type ProgressUpdateSummary struct {
 	Pending     int `json:"pending"`
 	Done        int `json:"done"`
 	NA          int `json:"na"`
+}
+
+// ProgressVerification
+type ProgressVerification struct {
+	Status    string `json:"status"`
+	Reason    string `json:"reason,omitempty"`
+	ReceiptID string `json:"receipt_id,omitempty"`
+	Subject   string `json:"subject,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Assertion string `json:"assertion,omitempty"`
 }
 
 // Project

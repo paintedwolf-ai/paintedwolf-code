@@ -9321,6 +9321,7 @@ export interface components {
             revision: number;
         };
         ProgressStep: {
+            verification?: components["schemas"]["ProgressVerification"];
             state: components["schemas"]["ProgressState"];
             label: string;
         };
@@ -12200,6 +12201,14 @@ export interface components {
             /** @description Inclusive 1-based last line of a path_file reference's scope. */
             end_line?: number;
         };
+        ProgressVerification: {
+            status: string;
+            reason?: string;
+            receipt_id?: string;
+            subject?: string;
+            version?: string;
+            assertion?: string;
+        };
         /**
          * @description State of one checklist row. Derived by the host from the coordinator's markdown markers; the coordinator never writes these strings directly.
          * @enum {string}
@@ -12211,6 +12220,7 @@ export interface components {
         /** @enum {string} */
         ProgressChangeKind: "created" | "updated" | "done" | "na" | "reopened" | "removed";
         ProgressChange: {
+            verification?: components["schemas"]["ProgressVerification"];
             kind: components["schemas"]["ProgressChangeKind"];
             label: string;
             /** @description The step's prior label when it was re-scoped (updated rows only). */
@@ -33875,6 +33885,7 @@ export type ContentAuthority = components["schemas"]["ContentAuthority"];
 export type ContentTrustTier = components["schemas"]["ContentTrustTier"];
 export type MessageReferenceKind = components["schemas"]["MessageReferenceKind"];
 export type MessageContentPart = components["schemas"]["MessageContentPart"];
+export type ProgressVerification = components["schemas"]["ProgressVerification"];
 export type ProgressState = components["schemas"]["ProgressState"];
 export type ProgressCompleteMeta = components["schemas"]["ProgressCompleteMeta"];
 export type ProgressChangeKind = components["schemas"]["ProgressChangeKind"];
