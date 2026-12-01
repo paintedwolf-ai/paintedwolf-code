@@ -14,8 +14,8 @@ import (
 )
 
 var goleakTree = map[string]string{
-	"lycaon/internal/testutil/leakcheck.go": "package testutil\n\nfunc VerifyNoLeaks() {}\n",
-	"lycaon/internal/app/app_test.go":       "package app\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
+	"lycaon/internal/testutil/resourceguard/leakcheck.go": "package resourceguard\n\nfunc VerifyNoLeaks() {}\n",
+	"lycaon/internal/app/app_test.go":                     "package app\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
 }
 
 // The family invariantstest.Fails on each kind of drift, shown on real rows.
@@ -39,8 +39,11 @@ func TestForbiddenCallsFailClosed(t *testing.T) {
 		"seeded violation": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
 			"lycaon/internal/app/app_test.go": "package app\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
 		}), want: invariantstest.Violates},
+		"shared helper outside the guard": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
+			"lycaon/internal/testutil/helper.go": "package testutil\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
+		}), want: invariantstest.Violates},
 		"renamed anchor": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
-			"lycaon/internal/testutil/leakcheck.go": "package testutil\n\nfunc VerifyLeaks() {}\n",
+			"lycaon/internal/testutil/resourceguard/leakcheck.go": "package resourceguard\n\nfunc VerifyLeaks() {}\n",
 		}), want: invariantstest.MissesAnchor},
 		"stale exemption": {rule: adapters, files: adapterTree, want: invariantstest.StaleExemption},
 		"empty corpus":    {rule: goleak, files: nil, want: invariantstest.Fails},

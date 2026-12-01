@@ -15,15 +15,15 @@ var testDirs = []string{"internal", "cmd", "pkg", "test"}
 var testInfrastructure = []invariants.Invariant{{
 	// Leak teardown and its ignore list are shared through one seam.
 	Name:    "goleak-through-testutil",
-	Anchors: []invariants.Anchor{invariants.Func("internal/testutil", "VerifyNoLeaks")},
+	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/resourceguard", "VerifyNoLeaks")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
-			if invariants.Under(f, "internal/testutil") {
+			if f.Rel == "internal/testutil/resourceguard/leakcheck.go" {
 				continue
 			}
 			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
 				if pkg == "go.uber.org/goleak" {
-					r.ReportAt(sel.Pos(), "goleak.%s outside testutil.VerifyNoLeaks", name)
+					r.ReportAt(sel.Pos(), "goleak.%s outside resourceguard.VerifyNoLeaks", name)
 				}
 			})
 		}
