@@ -65,6 +65,17 @@ const homeHandlers = {
   onDelete: () => undefined,
 };
 
+it("prepares the selected Home mode when the engine connects", async () => {
+  setDefaultMode("agent");
+  const prepareHomeStart = vi.fn().mockResolvedValue(undefined);
+  const [connected, setConnected] = createSignal(false);
+  render(() => <HomeView summaries={[]} section="recents" registry={loaded(null)}
+    preparationClient={connected() ? { prepareHomeStart } : null} {...homeHandlers} />);
+  expect(prepareHomeStart).not.toHaveBeenCalled();
+  setConnected(true);
+  await vi.waitFor(() => expect(prepareHomeStart).toHaveBeenCalledExactlyOnceWith({ mode: "agent" }));
+});
+
 describe("HomeView missing provider config", () => {
   it("renders the shared provider card and invokes the handler", () => {
     const onOpenProviders = vi.fn();
