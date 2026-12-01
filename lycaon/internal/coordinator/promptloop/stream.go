@@ -183,6 +183,18 @@ func (l *turnProjection) settleAssistantStreamTurn(
 		if marshalErr != nil {
 			return api.Message{}, marshalErr
 		}
+		if l.Deps.CheckpointTurn != nil {
+			marker, err := json.Marshal(struct {
+				AttemptID string `json:"provider_completed_attempt_id"`
+				OutputID  string `json:"provider_completed_output_id"`
+			}{st.attemptID, outputID})
+			if err != nil {
+				return api.Message{}, err
+			}
+			if err := l.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseModel, string(marker)); err != nil {
+				return api.Message{}, fmt.Errorf("record provider completion: %w", err)
+			}
+		}
 		committed, settleErr := l.Deps.SettleModelOutput(ctx, store.ModelOutput{
 			ID: outputID, TurnAttemptID: st.attemptID, SessionID: sessionID,
 			Iteration: iteration, MessageID: assistantMsg.ID,
