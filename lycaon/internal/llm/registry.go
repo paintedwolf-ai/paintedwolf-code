@@ -61,6 +61,7 @@ type registryCore struct {
 }
 
 type registryState struct {
+	closed         atomic.Bool
 	thinkingPolicy atomic.Pointer[PolicyStore]
 	rateGate       *providerretry.ProviderRateGate
 	mutationMu     sync.Mutex

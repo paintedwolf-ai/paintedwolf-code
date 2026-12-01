@@ -27,7 +27,7 @@ func TestAcceptedEmptyStreamIsNeverReissued(t *testing.T) {
 		fmt.Fprintln(w, "data: [DONE]")
 	}))
 	defer server.Close()
-	p := New("test", server.URL, "key", []modelinfo.Entry{{ID: "m"}})
+	p := newFixtureProvider(t, "test", server.URL, "key", []modelinfo.Entry{{ID: "m"}})
 	ch, err := p.Stream(context.Background(), modelcall.CompletionRequest{Model: "m"})
 	testutil.FailErr(t, "Stream", err)
 	_, _, err = modelcall.CollectStream(ch)
@@ -45,7 +45,7 @@ func TestMalformedStreamPayloadFailsClosed(t *testing.T) {
 		fmt.Fprintln(w, "data: {broken")
 	}))
 	defer server.Close()
-	p := New("test", server.URL, "key", []modelinfo.Entry{{ID: "m"}})
+	p := newFixtureProvider(t, "test", server.URL, "key", []modelinfo.Entry{{ID: "m"}})
 	ch, err := p.Stream(context.Background(), modelcall.CompletionRequest{Model: "m"})
 	testutil.FailErr(t, "Stream", err)
 	_, _, err = modelcall.CollectStream(ch)
@@ -65,7 +65,7 @@ func TestAcceptedJSONStreamResponseUsesSameRequest(t *testing.T) {
 		})
 	}))
 	defer server.Close()
-	p := New("test", server.URL, "key", []modelinfo.Entry{{ID: "m"}})
+	p := newFixtureProvider(t, "test", server.URL, "key", []modelinfo.Entry{{ID: "m"}})
 	ch, err := p.Stream(context.Background(), modelcall.CompletionRequest{Model: "m"})
 	testutil.FailErr(t, "Stream", err)
 	completion, _, err := modelcall.CollectStream(ch)
@@ -79,7 +79,7 @@ func TestAcceptedJSONStreamResponseUsesSameRequest(t *testing.T) {
 }
 
 func TestJSONStreamFallbackHonorsCompletionBodyLimit(t *testing.T) {
-	p := New("test", "http://unused", "key", []modelinfo.Entry{{ID: "m"}})
+	p := newFixtureProvider(t, "test", "http://unused", "key", []modelinfo.Entry{{ID: "m"}})
 	resp := &http.Response{
 		Body:          io.NopCloser(strings.NewReader(`{"choices":[]}`)),
 		ContentLength: providerhttp.MaxCompletionResponseBodyBytes.Int64() + 1,

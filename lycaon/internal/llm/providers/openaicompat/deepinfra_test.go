@@ -75,7 +75,7 @@ func TestDeepInfraStreamingToolCallContinuationAndUsage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("deepinfra", srv.URL+"/v1/openai", "di-secret", []modelinfo.Entry{
+	p := newFixtureProvider(t, "deepinfra", srv.URL+"/v1/openai", "di-secret", []modelinfo.Entry{
 		{ID: model, Capabilities: modelinfo.ModelCapabilities{
 			Chat:      modelinfo.Evidence(modelinfo.CapabilitySupported, "fixture"),
 			Tools:     modelinfo.Evidence(modelinfo.CapabilitySupported, "fixture"),
@@ -169,7 +169,7 @@ func TestDeepInfraStreamCancellation(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("deepinfra", srv.URL, "di-secret", []modelinfo.Entry{{ID: "deepseek-ai/DeepSeek-V3.2"}}).
+	p := newFixtureProvider(t, "deepinfra", srv.URL, "di-secret", []modelinfo.Entry{{ID: "deepseek-ai/DeepSeek-V3.2"}}).
 		WithProfile(providerprofile.DeepInfra())
 
 	req := modelcall.CompletionRequest{
@@ -211,7 +211,7 @@ func TestDeepInfraErrorClassificationAndRetryRecovery(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("deepinfra", srv.URL, "bad-key", []modelinfo.Entry{{ID: "deepseek-ai/DeepSeek-V3.2"}}).
+		p := newFixtureProvider(t, "deepinfra", srv.URL, "bad-key", []modelinfo.Entry{{ID: "deepseek-ai/DeepSeek-V3.2"}}).
 			WithProfile(providerprofile.DeepInfra())
 		_, err := p.Complete(t.Context(), modelcall.CompletionRequest{
 			Model:    "deepseek-ai/DeepSeek-V3.2",
@@ -237,7 +237,7 @@ func TestDeepInfraErrorClassificationAndRetryRecovery(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("deepinfra", srv.URL, "di-key", []modelinfo.Entry{{ID: "deepseek-ai/DeepSeek-V3.2"}}).
+		p := newFixtureProvider(t, "deepinfra", srv.URL, "di-key", []modelinfo.Entry{{ID: "deepseek-ai/DeepSeek-V3.2"}}).
 			WithProfile(providerprofile.DeepInfra()).
 			WithHTTPRetry(providerretry.ProviderHTTPRetry{
 				MaxRetries:  2,
@@ -265,7 +265,7 @@ func TestDeepInfraErrorClassificationAndRetryRecovery(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("deepinfra", srv.URL, "di-key", []modelinfo.Entry{{ID: "deepseek-ai/DeepSeek-V3.2"}}).
+		p := newFixtureProvider(t, "deepinfra", srv.URL, "di-key", []modelinfo.Entry{{ID: "deepseek-ai/DeepSeek-V3.2"}}).
 			WithProfile(providerprofile.DeepInfra()).
 			WithHTTPRetry(providerretry.ProviderHTTPRetry{
 				MaxRetries: 0,

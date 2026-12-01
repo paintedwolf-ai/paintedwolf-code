@@ -30,7 +30,7 @@ func TestNativegenRegistryRebuildRetainsHostRuntime(t *testing.T) {
 		t.Fatalf("close runtime: %v", err)
 	}
 	entry := CatalogEntry{ID: "nativegen", Kind: "nativegen", Models: []modelinfo.Entry{nativegenprovider.DefaultModelEntry()}}
-	registry, err := NewRegistry(t.Context(), mustTestProviderCatalog(t, entry), nil, &nativegenprovider.Availability{Runtime: runtime, Initial: nativegenprovider.Readiness{State: "unavailable"}})
+	registry, err := fixtureRegistry(t, mustTestProviderCatalog(t, entry), nil, &nativegenprovider.Availability{Runtime: runtime, Initial: nativegenprovider.Readiness{State: "unavailable"}})
 	if err != nil {
 		t.Fatalf("create registry: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestNativegenRegistryRebuildRetainsHostRuntime(t *testing.T) {
 func TestNativegenStartupFailureSurvivesCatalogReload(t *testing.T) {
 	entry := CatalogEntry{ID: "nativegen", Kind: "nativegen", Models: []modelinfo.Entry{nativegenprovider.DefaultModelEntry()}}
 	initial := nativegenprovider.Readiness{State: "insufficient_memory", Action: "none", Detail: "capacity unavailable"}
-	registry, err := NewRegistry(t.Context(), mustTestProviderCatalog(t, entry), nil, &nativegenprovider.Availability{Initial: initial})
+	registry, err := fixtureRegistry(t, mustTestProviderCatalog(t, entry), nil, &nativegenprovider.Availability{Initial: initial})
 	if err != nil {
 		t.Fatalf("create registry: %v", err)
 	}

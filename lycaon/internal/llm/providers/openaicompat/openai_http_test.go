@@ -72,7 +72,7 @@ func TestCompleteHTTPClientUsesLongerHeaderTimeout(t *testing.T) {
 	if httpclient.DefaultResponseHeader != time.Minute {
 		t.Fatalf("remote stream ResponseHeaderTimeout = %v, want 1m", httpclient.DefaultResponseHeader)
 	}
-	p := New("openai", "https://api.openai.com/v1", "k", nil)
+	p := newFixtureProvider(t, "openai", "https://api.openai.com/v1", "k", nil)
 	streamTO := responseHeaderTimeoutOf(p.streamClient)
 	completeTO := responseHeaderTimeoutOf(p.completeClient)
 	if streamTO != httpclient.DefaultResponseHeader {
@@ -87,7 +87,7 @@ func TestCompleteHTTPClientUsesLongerHeaderTimeout(t *testing.T) {
 }
 
 func TestLocalOpenAICompatibleCompleteOutlivesBackgroundBudget(t *testing.T) {
-	p := New("local", "http://localhost:1234/v1", "", nil).
+	p := newFixtureProvider(t, "local", "http://localhost:1234/v1", "", nil).
 		WithProfile(providerprofile.Lmstudio())
 	got := responseHeaderTimeoutOf(p.completeClient)
 	if got != providerprofile.LocalInferenceCompleteResponseHeaderTimeout {

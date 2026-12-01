@@ -13,7 +13,7 @@ import (
 )
 
 func TestAzureChatCompletionURLUsesV1Route(t *testing.T) {
-	p := New("azure", "https://acme.openai.azure.com/openai/v1", "k", nil).
+	p := newFixtureProvider(t, "azure", "https://acme.openai.azure.com/openai/v1", "k", nil).
 		WithProfile(providerprofile.Azure()).
 		WithHTTPProfile(AzureHTTPProfile())
 
@@ -25,7 +25,7 @@ func TestAzureChatCompletionURLUsesV1Route(t *testing.T) {
 }
 
 func TestOpenAIChatCompletionURLUnchanged(t *testing.T) {
-	p := New("openai", "https://api.openai.com/v1", "k", nil)
+	p := newFixtureProvider(t, "openai", "https://api.openai.com/v1", "k", nil)
 	if got := p.chatCompletionURL("gpt-4o"); got != "https://api.openai.com/v1/chat/completions" {
 		t.Fatalf("openai url = %q", got)
 	}
@@ -41,7 +41,7 @@ func TestAzureAuthUsesAPIKeyHeader(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("azure", srv.URL+"/openai/v1", "secret-key", nil).
+	p := newFixtureProvider(t, "azure", srv.URL+"/openai/v1", "secret-key", nil).
 		WithProfile(providerprofile.Azure()).
 		WithHTTPProfile(AzureHTTPProfile())
 
@@ -63,7 +63,7 @@ func TestAzureAuthUsesAPIKeyHeader(t *testing.T) {
 }
 
 func TestAzureRequestUsesMaxCompletionTokens(t *testing.T) {
-	p := New("azure", "https://acme.openai.azure.com", "k", []modelinfo.Entry{
+	p := newFixtureProvider(t, "azure", "https://acme.openai.azure.com", "k", []modelinfo.Entry{
 		{ID: "reasoning-deployment", MaxTokens: 8192, ReasoningEffort: "high"},
 	}).WithProfile(providerprofile.Azure()).WithHTTPProfile(AzureHTTPProfile())
 

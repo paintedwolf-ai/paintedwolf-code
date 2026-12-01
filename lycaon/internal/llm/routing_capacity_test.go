@@ -54,7 +54,7 @@ func testRoutingWithProvider(t *testing.T, p modelcall.Provider, gate *CapacityG
 	tmp := t.TempDir()
 	catalog, err := NewProviderCatalogAt(filepath.Join(tmp, "providers.local.yaml"))
 	testutil.FailErr(t, "NewProviderCatalogAt", err)
-	registry, err := NewRegistry(t.Context(), catalog, credentialstest.Open(t, filepath.Join(tmp, "credential-vault.age")), nil)
+	registry, err := fixtureRegistry(t, catalog, credentialstest.Open(t, filepath.Join(tmp, "credential-vault.age")), nil)
 	if err == nil {
 		registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	}

@@ -44,7 +44,7 @@ func TestOpenAICompleteHTTPRetryThenSuccess(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("test", srv.URL, "key", nil).WithHTTPRetry(testRetryPolicy())
+	p := newFixtureProvider(t, "test", srv.URL, "key", nil).WithHTTPRetry(testRetryPolicy())
 	out, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model:    "m",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
@@ -70,7 +70,7 @@ func TestOpenAICompleteHTTPRetryExhausted(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("test", srv.URL, "key", nil).WithHTTPRetry(testRetryPolicy())
+	p := newFixtureProvider(t, "test", srv.URL, "key", nil).WithHTTPRetry(testRetryPolicy())
 	_, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model:    "m",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
@@ -98,7 +98,7 @@ func TestOpenAICompleteTransientServerErrorExhausted(t *testing.T) {
 
 	policy := testRetryPolicy()
 	policy.Statuses = []int{429, 500, 502, 504}
-	p := New("together-ai-1", srv.URL, "key", nil).WithHTTPRetry(policy)
+	p := newFixtureProvider(t, "together-ai-1", srv.URL, "key", nil).WithHTTPRetry(policy)
 	_, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model:    "zai-org/GLM-5.3-Flash",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
@@ -125,7 +125,7 @@ func TestOpenAICompleteNoRetryOn400(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("test", srv.URL, "key", []modelinfo.Entry{{ID: "m", ThinkStyle: "none"}}).WithHTTPRetry(providerretry.ProviderHTTPRetry{
+	p := newFixtureProvider(t, "test", srv.URL, "key", []modelinfo.Entry{{ID: "m", ThinkStyle: "none"}}).WithHTTPRetry(providerretry.ProviderHTTPRetry{
 		MaxRetries:  3,
 		MaxWaitMs:   50,
 		BackoffMs:   []int{1, 1, 1},
@@ -162,7 +162,7 @@ func TestOpenAICompleteHTTPRetryExhaustedOverloaded(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("test", srv.URL, "key", nil).WithHTTPRetry(providerretry.ProviderHTTPRetry{
+	p := newFixtureProvider(t, "test", srv.URL, "key", nil).WithHTTPRetry(providerretry.ProviderHTTPRetry{
 		MaxRetries:  1,
 		MaxWaitMs:   50,
 		BackoffMs:   []int{1},
@@ -197,7 +197,7 @@ func TestOpenAICompleteMaxRetriesZero(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("test", srv.URL, "key", nil).WithHTTPRetry(providerretry.ProviderHTTPRetry{
+	p := newFixtureProvider(t, "test", srv.URL, "key", nil).WithHTTPRetry(providerretry.ProviderHTTPRetry{
 		MaxRetries:  0,
 		MaxWaitMs:   50,
 		Statuses:    []int{429},

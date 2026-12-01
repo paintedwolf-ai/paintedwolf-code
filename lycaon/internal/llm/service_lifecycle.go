@@ -172,6 +172,9 @@ func (r *Registry) Close(ctx context.Context) error {
 	if r.discovery != nil {
 		err = r.discovery.Close(ctx)
 	}
+	r.closed.Store(true)
+	r.modelFeed.Store(nil)
+	r.snapshot.Load().closeProviderConnections()
 	if r.discoveryClient != nil {
 		r.discoveryClient.CloseIdleConnections()
 	}
