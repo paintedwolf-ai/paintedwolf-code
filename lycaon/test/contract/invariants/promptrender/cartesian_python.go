@@ -19,6 +19,11 @@ func checkPythonFloor(label string, auth hoststate.TurnAuthority, sum *Cartesian
 				label, command == toolreach.Callable, command == toolreach.Loadable, python == toolreach.Callable, python == toolreach.Loadable))
 		return
 	}
+	if command == toolreach.Loadable {
+		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
+			fmt.Sprintf("%s: stock command and Python must be callable on the floor when offered", label))
+		return
+	}
 	if command == toolreach.Callable {
 		for _, field := range []string{"code", "script", "module", "cwd", "args"} {
 			if !toolschema.SchemaAcceptsField(auth.Schemas["python"], field) {
