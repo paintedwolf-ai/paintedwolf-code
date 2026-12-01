@@ -39,7 +39,9 @@ const (
 	KindPromptCache        Kind = "prompt_cache"
 	KindPerformance        Kind = "performance"
 	KindCommandDiagnostics Kind = "command_diagnostics"
+	KindWatchDiagnostics   Kind = "watch_diagnostics"
 	KindSidecarLog         Kind = "sidecar_log"
+	KindCatalogDiagnostic  Kind = "catalog_diagnostic"
 )
 
 // Switches shared by the engine, the desktop shell, and the dev scripts.
@@ -98,6 +100,8 @@ var catalog = []File{
 	{Kind: KindPromptCache, Name: "prompt-cache-observability.jsonl", SiblingOf: KindLLM},
 	{Kind: KindPerformance, Name: "performance.jsonl", EnableEnv: "LYCAON_PERF_DEBUG", FileEnv: "LYCAON_PERF_DEBUG_FILE"},
 	{Kind: KindCommandDiagnostics, Name: "command-diagnostics.jsonl", EnableEnv: "LYCAON_DEV_COMMAND_DIAGNOSTICS", FileEnv: "LYCAON_DEV_COMMAND_DIAGNOSTICS_FILE"},
+	{Kind: KindCatalogDiagnostic, Name: "catalog-diagnostic.jsonl", EnableEnv: "LYCAON_CATALOG_DIAGNOSTIC", FileEnv: "LYCAON_CATALOG_DIAGNOSTIC_FILE"},
+	{Kind: KindWatchDiagnostics, Name: "watch-diagnostics.jsonl", EnableEnv: "LYCAON_DEV_WATCH_DIAGNOSTICS", FileEnv: "LYCAON_DEV_WATCH_DIAGNOSTICS_FILE"},
 	// The sidecar slog has no switch of its own: it reaches a file under full
 	// debug logging, or wherever LYCAON_LOG_FILE points.
 	{Kind: KindSidecarLog, Name: "sidecar.log", FileEnv: "LYCAON_LOG_FILE"},

@@ -40,17 +40,17 @@ func (r Resolved) EffectLocation() fseffect.Location {
 	return fseffect.Location{Root: r.Root.Path, Rel: filepath.FromSlash(r.ScopeRel)}
 }
 
-// controlPlaneReject refuses an absolute path inside the host's own state tree
-// with the approval gate's code. Relative paths are answered by root resolution.
+// controlPlaneReject refuses an absolute or resolved path inside the host state
+// with the approval gate's code.
 func controlPlaneReject(tctx tools.ToolContext, modelPath string, op sandbox.PathOp) *toolrejection.ToolReject {
 	abs := modelPath
 	if abs == "" || !filepath.IsAbs(abs) {
 		return nil
 	}
-	abs = filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(abs)))
 	if !confine.ControlPlanePathDenied(abs, op != sandbox.PathOpRead, tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir) {
 		return nil
 	}
+	abs = filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(abs)))
 	mode := "read"
 	if op != sandbox.PathOpRead {
 		mode = "write"
@@ -199,13 +199,16 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 	if op != sandbox.PathOpRead && strings.TrimSpace(tctx.Identity.WorkerJobID) != "" && strings.TrimSpace(tctx.Source.WorkerBranchRoot) == "" {
 		return Resolved{}, workerWriteWithoutBranchReject(modelPath)
 	}
-	// No root, branch, or grant may answer for the control plane.
-	if reject := controlPlaneReject(tctx, modelPath, op); reject != nil {
-		return Resolved{}, reject
-	}
 	if branch := strings.TrimSpace(tctx.Source.WorkerBranchRoot); branch != "" {
+		// Branch resolution can prepare the addressed path.
+		if reject := controlPlaneReject(tctx, modelPath, op); reject != nil {
+			return Resolved{}, reject
+		}
 		resolved, err := resolveUnderBranch(ctx, b, tctx, branch, modelPath, op)
 		if err == nil {
+			if reject := controlPlaneReject(tctx, resolved.Abs, op); reject != nil {
+				return Resolved{}, reject
+			}
 			return resolved, nil
 		}
 		if op == sandbox.PathOpRead {
@@ -216,10 +219,16 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 		return Resolved{}, err
 	}
 	if len(tctx.Source.Roots) == 0 {
+		if reject := controlPlaneReject(tctx, modelPath, op); reject != nil {
+			return Resolved{}, reject
+		}
 		return Resolved{}, noRootsReject()
 	}
 	abs, root, err := projectroot.ResolveAbs(tctx.Source.Roots, tctx.Source.ActiveRootID, modelPath)
 	if err != nil {
+		if reject := controlPlaneReject(tctx, modelPath, op); reject != nil {
+			return Resolved{}, reject
+		}
 		if reject := declinedRootReject(tctx, modelPath, err); reject != nil {
 			return Resolved{}, reject
 		}
@@ -231,6 +240,9 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 			return ordinary, scopeErr
 		}
 		return Resolved{}, mapResolveErr(err, modelPath)
+	}
+	if reject := controlPlaneReject(tctx, abs, op); reject != nil {
+		return Resolved{}, reject
 	}
 	if reject := currentRootReject(tctx, root, abs); reject != nil {
 		return Resolved{}, reject
@@ -271,6 +283,16 @@ func actionRootPaths(tctx tools.ToolContext) []string {
 		return []string{branch}
 	}
 	return workspaceRoots(tctx)
+}
+
+// IsExactHostSpillRead identifies an absolute path resolved by this invocation's
+// existing project spill namespace. The native file door still verifies the open.
+func IsExactHostSpillRead(tc tools.ToolContext, path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	resolved, ok, err := resolveHostDataRead(tc, path)
+	return err == nil && ok && resolved.Abs == path
 }
 
 // resolveHostDataRead exposes allowlisted host spill paths.

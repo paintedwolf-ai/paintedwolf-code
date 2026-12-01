@@ -160,7 +160,16 @@ func TestRegisteredRetirementsReproduceReleasedCorpusRows(t *testing.T) {
 					if r.Table == "delegations" || r.Table == "delegation_legs" {
 						releasedstore.SeedDelegations(t, database)
 					}
-					captured := retirementRows(t, database, r.Capture)
+					if r.Table == "source_worktrees" {
+						releasedstore.SeedSourceWorktrees(t, database)
+					}
+					var captured []string
+					if r.Table == "session_progress" && r.Column == "content" {
+						releasedstore.SeedSessionProgress(t, database)
+						captured = retirementProgressRows(t, database, r.Capture)
+					} else {
+						captured = retirementRows(t, database, r.Capture)
+					}
 					var file string
 					testutil.FailErr(t, "locate corpus copy", database.QueryRowContext(t.Context(), `SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file))
 					testutil.FailErr(t, "close corpus store", database.Close())
@@ -239,4 +248,35 @@ func retirementRows(t *testing.T, database *sql.DB, query string) []string {
 	testutil.FailErr(t, "finish retirement rows", rows.Err())
 	slices.Sort(out)
 	return out
+}
+
+func retirementProgressRows(t *testing.T, database *sql.DB, query string) []string {
+	t.Helper()
+	rows, err := database.QueryContext(t.Context(), query)
+	testutil.FailErr(t, "read released progress documents", err)
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var sessionID, runID, content string
+		testutil.FailErr(t, "scan document", rows.Scan(&sessionID, &runID, &content))
+		for _, value := range migrations.ShippedProgressRows(sessionID, runID, content) {
+			encoded, err := json.Marshal(value)
+			testutil.FailErr(t, "encode progress row", err)
+			out = append(out, string(encoded))
+		}
+	}
+	testutil.FailErr(t, "finish progress documents", rows.Err())
+	slices.Sort(out)
+	return out
+}
+
+func TestShippedProgressPreservesUnicodeLabelBoundaries(t *testing.T) {
+	got := migrations.ShippedProgressRows("chat", "run", "- [ ] \u00a0Check output\u0085\n\u0085- [x] Keep prefix\u00a0")
+	var rows []string
+	for _, row := range got {
+		rows = append(rows, row[4].(string))
+	}
+	if want := []string{"Check output", "Keep prefix"}; !slices.Equal(rows, want) {
+		t.Fatalf("captured labels = %q, want %q", rows, want)
+	}
 }

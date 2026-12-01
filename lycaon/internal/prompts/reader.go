@@ -34,7 +34,6 @@ type HostFacts struct {
 	ReviewsConfinedWrites bool
 	CommandExternalHidden bool
 	SessionScratchDir     string
-	SharedTempLocations   []string
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
 	SpawnAllowlist []string
@@ -403,7 +402,6 @@ func computeReaderFingerprint(
 		ReviewsConfinedWrites  bool
 		CommandExternalHidden  bool
 		SessionScratchDir      string
-		SharedTempLocations    []string
 	}{
 		Host:                   hostKind,
 		ProfileID:              turn.ProfileID,
@@ -427,7 +425,6 @@ func computeReaderFingerprint(
 		ReviewsConfinedWrites:  host.ReviewsConfinedWrites,
 		CommandExternalHidden:  host.CommandExternalHidden,
 		SessionScratchDir:      strings.TrimSpace(host.SessionScratchDir),
-		SharedTempLocations:    slices.Clone(host.SharedTempLocations),
 	})
 	if err != nil {
 		return ""

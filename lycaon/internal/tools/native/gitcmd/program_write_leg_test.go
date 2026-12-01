@@ -201,6 +201,10 @@ func (p *parkedGitProgram) ParkProgram(_ context.Context, _ tools.ToolContext, p
 
 type parkedGitLease struct{}
 
+func (parkedGitLease) Promote(context.Context, func() (tools.PromotedProgram, error)) error {
+	return tools.ErrWaitEnded
+}
+
 func (parkedGitLease) LeaseID() string { return "lease" }
 
 func (parkedGitLease) Settle(context.Context, string, error) {}

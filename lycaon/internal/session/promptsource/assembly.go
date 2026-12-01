@@ -52,6 +52,8 @@ type Assembly struct {
 	Notes    *workeroutcomes.Notes
 	// MessageDelivery delivers coordinator and worker messages into requests.
 	MessageDelivery assembly.MessageDeliveryRecorder
+	// WatchDelivery reserves and commits collected watch observations per request.
+	WatchDelivery assembly.WatchDeliveryRecorder
 	// WorkerRoster lists a coordinator's workers for its requests.
 	WorkerRoster  assembly.WorkerRosterSource
 	PolicyIndex   *policyindex.Service
@@ -80,7 +82,7 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		Workflows:             m.Workflow.Manifests,
 		CoordinatorFrame:      m.Frame,
 		Workers:               assembly.Workers{Leg: m.WorkerContext, Roster: m.WorkerRoster, Branch: m.Workspaces.OnWorkerBranch},
-		Deliveries:            assembly.Deliveries{SiblingNotes: m.Notes, Messages: m.MessageDelivery},
+		Deliveries:            assembly.Deliveries{SiblingNotes: m.Notes, Messages: m.MessageDelivery, Watches: m.WatchDelivery},
 		PeerReservations:      m.Workspaces,
 		ImplementSessionState: m.State.ForSession,
 		ExecutionModes:        rt.ExecutionModeStore(),
@@ -105,18 +107,32 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		WorkspaceRoots:          m.Workspace.PromptRootRows,
 		ProjectOverlayRootPaths: m.Workspace.PromptRoots,
 		SessionView:             m.sessionView,
-		AgentsMDIndex:           m.PolicyIndex.Index,
-		AgentsMDPolicies: func(ctx context.Context, sess *api.Session, history []api.Message) ([]api.Message, error) {
-			delivery, err := m.PolicyIndex.ResolveCurrent(ctx, sess, history)
-			return delivery.Messages, err
+		AgentsMD: assembly.AgentsMD{
+			Index: m.PolicyIndex.Index,
+			Policies: func(ctx context.Context, sess *api.Session, history []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
+				delivery, err := m.PolicyIndex.ResolveCurrent(ctx, sess, history)
+				return assembly.AgentsMDPolicyDelivery{
+					Messages:            delivery.Messages,
+					ActiveRootID:        delivery.ActiveRootID,
+					ActiveRootHasNested: delivery.ActiveRootHasNested,
+				}, err
+			},
+			RootPolicies: func(ctx context.Context, sess *api.Session) assembly.AgentsMDPolicyDelivery {
+				delivery := m.PolicyIndex.ProjectRoot(ctx, sess)
+				return assembly.AgentsMDPolicyDelivery{
+					Messages:            delivery.Messages,
+					ActiveRootID:        delivery.ActiveRootID,
+					ActiveRootHasNested: delivery.ActiveRootHasNested,
+				}
+			},
 		},
 		WebSearchEnabled:  m.WebSearchEnabled,
 		SynthesisEvidence: m.Closeout,
 		CommandJobs: func(sessionID string) []bgprocess.JobSnapshot {
-			if m == nil || m.Processes.Background == nil {
+			if m == nil || m.Processes == nil {
 				return nil
 			}
-			return m.Processes.Background.LedgerJobs(sessionID)
+			return m.Processes.LedgerJobs(sessionID)
 		},
 		HeldCalls: func(sessionID string) []heldcall.Running {
 			if m == nil {

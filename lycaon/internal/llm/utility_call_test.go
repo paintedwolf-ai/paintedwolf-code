@@ -264,3 +264,39 @@ func TestBackgroundSynthesisDoesNotPublishTurnErrors(t *testing.T) {
 		t.Fatal("background synthesis changed foreground activity")
 	}
 }
+
+// A title waiting for post-coordinator idle cannot own the next available slot.
+func TestDelayedUtilityYieldsToEligibleWaiters(t *testing.T) {
+	for _, class := range []UtilityClass{UtilityClassRequested, UtilityClassOverlay} {
+		t.Run(string(class), func(t *testing.T) {
+			lanes := newUtilityLanes()
+			done, err := lanes.acquireForeground(t.Context(), "local", true)
+			testutil.FailErr(t, "complete coordinator turn", err)
+			done()
+			title, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ended := make(chan error, 1)
+			go func() {
+				_, release, err := lanes.acquire(title, "local", true, UtilityClassBackground)
+				if release != nil {
+					release()
+				}
+				ended <- err
+			}()
+			testutil.WaitFor(t, "title queued during idle window", func() bool {
+				lanes.mu.Lock()
+				defer lanes.mu.Unlock()
+				return len(lanes.lanes["local"].backgroundQueue) == 1
+			})
+			ctx, stop := context.WithTimeout(t.Context(), 2*time.Second)
+			defer stop()
+			_, release, err := lanes.acquire(ctx, "local", true, class)
+			testutil.FailErr(t, "admit eligible work before idle deadline", err)
+			release()
+			cancel()
+			if err := <-ended; !errors.Is(err, context.Canceled) {
+				t.Fatalf("title ended with %v", err)
+			}
+		})
+	}
+}

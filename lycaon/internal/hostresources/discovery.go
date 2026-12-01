@@ -10,9 +10,10 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 type discoveryEnvironment struct {
@@ -32,9 +33,9 @@ func defaultDiscoveryEnvironment(configDir string) discoveryEnvironment {
 	runtimeDir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR"))
 	return discoveryEnvironment{
 		homeDir: home, configDir: configDir, runtimeDir: runtimeDir,
-		platform: currentPlatform(),
+		platform: string(hostos.Host{}.CatalogPlatform()),
 		lookPath: resolvedLookPath, lookupEnv: os.LookupEnv, stat: os.Stat,
-		namedPipeAvailable: platformNamedPipeAvailable,
+		namedPipeAvailable: hostos.Host{}.NamedPipeAvailable,
 		httpClient: func(timeout time.Duration) *http.Client {
 			return &http.Client{
 				Timeout: timeout,
@@ -49,13 +50,6 @@ func defaultDiscoveryEnvironment(configDir string) discoveryEnvironment {
 			}
 		},
 	}
-}
-
-func currentPlatform() string {
-	if runtime.GOOS == "darwin" {
-		return "macos"
-	}
-	return runtime.GOOS
 }
 
 func loopbackDialContext(timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {

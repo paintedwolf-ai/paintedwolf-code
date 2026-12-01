@@ -22,6 +22,10 @@ import (
 
 // AuthorizeRead grants protected reads and silently denies control-plane reads.
 func (b *WriteRootCheckpointBroker) AuthorizeRead(ctx context.Context, in command.SandboxReadPathAsk) (command.SandboxReadPathResult, error) {
+	return b.authorizeReadPath(ctx, in, awaitSandboxAsk)
+}
+
+func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in command.SandboxReadPathAsk, review sandboxPathReview) (command.SandboxReadPathResult, error) {
 	var out command.SandboxReadPathResult
 	if b == nil || b.Checkpoints == nil || b.ReadRuntime == nil {
 		return out, nil
@@ -30,8 +34,13 @@ func (b *WriteRootCheckpointBroker) AuthorizeRead(ctx context.Context, in comman
 	if proposed == "" {
 		return out, nil
 	}
-	// Control-plane reads are denied without prompting.
 	if confine.ControlPlanePathDenied(proposed, false, in.SessionScratchRoot, in.SessionOutputRoot) {
+		if !in.AfterRefusal && in.ToolCallID != "" {
+			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessRead, in.ControlPlaneScope)
+			if err == nil {
+				return b.authorizeControlPlaneRead(ctx, in, binding, review)
+			}
+		}
 		return command.SandboxReadPathResult{
 			Denied:           true,
 			DenialCause:      isolation.PathDenialControlPlanePolicy,
@@ -87,17 +96,24 @@ func (b *WriteRootCheckpointBroker) AuthorizeRead(ctx context.Context, in comman
 			gate.ProducerFilePath | gate.ProducerLease | gate.ProducerRule,
 		File: target,
 	}
-	verdict, decision := gate.Evaluate(facts, b.posture(projectDir))
+	posture := b.posture(projectDir)
+	if in.AfterRefusal {
+		posture = gate.PostureStrict
+	}
+	verdict, decision := gate.Evaluate(facts, posture)
+	if in.AfterRefusal && verdict != gate.Ask {
+		return out, nil
+	}
 
-	autoGrant := verdict != gate.Ask
-	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(projectDir) {
+	autoGrant := !in.AfterRefusal && verdict != gate.Ask
+	if !in.AfterRefusal && b.ApprovalsDisabled != nil && b.ApprovalsDisabled(projectDir) {
 		autoGrant = true
 	}
 	if autoGrant {
 		b.ReadRuntime.GrantSessionWriteRoot(rootSessionID, proposed)
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	return b.raiseReadPathCard(ctx, in, invokingSessionID, rootSessionID, projectDir, proposed, decision)
+	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, proposed, decision)
 }
 
 func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPaths []string) bool {
@@ -128,12 +144,12 @@ func (b *WriteRootCheckpointBroker) SessionReadPaths(ctx context.Context, sessio
 
 // raiseReadPathCard builds and awaits a read-path checkpoint.
 func (b *WriteRootCheckpointBroker) raiseReadPathCard(
-	ctx context.Context,
+	ctx context.Context, review sandboxPathReview,
 	in command.SandboxReadPathAsk,
 	invokingSessionID, rootSessionID, projectDir, proposed string,
 	decision *gate.Decision,
 ) (command.SandboxReadPathResult, error) {
-	resolved, err := awaitSandboxAsk(ctx, sandboxAskRequest{
+	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.ReadRuntime, Checkpoints: b.Checkpoints, Authz: b.Authz,
 		InvokingSessionID: invokingSessionID, Key: proposed, ToolCallID: in.ToolCallID,
 		ProjectID: in.ProjectID, Tool: "read_path",

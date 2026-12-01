@@ -210,8 +210,9 @@ func timeoutClaimAnchors() []invariants.Anchor {
 var confineHelper = []invariants.Invariant{{
 	// The confinement helper dispatches from init in every build but the
 	// helper's own coverage main, is not exported, and refuses nesting.
-	Name:    "helper-dispatch-is-confine-init",
-	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "runHelperIfInvoked"), invariants.Func("internal/confine", "Command")},
+	Name: "helper-dispatch-is-confine-init",
+	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "runHelperIfInvoked"), invariants.Func("internal/confine/confinetest", "Command"),
+		invariants.Func("internal/confine", "CommandWithLaunchMark")},
 	Check: func(r *invariants.Run) {
 		initDispatches := false
 		for _, f := range r.GoFiles(invariants.Production, "internal/confine") {
@@ -230,9 +231,13 @@ var confineHelper = []invariants.Invariant{{
 		if !initDispatches {
 			r.Report("no init in internal/confine calls runHelperIfInvoked")
 		}
-		command := r.FuncDecl("internal/confine", "Command")
-		if !mentions(command.Body, "IsHelperInvocation") || !mentions(command.Body, "ErrNestedHelper") {
-			r.ReportAt(command.Pos(), "Command must refuse IsHelperInvocation with ErrNestedHelper")
+		command := r.FuncDecl("internal/confine/confinetest", "Command")
+		if !mentions(command.Body, "CommandWithLaunchMark") {
+			r.ReportAt(command.Pos(), "the confinement test command must delegate to CommandWithLaunchMark")
+		}
+		marked := r.FuncDecl("internal/confine", "CommandWithLaunchMark")
+		if !mentions(marked.Body, "IsHelperInvocation") || !mentions(marked.Body, "ErrNestedHelper") {
+			r.ReportAt(marked.Pos(), "CommandWithLaunchMark must refuse IsHelperInvocation with ErrNestedHelper")
 		}
 	},
 }, {

@@ -252,7 +252,7 @@ func TestVisibilityClassMembership(t *testing.T) {
 		want []string
 	}{
 		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "read_findings", "read_review", "update_progress"}},
-		{VisibilityLongRunning, []string{"command", "instruct_worker", "summarize", "survey_repo", "verify"}},
+		{VisibilityLongRunning, []string{"command", "instruct_worker", "summarize", "survey_repo", "verify", "wait"}},
 	} {
 		got := cfg.ToolsWithVisibility(tc.vis)
 		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
@@ -331,9 +331,11 @@ func TestValidateRejectsClosedEnumTitleKey(t *testing.T) {
 
 func TestValidateAcceptsPrintableTitleKeyShapes(t *testing.T) {
 	for _, tc := range []struct{ tool, key string }{
-		{"copy", "copies"}, // array of {from,to}
-		{"stat", "paths"},  // array of strings
-		{"read", "path"},   // plain string
+		{"copy", "copies"},             // array of {from,to}
+		{"update_progress", "replace"}, // array of {label}
+		{"update_progress", "update"},  // array of {id}
+		{"stat", "paths"},              // array of strings
+		{"read", "path"},               // plain string
 	} {
 		cfg, schemas := loadBundled(t)
 		entry := cfg.Tools[tc.tool]

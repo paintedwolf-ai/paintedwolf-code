@@ -21,10 +21,15 @@ func Enabled() bool {
 
 // DefaultObserver returns the process-wide observer when diagnostics are enabled.
 func DefaultObserver() *Observer {
-	if !Enabled() {
+	if !debugpaths.Enabled(debugpaths.KindCommandDiagnostics) {
 		return nil
 	}
 	return ensureDefaultObserver()
+}
+
+// ObserveTask submits a deferred bounded read task when diagnostics are enabled.
+func ObserveTask(task Task) bool {
+	return DefaultObserver().SubmitTask(task)
 }
 
 // Close drains and closes the process-wide dev command diagnostics observer.

@@ -17,7 +17,13 @@ export function titleArgument(value: unknown): string | undefined {
     } else if (entry && typeof entry === "object") {
       const from = typeof entry.from === "string" ? displayLine(entry.from) : undefined;
       const to = typeof entry.to === "string" ? displayLine(entry.to) : undefined;
+      const id = typeof entry.id === "string" ? displayLine(entry.id) : undefined;
+      const state = typeof entry.state === "string" ? displayLine(entry.state) : undefined;
+      const label = typeof entry.label === "string" ? displayLine(entry.label) : undefined;
       if (from) labels.push(to ? `${from} → ${to}` : from);
+      else if (id && state) labels.push(`${id} → ${state}`);
+      else if (id && label) labels.push(`${id} · ${label}`);
+      else if (label) labels.push(label);
     }
   }
   const first = labels[0];
@@ -40,18 +46,6 @@ export function compositeToolTitle(tool: string, args: Record<string, unknown>):
   switch (tool) {
     case "diff": return comparison(text("path_a"), text("path_b"));
     case "git_compare": return comparison(text("base_ref"), text("head_ref"));
-    case "inspect_source": {
-      const path = text("path");
-      switch (args.operation) {
-        case "read": return path || "Read file";
-        case "list": return path || "List files";
-        case "search": return text("pattern") || path || "Search files";
-        case "query_json": return path || "Query JSON";
-        case "query_yaml": return path || "Query YAML";
-        case "git_head": return path ? pairTitle("Git branch and commit", " · ", path) : "Git branch and commit";
-        default: return null;
-      }
-    }
     case "command":
     case "verify": {
       if (text("command")) return text("command");

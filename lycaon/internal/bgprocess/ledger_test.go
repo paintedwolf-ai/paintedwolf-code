@@ -53,13 +53,33 @@ func TestProgramJobCarriesItsStagesSettledRefusals(t *testing.T) {
 	refusals := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
 		{Operation: "network-bind", Target: "*:8000", Count: 1, Recovery: confine.RecoverLocalListen},
 	}}
-	handle := startGatedProgram(t, r, "session", func(ctx context.Context, handle string) (ProgramJobResult, error) {
-		settle := r.AttachProgramStage(ctx, "session", handle, ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: &confine.ActionLease{}})
-		settle(refusals, nil)
-		settle(confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{Operation: "signal", Count: 1}}}, nil)
-		return ProgramJobResult{ExitCode: 1}, nil
+	gate := make(chan string, 1)
+	published := make(chan confine.Observation, 1)
+	handle, err := r.StartProgram(t.Context(), ProgramJobSpec{
+		SessionID: "session", CommandLine: "probe &", OriginTool: "command", ToolCallID: "call",
+		OnSettlement: func(_ context.Context, _ string, observation confine.Observation) {
+			published <- observation
+		},
+		Run: func(ctx context.Context, _, _ io.Writer) (ProgramJobResult, error) {
+			handle := <-gate
+			settle := r.AttachProgramStage(ctx, "session", handle, ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: &confine.ActionLease{}})
+			settle(refusals, nil)
+			settle(confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{Operation: "signal", Count: 1}}}, nil)
+			return ProgramJobResult{ExitCode: 1}, nil
+		},
 	})
+	testutil.FailErr(t, "start refusal witness", err)
+	gate <- handle
 	awaitJob(t, r, "session", handle)
+
+	select {
+	case observation := <-published:
+		if !reflect.DeepEqual(observation.Refusals, refusals) || len(observation.FailedStages) != 1 {
+			t.Fatalf("published settlement = %+v", observation)
+		}
+	case <-t.Context().Done():
+		t.Fatal("the finished job did not publish refusal facts")
+	}
 
 	snapshot, err := r.Output.ReadRawOutput("session", handle, 0)
 	testutil.FailErr(t, "read program output", err)

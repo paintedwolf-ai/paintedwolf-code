@@ -220,6 +220,8 @@ func (m *Loop) PublishWaitLease(ctx context.Context, sessionID string, lease loo
 		ToolName:     lease.Tool,
 		ToolCallID:   lease.ToolCallID,
 		WaitTriggers: triggers,
+		WaitHandles:  lease.Handles,
+		WaitDelivery: lease.Delivery,
 	})
 }
 

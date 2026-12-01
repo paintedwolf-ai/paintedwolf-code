@@ -1,3 +1,4 @@
+import { applyActionContinuation, applyContinuationNotice, resetContinuationNotices } from "../notices/continuation-notices.ts";
 import { applyCachedSessionMode } from "../chat/session/session-chat-cache.ts";
 import { rebaseSessionModeIntents } from "../chat/session/session-mode-state.ts";
 import { deliverSourceOperationCompletion } from "./source-operation-completion.ts";
@@ -34,6 +35,7 @@ import { applyTurnOutcome } from "../chat/recovery/turn-outcome.ts";
 import { invalidateApprovalGrantsCache } from "../settings/security/approval-grants-cache.ts";
 import { LycaonApiError } from "./http.ts";
 import { resetSessionSnapshotReads, sessionSnapshotReadFence } from "./session-snapshot-refresh.ts";
+import { invalidateWatchesForReconnect } from "../watches/watches-store.ts";
 import {
   forgetSessionRevisions,
   sessionModeRevisionWatermarks,
@@ -43,9 +45,11 @@ import {
 
 /** Starts a new backend connection generation for this store. */
 export function resetSessionEventRevisions(storeActions: AppStoreActions): void {
+  resetContinuationNotices();
   forgetSessionRevisions(storeActions);
   rebaseSessionModeIntents(storeActions);
   resetSessionSnapshotReads(storeActions);
+  invalidateWatchesForReconnect();
 }
 
 /** Idle stream heartbeat. */
@@ -88,6 +92,8 @@ export const TOPIC_STORE_INVALIDATION: Readonly<
   // The topic handler replaces one chat's presence.
   agent_presence: [],
   activity: [],
+  continuation: [],
+  continuation_notice: [],
   oar: [],
   scan: ["scan"],
   providers: ["providers"],
@@ -125,6 +131,8 @@ export const TOPIC_STORE_INVALIDATION: Readonly<
   // The handler folds the receipt into the transcript's turn loads.
   turn_load: [],
   preflight: ["readiness"],
+  "watch.updated": [],
+  "watch_run.updated": [],
 };
 
 export type EventHandler<T> = (event: T, scope: EventScope) => void;
@@ -263,6 +271,12 @@ function dispatchTopic(
       break;
     case "llm":
       storeActions.setLLMCallStatus(envelope.data);
+      break;
+    case "continuation":
+      if (envelope.scope.kind === "session") applyActionContinuation(envelope.scope.project_id, envelope.data);
+      break;
+    case "continuation_notice":
+      if (envelope.scope.kind === "session") applyContinuationNotice(envelope.scope.project_id, envelope.data);
       break;
     case "activity":
       storeActions.setActivity(envelope.data);

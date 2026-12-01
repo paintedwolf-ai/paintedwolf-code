@@ -78,7 +78,7 @@ func sessionListScope(q store.SummaryQuery) string {
 
 // SetArchived changes session list membership.
 func (m *Service) SetArchived(ctx context.Context, id string, archived bool) (*wire.Session, error) {
-	return m.changeLifecycle(ctx, id, func(id string) error {
+	sess, err := m.changeLifecycle(ctx, id, func(id string) error {
 		return m.sessionStore.UpdateSession(ctx, id, func(sess *wire.Session) {
 			if !archived {
 				sess.ArchivedAt = nil
@@ -88,6 +88,10 @@ func (m *Service) SetArchived(ctx context.Context, id string, archived bool) (*w
 			}
 		})
 	})
+	if err == nil && archived && m.onUnavailable != nil {
+		m.onUnavailable(ctx, strings.TrimSpace(id))
+	}
+	return sess, err
 }
 
 // SetPinned adds a chat to the end of its project's pinned order, or removes it.
@@ -164,6 +168,14 @@ func (m *Service) Delete(ctx context.Context, id string) error {
 	} else if bound {
 		return ErrSessionWorktreeBound
 	}
+	tree, err := m.sessionStore.SessionTreeIDs(ctx, id)
+	if err != nil {
+		return err
+	}
+	scratchNames, err := m.scratchNames(ctx, tree)
+	if err != nil {
+		return err
+	}
 	ctx = bgprocess.WithTerminationReason(ctx, bgprocess.TerminationChatDeleted)
 	if m.workers != nil {
 		if err := m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "session deleted"); err != nil {
@@ -180,10 +192,6 @@ func (m *Service) Delete(ctx context.Context, id string) error {
 	if errors.Is(checkpointErr, checkpointcontrol.ErrCheckpointRootUnset) {
 		checkpointErr = nil
 	}
-	tree, err := m.sessionStore.SessionTreeIDs(ctx, id)
-	if err != nil {
-		return err
-	}
 	if err := m.sessionStore.Delete(ctx, id); err != nil {
 		return err
 	}
@@ -198,8 +206,11 @@ func (m *Service) Delete(ctx context.Context, id string) error {
 	if checkpointErr != nil {
 		slog.WarnContext(ctx, "remove deleted session checkpoints", "session_id", id, "error", checkpointErr)
 	}
-	m.removeScratch(ctx, tree)
+	m.removeScratch(ctx, scratchNames)
 	m.Gate.Forget(id)
+	if m.onUnavailable != nil {
+		m.onUnavailable(ctx, id)
+	}
 	m.publishSessionDeleted(ctx, sess)
 	if m.events != nil {
 		m.events.PublishAttention(ctx)

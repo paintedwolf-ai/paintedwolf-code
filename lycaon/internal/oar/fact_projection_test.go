@@ -90,19 +90,19 @@ func TestSocketReferencesFollowTheRefusedSockets(t *testing.T) {
 	}
 }
 
-func TestPublishedWriteRefusalsPreserveSharedTempObservations(t *testing.T) {
+func TestPublishedWriteRefusalsIncludeTemporaryPaths(t *testing.T) {
 	gc := NewGuardContext()
 	gc.Refusals.RefusedWritePaths = []string{"/data/output", "/tmp/result"}
 	gc.Refusals.RefusedWriteGrants = []string{"/data", "/tmp"}
-	gc.Refusals.OrdinaryWritePaths = []string{"/data/output"}
-	gc.Refusals.OrdinaryWriteGrants = []string{"/data"}
+	gc.Refusals.OrdinaryWritePaths = gc.Refusals.RefusedWritePaths
+	gc.Refusals.OrdinaryWriteGrants = gc.Refusals.RefusedWriteGrants
 
 	facts := activation(gc)
 	for name, want := range map[string][]string{
 		"paintedwolf.refused_write_paths":   {"/data/output", "/tmp/result"},
 		"paintedwolf.refused_write_grants":  {"/data", "/tmp"},
-		"paintedwolf.ordinary_write_paths":  {"/data/output"},
-		"paintedwolf.ordinary_write_grants": {"/data"},
+		"paintedwolf.ordinary_write_paths":  {"/data/output", "/tmp/result"},
+		"paintedwolf.ordinary_write_grants": {"/data", "/tmp"},
 	} {
 		got, ok := facts[name].([]string)
 		if !ok || !slices.Equal(got, want) {

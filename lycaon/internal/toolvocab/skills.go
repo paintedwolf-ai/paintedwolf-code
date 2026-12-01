@@ -112,6 +112,11 @@ func UnreachableNames(c *Catalog, corpus string, reachable map[string]bool) []st
 		}
 		add(name)
 	}
+	if !reachable[toolcontract.ReachCommandMutation] {
+		for _, name := range toolcontract.MutatingMixedModeInvocationsIn(corpus) {
+			add(name)
+		}
+	}
 	if analysis.hasEmptyHandle {
 		add("#")
 	}
@@ -478,7 +483,7 @@ func readBundledSchemaDir(dir config.Rel) (*toolschema.Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		entry, err := toolschema.ParseEntry(data)
+		entry, err := toolschema.ParseEntry(stem, data)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}

@@ -86,6 +86,39 @@ describe("transcript-items", () => {
     expect(items[0]).toMatchObject({ kind: "assistant", text: notice });
   });
 
+  it("keeps visible prompts that contain only an attachment", () => {
+    const attached: Message = {
+      id: "attached",
+      role: "user",
+      origin: "user",
+      authority: "user",
+      trust_tier: "trusted",
+      created_at: "t",
+      content: "",
+      content_parts: [{
+        content: "",
+        origin: "attachment",
+        authority: "none",
+        trust_tier: "untrusted",
+        source: "notes.txt",
+        media_type: "text/plain",
+        blob_id: "b".repeat(64),
+        size_bytes: 12,
+      }],
+    };
+    const items = messagesToTranscriptItems([
+      { ...attached, id: "empty", content_parts: [] },
+      { ...attached, id: "internal", visibility: "internal" },
+      attached,
+    ]);
+    expect(items.filter((item) => item.kind === "user")).toEqual([{
+      kind: "user",
+      key: "attached",
+      text: "",
+      contentParts: attached.content_parts,
+    }]);
+  });
+
   it("does not render tool calls from a withdrawn proposal", () => {
     const messages = [
       { id: "u1", role: "user", content: "go", created_at: "t1" },

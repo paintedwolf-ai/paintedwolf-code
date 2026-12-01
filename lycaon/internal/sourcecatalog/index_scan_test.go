@@ -112,7 +112,7 @@ func indexWalkFixture(t *testing.T, c *Catalog, root Root) (*indexStore, *indexW
 	osRoot, err := os.OpenRoot(root.Path)
 	testutil.FailErr(t, "open root", err)
 	t.Cleanup(func() { _ = osRoot.Close() })
-	w := &indexWalk{store: s, db: db, root: osRoot, budget: indexBudget{limits: s.policy.budgets}}
+	w := newIndexWalk(s, db, osRoot)
 	testutil.FailErr(t, "seed frontier", w.prepare(t.Context(), true, nil))
 	return s, w
 }

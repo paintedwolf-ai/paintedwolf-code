@@ -1,6 +1,9 @@
 package loopwake
 
-import "github.com/lycaon/lycaon/internal/coordinator/anchor"
+import (
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 func (pending pendingLoopWake) actionableInput(sessionID string) HostWakeActionableInput {
 	return HostWakeActionableInput{
@@ -17,4 +20,20 @@ func (in HostWakeActionableInput) WorkflowBackstop() bool {
 	}
 	return (in.Wake == anchor.WaitTimerFired && (in.Inform == "" || in.Inform == anchor.WaitTimerFired)) ||
 		(in.Wake == anchor.PhaseAdvanced && (in.Inform == "" || in.Inform == anchor.PhaseAdvanced))
+}
+
+func (p pendingLoopWake) recordPolicySkip(reason api.WakeReason) {
+	state := api.WakeStateSkipped
+	if reason == api.WakeReasonStaleBatch || reason == api.WakeReasonLookupFailed {
+		state = api.WakeStateDropped
+	}
+	p.ticket.Record(state, reason, "", "")
+}
+
+func (p pendingLoopWake) recordLeaseRefusal(err error) {
+	reason := api.WakeReasonTurnSettled
+	if err != nil {
+		reason = api.WakeReasonLookupFailed
+	}
+	p.ticket.Record(api.WakeStateDropped, reason, "", "")
 }

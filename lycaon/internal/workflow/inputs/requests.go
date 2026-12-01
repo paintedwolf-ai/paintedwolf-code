@@ -243,6 +243,7 @@ func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessi
 	m.Cards.AppendAnnouncement(ctx, sessionID, card)
 	m.Feedback.NotifyPending(ctx, sessionID, resolvedVars)
 	if phaseWasActive {
+		m.Feedback.wakeResolved(ctx, stamped)
 		m.Publication.PublishSession(ctx, stamped)
 		return stamped, nil
 	}
@@ -258,6 +259,7 @@ func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessi
 	if err != nil {
 		return nil, err
 	}
+	m.Feedback.wakeResolved(ctx, activated)
 	m.Publication.Publish(ctx, sess, activated)
 	return activated, nil
 }

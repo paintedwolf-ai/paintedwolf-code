@@ -2,13 +2,14 @@ package loopwake
 
 import (
 	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"sync/atomic"
-	"testing"
-	"time"
 )
 
 func TestEnsureTimerBackstop(t *testing.T) {
@@ -138,8 +139,8 @@ func TestLoopNeedsDecisionWakesThroughAllWorkersIdleWait(t *testing.T) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) bool {
-		return false // mid-batch would otherwise skip_turn_rearm
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
+		return api.WakeReasonNonActionable
 	}
 	loop.SetDeps(deps)
 	loop.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "waiting for all workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost)
@@ -192,5 +193,25 @@ func TestLoopSubscriptionFiltersPerJobWake(t *testing.T) {
 	}
 	if !loop.Waits.IsSleeping("s1") {
 		t.Fatal("sleep should stay armed when per-job wake not subscribed")
+	}
+}
+
+func TestWatchedProcessRefusalEndsTheWaitButItsExitWaitsForTheWatch(t *testing.T) {
+	triggers := []WaitTrigger{WaitTriggerTimer}
+	refused := waitMatchInput{Wake: anchor.ProcessRefused, Subject: "cmd", RefusalHandles: []string{"cmd"}}
+	if !waitEventMatches(triggers, refused) {
+		t.Fatal("a watched command's refusal did not match the wait")
+	}
+	condition, ok := waitConditionForWake(triggers, refused)
+	if !ok || condition.Kind != string(WaitTriggerProcessDone) || condition.Outcome != "refused" || len(condition.Handles) != 1 || condition.Handles[0] != "cmd" {
+		t.Fatalf("refusal condition = %+v ok=%v", condition, ok)
+	}
+	finished := waitMatchInput{Wake: anchor.ProcessFinished, Subject: "cmd", RefusalHandles: []string{"cmd"}}
+	if waitEventMatches(triggers, finished) {
+		t.Fatal("a watched command's exit ended the wait outside its watch")
+	}
+	other := waitMatchInput{Wake: anchor.ProcessRefused, Subject: "other", RefusalHandles: []string{"cmd"}}
+	if waitEventMatches(triggers, other) {
+		t.Fatal("an unrelated command's refusal matched the wait")
 	}
 }

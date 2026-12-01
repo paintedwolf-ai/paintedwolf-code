@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/extensionadmin"
 	"github.com/lycaon/lycaon/internal/api/gitadmin"
 	"github.com/lycaon/lycaon/internal/api/historyadmin"
+	"github.com/lycaon/lycaon/internal/api/homestartadmin"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/mcpadmin"
 	"github.com/lycaon/lycaon/internal/api/modeladmin"
@@ -28,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/homestart"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,6 +44,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		sessionStore: deps.Core.Store.Sessions, peopleStore: deps.Core.Store.People,
 		personActions:  deps.Core.PersonActions,
 		sessions:       deps.Core.Sessions,
+		watches:        deps.Core.Watches,
 		fileBriefings:  deps.Source.Briefings.Files,
 		repoProvider:   deps.Source.RepoProvider,
 		events:         deps.Host.Events,
@@ -59,24 +62,30 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 			minDenVersion:      strings.TrimSpace(deps.Storage.MinDenVersion),
 		},
 	}
-	s.Admin.SessionView = sessionview.New(sessionview.Projector{Workflows: deps.Workflow.Workflows, Evidence: deps.Core.Store.Evidence, Sessions: deps.Core.Sessions, Projects: deps.Core.Projects})
+	s.Admin.SessionView = sessionview.New(sessionview.Projector{Workflows: deps.Workflow.Workflows, Evidence: deps.Core.Store.Evidence, Sessions: deps.Core.Sessions, Projects: deps.Core.Projects, Watches: deps.Core.Watches})
 	s.Admin.Git = gitadmin.New(&s.responses, gitadmin.Deps{
-		Board: deps.Workflow.Board, CommitDrafter: deps.Providers.CommitDrafter, LLMService: deps.Providers.LLM, ProjectRegistry: deps.Core.Projects,
-		RepoSetCache: deps.Workflow.RepoSetCache, SessionStore: deps.Core.Store, Sessions: deps.Core.Sessions, DataDir: s.dataDir,
+		Board: deps.Workflow.Board, CommitDrafter: deps.Providers.CommitDrafter, Database: deps.Core.Database, LLMService: deps.Providers.LLM, MutationGate: deps.Core.MutationGate, ProjectRegistry: deps.Core.Projects,
+		RepoSetCache: deps.Workflow.RepoSetCache, SessionStore: deps.Core.Store, Sessions: deps.Core.Sessions, Worktrees: deps.Source.Worktrees, DataDir: s.dataDir,
 	})
 	var attachmentStore func(context.Context, string) (blobstore.Store, bool)
 	var tryRunPromotion func(context.Context, string)
 	s.Sources = sourceapi.New(&s.responses, &s.background, sourceOperations, sourceapi.Deps{Branches: deps.Workflow.Branches,
 		Git: &s.Admin.Git, MutationGate: deps.Core.MutationGate,
 		CatalogSnapshot: deps.Source.CatalogSnapshot, WatchNeedsSeed: deps.Source.WatchNeedsSeed,
+		StartCredentialIndex: func(projectID string) {
+			if files := deps.Core.Sessions.ToolContext.CredentialFiles; files != nil {
+				files.Start(projectID)
+			}
+		},
 		EditorClients: deps.Source.EditorClients, EditorDocuments: deps.Source.EditorDocuments, ProjectViews: deps.Source.ProjectViews, Events: deps.Host.Events,
 		Briefings: deps.Source.Briefings, FileOperations: deps.Source.FileOperations, ManagedSecrets: deps.Approvals.ManagedSecrets,
 		ProjectRegistry: deps.Core.Projects, ScanCadence: deps.Scans.ScanCadence,
 		SecretSpans: deps.Approvals.SecretSpans, SessionStore: deps.Core.Store, SourceInventory: deps.Source.SourceInventory,
-		SourceLedger: deps.Source.SourceLedger, SourceMutations: deps.Source.SourceMutations, VisualStore: deps.Source.VisualStore,
+		ScratchFolders: deps.Core.Sessions.Runner.Execution.ScratchFolders(),
+		SourceLedger:   deps.Source.SourceLedger, SourceMutations: deps.Source.SourceMutations, VisualStore: deps.Source.VisualStore,
 		Workers: deps.Workflow.Workers, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) }, TryRunPromotion: func(ctx context.Context, id string) { tryRunPromotion(ctx, id) },
 	})
-	s.Search = searchadmin.New(&s.responses, searchadmin.Dependencies{Database: deps.Core.Database, Projects: deps.Core.Projects, Rerank: deps.Providers.Rerank, SourceMutations: deps.Source.SourceMutations, ChatAffiliation: s.Sources.Workspace.UserSourceChatAffiliation, WriteSourceError: s.Sources.Workspace.WriteProjectSourceError})
+	s.Search = searchadmin.New(&s.responses, searchadmin.Dependencies{Database: deps.Core.Database, Projects: deps.Core.Projects, SessionStore: deps.Core.Store.Sessions, Rerank: deps.Providers.Rerank, EditorDocuments: deps.Source.EditorDocuments, SourceMutations: deps.Source.SourceMutations, ChatAffiliation: s.Sources.Workspace.UserSourceChatAffiliation, WriteSourceError: s.Sources.Workspace.WriteProjectSourceError})
 	s.Admin.Prompt = promptadmin.New(&s.responses, &s.background, promptadmin.Deps{
 		DataDir: s.dataDir, EventPublisher: deps.Host.EventPublisher, HintConfig: deps.Source.HintConfig,
 		ManagedSecrets: deps.Approvals.ManagedSecrets, Projects: deps.Core.Projects, Store: deps.Core.Store, Sessions: deps.Core.Sessions,
@@ -114,6 +123,11 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		ProjectRules: deps.Source.ProjectRules, ScanCadence: deps.Scans.ScanCadence, Store: deps.Core.Store, Sessions: deps.Core.Sessions,
 		Settings: deps.Core.Settings, WorkerBranchRoot: s.workerBranchRoot,
 		Workers: deps.Workflow.Workers, Sources: &s.Sources, Git: &s.Admin.Git,
+	})
+	s.Admin.HomeStart = homestartadmin.New(&s.responses, &s.background, homestartadmin.Deps{
+		Store: homestart.NewStore(deps.Core.Database), People: deps.Core.Store.People, Projects: deps.Core.Projects,
+		ProjectEffects: s.Admin.Project.Projects, Sessions: s.Admin.SessionAdmin.Lifecycle, SessionStore: deps.Core.Store.Sessions,
+		LLMService: deps.Providers.LLM, FirstTurns: homestartadmin.HostFirstTurns(deps.Core.Sessions),
 	})
 	attachmentStore = s.Admin.Prompt.Attachments.AttachmentStore
 	tryRunPromotion = s.Admin.Project.Promotion.TryRunPromotion

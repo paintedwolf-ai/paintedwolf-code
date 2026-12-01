@@ -151,7 +151,7 @@ func (h *Harness) RunLifecycleHookProducers(ctx context.Context, cells []AuthCel
 		oar.AnchorSessionPreInvoke:         h.runSessionPreInvokeHook,
 		oar.AnchorCoordinatorPreInvoke:     h.runCoordinatorPreInvokeHook,
 		oar.AnchorContentOutput:            h.runContentOutputHook,
-		oar.AnchorToolPost:                 h.runToolPostAndSharedTempHook,
+		oar.AnchorToolPost:                 h.runToolPostHook,
 		oar.AnchorCredentialAssignment:     h.runCredentialAssignmentHook,
 		oar.AnchorCoordinatorCloseoutCheck: h.runCoordinatorCloseoutHook,
 		oar.AnchorWorkerReportCheck:        h.runWorkerReportHook,
@@ -210,7 +210,7 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 		_, _, _ = h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, "verify", nil, func(gc *oar.GuardContext) error {
 			gc.Workers.ScopeMode = "write"
 			gc.Progress.VerifyDeclared = true
-			guard.ObserveProgressMissingBeforeDispatch(sess, "- [ ] step 1", "verify", false, gc)
+			guard.ObserveProgressMissingBeforeDispatch(sess, false, "verify", false, gc)
 			return nil
 		})
 		h.EvalCount++
@@ -226,7 +226,7 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 				if gc.Workers.ProfileMutationCapable {
 					gc.Workers.ScopeMode = "write"
 				}
-				guard.ObserveProgressMissingBeforeDispatch(sess, "", tName, false, gc)
+				guard.ObserveProgressMissingBeforeDispatch(sess, true, tName, false, gc)
 				return nil
 			})
 			h.EvalCount++
@@ -326,7 +326,7 @@ func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell) []
 	return out
 }
 
-func (h *Harness) runToolPostAndSharedTempHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
+func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	refusalSets := sandboxRefusalSets
 	for idx, cell := range cells {
@@ -342,8 +342,7 @@ func (h *Harness) runToolPostAndSharedTempHook(ctx context.Context, cells []Auth
 		if idx == 0 {
 			_ = h.takeAdvisories()
 			_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
-				Confine:    confine.Observation{Applied: true},
-				SharedTemp: &guidance.SharedTempSettlement{Refused: []string{}},
+				Confine: confine.Observation{Applied: true},
 			})
 			h.EvalCount++
 			_ = h.takeAdvisories()

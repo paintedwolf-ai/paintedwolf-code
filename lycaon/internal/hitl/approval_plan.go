@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"strings"
 
@@ -141,13 +142,14 @@ const (
 type AuthorityDeltaKind string
 
 const (
-	AuthorityCurrentAction  AuthorityDeltaKind = "current_action"
-	AuthorityGenericGrant   AuthorityDeltaKind = "generic_grant"
-	AuthoritySocketPermit   AuthorityDeltaKind = "socket_permit"
-	AuthoritySocketChat     AuthorityDeltaKind = "socket_chat"
-	AuthorityDirectIPPermit AuthorityDeltaKind = "direct_ip_permit"
-	AuthorityDirectIPChat   AuthorityDeltaKind = "direct_ip_chat"
-	AuthorityWriteRootChat  AuthorityDeltaKind = "write_root_chat"
+	AuthorityCurrentAction      AuthorityDeltaKind = "current_action"
+	AuthorityGenericGrant       AuthorityDeltaKind = "generic_grant"
+	AuthoritySocketPermit       AuthorityDeltaKind = "socket_permit"
+	AuthoritySocketChat         AuthorityDeltaKind = "socket_chat"
+	AuthorityDirectIPPermit     AuthorityDeltaKind = "direct_ip_permit"
+	AuthorityDirectIPChat       AuthorityDeltaKind = "direct_ip_chat"
+	AuthorityControlPlanePermit AuthorityDeltaKind = "control_plane_permit"
+	AuthorityWriteRootChat      AuthorityDeltaKind = "write_root_chat"
 	// AuthorityReadPathChat grants protected-path reads to one chat.
 	AuthorityReadPathChat AuthorityDeltaKind = "read_path_chat"
 	// AuthorityLocalListenChat grants local listener access to one chat.
@@ -178,6 +180,19 @@ type ApprovalSocketTarget struct {
 	ResolvedPath string            `json:"resolved_path"`
 }
 
+// ApprovedWriteRootCreation binds a new directory to its reviewed parent.
+type ApprovedWriteRootCreation struct {
+	Path           string `json:"path"`
+	ParentIdentity string `json:"parent_identity"`
+}
+
+// ApprovalControlPlaneAccess binds one-use access to its project and reviewed entry.
+type ApprovalControlPlaneAccess struct {
+	ProjectID  string                            `json:"project_id"`
+	NativeRead bool                              `json:"native_read,omitempty"`
+	Binding    confine.ControlPlaneAccessBinding `json:"binding"`
+}
+
 // ApprovalAuthorityDelta is authority installed before action release.
 type ApprovalAuthorityDelta struct {
 	Kind  AuthorityDeltaKind `json:"kind"`
@@ -187,11 +202,13 @@ type ApprovalAuthorityDelta struct {
 	SessionID     string `json:"session_id,omitempty"`
 	ToolCallID    string `json:"tool_call_id,omitempty"`
 	// ExecutionID binds native child once authority; absent retains structured-only history.
-	ExecutionID   string                 `json:"execution_id,omitempty"`
-	ActionDigest  string                 `json:"action_digest,omitempty"`
-	Sockets       []ApprovalSocketTarget `json:"sockets,omitempty"`
-	DirectIPLease *DirectIPLease         `json:"direct_ip_lease,omitempty"`
-	WriteRoots    []string               `json:"write_roots,omitempty"`
+	ExecutionID        string                      `json:"execution_id,omitempty"`
+	ActionDigest       string                      `json:"action_digest,omitempty"`
+	Sockets            []ApprovalSocketTarget      `json:"sockets,omitempty"`
+	ControlPlaneAccess *ApprovalControlPlaneAccess `json:"control_plane_access,omitempty,omitzero"`
+	DirectIPLease      *DirectIPLease              `json:"direct_ip_lease,omitempty"`
+	WriteRoots         []string                    `json:"write_roots,omitempty"`
+	CreateDirectories  []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
 	// ReadPaths carries protected-path read grants; separate from write roots.
 	ReadPaths []string `json:"read_paths,omitempty"`
 	// ListenPorts narrows a local-listen grant to exact local ports; empty means any.

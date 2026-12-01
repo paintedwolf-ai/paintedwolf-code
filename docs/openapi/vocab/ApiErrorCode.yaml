@@ -314,6 +314,18 @@ values:
     status: 409
     comment: >-
       bind/land refused for a machine-checked base-checkout or merge reason
+  - id: worktree_not_found
+    status: 404
+    comment: >-
+      named worktree_id is not registered for this project repository
+  - id: worktree_unavailable
+    status: 409
+    comment: >-
+      named worktree checkout is retired, missing on disk, or failed registration verification
+  - id: git_state_changed
+    status: 409
+    comment: >-
+      checkout HEAD or working-tree state changed since preview; refresh before retrying
   - id: internal_error
     status: 500
     comment: >-
@@ -334,6 +346,24 @@ values:
     status: 409
     comment: >-
       operation id was reused with different input (every operation_id-bearing endpoint)
+  - id: home_start_not_found
+    status: 404
+    comment: >-
+      The caller has no Home start under this launch id.
+  - id: home_start_conflict
+    status: 409
+    comment: >-
+      The launch id was reused with different choices, another person holds it, or a
+      replacement named a stale revision or operation.
+  - id: home_start_closed
+    status: 409
+    comment: >-
+      The Home start was stopped or retired, or its operation was replaced; it admits no
+      further work.
+  - id: home_start_admitted
+    status: 409
+    comment: >-
+      The first prompt was already admitted; a changed prompt is a follow-up turn.
   - id: invalid_arguments
     status: 400
     comment: >-
@@ -406,6 +436,7 @@ values:
       and details.reason carries the host's explanation
   - id: provider_catalog_unavailable
     status: 503
+    recovery: provider_setup
     comment: >-
       Model assignment could not be established because provider discovery failed. No
       assignment was saved.
@@ -770,6 +801,7 @@ values:
       a source root cannot be read right now
   - id: provider_not_found
     status: 404
+    recovery: provider_setup
     comment: >-
       LLM provider id not registered
   - id: provider_in_use
@@ -778,6 +810,7 @@ values:
       provider is referenced by saved model policy
   - id: provider_not_configured
     status: 409
+    recovery: provider_setup
     comment: >-
       LLM provider has no API key or local backend
   - id: provider_empty_completion
@@ -835,10 +868,12 @@ values:
       provider returned a structured refusal for the assigned model
   - id: model_catalog_unreachable
     status: 503
+    recovery: provider_setup
     comment: >-
       model-list refresh could not reach the configured provider
   - id: model_catalog_refresh_failed
     status: 502
+    recovery: provider_setup
     comment: >-
       model-list request was rejected or returned an invalid response
   - id: mcp_provider_unreachable
@@ -1027,6 +1062,9 @@ values:
     status: 409
     comment: >-
       opt-in per-session USD spend ceiling reached (SSE host_error)
+  - id: coordinator_not_continued
+    status: 409
+    comment: the host could not continue an accepted workflow action (SSE host_error)
   - id: prompt_failed
     status: 500
     comment: >-
@@ -1416,3 +1454,43 @@ values:
     status: 404
     comment: >-
       history protection owner not found
+  - id: watch_not_found
+    status: 404
+    comment: >-
+      watch id or session watch handle not found
+  - id: watch_revision_conflict
+    status: 409
+    comment: >-
+      standing watch revision no longer matches the stored record
+  - id: watch_run_active
+    status: 409
+    comment: >-
+      standing watch already has a queued, running, or held run
+  - id: watch_daily_cap_reached
+    status: 409
+    comment: >-
+      standing watch reached its configured daily run cap
+  - id: watch_name_taken
+    status: 409
+    comment: >-
+      another standing watch in the project already uses this name
+  - id: watch_spend_unenforceable
+    status: 422
+    comment: >-
+      selected model lacks pricing data and allow_unpriced is false
+  - id: watch_not_owner
+    status: 403
+    comment: >-
+      only the standing watch owner may perform this mutation
+  - id: watch_not_person_owned
+    status: 409
+    comment: >-
+      standing-watch mutation targeted a session or worker agent watch
+  - id: watch_keep_unavailable
+    status: 409
+    comment: >-
+      agent watch has already ended or uses a condition a person cannot own
+  - id: watch_condition_invalid
+    status: 422
+    comment: >-
+      standing watch condition, gate, or field failed domain validation

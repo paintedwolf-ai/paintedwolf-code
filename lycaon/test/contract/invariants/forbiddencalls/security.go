@@ -235,9 +235,9 @@ var trustChain = []invariants.Invariant{{
 	// The confined launch pipeline has three inputs. A profile read from the
 	// environment, a staged file or an unknown flag would be a fourth.
 	Name:    "trust-chain-has-closed-inputs",
-	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "Command"), invariants.Func("internal/confine", "runHelper")},
+	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "CommandWithLaunchMark"), invariants.Func("internal/confine", "runHelper")},
 	Check: func(r *invariants.Run) {
-		for _, name := range []string{"Command", "runHelper"} {
+		for _, name := range []string{"CommandWithLaunchMark", "runHelper"} {
 			fn := r.FuncDecl("internal/confine", name)
 			f := r.Declaration("internal/confine", name).File
 			f.Calls(fn.Body, func(call *ast.CallExpr, pkg, callee string) {

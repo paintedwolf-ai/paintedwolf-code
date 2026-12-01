@@ -164,7 +164,7 @@ func (m replicaManager) initializeReplica(ctx context.Context, d *Document) (*re
 		return nil, err
 	}
 	if err := s.store.Tx(ctx, func(tx *sql.Tx) error {
-		if err := insertReplicaHead(ctx, tx, d.ID, &entry.head); err != nil {
+		if err := s.store.insertReplicaHead(ctx, tx, d.ID, &entry.head); err != nil {
 			return err
 		}
 		return recordInitialAuthorship(ctx, tx, authors)

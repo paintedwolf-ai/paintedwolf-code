@@ -40,7 +40,7 @@ func TestDirectoryBoundaryProjectionUsesObservedKind(t *testing.T) {
 	defer navigation.Close()
 	testutil.FailErr(t, "replace observed file", os.Remove(filepath.Join(root.Path, "plain-file")))
 	writeIndexFile(t, root.Path, "plain-file/.git", "gitdir: ../repository")
-	if reason := navigation.pin.store.policy.boundaryDir("plain-file"); reason != sourcescope.BoundaryNestedCheckout {
+	if reason := navigation.pin.store.walkPolicy().boundaryDir("plain-file"); reason != sourcescope.BoundaryNestedCheckout {
 		t.Fatalf("fixture live directory boundary=%q", reason)
 	}
 	for name, expected := range want {

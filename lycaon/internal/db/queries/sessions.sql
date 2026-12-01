@@ -1,11 +1,18 @@
 -- Sessions, their transcript messages, and the compaction view sidecar.
 
--- name: InsertSession :exec
+-- name: InsertSession :execrows
 INSERT INTO sessions (
     id, project_id, owner_person_id, workspace_root_id, posture, workflow_id, workflow_version,
     agent_type, provider_id, model, parent_session_id, compaction_generation,
-    title, status, created_at, activity_at, updated_at, root_session_id, mode
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?);
+    title, status, created_at, activity_at, updated_at, root_session_id, mode, scratch_name
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(scratch_name) WHERE scratch_name != '' DO NOTHING;
+
+-- name: SessionScratchName :one
+SELECT scratch_name FROM sessions WHERE id = ?;
+
+-- name: SessionByScratchName :one
+SELECT id FROM sessions WHERE scratch_name = ? AND scratch_name != '';
 
 -- name: GetSession :one
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
@@ -30,16 +37,29 @@ JOIN session_mode_authority root ON root.session_id = s.id
 ORDER BY s.created_at;
 
 -- name: GetSessionModeAuthority :one
-SELECT root_session_id, mode, started
+SELECT root_session_id, mode, started, upgraded_from_ask
 FROM session_mode_authority WHERE session_id = ? AND mode IS NOT NULL;
 
 -- name: SetRootSessionMode :exec
 UPDATE sessions
-SET mode = sqlc.arg(mode), started = sqlc.arg(started), updated_at = sqlc.arg(updated_at)
+SET mode = sqlc.arg(mode), started = sqlc.arg(started),
+    upgraded_from_ask = MAX(upgraded_from_ask, sqlc.arg(upgraded_from_ask)),
+    updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND parent_session_id IS NULL;
+
+-- name: MarkRootSessionAgentNoticeDelivered :exec
+UPDATE sessions
+SET upgraded_from_ask = 2
+WHERE id = ? AND parent_session_id IS NULL AND upgraded_from_ask = 1;
 
 -- Startup recovery reads ids without hydrating session projections. Each id
 -- leaves the filter once settled, so the order only needs to be stable.
+-- name: ListPreparingSessionIDs :many
+SELECT id
+FROM sessions
+WHERE status = 'preparing'
+ORDER BY created_at, id;
+
 -- name: ListBusySessionIDs :many
 SELECT id
 FROM sessions
@@ -177,13 +197,13 @@ GROUP BY session_id;
 
 -- name: LastAssistantMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role = 'assistant'
+WHERE session_id = ? AND role = 'assistant' AND visibility = 'transcript'
 ORDER BY ord DESC
 LIMIT 1;
 
 -- name: LastTurnMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role IN ('user', 'assistant')
+WHERE session_id = ? AND role IN ('user', 'assistant') AND visibility = 'transcript'
 ORDER BY ord DESC
 LIMIT 1;
 
@@ -657,9 +677,6 @@ WITH RECURSIVE ancestors(id, parent_session_id) AS (
     SELECT s.id, s.parent_session_id FROM sessions s JOIN ancestors a ON s.id = a.parent_session_id
 )
 SELECT ancestors.id FROM ancestors WHERE ancestors.parent_session_id IS NULL LIMIT 1;
-
--- name: DeleteSessionProgress :exec
-DELETE FROM session_progress WHERE session_id = ?;
 
 -- name: CommitRewindOperation :execrows
 UPDATE rewind_operations SET status = 'committed', error = '', response_json = ?, updated_at = ?

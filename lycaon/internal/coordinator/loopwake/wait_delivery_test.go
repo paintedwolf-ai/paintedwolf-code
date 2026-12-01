@@ -2,6 +2,10 @@ package loopwake
 
 import (
 	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -10,9 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"sync/atomic"
-	"testing"
-	"time"
 )
 
 func TestCoordinatorWaitDeliverySurvivesOptionalWakeGates(t *testing.T) {
@@ -38,7 +39,7 @@ func TestCoordinatorWaitDeliverySurvivesOptionalWakeGates(t *testing.T) {
 				return &api.Session{ID: id, Status: api.SessionStatusBusy}, nil
 			}
 			deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(3))
-			deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) bool { return false }
+			deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
 			deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
 			var deliveries atomic.Int32
 			deps.RunWaitResume = func(_ context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {
@@ -107,7 +108,7 @@ func TestWaitDeliveryRetriesMissingAcknowledgement(t *testing.T) {
 		return &promptresult.Result{}, admitted()
 	}
 	loop.SetDeps(deps)
-	loop.Deliveries.rememberWaitWinner(id, "lease", awaitstore.Condition{Kind: "timer", Outcome: "timed_out"})
+	loop.Deliveries.rememberWaitWinner(t.Context(), id, "lease", awaitstore.Condition{Kind: "timer", Outcome: "timed_out"})
 	if !loop.Nudges.HasPendingLoopWakes(id) {
 		t.Fatal("undelivered result did not keep the turn open")
 	}
@@ -131,7 +132,7 @@ func TestUserInputRetiresPendingWaitDelivery(t *testing.T) {
 	testutil.FailErr(t, "settle wait", err)
 	loop := NewLoopEngine()
 	loop.Subscriptions.SetWaitStore(store)
-	loop.Deliveries.rememberWaitWinner(id, lease.ID, winner)
+	loop.Deliveries.rememberWaitWinner(t.Context(), id, lease.ID, winner)
 	loop.Waits.InterruptSleep(t.Context(), id)
 	if loop.Nudges.HasPendingLoopWakes(id) {
 		t.Fatal("interrupted wait kept the turn open")
@@ -163,7 +164,7 @@ func TestWaitDeliveryRetiresOnlyObservedWakeFacts(t *testing.T) {
 				if err := delivery.Admitted(); err != nil {
 					return nil, err
 				}
-				observe := loop.Observations.ObservePrompt(id)
+				observe := loop.Observations.ObservePrompt(t.Context(), id)
 				if observed {
 					observe(inject.CoordinatorTurnFrame{})
 				}
@@ -172,7 +173,7 @@ func TestWaitDeliveryRetiresOnlyObservedWakeFacts(t *testing.T) {
 			loop.SetDeps(deps)
 			queue := loop.Nudges.sessionPendingQueue(id)
 			queue.push(pendingLoopWake{wake: anchor.PhaseAdvanced, seq: loop.Nudges.nudgeSeq.Add(1)})
-			loop.Deliveries.rememberWaitWinner(id, "lease", awaitstore.Condition{Kind: "timer", Outcome: "timed_out"})
+			loop.Deliveries.rememberWaitWinner(t.Context(), id, "lease", awaitstore.Condition{Kind: "timer", Outcome: "timed_out"})
 			loop.Nudges.Nudge(t.Context(), id, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
 			loop.Turns.WaitForAsyncTurns(t.Context())
 			loop.Nudges.DrainPending(t.Context(), id)

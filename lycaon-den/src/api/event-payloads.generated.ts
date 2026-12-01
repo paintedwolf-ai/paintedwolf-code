@@ -2,6 +2,7 @@
 // Source: docs/openapi/vocab/EventTopic.yaml
 
 import type {
+  ActionContinuation,
   ActivityEvent,
   AgentPresenceEvent,
   ArtifactEvent,
@@ -13,6 +14,7 @@ import type {
   ChatVault,
   CheckpointEvent,
   CodeScanEvent,
+  ContinuationNotice,
   CostEvent,
   EditorDocumentEvent,
   FileBriefingEvent,
@@ -36,6 +38,8 @@ import type {
   SourceViewEvent,
   TurnClock,
   TurnLoad,
+  WatchEvent,
+  WatchRunEvent,
   WorkerEvent,
   WorkflowEvent,
 } from "./types.ts";
@@ -49,6 +53,8 @@ export type EventPayloadMap = {
   board: BoardEvent;
   cost: CostEvent;
   llm: LLMCallEvent;
+  continuation_notice: ContinuationNotice;
+  continuation: ActionContinuation;
   activity: ActivityEvent;
   oar: OAROnFireEvent;
   scan: CodeScanEvent;
@@ -78,4 +84,6 @@ export type EventPayloadMap = {
   turn_load: TurnLoad;
   chat_vault: ChatVault;
   source_view: SourceViewEvent;
+  "watch.updated": WatchEvent;
+  "watch_run.updated": WatchRunEvent;
 };

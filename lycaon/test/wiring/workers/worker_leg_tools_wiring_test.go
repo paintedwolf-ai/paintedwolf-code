@@ -1,18 +1,20 @@
 package workers
 
 import (
-	"context"
-	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -26,16 +28,16 @@ var implementDefaultAgents = []string{
 
 func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithDecider(decide.Absent{}))
-	ctx := context.Background()
 	dir := t.TempDir()
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
 	builder := h.Workers.ContextLoader
+	watches := watch.NewStore(h.Store.DB(), nil)
 
 	for _, agentType := range implementDefaultAgents {
 		t.Run(agentType, func(t *testing.T) {
-			child, err := h.Sessions.Manager.Workers.SpawnChild(ctx, sess.ID, api.SpawnChildRequest{
+			child, err := h.Sessions.Manager.Workers.SpawnChild(t.Context(), sess.ID, api.SpawnChildRequest{
 				AgentType: agentType,
 				Prompt:    "survey",
 			})
@@ -45,39 +47,52 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 			// skills_read follows the profile's skill catalog, which the explore
 			// leg test checks against the offered request; compare the rest.
 			var schema []string
-			for _, name := range wiring.SortedToolNamesFromMeta(policy.ListForPrompt(ctx, child, prof.ToolProfile)) {
+			for _, name := range wiring.SortedToolNamesFromMeta(policy.ListForPrompt(t.Context(), child, prof.ToolProfile)) {
 				if name != "skills_read" {
 					schema = append(schema, name)
 				}
 			}
-			leg, err := builder.BuildWorkerPromptContext(workercontext.WithJob(t.Context(), "leg-tools-"+agentType), child.ID, child)
-			testutil.FailErr(t, "BuildWorkerPromptContext", err)
-			var got []string
-			for _, name := range leg.LegTools {
-				if name != "skills_read" {
-					got = append(got, name)
+			if !slices.Contains(schema, "watch") || !slices.Contains(schema, "watch_control") {
+				t.Fatalf("worker catalog must retain both Watch tools: %v", schema)
+			}
+			idle := slices.DeleteFunc(slices.Clone(schema), func(name string) bool { return name == "watch_control" })
+			if (agentType == orchestration.ProfileImplementer || agentType == orchestration.ProfilePathExplorer) && !slices.Contains(idle, "command") {
+				t.Fatalf("%s LegTools missing command: %v", agentType, idle)
+			}
+			jobID := "leg-tools-" + agentType
+			jobCtx := workercontext.WithJob(t.Context(), jobID)
+			checkLegTools := func(stage string, want []string) {
+				t.Helper()
+				leg, err := builder.BuildWorkerPromptContext(jobCtx, child.ID, child)
+				testutil.FailErr(t, "build worker prompt context", err)
+				got := slices.DeleteFunc(slices.Clone(leg.LegTools), func(name string) bool { return name == "skills_read" })
+				sort.Strings(got)
+				if !slices.Equal(got, want) {
+					t.Fatalf("%s LegTools %v != want %v", stage, got, want)
 				}
 			}
-			sort.Strings(got)
-			if !reflect.DeepEqual(got, schema) {
-				t.Fatalf("LegTools %v != schema %v", got, schema)
-			}
-			if len(got) == 0 {
-				t.Fatal("LegTools must not be empty when profile has tools")
-			}
-			if agentType == orchestration.ProfileImplementer && !wiring.LegToolsContains(got, "command") {
-				t.Fatalf("implementer LegTools must include command: %v", got)
-			}
-			if agentType == orchestration.ProfilePathExplorer && !wiring.LegToolsContains(got, "command") {
-				t.Fatalf("path-explorer LegTools missing command: %v", got)
-			}
+			checkLegTools("idle", idle)
+			testdbseed.InsertWorkerJob(t, h.DB, jobID, child.ID)
+			_, err = h.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = ? WHERE id = ?`, sess.ID, jobID)
+			testutil.FailErr(t, "bind worker job to its parent session", err)
+			owner := watch.Owner{ProjectID: child.ProjectID, SessionID: child.ID, WorkerJobID: jobID}
+			registered, err := watches.Register(t.Context(), watch.RegisterRequest{
+				Owner:        owner,
+				InvocationID: jobID,
+				Conditions:   []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-1"}}},
+			})
+			testutil.FailErr(t, "register actionable worker watch", err)
+			checkLegTools("live watch", schema)
+			_, err = watches.Cancel(t.Context(), owner, registered.Handle)
+			testutil.FailErr(t, "cancel worker watch", err)
+			checkLegTools("canceled watch", idle)
 		})
 	}
 }
 
 // implementerLegToolsWant is the isolated implementation profile.
 var implementerLegToolsWant = []string{
-	"capture_page", "code_rewrite", "summarize", "survey_repo", "command", "command_output", "command_stop", "complete_leg", "fetch_url", "handoff_release", "handoff_release_all", "handoff_reserve", "held_result", "held_stop", "measure_page", "message_coordinator", "pack_board", "page_act", "page_close", "page_open", "page_snapshot", "read_findings", "read_review", "recall", "record_finding", "render_view", "request_decision", "request_tools", "restore_version", "scan_compare", "scan_list", "scan_pack", "scan_query", "scan_summary", "secret_generate", "secret_list", "secret_revoke", "skills_read", "source_history", "terminal_close", "terminal_open", "terminal_read", "terminal_send", "terminal_snapshot", "verify", "view_image", "view_video", "wait", "web_search",
+	"capture_page", "code_rewrite", "summarize", "survey_repo", "command", "command_output", "command_stop", "complete_leg", "fetch_url", "handoff_release", "handoff_release_all", "handoff_reserve", "held_result", "held_stop", "measure_page", "message_coordinator", "pack_board", "page_act", "page_close", "page_open", "page_snapshot", "read_findings", "read_review", "recall", "record_finding", "render_view", "request_decision", "request_tools", "restore_version", "scan_compare", "scan_list", "scan_pack", "scan_query", "scan_summary", "secret_generate", "secret_list", "secret_revoke", "skills_read", "source_history", "terminal_close", "terminal_open", "terminal_read", "terminal_send", "terminal_snapshot", "verify", "view_image", "view_video", "wait", "watch", "watch_control", "web_search",
 }
 
 func TestImplementerLegToolsMatchImplementProfile(t *testing.T) {
@@ -91,7 +106,7 @@ func TestImplementerLegToolsMatchImplementProfile(t *testing.T) {
 		WantLegTools: implementerLegToolsWant,
 	}
 	h := wiring.BuildForTest(t, wiring.WithDecider(decide.Absent{}))
-	ctx := context.Background()
+	ctx := t.Context()
 	dir := t.TempDir()
 	parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create parent", err)
@@ -104,21 +119,22 @@ func TestImplementerLegToolsMatchImplementProfile(t *testing.T) {
 	schema := wiring.SortedToolNamesFromMeta(policy.ListForPrompt(ctx, child, fixture.ProfileID))
 	want := append([]string(nil), fixture.WantLegTools...)
 	sort.Strings(want)
-	if !reflect.DeepEqual(schema, want) {
+	if !slices.Equal(schema, want) {
 		t.Fatalf("schema %v != fixture want %v", schema, want)
 	}
-	builder := wiring.CompositeWorkerWithPolicy(h.AgentRegistry, policy)
-	leg, err := builder.BuildWorkerPromptContext(t.Context(), child.ID, child)
+	legCtx := workercontext.WithJob(ctx, "implementer-leg-tools")
+	leg, err := h.Workers.ContextLoader.BuildWorkerPromptContext(legCtx, child.ID, child)
 	testutil.FailErr(t, "BuildWorkerPromptContext", err)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	renderer := prompts.NewInjectRenderer(engine)
 	reader, err := prompts.DeclaredReader(nil, fixture.ProfileID)
 	testutil.FailErr(t, "DeclaredReader implement", err)
-	block, err := inject.RenderWorkerLegInject(context.Background(), renderer, reader, "sess-inject-test", inject.WorkerLegContext(leg))
+	block, err := inject.RenderWorkerLegInject(legCtx, renderer, reader, "sess-inject-test", leg)
 	testutil.FailErr(t, "RenderWorkerLegInject", err)
+	lines := strings.Split(block, "\n")
 	for _, tool := range want {
-		if !strings.Contains(block, "- "+tool) {
-			t.Fatalf("leg inject missing %q in %q", tool, block)
+		if got := slices.Contains(lines, "- "+tool); got != (tool != "watch_control") {
+			t.Fatalf("idle leg inject offers %q = %t in %q", tool, got, block)
 		}
 	}
 	if strings.Contains(block, "## Assignment tools (allowlisted)\n(none)") {

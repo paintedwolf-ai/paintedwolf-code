@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
@@ -140,6 +141,11 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 			}
 			return err
 		}
+		if msgs[i].HostSignalID == agentModeEnabledSignalID {
+			if err := qtx.MarkRootSessionAgentNoticeDelivered(ctx, id); err != nil {
+				return err
+			}
+		}
 		for _, part := range msgs[i].ContentParts {
 			blobID := strings.TrimSpace(part.BlobID)
 			if blobID == "" {
@@ -184,10 +190,15 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 
 // UpdateMessage replaces one message.
 func (s *sqlTranscript) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false)
 }
 
-func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message) (api.Message, error) {
+// ReplaceScreenedMessage supersedes undelivered projections of this row before publishing the patch.
+func (s *sqlTranscript) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true)
+}
+
+func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool) (api.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Message{}, err
 	}
@@ -285,6 +296,19 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 		return api.Message{}, err
 	}
 	observerMessage := observedRow(msg)
+	if rescreen {
+		// Preserve append/patch delivery order for clients still catching up.
+		// Keep the sequence of each pending event and replace its rendered row.
+		projected, err := json.Marshal(observerMessage)
+		if err != nil {
+			return api.Message{}, err
+		}
+		if err := qtx.RescreenPendingMessageEvents(ctx, db.RescreenPendingMessageEventsParams{
+			MessageData: string(projected), Topic: string(api.EventTopicMessage), TargetSessionID: sessionID, MessageID: messageID,
+		}); err != nil {
+			return api.Message{}, err
+		}
+	}
 	if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicMessage, events.PublishKey{Project: projectID, Session: sessionID}, api.MessageEvent{
 		SessionID: sessionID, Op: api.MessageChangePatch, Seq: observerMessage.Seq, Message: observerMessage,
 	}); err != nil {
@@ -292,6 +316,11 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}
 	if err := tx.Commit(); err != nil {
 		return api.Message{}, err
+	}
+	if rescreen {
+		if database, ok := s.db.(*db.Store); ok {
+			database.RequestWALTruncation()
+		}
 	}
 	reclaimUnreferencedSpills(ctx, s, oldSpillRefs)
 	s.outbox.Notify()

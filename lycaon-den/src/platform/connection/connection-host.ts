@@ -1,8 +1,9 @@
 import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { createLycaonClient } from "../../api/client-impl.ts";
+import { noteContinuationHostBoot } from "../../notices/continuation-notices.ts";
 import type { BackendConnection } from "./backend.ts";
-import { noteHostInfo, type HostInfoNote } from "./host-identity.ts";
+import { contractCompatible, noteHostInfo, type HostInfoNote } from "./host-identity.ts";
 
 export class ConnectionHost {
   // Reactive so views that read the client before connecting re-run once it binds.
@@ -31,6 +32,7 @@ export class ConnectionHost {
   async handshake(client: LycaonClient, generation: number): Promise<HostInfoNote> {
     const info = await client.getHost();
     this.assertCurrent(generation, client);
+    if (contractCompatible(info.contract_version)) noteContinuationHostBoot(info.host_id, info.boot_id);
     return noteHostInfo(info);
   }
 }

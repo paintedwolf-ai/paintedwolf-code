@@ -432,11 +432,6 @@ tools:
     running_label: "Summarizing…"
     visibility: long_running
     activity: {headline: "summarizing source", salience: primary, role: investigation}
-  inspect_source:
-    label: "Inspect source"
-    title_keys: [path, pattern, query]
-    running_label: "Inspecting source…"
-    activity: {headline: "inspecting source", salience: primary, role: investigation}
   survey_repo:
     label: "Map codebase"
     title_keys: [bundle, path]
@@ -488,7 +483,8 @@ tools:
     activity: {headline: "running commands", salience: primary, role: command}
   update_progress:
     label: "Update progress"
-    title_keys: [content]
+    title_keys: [replace, add, update, remove, acknowledge_results]
+    title_fallback: "Update progress"
     visibility: coordinator_internal
     activity: {headline: "coordinating", salience: incidental, role: coordination}
   verify:
@@ -513,7 +509,20 @@ tools:
     label: "Wait"
     title_keys: [reason]
     running_label: "Waiting…"
+    visibility: long_running
     activity: {headline: "waiting", salience: incidental, role: coordination}
+  watch:
+    label: "Watch"
+    title_keys: []
+    title_fallback: "Watch conditions"
+    running_label: "Setting watch…"
+    activity: {headline: "setting watches", salience: incidental, role: coordination}
+  watch_control:
+    label: "Watch control"
+    title_keys: [handle]
+    title_fallback: "Watch"
+    running_label: "Updating watch…"
+    activity: {headline: "managing watches", salience: incidental, role: coordination}
   wc:
     label: "Count lines"
     running_label: "Counting lines…"

@@ -29,16 +29,18 @@ var (
 )
 
 type structuralScanOptions struct {
-	explicitRoot   string
-	store          *indexStore
-	broker         *backgroundwork.Broker
-	spoolDir       string
-	epoch          repochange.Epoch
-	mark           func(string) uint64
-	request        func(string) backgroundwork.Request
-	descend        func(string) (bool, error)
-	directoryCache *structuralScanDirectoryCache
-	workers        int
+	explicitRoot       string
+	store              *indexStore
+	policy             walkPolicy
+	broker             *backgroundwork.Broker
+	spoolDir           string
+	epoch              repochange.Epoch
+	mark               func(string) uint64
+	request            func(string) backgroundwork.Request
+	descend            func(string) (bool, error)
+	directoryCache     *structuralScanDirectoryCache
+	workers            int
+	onDirectoryScanned func(string)
 	// laneBoundary runs once every directory an expansion opens is listed,
 	// before the first collapsed one is read. It never runs when nothing is
 	// collapsed.
@@ -86,6 +88,9 @@ func scanStructure(ctx context.Context, root *os.Root, start string, options str
 	cache := newStructuralScanDirectoryCache(root, maxStructuralScanCachedDirectories)
 	defer cache.close()
 	options.directoryCache = cache
+	if options.store != nil {
+		options.policy = options.store.walkPolicy()
+	}
 	queue := newStructuralScanFrontier(ctx, root.Name(), options)
 	defer queue.close()
 	if err := queue.push([]string{start}); err != nil {
@@ -191,6 +196,12 @@ func scanStructureDirectory(ctx context.Context, root *os.Root, dir string, opti
 		return observation, err
 	}
 	defer directory.close()
+	if options.store != nil {
+		options.store.recordPhysicalDirectoryRead(dir)
+	}
+	if options.onDirectoryScanned != nil {
+		options.onDirectoryScanned(dir)
+	}
 	observation.Stamp = directory.stamp
 	reader := directoryBatch{file: directory.entries}
 	cachedDirectory := false
@@ -339,7 +350,7 @@ func structuralScanObservation(dir string, options structuralScanOptions) Direct
 }
 
 func structuralScanDescend(options structuralScanOptions, dir string) (bool, error) {
-	if options.store != nil && (!options.store.policy.selects(dir, true) || dir != options.explicitRoot && (options.store.policy.boundaryDir(dir) != "" || options.store.policy.rootOnDemand())) {
+	if options.store != nil && (!options.policy.selects(dir, true) || dir != options.explicitRoot && (options.policy.boundaryDir(dir) != "" || options.policy.rootOnDemand())) {
 		return false, nil
 	}
 	if options.descend == nil {

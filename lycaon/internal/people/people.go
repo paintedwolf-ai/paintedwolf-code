@@ -71,6 +71,15 @@ type OwnerSource interface {
 	HostOwner(ctx context.Context) (Person, error)
 }
 
+// StoredActor resolves a durable action to a person who may still perform it.
+func StoredActor(ctx context.Context, owners OwnerSource, personID, operationID string) (Person, bool) {
+	person, err := owners.HostOwner(ctx)
+	if err != nil || person.ID != personID || !MayInvoke(person, operationID) {
+		return Person{}, false
+	}
+	return person, true
+}
+
 // ErrNoDecidingPerson reports a decision record reached without an
 // authenticated caller to name.
 var ErrNoDecidingPerson = errors.New("no authenticated person is deciding")

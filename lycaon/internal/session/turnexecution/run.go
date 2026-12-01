@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -53,7 +54,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 
 	if err := m.Spend.Check(ctx, id, sess); err != nil {
 		if errors.Is(err, spendguard.ErrCeiling) {
-			return nil, errors.Join(err, m.Transcript.PreserveBlockedPrompt(context.WithoutCancel(ctx), id, in))
+			return nil, errors.Join(err, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
 		}
 		slog.WarnContext(ctx, "check spend ceiling", "session_id", id, "error", err)
 	}
@@ -71,6 +72,9 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 			return nil, mapPromptRunError(err)
 		}
 		if handled {
+			if len(in.ContentParts) > 0 || len(in.ArtifactIDs) > 0 {
+				return workflowResp, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in)
+			}
 			return workflowResp, nil
 		}
 		// Workflow attachment can change the session posture.
@@ -90,16 +94,16 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
+	records := m.Coordinator.CoordinatorLoop().Outcomes.For(id)
+	ctx, outcome := actionoutcome.BeginTurn(ctx, records.Turns, id, turnExecution.Turn.ID)
+	outcome.RecoverNotice(&records.Notices, in.RecoveryContinuationID)
 	defer m.Execution.ClaimTurn(sess.ProjectID, turnExecution.Turn.ID)()
 	finishPromptExecution := m.Coordinator.CoordinatorLoop().Admission.BeginPromptExecution(ctx, id)
 	defer finishPromptExecution()
 	ctx = workercontext.WithJob(ctx, in.WorkerJobID)
 	finalOutputID, closeoutID := "", ""
 	defer func() {
-		if err := m.Turns.Finish(context.WithoutCancel(ctx), turnExecution, finalOutputID, resp, runErr); err != nil {
-			resp = nil
-			runErr = errors.Join(runErr, err)
-		}
+		resp, runErr = m.finishTurn(ctx, turnExecution, finalOutputID, resp, runErr, outcome)
 	}()
 
 	if err := m.Chats.UnarchiveOnPrompt(ctx, sess); err != nil {
@@ -147,9 +151,6 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		ProjectDir:      sess.WorkspacePath,
 	})
 	m.Closeouts.BeginPrompt(ctx, sess, in)
-	if !hostTurn {
-		m.PostTurn.EditFollowUp(ctx, sess, text)
-	}
 	if m.Preparation != nil && m.Preparation.Profiles != nil {
 		_ = m.Preparation.Profiles.EffectiveApprovalPosture(ctx, sess)
 	}
@@ -191,6 +192,23 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	return execution.Response, nil
 }
 
+func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution, outputID string, resp *promptresult.Result, runErr error, outcome *actionoutcome.Turn) (*promptresult.Result, error) {
+	outcomeErr := runErr
+	if err := m.Turns.Finish(context.WithoutCancel(ctx), execution, outputID, resp, runErr); err != nil {
+		outcomeErr = err
+		resp = nil
+		runErr = errors.Join(runErr, err)
+	}
+	canceledBy := api.TurnCancellationSourceHost
+	if errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
+		canceledBy = api.TurnCancellationSourceUser
+	} else if m.Settlement.Disposition(true) == api.SessionIdleDispositionInterrupted {
+		canceledBy = api.TurnCancellationSourceShutdown
+	}
+	outcome.Finish(resp, outcomeErr, canceledBy)
+	return resp, runErr
+}
+
 type promptRunExecution struct {
 	Response      *promptresult.Result
 	FinalOutputID string
@@ -213,6 +231,11 @@ func (m *Service) executePromptRun(
 		ctx = m.llmSvc.WithCoordinatorPreparation(ctx, sess, m.Workspace.SettingsRoots(ctx, sess))
 	}
 	defer modelcall.ReleaseResidentPreparation(ctx)
+	if m.ToolResults != nil {
+		if err := m.ToolResults.ReconcileToolResults(ctx, sessionID); err != nil {
+			return execution, err
+		}
+	}
 	assembly, err := m.Preparation.Build(ctx, sess, sessionID, in, openingMessageID)
 	if err != nil {
 		return execution, err

@@ -82,7 +82,7 @@ func TestRedirectReviewRefreshesAnExistingNarrowGrant(t *testing.T) {
 		t.Fatal("redirect asked for a broader root")
 		return PathPreflightResult{}, nil
 	})
-	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, ">", target, parent)
+	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", target, parent)
 	testutil.FailErr(t, "refresh grant", err)
 	if len(tc.Files.GrantedWriteRoots) != 1 || tc.Files.GrantedWriteRoots[0] != target {
 		t.Fatalf("refreshed grants = %v", tc.Files.GrantedWriteRoots)

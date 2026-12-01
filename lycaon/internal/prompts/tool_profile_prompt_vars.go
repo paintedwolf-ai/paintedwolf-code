@@ -203,6 +203,7 @@ func resolveProjectedToolSchemas(
 		}
 		return out
 	}
+	canPark := toolschema.CanParkCommand(profile.ID, toolNameSet(offered)["wait"], profile.WaitConditions)
 	for _, name := range offered {
 		if schemas == nil {
 			continue
@@ -218,6 +219,9 @@ func resolveProjectedToolSchemas(
 			WaitConditions:      profile.WaitConditions,
 			AskMode:             askMode,
 		})
+		if name == "command" && !canPark {
+			out[name] = toolschema.PruneCommandParkSchema(out[name])
+		}
 	}
 	return out
 }

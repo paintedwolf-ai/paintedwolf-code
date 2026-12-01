@@ -3,12 +3,16 @@ package policyfacts
 import (
 	"context"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/indexwatch"
@@ -26,6 +30,15 @@ var sandboxPostInvokeCodes = []string{
 	isolation.CodeBoundaryRefused,
 	isolation.CodeRemotePackageDestinationDenied,
 	toolrejection.VerifyUnverifiableCode,
+	"GIT_SSH_TRANSPORT_SETUP_FAILED",
+	"GIT_SSH_TRANSPORT_DENIED",
+	"GIT_SSH_TRANSPORT_LEASE_ENDED",
+	"GIT_SSH_TRANSPORT_DIAL_FAILED",
+	isolation.CodeSSHHostKeyChanged,
+	isolation.CodeSSHHostKeyUnverified,
+	isolation.CodeSSHAgentUnavailable,
+	isolation.CodeSSHAgentIdentitiesRequested,
+	isolation.CodeSSHRemoteAuthRejected,
 }
 
 // ObserveConfine publishes post-invoke boundary facts.
@@ -38,8 +51,10 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	gc.Execution.DenialSubject = obs.DenialSubject
 	gc.Execution.ConfineSignals = append([]string(nil), obs.Signals...)
 	gc.Execution.FailedStages = append([]string(nil), obs.FailedStages...)
+	gc.Execution.CompletedStages = append([]string(nil), obs.SucceededStages...)
 	gc.Execution.ProcessRunning = obs.Running
 	observeSandboxRefusals(gc, obs.Refusals)
+	gc.Execution.GHCredentialStoreRefused = len(gc.Refusals.RefusedCredentialStorePaths) > 0 && hasFailedExecutableStage(obs.FailedStages, "gh")
 	data := map[string]any{"tool": gc.Invocation.Tool}
 	if dest := obs.Destination; dest != "" {
 		data["destination"] = dest
@@ -47,14 +62,119 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	if obs.Port > 0 {
 		data["port"] = strconv.Itoa(obs.Port)
 	}
+	if len(obs.SucceededStages) > 0 {
+		data["completed_stages"] = append([]string(nil), obs.SucceededStages...)
+	}
+	if gc.Execution.GHCredentialStoreRefused {
+		data["gh_credential_store_refused"] = true
+	}
+	observeGitTransport(gc, obs.GitTransports, data)
+	observeSSHRecovery(gc, obs.SSHRecoveries, data)
 	for _, code := range sandboxPostInvokeCodes {
 		gc.PutRejectData(code, data)
 	}
 }
 
+func observeSSHRecovery(gc *oar.GuardContext, recoveries []confine.SSHRecoveryObservation, data map[string]any) {
+	for _, sr := range recoveries {
+		if sr.Cause == "" {
+			continue
+		}
+		gc.Execution.SSHFailureCause = string(sr.Cause)
+		gc.Execution.SSHStage = sr.Stage
+		gc.Execution.SSHDestination = sr.Destination
+		gc.Execution.SSHTrustPath = sr.TrustPath
+		gc.Execution.SSHAgentSocket = sr.AgentSocket
+		gc.Execution.SSHProbedPaths = append([]string(nil), sr.ProbedPaths...)
+		gc.Execution.SSHClientIsNativeGit = sr.Client == "git"
+
+		data["ssh_failure_cause"] = gc.Execution.SSHFailureCause
+		data["ssh_client_is_native_git"] = gc.Execution.SSHClientIsNativeGit
+		if sr.Stage != "" {
+			data["ssh_stage"] = sr.Stage
+		}
+		if sr.Destination != "" {
+			data["ssh_destination"] = sr.Destination
+		}
+		if sr.TrustPath != "" {
+			data["ssh_trust_path"] = sr.TrustPath
+		}
+		if sr.AgentSocket != "" {
+			data["ssh_agent_socket"] = sr.AgentSocket
+		}
+		if len(sr.ProbedPaths) > 0 {
+			data["ssh_probed_paths"] = append([]string(nil), sr.ProbedPaths...)
+		}
+		return
+	}
+}
+
+func hasFailedExecutableStage(stages []string, wantBase string) bool {
+	for _, stage := range stages {
+		fields := strings.Fields(stage)
+		for _, token := range fields {
+			if strings.Contains(token, "=") && !strings.HasPrefix(token, "/") && !strings.HasPrefix(token, "./") {
+				continue
+			}
+			if token == "external" || token == "--" {
+				continue
+			}
+			if strings.Trim(filepath.Base(token), `"'`) == wantBase {
+				return true
+			}
+			break
+		}
+	}
+	return false
+}
+
+func observeGitTransport(gc *oar.GuardContext, transports []confine.GitTransportObservation, data map[string]any) {
+	for _, tr := range transports {
+		if tr.ExitCode == 0 || tr.Cause == "" {
+			continue
+		}
+		gc.Execution.GitTransportCause = string(tr.Cause)
+		gc.Execution.GitTransportStage = tr.Stage
+		gc.Execution.GitTransportDestination = tr.Destination
+		if tr.Port > 0 {
+			gc.Execution.GitTransportPort = strconv.Itoa(int(tr.Port))
+		}
+		isLoopback := tr.Host != "" && egress.SyntacticLoopback(tr.Host) && tr.Port > 0
+		gc.Execution.GitTransportLoopbackRetryable = tr.Cause == confine.GitTransportCauseEndpointDenied &&
+			tr.PolicyReason == egressproxy.PolicyReasonLoopbackPortUngranted &&
+			isLoopback
+		gc.Execution.GitTransportPolicyReason = tr.PolicyReason
+		gc.Execution.GitTransportErrorClass = tr.ErrorClass
+		gc.Execution.GitTransportCommand = tr.Command
+		gc.Execution.GitTransportExitCode = int64(tr.ExitCode)
+
+		data["git_transport_cause"] = gc.Execution.GitTransportCause
+		if tr.Stage != "" {
+			data["git_transport_stage"] = tr.Stage
+		}
+		if tr.Destination != "" {
+			data["git_transport_destination"] = tr.Destination
+		}
+		if gc.Execution.GitTransportPort != "" {
+			data["git_transport_port"] = gc.Execution.GitTransportPort
+		}
+		if tr.PolicyReason != "" {
+			data["git_transport_policy_reason"] = tr.PolicyReason
+		}
+		if tr.ErrorClass != "" {
+			data["git_transport_error_class"] = tr.ErrorClass
+		}
+		if tr.Command != "" {
+			data["git_transport_command"] = tr.Command
+		}
+		data["git_transport_exit_code"] = gc.Execution.GitTransportExitCode
+		return
+	}
+}
+
 // observeSandboxRefusals publishes what the kernel refused, grouped by the
 // capability whose rule would admit it. Refused paths carry the grant each
-// layer's recovery would request; control-plane paths have none.
+// layer's recovery would request, including eligible exact protected files.
 func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusals) {
 	for _, refusal := range refusals.Refusals {
 		switch refusal.Recovery {
@@ -78,35 +198,27 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			// Filesystem layers and their grants are grouped below.
 		}
 	}
-	var ordinary confine.SandboxRefusals
-	for _, refusal := range refusals.Refusals {
-		if refusal.Layer != confine.FloorSharedTemp {
-			ordinary.Refusals = append(ordinary.Refusals, refusal)
-		}
-	}
 	for _, path := range refusals.Paths(confine.AccessWrite) {
-		if path.Layer.Recovery().Terminal() {
+		if path.Grant == "" && path.Layer.Recovery().Terminal() {
 			gc.Refusals.RefusedTerminalWritePaths = append(gc.Refusals.RefusedTerminalWritePaths, path.Path)
 			continue
 		}
 		gc.Refusals.RefusedWritePaths = append(gc.Refusals.RefusedWritePaths, path.Path)
-		if path.Layer != confine.FloorSharedTemp {
-			gc.Refusals.OrdinaryWritePaths = append(gc.Refusals.OrdinaryWritePaths, path.Path)
-		}
+		gc.Refusals.OrdinaryWritePaths = append(gc.Refusals.OrdinaryWritePaths, path.Path)
 	}
 	for _, path := range refusals.Paths(confine.AccessRead) {
 		if path.Layer == confine.FloorReadCredentialStore {
 			gc.Refusals.RefusedCredentialStorePaths = appendUnique(gc.Refusals.RefusedCredentialStorePaths, path.Path)
 			continue
 		}
-		if path.Layer.Recovery().Terminal() {
+		if path.Grant == "" && path.Layer.Recovery().Terminal() {
 			gc.Refusals.RefusedTerminalReadPaths = append(gc.Refusals.RefusedTerminalReadPaths, path.Path)
 			continue
 		}
 		gc.Refusals.RefusedReadPaths = append(gc.Refusals.RefusedReadPaths, path.Path)
 	}
 	gc.Refusals.RefusedWriteGrants = refusals.Grants(confine.AccessWrite)
-	gc.Refusals.OrdinaryWriteGrants = ordinary.Grants(confine.AccessWrite)
+	gc.Refusals.OrdinaryWriteGrants = gc.Refusals.RefusedWriteGrants
 	gc.Refusals.RefusedReadGrants = refusals.Grants(confine.AccessRead)
 }
 
@@ -253,6 +365,15 @@ func ObserveGitNoRepositoryOnWriteLeg(gc *oar.GuardContext, raised guidance.Tool
 	}
 	gc.Source.GitNoRepositoryOnWriteLeg = true
 	gc.PutRejectData(toolrejection.GitNoRepositoryOnWriteLegCode, raised.FeedbackFor(toolrejection.GitNoRepositoryOnWriteLegCode).Details)
+}
+
+// ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
+// post-tool policy.
+func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(toolrejection.GrepStoppedFilesCode) {
+		return
+	}
+	gc.PutRejectData(toolrejection.GrepStoppedFilesCode, raised.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details)
 }
 
 // ObserveHTTPRequestWebPage publishes a web page http_request delivered and

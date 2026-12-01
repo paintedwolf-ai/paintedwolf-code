@@ -19,10 +19,14 @@ const maxCommandLedgerLineRunes = 64
 // WaitSchemaAllowsProcessDone reports whether a projected wait tool schema
 // accepts until_complete with conditions[].handles and conditions[].kind == "process_done".
 func WaitSchemaAllowsProcessDone(waitSchema map[string]any) bool {
+	return waitSchemaAllowsCondition(waitSchema, "process_done")
+}
+
+func waitSchemaAllowsCondition(waitSchema map[string]any, condition string) bool {
 	return waitSchema != nil &&
 		toolschema.SchemaAcceptsField(waitSchema, "until_complete") &&
 		toolschema.SchemaAcceptsField(waitSchema, "conditions.handles") &&
-		toolschema.SchemaAcceptsEnumValue(waitSchema, "conditions.kind", "process_done")
+		toolschema.SchemaAcceptsEnumValue(waitSchema, "conditions.kind", condition)
 }
 
 // RenderCommandJobsBlock renders the host ledger of command jobs and held calls
@@ -41,10 +45,14 @@ func RenderCommandJobsBlock(
 	if renderer == nil || !reader.Valid() || len(jobs)+len(held) == 0 {
 		return ""
 	}
-	waitProcessDoneAllowed := slices.Contains(reader.Offered(), "wait") && WaitSchemaAllowsProcessDone(projectedWaitSchema)
+	offered := reader.Offered()
+	waitOffered := slices.Contains(offered, "wait")
+	vars := commandJobsVars(jobs, held, now, waitOffered && WaitSchemaAllowsProcessDone(projectedWaitSchema))
+	vars["wait_watch_match_allowed"] = waitOffered && waitSchemaAllowsCondition(projectedWaitSchema, "watch_match")
+	vars["watch_control_offered"] = slices.Contains(offered, "watch_control")
 	block, err := anchor.RenderInformWithReader(
 		ctx, anchor.InjectCommandJobs, anchor.MatchContext{Surface: surface, SessionID: sessionID},
-		renderer, reader, commandJobsVars(jobs, held, now, waitProcessDoneAllowed),
+		renderer, reader, vars,
 	)
 	if err != nil {
 		return ""
@@ -56,7 +64,7 @@ func RenderCommandJobsBlock(
 // which kinds are present, so each sentence is conditioned on its own state.
 func commandJobsVars(jobs []bgprocess.JobSnapshot, held []heldcall.Running, now time.Time, waitProcessDoneAllowed bool) map[string]any {
 	rows := make([]map[string]any, 0, len(jobs)+len(held))
-	running, exited := false, false
+	running, exited, watched, unwatchedWait := false, false, false, false
 	for _, job := range jobs {
 		row := map[string]any{"handle": job.Handle, "origin_tool": job.OriginTool, "exited": job.Exited}
 		if len(job.Stages) > 0 {
@@ -73,6 +81,12 @@ func commandJobsVars(jobs []bgprocess.JobSnapshot, held []heldcall.Running, now 
 		if job.Timeout > 0 {
 			row["deadline_in"] = max(job.StartedAt.Add(job.Timeout).Sub(now).Round(time.Second), 0).String()
 		}
+		if wh := strings.TrimSpace(job.WatchHandle); wh != "" {
+			row["watch_handle"] = wh
+			watched = true
+		} else {
+			unwatchedWait = true
+		}
 		rows = append(rows, row)
 	}
 	for _, call := range held {
@@ -80,12 +94,15 @@ func commandJobsVars(jobs []bgprocess.JobSnapshot, held []heldcall.Running, now 
 			"handle": call.Handle, "mode": "held", "origin_tool": call.Tool,
 			"elapsed": call.Elapsed.Round(time.Second).String(),
 		})
+		unwatchedWait = true
 	}
 	return map[string]any{
 		"jobs":                      rows,
 		"has_running":               running,
 		"has_exited":                exited,
 		"has_held":                  len(held) > 0,
+		"has_watched":               watched,
+		"has_unwatched_wait":        unwatchedWait,
 		"wait_process_done_allowed": waitProcessDoneAllowed,
 	}
 }

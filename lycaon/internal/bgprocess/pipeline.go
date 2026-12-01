@@ -76,12 +76,14 @@ func (r *Registry) StartPipeline(ctx context.Context, spec PipelineSpec) (string
 			toolCallID: strings.TrimSpace(spec.ToolCallID),
 		},
 		processConfinementState: processConfinementState{
-			isCheck:  spec.IsCheck,
-			cwd:      spec.Cwd,
-			runID:    strings.TrimSpace(spec.RunID),
-			runKey:   runKey,
-			boundary: confine.BoundaryOf(req.Launch.Confinement),
-			facts:    spec.Facts,
+			isCheck:       spec.IsCheck,
+			cwd:           spec.Cwd,
+			runID:         strings.TrimSpace(spec.RunID),
+			userIntentID:  strings.TrimSpace(spec.UserIntentID),
+			workflowRunID: strings.TrimSpace(spec.WorkflowRunID),
+			runKey:        runKey,
+			boundary:      confine.BoundaryOf(req.Launch.Confinement),
+			facts:         spec.Facts,
 		},
 	}
 	if proc.RootSessionID == "" {
@@ -200,6 +202,14 @@ type streamWriter struct {
 
 func (w streamWriter) Write(p []byte) (int, error) {
 	cursor := w.proc.buffer.Append(w.stream, p)
+	if w.publish != nil && len(p) > 0 {
+		w.publish(context.Background(), w.proc, w.stream, cursor)
+	}
+	return len(p), nil
+}
+
+func (w streamWriter) WriteHost(p []byte) (int, error) {
+	cursor := w.proc.buffer.AppendWithOrigin(w.stream, p, true)
 	if w.publish != nil && len(p) > 0 {
 		w.publish(context.Background(), w.proc, w.stream, cursor)
 	}

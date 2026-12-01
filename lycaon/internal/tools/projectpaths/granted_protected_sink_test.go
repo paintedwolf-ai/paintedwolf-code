@@ -259,7 +259,7 @@ func TestReleasedGrantOwnerDoesNotReplaceCurrentPathAuthority(t *testing.T) {
 // Access prepared for a file-change review alone does not authorise a change
 // that review will not see; access a person granted does.
 func TestReliesOnPreparedAccessOnlyWithoutAGrant(t *testing.T) {
-	abs := t.TempDir()
+	abs := canon(t, t.TempDir())
 	grant := hitl.GrantedPathDelta{Path: grantedpath.Normalize(abs), Write: true}
 	review := func(context.Context, []tools.FileChange) error { return nil }
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session-1"}}

@@ -200,7 +200,7 @@ func coordinatorKicksNameOnlyOffered(r *invariants.Run) {
 	r.Must(err)
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	r.Must(err)
-	sweep := newKickSweep(stock(r), hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
+	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
 	sweep.envelopes = canonicalKickEnvelope
 	r.Must(sweep.coordinatorKicks(context.Background(), anchorReg, informKickIDs(anchorReg, "coordinator-", "session-agent-enabled"), reps))
 	r.Expect(sweep.rendered, "coordinator kick renders")
@@ -282,7 +282,6 @@ func closeoutTurnReader(st hoststate.CoordinatorState, worker bool) (prompts.Rea
 		WebSearch:             st.WebSearch,
 		CommandExternalHidden: st.CommandExternalHidden,
 		SessionScratchDir:     st.SessionScratchDir,
-		SharedTempLocations:   st.SharedTempLocations,
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Offered:   visible,
@@ -303,7 +302,7 @@ func phaseKicksNameOnlyTheirSurface(r *invariants.Run) {
 	r.Must(err)
 	pairs, err := cachedCoordinatorPairs()
 	r.Must(err)
-	sweep := newKickSweep(stock(r), hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
+	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
 	r.Must(sweep.phaseKicks(context.Background(), reg, anchorReg, pairs))
 	r.Expect(sweep.rendered, "phase kick renders")
 }
@@ -319,7 +318,7 @@ func workerKicksNameOnlyOffered(r *invariants.Run) {
 	r.Must(err)
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	r.Must(err)
-	sweep := newKickSweep(stock(r), hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
+	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
 	sweep.envelopes = canonicalKickEnvelope
 	r.Must(sweep.workerKicks(context.Background(), anchorReg, informKickIDs(anchorReg, "worker-"), reps))
 	r.Expect(sweep.rendered, "worker kick renders")

@@ -56,6 +56,7 @@ components:
       - starting_workflow
       - awaiting_wake
       - deciding
+      - indexing_credentials
     EventEnvelope:
       $ref: event-envelope.generated.yaml#/components/schemas/EventEnvelope
     EventEnvelopeBase:
@@ -435,12 +436,47 @@ components:
             awaiting_wake, and what the client names rather than inferring a
             subject from the sleep reason. A parked command's lease subscribes
             to program_done, which only the host arms.
+        wait_delivery:
+          $ref: events.yaml#/components/schemas/WaitDeliveryState
+          description: Host delivery phase for an awaiting_wake lease.
+        wait_handles:
+          type: array
+          items:
+            type: string
+          description: Exact handles selected by the host for this wait lease.
         decision_trigger:
           $ref: turn-load.yaml#/components/schemas/TurnLoadTrigger
           description: >-
             What asked the local decision engine. Present only on deciding,
             which the host opens only while an available engine is answering;
             the answer arrives as a turn_load event.
+        indexing:
+          x-go-pointer: true
+          $ref: events.yaml#/components/schemas/CredentialIndexingProgress
+          description: Present only on indexing_credentials.
+    WaitDeliveryState:
+      type: string
+      enum: [waiting, report_pending, delivering]
+    CredentialIndexingProgress:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [root_id, root_label, directories_visited, credential_files_read]
+      description: >-
+        One attached root's credential-file pass that a session waits on.
+        Counts cover the current pass and are observations, not a completion estimate.
+      properties:
+        root_id:
+          type: string
+          format: uuid
+        root_label:
+          type: string
+        directories_visited:
+          type: integer
+          minimum: 0
+        credential_files_read:
+          type: integer
+          minimum: 0
     ToolProgress:
       x-go-generate: true
       type: object
@@ -504,6 +540,18 @@ components:
       - app_quit
       - worker_completed
       - worker_canceled
+    BackgroundProcessActivity:
+      x-go-generate: true
+      type: object
+      description: The settled command activity, including handled nonzero exits.
+      additionalProperties: false
+      required: [state, outcome]
+      properties:
+        state:
+          type: string
+          enum: [completed, failed, refused, interrupted]
+        outcome:
+          type: string
     BackgroundProcessEvent:
       x-go-generate: true
       type: object
@@ -537,6 +585,9 @@ components:
         exit_code:
           x-go-pointer: true
           type: integer
+        activity:
+          x-go-pointer: true
+          $ref: '#/components/schemas/BackgroundProcessActivity'
         termination_reason:
           $ref: '#/components/schemas/BackgroundProcessTerminationReason'
         truncated:
@@ -595,6 +646,9 @@ components:
         exit_code:
           x-go-pointer: true
           type: integer
+        activity:
+          x-go-pointer: true
+          $ref: '#/components/schemas/BackgroundProcessActivity'
         termination_reason:
           $ref: '#/components/schemas/BackgroundProcessTerminationReason'
     BackgroundProcessChunk:
@@ -643,6 +697,9 @@ components:
         exit_code:
           x-go-pointer: true
           type: integer
+        activity:
+          x-go-pointer: true
+          $ref: '#/components/schemas/BackgroundProcessActivity'
         termination_reason:
           $ref: '#/components/schemas/BackgroundProcessTerminationReason'
     BackgroundProcessStopResult:
@@ -1010,6 +1067,8 @@ components:
         id: {type: string, format: uuid}
         project_id: {type: string, format: uuid}
         workspace_id: {type: string, pattern: '^ws_[0-9a-f]{32}$'}
+        branch_id: {type: string, pattern: '^[a-zA-Z0-9:._-]*$'}
+        checkout_unavailable: {type: boolean}
         file_id: {type: string, format: uuid}
         root_id: {type: string, format: uuid}
         path: {type: string}

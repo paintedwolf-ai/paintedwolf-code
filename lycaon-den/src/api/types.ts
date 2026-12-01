@@ -64,6 +64,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/home-starts/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the Home start protocol and host binding */
+        get: operations["getHomeStartCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/home-starts/{launch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a Home submission */
+        get: operations["getHomeStart"];
+        /**
+         * Reserve or resume a Home submission
+         * @description Reserves the project, chat and first-prompt operation for a client launch id, then creates them in the background. A matching repeat returns the latest state and resumes unfinished work; different choices under the same id conflict.
+         */
+        put: operations["reserveHomeStart"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/home-starts/{launch_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a Home submission
+         * @description Before first-prompt admission, fences the start so it admits no prompt; a Stop that precedes its PUT reserves a stopped launch. After admission, stops only that first turn while it is still the chat's latest.
+         */
+        post: operations["stopHomeStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/home-starts/{launch_id}/reissue-first-prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reissue an unadmitted first prompt under a fresh operation
+         * @description Retires the named first-prompt operation and binds a fresh one to the same chat, unless the old one was already admitted. A repeat with the same ids returns the recorded outcome.
+         */
+        post: operations["reissueHomeStartFirstPrompt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions": {
         parameters: {
             query?: never;
@@ -4542,6 +4620,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{id}/git/repos/{repo_id}/worktrees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Registered worktree checkouts for one project repository
+         * @description Refreshes the inventory from Git so the returned checkout identities are available for subsequent operations.
+         */
+        get: operations["listGitWorktrees"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{id}/git/repos/{repo_id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Staged, unstaged, or commit-preview diff for one checkout */
+        get: operations["getGitDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{id}/git/repos/{repo_id}/stashes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Shared repository stash entries */
+        get: operations["listGitStashes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{id}/git/repos/{repo_id}/status": {
         parameters: {
             query?: never;
@@ -5637,6 +5769,180 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{id}/watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List agent watches and person-owned standing watches for a project */
+        get: operations["listProjectWatches"];
+        put?: never;
+        /** Create a person-owned standing watch in a project */
+        post: operations["createStandingWatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{id}/watches/{watch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one project watch for any owner */
+        get: operations["getProjectWatch"];
+        put?: never;
+        post?: never;
+        /** Delete a standing watch and its stored run history */
+        delete: operations["deleteStandingWatch"];
+        options?: never;
+        head?: never;
+        /** Edit a standing watch or take ownership of a disabled standing watch */
+        patch: operations["updateStandingWatch"];
+        trace?: never;
+    };
+    "/v1/projects/{id}/watches/{watch_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause a standing watch and discard pending or queued runs */
+        post: operations["pauseStandingWatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{id}/watches/{watch_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume a paused standing watch from the current time */
+        post: operations["resumeStandingWatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{id}/watches/{watch_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trigger an immediate standing-watch run ignoring the change gate */
+        post: operations["runStandingWatchNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{id}/watches/{watch_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List runs for a standing watch newest first */
+        get: operations["listWatchRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List agent watches owned by a session or its worker jobs */
+        get: operations["listWatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/watches/{watch_handle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect one session or worker watch without acknowledging pending matches */
+        get: operations["getWatch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Switch delivery mode on a live agent watch */
+        patch: operations["updateWatchDelivery"];
+        trace?: never;
+    };
+    "/v1/sessions/{id}/watches/{watch_handle}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel an agent watch or dismiss a standing-watch proposal */
+        post: operations["cancelWatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/watches/{watch_handle}/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep an agent watch as a person-owned standing watch or apply a replaces edit */
+        post: operations["keepWatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5659,6 +5965,11 @@ export interface components {
              * @description Stable identity of this install, derived from its public key. It survives restarts and store resets, and changes only when the host key is replaced.
              */
             host_id: string;
+            /**
+             * Format: uuid
+             * @description Identifies one running engine instance within this host installation.
+             */
+            boot_id?: string;
             /** @description Ed25519 public key of this host, standard base64 of the 32 key bytes. */
             host_public_key: string;
             /** @description Host product semver. */
@@ -6016,9 +6327,54 @@ export interface components {
             actions?: components["schemas"]["NoticeAction"][];
         };
         /** @enum {string} */
-        EventTopic: "session" | "message" | "worker" | "checkpoint" | "board" | "cost" | "llm" | "activity" | "oar" | "scan" | "providers" | "model_policy" | "settings" | "workflow" | "grounding" | "findings" | "progress" | "queue" | "project" | "project_background" | "process" | "preview" | "attention" | "cli_open" | "source_changed" | "source_operation" | "file_briefing" | "briefing" | "artifact" | "agent_presence" | "editor_document" | "preflight" | "turn_clock" | "turn_load" | "chat_vault" | "source_view";
+        WakeState: "received" | "queued" | "deferred" | "delivered" | "consumed" | "routed_to_wait" | "held" | "skipped" | "denied" | "dropped" | "superseded";
+        /** @enum {string} */
+        WakeReason: "worker_cycle" | "prompt_active" | "turn_blocked" | "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_terminal" | "non_actionable" | "batch_closed" | "turn_rearm" | "no_request" | "loop_disabled" | "wrong_session_role" | "escalated" | "policy_denied" | "stale_batch" | "precedence_busy" | "job_terminal" | "budget_exhausted" | "session_closed" | "session_missing" | "no_active_run" | "lookup_failed" | "prompt_interrupted" | "user_stopped" | "rewound" | "turn_settled" | "defect";
+        /** @enum {string} */
+        TurnOutcomeKind: "completed" | "failed" | "canceled" | "refused";
+        /** @enum {string} */
+        TurnCancellationSource: "user" | "host" | "shutdown";
+        /** @enum {string} */
+        ContinuationAction: "plan_approval" | "workflow_start" | "workflow_resume" | "feedback" | "ask_answer";
+        /** @enum {string} */
+        ContinuationState: "pending" | "continued" | "held" | "finished" | "not_continued" | "failed";
+        /** @enum {string} */
+        ContinuationReason: "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_paused" | "workflow_canceled" | "workflow_completed" | "no_open_request" | "turn_budget_reached" | "run_inactive" | "session_closed" | "admission_denied" | "user_interrupted" | "action_interrupted" | "host_restarted";
+        /** @enum {string} */
+        HostContinuationFailure: "host_lookup_failed" | "host_invariant_failed";
+        ContinuationNotice: {
+            /** Format: uuid */
+            boot_id?: string;
+            /** Format: uuid */
+            session_id: string;
+            /** Format: int64 */
+            revision: number;
+            /** Format: uuid */
+            continuation_id?: string;
+            host_error?: components["schemas"]["SessionHostError"];
+        };
+        ActionContinuation: {
+            /** Format: uuid */
+            boot_id?: string;
+            /** Format: uuid */
+            continuation_id: string;
+            /** Format: uuid */
+            session_id: string;
+            action: components["schemas"]["ContinuationAction"];
+            state: components["schemas"]["ContinuationState"];
+            reason?: components["schemas"]["ContinuationReason"];
+            /** Format: uuid */
+            turn_id?: string;
+            failure_code?: components["schemas"]["HostContinuationFailure"] | components["schemas"]["NoticeCode"];
+            /** Format: date-time */
+            opened_at: string;
+            /** Format: date-time */
+            resolved_at?: string;
+        };
+        /** @enum {string} */
+        EventTopic: "session" | "message" | "worker" | "checkpoint" | "board" | "cost" | "llm" | "continuation_notice" | "continuation" | "activity" | "oar" | "scan" | "providers" | "model_policy" | "settings" | "workflow" | "grounding" | "findings" | "progress" | "queue" | "project" | "project_background" | "process" | "preview" | "attention" | "cli_open" | "source_changed" | "source_operation" | "file_briefing" | "briefing" | "artifact" | "agent_presence" | "editor_document" | "preflight" | "turn_clock" | "turn_load" | "chat_vault" | "source_view" | "watch.updated" | "watch_run.updated";
         /** @description Topic-discriminated EventHub SSE envelope. */
-        EventEnvelope: components["schemas"]["EventEnvelopeSession"] | components["schemas"]["EventEnvelopeMessage"] | components["schemas"]["EventEnvelopeWorker"] | components["schemas"]["EventEnvelopeCheckpoint"] | components["schemas"]["EventEnvelopeBoard"] | components["schemas"]["EventEnvelopeCost"] | components["schemas"]["EventEnvelopeLlm"] | components["schemas"]["EventEnvelopeActivity"] | components["schemas"]["EventEnvelopeOar"] | components["schemas"]["EventEnvelopeScan"] | components["schemas"]["EventEnvelopeProviders"] | components["schemas"]["EventEnvelopeModelPolicy"] | components["schemas"]["EventEnvelopeSettings"] | components["schemas"]["EventEnvelopeWorkflow"] | components["schemas"]["EventEnvelopeGrounding"] | components["schemas"]["EventEnvelopeFindings"] | components["schemas"]["EventEnvelopeProgress"] | components["schemas"]["EventEnvelopeQueue"] | components["schemas"]["EventEnvelopeProject"] | components["schemas"]["EventEnvelopeProjectBackground"] | components["schemas"]["EventEnvelopeProcess"] | components["schemas"]["EventEnvelopePreview"] | components["schemas"]["EventEnvelopeAttention"] | components["schemas"]["EventEnvelopeCliOpen"] | components["schemas"]["EventEnvelopeSourceChanged"] | components["schemas"]["EventEnvelopeSourceOperation"] | components["schemas"]["EventEnvelopeFileBriefing"] | components["schemas"]["EventEnvelopeBriefing"] | components["schemas"]["EventEnvelopeArtifact"] | components["schemas"]["EventEnvelopeAgentPresence"] | components["schemas"]["EventEnvelopeEditorDocument"] | components["schemas"]["EventEnvelopePreflight"] | components["schemas"]["EventEnvelopeTurnClock"] | components["schemas"]["EventEnvelopeTurnLoad"] | components["schemas"]["EventEnvelopeChatVault"] | components["schemas"]["EventEnvelopeSourceView"];
+        EventEnvelope: components["schemas"]["EventEnvelopeSession"] | components["schemas"]["EventEnvelopeMessage"] | components["schemas"]["EventEnvelopeWorker"] | components["schemas"]["EventEnvelopeCheckpoint"] | components["schemas"]["EventEnvelopeBoard"] | components["schemas"]["EventEnvelopeCost"] | components["schemas"]["EventEnvelopeLlm"] | components["schemas"]["EventEnvelopeContinuationNotice"] | components["schemas"]["EventEnvelopeContinuation"] | components["schemas"]["EventEnvelopeActivity"] | components["schemas"]["EventEnvelopeOar"] | components["schemas"]["EventEnvelopeScan"] | components["schemas"]["EventEnvelopeProviders"] | components["schemas"]["EventEnvelopeModelPolicy"] | components["schemas"]["EventEnvelopeSettings"] | components["schemas"]["EventEnvelopeWorkflow"] | components["schemas"]["EventEnvelopeGrounding"] | components["schemas"]["EventEnvelopeFindings"] | components["schemas"]["EventEnvelopeProgress"] | components["schemas"]["EventEnvelopeQueue"] | components["schemas"]["EventEnvelopeProject"] | components["schemas"]["EventEnvelopeProjectBackground"] | components["schemas"]["EventEnvelopeProcess"] | components["schemas"]["EventEnvelopePreview"] | components["schemas"]["EventEnvelopeAttention"] | components["schemas"]["EventEnvelopeCliOpen"] | components["schemas"]["EventEnvelopeSourceChanged"] | components["schemas"]["EventEnvelopeSourceOperation"] | components["schemas"]["EventEnvelopeFileBriefing"] | components["schemas"]["EventEnvelopeBriefing"] | components["schemas"]["EventEnvelopeArtifact"] | components["schemas"]["EventEnvelopeAgentPresence"] | components["schemas"]["EventEnvelopeEditorDocument"] | components["schemas"]["EventEnvelopePreflight"] | components["schemas"]["EventEnvelopeTurnClock"] | components["schemas"]["EventEnvelopeTurnLoad"] | components["schemas"]["EventEnvelopeChatVault"] | components["schemas"]["EventEnvelopeSourceView"] | components["schemas"]["EventEnvelopeWatchUpdated"] | components["schemas"]["EventEnvelopeWatchRunUpdated"];
         /** @description One transcript row change. message is always the full post-write row: apply it as a whole-row snapshot ordered by seq, never a field merge onto a cached row — an absent field means the row no longer has it. */
         MessageEvent: {
             /** Format: uuid */
@@ -6138,14 +6494,26 @@ export interface components {
             progress?: components["schemas"]["ToolProgress"];
             /** @description Subscriptions that will end an awaiting_wake lease, in the host's own vocabulary (timer, next_worker_done, process_done, …). Present only on awaiting_wake, and what the client names rather than inferring a subject from the sleep reason. A parked command's lease subscribes to program_done, which only the host arms. */
             wait_triggers?: string[];
+            /** @description Host delivery phase for an awaiting_wake lease. */
+            wait_delivery?: components["schemas"]["WaitDeliveryState"];
+            /** @description Exact handles selected by the host for this wait lease. */
+            wait_handles?: string[];
             /** @description What asked the local decision engine. Present only on deciding, which the host opens only while an available engine is answering; the answer arrives as a turn_load event. */
             decision_trigger?: components["schemas"]["TurnLoadTrigger"];
+            /** @description Present only on indexing_credentials. */
+            indexing?: components["schemas"]["CredentialIndexingProgress"];
         };
         /**
          * @description Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.
          * @enum {string}
          */
         BackgroundProcessTerminationReason: "exited" | "timed_out" | "stopped_by_agent" | "stopped_by_user" | "chat_deleted" | "project_deleted" | "root_detached" | "app_quit" | "worker_completed" | "worker_canceled";
+        /** @description The settled command activity, including handled nonzero exits. */
+        BackgroundProcessActivity: {
+            /** @enum {string} */
+            state: "completed" | "failed" | "refused" | "interrupted";
+            outcome: string;
+        };
         BackgroundProcessEvent: {
             process_id: string;
             /** Format: uuid */
@@ -6159,6 +6527,7 @@ export interface components {
             end_offset: number;
             running: boolean;
             exit_code?: number;
+            activity?: components["schemas"]["BackgroundProcessActivity"];
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
             truncated?: boolean;
             /** @description Replace previously projected text instead of appending it. */
@@ -6170,6 +6539,7 @@ export interface components {
             running: boolean;
             stages?: components["schemas"]["BackgroundProcessStage"][];
             exit_code?: number;
+            activity?: components["schemas"]["BackgroundProcessActivity"];
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
         };
         BackgroundProcessStage: {
@@ -6201,6 +6571,7 @@ export interface components {
             /** @description Earlier output was evicted from the host buffer or cut from this snapshot. */
             truncated?: boolean;
             exit_code?: number;
+            activity?: components["schemas"]["BackgroundProcessActivity"];
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
         };
         /** @description Read-only live page mirror (CDP screencast frames + driven-action overlay). Frames ride the authenticated host SSE channel; Den never forwards input. */
@@ -6385,6 +6756,8 @@ export interface components {
             /** Format: uuid */
             project_id: string;
             workspace_id: string;
+            branch_id?: string;
+            checkout_unavailable?: boolean;
             /** Format: uuid */
             file_id: string;
             /** Format: uuid */
@@ -6652,6 +7025,11 @@ export interface components {
             source_workflow_id?: string;
         };
         Blueprint: {
+            /**
+             * Format: uuid
+             * @description Outcome of the continuing action that produced this response.
+             */
+            continuation_id?: string;
             /** Format: uuid */
             id: string;
             /** Format: uuid */
@@ -6733,13 +7111,6 @@ export interface components {
              * @enum {string}
              */
             kind: "draft" | "attached";
-            /** @description Whether agents work in this folder. The host derives it from the standing write-root check on current facts. A folder that is not admitted stays attached for the editor only; agents, tools, subprocesses and project policy never see it. */
-            admitted: boolean;
-            /**
-             * @description Why agents do not work in this folder; null when admitted. write_root_under_secret_store: the folder is inside the engine's state, key material or a credential store. write_root_contains_control_plane: the folder contains the engine's state.
-             * @enum {string|null}
-             */
-            admission_code: "write_root_under_secret_store" | "write_root_contains_control_plane" | null;
         };
         CreateProjectRootInput: {
             path: string;
@@ -6992,6 +7363,15 @@ export interface components {
             receipt_id?: string;
             exit_code?: number;
         };
+        /** @enum {string} */
+        BriefingFailureStage: "queue" | "admission" | "evidence_reconciliation" | "screening" | "generation" | "parse";
+        /** @enum {string} */
+        BriefingFailureKind: "unavailable_generator" | "slot_busy" | "queue_expired" | "screening_failed" | "deadline_exceeded" | "canceled" | "provider_failed" | "empty_output" | "malformed_output";
+        BriefingSectionFailure: {
+            section_id: string;
+            stage: components["schemas"]["BriefingFailureStage"];
+            kind: components["schemas"]["BriefingFailureKind"];
+        };
         BriefingSnapshot: {
             /** @enum {string} */
             profile_id: "source_step" | "tool_activity" | "worker_result";
@@ -7020,6 +7400,8 @@ export interface components {
             result?: components["schemas"]["BriefingResult"];
             /** @description Sections an active attempt is still producing, in profile order. */
             pending_sections: string[];
+            /** @description Typed failures from the latest failed attempt, in profile order. */
+            section_failures: components["schemas"]["BriefingSectionFailure"][];
             /** @enum {string} */
             regenerate_outcome?: "inputs_unchanged" | "started";
             linked_intent?: components["schemas"]["BriefingLinkedIntent"];
@@ -8014,6 +8396,8 @@ export interface components {
             versions: components["schemas"]["DraftVersion"][];
         };
         PromptRequest: {
+            /** Format: uuid */
+            recovery_continuation_id?: string;
             /** @description Bind or upgrade the session mode at admission. */
             mode?: components["schemas"]["SessionMode"];
             /**
@@ -8221,6 +8605,8 @@ export interface components {
             /** @description Replay boundary captured before the snapshot was read */
             event_cursor: string;
             session: components["schemas"]["Session"];
+            continuation_notice?: components["schemas"]["ContinuationNotice"];
+            continuations?: components["schemas"]["ActionContinuation"][];
             /** @description Current host work leases for this session. Omitted when no leases remain. */
             activities?: components["schemas"]["ActivityEvent"][];
             transcript: components["schemas"]["SessionTranscriptPage"];
@@ -9175,10 +9561,21 @@ export interface components {
             root_id: string;
             /** @description Path relative to that project root; empty when root_id is empty. */
             root_relative_path: string;
+            /** @description Previous repo-toplevel-relative path when renamed or copied. */
+            old_path?: string;
+            /**
+             * Format: uuid
+             * @description Project root containing old_path when renamed or copied.
+             */
+            old_root_id?: string;
+            /** @description Previous path relative to old_root_id when renamed or copied. */
+            old_root_relative_path?: string;
         };
         GitStatusSummary: {
             available: boolean;
             repo_id: string;
+            /** Format: uuid */
+            worktree_id?: string;
             root_ids: string[];
             /**
              * Format: uint64
@@ -9188,7 +9585,9 @@ export interface components {
             /** @description True while a newer generation is loading behind these values. The values remain usable. */
             refreshing: boolean;
             branch?: string;
+            head_sha?: string;
             head_short?: string;
+            detached?: boolean;
             upstream?: string;
             ahead: number;
             behind: number;
@@ -9199,6 +9598,8 @@ export interface components {
         };
         GitChangesPage: {
             repo_id: string;
+            /** Format: uuid */
+            worktree_id?: string;
             /** Format: uint64 */
             revision: number;
             /** @description True while a newer generation is loading behind this page. The page still answers for its own revision. */
@@ -9208,6 +9609,9 @@ export interface components {
         };
         GitMutationResult: {
             repo_id: string;
+            /** Format: uuid */
+            worktree_id?: string;
+            head_sha?: string;
             /** Format: uint64 */
             revision: number;
             refreshing: boolean;
@@ -9242,12 +9646,15 @@ export interface components {
             current: boolean;
         };
         GitBranchesView: {
+            /** Format: uuid */
+            worktree_id?: string;
             branches: components["schemas"]["GitBranchEntry"][];
         };
         GitCheckoutRequest: {
             branch: string;
             /** @description Create the branch (checkout -b) before switching. */
             create?: boolean;
+            expected_head?: string;
         };
         GitInitRequest: {
             /**
@@ -9258,13 +9665,26 @@ export interface components {
         };
         GitCommitRequest: {
             message: string;
-            /** @description Paths to stage; all changes are staged when omitted. */
+            /** @description Paths to stage; all changes are staged when omitted unless staged_only is true. */
             paths?: string[];
+            /** @description Commit only changes already staged in the checkout index. */
+            staged_only?: boolean;
+            expected_head?: string;
+            /** Format: uint64 */
+            expected_revision?: number;
         };
         GitStashRequest: {
+            /** @enum {string} */
+            action?: "push" | "apply" | "pop" | "drop";
+            ref?: string;
+            reinstate_index?: boolean;
+            expected_head?: string;
             message?: string;
         };
         GitCommitMessageResponse: {
+            /** Format: uuid */
+            worktree_id?: string;
+            head_sha?: string;
             message: string;
         };
         /** @description One chat's worktree binding. When bound is false, every other field is absent or zero except session_id. State is absent when unbound. */
@@ -9273,6 +9693,8 @@ export interface components {
             bound: boolean;
             /** Format: uuid */
             session_id: string;
+            /** Format: uuid */
+            worktree_id?: string;
             /** @description The bound repository's derived id. */
             repo_id?: string;
             /** @description The repository's label, for copy. */
@@ -9319,6 +9741,83 @@ export interface components {
             repo_id: string;
             /** @description New branch the worktree checks out. */
             branch: string;
+        };
+        GitWorktreeEntry: {
+            /** Format: uuid */
+            worktree_id: string;
+            /** @enum {string} */
+            kind: "primary" | "linked";
+            path: string;
+            branch?: string;
+            base_branch?: string;
+            head_sha?: string;
+            head_short?: string;
+            detached: boolean;
+            locked: boolean;
+            lock_reason?: string;
+            prunable: boolean;
+            prune_reason?: string;
+            available: boolean;
+            managed: boolean;
+            is_project_checkout: boolean;
+            bound_to_session: boolean;
+            created_by_chat: boolean;
+            used_by_chat: boolean;
+            worker_ids: string[];
+            /** Format: date-time */
+            last_activity_at?: string;
+            status_cached: boolean;
+            dirty?: boolean;
+            staged_count?: number;
+            unstaged_count?: number;
+            changed_count?: number;
+            ahead?: number;
+            behind?: number;
+        };
+        GitWorktreesView: {
+            repo_id: string;
+            /** Format: uuid */
+            project_checkout_id?: string;
+            /** Format: uuid */
+            bound_worktree_id?: string;
+            worktrees: components["schemas"]["GitWorktreeEntry"][];
+        };
+        GitDiffStatItem: {
+            path: string;
+            insertions: number;
+            deletions: number;
+            untracked?: boolean;
+            /** Format: uuid */
+            root_id: string;
+            root_relative_path: string;
+            old_path?: string;
+            /** Format: uuid */
+            old_root_id?: string;
+            old_root_relative_path?: string;
+            before_blob_oid?: string;
+            after_blob_oid?: string;
+            after_sha256?: string;
+        };
+        GitDiffView: {
+            repo_id: string;
+            /** Format: uuid */
+            worktree_id?: string;
+            /** @enum {string} */
+            mode: "unstaged" | "staged" | "commit";
+            head_sha?: string;
+            patch: string;
+            files: components["schemas"]["GitDiffStatItem"][];
+        };
+        GitStashEntry: {
+            ref: string;
+            oid: string;
+            subject: string;
+        };
+        GitStashesView: {
+            repo_id: string;
+            /** Format: uuid */
+            worktree_id?: string;
+            stashes: components["schemas"]["GitStashEntry"][];
         };
         GroundingEvent: {
             /** Format: uuid */
@@ -10163,6 +10662,7 @@ export interface components {
             /** @enum {string} */
             credential_source?: "none" | "stored" | "environment";
             credential_slot?: string;
+            credential_rejected?: components["schemas"]["WebResearchCredentialRejection"];
             /** @description Catalog flag — when true, endpoint may use http and private/LAN addresses (still blocking loopback and link-local metadata). */
             allow_private_endpoint?: boolean;
             config?: {
@@ -10783,6 +11283,11 @@ export interface components {
             created_by?: string;
         };
         WorkflowRun: {
+            /**
+             * Format: uuid
+             * @description Outcome of the continuing action that produced this response.
+             */
+            continuation_id?: string;
             /** Format: uuid */
             id: string;
             /** Format: uuid */
@@ -10866,11 +11371,314 @@ export interface components {
                 [key: string]: components["schemas"]["WorkflowTemplateParameter"];
             };
         };
+        WatchCalendarSchedule: {
+            days: ("every_day" | "weekdays" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
+            times: string[];
+        };
+        WatchCondition: {
+            /** @enum {string} */
+            kind: "process_done" | "process_output" | "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "worker_decision_needed" | "worker_failed" | "scan_done" | "http_ready" | "port_ready" | "timer" | "file_change" | "git_ref";
+            process_id?: string;
+            /** Format: int64 */
+            cursor?: number;
+            url?: string;
+            host?: string;
+            port?: number;
+            /** Format: int64 */
+            delay_ms?: number;
+            at?: string;
+            /** Format: int64 */
+            every_minutes?: number;
+            calendar?: components["schemas"]["WatchCalendarSchedule"];
+            root_id?: string;
+            path?: string;
+            glob?: string;
+            include_own?: boolean;
+            ref?: string;
+        };
+        WatchGate: {
+            /** @enum {string} */
+            kind: "git_ref" | "file_change";
+            root_id?: string;
+            path?: string;
+            glob?: string;
+            ref?: string;
+        };
+        StandingWatchTarget: {
+            /** @enum {string} */
+            kind: "new_chat" | "existing_chat";
+            /** Format: uuid */
+            session_id?: string;
+        };
+        StandingWatchOrigin: {
+            /** Format: uuid */
+            session_id: string;
+            handle: string;
+        };
+        AgentStandingDraft: {
+            name: string;
+            prompt: string;
+            /** Format: uuid */
+            replaces?: string;
+        };
+        OverlappingStandingWatch: {
+            /** Format: uuid */
+            watch_id: string;
+            name: string;
+            /** @enum {string} */
+            state: "enabled" | "paused";
+            condition_summary: string;
+        };
+        AgentWatchReceipt: {
+            handle: string;
+            /** @enum {string} */
+            state: "live" | "terminal";
+            /** @enum {string} */
+            terminal_outcome?: "completed" | "canceled" | "dismissed" | "kept" | "expired" | "source_lost" | "stopped" | "owner_ended";
+            /** Format: uuid */
+            standing_watch_id?: string;
+            matched_kind?: string;
+            /** Format: int64 */
+            occurrence?: number;
+            detail?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            recorded_at?: string;
+        };
+        AgentWatch: {
+            /** Format: uuid */
+            watch_id: string;
+            handle: string;
+            /** @enum {string} */
+            owner_kind: "session" | "job";
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            session_id: string;
+            /** Format: uuid */
+            worker_id?: string;
+            source_process_id?: string;
+            label?: string;
+            conditions: components["schemas"]["WatchCondition"][];
+            condition_summary: string;
+            /** @enum {string} */
+            delivery: "collect" | "wake";
+            repeat: boolean;
+            derived: boolean;
+            keepable: boolean;
+            /** @enum {string} */
+            state: "live" | "terminal";
+            /** @enum {string} */
+            terminal_outcome?: "completed" | "canceled" | "dismissed" | "kept" | "expired" | "source_lost" | "stopped" | "owner_ended";
+            standing_draft?: components["schemas"]["AgentStandingDraft"];
+            overlapping_standing?: components["schemas"]["OverlappingStandingWatch"][];
+            final_receipt?: components["schemas"]["AgentWatchReceipt"];
+            revision: number;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        WatchRun: {
+            /** Format: uuid */
+            run_id: string;
+            /** Format: uuid */
+            watch_id: string;
+            watch_name: string;
+            /** Format: uuid */
+            project_id: string;
+            /** @enum {string} */
+            status: "pending" | "queued" | "running" | "waiting_for_owner" | "completed" | "failed" | "fenced" | "canceled" | "skipped_overlap" | "skipped_unchanged" | "skipped_daily_cap" | "skipped_busy" | "missed";
+            /** Format: date-time */
+            scheduled_at: string;
+            /** Format: uuid */
+            session_id?: string;
+            missed_count: number;
+            condition_detail?: {
+                [key: string]: unknown;
+            };
+            /** Format: int64 */
+            spend_limit_nano_usd: number;
+            allow_unpriced: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** Format: date-time */
+            ended_at?: string | null;
+        };
+        StandingWatch: {
+            /** Format: uuid */
+            watch_id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            owner_person_id: string;
+            name: string;
+            prompt: string;
+            conditions: components["schemas"]["WatchCondition"][];
+            condition_summary: string;
+            gate?: components["schemas"]["WatchGate"];
+            min_gap_minutes: number;
+            target: components["schemas"]["StandingWatchTarget"];
+            workflow_id: string;
+            /** @description Model override. An empty value uses the project model when the watch runs. */
+            model_id: string;
+            /** Format: int64 */
+            run_spend_limit_nano_usd: number;
+            allow_unpriced: boolean;
+            daily_run_cap: number;
+            time_zone: string;
+            /** @enum {string} */
+            state: "enabled" | "paused" | "disabled" | "completed";
+            /** @enum {string|null} */
+            state_reason?: "person" | "consecutive_failures" | "target_unavailable" | "owner_access_revoked" | null;
+            kept_from?: components["schemas"]["StandingWatchOrigin"];
+            /** Format: date-time */
+            next_run_at?: string | null;
+            last_outcome?: string;
+            active_run?: components["schemas"]["WatchRun"];
+            recent_runs?: components["schemas"]["WatchRun"][];
+            revision: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ProjectWatch: {
+            /** Format: uuid */
+            watch_id: string;
+            /** @enum {string} */
+            owner_kind: "session" | "job" | "person";
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            session_id?: string;
+            handle?: string;
+            revision: number;
+            agent_watch?: components["schemas"]["AgentWatch"];
+            standing_watch?: components["schemas"]["StandingWatch"];
+        };
+        ProjectWatchListResponse: {
+            watches: components["schemas"]["ProjectWatch"][];
+            /** Format: int64 */
+            daily_spend_cap_nano_usd: number;
+            has_unpriced_standing_watch: boolean;
+            enabled_standing_total: number;
+        };
+        AgentWatchListResponse: {
+            watches: components["schemas"]["AgentWatch"][];
+        };
+        WatchRunListResponse: {
+            runs: components["schemas"]["WatchRun"][];
+            next_cursor?: string;
+        };
+        CreateStandingWatchRequest: {
+            name: string;
+            prompt: string;
+            conditions: components["schemas"]["WatchCondition"][];
+            gate?: components["schemas"]["WatchGate"];
+            min_gap_minutes?: number;
+            target?: components["schemas"]["StandingWatchTarget"];
+            workflow_id?: string;
+            model_id?: string;
+            /** Format: int64 */
+            run_spend_limit_nano_usd?: number;
+            allow_unpriced?: boolean;
+            daily_run_cap?: number;
+            time_zone?: string;
+        };
+        UpdateStandingWatchRequest: {
+            revision: number;
+            name?: string;
+            prompt?: string;
+            conditions?: components["schemas"]["WatchCondition"][];
+            gate?: components["schemas"]["WatchGate"];
+            clear_gate?: boolean;
+            min_gap_minutes?: number;
+            target?: components["schemas"]["StandingWatchTarget"];
+            workflow_id?: string;
+            model_id?: string;
+            /** Format: int64 */
+            run_spend_limit_nano_usd?: number;
+            allow_unpriced?: boolean;
+            daily_run_cap?: number;
+            time_zone?: string;
+            /** @enum {string} */
+            state?: "enabled" | "paused";
+        };
+        StandingWatchRevisionRequest: {
+            revision: number;
+        };
+        UpdateWatchDeliveryRequest: {
+            /** @enum {string} */
+            delivery: "collect" | "wake";
+        };
+        KeepWatchRequest: {
+            name?: string;
+            prompt?: string;
+            conditions?: components["schemas"]["WatchCondition"][];
+            gate?: components["schemas"]["WatchGate"];
+            min_gap_minutes?: number;
+            target?: components["schemas"]["StandingWatchTarget"];
+            workflow_id?: string;
+            model_id?: string;
+            /** Format: int64 */
+            run_spend_limit_nano_usd?: number;
+            allow_unpriced?: boolean;
+            daily_run_cap?: number;
+            time_zone?: string;
+            revision?: number;
+        };
+        KeepWatchResponse: {
+            standing_watch: components["schemas"]["StandingWatch"];
+            receipt: components["schemas"]["AgentWatchReceipt"];
+        };
+        CancelWatchResponse: {
+            watch: components["schemas"]["AgentWatch"];
+            receipt: components["schemas"]["AgentWatchReceipt"];
+        };
+        SessionStandingWatchOrigin: {
+            /** Format: uuid */
+            watch_id: string;
+            watch_name: string;
+            /** Format: uuid */
+            run_id: string;
+            deleted: boolean;
+        };
+        WatchEvent: {
+            /** @enum {string} */
+            action: "updated" | "deleted";
+            /** Format: uuid */
+            watch_id: string;
+            /** @enum {string} */
+            owner_kind: "session" | "job" | "person";
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            session_id?: string;
+            handle?: string;
+            revision: number;
+            watch?: components["schemas"]["ProjectWatch"];
+        };
+        WatchRunEvent: {
+            /** Format: uuid */
+            run_id: string;
+            /** Format: uuid */
+            watch_id: string;
+            /** Format: uuid */
+            project_id: string;
+            revision: number;
+            run: components["schemas"]["WatchRun"];
+        };
         /**
          * @description Closed machine-readable error identity emitted by the private Den-sidecar API.
          * @enum {string}
          */
-        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found";
+        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid";
         /** @enum {string} */
         NoticeAction: "open_ai_providers" | "retry_contribution_frame" | "prompt_retry" | "prompt_keep_going" | "prompt_rewind_and_retry";
         /** @enum {string} */
@@ -10987,6 +11795,91 @@ export interface components {
             probes: components["schemas"]["PreflightProbe"][];
             attachment_capabilities: components["schemas"]["AttachmentCapabilities"];
         };
+        /** @description What a client binds a Home submission to before replaying it. A changed store or person means saved launches belong to another host. */
+        HomeStartCapabilities: {
+            /**
+             * Format: int32
+             * @enum {integer}
+             */
+            protocol_version: 1;
+            /**
+             * Format: uuid
+             * @description Durable identity of this host store; survives restarts.
+             */
+            store_id: string;
+            /**
+             * Format: uuid
+             * @description The acting person.
+             */
+            person_id: string;
+        };
+        /** @description Immutable creation choices of one Home submission. The prompt itself is sent separately through the session prompt endpoint. */
+        HomeStartChoices: {
+            /** @description Initial chat mode. Defaults to Agent. */
+            mode?: components["schemas"]["SessionMode"];
+            /** @description Explicit coordinator provider for the chat. */
+            provider_id?: string;
+            /** @description Explicit coordinator model for the chat. */
+            model?: string;
+        };
+        HomeStartFirstPrompt: {
+            /**
+             * Format: uuid
+             * @description The only operation that may admit this chat's first prompt.
+             */
+            operation_id: string;
+            /** @description A durable prompt receipt exists for operation_id in the bound chat. */
+            admitted: boolean;
+            /**
+             * @description The receipt status once admitted.
+             * @enum {string}
+             */
+            status?: "queued" | "running" | "complete" | "failed" | "interrupted" | "canceled";
+        };
+        HomeStartFailure: {
+            /** @enum {string} */
+            code: "project_create_failed" | "session_create_failed" | "draft_workspace_occupied";
+            /** @description The same PUT resumes the failed step. */
+            resumable: boolean;
+        };
+        /** @description The caller's view of one Home submission. IDs appear once their rows are committed; revision increases with every change. */
+        HomeStart: {
+            /** Format: uuid */
+            launch_id: string;
+            /**
+             * @description reserved, project_created and session_bound record creation progress. stopped and retired admit no further work; failed carries failure.
+             * @enum {string}
+             */
+            phase: "reserved" | "project_created" | "session_bound" | "stopped" | "retired" | "failed";
+            /** Format: int64 */
+            revision: number;
+            /** @description Absent for a launch stopped before its PUT. */
+            choices?: components["schemas"]["HomeStartChoices"];
+            /** Format: uuid */
+            project_id?: string;
+            /** Format: uuid */
+            session_id?: string;
+            session_status?: components["schemas"]["SessionStatus"];
+            first_prompt: components["schemas"]["HomeStartFirstPrompt"];
+            failure?: components["schemas"]["HomeStartFailure"];
+        };
+        ReserveHomeStartRequest: {
+            choices: components["schemas"]["HomeStartChoices"];
+        };
+        ReissueHomeStartFirstPromptRequest: {
+            /** Format: int64 */
+            expected_revision: number;
+            /**
+             * Format: uuid
+             * @description The first-prompt operation being replaced.
+             */
+            operation_id: string;
+            /**
+             * Format: uuid
+             * @description Fresh operation the changed first prompt will use.
+             */
+            replacement_operation_id: string;
+        };
         PendingWorkflowStart: {
             workflow_id: string;
             workflow_version: string;
@@ -11025,6 +11918,7 @@ export interface components {
         SessionUiState: {
             pending_workflow_start?: components["schemas"]["PendingWorkflowStart"] | null;
             protection?: components["schemas"]["SessionProtectionState"];
+            standing_watch?: components["schemas"]["SessionStandingWatchOrigin"];
         };
         /** @description One session lifecycle command. Exactly one of title, archived, pinned, pin_position, or mode is required; compound commands are rejected without changing the session. */
         UpdateSessionRequest: {
@@ -11039,11 +11933,13 @@ export interface components {
             /** @description Moves a pinned session to this 1-based position in its project's pinned order; a position past the end moves it last. The project's pinned chats are renumbered 1…n. */
             pin_position?: number;
         };
+        /** @enum {string} */
+        NoticeCode: "attachment_scanned_no_text" | "coordinator_not_continued" | "grounding_escalated" | "host_fault" | "model_refused" | "project_mutation_in_progress" | "prompt_failed" | "provider_context_too_small" | "provider_empty_completion" | "provider_not_configured" | "provider_overloaded" | "provider_rate_limited" | "provider_request_rejected" | "provider_response_interrupted" | "provider_server_error" | "provider_silent" | "provider_tool_calls_in_prose" | "provider_tool_calls_unsupported" | "provider_unreachable" | "session_preparation_failed" | "session_spend_ceiling_reached" | "thinking_override_unavailable" | "turn_closeout_tool_call" | "user_image_not_visible" | "workflow_active" | "workflow_not_runnable" | "workflow_version_unavailable" | "worktree_stale";
         /**
          * @description Closed host work phase; presentation copy is client-supplied.
          * @enum {string}
          */
-        ActivityKind: "preparing_context" | "running_tool" | "starting_workflow" | "awaiting_wake" | "deciding";
+        ActivityKind: "preparing_context" | "running_tool" | "starting_workflow" | "awaiting_wake" | "deciding" | "indexing_credentials";
         /**
          * @description Lifecycle edge for one host-observed activity lease.
          * @enum {string}
@@ -11099,7 +11995,7 @@ export interface components {
         /** @enum {string} */
         SourceWindowCoverage: "complete" | "partial" | "not_observed";
         /** @enum {string} */
-        SourceWindowGapReason: "unconfined" | "baseline_incomplete" | "canceled" | "io_error" | "settlement_failed" | "time_budget";
+        SourceWindowGapReason: "unconfined" | "baseline_incomplete" | "canceled" | "io_error" | "settlement_failed" | "time_budget" | "shared_temp";
         /** @enum {string} */
         SourceWindowBoundaryReason: "scope" | "directory_cap" | "subtree_cap" | "walk_budget" | "unreadable";
         /** @description One folder a partial observation did not enter. */
@@ -11244,6 +12140,16 @@ export interface components {
             files_searched: number;
             files_skipped: number;
             matches: number;
+        };
+        /** @enum {string} */
+        WaitDeliveryState: "waiting" | "report_pending" | "delivering";
+        /** @description One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate. */
+        CredentialIndexingProgress: {
+            /** Format: uuid */
+            root_id: string;
+            root_label: string;
+            directories_visited: number;
+            credential_files_read: number;
         };
         /**
          * @description Structured source of model-visible content; independent of provider role.
@@ -11954,6 +12860,15 @@ export interface components {
             entry_kind: components["schemas"]["NavigationEntryKind"];
             /** Format: uuid */
             worker_id?: string;
+            /** @description Verified repository identifier when the target belongs to an attached Git repository. */
+            repo_id?: string;
+            /**
+             * Format: uuid
+             * @description Verified registered checkout identifier when the target belongs to a Git checkout.
+             */
+            worktree_id?: string;
+            /** @description Captured revision or immutable Git object identifier for historical navigation. */
+            revision?: string;
         };
         /** @description Host-recorded source context supplied with this message; independent of evidence and filesystem inventory. */
         SourceContext: {
@@ -11986,6 +12901,10 @@ export interface components {
             explicit: boolean;
             /** @description The current address is absent and has retained deletion history. Availability is rechecked when opening. */
             deleted?: boolean;
+            repo_id?: string;
+            /** Format: uuid */
+            worktree_id?: string;
+            revision?: string;
             /** Format: uuid */
             worker_id?: string;
             line?: number;
@@ -12442,6 +13361,30 @@ export interface components {
             expected_revision: string;
             observed_revision: string;
         };
+        CommandExecutionTransportAttempt: {
+            ordinal: number;
+            destination?: string;
+            host?: string;
+            port?: number;
+            stage: string;
+            /** @enum {string} */
+            outcome: "established" | "setup_failed" | "lease_ended" | "endpoint_denied" | "dial_failed" | "invalid_request";
+            reply_code: number;
+            policy_reason?: string;
+            error_class?: string;
+        };
+        /** @description Host-evidenced transport mediation summary and verified per-attempt outcomes for a network Git execution. */
+        CommandExecutionTransport: {
+            /** @enum {string} */
+            cause: "established" | "setup_failed" | "lease_ended" | "endpoint_denied" | "dial_failed" | "invalid_request" | "unknown";
+            stage?: string;
+            destination?: string;
+            host?: string;
+            port?: number;
+            policy_reason?: string;
+            error_class?: string;
+            attempts?: components["schemas"]["CommandExecutionTransportAttempt"][];
+        };
         /** @description Host dynamic execution. It has no assistant message or model tool-call identity. */
         CommandExecutionReceipt: {
             /** Format: uuid */
@@ -12495,6 +13438,7 @@ export interface components {
             /** @description Latest retained stdout and stderr of this child, each with a bounded screened preview. Absent streams retained nothing. */
             outputs?: components["schemas"]["CommandExecutionOutput"][];
             revision_conflict?: components["schemas"]["CommandRevisionConflict"];
+            transport?: components["schemas"]["CommandExecutionTransport"];
         };
         CommandProgramNode: {
             /** @description Host syntax node identity within its program. */
@@ -13458,6 +14402,13 @@ export interface components {
         SourceWorkspaceRoot: {
             /** @description Durable source branch for this root; omitted for the primary tree. Roots unaffected by a worktree binding retain their primary branch. */
             branch_id?: string;
+            /** @description Repository identifier when this root belongs to a Git repository. */
+            repo_id?: string;
+            /**
+             * Format: uuid
+             * @description Verified checkout UUID supplying this root when resolved from a Git repository.
+             */
+            worktree_id?: string;
             /**
              * Format: uuid
              * @description Stable attached-root identity.
@@ -13740,6 +14691,11 @@ export interface components {
         OpenEditorDocumentRequest: {
             /**
              * Format: uuid
+             * @description Existing editor document UUID for reopening a retained checkout-bound draft across restarts.
+             */
+            document_id?: string;
+            /**
+             * Format: uuid
              * @description Recorded project file identity for an outside tab.
              */
             file_id?: string;
@@ -13821,6 +14777,8 @@ export interface components {
             /** Format: uuid */
             project_id: string;
             workspace_id: string;
+            branch_id?: string;
+            checkout_unavailable?: boolean;
             /** Format: uuid */
             file_id: string;
             /** Format: uuid */
@@ -13902,6 +14860,7 @@ export interface components {
             root_id: string;
             path: string;
             branch_id: string;
+            checkout_unavailable?: boolean;
             /** Format: int64 */
             revision: number;
             /** Format: int64 */
@@ -14062,6 +15021,8 @@ export interface components {
             /** Format: uuid */
             project_id: string;
             workspace_id: string;
+            branch_id?: string;
+            checkout_unavailable?: boolean;
             /** Format: uuid */
             file_id: string;
             /** Format: uuid */
@@ -16033,6 +16994,13 @@ export interface components {
         };
         /** @enum {string} */
         WebResearchProviderRole: "results" | "seeds";
+        /** @description The provider rejected the credential currently in this slot. Clears when the credential changes or the provider is tested. */
+        WebResearchCredentialRejection: {
+            /** @description Machine error code from the provider response, or http_<status>. */
+            code: string;
+            /** Format: date-time */
+            observed_at: string;
+        };
         WebResearchIndexHealth: {
             /** Format: int64 */
             writes_applied: number;
@@ -17037,6 +18005,8 @@ export interface components {
             client_id: string;
             /** Format: uuid */
             session_id?: string;
+            /** @description Person-selected checkout UUIDs overriding repository roots for this tree view. */
+            worktree_ids?: string[];
             workspace_id: string;
             intent: components["schemas"]["SourceTreeIntent"];
         };
@@ -17054,6 +18024,8 @@ export interface components {
             file_id?: string;
             /** Format: uuid */
             root_id?: string;
+            /** Format: uuid */
+            worktree_id?: string;
             path?: string;
             /** @enum {string} */
             decode_as?: "utf-16le" | "utf-16be";
@@ -17119,7 +18091,14 @@ export interface components {
             /** Format: uuid */
             root_id: string;
             path: string;
+            before_path?: string;
+            before_blob_oid?: string;
             expected_head?: string;
+            expected_after_sha256?: string;
+            /** Format: uuid */
+            worktree_id?: string;
+            /** @enum {string} */
+            stage?: "working" | "staged" | "unstaged";
         };
         BlobComparisonSource: {
             /**
@@ -17203,6 +18182,8 @@ export interface components {
             file_id?: string;
             /** Format: uuid */
             root_id?: string;
+            /** Format: uuid */
+            worktree_id?: string;
             path?: string;
         };
         SourceComparisonSelector: components["schemas"]["CurrentComparisonSource"] | components["schemas"]["EffectComparisonSource"] | components["schemas"]["VersionComparisonSource"] | components["schemas"]["ScopeComparisonSource"] | components["schemas"]["TurnComparisonSource"] | components["schemas"]["ReviewedComparisonSource"] | components["schemas"]["CommitComparisonSource"] | components["schemas"]["BlobComparisonSource"] | components["schemas"]["GitChangeComparisonSource"] | components["schemas"]["GitRangeComparisonSource"] | components["schemas"]["ChatComparisonSource"] | components["schemas"]["TextComparisonSource"] | components["schemas"]["RetainedComparisonSource"];
@@ -17227,6 +18208,7 @@ export interface components {
             client_id: string;
             /** Format: uuid */
             session_id?: string;
+            worktree_ids?: string[];
             source: components["schemas"]["SourceComparisonSelector"];
             intent: components["schemas"]["SourceComparisonIntent"];
         };
@@ -17491,6 +18473,11 @@ export interface components {
             /** Format: uuid */
             intent_revision: string;
             projection_revision: string;
+            /**
+             * Format: int64
+             * @description Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
+             */
+            outside_start?: number;
             extent: components["schemas"]["SourceViewExtent"];
             span: components["schemas"]["SourceViewSpan"];
             /**
@@ -17689,8 +18676,6 @@ export interface components {
          * @enum {string}
          */
         SessionEventAction: "created" | "updated" | "deleted";
-        /** @enum {string} */
-        NoticeCode: "attachment_scanned_no_text" | "grounding_escalated" | "host_fault" | "model_refused" | "project_mutation_in_progress" | "prompt_failed" | "provider_context_too_small" | "provider_empty_completion" | "provider_not_configured" | "provider_overloaded" | "provider_rate_limited" | "provider_request_rejected" | "provider_response_interrupted" | "provider_server_error" | "provider_silent" | "provider_tool_calls_in_prose" | "provider_tool_calls_unsupported" | "provider_unreachable" | "session_preparation_failed" | "session_spend_ceiling_reached" | "thinking_override_unavailable" | "turn_closeout_tool_call" | "user_image_not_visible" | "workflow_active" | "workflow_not_runnable" | "workflow_version_unavailable" | "worktree_stale";
         /**
          * @description Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
          * @enum {string}
@@ -17772,6 +18757,28 @@ export interface components {
              * @enum {string}
              */
             topic: "llm";
+        };
+        EventEnvelopeContinuationNotice: components["schemas"]["EventEnvelopeBase"] & {
+            /** @constant */
+            topic: "continuation_notice";
+            data: components["schemas"]["ContinuationNotice"];
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            topic: "continuation_notice";
+        };
+        EventEnvelopeContinuation: components["schemas"]["EventEnvelopeBase"] & {
+            /** @constant */
+            topic: "continuation";
+            data: components["schemas"]["ActionContinuation"];
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            topic: "continuation";
         };
         EventEnvelopeActivity: components["schemas"]["EventEnvelopeBase"] & {
             /** @constant */
@@ -18153,6 +19160,28 @@ export interface components {
              */
             topic: "source_view";
         };
+        EventEnvelopeWatchUpdated: components["schemas"]["EventEnvelopeBase"] & {
+            /** @constant */
+            topic: "watch.updated";
+            data: components["schemas"]["WatchEvent"];
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            topic: "watch.updated";
+        };
+        EventEnvelopeWatchRunUpdated: components["schemas"]["EventEnvelopeBase"] & {
+            /** @constant */
+            topic: "watch_run.updated";
+            data: components["schemas"]["WatchRunEvent"];
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            topic: "watch_run.updated";
+        };
         /** @description Indexed coverage and represented material; warming views have unknown totals */
         SummarizeCoverage: {
             /** @description warming | ready | failed; omitted for file, pattern, or inline summaries */
@@ -18266,8 +19295,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The request is malformed or names invalid values; `code` says which. */
-        BadRequest: {
+        /** @description Policy or confinement refuses the operation; `code` says which. */
+        Forbidden: {
             headers: {
                 [name: string]: unknown;
             };
@@ -18277,6 +19306,15 @@ export interface components {
         };
         /** @description A resource the request addresses does not exist; `code` names the resource. */
         NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request is malformed or names invalid values; `code` says which. */
+        BadRequest: {
             headers: {
                 [name: string]: unknown;
             };
@@ -18331,15 +19369,6 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Policy or confinement refuses the operation; `code` says which. */
-        Forbidden: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
         /** @description The request is well formed but its content cannot be processed; `code` says why. */
         UnprocessableContent: {
             headers: {
@@ -18371,6 +19400,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Client-generated identity of one Home submission. */
+        LaunchId: string;
         SessionId: string;
         /** @description Ordered scopes of the document. A scope is a program id, for all of its executions, or program_id:activity_id, for the executions that host activity selects. A scope may not repeat, and a program may not appear both whole and by activity. */
         CommandReceiptScopes: string[];
@@ -18380,6 +19411,8 @@ export interface components {
         /** @description Optional session whose bound checkout supplies the project roots */
         SourceSessionIdQuery: string;
         RootId: string;
+        /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+        SourceWorktreeIdQuery: string[];
         /** @description Attached root to browse; defaults to the primary root when omitted */
         SourceRootIdQuery: string;
         /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
@@ -18416,6 +19449,10 @@ export interface components {
          *     encoded segment.
          */
         ExtensionMetaPackId: string;
+        /** @description Project watch UUID */
+        WatchId: string;
+        /** @description Session or worker watch handle */
+        WatchHandle: string;
     };
     requestBodies: never;
     headers: never;
@@ -18488,6 +19525,166 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Diagnostics export assembly failed (diagnostics_export_failed) */
             500: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getHomeStartCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Protocol version, store identity and acting person */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeStartCapabilities"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getHomeStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Client-generated identity of one Home submission. */
+                launch_id: components["parameters"]["LaunchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's Home start */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeStart"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reserveHomeStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Client-generated identity of one Home submission. */
+                launch_id: components["parameters"]["LaunchId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReserveHomeStartRequest"];
+            };
+        };
+        responses: {
+            /** @description The durable reservation and its current phase */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeStart"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            /** @description Provider discovery failed while validating the model choice */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    stopHomeStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Client-generated identity of one Home submission. */
+                launch_id: components["parameters"]["LaunchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Home start after the stop */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeStart"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reissueHomeStartFirstPrompt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Client-generated identity of one Home submission. */
+                launch_id: components["parameters"]["LaunchId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReissueHomeStartFirstPromptRequest"];
+            };
+        };
+        responses: {
+            /** @description The Home start bound to the replacement operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeStart"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };
     };
@@ -21326,6 +22523,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
                 /** @description Recorded file ID. Required for outside files. Use without path, root_id or worker_id. */
                 file_id?: string;
                 /** @description Attached-root-relative path. Required when file_id is omitted. */
@@ -21421,6 +22620,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -21517,6 +22718,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -21606,6 +22809,8 @@ export interface operations {
             query: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
                 /** @description Root-relative path to move to Trash */
                 path: string;
                 /** @description Stable mutation identity; exact retries return the original result and conflicting reuse returns 409 idempotency_conflict. */
@@ -21706,6 +22911,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -21956,6 +23163,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -22432,6 +23641,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -22710,6 +23921,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -22801,6 +24014,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -23032,6 +24247,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
                 /** @description Recorded file ID. Required for outside files. Use without path, root_id or worker_id. */
                 file_id?: string;
                 /** @description Attached-root-relative path. Required when file_id is omitted. */
@@ -23121,6 +24338,8 @@ export interface operations {
             query: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
                 /** @description Repo-relative path (slash-separated) */
                 path: string;
                 /** @description Attached root that holds the path */
@@ -23182,6 +24401,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -23270,6 +24491,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
                 /** @description Attached root to browse; defaults to the primary root when omitted */
                 root_id?: components["parameters"]["SourceRootIdQuery"];
                 /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
@@ -23507,6 +24730,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -23596,6 +24821,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -23685,6 +24912,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -23743,6 +24972,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
                 /** @description Any portion of a file's full path, including the root folder's own path: a basename, a fuzzy root-relative path, or an absolute, `~/`, `./`, or `file://` path. A code host file link resolves in the root checked out from that repository, and a development server URL by its path. Surrounding quotes, backticks, shell escapes, and a location (`:12:3`, `:10-20`, `#L12`, `#L10-L20`, `(12,3)`) are read, not matched; a pasted compiler, test, or stack trace line contributes only its location. A path that matches nothing is retried without its leading directories. */
                 q?: string;
                 root_id?: string;
@@ -23791,6 +25022,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -23846,6 +25079,8 @@ export interface operations {
             query: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
                 /** @description Root-relative path */
                 path: string;
                 /** @description Pin the read to one attached root */
@@ -24182,6 +25417,8 @@ export interface operations {
             query: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
                 file_id: string;
                 limit?: number;
                 /** @description Opaque next_cursor from the preceding page. Omit for the newest page. */
@@ -24234,6 +25471,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -24315,6 +25554,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
             };
             header?: never;
             path: {
@@ -25071,6 +26312,10 @@ export interface operations {
                 path?: string;
                 /** @description Commit path mode. HEAD observed by the listing, or empty for an unborn repository. */
                 expected_head?: string;
+                /** @description Commit path mode. Explicit registered checkout incarnation to compare instead of the project checkout. */
+                worktree_id?: string;
+                /** @description Commit path mode. Selects HEAD vs working tree (working), HEAD vs index (staged), or index vs working tree (unstaged). */
+                stage?: "working" | "staged" | "unstaged";
                 /** @description Recorded scope mode, or commit path mode. Commit comparisons require root_id and path. */
                 baseline?: string;
                 /** @description Presentation scope only. Retains an open view's returned unread boundary even if another view acknowledges changes. */
@@ -26242,7 +27487,10 @@ export interface operations {
     };
     search: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional active workspace session used to scope unsaved editor draft overlays during search; search roots and scopes retain their normal selection. */
+                session_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -28952,11 +30200,119 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listGitWorktrees: {
+        parameters: {
+            query?: {
+                /** @description Optional session whose binding and recorded checkout usage are projected. */
+                session_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Canonical project UUID. */
+                id: string;
+                /** @description Repository to list checkouts for. */
+                repo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verified checkouts registered under this repository */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitWorktreesView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getGitDiff: {
+        parameters: {
+            query?: {
+                /** @description Optional session whose checkout supplies the default target. */
+                session_id?: string;
+                /** @description Explicit checkout incarnation to diff. */
+                worktree_id?: string;
+                /** @description Selects index-vs-worktree (unstaged), HEAD-vs-index (staged), or HEAD-vs-working-tree commit preview (commit). */
+                mode?: "unstaged" | "staged" | "commit";
+                /** @description Optional repo-relative path filter. */
+                path?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Canonical project UUID. */
+                id: string;
+                /** @description Repository to diff. */
+                repo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unified patch and per-file stats for the selected checkout */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitDiffView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listGitStashes: {
+        parameters: {
+            query?: {
+                session_id?: string;
+                worktree_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Canonical project UUID. */
+                id: string;
+                /** @description Repository whose shared stashes are listed. */
+                repo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shared repository stashes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitStashesView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
     getGitStatus: {
         parameters: {
             query?: {
                 /** @description Optional session whose checkout supplies the status. */
                 session_id?: string;
+                /** @description Explicit checkout incarnation to report status for. */
+                worktree_id?: string;
             };
             header?: never;
             path: {
@@ -28999,6 +30355,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose checkout supplies the changes. */
                 session_id?: string;
+                /** @description Explicit checkout incarnation to page changes for. */
+                worktree_id?: string;
                 revision?: number;
                 cursor?: string;
                 limit?: number;
@@ -29044,6 +30402,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose checkout scopes the repository. */
                 session_id?: string;
+                /** @description Explicit checkout incarnation to mark current branch for. */
+                worktree_id?: string;
             };
             header?: never;
             path: {
@@ -29077,6 +30437,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose checkout scopes the operation. */
                 session_id?: string;
+                /** @description Explicit checkout incarnation to switch branches in. */
+                worktree_id?: string;
             };
             header?: never;
             path: {
@@ -29118,6 +30480,12 @@ export interface operations {
             query?: {
                 /** @description Optional session whose checkout scopes the operation. */
                 session_id?: string;
+                /** @description Explicit checkout incarnation to discard changes in. */
+                worktree_id?: string;
+                /** @description Optional HEAD commit SHA observed during confirmation. */
+                expected_head?: string;
+                /** @description Optional status revision observed during confirmation. */
+                expected_revision?: number;
             };
             header?: never;
             path: {
@@ -29155,6 +30523,12 @@ export interface operations {
             query?: {
                 /** @description Optional session whose checkout scopes the operation. */
                 session_id?: string;
+                /** @description Explicit checkout incarnation whose branch is pushed. */
+                worktree_id?: string;
+                /** @description Optional remote name when overriding default upstream. */
+                remote?: string;
+                /** @description Optional branch or refspec when overriding default upstream. */
+                ref?: string;
             };
             header?: never;
             path: {
@@ -29192,6 +30566,12 @@ export interface operations {
             query?: {
                 /** @description Optional session whose checkout scopes the operation. */
                 session_id?: string;
+                /** @description Explicit checkout incarnation to fast-forward. */
+                worktree_id?: string;
+                /** @description Optional remote name when overriding default upstream. */
+                remote?: string;
+                /** @description Optional remote branch when overriding default upstream. */
+                ref?: string;
             };
             header?: never;
             path: {
@@ -29229,6 +30609,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose checkout scopes the operation. */
                 session_id?: string;
+                /** @description Explicit checkout incarnation to commit in. */
+                worktree_id?: string;
             };
             header?: never;
             path: {
@@ -29270,6 +30652,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose checkout scopes the operation. */
                 session_id?: string;
+                /** @description Explicit checkout incarnation to stash or apply in. */
+                worktree_id?: string;
             };
             header?: never;
             path: {
@@ -29311,6 +30695,8 @@ export interface operations {
             query?: {
                 /** @description Optional session whose checkout scopes the operation. */
                 session_id?: string;
+                /** @description Explicit checkout incarnation whose diff is summarized. */
+                worktree_id?: string;
             };
             header?: never;
             path: {
@@ -31454,6 +32840,474 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listProjectWatches: {
+        parameters: {
+            query?: {
+                owner?: "agent" | "person" | "all";
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project watches and daily spend ceiling summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectWatchListResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createStandingWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStandingWatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Created standing watch */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandingWatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+                /** @description Project watch UUID */
+                watch_id: components["parameters"]["WatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project watch record */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectWatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteStandingWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+                /** @description Project watch UUID */
+                watch_id: components["parameters"]["WatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Standing watch deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateStandingWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+                /** @description Project watch UUID */
+                watch_id: components["parameters"]["WatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateStandingWatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated standing watch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandingWatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    pauseStandingWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+                /** @description Project watch UUID */
+                watch_id: components["parameters"]["WatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandingWatchRevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Paused standing watch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandingWatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    resumeStandingWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+                /** @description Project watch UUID */
+                watch_id: components["parameters"]["WatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandingWatchRevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Resumed standing watch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandingWatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    runStandingWatchNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+                /** @description Project watch UUID */
+                watch_id: components["parameters"]["WatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created and dispatched standing-watch run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listWatchRuns: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+                /** @description Project watch UUID */
+                watch_id: components["parameters"]["WatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paged standing-watch runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchRunListResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listWatches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session agent watches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentWatchListResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+                /** @description Session or worker watch handle */
+                watch_handle: components["parameters"]["WatchHandle"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session agent watch record */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentWatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateWatchDelivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+                /** @description Session or worker watch handle */
+                watch_handle: components["parameters"]["WatchHandle"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWatchDeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated agent watch record */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentWatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+                /** @description Session or worker watch handle */
+                watch_handle: components["parameters"]["WatchHandle"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Terminal watch and final receipt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelWatchResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    keepWatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+                /** @description Session or worker watch handle */
+                watch_handle: components["parameters"]["WatchHandle"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepWatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Kept standing watch and terminal agent-watch receipt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeepWatchResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -31489,6 +33343,16 @@ export type RepoLayout = components["schemas"]["RepoLayout"];
 export type ReadOutlineResponse = components["schemas"]["ReadOutlineResponse"];
 export type Error = components["schemas"]["Error"];
 export type NoticeCopy = components["schemas"]["NoticeCopy"];
+export type WakeState = components["schemas"]["WakeState"];
+export type WakeReason = components["schemas"]["WakeReason"];
+export type TurnOutcomeKind = components["schemas"]["TurnOutcomeKind"];
+export type TurnCancellationSource = components["schemas"]["TurnCancellationSource"];
+export type ContinuationAction = components["schemas"]["ContinuationAction"];
+export type ContinuationState = components["schemas"]["ContinuationState"];
+export type ContinuationReason = components["schemas"]["ContinuationReason"];
+export type HostContinuationFailure = components["schemas"]["HostContinuationFailure"];
+export type ContinuationNotice = components["schemas"]["ContinuationNotice"];
+export type ActionContinuation = components["schemas"]["ActionContinuation"];
 export type EventTopic = components["schemas"]["EventTopic"];
 export type EventEnvelope = components["schemas"]["EventEnvelope"];
 export type MessageEvent = components["schemas"]["MessageEvent"];
@@ -31499,6 +33363,7 @@ export type CoordinatorLoopProgress = components["schemas"]["CoordinatorLoopProg
 export type LLMCallEvent = components["schemas"]["LLMCallEvent"];
 export type ActivityEvent = components["schemas"]["ActivityEvent"];
 export type BackgroundProcessTerminationReason = components["schemas"]["BackgroundProcessTerminationReason"];
+export type BackgroundProcessActivity = components["schemas"]["BackgroundProcessActivity"];
 export type BackgroundProcessEvent = components["schemas"]["BackgroundProcessEvent"];
 export type BackgroundProcess = components["schemas"]["BackgroundProcess"];
 export type BackgroundProcessStage = components["schemas"]["BackgroundProcessStage"];
@@ -31584,6 +33449,9 @@ export type BriefingSummarySection = components["schemas"]["BriefingSummarySecti
 export type BriefingResult = components["schemas"]["BriefingResult"];
 export type BriefingLinkedIntent = components["schemas"]["BriefingLinkedIntent"];
 export type BriefingOutcome = components["schemas"]["BriefingOutcome"];
+export type BriefingFailureStage = components["schemas"]["BriefingFailureStage"];
+export type BriefingFailureKind = components["schemas"]["BriefingFailureKind"];
+export type BriefingSectionFailure = components["schemas"]["BriefingSectionFailure"];
 export type BriefingSnapshot = components["schemas"]["BriefingSnapshot"];
 export type BriefingEvent = components["schemas"]["BriefingEvent"];
 export type BriefingRecordItem = components["schemas"]["BriefingRecordItem"];
@@ -31792,6 +33660,12 @@ export type GitCommitMessageResponse = components["schemas"]["GitCommitMessageRe
 export type GitWorktreeView = components["schemas"]["GitWorktreeView"];
 export type GitWorktreeLandResult = components["schemas"]["GitWorktreeLandResult"];
 export type GitWorktreeBindRequest = components["schemas"]["GitWorktreeBindRequest"];
+export type GitWorktreeEntry = components["schemas"]["GitWorktreeEntry"];
+export type GitWorktreesView = components["schemas"]["GitWorktreesView"];
+export type GitDiffStatItem = components["schemas"]["GitDiffStatItem"];
+export type GitDiffView = components["schemas"]["GitDiffView"];
+export type GitStashEntry = components["schemas"]["GitStashEntry"];
+export type GitStashesView = components["schemas"]["GitStashesView"];
 export type GroundingEvent = components["schemas"]["GroundingEvent"];
 export type McpCheckRow = components["schemas"]["McpCheckRow"];
 export type McpCheckRowStatus = components["schemas"]["McpCheckRowStatus"];
@@ -31940,6 +33814,31 @@ export type WorkflowScope = components["schemas"]["WorkflowScope"];
 export type WorkflowSummary = components["schemas"]["WorkflowSummary"];
 export type WorkflowTemplateParameter = components["schemas"]["WorkflowTemplateParameter"];
 export type WorkflowTemplateSummary = components["schemas"]["WorkflowTemplateSummary"];
+export type WatchCalendarSchedule = components["schemas"]["WatchCalendarSchedule"];
+export type WatchCondition = components["schemas"]["WatchCondition"];
+export type WatchGate = components["schemas"]["WatchGate"];
+export type StandingWatchTarget = components["schemas"]["StandingWatchTarget"];
+export type StandingWatchOrigin = components["schemas"]["StandingWatchOrigin"];
+export type AgentStandingDraft = components["schemas"]["AgentStandingDraft"];
+export type OverlappingStandingWatch = components["schemas"]["OverlappingStandingWatch"];
+export type AgentWatchReceipt = components["schemas"]["AgentWatchReceipt"];
+export type AgentWatch = components["schemas"]["AgentWatch"];
+export type WatchRun = components["schemas"]["WatchRun"];
+export type StandingWatch = components["schemas"]["StandingWatch"];
+export type ProjectWatch = components["schemas"]["ProjectWatch"];
+export type ProjectWatchListResponse = components["schemas"]["ProjectWatchListResponse"];
+export type AgentWatchListResponse = components["schemas"]["AgentWatchListResponse"];
+export type WatchRunListResponse = components["schemas"]["WatchRunListResponse"];
+export type CreateStandingWatchRequest = components["schemas"]["CreateStandingWatchRequest"];
+export type UpdateStandingWatchRequest = components["schemas"]["UpdateStandingWatchRequest"];
+export type StandingWatchRevisionRequest = components["schemas"]["StandingWatchRevisionRequest"];
+export type UpdateWatchDeliveryRequest = components["schemas"]["UpdateWatchDeliveryRequest"];
+export type KeepWatchRequest = components["schemas"]["KeepWatchRequest"];
+export type KeepWatchResponse = components["schemas"]["KeepWatchResponse"];
+export type CancelWatchResponse = components["schemas"]["CancelWatchResponse"];
+export type SessionStandingWatchOrigin = components["schemas"]["SessionStandingWatchOrigin"];
+export type WatchEvent = components["schemas"]["WatchEvent"];
+export type WatchRunEvent = components["schemas"]["WatchRunEvent"];
 export type ApiErrorCode = components["schemas"]["ApiErrorCode"];
 export type NoticeAction = components["schemas"]["NoticeAction"];
 export type NoticeTier = components["schemas"]["NoticeTier"];
@@ -31948,6 +33847,13 @@ export type CatastrophicDetail = components["schemas"]["CatastrophicDetail"];
 export type PreflightProbe = components["schemas"]["PreflightProbe"];
 export type AttachmentCapabilities = components["schemas"]["AttachmentCapabilities"];
 export type PreflightReport = components["schemas"]["PreflightReport"];
+export type HomeStartCapabilities = components["schemas"]["HomeStartCapabilities"];
+export type HomeStartChoices = components["schemas"]["HomeStartChoices"];
+export type HomeStartFirstPrompt = components["schemas"]["HomeStartFirstPrompt"];
+export type HomeStartFailure = components["schemas"]["HomeStartFailure"];
+export type HomeStart = components["schemas"]["HomeStart"];
+export type ReserveHomeStartRequest = components["schemas"]["ReserveHomeStartRequest"];
+export type ReissueHomeStartFirstPromptRequest = components["schemas"]["ReissueHomeStartFirstPromptRequest"];
 export type PendingWorkflowStart = components["schemas"]["PendingWorkflowStart"];
 export type SessionBackgroundDirectStatus = components["schemas"]["SessionBackgroundDirectStatus"];
 export type SessionBackgroundDirectJob = components["schemas"]["SessionBackgroundDirectJob"];
@@ -31955,6 +33861,7 @@ export type SessionBackgroundExecutionJob = components["schemas"]["SessionBackgr
 export type SessionProtectionState = components["schemas"]["SessionProtectionState"];
 export type SessionUiState = components["schemas"]["SessionUiState"];
 export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"];
+export type NoticeCode = components["schemas"]["NoticeCode"];
 export type ActivityKind = components["schemas"]["ActivityKind"];
 export type ActivityStatus = components["schemas"]["ActivityStatus"];
 export type CommandActivityStep = components["schemas"]["CommandActivityStep"];
@@ -31975,6 +33882,8 @@ export type CommandProgramOutputLimit = components["schemas"]["CommandProgramOut
 export type CommandProgramOutputWindow = components["schemas"]["CommandProgramOutputWindow"];
 export type CommandProgramReceipt = components["schemas"]["CommandProgramReceipt"];
 export type ToolProgress = components["schemas"]["ToolProgress"];
+export type WaitDeliveryState = components["schemas"]["WaitDeliveryState"];
+export type CredentialIndexingProgress = components["schemas"]["CredentialIndexingProgress"];
 export type MessageOrigin = components["schemas"]["MessageOrigin"];
 export type ContentAuthority = components["schemas"]["ContentAuthority"];
 export type ContentTrustTier = components["schemas"]["ContentTrustTier"];
@@ -32097,6 +34006,8 @@ export type ChatContentSearchPage = components["schemas"]["ChatContentSearchPage
 export type CommandProgramProgressReceipt = components["schemas"]["CommandProgramProgressReceipt"];
 export type CommandExecutionOutput = components["schemas"]["CommandExecutionOutput"];
 export type CommandRevisionConflict = components["schemas"]["CommandRevisionConflict"];
+export type CommandExecutionTransportAttempt = components["schemas"]["CommandExecutionTransportAttempt"];
+export type CommandExecutionTransport = components["schemas"]["CommandExecutionTransport"];
 export type CommandExecutionReceipt = components["schemas"]["CommandExecutionReceipt"];
 export type CommandProgramNode = components["schemas"]["CommandProgramNode"];
 export type CommandProgramReceiptPage = components["schemas"]["CommandProgramReceiptPage"];
@@ -32395,6 +34306,7 @@ export type ProviderKindListResponse = components["schemas"]["ProviderKindListRe
 export type LocalModelSelectionRequest = components["schemas"]["LocalModelSelectionRequest"];
 export type LocalGenerationRepairResult = components["schemas"]["LocalGenerationRepairResult"];
 export type WebResearchProviderRole = components["schemas"]["WebResearchProviderRole"];
+export type WebResearchCredentialRejection = components["schemas"]["WebResearchCredentialRejection"];
 export type WebResearchIndexHealth = components["schemas"]["WebResearchIndexHealth"];
 export type WebResearchWarmActivity = components["schemas"]["WebResearchWarmActivity"];
 export type WebResearchIndexStatus = components["schemas"]["WebResearchIndexStatus"];
@@ -32576,7 +34488,6 @@ export type EventScopeKind = components["schemas"]["EventScopeKind"];
 export type EventScope = components["schemas"]["EventScope"];
 export type EventEnvelopeBase = components["schemas"]["EventEnvelopeBase"];
 export type SessionEventAction = components["schemas"]["SessionEventAction"];
-export type NoticeCode = components["schemas"]["NoticeCode"];
 export type SessionIdleDisposition = components["schemas"]["SessionIdleDisposition"];
 export type EventEnvelopeSession = components["schemas"]["EventEnvelopeSession"];
 export type EventEnvelopeMessage = components["schemas"]["EventEnvelopeMessage"];
@@ -32585,6 +34496,8 @@ export type EventEnvelopeCheckpoint = components["schemas"]["EventEnvelopeCheckp
 export type EventEnvelopeBoard = components["schemas"]["EventEnvelopeBoard"];
 export type EventEnvelopeCost = components["schemas"]["EventEnvelopeCost"];
 export type EventEnvelopeLlm = components["schemas"]["EventEnvelopeLlm"];
+export type EventEnvelopeContinuationNotice = components["schemas"]["EventEnvelopeContinuationNotice"];
+export type EventEnvelopeContinuation = components["schemas"]["EventEnvelopeContinuation"];
 export type EventEnvelopeActivity = components["schemas"]["EventEnvelopeActivity"];
 export type OAROnFireEvent = components["schemas"]["OAROnFireEvent"];
 export type EventEnvelopeOar = components["schemas"]["EventEnvelopeOar"];
@@ -32622,5 +34535,7 @@ export type EventEnvelopeTurnLoad = components["schemas"]["EventEnvelopeTurnLoad
 export type EventEnvelopeChatVault = components["schemas"]["EventEnvelopeChatVault"];
 export type SourceViewEvent = components["schemas"]["SourceViewEvent"];
 export type EventEnvelopeSourceView = components["schemas"]["EventEnvelopeSourceView"];
+export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatchUpdated"];
+export type EventEnvelopeWatchRunUpdated = components["schemas"]["EventEnvelopeWatchRunUpdated"];
 export type SummarizeCoverage = components["schemas"]["SummarizeCoverage"];
 export type SummarizePack = components["schemas"]["SummarizePack"];

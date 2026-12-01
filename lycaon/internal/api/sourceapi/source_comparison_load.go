@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -105,8 +107,75 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 	if source.RootID == "" || !filepath.IsLocal(source.Path) || source.Path == "." {
 		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "A commit comparison requires a folder and a relative file path."}
 	}
-	rootAbs, _, mapped := s.resolveRootRepoPosition(ctx, p, source.RootID)
+	stage := strings.TrimSpace(source.Stage)
+	if stage == "" {
+		stage = "working"
+	}
+	if stage != "working" && stage != "staged" && stage != "unstaged" {
+		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "A commit comparison stage must be working, staged, or unstaged."}
+	}
+	targetProject := p
+	var fallbackBeforeRootAbs string
+	checkoutUnavailable := false
+	if strings.TrimSpace(source.WorktreeID) != "" {
+		baseProject := p
+		if s.ProjectRegistry != nil {
+			if loaded, err := s.ProjectRegistry.Get(ctx, p.ID); err == nil && loaded != nil {
+				baseProject = loaded
+			}
+		}
+		baseRootAbs, _, baseMapped := s.resolveRootRepoPosition(ctx, baseProject, source.RootID)
+		if !baseMapped {
+			return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git is unavailable for this folder."}
+		}
+		baseRepo, ok := gitrepo.Discover(baseRootAbs)
+		if !ok {
+			return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git is unavailable for this folder."}
+		}
+		projected, checkout, errCode, errMsg, resolved := s.Git.ResolveCheckoutProject(ctx, baseProject, source.WorktreeID)
+		if !resolved {
+			if source.ExpectedAfterSHA256 != nil && (errCode == wire.ApiErrorCodeWorktreeUnavailable || errCode == wire.ApiErrorCodeWorktreeNotFound) {
+				checkoutUnavailable = true
+				fallbackBeforeRootAbs = baseRootAbs
+			} else {
+				return sourceledger.Comparison{}, &comparisonFailure{errCode, errMsg}
+			}
+		} else {
+			if gitrepo.CanonicalDir(checkout.Toplevel) != gitrepo.CanonicalDir(baseRepo.Root) {
+				return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeWorktreeNotFound, "That checkout is not registered for this repository."}
+			}
+			rootRetained := false
+			for _, r := range projected.Roots {
+				if r.ID == source.RootID {
+					rootRetained = true
+					break
+				}
+			}
+			if !rootRetained {
+				if source.ExpectedAfterSHA256 != nil {
+					checkoutUnavailable = true
+					fallbackBeforeRootAbs = baseRootAbs
+				} else {
+					return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeWorktreeUnavailable, "That checkout is unavailable for this folder."}
+				}
+			} else {
+				targetProject = projected
+				trees = nil
+			}
+		}
+	}
 	mgr := s.Git.Manager()
+	if checkoutUnavailable {
+		beforePath := source.Path
+		if bp := strings.TrimSpace(source.BeforePath); bp != "" {
+			beforePath = bp
+		}
+		before := gitBlobComparisonSide(ctx, mgr, fallbackBeforeRootAbs, strings.TrimSpace(source.BeforeBlobOID))
+		before.RootID, before.Path = source.RootID, beforePath
+		after := unavailableWorkingSide(source.RootID, source.Path, source.ExpectedAfterSHA256)
+		return finalizeCommitComparison(before, after), nil
+	}
+	rootAbs, prefix, mapped := s.resolveRootRepoPosition(ctx, targetProject, source.RootID)
 	if !mapped {
 		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git is unavailable for this folder."}
 	}
@@ -114,27 +183,129 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 	if err != nil {
 		return sourceledger.Comparison{}, err
 	}
-	if source.ExpectedHead != nil && *source.ExpectedHead != head {
+	if source.ExpectedHead != nil && *source.ExpectedHead != head && source.ExpectedAfterSHA256 == nil {
 		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceHistoryChanged, "Git HEAD changed. Refresh the comparison."}
 	}
-	oid, batched := trees.oid(source.RootID, head, source.Path)
-	if !batched {
-		read, err := commitPathOID(ctx, mgr, rootAbs, head, source.Path)
+
+	var before, after sourceledger.ComparisonSide
+	relRepoPath := prefix + strings.TrimPrefix(filepath.ToSlash(source.Path), "/")
+
+	switch stage {
+	case "working":
+		oid := strings.TrimSpace(source.BeforeBlobOID)
+		if oid == "" {
+			var batched bool
+			oid, batched = trees.oid(source.RootID, head, source.Path)
+			if !batched {
+				read, err := commitPathOID(ctx, mgr, rootAbs, head, source.Path)
+				if err != nil {
+					return sourceledger.Comparison{}, err
+				}
+				oid = read
+			}
+		}
+		before = gitBlobComparisonSide(ctx, mgr, rootAbs, oid)
+		before.RootID, before.Path = source.RootID, source.Path
+		after = verifyHistoricalWorkingSide(readWorkingCommit(targetProject, source.RootID, rootAbs, source.Path).Side, source.ExpectedAfterSHA256)
+	case "staged":
+		beforeLookupPath := source.Path
+		if bp := strings.TrimSpace(source.BeforePath); bp != "" {
+			if !filepath.IsLocal(bp) || bp == "." {
+				return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "before_path must be a relative file path."}
+			}
+			beforeLookupPath = bp
+		}
+		headOID := strings.TrimSpace(source.BeforeBlobOID)
+		if headOID == "" {
+			var err error
+			headOID, err = commitPathOID(ctx, mgr, rootAbs, head, beforeLookupPath)
+			if err != nil {
+				return sourceledger.Comparison{}, err
+			}
+		}
+		concrete := s.Git.ConcreteManager()
+		if concrete == nil {
+			return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git index inspection is unavailable."}
+		}
+		indexOID, err := concrete.IndexBlobOID(ctx, rootAbs, relRepoPath)
 		if err != nil {
 			return sourceledger.Comparison{}, err
 		}
-		oid = read
+		before = gitBlobComparisonSide(ctx, mgr, rootAbs, headOID)
+		before.RootID, before.Path = source.RootID, beforeLookupPath
+		after = gitBlobComparisonSide(ctx, mgr, rootAbs, indexOID)
+		after.RootID, after.Path = source.RootID, source.Path
+	case "unstaged":
+		beforePath := source.Path
+		if bp := strings.TrimSpace(source.BeforePath); bp != "" {
+			if !filepath.IsLocal(bp) || bp == "." {
+				return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "before_path must be a relative file path."}
+			}
+			beforePath = bp
+		}
+		indexOID := strings.TrimSpace(source.BeforeBlobOID)
+		if indexOID == "" {
+			concrete := s.Git.ConcreteManager()
+			if concrete == nil {
+				return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git index inspection is unavailable."}
+			}
+			var err error
+			indexOID, err = concrete.IndexBlobOID(ctx, rootAbs, relRepoPath)
+			if err != nil {
+				return sourceledger.Comparison{}, err
+			}
+		}
+		before = gitBlobComparisonSide(ctx, mgr, rootAbs, indexOID)
+		before.RootID, before.Path = source.RootID, beforePath
+		after = verifyHistoricalWorkingSide(readWorkingCommit(targetProject, source.RootID, rootAbs, source.Path).Side, source.ExpectedAfterSHA256)
 	}
-	before := gitBlobComparisonSide(ctx, mgr, rootAbs, oid)
-	before.RootID, before.Path = source.RootID, source.Path
-	after := readWorkingCommit(p, source.RootID, rootAbs, source.Path).Side
+
+	return finalizeCommitComparison(before, after), nil
+}
+
+func unavailableWorkingSide(rootID, path string, expectedAfterSHA256 *string) sourceledger.ComparisonSide {
+	if expectedAfterSHA256 != nil && *expectedAfterSHA256 == "" {
+		return sourceledger.ComparisonSide{
+			RootID:       rootID,
+			Path:         path,
+			State:        "absent",
+			Availability: sourceledger.ContentAbsent,
+		}
+	}
+	return sourceledger.ComparisonSide{
+		RootID:       rootID,
+		Path:         path,
+		State:        "content",
+		Availability: sourceledger.ContentUnavailable,
+		Reason:       "content_unavailable",
+	}
+}
+
+func verifyHistoricalWorkingSide(side sourceledger.ComparisonSide, expectedAfterSHA256 *string) sourceledger.ComparisonSide {
+	if expectedAfterSHA256 == nil {
+		return side
+	}
+	want := strings.TrimSpace(*expectedAfterSHA256)
+	if want == "" {
+		if side.State == "absent" {
+			return side
+		}
+		return unavailableWorkingSide(side.RootID, side.Path, expectedAfterSHA256)
+	}
+	if side.State != "content" || side.SHA256 != want {
+		return unavailableWorkingSide(side.RootID, side.Path, expectedAfterSHA256)
+	}
+	return side
+}
+
+func finalizeCommitComparison(before, after sourceledger.ComparisonSide) sourceledger.Comparison {
 	op := wire.SourceChangeOpWrite
 	if after.State == "absent" {
 		op = wire.SourceChangeOpDelete
 	} else if before.State == "absent" {
 		op = wire.SourceChangeOpCreate
 	}
-	return sourceledger.Comparison{InRange: true, Op: op, Before: before, After: after}, nil
+	return sourceledger.Comparison{InRange: true, Op: op, Before: before, After: after}
 }
 
 func (s *Comparisons) loadBlobComparison(ctx context.Context, p *project.Project, source wire.BlobComparisonSource) (sourceledger.Comparison, error) {
@@ -152,8 +323,10 @@ func (s *Comparisons) loadBlobComparison(ctx context.Context, p *project.Project
 	for _, side := range []*sourceledger.ComparisonSide{&diff.Before, &diff.After} {
 		side.RootID, side.Path = source.RootID, source.DisplayPath
 	}
-	if source.BeforeBlobOid == "" {
+	if source.BeforeBlobOid == "" && source.BlobOid != "" {
 		diff.Op = wire.SourceChangeOpCreate
+	} else if source.BlobOid == "" && source.BeforeBlobOid != "" {
+		diff.Op = wire.SourceChangeOpDelete
 	}
 	return diff, nil
 }

@@ -22,10 +22,10 @@ func sourceInventoryRequest(p *project.Project) sourceledger.InventoryRequest {
 	if p == nil {
 		return sourceledger.InventoryRequest{}
 	}
-	// An editor-only root is observed on demand, so the eager pass skips it.
-	admitted := project.AdmittedRoots(p)
-	roots := make([]sourceledger.RootSpec, 0, len(admitted))
-	for _, root := range admitted {
+	// Protected roots are observed on demand.
+	observable := project.ObservationRoots(p)
+	roots := make([]sourceledger.RootSpec, 0, len(observable))
+	for _, root := range observable {
 		roots = append(roots, sourceledger.RootSpec{ID: root.ID, BranchID: p.BranchForRoot(root.ID), Path: root.Path})
 	}
 	return sourceledger.InventoryRequest{
@@ -65,7 +65,7 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 	inventory := s.SourceInventory
 	req := sourceInventoryRequest(p)
 	s.background.Go(parent, func(ctx context.Context) {
-		for _, root := range p.Roots {
+		for _, root := range req.Roots {
 			if err := sourcecatalog.Process().Directories.WarmNavigation(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}); err != nil {
 				s.responses.Logger.WarnContext(ctx, "source structure", "project_id", p.ID, "root", root.ID, "err", err)
 			}
@@ -73,7 +73,7 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 		if inventory == nil || len(req.Roots) == 0 {
 			return
 		}
-		for _, root := range p.Roots {
+		for _, root := range req.Roots {
 			if err := sourcecatalog.Process().Directories.AwaitNavigation(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}); err != nil {
 				s.responses.Logger.WarnContext(ctx, "source structure", "project_id", p.ID, "root", root.ID, "err", err)
 				return
@@ -92,8 +92,8 @@ func (s *Watch) noteScanCadenceInventory(ctx context.Context, p *project.Project
 	if s == nil || s.ScanCadence == nil || p == nil {
 		return
 	}
-	// Scans run for agents, so only admitted roots enter the cadence.
-	for _, root := range project.AdmittedRoots(p) {
+	// Only automatically observable roots enter the scan cadence.
+	for _, root := range project.ObservationRoots(p) {
 		files, err := sourcecatalog.Process().Trees.RootFileCount(ctx, p.ID,
 			sourcecatalog.Root{ID: root.ID, Path: root.Path}, sourcecatalog.FileScope{Audience: sourcecatalog.AgentAudience, IncludeHidden: true}, 0)
 		if err != nil {
@@ -117,8 +117,8 @@ func (s *Watch) sourceInventoryState(
 	if p == nil || s.SourceInventory == nil {
 		return sourceledger.InventoryState{Phase: sourceledger.InventoryUninitialized}, nil
 	}
-	// Editor-only roots have no eager pass, so a project of only those is ready.
-	if len(project.AdmittedRoots(p)) == 0 {
+	// A project with only on-demand roots has no background inventory.
+	if len(project.ObservationRoots(p)) == 0 {
 		return sourceledger.InventoryState{Phase: sourceledger.InventoryReady}, nil
 	}
 	return s.SourceInventory.InventoryState(ctx, p.ID, p.SourceBranch, p.RootsGeneration)

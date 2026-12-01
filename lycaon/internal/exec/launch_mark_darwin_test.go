@@ -1,0 +1,93 @@
+//go:build darwin
+
+package exec
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestConfinedLaunchSettlesOnlyItsOwnDetachedServer(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	background, backgroundPID := prepareConfinedDaemon(t, ctx, true)
+	job, err := StartInOwnGroup(ctx, background)
+	testutil.FailErr(t, "start background server", err)
+	defer func() { job.Stop(); _ = job.Wait() }()
+	peer := resolvedDaemonPID(t, backgroundPID)
+	owned := launchMarkMembers(background)
+	if !addressesPID(owned, peer) {
+		t.Fatalf("background server %d is absent from its launch mark: %v", peer, owned)
+	}
+
+	foreground, foregroundPID := prepareConfinedDaemon(t, ctx, false)
+	testutil.FailErr(t, "run self-daemonized foreground launch", RunInOwnGroup(ctx, foreground))
+	finished := resolvedDaemonPID(t, foregroundPID)
+	testutil.WaitFor(t, "the foreground server process exits", func() bool { return !osprocess.Alive(finished) })
+	if addressesPID(launchMarkMembers(foreground), peer) || !addressesPID(launchMarkMembers(background), peer) {
+		t.Fatalf("foreground settlement disturbed the background server %d", peer)
+	}
+	job.Stop()
+	_ = job.Wait()
+	testutil.WaitFor(t, "the server process exits after its job stops", func() bool { return !osprocess.Alive(peer) })
+}
+
+func prepareConfinedDaemon(t *testing.T, ctx context.Context, stay bool) (*exec.Cmd, string) {
+	t.Helper()
+	python, err := exec.LookPath("python3")
+	testutil.FailErr(t, "find the server fixture runtime", err)
+	dir := t.TempDir()
+	pidPath := filepath.Join(dir, "server.pid")
+	c := &confine.Confinement{Roots: []string{dir}, Network: confine.NetworkDeny}
+	plan := AgentLaunch(LaunchAgentCommand, "local server lifecycle", c).WithPathAuthority(confine.NativeLaunchPaths(dir))
+	cmd, cleanup, err := PrepareCommand(ctx, python, []string{"-c", testutil.DetachedDaemonScript(pidPath, stay)}, ExecOpts{Launch: plan, Dir: dir})
+	testutil.FailErr(t, "prepare local server", err)
+	t.Cleanup(cleanup)
+	cmd.Stderr = &bytes.Buffer{}
+	return cmd, pidPath
+}
+
+func resolvedDaemonPID(t *testing.T, pidPath string) int {
+	t.Helper()
+	var pid int
+	testutil.WaitFor(t, "server writes its own fixture PID", func() bool {
+		raw, err := os.ReadFile(pidPath) // #nosec G304 -- path inside the fixture directory
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+		return err == nil && pid > 1
+	})
+	if incarnation, ok := osprocess.IncarnationOf(pid); ok {
+		t.Cleanup(func() { _ = osprocess.Signal(incarnation, syscall.SIGKILL) })
+	}
+	return pid
+}
+
+func launchMarkMembers(cmd *exec.Cmd) []osprocess.Incarnation {
+	value, _ := preparedLifecycles.Load(cmd)
+	return sandboxmark.Processes(filepath.Dir(value.(*preparedLifecycle).launchMark.Path()))
+}
+
+func addressesPID(members []osprocess.Incarnation, pid int) bool {
+	return slices.ContainsFunc(members, func(inc osprocess.Incarnation) bool { return inc.PID == pid })
+}

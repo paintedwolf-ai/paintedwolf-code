@@ -131,7 +131,7 @@ func continuationSegments(rows []ContextMessage, tokens int) ([]messageview.Cont
 	commands := recordedCommandText(rows)
 	width := max(1, tokens*tokenest.DefaultDivisor)
 	for _, row := range rows {
-		if row.CompactionCheckpoint || isContinuationSummary(row) {
+		if row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
 			continue
 		}
 		content, err := sourceData(row)

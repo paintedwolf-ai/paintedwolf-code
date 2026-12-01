@@ -443,14 +443,31 @@ func TestModelSecretScreenAsksAboutASecretOnlyInReplayedReasoning(t *testing.T) 
 		}},
 		Debug: modelcall.RequestDebug{SessionID: "sess-1"},
 	}
+	const cleanText = "Recheck the public build summary."
+	const cleanDetail = `{ "type" : "reasoning.text", "text" : "public build summary" }`
+	req.Messages = append(req.Messages, api.Message{
+		Role: api.MessageRoleAssistant, Content: "The build finished.",
+		ModelReasoning: &api.ModelReasoning{
+			ProviderID: "provider", Model: "public-model", Text: cleanText,
+			Details: []json.RawMessage{json.RawMessage(cleanDetail)},
+		},
+	})
 	got, err := screen.Screen(context.Background(), ScreenDestination{ID: "provider", Label: "Provider"}, req)
 	testutil.FailErr(t, "screen replayed reasoning", err)
 	if asks != 1 {
 		t.Fatalf("asks = %d, want one card for a credential bound for the provider", asks)
 	}
+	if len(got.Messages) != 3 || got.Messages[2].Role != api.MessageRoleSystem {
+		t.Fatal("expected both assistant messages followed by the host redaction notice")
+	}
 	// A matching secret removes the complete signed trace.
 	if got.Messages[0].ModelReasoning != nil {
 		t.Fatalf("reasoning survived redaction: %+v", got.Messages[0].ModelReasoning)
+	}
+	clean := got.Messages[1].ModelReasoning
+	if clean == nil || clean.ProviderID != "provider" || clean.Model != "public-model" ||
+		clean.Text != cleanText || len(clean.Details) != 1 || string(clean.Details[0]) != cleanDetail {
+		t.Fatal("public reasoning from the other message changed during screening")
 	}
 	if req.Messages[0].ModelReasoning == nil {
 		t.Fatal("screen mutated the source request")

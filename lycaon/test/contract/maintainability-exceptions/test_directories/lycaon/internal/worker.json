@@ -1,0 +1,6 @@
+{
+  "category": "test_directories",
+  "artifact": "lycaon/internal/worker",
+  "cap": 105,
+  "reason": "Worker and overlay scenarios use private job, actor, promotion and restart fixtures. Keeping separate race and persistence tests makes the interleavings reproducible through the same harness."
+}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -37,9 +39,18 @@ func runNetwork(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitr
 	if err != nil {
 		return settleMutationError(err, toolcontract.NoEffect)
 	}
-	failed := true
-	defer func() { launch.done(failed) }()
-	diagnostics, code, err := p.owners.Git.NetworkCommand(ctx, repo.Root, p.command.args, out)
+	failed, exitCode := true, 128
+	var diagnostics []byte
+	defer func() { launch.done(exitCode, failed, out.written > 0) }()
+	if launch.setupErr != nil {
+		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
+		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+	}
+	var code int
+	diagnostics, code, err = p.owners.Git.NetworkCommand(ctx, repo.Root, p.command.args, out)
+	if err == nil {
+		exitCode = code
+	}
 	failed = err != nil || code != 0 || out.err != nil
 	read := networkRead{wroteStdout: out.written > 0, wroteStderr: len(diagnostics) > 0}
 	if p.command.spec.Name == "git fetch" {
@@ -82,14 +93,23 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	if err != nil {
 		return settleMutationError(err, toolcontract.NoEffect)
 	}
-	failed := true
-	defer func() { launch.done(failed) }()
+	failed, exitCode := true, 128
+	var diagnostics []byte
+	defer func() { launch.done(exitCode, failed, out.written > 0) }()
+	if launch.setupErr != nil {
+		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
+		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+	}
 	fetchArgs := []string{"fetch"}
 	if has(p.Argv, "-q") {
 		fetchArgs = append(fetchArgs, "-q")
 	}
 	fetchArgs = append(fetchArgs, p.Argv.Operands().Values()...)
-	diagnostics, code, err := p.owners.Git.NetworkCommand(ctx, repo.Root, fetchArgs, out)
+	var code int
+	diagnostics, code, err = p.owners.Git.NetworkCommand(ctx, repo.Root, fetchArgs, out)
+	if err == nil {
+		exitCode = code
+	}
 	failed = err != nil || code != 0 || out.err != nil
 	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, wroteStderr: len(diagnostics) > 0, trees: []string{repo.CommonDir}})
 	if out.err != nil {
@@ -124,6 +144,7 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	mut := p.mutations()
 	res, opErr := mut.Operate(ctx, tc, req)
 	result, err := settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), opErr)
+	exitCode = result.Status
 	failed = err != nil || result.Status != 0
 	// The merge or rebase places fetched content in the files it changed, and
 	// its summary names them.
@@ -165,8 +186,13 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	if err != nil {
 		return settleMutationError(err, toolcontract.NoEffect)
 	}
-	failed := true
-	defer func() { launch.done(failed) }()
+	failed, exitCode := true, 128
+	var diagnostics []byte
+	defer func() { launch.done(exitCode, failed, out.written > 0) }()
+	if launch.setupErr != nil {
+		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
+		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+	}
 	var flags []string
 	if has(p.Argv, "-q") {
 		flags = append(flags, "-q")
@@ -184,7 +210,11 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 		flags = append(flags, "--single-branch")
 	}
 	resolvedURL := resolveLocalCloneSource(dir, rawURL)
-	diagnostics, code, err := git.CloneCommand(ctx, resolvedURL, boundDest.Resolved.Abs, flags, out)
+	var code int
+	diagnostics, code, err = git.CloneCommand(ctx, resolvedURL, boundDest.Resolved.Abs, flags, out)
+	if err == nil {
+		exitCode = code
+	}
 	failed = err != nil || code != 0 || out.err != nil
 	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, wroteStderr: len(diagnostics) > 0, trees: []string{boundDest.Resolved.Abs}})
 	if out.err != nil {
@@ -245,10 +275,12 @@ func authorizeRepoNetwork(ctx context.Context, p Prepared, tc tools.ToolContext,
 }
 
 // networkLaunch is one network command's bound launch: done settles it with
-// whether Git failed.
+// Git's exit status and whether the command failed.
 type networkLaunch struct {
-	done        func(failed bool)
+	done        func(exitCode int, failed, wroteStdout bool)
+	setupErr    error
 	credentials *gitexec.AgentCredentials
+	ssh         *gitexec.AgentSSH
 }
 
 // refusal is the typed refusal a failed command settles with when Git asked
@@ -282,48 +314,155 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 		_ = credentials.Close()
 		return ctx, networkLaunch{}, err
 	}
+	services := []confine.HostService{service}
+	hasSSHRemote := slices.ContainsFunc(admitted.urls, isSSHRemote)
+	primaryDest, primaryHost, primaryPort := primarySSHDestination(admitted.urls)
+	agent, hasAgent := grantedSSHAgent(ctx, tc)
+	hostAgent := gitexec.HostSSHAgentSocket(ctx)
+	var sshService *gitexec.AgentSSH
+	var withheld *sshproxy.WithheldAgent
+	var sshSetupErr error
+	if hasSSHRemote {
+		startSSH := p.owners.StartSSH
+		if startSSH == nil {
+			startSSH = gitexec.StartAgentSSH
+		}
+		sshService, sshSetupErr = startSSH(ctx, nil)
+		if sshSetupErr == nil && sshService != nil {
+			services = append(services, sshService.HostService())
+			if !hasAgent && hostAgent != "" {
+				withheld, _ = gitexec.StartWithheldAgent(ctx)
+				if withheld != nil {
+					services = append(services, withheld.HostService())
+				}
+			}
+		}
+	}
 	launchTC := tc
 	launchTC.Files.SessionReadPaths = append(slices.Clone(tc.Files.SessionReadPaths), admitted.reads...)
 	launchTC.Files.GrantedWriteRoots = append(slices.Clone(tc.Files.GrantedWriteRoots), admitted.writes...)
-	plan, release, err := p.bindLaunch(ctx, launchTC, []confine.HostService{service})
+	plan, release, err := p.bindLaunch(ctx, launchTC, services)
 	if err != nil {
+		if sshService != nil {
+			_ = sshService.Close()
+		}
+		if withheld != nil {
+			withheld.Close()
+		}
 		releaseService()
 		_ = credentials.Close()
 		return ctx, networkLaunch{}, err
 	}
-	agent, hasAgent := grantedSSHAgent(ctx, tc)
+	mediatedSSH := plan.Confinement != nil && plan.Confinement.Network == confine.NetworkProxyOnly && plan.ActionLease != nil
+	if !mediatedSSH {
+		sshSetupErr = nil
+		if withheld != nil {
+			withheld.Close()
+			withheld = nil
+		}
+	}
+	if sshService != nil {
+		if mediatedSSH {
+			sshService.BindExecution(p.execution, plan.ActionLease)
+		} else {
+			_ = sshService.Close()
+			sshService = nil
+		}
+	}
 	if hasAgent {
 		// The launch dials the capability's endpoint, which differs from the
 		// agent's own path where confinement relays sockets.
 		reference, _ := confine.SocketEndpointReferences(agent.ApprovedPath)
 		plan = plan.WithExtraEnv("SSH_AUTH_SOCK=" + reference)
+	} else if withheld != nil {
+		plan = plan.WithExtraEnv("SSH_AUTH_SOCK=" + withheld.Socket())
 	}
 	credentials.Admit(admitted.urls...)
-	done := func(failed bool) {
+	done := func(exitCode int, failed, wroteStdout bool) {
+		if sshService != nil {
+			_ = sshService.Close()
+		}
+		requestedAgent := ""
+		if withheld != nil {
+			withheld.Close()
+			if withheld.IdentitiesRequested() {
+				requestedAgent = hostAgent
+			}
+		}
 		outcome := tools.AgentLaunchOutcome{Failed: failed}
-		if failed {
-			outcome.Refusals = withheldAgent(ctx, admitted.urls, hasAgent)
+		var transportObs confine.GitTransportObservation
+		if hasSSHRemote && mediatedSSH {
+			if sshSetupErr != nil {
+				transportObs = confine.SummarizeGitTransport(
+					p.execution, p.commandLine(), exitCode, failed,
+					"host_setup", "service_start_failed", primaryDest, primaryHost, primaryPort, nil,
+				)
+			} else if sshService != nil {
+				transportObs = sshService.Observation(p.execution, p.commandLine(), exitCode, failed, primaryDest, primaryHost, primaryPort)
+			}
+			if transportObs.Cause != "" {
+				outcome.GitTransport = &transportObs
+			}
+		}
+		if failed && hasSSHRemote {
+			settleCtx := context.WithoutCancel(ctx)
+			sshObs, refusals, suppress := evaluateGitSSHRecovery(settleCtx, gitSSHLaunchInput{
+				commandLine:    p.commandLine(),
+				dest:           primaryDest,
+				mediated:       mediatedSSH,
+				confinement:    plan.Confinement,
+				lease:          plan.ActionLease,
+				hasAgent:       hasAgent,
+				requestedAgent: requestedAgent,
+				exitCode:       exitCode,
+				failed:         failed,
+				wroteStdout:    wroteStdout,
+				transport:      transportObs,
+			})
+			outcome.SSHRecovery = sshObs
+			outcome.Refusals = refusals
+			outcome.SuppressSSHSpeculation = suppress
 		}
 		release(context.WithoutCancel(ctx), outcome)
 		releaseService()
 		_ = credentials.Close()
 	}
-	return gitexec.WithAgentLaunch(ctx, gitexec.AgentLaunch{Plan: plan, Workspace: tc.Host.ActionWorkspace, Credentials: credentials}), networkLaunch{done: done, credentials: credentials}, nil
+	return gitexec.WithAgentLaunch(ctx, gitexec.AgentLaunch{
+		Plan: plan, Workspace: tc.Host.ActionWorkspace, Credentials: credentials, SSH: sshService, WithheldAgent: withheld,
+	}), networkLaunch{done: done, setupErr: sshSetupErr, credentials: credentials, ssh: sshService}, nil
 }
 
-// withheldAgent reads a failed SSH network command without the user's SSH
-// agent as the socket refusal its capability opens: confined ssh cannot read
-// the person's keys, so the agent is its only way to authenticate.
-func withheldAgent(ctx context.Context, urls []string, hasAgent bool) []confine.SandboxRefusal {
-	if agent := gitexec.HostSSHAgentSocket(ctx); agent != "" && !hasAgent && slices.ContainsFunc(urls, isSSHRemote) {
-		return []confine.SandboxRefusal{{Operation: "network-outbound", Target: agent, Process: "ssh", Count: 1, Recovery: confine.RecoverSocketPath, Grant: agent}}
+func primarySSHDestination(urls []string) (dest, host string, port uint16) {
+	for _, raw := range urls {
+		if !isSSHRemote(raw) {
+			continue
+		}
+		h := strings.ToLower(strings.TrimSpace(remoteNetworkHost(raw)))
+		if h == "" {
+			continue
+		}
+		p := uint16(22)
+		if strings.Contains(raw, "://") {
+			if parsed, err := url.Parse(raw); err == nil && parsed.Port() != "" {
+				if parsedPort, err := strconv.ParseUint(parsed.Port(), 10, 16); err == nil && parsedPort > 0 {
+					p = uint16(parsedPort)
+				}
+			}
+		}
+		if ep, err := egressproxy.ParseTCPEndpoint(h, p); err == nil {
+			return ep.DialAddr(), ep.Host, ep.Port
+		}
+		return net.JoinHostPort(h, strconv.Itoa(int(p))), h, p
 	}
-	return nil
+	return "", "", 0
 }
 
 func isSSHRemote(raw string) bool {
 	lower := strings.ToLower(strings.TrimSpace(raw))
-	return strings.HasPrefix(lower, "ssh://") || !strings.Contains(lower, "://") && remoteNetworkHost(raw) != ""
+	return strings.HasPrefix(lower, "ssh://") ||
+		strings.HasPrefix(lower, "git+ssh://") ||
+		strings.HasPrefix(lower, "ssh+git://") ||
+		!strings.Contains(lower, "://") && remoteNetworkHost(raw) != ""
 }
 
 // remoteHelperURL is Git's <transport>::<address> form, which runs the

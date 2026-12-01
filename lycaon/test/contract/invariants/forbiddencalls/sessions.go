@@ -221,6 +221,7 @@ var matcherNeedleArgs = map[string][]int{
 	"TrimSuffix":   {1},
 	"NewReplacer":  {needleAllArgs}, // variadic old/new pairs
 	"MustCompile":  {0},             // regexp: the pattern is the matcher
+	"MatchString":  {0},             // regexp.MatchString(pattern, source)
 	"Compile":      {0},             // regexp: the pattern is the matcher
 	"Replace":      {1},             // strings.Replace(s, old, new, n)
 	"ReplaceAll":   {1},             // strings.ReplaceAll(s, old, new)

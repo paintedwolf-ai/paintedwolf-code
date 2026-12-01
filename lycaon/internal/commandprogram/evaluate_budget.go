@@ -186,7 +186,7 @@ func (c *childRun) close(ctx context.Context) {
 func (e *evaluation) outcome(root *frame) ProgramOutcome {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := ProgramOutcome{Status: root.state.control.Status(), Exited: root.state.control.Exited(),
+	out := ProgramOutcome{Status: root.state.control.Status(), Comparison: root.state.control.comparison, Exited: root.state.control.Exited(),
 		Children: append([]ChildRecord(nil), e.children...), Sources: append([]SourceRecord(nil), e.sources...), Jobs: append([]string(nil), e.jobs...),
 		CPUTimeUnmeasured: e.cpuUnmeasured.Load()}
 	if stop, ok := root.state.latch.Stop(); ok {

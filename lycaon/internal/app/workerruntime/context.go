@@ -66,6 +66,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Workflows.Manager.Feedback.OnFeedbackPending = r.OnWorkflowFeedbackPending
 	deps.Workflows.Manager.Asks.OnToolAskOpened = r.OnWorkflowToolAskOpened
 	deps.Workflows.Manager.Feedback.OnFeedbackResolved = r.OnWorkflowFeedbackResolved
+	deps.Workflows.Manager.Feedback.OnFeedbackWake = r.WakeWorkflowFeedback
 	deps.Workflows.Manager.Verdicts.OnReviewLoopHeld = r.OnWorkflowReviewLoopHeld
 
 	deps.Sessions.Manager.SetCoordinatorTurnFrameSource(&workflowruntime.CoordinatorFrames{
@@ -96,7 +97,11 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 		if sess == nil {
 			return nil
 		}
-		return offeredLegTools(policy.ListForPrompt(ctx, sess, profileID), deps.Sessions.Manager.Profiles.ProjectMachine(ctx, sess, profileID))
+		return offeredLegTools(
+			policy.ListForPrompt(ctx, sess, profileID),
+			deps.Sessions.Manager.Profiles.ProjectMachine(ctx, sess, profileID),
+			deps.Sessions.Manager.Processes.HasActionableWatches(ctx, sess.ID),
+		)
 	})
 	agentsForSession := func(sess *wire.Session) profiles.AgentProfileResolver {
 		if view := deps.Sessions.Manager.Catalog.ViewForSession(context.Background(), sess); view != nil {
@@ -161,14 +166,14 @@ func reviewSubjectNames(ctx context.Context, records *workerrecords.Store, jobID
 }
 
 // offeredLegTools names the tools a worker's request offers: the profile's
-// listed tools, without skills_read when its compiled skill catalog is empty.
-func offeredLegTools(metas []tools.ToolMeta, machine inject.Machine) []string {
+// listed tools, filtered for the compiled skill catalog and actionable watches.
+func offeredLegTools(metas []tools.ToolMeta, machine inject.Machine, hasWatches bool) []string {
 	if machine.Compiled() {
 		metas = tools.HideSkillsReadWhenEmpty(metas, machine.SkillCount)
 	}
 	var names []string
 	for _, meta := range metas {
-		if strings.TrimSpace(meta.Name) != "" {
+		if strings.TrimSpace(meta.Name) != "" && (meta.Name != "watch_control" || hasWatches) {
 			names = append(names, meta.Name)
 		}
 	}

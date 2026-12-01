@@ -5,13 +5,13 @@ type Props = {
   onDismiss: () => void;
 };
 
-/** Notification-stack nudge when a non-draft project has no folder agents use. */
+/** Notification-stack nudge when a non-draft project has no attached folder. */
 export function NoFolderBanner(props: Props) {
   return (
     <SystemNudge
       testId="nofolder-banner"
-      title="No folder for the assistant"
-      description="Add a folder so the assistant can read and edit your code."
+      title="No folder attached"
+      description="Add a folder to work with its files."
       secondaryAction={{
         label: "Not now",
         testId: "nofolder-dismiss",

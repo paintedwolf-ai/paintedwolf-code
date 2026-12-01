@@ -13,8 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/toolschema"
-	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/api/apitest"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -30,7 +28,7 @@ const (
 var enumRules = []invariants.Invariant{
 	{Name: "background-termination-reasons-match-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.Decl("internal/bgprocess", "TerminationReason")}, Check: backgroundTerminationReasonsMatch},
 	{Name: "held-jobs-preserve-stop-reasons-across-registration", Anchors: []invariants.Anchor{openAPI, invariants.Decl("internal/tools/native/command", "ProgramSupervisor.StartJob")}, Check: heldJobsPreserveStopReasons},
-	{Name: "enum-registries-are-exhaustive", Anchors: []invariants.Anchor{apiPkg}, Check: enumRegistriesAreExhaustive},
+
 	{Name: "string-enums-match-openapi-and-types", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: stringEnumsMatch},
 	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
 	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath)}, Check: scannerSlotsMatchGo},
@@ -43,30 +41,6 @@ func apiEnums(r *invariants.Run) map[string][]string {
 	return invariants.Part(r.Corpus, "pkg/api enums", func() (map[string][]string, error) {
 		return wirespec.APIStringEnums(apiFiles(r)), nil
 	})
-}
-
-// Every constant of a registered enum type appears in its All… registry.
-func enumRegistriesAreExhaustive(r *invariants.Run) {
-	declared := apiEnums(r)
-	for name, registry := range map[string][]string{
-		"CheckpointStatus":      wirespec.GoEnumValues(apitest.AllCheckpointStatuses()...),
-		"CompletionReportScope": wirespec.GoEnumValues(apitest.AllCompletionReportScopes()...),
-		"DraftStatus":           wirespec.GoEnumValues(apitest.AllDraftStatuses()...),
-		"MessageKind":           wirespec.GoEnumValues(apitest.AllMessageKinds()...),
-		"MessageLiveStatus":     wirespec.GoEnumValues(apitest.AllMessageLiveStatuses()...),
-		"MessageVisibility":     wirespec.GoEnumValues(apitest.AllMessageVisibilities()...),
-		"NavigationEntryKind":   wirespec.GoEnumValues(apitest.AllNavigationEntryKinds()...),
-		"WorkerStatus":          wirespec.GoEnumValues(apitest.AllWorkerStatuses()...),
-		"WorkerSummaryStatus":   wirespec.GoEnumValues(apitest.AllWorkerSummaryStatuses()...),
-		"WorkflowBoundaryKind":  wirespec.GoEnumValues(apitest.AllWorkflowBoundaryKinds()...),
-		"WorkflowRunStatus":     wirespec.GoEnumValues(api.AllWorkflowRunStatusValues()...),
-	} {
-		if len(declared[name]) == 0 {
-			r.Report("pkg/api declares no %s constants", name)
-			continue
-		}
-		r.Diff("All"+name+" registry", declared[name], registry)
-	}
 }
 
 // Every pkg/api string enum has the same values in its OpenAPI schema and

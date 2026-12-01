@@ -125,7 +125,7 @@ func discoveryWalk(t *testing.T, catalog *Catalog, root Root) *indexWalk {
 	db, physical, release, err := store.acquireIndex(t.Context())
 	testutil.FailErr(t, "acquire discovery resources", err)
 	t.Cleanup(release)
-	walk := &indexWalk{store: store, db: db, root: physical, budget: indexBudget{limits: store.policy.budgets}}
+	walk := newIndexWalk(store, db, physical)
 	t.Cleanup(walk.discard)
 	testutil.FailErr(t, "seed discovery frontier", walk.prepare(t.Context(), true, nil))
 	return walk

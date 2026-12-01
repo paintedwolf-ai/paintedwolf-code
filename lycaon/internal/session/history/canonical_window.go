@@ -211,7 +211,7 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 	}
 	out := make([]api.Message, 0, len(tail)+2)
 	for _, msg := range view.Messages {
-		if len(msg.ContentParts) == 1 && msg.ContentParts[0].Source == "compaction_summary" {
+		if messageview.IsCompactionSummary(msg.ContentParts) {
 			msg.Content = continuationText
 			msg.ContentParts = append([]api.MessageContentPart(nil), msg.ContentParts...)
 			msg.ContentParts[0].Content = continuationText

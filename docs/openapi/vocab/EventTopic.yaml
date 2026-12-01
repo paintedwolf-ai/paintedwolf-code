@@ -18,6 +18,10 @@ values:
   - id: llm
     go: LLM
     payload: events.yaml#/components/schemas/LLMCallEvent
+  - id: continuation_notice
+    payload: session/continuations.yaml#/components/schemas/ContinuationNotice
+  - id: continuation
+    payload: session/continuations.yaml#/components/schemas/ActionContinuation
   - id: activity
     payload: events.yaml#/components/schemas/ActivityEvent
     comment: >-
@@ -140,3 +144,15 @@ values:
       Project-scoped, content-free retained source presentation invalidation.
       View owners refresh bounded state and rows; paths, queries, failures, and
       source content never appear in this event.
+  - id: watch.updated
+    go: WatchUpdated
+    payload: watches.yaml#/components/schemas/WatchEvent
+    comment: >-
+      Project-scoped watch lifecycle, delivery, draft, or revision change for an
+      agent watch or person-owned standing watch.
+  - id: watch_run.updated
+    go: WatchRunUpdated
+    payload: watches.yaml#/components/schemas/WatchRunEvent
+    comment: >-
+      Project-scoped standing-watch run creation, dispatch, hold, or terminal
+      settlement.

@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -269,7 +270,7 @@ func linuxConfinedRun(t *testing.T, self string, c confine.Confinement, env []st
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), name, args, c)
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), name, args, c)
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	if env != nil {
@@ -429,7 +430,7 @@ func TestLinuxTerminalInjectionKillsTheProcess(t *testing.T) {
 	for _, mode := range []string{"tiocsti", "tioclinux"} {
 		master, slave := openPty(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, denyConfinement(t.TempDir()))
+		cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, denyConfinement(t.TempDir()))
 		testutil.FailErr(t, "confine.Command", err)
 		cmd.Env = probeEnv(mode)
 		var out bytes.Buffer
@@ -466,7 +467,18 @@ func TestLinuxTerminalInterruptReachesOnlyTheTarget(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	root := t.TempDir()
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), python, []string{"-i", "-q", "-u"}, denyConfinement(root))
+	// Wait for the real terminal signal before entering the interactive
+	// readline loop, where input readiness and SIGINT delivery can race.
+	// Once received, let Python's normal handler raise KeyboardInterrupt.
+	script := `import signal
+interrupt = {signal.SIGINT}
+previous = signal.pthread_sigmask(signal.SIG_BLOCK, interrupt)
+print("ready-for-interrupt")
+received = signal.sigwait(interrupt)
+signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+signal.raise_signal(received)
+`
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), python, []string{"-i", "-q", "-u", "-c", script}, denyConfinement(root))
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
@@ -482,8 +494,7 @@ func TestLinuxTerminalInterruptReachesOnlyTheTarget(t *testing.T) {
 		_, err := master.WriteString(text)
 		testutil.FailErr(t, "write terminal input", err)
 	}
-	send("print('ready' + '-for-input')\n")
-	terminal.await(t, "ready-for-input")
+	terminal.await(t, "ready-for-interrupt")
 	send("\x03")
 	terminal.await(t, "KeyboardInterrupt")
 	created := filepath.Join(root, "after-interrupt")
@@ -528,7 +539,7 @@ raise SystemExit(7)
 	lease, err := confine.BindAction(&boundary, confine.EgressCommand{SessionID: "performer-loss", ToolName: "command", CommandLine: python})
 	testutil.FailErr(t, "bind performer-loss action", err)
 	defer lease.Close(t.Context())
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), python, []string{"-c", script}, boundary)
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), python, []string{"-c", script}, boundary)
 	testutil.FailErr(t, "confine interpreter", err)
 	defer cleanup()
 	input, err := cmd.StdinPipe()
@@ -871,7 +882,7 @@ func TestLinuxUnresolvableRelativeSocketPathsAreRefused(t *testing.T) {
 	c := denyConfinement(root)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	cmd.Env = probeEnv("longcwd")
@@ -1021,7 +1032,7 @@ func TestLinuxExitStatusAndSignalsAreMirrored(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), "/bin/sh", []string{"-c", "echo ready; exec sleep 30"}, c)
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), "/bin/sh", []string{"-c", "echo ready; exec sleep 30"}, c)
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	var out terminalWatch
@@ -1047,7 +1058,7 @@ func TestLinuxIdentityAndWorkingDirectorySurvive(t *testing.T) {
 	proj := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, denyConfinement(proj))
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, denyConfinement(proj))
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	cmd.Env = probeEnv("identity")

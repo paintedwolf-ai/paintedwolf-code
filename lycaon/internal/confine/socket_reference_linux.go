@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox/sessionipc"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -53,6 +54,9 @@ func sessionSocketRoot(c Confinement) string {
 	if c.HostExecution || c.Workspaces.SessionScratch == "" {
 		return ""
 	}
+	if c.sessionSocketOwner.chatID == "" || c.lineage == nil || c.lineage.State() != lineage.StateLive {
+		return ""
+	}
 	state, err := configdir.Root()
 	if err != nil {
 		return ""
@@ -87,7 +91,11 @@ func socketCommandFiles(c Confinement) ([]*os.File, func(), error) {
 		files = append(files, file)
 	}
 	if root := sessionSocketRoot(c); root != "" {
-		channel, err := sessionSockets.Channel(root)
+		scope := sessionipc.ChatScope{
+			ProjectID: c.sessionSocketOwner.projectID,
+			ChatID:    c.sessionSocketOwner.chatID,
+		}
+		channel, err := sessionSockets.Channel(scope, root)
 		if err != nil {
 			closeFiles()
 			return nil, func() {}, err
