@@ -412,8 +412,72 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 			if run.kill.code != crashExit {
 				t.Fatalf("turn child exited %d, not at the commit point\n%s", run.kill.code, run.kill.output)
 			}
-			checkCrashRun(t, readCrashRun(t, run.dir, run.boot), reference)
+			recovered := readCrashRun(t, run.dir, run.boot)
+			checkCrashRun(t, recovered, reference)
+			switch point {
+			case "turn_attempts:update turns:update #2":
+				checkProviderCompletionCut(t, recovered, 0, false)
+			case "content_blob_objects:insert model_outputs:insert #1":
+				checkProviderCompletionCut(t, recovered, 0, true)
+			case "turn_attempts:update turns:update #4":
+				checkProviderCompletionCut(t, recovered, 1, false)
+			case "content_blob_objects:insert model_outputs:insert #2":
+				checkProviderCompletionCut(t, recovered, 1, true)
+			}
 		})
+	}
+}
+
+// The commit observer fires before durability. The marker and subsequent
+// output commits bracket the state where the provider finished without a body.
+func checkProviderCompletionCut(t *testing.T, run crashRun, priorOutputs int, markerDurable bool) {
+	t.Helper()
+	if got := len(run.crashed["model_outputs"]); got != priorOutputs {
+		t.Fatalf("model outputs at the cut = %d, want %d", got, priorOutputs)
+	}
+	for _, dump := range []storeDump{run.boot1, run.boot2} {
+		if !maps.Equal(run.crashed["model_outputs"], dump["model_outputs"]) {
+			t.Error("recovery changed model outputs")
+		}
+		for _, message := range rowsOf(t, dump, "messages") {
+			if message["role"] != "assistant" {
+				continue
+			}
+			id, err := json.Marshal([]any{message["id"]})
+			testutil.FailErr(t, "encode assistant message identity", err)
+			if _, exists := run.crashed["messages"][string(id)]; !exists {
+				t.Error("recovery published an assistant message that was absent at the cut")
+			}
+		}
+	}
+	if !markerDurable {
+		return
+	}
+	attempts := rowsOf(t, run.crashed, "turn_attempts")
+	if len(attempts) != 1 {
+		t.Fatalf("attempts at the cut = %d, want one", len(attempts))
+	}
+	var marker struct {
+		AttemptID string `json:"provider_completed_attempt_id"`
+		OutputID  string `json:"provider_completed_output_id"`
+	}
+	testutil.FailErr(t, "decode provider completion checkpoint", json.Unmarshal([]byte(attempts[0]["checkpoint_json"].(string)), &marker))
+	if marker.AttemptID != attempts[0]["id"] || marker.OutputID == "" {
+		t.Fatal("provider completion marker is missing at the output cut")
+	}
+	for _, output := range rowsOf(t, run.crashed, "model_outputs") {
+		if output["id"] == marker.OutputID {
+			t.Fatal("provider output already exists at the output cut")
+		}
+	}
+	const reason = "The provider completed, but its output was not durably published."
+	for _, dump := range []storeDump{run.boot1, run.boot2} {
+		for _, table := range []string{"turns", "turn_attempts", "prompt_submissions"} {
+			rows := rowsOf(t, dump, table)
+			if len(rows) != 1 || rows[0]["status"] != "interrupted" || rows[0]["error"] != reason {
+				t.Errorf("%s did not record the provider-completed unpublished interruption", table)
+			}
+		}
 	}
 }
 
