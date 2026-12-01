@@ -112,6 +112,3 @@ func parseStringSlice(v any) ([]string, error) {
 		return nil, fmt.Errorf("python tool argument args must be an array of strings")
 	}
 }
-
-// RoutingCodePythonToolRequired identifies archived pre-launch refusals.
-const RoutingCodePythonToolRequired = "PYTHON_TOOL_REQUIRED"
