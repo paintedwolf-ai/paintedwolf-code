@@ -51,10 +51,14 @@ func (t *VerifyTool) runObjectiveChecker(ctx context.Context, tc tools.ToolConte
 	if outcome.ProgramID != run.ProgramID || outcome.ProgramID == "" {
 		return raw, nil
 	}
-	id, err := t.MatchingChild(ctx, o.SessionID, outcome.ProgramID, source, o.Predicate.Checker)
-	if err != nil {
-		return raw, nil
+	if id, err := t.MatchingChild(ctx, o.SessionID, outcome.ProgramID, source, o.Predicate.Checker); err == nil {
+		return t.publishCheckerVerification(ctx, tc, o, declared, outcome, source, id)
 	}
+	// The command still ran, but no scoped evidence can be attributed to the checker.
+	return raw, nil
+}
+
+func (t *VerifyTool) publishCheckerVerification(ctx context.Context, tc tools.ToolContext, o progress.VerificationObjective, declared time.Time, outcome command.ProgramOutcome, source, id string) (string, error) {
 	child, err := t.ChildReceipt(ctx, o.SessionID, o.TurnID, id)
 	if err != nil {
 		return "", err

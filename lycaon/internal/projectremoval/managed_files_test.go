@@ -25,14 +25,14 @@ func (m *limitedRemoval) Remove(ctx context.Context, id, operation string, proje
 		if err != nil {
 			return "pending", err
 		}
-		if _, err = os.Lstat(staged); errors.Is(err, os.ErrNotExist) {
-			if err = os.MkdirAll(filepath.Dir(staged), 0700); err != nil {
+		if _, err := os.Lstat(staged); errors.Is(err, os.ErrNotExist) {
+			if err := os.MkdirAll(filepath.Dir(staged), 0700); err != nil {
 				return "pending", err
 			}
-			if err = os.Rename(original, staged); err != nil {
+			if err := os.Rename(original, staged); err != nil {
 				return "pending", err
 			}
-			if err = os.Remove(filepath.Join(staged, "first")); err != nil {
+			if err := os.Remove(filepath.Join(staged, "first")); err != nil {
 				return "pending", err
 			}
 		}

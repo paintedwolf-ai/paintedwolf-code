@@ -686,8 +686,11 @@ func TestMissingHeredocLocationPreservesSettledChildren(t *testing.T) {
 			return commandprogram.ProgramOutcome{}, err
 		}
 		n, err := result.RowsAffected()
-		if err != nil || n != 1 {
-			return commandprogram.ProgramOutcome{}, fmt.Errorf("fault fixture removed %d rows: %v", n, err)
+		if err != nil {
+			return commandprogram.ProgramOutcome{}, fmt.Errorf("count fixture removals: %w", err)
+		}
+		if n != 1 {
+			return commandprogram.ProgramOutcome{}, fmt.Errorf("fault fixture removed %d rows, want 1", n)
 		}
 		return evaluate(ctx, plan, ports)
 	}

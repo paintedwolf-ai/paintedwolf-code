@@ -78,7 +78,7 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 	if err != nil {
 		return "", err
 	}
-	defer stream.Reader.Close()
+	defer func() { _ = stream.Reader.Close() }()
 	data, err := io.ReadAll(io.LimitReader(stream.Reader, bounds.MaxBodyBytes+1))
 	if err != nil {
 		return "", err
@@ -132,7 +132,7 @@ func (t *VerifyTool) verifyChild(ctx context.Context, tc tools.ToolContext, o pr
 	if err != nil {
 		return "", err
 	}
-	defer stream.Reader.Close()
+	defer func() { _ = stream.Reader.Close() }()
 	current := stream.Revision
 	actual := o.Artifact
 	actual.Version = current.ContentSHA256
