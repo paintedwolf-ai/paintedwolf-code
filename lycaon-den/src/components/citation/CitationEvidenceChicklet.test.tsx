@@ -79,9 +79,10 @@ describe("CitationEvidenceChicklet", () => {
     expect(isDisclosureOpen(details)).toBe(true);
     expect(details.dataset.animating).toBe("true");
     expect(details.style.overflow).toBe("hidden");
-    expect(details.style.clipPath).toBe(
-      `inset(0 round ${details.style.borderRadius})`,
-    );
+    const expectedClip = document.createElement("div").style;
+    expectedClip.clipPath = `inset(0 round ${details.style.borderRadius})`;
+    expect(expectedClip.clipPath).not.toBe("");
+    expect(details.style.clipPath).toBe(expectedClip.clipPath);
     expect(details.animate).toHaveBeenLastCalledWith(
       { height: ["24px", "180px"] },
       expect.objectContaining({ duration: 240, fill: "forwards" }),
