@@ -10,6 +10,7 @@ const (
 	NoticeCodeModelRefused                 NoticeCode = "model_refused"
 	NoticeCodeProjectMutationInProgress    NoticeCode = "project_mutation_in_progress"
 	NoticeCodePromptFailed                 NoticeCode = "prompt_failed"
+	NoticeCodePromptFileLimit              NoticeCode = "prompt_file_limit"
 	NoticeCodeProviderContextTooSmall      NoticeCode = "provider_context_too_small"
 	NoticeCodeProviderEmptyCompletion      NoticeCode = "provider_empty_completion"
 	NoticeCodeProviderNotConfigured        NoticeCode = "provider_not_configured"

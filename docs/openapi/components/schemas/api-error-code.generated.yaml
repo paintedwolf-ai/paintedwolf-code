@@ -265,6 +265,7 @@ components:
         - grounding_escalated
         - session_spend_ceiling_reached
         - coordinator_not_continued
+        - prompt_file_limit
         - prompt_failed
         - turn_closeout_tool_call
         - host_fault

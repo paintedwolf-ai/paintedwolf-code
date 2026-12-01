@@ -10,6 +10,8 @@ import (
 // outputStagingError retains the cause without embedding private storage paths in turn errors.
 type outputStagingError struct{ err error }
 
+func (e *outputStagingError) UnpublishedModelOutput() bool { return true }
+
 func (e *outputStagingError) Unwrap() error { return e.err }
 func (e *outputStagingError) Error() string {
 	switch descriptors.Classify(e.err) {

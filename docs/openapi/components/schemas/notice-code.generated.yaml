@@ -11,6 +11,7 @@ components:
         - model_refused
         - project_mutation_in_progress
         - prompt_failed
+        - prompt_file_limit
         - provider_context_too_small
         - provider_empty_completion
         - provider_not_configured
