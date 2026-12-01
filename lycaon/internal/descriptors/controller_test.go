@@ -1,0 +1,132 @@
+package descriptors
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestReservationsAndNativeSlots(t *testing.T) {
+	clock := time.Now()
+	obs := observation{limit: 128, ok: true, count: 29, ids: map[uintptr]struct{}{}}
+	c := newController(func() observation { return obs }, func() time.Time { return clock })
+	l, ok := c.TryAcquire(Scan, 50)
+	if !ok {
+		t.Fatal("warm ordinary budget unavailable")
+	}
+	for i := range 50 {
+		fd := uintptr(100 + i)
+		l.Attach(fd)
+		obs.ids[fd] = struct{}{}
+	}
+	obs.count += 50
+	clock = clock.Add(sampleInterval)
+	got := c.Snapshot()
+	if got.Measured != 79 || got.Identified != 50 || got.Unmanaged != 29 {
+		t.Fatalf("incorrect census: %+v", got)
+	}
+	if _, ok = c.TryAcquire(Scan, 2); ok {
+		t.Fatal("ordinary acquisition invaded reserve")
+	}
+	control, ok := c.TryAcquire(Control, 1)
+	if !ok {
+		t.Fatal("no provision for control")
+	}
+	critical, ok := c.TryAcquire(Critical, CriticalSlots)
+	if !ok {
+		t.Fatal("no provision for settlement")
+	}
+	if _, ok = c.TryAcquire(Critical, 1); ok {
+		t.Fatal("overspent protected envelope")
+	}
+	l.BeforeClose()
+	l.Release()
+	l.Release()
+	control.Release()
+	critical.Release()
+	if c.Snapshot().Reserved != 0 {
+		t.Fatal("release imbalance")
+	}
+}
+
+func TestLimitRecovery(t *testing.T) {
+	now := time.Now()
+	ok := true
+	confirmed := false
+	c := newController(func() observation { return observation{limit: 256, count: 20, ok: ok} }, func() time.Time { return now })
+	c.confirm = func() bool { return confirmed }
+	c.NoteError(fmt.Errorf("journal: %w", syscall.ENFILE))
+	for range 3 {
+		now = now.Add(sampleInterval)
+		if c.Snapshot().Cause != SystemLimit {
+			t.Fatal("low count cleared system shortage")
+		}
+	}
+	confirmed = true
+	now = now.Add(sampleInterval)
+	if !c.Snapshot().Pressure {
+		t.Fatal("early recovery on first real open")
+	}
+	now = now.Add(sampleInterval)
+	if c.Snapshot().Pressure {
+		t.Fatal("system pressure did not recover")
+	}
+	ok = false
+	now = now.Add(sampleInterval)
+	if _, ok := c.TryAcquire(Scan, 1); ok {
+		t.Fatal("speculative grant with failed observation")
+	}
+	l, ok := c.TryAcquire(Critical, CriticalSlots)
+	if !ok {
+		t.Fatal("unavailable observer blocked bounded settlement")
+	}
+	l.Release()
+	c.NoteError(syscall.EMFILE)
+	if c.Snapshot().Cause != ProcessLimit {
+		t.Fatal("wrong process pressure")
+	}
+}
+func TestCanceledLeaseDoesNotConsumeCapacity(t *testing.T) {
+	c := newController(func() observation { return observation{limit: 128, count: 10, ok: true} }, time.Now)
+	l, _ := c.TryAcquire(Backing, 8)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := c.Acquire(ctx, Backing, 1)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	l.Release()
+	if c.Snapshot().Reserved != 0 {
+		t.Fatal("canceled waiter was granted")
+	}
+}
+func TestStreamQuotaUsesPerson(t *testing.T) {
+	var s Streams
+	var releases []func()
+	for group := range 8 {
+		person := fmt.Sprintf("person-%d", group)
+		for range 8 {
+			release, ok := s.Subscribe(person)
+			if !ok {
+				t.Fatal("premature refusal")
+			}
+			releases = append(releases, release)
+		}
+		if _, ok := s.Subscribe(person); ok {
+			t.Fatal("person exceeded quota")
+		}
+	}
+	if _, ok := s.Subscribe("other"); ok {
+		t.Fatal("global subscription overflow")
+	}
+	for _, release := range releases {
+		release()
+		release()
+	}
+	if s.total != 0 || len(s.users) != 0 {
+		t.Fatal("subscription drain")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
-	_ "modernc.org/sqlite"
 )
 
 // Cache files are keyed by layout version, schema, and root identity.
@@ -199,7 +199,7 @@ func openTreeDB(ctx context.Context, file string) (*sql.DB, error) {
 // zero never waits.
 func openTreeDBWaiting(ctx context.Context, file string, busyMS int) (*sql.DB, error) {
 	u := url.URL{Scheme: "file", Path: file}
-	db, err := sql.Open("sqlite", u.String()+fmt.Sprintf("?_pragma=auto_vacuum(INCREMENTAL)&_pragma=recursive_triggers(1)&_pragma=busy_timeout(%d)&_pragma=cache_size(-4096)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)", busyMS, treeJournalSizeLimit))
+	db, err := catalogdb.OpenCatalog(u.String() + fmt.Sprintf("?_pragma=auto_vacuum(INCREMENTAL)&_pragma=recursive_triggers(1)&_pragma=busy_timeout(%d)&_pragma=cache_size(-4096)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)", busyMS, treeJournalSizeLimit))
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +253,7 @@ func loadStore(ctx context.Context, s projectionStore) error {
 // readTx pins one read-only transaction against the published generation.
 func (s *storeCore) readTx(ctx context.Context, status TreeStatus) (*sql.DB, *sql.Tx, TreeStatus, error) {
 	u := url.URL{Scheme: "file", Path: s.file}
-	db, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(1000)&_pragma=cache_size(-4096)")
+	db, err := catalogdb.OpenCatalog(u.String() + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(1000)&_pragma=cache_size(-4096)")
 	if err != nil {
 		return nil, nil, status, err
 	}

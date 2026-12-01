@@ -1,3 +1,3 @@
 package descriptors
 
-func countNativeFDs() (int, bool) { return countDirectory("/proc/self/fd") }
+func countNativeFDs() (map[uintptr]struct{}, bool) { return countDirectory("/proc/self/fd") }

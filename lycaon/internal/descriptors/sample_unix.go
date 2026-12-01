@@ -9,35 +9,35 @@ import (
 )
 
 func platformLimit(error) Limit { return NoLimit }
-func nativeSample() (int, int, bool) {
+func nativeSample() observation {
 	var limit syscall.Rlimit
 	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit) != nil {
-		return 0, 0, false
+		return observation{}
 	}
 	ceiling := policyCeiling
 	if limit.Cur < uint64(ceiling) {
 		ceiling = int(limit.Cur)
 	}
-	n, ok := countNativeFDs()
-	return ceiling, n, ok
+	ids, ok := countNativeFDs()
+	return observation{limit: ceiling, count: len(ids), ids: ids, ok: ok}
 }
 
-func countDirectory(path string) (int, bool) {
+func countDirectory(path string) (map[uintptr]struct{}, bool) {
 	dir, err := os.Open(path)
 	if err != nil {
-		return 0, false
+		return nil, false
 	}
 	defer dir.Close()
 	names, err := dir.Readdirnames(-1)
 	if err != nil {
-		return 0, false
+		return nil, false
 	}
-	count := 0
+	ids := make(map[uintptr]struct{}, len(names))
 	for _, name := range names {
 		id, err := strconv.Atoi(name)
 		if err == nil && id != int(dir.Fd()) {
-			count++
+			ids[uintptr(id)] = struct{}{}
 		}
 	}
-	return count, true
+	return ids, true
 }

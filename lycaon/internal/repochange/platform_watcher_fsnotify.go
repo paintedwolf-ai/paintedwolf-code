@@ -4,6 +4,7 @@ package repochange
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,6 +51,7 @@ type fsnotifyMux struct {
 	ops sync.Mutex
 	// mu guards routing; dispatch takes only mu.
 	mu    sync.Mutex
+	lease *descriptors.Lease
 	fw    backendStream
 	roots map[*fsnotifyPlatformWatcher]struct{}
 	// routes maps each path the stream reports to the roots registered on it
@@ -85,10 +87,17 @@ func (m *fsnotifyMux) subscribe() (*fsnotifyPlatformWatcher, error) {
 	m.ops.Lock()
 	defer m.ops.Unlock()
 	if m.fw == nil {
+		lease, ok := descriptors.Process().TryAcquire(descriptors.Watch, 4)
+		if !ok {
+			return nil, descriptors.ErrCapacity
+		}
 		fw, err := newBackendStream()
 		if err != nil {
+			lease.Release()
+			descriptors.Process().NoteError(err)
 			return nil, err
 		}
+		m.lease = lease
 		m.mu.Lock()
 		m.fw = fw
 		m.roots = map[*fsnotifyPlatformWatcher]struct{}{}
@@ -215,6 +224,8 @@ func (w *fsnotifyPlatformWatcher) Close() error {
 	m.mu.Unlock()
 	if last {
 		err := fw.Close()
+		m.lease.Release()
+		m.lease = nil
 		if sentinelDir != "" {
 			_ = os.RemoveAll(sentinelDir)
 		}

@@ -2,4 +2,4 @@
 
 package descriptors
 
-func countNativeFDs() (int, bool) { return countDirectory("/dev/fd") }
+func countNativeFDs() (map[uintptr]struct{}, bool) { return countDirectory("/dev/fd") }

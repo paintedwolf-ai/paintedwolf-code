@@ -15,6 +15,16 @@ func StartPTY(ctx context.Context, name string, args []string, opts PTYOpts) (PT
 	if err := validatePTYCommand(name); err != nil {
 		return nil, err
 	}
+	lease, err := pipelineLease(nil)
+	if err != nil {
+		return nil, err
+	}
+	owned := true
+	defer func() {
+		if owned {
+			lease.Release()
+		}
+	}()
 	size := normalizeWinSize(opts.WinSize)
 
 	execOpts := opts.toExecOpts()
@@ -64,11 +74,12 @@ func StartPTY(ctx context.Context, name string, args []string, opts PTYOpts) (PT
 		return nil, fmt.Errorf("pty guard onStarted: %w", err)
 	}
 
+	owned = false
 	return &ptySession{
 		main:        main,
 		cmd:         cmd,
 		guard:       guard,
-		cleanup:     cleanup,
+		cleanup:     func() { cleanup(); lease.Release() },
 		confinement: opts.Launch.Confinement,
 	}, nil
 }
