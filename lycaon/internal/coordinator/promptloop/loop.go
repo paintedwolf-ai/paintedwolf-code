@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -200,6 +201,9 @@ loop:
 		}
 
 		assistantMsg, completion, err := l.Model.runAssistantStreamTurn(turnCtx, id, sess, st.history, st, profileID, step, maxIter, in.HostTurn)
+		if errors.Is(err, errPortablePlanReady) {
+			continue
+		}
 		if err != nil {
 			if finalTurnGaveNoAnswer(turnCtx, err, st) && l.Closeout.canCloseWithoutAnswer(sess) {
 				if _, cerr := l.Closeout.endWithClosing(turnCtx, sess, id, surfaceID, st); cerr != nil {

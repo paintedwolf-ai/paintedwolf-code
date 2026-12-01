@@ -1939,6 +1939,18 @@
       "emit": "guard:policy_write_request",
       "summary": "A persistent terminal cannot carry instruction-file write approval."
     },
+    "PORTABLE_RECOVERY_ACT": {
+      "branch_instruction": "Use the current project state and the existing authorization.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "The incomplete batch was withheld."
+    },
+    "PORTABLE_RECOVERY_PLAN": {
+      "branch_instruction": "Use the current project state and the existing authorization.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "The incomplete batch was withheld."
+    },
     "POSTURE_UNKNOWN": {
       "branch_instruction": "Continue after the session has a registered posture.",
       "category": "recoverable",

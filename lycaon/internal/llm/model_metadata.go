@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -197,6 +198,9 @@ func ReadyToAssignExistsSlot(configured bool, kind string, models []modelinfo.En
 }
 
 func (r *Registry) RequestBudget(ctx context.Context, providerID string, req modelcall.CompletionRequest) modelcall.RequestBudget {
+	if target := req.RecoveryTarget; target != nil && (target.Provider != providerID || target.Model != req.Model) {
+		return modelcall.RequestBudget{Err: errors.New("recovery model selection changed before fit")}
+	}
 	req.Messages = transcript.Project(req.Messages)
 	budget := modelcall.RequestBudget{Input: modelcall.EstimateRequestInput(req), Output: modelcall.CompletionTokenLimit(req, 0, modelcall.OrchestrationMaxTokens, req.Think, false), Headroom: 1024}
 	if r == nil {

@@ -89,6 +89,17 @@ func (l *modelTurn) buildTurnRequest(
 		toolUse = modelcall.ToolUseForbidden
 		callable = []tools.ToolMeta{}
 	}
+	if st != nil && st.output.portable != nil {
+		r := st.output.portable
+		if !r.acceptsOffer(sess, toolUse, turnTools) {
+			return coordinatorTurnRequest{}, r.failure
+		}
+		if r.plan == nil {
+			turnTools = nil
+			callable = nil
+			toolUse = modelcall.ToolUseForbidden
+		}
+	}
 	reader, readerErr := l.Context.requestReader(ctx, sess, projection, callable)
 	if readerErr != nil {
 		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
@@ -142,6 +153,9 @@ func (l *modelTurn) buildTurnRequest(
 	req.Tools = turnTools
 	req.ToolUse = toolUse
 	req.AgentToolAttempt = sess.Mode == api.SessionModeAgent && !sess.IsWorkerChild() && req.ToolsCallable()
+	if st != nil && st.output.portable != nil {
+		st.output.portable.compose(&req)
+	}
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
 		var bindErr error

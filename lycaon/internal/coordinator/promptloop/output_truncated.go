@@ -176,6 +176,9 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		st.draftSlotSeq = 0
 	}
 
+	if retry, err := l.offerPortableRecovery(ctx, sess, st, truncated); retry || err != nil {
+		return retry, err
+	}
 	if !truncated.NoAutomaticRetry && st.output.truncatedRetries < maxOutputTruncatedRetries {
 		st.output.truncatedRetries++
 		msg := buildOutputTruncatedRecoveryMessage(truncated)

@@ -284,3 +284,14 @@ func interruptUnpublishedAttempts(ctx context.Context, q *db.Queries, sessionID,
 	}
 	return nil
 }
+
+// ClaimPortableRecovery reserves the only fresh portable recovery for this human turn.
+func (t *sqlTurns) ClaimPortableRecovery(ctx context.Context, turnID, attemptID, callID string) (bool, error) {
+	if turnID == "" || attemptID == "" || callID == "" {
+		return false, nil
+	}
+	n, err := t.core.queries.ClaimPortableRecovery(ctx, db.ClaimPortableRecoveryParams{
+		CallID: callID, TurnID: turnID, AttemptID: db.NullString(attemptID),
+	})
+	return n == 1, err
+}

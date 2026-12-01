@@ -73,6 +73,11 @@ func attemptCeiling(artifact string, agentTools bool) int {
 	return 0
 }
 
+func (p *Provider) requestedOutput(req modelcall.CompletionRequest) int {
+	entry, _ := p.Catalog.ModelEntry(p.ResolveModel(req))
+	return modelcall.CapOutputTokens(outputLimit(req), entry.MaxTokens, entry.ProviderMaxTokens)
+}
+
 func outputLimit(req modelcall.CompletionRequest) int {
 	if req.MaxTokens == 0 && modelcall.ClassifyTurn(req) == modelcall.TurnClassOpen {
 		return DefaultOutputReserveTokens

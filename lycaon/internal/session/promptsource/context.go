@@ -52,6 +52,7 @@ type Transcript interface {
 }
 
 type Turns interface {
+	ClaimPortableRecovery(ctx context.Context, turnID, attemptID, callID string) (bool, error)
 	AdmitModelResponse(ctx context.Context, sessionID, attemptID string) error
 	CheckpointTurn(ctx context.Context, turnID, attemptID string, phase store.TurnPhase, checkpointJSON string) error
 	MarkModelOutputProjected(ctx context.Context, outputID string) error

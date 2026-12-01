@@ -147,6 +147,7 @@ type ProjectionDeps struct {
 	OnToolReject                func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
 	AnnouncePendingToolAsk      func(ctx context.Context, sessionID string)
 	UpdateMessage               func(ctx context.Context, sessionID, messageID string, msg api.Message) error
+	ClaimPortableRecovery       func(ctx context.Context, turnID, attemptID, callID string) (bool, error)
 	AdmitModelResponse          func(ctx context.Context, sessionID, attemptID string) error
 	SettledModelOutputIteration func(ctx context.Context, attemptID string) (int, error)
 	SettleModelOutput           func(ctx context.Context, out store.ModelOutput) (store.ModelOutput, error)

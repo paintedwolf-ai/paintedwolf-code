@@ -56,7 +56,13 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		return nil, errors.New("native generation: model is not configured")
 	}
 	timing := attemptTiming{started: time.Now()}
-	admission := requestAdmission{maximum: outputLimit(req), agentTools: req.AgentToolAttempt && req.ToolsCallable()}
+	admission := requestAdmission{maximum: p.requestedOutput(req), agentTools: req.AgentToolAttempt && req.ToolsCallable()}
+	if target := req.RecoveryTarget; target != nil {
+		if target.Provider != p.id || target.Model != model || target.Artifact == "" {
+			return nil, ErrSelectionChanged
+		}
+		admission.requiredArtifact = target.Artifact
+	}
 	priority := requestPriority(req)
 	begin := func(work context.Context, measured measuredResult) (*progressCursor, error) {
 		return p.runtime.prepare(work, measured, schema, admission.maximum, req.Composition, priority, contract)
@@ -216,6 +222,10 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 			if capped {
 				truncation = &failure.ProviderOutputTruncatedError{ProviderID: p.id, Model: model, FinishReason: settlement.stopReason, MaxTokens: cursor.maximum, PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens}
 				settlement.truncatedToolState = decoder.describeTruncatedTool(truncation)
+				if req.AgentToolAttempt && req.ToolsCallable() && cursor.artifact == stock12BManifest {
+					truncation.ModelTier = "stock_gemma4_12b"
+					truncation.Artifact = cursor.artifact
+				}
 			}
 			chunk.ToolCalls, chunk.Err = decoder.finish(capped)
 			if chunk.Err == nil && capped && (incomplete || len(chunk.ToolCalls) == 0) {

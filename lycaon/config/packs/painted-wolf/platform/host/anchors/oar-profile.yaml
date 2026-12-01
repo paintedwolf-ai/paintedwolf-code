@@ -447,6 +447,14 @@ host_facts:
    type: bool
  - name: paintedwolf.selector_ambiguous
    type: bool
+ - name: paintedwolf.recovery_model_tier
+   type: string
+ - name: paintedwolf.recovery_tool
+   type: string
+ - name: paintedwolf.recovery_stage
+   type: string
+ - name: paintedwolf.batch_withheld
+   type: bool
  - name: paintedwolf.reject_observation
    type: string
  - name: paintedwolf.rejection_code
