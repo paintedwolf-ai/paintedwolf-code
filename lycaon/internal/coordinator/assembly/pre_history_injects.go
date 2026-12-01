@@ -314,7 +314,7 @@ func (e *turnContextAssembler) turnStateInject(
 
 	in := inject.TurnStateInjectInput{
 		Reader:           reader,
-		ProgressSnapshot: implState.ProgressSnapshot,
+		ProgressSnapshot: progressSnapshotForTurn(implState.ProgressSnapshot, history),
 		ProgressMissing:  implState.ProgressMissing,
 		VerifyRequired:   frame.RequiresEvidence("verify"),
 	}
