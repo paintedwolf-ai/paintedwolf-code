@@ -306,7 +306,7 @@ func TestCredentialCoverageDeniedAcrossConsumers(t *testing.T) {
 		return err
 	}
 	for _, id := range []string{"manual", "auxiliary"} {
-		_, err := rt.ModelScreeningValues(t.Context(), "proj-1", id)
+		_, err := rt.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: id})
 		var issue *projectroot.CoverageIssue
 		if !errors.As(err, &issue) || strings.Contains(err.Error(), "private-fixture") || !strings.Contains(err.Error(), "narrower") {
 			t.Fatalf("coverage cause = %v", err)
@@ -324,7 +324,7 @@ func TestCredentialCoverageDeniedAcrossConsumers(t *testing.T) {
 	testutil.FailErr(t, "seed healthy project", files.queries.CreateProject(t.Context(), db.CreateProjectParams{ID: "healthy", CreatedAt: "2026-01-01", LastOpenedAt: "2026-01-01"}))
 	healthy := t.TempDir()
 	testutil.FailErr(t, "attach healthy project", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{ID: "healthy-root", ProjectID: "healthy", Path: healthy, Label: "healthy", IsPrimary: 1, AddedAt: "2026-01-01", Kind: "attached"}))
-	if _, err := rt.ModelScreeningValues(t.Context(), "healthy", "clean"); err != nil {
+	if _, err := rt.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "healthy", SessionID: "clean"}); err != nil {
 		t.Fatalf("healthy attached project affected: %v", err)
 	}
 	testutil.FailErr(t, "restore permission", os.Chmod(hidden, 0700))
