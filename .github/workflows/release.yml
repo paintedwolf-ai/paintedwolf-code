@@ -56,7 +56,7 @@ jobs:
           REHEARSAL_RUN_ID: ${{ inputs.rehearsal_run_id }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: PYTHONPATH=scripts python3 -m release_upgrade.replay
-      - uses: actions/setup-go@b2a9ab24f04885adb52faf6bdccb0bb7dfb3c187
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: lycaon/go.mod
           cache: false
@@ -170,7 +170,7 @@ jobs:
           ref: ${{ steps.source.outputs.source_sha }}
           fetch-depth: 0
 
-      - uses: actions/setup-go@b2a9ab24f04885adb52faf6bdccb0bb7dfb3c187 # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.0.0
         with:
           go-version-file: lycaon/go.mod
           cache: false
@@ -225,7 +225,7 @@ jobs:
           path: .release-controller
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@b2a9ab24f04885adb52faf6bdccb0bb7dfb3c187 # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.0.0
         with:
           go-version-file: .release-controller/lycaon/go.mod
           cache: false
@@ -369,7 +369,7 @@ jobs:
           path: .release-controller
           persist-credentials: false
 
-      - uses: actions/setup-go@b2a9ab24f04885adb52faf6bdccb0bb7dfb3c187 # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.0.0
         if: ${{ matrix.goos == 'darwin' }}
         with:
           go-version-file: lycaon/go.mod
@@ -680,7 +680,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: .release-controller
           persist-credentials: false
-      - uses: actions/setup-go@b2a9ab24f04885adb52faf6bdccb0bb7dfb3c187 # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.0.0
         with:
           go-version-file: .release-controller/lycaon/go.mod
           cache: false
@@ -747,7 +747,7 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-      - uses: actions/setup-go@b2a9ab24f04885adb52faf6bdccb0bb7dfb3c187 # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.0.0
         with:
           go-version-file: lycaon/go.mod
           cache: false
