@@ -29,6 +29,7 @@ type backingStore struct {
 	files        map[backingDomain]*backingFile
 	catalogBytes int64
 	reserved     int64
+	ceiling      int64
 }
 
 var privateBacking = backingStore{files: make(map[backingDomain]*backingFile)}
@@ -71,6 +72,7 @@ func (s *backingStore) open(dir string, spool bool, limit int64) (*Extent, error
 		file, err := OpenAnonymous(canonical, "pw-backing-*.tmp")
 		if err != nil {
 			lease.Release()
+			descriptors.Process().NoteError(err)
 			return nil, err
 		}
 		lease.Attach(file.Fd())
@@ -91,6 +93,9 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *Cat
 	cost := growth * backingPageBytes
 	transfer := escrow.available(cost)
 	if !f.domain.spool && cost-transfer > limit-s.catalogBytes-s.reserved {
+		if s == &privateBacking {
+			descriptors.Process().NoteCatalogSpaceDenied()
+		}
 		return nil, ErrCatalogCapacity
 	}
 	pages := make([]int64, 0, n)
@@ -111,6 +116,7 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *Cat
 			escrow.bytes -= transfer
 			s.reserved -= transfer
 		}
+		s.observeLocked(limit)
 	}
 	return pages, nil
 }
@@ -118,6 +124,9 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *Cat
 func (s *backingStore) release(f *backingFile, pages []int64, closing bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !f.domain.spool {
+		defer s.observeLocked(0)
+	}
 	for _, page := range pages {
 		f.free[page] = struct{}{}
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/scratch"
 )
 
@@ -85,6 +86,7 @@ func (s *indexStore) prepareCopyBudget(ctx context.Context, g *structuralGenerat
 			}
 			b.mu.RUnlock()
 		}
+		descriptors.Process().NoteCatalogSpaceDenied()
 		return &structuralPressure{source: source, replacement: precise, limit: defaultTreeStorePolicy().maxBytes, usage: scratch.CatalogWorkingSet()}
 	}
 	return nil

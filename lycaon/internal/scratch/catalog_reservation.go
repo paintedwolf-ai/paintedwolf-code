@@ -2,6 +2,7 @@ package scratch
 
 import (
 	"fmt"
+
 	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
@@ -27,6 +28,7 @@ func (r *CatalogReservation) ResizeFrom(size, limit int64, source *CatalogReserv
 	delta := size - r.bytes
 	transfer := source.available(delta)
 	if size < 0 || delta > 0 && delta-transfer > limit-s.catalogBytes-s.reserved {
+		descriptors.Process().NoteCatalogSpaceDenied()
 		return ErrCatalogCapacity
 	}
 	if source != nil {
@@ -34,6 +36,9 @@ func (r *CatalogReservation) ResizeFrom(size, limit int64, source *CatalogReserv
 	}
 	s.reserved += delta - transfer
 	r.bytes = size
+	if delta != 0 {
+		s.observeLocked(limit)
+	}
 	return nil
 }
 
@@ -48,6 +53,9 @@ func CatalogWorkingSet() CatalogUsage {
 	s := &privateBacking
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.usageLocked()
+}
+func (s *backingStore) usageLocked() CatalogUsage {
 	u := CatalogUsage{Allocated: s.catalogBytes, Reserved: s.reserved}
 	for _, f := range s.files {
 		if !f.domain.spool {
@@ -80,4 +88,15 @@ func (r *CatalogReservation) CanResize(size, limit int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return size <= r.bytes || size-r.bytes <= limit-s.catalogBytes-s.reserved
+}
+
+func (s *backingStore) observeLocked(limit int64) {
+	if s != &privateBacking {
+		return
+	}
+	if limit > 0 {
+		s.ceiling = limit
+	}
+	u := s.usageLocked()
+	descriptors.Process().ObserveCatalogBytes(u.Allocated, u.Reserved, u.Reusable, s.ceiling)
 }

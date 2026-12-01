@@ -124,6 +124,7 @@ type structuralCompaction struct {
 	builder   *structuralBuilder
 	workspace *structuralCheckpointWorkspace
 	escrow    *scratch.CatalogReservation
+	borrowed  *structuralGeneration
 	pin       *GenerationPin
 	source    *structuralGeneration
 }
@@ -142,6 +143,7 @@ func newStructuralCompaction(ctx context.Context, store *indexStore, source *str
 	store.mu.Lock()
 	if store.structure == source || (store.structure != nil && source.id == store.structure.id+1) {
 		work.escrow = store.copySpace.Take()
+		work.borrowed = store.structure
 	}
 	store.mu.Unlock()
 	if work.builder, err = newStructuralBuilder(store, nil); err != nil {
@@ -223,6 +225,11 @@ func (w *structuralCompaction) seal(ctx context.Context) (*structuralGeneration,
 func (w *structuralCompaction) close() {
 	defer func() {
 		if w.escrow != nil {
+			w.store.mu.Lock()
+			if !w.store.pins.drained && w.store.structure == w.borrowed && w.borrowed != nil {
+				_ = w.store.copySpace.ResizeFrom(w.borrowed.copyBudget, defaultTreeStorePolicy().maxBytes, w.escrow)
+			}
+			w.store.mu.Unlock()
 			w.escrow.Close()
 			w.escrow = nil
 		}
