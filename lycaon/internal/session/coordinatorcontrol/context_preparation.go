@@ -168,6 +168,11 @@ func (m *Service) populatePreparationFrame(ctx context.Context, sess *api.Sessio
 	if frame == nil || sess == nil {
 		return nil
 	}
+	// A first Agent submission attaches its ambient workflow before assembly.
+	// Project its standing instructions without creating a workflow or a run.
+	if sess.Mode != api.SessionModeAsk && !sess.IsWorkerChild() && frame.RunContext.RunID == "" && frame.RunContext.RunStatus == "" {
+		frame.RunContext.RunStatus = string(api.WorkflowRunStatusRunning)
+	}
 	if m.Profiles != nil && sess.Mode != api.SessionModeAsk && sess.Posture != "" {
 		postures, err := m.Profiles.EffectivePostures(ctx, sess)
 		if err != nil {
