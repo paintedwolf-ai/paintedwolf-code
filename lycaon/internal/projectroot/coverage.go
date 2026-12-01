@@ -25,11 +25,10 @@ func DeniedCoverage(root string, cause error) *CoverageDenied {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(root, path)
 	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil || !filepath.IsLocal(rel) {
-		return nil
+	if rel, err := filepath.Rel(root, path); err == nil && filepath.IsLocal(rel) {
+		return &CoverageDenied{root: root, rel: rel}
 	}
-	return &CoverageDenied{root: root, rel: rel}
+	return nil
 }
 
 func (e *CoverageDenied) Error() string    { return "part of the attached project root cannot be read" }
@@ -43,7 +42,7 @@ func (e *CoverageDenied) AccessChanged() bool {
 	if err != nil {
 		return errors.Is(err, fs.ErrNotExist)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
 		return false

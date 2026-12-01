@@ -42,7 +42,7 @@ func (m ManagedFiles) Prepare(ctx context.Context, projectID, operationID string
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	original, err = filepath.Rel(base, original)
 	if err != nil {
 		return err
@@ -64,7 +64,7 @@ func (m ManagedFiles) Prepare(ctx context.Context, projectID, operationID string
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	f, err := dir.OpenFile(".removal-"+operationID, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -93,7 +93,7 @@ func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string,
 	if err != nil {
 		return "pending", err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	original, err = filepath.Rel(base, original)
 	if err != nil {
 		return "pending", err
@@ -129,10 +129,10 @@ func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string,
 		if !marker.Mode().IsRegular() {
 			return "retained", nil
 		}
-		if err = root.MkdirAll(filepath.Dir(staged), 0700); err != nil {
+		if err := root.MkdirAll(filepath.Dir(staged), 0700); err != nil {
 			return "pending", err
 		}
-		if err = root.Rename(original, staged); err != nil {
+		if err := root.Rename(original, staged); err != nil {
 			return "pending", err
 		}
 	} else if err != nil {

@@ -87,7 +87,7 @@ func (v VerificationReceipts) MatchingChild(ctx context.Context, session, progra
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	match := ""
 	for rows.Next() {
 		var id string
