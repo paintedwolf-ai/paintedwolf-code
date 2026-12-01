@@ -1,13 +1,20 @@
 package llm
 
 import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/llm/credentials"
+	"github.com/lycaon/lycaon/internal/llm/providerhttp"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
@@ -118,4 +125,34 @@ func providerMetaByID(t *testing.T, providers []api.ProviderMeta, id string) api
 	}
 	t.Fatalf("provider %q missing from list", id)
 	return api.ProviderMeta{}
+}
+
+func fixtureDiscoveryClient(t *testing.T) *http.Client {
+	t.Helper()
+	client := providerhttp.DiscoveryClient(discoverModelsTimeout)
+	transport := client.Transport.(*http.Transport)
+	transport.Proxy = nil
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil || (host != "localhost" && !net.ParseIP(host).IsLoopback()) {
+			return nil, errors.New("discovery fixture requires a loopback endpoint")
+		}
+		return dial(ctx, network, address)
+	}
+	t.Cleanup(client.CloseIdleConnections)
+	return client
+}
+
+func fixtureRegistry(t *testing.T, catalog *ProviderCatalog, creds *credentials.Store, local *nativegen.Availability) (*Registry, error) {
+	t.Helper()
+	reg, err := newRegistryWithDiscoveryClient(t.Context(), catalog, creds, local, fixtureDiscoveryClient(t))
+	if err == nil {
+		t.Cleanup(func() {
+			if err := reg.Close(context.Background()); err != nil {
+				t.Errorf("close discovery: %v", err)
+			}
+		})
+	}
+	return reg, err
 }
