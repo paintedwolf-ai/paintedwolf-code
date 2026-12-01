@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 	"golang.org/x/sys/unix"
 )
 
@@ -34,7 +35,7 @@ func TestStressStructuralSpillConvergence(t *testing.T) {
 	limit.Cur = min(limit.Cur, 128)
 	testutil.FailErr(t, "lower child limit", unix.Setrlimit(unix.RLIMIT_NOFILE, &limit))
 	descriptors := func() int {
-		return testutil.DescriptorCount(t)
+		return resourceguard.DescriptorCount(t)
 	}
 	start := descriptors()
 	if start > 48 {

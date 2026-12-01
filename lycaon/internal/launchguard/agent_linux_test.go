@@ -44,14 +44,15 @@ func TestProtectedLaunchBinariesBuildWithoutCgo(t *testing.T) {
 		"github.com/lycaon/lycaon/cmd/pw-launch",
 		"github.com/lycaon/lycaon/cmd/pw-launch-entry",
 	}
-	cmd := exec.Command("go", append([]string{"list", "-deps"}, pkgs...)...)
+	targets := append([]string{"list", "-deps", "-test", "github.com/lycaon/lycaon/internal/launchguard"}, pkgs...)
+	cmd := exec.Command("go", targets...)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list -deps %v: %v\n%s", pkgs, err, out)
 	}
 	if slices.Contains(strings.Fields(string(out)), "runtime/cgo") {
-		t.Fatalf("protected launch packages import runtime/cgo, which makes syscall.AllThreadsSyscall fail with ENOTSUP")
+		t.Fatalf("protected launch packages or tests import runtime/cgo, which makes syscall.AllThreadsSyscall fail with ENOTSUP")
 	}
 	for _, pkg := range pkgs {
 		bin := fixtureBinary(t, filepath.Base(pkg))

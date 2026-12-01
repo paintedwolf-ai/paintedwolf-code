@@ -4,11 +4,11 @@ import (
 	"testing"
 
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 )
 
 // TestMain checks suite goroutine cleanup.
 func TestMain(m *testing.M) {
 	gittestsetup.Enable()
-	testutil.VerifyNoLeaks(m, nil)
+	resourceguard.VerifyNoLeaks(m, nil)
 }

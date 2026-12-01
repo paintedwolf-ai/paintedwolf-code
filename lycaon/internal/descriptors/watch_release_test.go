@@ -10,6 +10,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 )
 
 // Closing a watcher returns its descriptors to the operating system, not only to
@@ -30,7 +31,7 @@ func TestClosingWatcherReleasesDescriptors(t *testing.T) {
 		}
 	}
 
-	before := testutil.DescriptorCount(t)
+	before := resourceguard.DescriptorCount(t)
 
 	fw, err := fsnotify.NewWatcher()
 	testutil.FailErr(t, "new watcher", err)
@@ -39,14 +40,14 @@ func TestClosingWatcherReleasesDescriptors(t *testing.T) {
 		testutil.FailErr(t, "watch dir", fw.Add(filepath.Join(root, fmt.Sprintf("d%d", d))))
 	}
 
-	held := testutil.DescriptorCount(t)
+	held := resourceguard.DescriptorCount(t)
 	if held <= before {
 		t.Skipf("watching opened no descriptors on this platform (%d -> %d)", before, held)
 	}
 
 	testutil.FailErr(t, "close watcher", fw.Close())
 
-	if after := testutil.DescriptorCount(t); after > before {
+	if after := resourceguard.DescriptorCount(t); after > before {
 		t.Fatalf("descriptors after close = %d, was %d before watching (peaked at %d): "+
 			"a closed watcher still holds %d files, so watching a repository leaks the "+
 			"engine's file handles", after, before, held, after-before)

@@ -10,10 +10,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestMain(m *testing.M) { testutil.VerifyNoLeaks(m, func() {}) }
+func TestMain(m *testing.M) { resourceguard.VerifyNoLeaks(m, func() {}) }
 
 type recorder struct {
 	mu      sync.Mutex
