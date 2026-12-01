@@ -2,9 +2,13 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/findings"
@@ -19,12 +23,20 @@ import (
 )
 
 func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
-	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "living-parent")
-	id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{Prompt: "review", Brief: "fixture", ParentSessionID: "living-parent", AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create live parent", err)
+	q := NewSQLServices(repos.DB(), 1).Queue
+	id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{Prompt: "review", Brief: "fixture", ParentSessionID: parent.ID, AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue", err)
 	store := findings.NewSQLStore(q.store.db)
-	handler := reporting.FindingsHandler(reporting.RecordFindingGates{}, store, func(context.Context, string) string { return "living-parent" })
+	handler := reporting.FindingsHandler(reporting.RecordFindingGates{}, store, func(context.Context, string) string { return parent.ID })
+	child, err := repos.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{WorkerJobID: id, AgentType: "reviewer", Prompt: "review"})
+	testutil.FailErr(t, "create real worker child", err)
+	testutil.FailErr(t, "bind worker to child", q.SetChildSessionID(t.Context(), id, child.ID))
+	var providerCalls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerCalls.Add(1)
 		http.Error(w, "fixture unavailable", http.StatusBadRequest)
 	}))
 	defer provider.Close()
@@ -35,8 +47,20 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 		if err != nil || task == nil {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
+		if i == 0 {
+			testutil.FailErr(t, "persist authorized child-local observation", repos.Transcript.AppendMessages(t.Context(), child.ID, api.Message{Role: api.MessageRoleUser, WorkerID: id, Content: "review"}, api.Message{Role: api.MessageRoleTool, WorkerID: id, Content: "child-local fixture", ToolResult: &api.ToolResult{Tool: "read_file", Outcome: api.ToolResultOutcomeCompleted, Content: "child-local fixture"}}))
+		} else {
+			if task.ChildSessionID != child.ID {
+				t.Fatal("retry changed child")
+			}
+			history, err := repos.Transcript.GetWorkerJobMessages(t.Context(), child.ID, id)
+			testutil.FailErr(t, "reload prior job history", err)
+			if len(history) < 2 || history[len(history)-1].Content != "child-local fixture" {
+				t.Fatal("attempt history missing")
+			}
+		}
 		for _, note := range []string{"first committed observation", "second committed observation"} {
-			_, err := handler(t.Context(), map[string]any{"summary": note, "ref": "fixture.go:2"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker-child", WorkerJobID: id}})
+			_, err := handler(t.Context(), map[string]any{"summary": note, "ref": "fixture.go:2"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: child.ID, WorkerJobID: id}})
 			testutil.FailErr(t, "commit finding", err)
 		}
 		_, providerErr := driver.Complete(t.Context(), modelcall.CompletionRequest{Model: "model"})
@@ -53,7 +77,7 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 			t.Fatalf("attempt %d settlement won=%v err=%v", i, won, err)
 		}
 	}
-	rows, err := store.List(t.Context(), "living-parent", 10)
+	rows, err := store.List(t.Context(), parent.ID, 10)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("retained finding count=%d err=%v", len(rows), err)
 	}
@@ -61,5 +85,53 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 	testutil.FailErr(t, "read immutable result", q.store.db.QueryRowContext(t.Context(), "SELECT COALESCE(result_json,'') FROM worker_results WHERE worker_job_id=?", id).Scan(&result))
 	if !strings.Contains(result, "first committed observation") || !strings.Contains(result, "incomplete") {
 		t.Fatalf("two owned findings survived, terminal result=%q", result)
+	}
+
+	if providerCalls.Load() != 2 || strings.Contains(result, "child-local fixture") {
+		t.Fatalf("provider calls=%d, or private output copied into result", providerCalls.Load())
+	}
+	projection := &partialSummarySink{}
+	outcomes := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: q, Summaries: projection})
+	in, ok := outcomes.TaskByID(id)
+	if !ok {
+		t.Fatal("missing failed task")
+	}
+	testutil.FailErr(t, "project failed result", outcomes.ProjectFailure(t.Context(), in, errors.New("fixture provider unavailable")))
+	if projection.last.Status != "failed" || !strings.Contains(projection.last.Report.Brief, "second committed observation") {
+		t.Fatalf("parent projection lost partial results: %+v", projection.last.Report)
+	}
+	testutil.FailErr(t, "delete live parent", repos.Sessions.Delete(t.Context(), parent.ID))
+	for _, table := range []string{"worker_results", "findings", "messages", "worker_attempts"} {
+		var count int
+		testutil.FailErr(t, "verify deleted owner "+table, repos.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&count))
+		if count != 0 {
+			t.Fatalf("deleted owner left %d rows in %s", count, table)
+		}
+	}
+}
+
+type partialSummarySink struct {
+	workeroutcomes.SummaryProjection
+	last workeroutcomes.SummaryInput
+}
+
+func (s *partialSummarySink) Append(_ context.Context, _ string, in workeroutcomes.SummaryInput) (string, error) {
+	s.last = in
+	return in.Status, nil
+}
+
+func TestFailedWorkerBeforeAnyFindingReportsIncompleteCoverage(t *testing.T) {
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{Prompt: "review", Brief: "fixture", ParentSessionID: "parent", AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "enqueue", err)
+	task, err := q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim", err)
+	won, err := q.Fail(t.Context(), task, errors.New("provider unavailable"))
+	if !won || err != nil {
+		t.Fatalf("fail=%v %v", won, err)
+	}
+	settled, ok := q.Get(id)
+	if !ok || settled.Result == nil || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != "blocked" || len(settled.Result.CompletionReport.Findings) != 0 || !strings.Contains(settled.Result.Summary, "incomplete") {
+		t.Fatal("missing explicit empty partial result")
 	}
 }
