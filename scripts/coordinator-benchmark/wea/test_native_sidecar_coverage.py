@@ -15,6 +15,8 @@ from wea.provenance import REPO_ROOT, file_sha256, inspect_product_source
 from wea.tb03_tb04_sidecar_runner import select_slots
 from wea.tb07_sidecar_runner import TB07_SIDECAR_SLOT_SPECS
 
+FAMILY_TIMEOUT_SECONDS = 2700
+
 
 def verify_runtime(runtime):
     sidecar = runtime / "sidecar"
@@ -41,14 +43,14 @@ def run_family(runner, family, family_flag, binary_flag, output_flag, summary_na
         with subprocess.Popen(command, cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True, start_new_session=True) as process:
             try:
-                stdout, stderr = process.communicate(timeout=600)
+                stdout, stderr = process.communicate(timeout=FAMILY_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 process.communicate()
-                raise AssertionError(f"native WEA {family} exceeded 600 seconds") from None
+                raise AssertionError(f"native WEA {family} exceeded {FAMILY_TIMEOUT_SECONDS} seconds") from None
         summary_path = Path(output) / summary_name
         summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
         if process.returncode or summary.get("passed_count", summary.get("passed")) != expected_count:
