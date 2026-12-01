@@ -67,10 +67,11 @@ def knip(tree, policy):
         out.seek(0)
         report = json.loads(out.read() or "{}")
     found = {}
-    for path in report.get("files") or []:
-        found[("unused-file", path)] = {"kind": "unused-file", "key": path, "pos": f"{den['dir']}/{path}",
-                                        "message": f"{path} is not imported by Den production code"}
     for issue in report.get("issues") or []:
+        if issue.get("files"):
+            path = issue["file"]
+            found[("unused-file", path)] = {"kind": "unused-file", "key": path, "pos": f"{den['dir']}/{path}",
+                                            "message": f"{path} is not imported by Den production code"}
         for kind in ("exports", "types"):
             for item in issue.get(kind) or []:
                 key = f"{issue['file']}:{item['name']}"
