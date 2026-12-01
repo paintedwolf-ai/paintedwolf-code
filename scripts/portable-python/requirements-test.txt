@@ -18,7 +18,7 @@ packaging==25.0
 pluggy==1.6.0
 pygments==2.19.2
 pypdf==5.9.0
-pytest==8.4.1
+pytest==9.0.3
 pyyaml==6.0.2
 referencing==0.37.0
 requests==2.32.5
