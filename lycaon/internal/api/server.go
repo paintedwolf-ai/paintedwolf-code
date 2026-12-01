@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"net/http"
 	"os"
 	"strings"
@@ -32,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
 	"github.com/lycaon/lycaon/internal/api/workflowadmin"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/filebriefing"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -162,6 +162,18 @@ func (s *Server) markUserPresence(next http.Handler) http.Handler {
 	})
 }
 
+func (s *Server) boundedControlRead(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	route := s.router.Find(chi.NewRouteContext(), r.Method, r.URL.Path)
+	switch route {
+	case operationGetHost.Path, operationGetApprovalsSettings.Path, operationGetChatVault.Path:
+		return true
+	default:
+		return false
+	}
+}
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if descriptors.IsControl(r.Context()) {
 		w.Header().Set("Connection", "close")
@@ -169,7 +181,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Only authenticated, bounded reads can spend the provisional slot.
 		// Every other path, including harness and public health routes, must wait
 		// for ordinary capacity. Authenticate before exposing the capacity state.
-		if r.Method != http.MethodGet || (r.URL.Path != operationGetHost.Path && r.URL.Path != operationGetApprovalsSettings.Path) {
+		if !s.boundedControlRead(r) {
 			s.requireClientAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Retry-After", "1")
 				s.responses.Fail(w, wire.ApiErrorCodeRateLimited, "engine capacity temporarily unavailable")

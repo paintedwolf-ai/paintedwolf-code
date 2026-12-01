@@ -17,6 +17,8 @@ import (
 
 func TestHeldEventStreamPreservesAuthorizedControl(t *testing.T) {
 	handler, _, _ := contractfixture.NewSettingsTestServer(t)
+	_, sessions := contractfixture.CreateLifecycleFixture(t, handler, []string{"under pressure"})
+	vaultPath := "/v1/sessions/" + sessions[0].ID + "/vault"
 	controller := descriptors.Process()
 	listener, err := controller.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "listen", err)
@@ -72,6 +74,9 @@ func TestHeldEventStreamPreservesAuthorizedControl(t *testing.T) {
 		{"/v1/settings/approvals", false, http.StatusUnauthorized},
 		{"/v1/events", false, http.StatusUnauthorized},
 		{"/v1/events", true, http.StatusTooManyRequests},
+		{vaultPath, false, http.StatusUnauthorized},
+		{vaultPath, true, http.StatusOK},
+		{"/v1/sessions/missing/vault", true, http.StatusNotFound},
 		{"/v1/settings/approvals", true, http.StatusOK},
 	} {
 		t.Run(fmt.Sprintf("%s-%t", tc.path, tc.auth), func(t *testing.T) {
@@ -80,7 +85,13 @@ func TestHeldEventStreamPreservesAuthorizedControl(t *testing.T) {
 			if resp.StatusCode != tc.status {
 				t.Fatalf("got %s, want %d", resp.Status, tc.status)
 			}
-			if tc.status == http.StatusOK {
+			if tc.status == http.StatusOK && tc.path == vaultPath {
+				var vault wire.ChatVault
+				if err := json.NewDecoder(resp.Body).Decode(&vault); err != nil || vault.ChatSessionID != sessions[0].ID || vault.Unlocked {
+					t.Fatalf("unexpected chat vault state: %+v %v", vault, err)
+				}
+			}
+			if tc.status == http.StatusOK && tc.path == "/v1/settings/approvals" {
 				var cfg wire.ApprovalConfigResponse
 				if err := json.NewDecoder(resp.Body).Decode(&cfg); err != nil || cfg.ApprovalPosture == "" {
 					t.Fatalf("invalid protected settings read: %v", err)
