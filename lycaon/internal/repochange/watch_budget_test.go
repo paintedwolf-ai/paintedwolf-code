@@ -116,10 +116,8 @@ func TestWideRootDoesNotBypassDescriptorCeiling(t *testing.T) {
 	}
 }
 
-func TestGrowingDirectoryReturnsWatcherBudgetAtCeiling(t *testing.T) {
-	if descriptors.DirectoryCost(2) == descriptors.DirectoryCost(1) {
-		t.Skip("directory width has no descriptor cost on this platform")
-	}
+func TestRepricedDirectoryReturnsWatcherBudgetAtCeiling(t *testing.T) {
+	skipUnlessBudgeted(t)
 	root := t.TempDir()
 	reg := newBudgetedRegistry(4096)
 	t.Cleanup(reg.CloseAll)
@@ -134,8 +132,11 @@ func TestGrowingDirectoryReturnsWatcherBudgetAtCeiling(t *testing.T) {
 	if reg.budget.Take(4096) {
 		t.Fatal("watcher did not reserve descriptors")
 	}
-	if w.repriceDir(root, descriptors.DirectoryCost(descriptors.MaxWatchDirectoryEntries+1)) {
-		t.Fatal("directory remained watched after growing beyond the entry ceiling")
+	// This exercises the repricing operation itself. Only per-entry backends
+	// derive this change from directory growth; every nonrecursive watcher can
+	// exercise the budget rollback against its real stream registration.
+	if w.repriceDir(root, descriptors.DirectoryCostCeiling()+1) {
+		t.Fatal("directory remained watched after exceeding the registration ceiling")
 	}
 	if w.watchesForTest(root) {
 		t.Fatal("over-wide directory remained in the filesystem watcher")
