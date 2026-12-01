@@ -1,5 +1,5 @@
 import { batch, createSignal } from "solid-js";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { FilesTree } from "./FilesTree.tsx";
 import type { FilesTreeEntrySelection } from "./files-tree-context.ts";
@@ -11,6 +11,19 @@ import { flushScrollportFrameForTests } from "../../platform/scrolling/scrollpor
 import { hostLatency, useElapsableClock } from "../../test/elapse.ts";
 
 const elapse = useElapsableClock();
+const writtenTransforms = new WeakMap<CSSStyleDeclaration, string>();
+
+beforeEach(() => {
+  // JSDOM has no layout boxes, and its CSS serialization rounds large translations.
+  // Record the renderer's input while preserving the real style write.
+  const setProperty = CSSStyleDeclaration.prototype.setProperty;
+  vi.spyOn(CSSStyleDeclaration.prototype, "setProperty").mockImplementation(function (
+    this: CSSStyleDeclaration, name, value, priority,
+  ) {
+    if (name === "transform") writtenTransforms.set(this, value ?? "");
+    setProperty.call(this, name, value, priority);
+  });
+});
 
 afterEach(() => { cleanup(); resetFilesTreeViewStateForTests(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -52,12 +65,18 @@ async function mount(count = 200001) {
   return { ...mounted, fixture, scroll, navigate, selection, setVisible, setRevision, setActive };
 }
 
+function translatedTop(element: HTMLElement): number {
+  if (!element.style.transform) return 0;
+  const transform = writtenTransforms.get(element.style) ?? element.style.transform;
+  return Number.parseFloat(transform.slice("translateY(".length));
+}
+
 function paintedRows(scroll: HTMLElement) {
   flushScrollportFrameForTests(scroll);
   const inner = scroll.querySelector<HTMLElement>(".den-files-tree-virtual__inner")!;
-  const shift = Number.parseFloat(inner.style.transform.slice("translateY(".length)) || 0;
+  const shift = translatedTop(inner);
   return [...scroll.querySelectorAll<HTMLElement>(".den-files-tree-virtual__row")].flatMap(row => {
-    const top = shift + Number.parseFloat(row.style.transform.slice("translateY(".length)) - scroll.scrollTop;
+    const top = shift + translatedTop(row) - scroll.scrollTop;
     const path = row.querySelector<HTMLElement>("[data-path]")?.dataset.path;
     return path && top + 26 > 0 && top < 300 ? [{ index: rank(path), top }] : [];
   }).sort((a, b) => a.top - b.top);
