@@ -170,9 +170,20 @@ type Lease struct {
 }
 
 func (c *Controller) reserveLocked(class Class, slots int) bool {
+	// Large native watch allocations are opaque. The OS can retire their
+	// underlying directory handles asynchronously after the stream closes.
+	if class == Watch && slots >= margin {
+		c.next = time.Time{}
+	}
 	c.refreshLocked()
 	s := &c.state
 	if class >= classCount || slots < 1 || s.ByClass[class]+slots > caps[class] {
+		return false
+	}
+	// Keep ordinary room for the indexed/polled path when more roots
+	// would otherwise retain the available budget in native watches.
+	ordinary := s.Capacity - margin - criticalReserve - primaryFloor
+	if class == Watch && s.ByClass[Watch]+slots > ordinary/2 {
 		return false
 	}
 	protectedPrimary := class == Primary && s.ByClass[Primary]+slots <= primaryFloor
