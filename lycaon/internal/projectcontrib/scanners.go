@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"io"
 	"os"
 	"path/filepath"
@@ -294,7 +295,11 @@ func readSurfaceDir(out *Surface, root, dir string) []os.DirEntry {
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		out.ReadError = fmt.Errorf("read project configuration directory %s: %w", relFrom(root, dir), err)
+		if errors.Is(err, os.ErrPermission) {
+			out.ReadError = projectroot.DeniedCoverage(root, &os.PathError{Op: "read", Path: dir, Err: err})
+		} else {
+			out.ReadError = fmt.Errorf("read project configuration directory %s: %w", relFrom(root, dir), err)
+		}
 	}
 	return entries
 }
@@ -311,7 +316,11 @@ func readSurfaceFile(out *Surface, root, full string) ([]byte, error) {
 		err = errors.New("project configuration exceeds the 32 MB review limit")
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		out.ReadError = fmt.Errorf("read project configuration %s: %w", relFrom(root, full), err)
+		if errors.Is(err, os.ErrPermission) {
+			out.ReadError = projectroot.DeniedCoverage(root, &os.PathError{Op: "read", Path: full, Err: err})
+		} else {
+			out.ReadError = fmt.Errorf("read project configuration %s: %w", relFrom(root, full), err)
+		}
 	}
 	return data, err
 }

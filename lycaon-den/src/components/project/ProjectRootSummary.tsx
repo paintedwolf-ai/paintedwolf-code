@@ -424,6 +424,10 @@ export function ProjectRootSummary(props: Props) {
         </div>
       </header>
 
+      <Show when={root().credential_screening_issue}>{issue =>
+        <p class="den-settings-warn" role="status">{issue()}</p>
+      }</Show>
+
       <dl
         class="den-files-root-summary__facts"
         aria-label="Project root details"

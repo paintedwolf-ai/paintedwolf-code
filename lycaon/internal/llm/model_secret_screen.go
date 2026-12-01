@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -58,6 +59,10 @@ type ModelRequestSecretScreenFaultError struct {
 }
 
 func (e *ModelRequestSecretScreenFaultError) Error() string {
+	var issue *projectroot.CoverageIssue
+	if errors.As(e.Err, &issue) {
+		return issue.Error()
+	}
 	msg := ErrModelRequestSecretScreenFailed.Error()
 	if strings.TrimSpace(e.Stage) != "" {
 		msg += " (" + e.Stage + ")"

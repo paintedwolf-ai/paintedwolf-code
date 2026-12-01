@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -329,5 +331,49 @@ func TestInventoryDropsDirtyPathsWhenFullWalkIsRequired(t *testing.T) {
 	i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"later.go"}})
 	if len(entry.dirty) != 0 {
 		t.Fatal("pending full walk accumulated more paths")
+	}
+}
+
+func TestInventoryCoverageDeniedCoalescesUntilPermissionChanges(t *testing.T) {
+	root := t.TempDir()
+	hidden := filepath.Join(root, "private-trust-fixture")
+	if err := os.Mkdir(hidden, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(hidden, 0700) })
+	if _, err := os.ReadDir(hidden); !errors.Is(err, os.ErrPermission) {
+		t.Skip("test identity can read mode-zero directories")
+	}
+	i := NewInventory()
+	t.Cleanup(i.Close)
+	var scans atomic.Int32
+	i.walk = func(ctx context.Context, path string) ([]governance.ResolvedAgentsMD, error) {
+		scans.Add(1)
+		_, err := os.ReadDir(filepath.Join(path, "private-trust-fixture"))
+		return nil, err
+	}
+	for n := 0; n < 17; n++ {
+		var err error
+		if n < 15 {
+			_, err = i.ScanRecent(t.Context(), []string{root}, time.Minute)
+		} else {
+			_, err = i.Scan(t.Context(), []string{root})
+		}
+		var denied *projectroot.CoverageDenied
+		if !errors.As(err, &denied) || strings.Contains(err.Error(), "private-trust-fixture") {
+			t.Fatalf("trust read %d = %v", n, err)
+		}
+	}
+	if scans.Load() != 1 {
+		t.Fatalf("17 unavailable reads performed %d scans", scans.Load())
+	}
+	if err := os.Chmod(hidden, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := i.Scan(t.Context(), []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	if scans.Load() != 2 {
+		t.Fatalf("restoration performed %d total scans", scans.Load())
 	}
 }

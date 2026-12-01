@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -154,6 +155,20 @@ func (s *Trust) HandleOpenProjectTrustReview(w http.ResponseWriter, r *http.Requ
 func (s *Trust) WriteProjectInventoryError(w http.ResponseWriter, r *http.Request, projectID string, err error) {
 	if r.Context().Err() != nil {
 		s.responses.InternalError(w, r, r.Context().Err())
+		return
+	}
+	var denied *projectroot.CoverageDenied
+	if errors.As(err, &denied) {
+		label := "attached folder"
+		if p, lookupErr := s.Registry.Get(r.Context(), projectID); lookupErr == nil {
+			for _, root := range p.Roots {
+				if project.SamePath(root.Path, denied.RootPath()) {
+					label = root.Label
+					break
+				}
+			}
+		}
+		s.responses.Fail(w, wire.ApiErrorCodeProjectInventoryUnavailable, denied.Message(label, "Trust review and changes to project contributions are paused."))
 		return
 	}
 	if s.responses.Logger != nil {
