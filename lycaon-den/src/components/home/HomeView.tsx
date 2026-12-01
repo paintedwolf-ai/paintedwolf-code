@@ -45,7 +45,7 @@ import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
 import { ChromeDragSurface } from "../shell/ChromeDragSurface.tsx";
 import { registerChatDrop, type DroppedItem } from "../../platform/files/file-drop.ts";
-import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import type { HomeStartsClient } from "../../api/http-capabilities/home-starts.ts";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
 import {
   ATTACHMENT_PROVIDER_SEND_HINT,
@@ -72,6 +72,7 @@ type Props = {
   providerGap?: ProviderGap;
   onOpenProviders?: () => void;
   onOpenDiagnostics?: () => void;
+  preparationClient?: Pick<HomeStartsClient, "prepareHomeStart"> | null;
   /** Opens the submitted idea as its chat; returns once the chat is foreground. */
   onSubmitIdea: (draft: FrozenComposition & { mode: SessionMode }) => void;
   /** The last saved composition, restored into an empty Home. */
@@ -129,8 +130,10 @@ export function HomeView(props: Props) {
   const hasIdeaDraft = () => Boolean(idea() || ideaAttachments().length);
   const ideaMode = createHomeIdeaDraftMode(() => residentPresence() === "active", hasIdeaDraft);
   ideaModeAccessor = ideaMode.mode;
-  createEffect(() => residentPresence() === "active" ? ideaMode.mode() : undefined, (mode) => {
-    if (mode) void getLycaonClient()?.prepareHomeStart({ mode }).catch((err) => console.debug("[home] prefix preparation unavailable", err));
+  createEffect(() => [residentPresence(), ideaMode.mode(), props.preparationClient] as const, ([presence, mode, client]) => {
+    if (presence === "active" && mode && client) {
+      void client.prepareHomeStart({ mode }).catch((err) => console.debug("[home] prefix preparation unavailable", err));
+    }
   });
   const ideaHint = createFadingInputHint(
     () => ideaMode.mode() === "ask" ? ASK_INPUT_HINT : IDEA_HINT,

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -40,7 +41,6 @@ func (m *Service) ProjectPreparationRequest(ctx context.Context, id string) (*ll
 		return nil, emptyReq, false, nil
 	}
 	return m.projectIdleRequest(ctx, sess)
-
 }
 
 // ProjectNewChatRequest uses a prospective session and an empty history. It creates
@@ -70,7 +70,8 @@ func (m *Service) ProjectNewChatRequest(ctx context.Context, projectID string, c
 			}
 		}
 	}
-	return m.projectIdleRequest(ctx, sess)
+	// An uncreated root session has no persisted parent or mode to resolve.
+	return m.projectIdleRequest(hostctx.WithRoundMode(ctx, sess.ID, mode), sess)
 }
 
 func (m *Service) projectIdleRequest(ctx context.Context, sess *api.Session) (*llm.ModelSelection, modelcall.CompletionRequest, bool, error) {
