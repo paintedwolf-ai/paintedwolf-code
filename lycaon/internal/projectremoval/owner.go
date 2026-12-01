@@ -43,6 +43,10 @@ func (f *Failure) Error() string { return f.Message }
 
 // Owner settles deletion before optional cleanup and never replays interrupted effects.
 type Owner struct {
+	Managed interface {
+		Prepare(context.Context, string, string) error
+		Remove(context.Context, string, string, bool) (string, error)
+	}
 	Projects         ProjectReader
 	Extensions       *extensionstate.Owner
 	SuggestionsApply func(project.Project) bool
@@ -133,6 +137,9 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 		return acceptedRemoval{}, err
 	}
 	result := wire.ProjectRemovalResult{OperationID: req.OperationID, ProjectID: projectID, ProjectState: "unknown", CleanupState: "not_requested", Extensions: append([]string{}, req.RemoveExtensions...)}
+	if o.Managed != nil {
+		result.ManagedFilesState = "pending"
+	}
 	if len(req.RemoveExtensions) > 0 {
 		result.Assessment = &assessment
 	}
@@ -146,14 +153,23 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectRemovalRequest, assessment wire.ProjectRemovalAssessment, result wire.ProjectRemovalResult) (wire.ProjectRemovalResult, error) {
 	// Receipts outlive runner cancellation: a run stopped by shutdown still records the observed state.
 	receiptCtx := context.WithoutCancel(ctx)
+	if o.Managed != nil {
+		if err := o.Managed.Prepare(ctx, projectID, req.OperationID); err != nil {
+			result = o.deletionFailure(receiptCtx, result, err)
+			result.ManagedFilesState = "retained"
+			return result, o.Store.save(receiptCtx, result, true)
+		}
+	}
 	var work db.WorkTally
 	if err := o.Delete(db.WithWorkTally(ctx, &work), projectID, req.Force, func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) }); err != nil {
 		slog.WarnContext(ctx, "project removal did not complete", "project_id", projectID, "operation_id", req.OperationID, "err", err)
 		result = o.deletionFailure(receiptCtx, result, err)
+		o.settleManagedFiles(receiptCtx, &result)
 		return result, o.Store.save(receiptCtx, result, true)
 	}
 	observability.RecordWork("project.remove", work.Work().Counters())
 	result.ProjectState = "deleted"
+	o.settleManagedFiles(receiptCtx, &result)
 	if len(req.RemoveExtensions) == 0 {
 		return result, o.Store.save(receiptCtx, result, true)
 	}

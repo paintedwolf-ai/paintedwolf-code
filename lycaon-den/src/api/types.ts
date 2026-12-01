@@ -13912,6 +13912,11 @@ export interface components {
             project_state: "deleted" | "retained" | "unknown";
             /** @enum {string} */
             cleanup_state: "not_requested" | "removed" | "retained" | "failed" | "interrupted";
+            /**
+             * @description Independent receipt for the deleted project's engine-managed data directory.
+             * @enum {string}
+             */
+            managed_files_state?: "pending" | "removed" | "retained";
             extensions: string[];
             reason: string;
             failure_code: string;

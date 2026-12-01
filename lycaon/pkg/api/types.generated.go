@@ -5784,13 +5784,15 @@ type ProjectRemovalResult struct {
 	ProjectID    string                    `json:"project_id"`
 	ProjectState string                    `json:"project_state"`
 	CleanupState string                    `json:"cleanup_state"`
-	Extensions   []string                  `json:"extensions"`
-	Reason       string                    `json:"reason"`
-	FailureCode  string                    `json:"failure_code"`
-	Documents    int                       `json:"documents"`
-	Sessions     int                       `json:"sessions"`
-	Workers      int                       `json:"workers"`
-	Overlays     int                       `json:"overlays"`
+	// Independent receipt for the deleted project's engine-managed data directory.
+	ManagedFilesState string   `json:"managed_files_state,omitempty"`
+	Extensions        []string `json:"extensions"`
+	Reason            string   `json:"reason"`
+	FailureCode       string   `json:"failure_code"`
+	Documents         int      `json:"documents"`
+	Sessions          int      `json:"sessions"`
+	Workers           int      `json:"workers"`
+	Overlays          int      `json:"overlays"`
 	// Running background commands in this project that blocked an unforced removal.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 }

@@ -104,9 +104,6 @@ func (s *Removal) finishProjectDeletion(ctx context.Context, p *project.Project,
 	s.sourceViews.InvalidateProjectSourceViews(id)
 	s.Roots.releaseUnattachedSourceRoots(ctx, removedRootPaths)
 	// Project deletion removes only engine-managed storage.
-	if err := project.RemoveHostDataDir(s.DataDir, id); err != nil {
-		slog.WarnContext(ctx, "remove project host data", "project_id", id, "err", err)
-	}
 	if err := project.RemoveDraftScratch(s.DataDir, id); err != nil {
 		slog.WarnContext(ctx, "remove project draft scratch", "project_id", id, "err", err)
 	}

@@ -36188,6 +36188,13 @@ components:
             - retained
             - failed
             - interrupted
+        managed_files_state:
+          type: string
+          enum:
+            - pending
+            - removed
+            - retained
+          description: Independent receipt for the deleted project's engine-managed data directory.
         extensions:
           type: array
           items:
