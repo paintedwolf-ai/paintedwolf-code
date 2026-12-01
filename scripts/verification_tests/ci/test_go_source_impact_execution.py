@@ -62,16 +62,19 @@ class GoSourceImpactTests(unittest.TestCase):
             return {row["lane"] for row in hosted_plan.matrix("fast", scope=dict(full=full, paths=paths))["include"]}
         fast_lanes = {name: lane for name, lane in hosted_plan.lanes().items() if "fast" in lane["profiles"]}
         every = set(fast_lanes)
-        # A lane selected only for Den changes waits for them.
-        go = {name for name, lane in fast_lanes.items() if "always" in lane["changes"] or "den" not in lane["changes"]}
+        go = {name for name, lane in fast_lanes.items() if "always" in lane["changes"]}
+        den = live(runs="den:typecheck")
+        scripts = live(area="scripts")
         for paths in (["lycaon-den/src/components/card.tsx"], ["docs/openapi/paths.yaml"], ["CHANGELOG.md"],
                       [".bun-version"], ["lycaon/internal/a/a.go", "lycaon-den/package.json"],
                       ["lycaon/config/packs/painted-wolf/platform/host/providers.yaml"]):
             with self.subTest(paths=paths):
-                self.assertEqual(fast(paths, impact.broad_scope(paths)[0]), every)
-        for paths in (["lycaon/internal/a/a.go"], ["scripts/ci_policy/health.py"]):
-            with self.subTest(paths=paths):
-                self.assertEqual(fast(paths, impact.broad_scope(paths)[0]), go)
+                self.assertEqual(fast(paths, impact.broad_scope(paths)[0]), go | {den})
+        self.assertEqual(fast(["lycaon/internal/a/a.go"]), go)
+        for path in ("scripts/ci_policy/health.py", ".github/workflows/ci.yml", "packaging/linux/pkg", "task", "Taskfile.yml"):
+            with self.subTest(path=path):
+                self.assertEqual(fast([path], full=True), go | {scripts})
+        self.assertEqual(fast(["scripts/build.py", "lycaon-den/package.json"]), every)
         self.assertEqual(fast([], full=True), every)
         self.assertLess(go, every)
 

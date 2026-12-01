@@ -60,7 +60,7 @@ class AnalysisSetupTests(unittest.TestCase):
         self.assertTrue(analysis)
         self.assertNotIn("none", {row["analysis"] for row in analysis})
 
-    def test_go_admission_shards_leave_script_coverage_provisioned_for_ready(self):
+    def test_changed_scripts_run_in_a_separately_provisioned_fast_lane(self):
         for path in ("lycaon/internal/app/build.go", "scripts/ci_policy/provision.sh"):
             with self.subTest(path=path):
                 scope = {"paths": [path], "full": False}
@@ -71,7 +71,13 @@ class AnalysisSetupTests(unittest.TestCase):
                 self.assertEqual(ready["ci_input_profile"], "verification")
                 targets = hosted_plan.lanes()["ready"]["targets"]
                 phases = ready_scope.check_phases(targets, scope)
-                self.assertEqual(["./task", "scripts:coverage:changes"] in phases, path.startswith("scripts/"))
+                self.assertNotIn(["./task", "scripts:coverage:changes"], phases)
+                coverage = [row for row in rows if row["lane"] == "runner"]
+                self.assertEqual(len(coverage), int(path.startswith("scripts/")))
+                if coverage:
+                    self.assertTrue(coverage[0]["repository_tools"])
+                    self.assertEqual(coverage[0]["ci_input_profile"], "verification")
+                    self.assertFalse(ready["repository_tools"])
 
 
 class GoRetryTests(unittest.TestCase):

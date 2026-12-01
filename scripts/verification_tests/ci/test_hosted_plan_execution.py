@@ -63,7 +63,7 @@ class LaneRuleTests(unittest.TestCase):
     def test_a_change_gate_runs_only_where_a_change_base_exists(self):
         gate = dict(check=("test:short", "den:knip:changes", "scripts:coverage:changes"),
                     fast=("test:short", "den:knip:changes"))
-        scripts = lane("scripts:coverage:changes", profiles=("check", "integration", "nightly"))
+        scripts = lane("scripts:coverage:changes")
         with plan(ci=lanes(knip=lane("den:knip:changes"), scripts=scripts), **gate):
             for profile in ("fast", "check"):
                 self.assertIn("knip", rows(profile), profile)
