@@ -24,6 +24,8 @@ type testMessageStreams struct {
 	finish      func(context.Context, string)
 }
 
+func (s *testMessageStreams) CacheComposing(string, string, int) {}
+
 func (s *testMessageStreams) CacheLive(sessionID, messageID, content string, tokens []string, generating int) {
 	if s.cachelive != nil {
 		s.cachelive(sessionID, messageID, content, tokens, generating)

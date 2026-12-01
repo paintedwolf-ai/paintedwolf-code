@@ -22502,6 +22502,10 @@ components:
           $ref: '#/components/schemas/DraftStatus'
         status:
           $ref: '#/components/schemas/MessageLiveStatus'
+        composing_tokens:
+          type: integer
+          minimum: 0
+          description: Actual sampled completion tokens during an unreleased tool call. Absent when no tool call is being composed.
         generating_tokens:
           type: integer
           description: Live completion-token estimate (visible content + hidden reasoning) for the currently streaming message. Runtime-derived and stamped at SSE time, not persisted; only meaningful while status is streaming.
@@ -22806,6 +22810,10 @@ components:
         - done
       additionalProperties: false
       properties:
+        composing_tokens:
+          type: integer
+          minimum: 0
+          description: Actual sampled completion tokens during an unreleased tool call. Absent when no tool call is being composed.
         token:
           type: string
           description: Message text chunk

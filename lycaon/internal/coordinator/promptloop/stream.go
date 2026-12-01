@@ -126,7 +126,9 @@ func (l *modelTurn) runAssistantStreamTurn(
 			return
 		}
 		// Deltas stay private until model.output resolves.
-		if l.Projection.Deps.Streams != nil {
+		if partial.ComposingTokens > 0 && l.Projection.Deps.Streams != nil {
+			l.Projection.Deps.Streams.CacheComposing(sessionID, assistantMsg.ID, partial.ComposingTokens)
+		} else if l.Projection.Deps.Streams != nil {
 			generating := tokenest.EstimateDefault(partial.Content) + tokenest.EstimateDefault(partial.Reasoning)
 			l.Projection.Deps.Streams.CacheLive(sessionID, assistantMsg.ID, "", nil, generating)
 		}

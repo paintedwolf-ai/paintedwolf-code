@@ -13,9 +13,10 @@ import (
 
 // Frame replaces content or ends a subscription.
 type Frame struct {
-	Content   string
-	ToolCalls []api.ToolCall
-	Done      bool
+	ComposingTokens int
+	Content         string
+	ToolCalls       []api.ToolCall
+	Done            bool
 }
 
 type liveStreamHub struct {
@@ -76,7 +77,7 @@ func (s *liveStreamSubscriber) deliver(frame Frame) {
 }
 
 func sameLiveStreamSnapshot(a, b Frame) bool {
-	if a.Content != b.Content || len(a.ToolCalls) != len(b.ToolCalls) {
+	if a.ComposingTokens != b.ComposingTokens || a.Content != b.Content || len(a.ToolCalls) != len(b.ToolCalls) {
 		return false
 	}
 	for i := range a.ToolCalls {

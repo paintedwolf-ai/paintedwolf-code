@@ -108,8 +108,40 @@ func (m *State) StampMessage(sessionID string, msg api.Message) api.Message {
 	if activeID != "" && msg.ID == activeID {
 		msg.Status = api.MessageLiveStatusStreaming
 		msg.GeneratingTokens = m.activeStream.generatingTokens(sessionID)
+		if m.hub != nil {
+			m.hub.mu.Lock()
+			msg.ComposingTokens = m.hub.latest[msg.ID].ComposingTokens
+			m.hub.mu.Unlock()
+		}
 	} else {
 		msg.Status = api.MessageLiveStatusComplete
+		msg.ComposingTokens = 0
 	}
 	return msg
+}
+
+// CacheComposing publishes a count without caching any unaccepted argument content.
+func (m *State) CacheComposing(sessionID, messageID string, sampled int) {
+	m.SetActive(sessionID, messageID, sampled)
+	m.publishComposing(messageID, sampled)
+}
+
+func (m *State) publishComposing(messageID string, sampled int) {
+	hub := m.hub
+	if hub == nil || messageID == "" {
+		return
+	}
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	frame := hub.latest[messageID]
+	previous := frame.ComposingTokens
+	if previous == sampled {
+		return
+	}
+	frame.ComposingTokens = sampled
+	hub.latest[messageID] = frame
+	// Reconnect gets the exact count. Limit intermediate live announcements.
+	if previous == 0 || sampled == 0 || previous/16 != sampled/16 {
+		hub.deliver(messageID, frame)
+	}
 }
