@@ -27,7 +27,7 @@ func (s *Conversation) streamReplayMessage(w http.ResponseWriter, r *http.Reques
 		s.responses.InternalError(w, r, err)
 		return wire.Message{}, false
 	}
-	return messageview.TranscriptMessage(msg), true
+	return msg, true
 }
 
 func (s *Conversation) handleStream(w http.ResponseWriter, r *http.Request) {
@@ -58,10 +58,11 @@ func (s *Conversation) handleStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Conversation) replayStream(w http.ResponseWriter, r *http.Request, flusher http.Flusher, sessionID, messageID string) {
-	msg, ok := s.streamReplayMessage(w, r, sessionID, messageID)
+	stored, ok := s.streamReplayMessage(w, r, sessionID, messageID)
 	if !ok {
 		return
 	}
+	msg := messageview.TranscriptMessage(stored)
 	content := msg.Content
 	if msg.Role == wire.MessageRoleAssistant && len(msg.ToolCalls) > 0 {
 		if writePromptChunk(w, flusher, wire.PromptStreamChunk{Reset: true, ToolCalls: msg.ToolCalls}) {
@@ -76,7 +77,7 @@ func (s *Conversation) replayStream(w http.ResponseWriter, r *http.Request, flus
 		}
 		return
 	}
-	if msg.Role == wire.MessageRoleAssistant && msg.Origin == wire.MessageOriginHost {
+	if msg.Origin == wire.MessageOriginHost && msg.Content != stored.Content {
 		if writePromptChunk(w, flusher, wire.PromptStreamChunk{Token: content, Reset: true}) {
 			writePromptChunk(w, flusher, wire.PromptStreamChunk{Done: true})
 		}

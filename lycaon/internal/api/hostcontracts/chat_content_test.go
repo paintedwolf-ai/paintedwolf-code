@@ -164,7 +164,7 @@ func TestTrustedTruncationIsProjectedAcrossChatReaders(t *testing.T) {
 		{"/export?format=json", http.StatusOK, clean},
 		{"/stream?message=" + msg.ID, http.StatusOK, clean},
 		{field + query, http.StatusOK, clean},
-		{field + "/search" + query + "&q=confirm", http.StatusOK, "confirm"},
+		{field + "/search" + query + "&q=confirm", http.StatusOK, `{"offset":11,"length":7}`},
 		{field + "?field=content&sha256=" + messageview.ContentReference("content", "", raw).SHA256, http.StatusConflict, ""},
 	} {
 		rec := httptest.NewRecorder()
