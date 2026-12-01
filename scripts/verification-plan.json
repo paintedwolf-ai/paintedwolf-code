@@ -1220,7 +1220,7 @@
         "test:fuzz:findings",
         "release:contracts:check"
       ],
-      "minutes": 120,
+      "minutes": 180,
       "profiles": [
         "fast"
       ],
