@@ -31,6 +31,14 @@ func (gc *GuardContext) setObservationFact(name string, value any) {
 	gc.ObservationData[name] = value
 }
 
+func (gc *GuardContext) setPortableRecoveryFacts(p *PortableRecoveryObservation) {
+	gc.Rejection.RejectObservation = "portable_recovery"
+	gc.setObservationFact("recovery_model_tier", p.ModelTier)
+	gc.setObservationFact("recovery_tool", p.Tool)
+	gc.setObservationFact("recovery_stage", p.Stage)
+	gc.setObservationFact("batch_withheld", p.NoCallsReleased)
+}
+
 // setTextActionFacts sorts each tool the response named by the route the
 // frozen request leaves for it, so recovery copy offers only calls that exist.
 func (gc *GuardContext) setTextActionFacts(action actionenvelope.Observation) {

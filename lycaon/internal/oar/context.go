@@ -39,11 +39,7 @@ type EmptyResponseObservation struct {
 func (gc *GuardContext) SetContentObservation(observation ContentObservation) {
 	gc.SetContentSegments(observation.Segments)
 	if p := observation.PortableRecovery; p != nil {
-		gc.Rejection.RejectObservation = "portable_recovery"
-		gc.setObservationFact("recovery_model_tier", p.ModelTier)
-		gc.setObservationFact("recovery_tool", p.Tool)
-		gc.setObservationFact("recovery_stage", p.Stage)
-		gc.setObservationFact("batch_withheld", p.NoCallsReleased)
+		gc.setPortableRecoveryFacts(p)
 	}
 	if observation.EmptyResponse != nil {
 		gc.Rejection.RejectObservation = "terminal_empty_response"

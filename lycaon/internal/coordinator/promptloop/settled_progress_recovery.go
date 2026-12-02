@@ -75,11 +75,14 @@ func settledProgressBasis(history []api.Message, sessionID, openingUserMessageID
 		return nil, "", nil
 	}
 	row := candidate
-	data, _ := json.Marshal(struct {
+	data, err := json.Marshal(struct {
 		Row   string `json:"settled_progress_row"`
 		Task  string `json:"recorded_task"`
 		Check string `json:"user_requested_check"`
 	}{row.ID, row.Label, check})
+	if err != nil {
+		return nil, "", nil
+	}
 	return &api.Message{Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, Visibility: api.MessageVisibilityInternal, Content: string(data)}, inv.ID, ack.Snapshot.Rows
 }
 
