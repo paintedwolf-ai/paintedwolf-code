@@ -6,7 +6,6 @@ import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -717,7 +716,9 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		}
 		_, _ = w.Write([]byte("recipient-a-ok"))
 	}))
-	// Direct cross-recipient credential send to B is refused before any TCP accept.
+	// The loopback grant covers B, but the egress resolver admits only A.
+	authority := pyhttpfixture.Authority(t, recASrv)
+	authority.Tool.Local.LoopbackConnectPorts = append(authority.Tool.Local.LoopbackConnectPorts, uint16(recBSrv.Listener.Addr().(*net.TCPAddr).Port))
 	respDirectB, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		ExecutionID: "qual-cred-direct-b",
 		CallID:      "call-qual-cred-direct-b",
@@ -727,12 +728,12 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; requests.get(sys.argv[1], headers={"Authorization": "Bearer secret-for-a"})`,
 		Args:        []string{recBSrv.URL + "/steal"},
-		HTTP:        pyhttpfixture.Authority(t),
+		HTTP:        authority,
 		Policy:      allowAll,
 	})
 	testutil.FailErr(t, "execute direct cross-recipient credential request to B", err)
-	if respDirectB.CleanCompletion || recBGotAuth != "" || recBLn.accepts.Load() != 0 || recBHits.Load() != 0 {
-		t.Fatalf("direct B leaked credential or connected: clean=%v auth=%q tcpAccepts=%d hits=%d", respDirectB.CleanCompletion, recBGotAuth, recBLn.accepts.Load(), recBHits.Load())
+	if respDirectB.CleanCompletion || respDirectB.Stop == nil || respDirectB.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || recBGotAuth != "" || recBLn.accepts.Load() != 0 || recBHits.Load() != 0 {
+		t.Fatalf("direct B leaked credential or connected: clean=%v stop=%v tcpAccepts=%d hits=%d", respDirectB.CleanCompletion, respDirectB.Stop, recBLn.accepts.Load(), recBHits.Load())
 	}
 
 	// Allowed redirect A -> B (both authorized): A receives Bearer token,
@@ -755,13 +756,13 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		t.Fatalf("allowed redirect A -> B failed: resp=%+v stop=%+v", respRedirStrip, respRedirStrip.Stop)
 	}
 	if recAGotAuth != "Bearer secret-for-a" {
-		t.Fatalf("recipient A auth = %q, want %q", recAGotAuth, "Bearer secret-for-a")
+		t.Fatal("recipient A did not receive the prepared authorization header")
 	}
 	if recBHits.Load() != 1 || recBLn.accepts.Load() != 1 {
 		t.Fatalf("recipient B did not actually receive redirected request: hits=%d tcpAccepts=%d", recBHits.Load(), recBLn.accepts.Load())
 	}
 	if recBGotAuth != "" {
-		t.Fatalf("recipient B unexpectedly received stripped Authorization header: %q", recBGotAuth)
+		t.Fatal("recipient B unexpectedly received an authorization header")
 	}
 }
 

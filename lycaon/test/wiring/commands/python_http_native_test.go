@@ -84,10 +84,19 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 						}
 					}
 				} else {
-					if got != 0 || len(cards) != 1 || cards[0].ToolApproval.Plan.Subject.Kind == "" {
+					if got != 0 || len(cards) != 1 || cards[0].ToolApproval.Plan.Subject.Kind != wire.ApprovalSubjectKindLoopbackConnect {
 						t.Fatalf("hits=%d cards=%d", got, len(cards))
 					}
-					if frontend == "python" {
+					targets := cards[0].ToolApproval.Plan.Subject.Targets
+					if len(targets) != 1 || fmt.Sprint(targets[0].Details["connect_ports"]) != fmt.Sprintf("[%d]", receiver.Listener.Addr().(*net.TCPAddr).Port) {
+						t.Fatal("card targeted a different listener")
+					}
+					if frontend != "python" {
+						outcomes := run.outcomes(t)
+						if len(outcomes) != 1 || outcomes[0].stopCode != "SANDBOX_LOOPBACK_CONNECT_DENIED" {
+							t.Fatalf("declined %s outcomes=%v", frontend, outcomes)
+						}
+					} else {
 						resp := lastPythonResponse(t, run)
 						if resp.Stop == nil || resp.Stop.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" {
 							t.Fatalf("wrong stop: %v", resp.Stop)
