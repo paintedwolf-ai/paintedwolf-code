@@ -98,15 +98,18 @@ func uniqueHTTPOriginExample(args map[string]any) string {
 		}
 		bound, err := (commandprogram.CatalogBinder{}).Bind(curlSpec, fields)
 		if err != nil {
-			return true
+			ambiguous = true
+			return false
 		}
 		for _, operand := range bound.Operands() {
 			if operand.Value == "__dynamic__" {
-				continue
+				ambiguous = true
+				return false
 			}
 			parsed, err := outboundhttp.NormalizeURL(operand.Value)
 			if err != nil || parsed.Host == "" {
-				continue
+				ambiguous = true
+				return false
 			}
 			origin := parsed.Scheme + "://" + parsed.Host
 			if found == "" {

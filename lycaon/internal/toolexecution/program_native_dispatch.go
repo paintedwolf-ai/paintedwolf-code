@@ -186,7 +186,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := validateNativeArguments(facts, effect.Argv, arguments.values, tc); err != nil {
 		return result, err
 	}
-	if err := validateNativeSecretSlots(facts.Contract, arguments.values); err != nil {
+	if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
 		return result, err
 	}
 	if facts.Identity == "external" {

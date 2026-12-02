@@ -2767,10 +2767,10 @@
       "summary": "The managed secret reference was not found."
     },
     "SECRET_REFERENCE_OUTSIDE_SINK": {
-      "branch_instruction": "Do not put a reference in a here-document, `printf`, or a path",
+      "branch_instruction": "Do not put a secret in a here-document, path, redirect, or non-consuming builtin",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "A managed secret reference reached an argument that does not resolve it."
+      "summary": "{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A managed secret reference{% endif %} reached {% if paintedwolf.secret_place_here_document %}a here-document{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% else %}{% if paintedwolf.secret_place_redirect %}a redirect target{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% else %}{% if paintedwolf.secret_place_path %}a path argument{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% if paintedwolf.native_command %} on `{{ paintedwolf.native_command }}`{% endif %}{% else %}{% if paintedwolf.secret_place_builtin_argument %}an argument to `{% if paintedwolf.native_command %}{{ paintedwolf.native_command }}{% else %}{{ paintedwolf.rejection_field }}{% endif %}`{% else %}{% if paintedwolf.secret_place_non_sink_option %}a non-sink argument{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% if paintedwolf.native_command %} on `{{ paintedwolf.native_command }}`{% endif %}{% else %}an argument that does not resolve it{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}."
     },
     "SECRET_REFERENCE_OUT_OF_SCOPE": {
       "branch_instruction": "Do not copy identifiers across chat or project boundaries",

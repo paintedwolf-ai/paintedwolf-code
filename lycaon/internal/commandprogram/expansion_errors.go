@@ -28,6 +28,10 @@ type ExpansionError struct {
 	Maximum          int64
 	Observed         int64
 	UnsignedObserved uint64
+	Field            string
+	SecretPlace      string
+	SecretVariable   string
+	OpaqueOperation  string
 }
 
 func (e *ExpansionError) Error() string {

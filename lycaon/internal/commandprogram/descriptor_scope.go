@@ -228,7 +228,13 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 				var err error
 				plan.body, err = f.e.expander.ExpandDocument(ctx, scope, r)
 				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.body) {
-					err = &ExpansionError{Code: codeSecretOutsideSink, Span: r.Span, Expected: "a document without a managed secret reference"}
+					err = &ExpansionError{
+						Code:        codeSecretOutsideSink,
+						Span:        r.Span,
+						Expected:    "a document without a managed secret reference",
+						Field:       r.Operator,
+						SecretPlace: "here_document",
+					}
 				}
 				return err
 			})
@@ -239,6 +245,15 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 			prevented, err := f.expanding(r.SyntaxLocation, func(scope *frame) error {
 				var err error
 				plan.target, err = f.e.expander.ExpandScalarField(ctx, scope, r.Target)
+				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.target.Value) {
+					err = &ExpansionError{
+						Code:        codeSecretOutsideSink,
+						Span:        r.Span,
+						Expected:    "a redirect target without a managed secret reference",
+						Field:       r.Operator,
+						SecretPlace: "redirect",
+					}
+				}
 				return err
 			})
 			if prevented || err != nil {

@@ -4,15 +4,18 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // feedback renders the first native owner rejection through the program
@@ -42,6 +45,20 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 			if expansion != nil && expansion.Limit != "" {
 				data["limit_id"], data["maximum"], data["observed"] = expansion.Limit, expansion.Maximum, expansion.ObservedValue()
 			}
+			if expansion != nil {
+				if expansion.Field != "" {
+					data["field"] = expansion.Field
+				}
+				if expansion.SecretPlace != "" {
+					data["secret_place"] = expansion.SecretPlace
+				}
+				if expansion.SecretVariable != "" {
+					data["secret_variable"] = expansion.SecretVariable
+				}
+				if expansion.OpaqueOperation != "" {
+					data["opaque_operation"] = expansion.OpaqueOperation
+				}
+			}
 			if evaluationRefusal.Command != "" {
 				data["command"], data["word"], data["expected_form"] = evaluationRefusal.Command, evaluationRefusal.Option, evaluationRefusal.Form
 				if evaluationRefusal.Code == "COMMAND_OPTION_UNSUPPORTED" {
@@ -69,6 +86,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				rejection = &copy
 			}
 			enrichProgramReject(rejection, evaluationRefusal.Command, span)
+			annotateOtherResolvingReferences(rejection, run.source, span)
 			if rejection.Code == "COMMAND_LIMIT_EXCEEDED" && dispatcher.claimStopLine() {
 				writeLimitRefusal(stderr, run.tool, "", rejection)
 			}
@@ -108,6 +126,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		}
 	}
 	enrichProgramReject(reject, rejection.operation.Command(), rejection.operation.Invocation().Span)
+	annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span)
 	failedDelivery := func(cause error) (*ProgramRefusal, func(), error) {
 		var capacity *toolcontract.ProgramMemoryLimitError
 		if !errors.As(cause, &capacity) && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
@@ -136,4 +155,73 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		rendered = toolrejection.RenderReject(prepared.Rejection, nil)
 	}
 	return &ProgramRefusal{Code: reject.Code, Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
+}
+
+// annotateOtherResolvingReferences marks secret_other_references_resolve when
+// another command in the same program outside the refused span places a secret
+// reference in a sink-bearing command (curl, file editors, or process env).
+func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source string, refusedSpan toolcontract.SourceSpan) {
+	if reject == nil || reject.Code != "SECRET_REFERENCE_OUTSIDE_SINK" || strings.TrimSpace(source) == "" {
+		return
+	}
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(source), "")
+	if err != nil {
+		return
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		start := int(call.Pos().Offset())
+		end := int(call.End().Offset())
+		if refusedSpan.EndByte > refusedSpan.StartByte && start < refusedSpan.EndByte && end > refusedSpan.StartByte {
+			return true
+		}
+		if callHasResolvingSecretReference(call, source) {
+			found = true
+			return false
+		}
+		return true
+	})
+	if found {
+		if reject.Data == nil {
+			reject.Data = map[string]any{}
+		}
+		reject.Data["secret_other_references_resolve"] = true
+	}
+}
+
+func callHasResolvingSecretReference(call *syntax.CallExpr, source string) bool {
+	if len(call.Assigns) > 0 && len(call.Args) > 0 {
+		for _, assign := range call.Assigns {
+			s := int(assign.Pos().Offset())
+			e := int(assign.End().Offset())
+			if s >= 0 && e <= len(source) && s < e && secretmatch.ContainsReferenceToken(source[s:e]) {
+				return true
+			}
+		}
+	}
+	if len(call.Args) == 0 {
+		return false
+	}
+	firstStart := int(call.Args[0].Pos().Offset())
+	firstEnd := int(call.Args[0].End().Offset())
+	if firstStart < 0 || firstEnd > len(source) || firstStart >= firstEnd {
+		return false
+	}
+	cmd := strings.Trim(source[firstStart:firstEnd], `"'`)
+	switch cmd {
+	case "curl", "edit", "write", "replace-lines", "jq-edit":
+		s := int(call.Pos().Offset())
+		e := int(call.End().Offset())
+		if s >= 0 && e <= len(source) && s < e && secretmatch.ContainsReferenceToken(source[s:e]) {
+			return true
+		}
+	}
+	return false
 }

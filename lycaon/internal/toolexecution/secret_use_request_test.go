@@ -61,10 +61,23 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 	if exampleReject.Data["secret_use_origin_example"] != "http://127.0.0.1:3000" {
 		t.Fatalf("origin example = %v, want http://127.0.0.1:3000", exampleReject.Data["secret_use_origin_example"])
 	}
-	// URLs mentioned only in comments, echo messages, or non-target options must not become the origin example.
+	// Dynamic credential option with sole literal target preserves the origin example.
+	_, err = parseSecretUse("command", catalogContract(t, "command"), map[string]any{
+		"command":    `curl -s -u admin:"$PASS" http://127.0.0.1:3000/api/dashboards # ` + reference,
+		"secret_use": map[string]any{"services": []any{reference}},
+	})
+	var dynCredReject *toolrejection.ToolReject
+	if !errors.As(err, &dynCredReject) || dynCredReject.Code != "SECRET_USE_SERVICE_INVALID" {
+		t.Fatalf("dynamic cred option: got %v, want SECRET_USE_SERVICE_INVALID", err)
+	}
+	if dynCredReject.Data["secret_use_origin_example"] != "http://127.0.0.1:3000" {
+		t.Fatalf("dynamic cred option origin example = %v, want http://127.0.0.1:3000", dynCredReject.Data["secret_use_origin_example"])
+	}
+	// URLs mentioned only in comments, echo messages, or mixed with unresolved/multiple targets must not become the origin example.
 	for _, cmd := range []string{
 		"# http://comment.example:3000\necho http://log.example:3000 && TOKEN='" + reference + "' ./app",
 		"curl -s -u admin:" + reference + " http://127.0.0.1:3000/ && curl -s http://127.0.0.1:4000/",
+		`curl -s -u admin:` + reference + ` http://127.0.0.1:3000/ && curl -s "$OTHER_URL"`,
 	} {
 		_, err := parseSecretUse("command", catalogContract(t, "command"), map[string]any{
 			"command":    cmd,
