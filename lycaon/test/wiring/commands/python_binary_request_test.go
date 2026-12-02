@@ -6,6 +6,7 @@ import (
 	"crypto/sha3"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -61,6 +62,9 @@ print("binary-transferred")`
 	msgs, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
 	testutil.FailErr(t, "read transcript", err)
 	for _, m := range msgs {
+		raw, err := json.Marshal(m)
+		testutil.FailErr(t, "encode stored message input", err)
+		check(raw)
 		check([]byte(m.Content))
 	}
 	dir := filepath.Join(os.Getenv("LYCAON_CONFIG_DIR"), "portable-python", "receipts")
