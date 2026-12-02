@@ -27,7 +27,7 @@ import (
 // required TLS on granted loopback, and refused ordinary Basic credentials.
 func TestPythonNativeHTTPPortReview(t *testing.T) {
 	for _, frontend := range []string{"python", "pytest", "curl"} {
-		for _, grant := range []string{"exact", "none", "other"} {
+		for _, grant := range []string{"exact", "none", "other", "approve once"} {
 			t.Run(frontend+"/"+grant, func(t *testing.T) {
 				run, _ := newSecretSinkRun(t)
 				if grant == "none" {
@@ -72,14 +72,25 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 				run.script.Steps = []wiring.CitableStep{step}
 				s := &commandProgramSession{h: run.h, dir: run.dir, session: run.session}
 				var opts []string
-				if grant != "exact" {
+				if grant == "approve once" {
+					opts = []string{"approve_loopback_connect_once"}
+				} else if grant != "exact" {
 					opts = []string{"decline"}
 				}
 				cards := promptAnsweringCards(t, s, "check loopback service", opts...)
 				mu.Lock()
 				got := hits
 				mu.Unlock()
-				if grant == "exact" {
+				if grant == "approve once" {
+					plan := cards[0].ToolApproval.Plan
+					if frontend == "python" && plan.Presentation.Tool != "python" {
+						t.Fatalf("Python approval names tool %q", plan.Presentation.Tool)
+					}
+					if len(plan.Subject.Targets) != 1 || fmt.Sprint(plan.Subject.Targets[0].Details["connect_ports"]) != fmt.Sprintf("[%d]", port) {
+						t.Fatal("approved port differs from receiver")
+					}
+				}
+				if grant == "exact" || grant == "approve once" {
 					if got != 1 {
 						t.Fatalf("received %d requests, want 1", got)
 					}

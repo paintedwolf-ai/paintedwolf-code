@@ -122,7 +122,7 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTTPRequest, limit int64, h *guestStreamHandle, head chan<- GuestHTTPResponse) {
 	defer close(h.done)
 	started := false
-	opts := httpaction.ExchangeOptions{MaxBodyBytes: limit, TLS: a.authority.TLS, WireHeaders: true, ReviewLoopback: a.authority.ReviewLoopback}
+	opts := httpaction.ExchangeOptions{MaxBodyBytes: limit, TLS: a.authority.TLS, WireHeaders: true, PreserveHeaderValues: true, ReviewLoopback: a.authority.ReviewLoopback}
 	opts.StreamBody = func(native outboundhttp.ResponseHead, body io.Reader) error {
 		started = true
 		res := a.responseHead(id, native)

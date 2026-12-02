@@ -104,6 +104,8 @@ type Request struct {
 	// WireHeaders keeps complete response headers. Cleartext HTTP/1.x also
 	// retains the received block in Response.Wire; TLS headers are normalized.
 	WireHeaders bool
+	// PreserveHeaderValues keeps repeated values in arrival order on the stream head.
+	PreserveHeaderValues bool
 	// TLS adds this request's trust and client identity to every TLS hop.
 	TLS          *ClientTLS
 	AllowAddress func(netip.Addr, uint16) bool
@@ -777,6 +779,10 @@ func validHeaderValue(value string) bool {
 }
 
 func responseHeaders(in http.Header, complete bool) []Header {
+	return collectResponseHeaders(in, complete, false)
+}
+
+func collectResponseHeaders(in http.Header, complete, preserveValues bool) []Header {
 	out := make([]Header, 0, len(in))
 	for name, values := range in {
 		switch strings.ToLower(name) {
@@ -791,7 +797,7 @@ func responseHeaders(in http.Header, complete bool) []Header {
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Name == out[j].Name {
-			if strings.EqualFold(out[i].Name, "Content-Encoding") {
+			if preserveValues || strings.EqualFold(out[i].Name, "Content-Encoding") {
 				return false
 			}
 			return out[i].Value < out[j].Value
