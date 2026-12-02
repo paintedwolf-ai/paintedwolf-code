@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,7 +41,10 @@ func TestPythonPreparedBinaryRequestDoesNotEnterRecords(t *testing.T) {
 		correct.Add(1)
 	}))
 	defer server.Close()
-	grantPythonReceiver(t, run, server)
+	port := uint16(server.Listener.Addr().(*net.TCPAddr).Port)
+	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "python-request", "fixture", nil) {
+		t.Fatal("granting the binary fixture receiver failed")
+	}
 	const code = `import hashlib, requests, sys
 url,seed=sys.argv[1:]
 assert requests.post(url+"/short",data=bytes((0,255,254))).status_code==200
@@ -59,6 +63,14 @@ print("binary-transferred")`
 			}
 		}
 	}
+	var input []byte
+	err = run.h.DB.QueryRowContext(t.Context(), `SELECT json_extract(call.value, '$.args') FROM messages, json_each(messages.tool_calls_json) call
+WHERE messages.session_id = ? AND json_extract(call.value, '$.name') = 'python'`, run.session).Scan(&input)
+	testutil.FailErr(t, "read stored Python call arguments", err)
+	if !bytes.Contains(input, []byte("binary-transferred")) {
+		t.Fatal("missing stored Python source")
+	}
+	check(input)
 	msgs, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
 	testutil.FailErr(t, "read transcript", err)
 	for _, m := range msgs {
