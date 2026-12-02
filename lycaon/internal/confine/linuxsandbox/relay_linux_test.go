@@ -15,29 +15,32 @@ import (
 func TestReadReport(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name        string
-		written     []byte
-		wantReady   bool
-		want        syscall.Signal
-		wantSettled int
+		name            string
+		written         []byte
+		wantReady       bool
+		want            syscall.Signal
+		wantSettled     int
+		wantUnavailable bool
 	}{
-		{"ready then signal", []byte{reportReady, byte(syscall.SIGSYS)}, true, syscall.SIGSYS, 0},
-		{"ready then settled count", []byte{reportReady, reportSettled, 3, 0, 0, 0}, true, 0, 3},
-		{"ready then settled then signal", []byte{reportReady, reportSettled, 1, 0, 0, 0, byte(syscall.SIGTERM)}, true, syscall.SIGTERM, 1},
-		{"ready only", []byte{reportReady}, true, 0, 0},
-		{"nothing written", nil, false, 0, 0},
-		{"zero and out of range", []byte{0, 200}, false, 0, 0},
+		{"ready then signal", []byte{reportReady, byte(syscall.SIGSYS)}, true, syscall.SIGSYS, 0, false},
+		{"ready then settled count", []byte{reportReady, reportSettled, 3, 0, 0, 0}, true, 0, 3, false},
+		{"ready then settled then signal", []byte{reportReady, reportSettled, 1, 0, 0, 0, byte(syscall.SIGTERM)}, true, syscall.SIGTERM, 1, false},
+		{"ready then settled unavailable", []byte{reportReady, reportSettledUnavailable}, true, 0, 0, true},
+		{"ready only", []byte{reportReady}, true, 0, 0, false},
+		{"nothing written", nil, false, 0, 0, false},
+		{"zero and out of range", []byte{0, 200}, false, 0, 0, false},
 	} {
 		ready := make(chan struct{})
-		got, settled := readReport(bytes.NewReader(tc.written), ready)
+		got, settled, unavailable := readReport(bytes.NewReader(tc.written), ready)
 		closed := false
 		select {
 		case <-ready:
 			closed = true
 		default:
 		}
-		if got != tc.want || closed != tc.wantReady || settled != tc.wantSettled {
-			t.Fatalf("%s: signal %v ready %v settled %d, want %v ready %v settled %d", tc.name, got, closed, settled, tc.want, tc.wantReady, tc.wantSettled)
+		if got != tc.want || closed != tc.wantReady || settled != tc.wantSettled || unavailable != tc.wantUnavailable {
+			t.Fatalf("%s: signal %v ready %v settled %d unavailable %v, want %v ready %v settled %d unavailable %v",
+				tc.name, got, closed, settled, unavailable, tc.want, tc.wantReady, tc.wantSettled, tc.wantUnavailable)
 		}
 	}
 }
@@ -112,10 +115,29 @@ func TestCountLiveNamespaceProcesses(t *testing.T) {
 	writeStat("4", "4 (exited) Z 1 4 4 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 4 0 0\n")
 	writeStat("5", "5 (worker (bg)) S 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0\n")
 	writeStat("6", "6 (dead) X 1 6 6 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 6 0 0\n")
-	if got := countLiveNamespaceProcesses(root, 2); got != 1 {
+	// Benign disappearing process: PID directory exists, stat file vanished (ENOENT).
+	testutil.FailErr(t, "mkdir vanishing proc entry", os.MkdirAll(root+"/7", 0o700))
+
+	got, err := countLiveNamespaceProcesses(root, 2)
+	testutil.FailErr(t, "count live namespace processes", err)
+	if got != 1 {
 		t.Fatalf("countLiveNamespaceProcesses = %d, want 1", got)
 	}
-	if got := countLiveNamespaceProcesses(root, 0); got != 2 {
+	got, err = countLiveNamespaceProcesses(root, 0)
+	testutil.FailErr(t, "count live namespace processes without performer exclusion", err)
+	if got != 2 {
 		t.Fatalf("countLiveNamespaceProcesses without performer exclusion = %d, want 2", got)
+	}
+
+	// Unreadable/missing proc root must report an error rather than an observed zero.
+	if n, err := countLiveNamespaceProcesses(root+"/missing-proc", 2); err == nil || n != 0 {
+		t.Fatalf("missing proc root = (%d, %v), want (0, non-nil error)", n, err)
+	}
+
+	// Non-ENOENT stat error (directory at stat -> EISDIR) must report an error.
+	badRoot := t.TempDir()
+	testutil.FailErr(t, "mkdir bad stat dir", os.MkdirAll(badRoot+"/9/stat", 0o700))
+	if n, err := countLiveNamespaceProcesses(badRoot, 2); err == nil || n != 0 {
+		t.Fatalf("unreadable stat entry = (%d, %v), want (0, non-nil error)", n, err)
 	}
 }

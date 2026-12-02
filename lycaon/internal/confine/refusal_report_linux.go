@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"sync"
@@ -112,6 +113,8 @@ func bindSettlePipe(cmd *exec.Cmd, pipe *settlementPipe) func() {
 	}
 }
 
+const settledCountUnavailable uint32 = 0xffffffff
+
 // SettledProcesses reads the count of live processes the Linux launch helper
 // ended when the launch's PID namespace tore down. Call only after cmd.Wait
 // returns so every child copy of the write end is closed.
@@ -132,7 +135,12 @@ func SettledProcesses(cmd *exec.Cmd) int {
 		if pipe.read != nil {
 			var buf [4]byte
 			if _, err := io.ReadFull(pipe.read, buf[:]); err == nil {
-				count = int(binary.LittleEndian.Uint32(buf[:]))
+				value := binary.LittleEndian.Uint32(buf[:])
+				if value == settledCountUnavailable {
+					slog.Warn("confined launch settled process count unavailable", "component", "sandbox")
+				} else {
+					count = int(value)
+				}
 			}
 			_ = pipe.read.Close()
 		}
@@ -147,10 +155,13 @@ func writeSettledCount(count int) {
 	syscall.CloseOnExec(helperSettleFDArg)
 	f := os.NewFile(uintptr(helperSettleFDArg), "settle-report")
 	defer func() { _ = f.Close() }()
-	if count <= 0 {
-		return
+	var value uint32
+	if count < 0 {
+		value = settledCountUnavailable
+	} else {
+		value = uint32(count) // #nosec G115 -- count >= 0
 	}
 	var buf [4]byte
-	binary.LittleEndian.PutUint32(buf[:], uint32(count)) // #nosec G115 -- count > 0
+	binary.LittleEndian.PutUint32(buf[:], value)
 	_, _ = f.Write(buf[:])
 }

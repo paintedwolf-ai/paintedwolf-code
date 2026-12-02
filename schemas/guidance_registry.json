@@ -550,10 +550,9 @@
       "summary": "{% if paintedwolf.revision_change_observed %}{{ paintedwolf.path }} no longer matches its captured revision.{% else %}The captured revision could not be used{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %}.{% endif %} Publication at this path was refused."
     },
     "COMMAND_SETTLED_PROCESSES": {
-      "branch_instruction": "Start a long-running server as a background job in its foreground mode instead of daemonizing it from a foreground command.",
       "category": "informational",
       "emit": "guard:command_settled_processes",
-      "summary": "The command left processes running ({{ paintedwolf.settled_processes }}) and they were stopped with it."
+      "summary": "Processes left running when the command exited and stopped with it: {{ paintedwolf.settled_processes }}."
     },
     "COMMAND_SYNTAX_INVALID": {
       "branch_instruction": "{% if paintedwolf.diagnostic_top_level %}Resubmit the complete corrected command.{% else %}Inspect completed and uncertain operations before submitting the remaining work.{% endif %}",

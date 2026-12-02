@@ -514,6 +514,14 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Fatal("count 1 rendered no guidance")
 	}
 
+	twoOut, twoFacts := mgr.ToolPolicy.AfterTool(
+		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
+		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 2}},
+	)
+	if !twoFacts.HasCode("COMMAND_SETTLED_PROCESSES") || !twoFacts.Succeeded() {
+		t.Fatalf("count 2 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", twoFacts)
+	}
+
 	runningOut, runningFacts := mgr.ToolPolicy.AfterTool(
 		t.Context(), sess, "command_output", map[string]any{"handle": "cmd-1"}, `{"running":true}`, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, Running: true, SettledProcesses: 0}},
@@ -529,5 +537,5 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 	if unconfinedFacts.HasCode("COMMAND_SETTLED_PROCESSES") || unconfinedOut != baseOutput {
 		t.Fatalf("unconfined observation selected COMMAND_SETTLED_PROCESSES: %+v", unconfinedFacts)
 	}
-	t.Logf("RENDER_COUNT_0:\n%s\nRENDER_COUNT_1:\n%s", zeroOut, oneOut)
+	t.Logf("RENDER_COUNT_0:\n%s\nRENDER_COUNT_1:\n%s\nRENDER_COUNT_2:\n%s", zeroOut, oneOut, twoOut)
 }

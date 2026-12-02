@@ -29,11 +29,13 @@ const InheritedStartFD = 7
 
 // reportReady is the report byte that says the inner helper has its signal
 // handlers; reportSettled prefixes a 4-byte little-endian count of processes
-// still alive in the PID namespace at settlement; any other byte in 1..64 names
-// the signal that killed the target.
+// still alive in the PID namespace at settlement; reportSettledUnavailable
+// marks an unreadable /proc measurement without altering the target's exit
+// status; any other byte in 1..64 names the signal that killed the target.
 const (
-	reportReady   = 0xff
-	reportSettled = 0xfe
+	reportReady              = 0xff
+	reportSettled            = 0xfe
+	reportSettledUnavailable = 0xfd
 )
 
 // Relaunch runs the helper again as PID 1 of fresh user, mount, PID, and
@@ -112,17 +114,22 @@ func Relaunch(self string, args []string, plan []byte, network Network, marker, 
 	}()
 	ready := make(chan struct{})
 	type reportResult struct {
-		sig   syscall.Signal
-		ended int
+		sig         syscall.Signal
+		ended       int
+		unavailable bool
 	}
 	reported := make(chan reportResult, 1)
 	go func() {
-		rSig, rEnded := readReport(report, ready)
-		reported <- reportResult{sig: rSig, ended: rEnded}
+		rSig, rEnded, rUnavailable := readReport(report, ready)
+		reported <- reportResult{sig: rSig, ended: rEnded, unavailable: rUnavailable}
 	}()
 	code, sig, held := relay(cmd.Process.Pid, cmd.Wait, events, ready)
 	rep := <-reported
-	ended = rep.ended
+	if rep.unavailable {
+		ended = -1
+	} else {
+		ended = rep.ended
+	}
 	switch {
 	case rep.sig != 0:
 		sig = rep.sig
@@ -135,10 +142,12 @@ func Relaunch(self string, args []string, plan []byte, network Network, marker, 
 
 // readReport reads the inner helper's report pipe until it closes, closing
 // ready when the helper says its handlers are in place, and returns the
-// signal it named and the count of leftover processes it reported, if any.
-func readReport(report io.Reader, ready chan<- struct{}) (syscall.Signal, int) {
+// signal it named, the count of leftover processes it reported, and whether
+// the settlement count measurement failed.
+func readReport(report io.Reader, ready chan<- struct{}) (syscall.Signal, int, bool) {
 	var sig syscall.Signal
 	var settled int
+	var unavailable bool
 	var countBuf [4]byte
 	readingCount, countPos := false, 0
 	readyClosed := false
@@ -161,12 +170,14 @@ func readReport(report io.Reader, ready chan<- struct{}) (syscall.Signal, int) {
 				readyClosed = true
 			case b == reportSettled:
 				readingCount, countPos = true, 0
+			case b == reportSettledUnavailable:
+				unavailable = true
 			case b != 0 && b < 65:
 				sig = syscall.Signal(b)
 			}
 		}
 		if err != nil {
-			return sig, settled
+			return sig, settled, unavailable
 		}
 	}
 }
@@ -209,6 +220,14 @@ func ReportSettled(count int) {
 	frame[0] = reportSettled
 	binary.LittleEndian.PutUint32(frame[1:], uint32(count)) // #nosec G115 -- count > 0
 	_, _ = reportFile.Write(frame[:])
+}
+
+// ReportSettledUnavailable tells the outer helper that counting leftover
+// namespace processes failed, without altering the target's exit status.
+func ReportSettledUnavailable() {
+	if reportFile != nil {
+		_, _ = reportFile.Write([]byte{reportSettledUnavailable})
+	}
 }
 
 // reportPipe is the inherited report pipe, or nil when this helper was not
@@ -273,7 +292,10 @@ func Supervise(path string, argv, env []string, files []uintptr, afterStart func
 	// after the target ends would otherwise reach Go's handler, which exits 2.
 	code, sig, _ = relay(pid, func() error { return reapUntil(pid) }, events, nil)
 	reapExitedZombies()
-	ended = countLiveNamespaceProcesses("/proc", performerPID)
+	ended, countErr := countLiveNamespaceProcesses("/proc", performerPID)
+	if countErr != nil {
+		ended = -1
+	}
 	return code, sig, ended, nil
 }
 
@@ -291,10 +313,13 @@ func reapExitedZombies() {
 
 // countLiveNamespaceProcesses counts non-zombie processes in procRoot other
 // than PID 1 and excludePID (the host-started performer, when present).
-func countLiveNamespaceProcesses(procRoot string, excludePID int) int {
+// Processes that vanish mid-scan (ENOENT/ESRCH) are skipped; an unreadable
+// procRoot or non-benign stat error is returned so callers distinguish an
+// unavailable measurement from an observed zero.
+func countLiveNamespaceProcesses(procRoot string, excludePID int) (int, error) {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("read %s: %w", procRoot, err)
 	}
 	count := 0
 	for _, entry := range entries {
@@ -304,13 +329,16 @@ func countLiveNamespaceProcesses(procRoot string, excludePID int) int {
 		}
 		raw, err := os.ReadFile(procRoot + "/" + entry.Name() + "/stat") // #nosec G304 -- numeric /proc entry in own PID namespace
 		if err != nil {
-			continue
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ESRCH) {
+				continue
+			}
+			return 0, fmt.Errorf("read %s/%d/stat: %w", procRoot, pid, err)
 		}
 		if processStatLive(raw) {
 			count++
 		}
 	}
-	return count
+	return count, nil
 }
 
 func processStatLive(raw []byte) bool {
