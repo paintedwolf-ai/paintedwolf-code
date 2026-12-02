@@ -25,6 +25,7 @@ type portableRecovery struct {
 	target                     modelcall.RecoveryTarget
 	instruction                api.Message
 	plan                       *api.Message
+	progressReceiptID          string
 }
 
 func (st *promptLoopTurnState) portableRecovery() *portableRecovery {
@@ -52,7 +53,11 @@ func (l *turnNudges) offerPortableRecovery(ctx context.Context, sess *api.Sessio
 		return false, nil
 	}
 	r := &portableRecovery{failure: fault, target: modelcall.RecoveryTarget{Provider: fault.ProviderID, Model: fault.Model, Artifact: fault.Artifact}}
-	instruction, ok := r.feedback(ctx, l.Model, sess, "plan")
+	stage := "plan"
+	if plan, receipt := settledProgressPlan(st.history, sess.ID); plan != nil && !l.Projection.storageChanges(ctx, *plan) {
+		r.plan, r.progressReceiptID, stage = plan, receipt, "act"
+	}
+	instruction, ok := r.feedback(ctx, l.Model, sess, stage)
 	if !ok {
 		return false, nil
 	}
@@ -128,7 +133,7 @@ func (r *portableRecovery) acceptsAction(c *modelcall.Completion) bool {
 // recordTerminal preserves a provider stop separately from the host's decision
 // to reject malformed, unscreened or irrelevant content.
 func (r *portableRecovery) replacement(toolCallID string) *promptresult.PortableReplacement {
-	return &promptresult.PortableReplacement{OriginalCallID: r.failure.CallID, Plan: r.planOutcome, Action: r.actionOutcome, ToolCallID: toolCallID}
+	return &promptresult.PortableReplacement{ProgressReceiptID: r.progressReceiptID, OriginalCallID: r.failure.CallID, Plan: r.planOutcome, Action: r.actionOutcome, ToolCallID: toolCallID}
 }
 
 func (r *portableRecovery) recordTerminal(callID string, c *modelcall.Completion, err error) {

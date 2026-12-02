@@ -28,10 +28,11 @@ type RecoveryStageOutcome struct {
 // PortableReplacement links a completed model call with its original failed
 // attempt. The ordinary invocation receipt records whether the tool ran.
 type PortableReplacement struct {
-	OriginalCallID string                `json:"original_call_id"`
-	Plan           *RecoveryStageOutcome `json:"plan"`
-	Action         *RecoveryStageOutcome `json:"action"`
-	ToolCallID     string                `json:"tool_call_id"`
+	ProgressReceiptID string                `json:"progress_receipt_id,omitempty"`
+	OriginalCallID    string                `json:"original_call_id"`
+	Plan              *RecoveryStageOutcome `json:"plan,omitempty"`
+	Action            *RecoveryStageOutcome `json:"action"`
+	ToolCallID        string                `json:"tool_call_id"`
 }
 
 // OutputTruncatedOutcome describes a turn that settled at the output ceiling.
