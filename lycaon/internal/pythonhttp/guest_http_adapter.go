@@ -160,7 +160,11 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		started = true
 		res := GuestHTTPResponse{StreamHandleID: id, StatusCode: native.Status, FinalURL: native.FinalURL, Headers: map[string]string{}, Redirects: redirectHistory(native.Redirects)}
 		for _, hdr := range native.Headers {
-			res.Headers[hdr.Name] = hdr.Value
+			if previous, exists := res.Headers[hdr.Name]; exists {
+				res.Headers[hdr.Name] = previous + ", " + hdr.Value
+			} else {
+				res.Headers[hdr.Name] = hdr.Value
+			}
 		}
 		head <- res
 		return h.serve(ctx, body)

@@ -770,7 +770,7 @@ func responseHeaders(in http.Header, complete bool) []Header {
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Name == out[j].Name {
-			if strings.EqualFold(out[i].Name, "Content-Encoding") {
+			if complete || strings.EqualFold(out[i].Name, "Content-Encoding") {
 				return false
 			}
 			return out[i].Value < out[j].Value
