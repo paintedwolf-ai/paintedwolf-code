@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/pythonadmission/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"

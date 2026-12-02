@@ -2,7 +2,7 @@ package execution_test
 
 import (
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/pythonadmission/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
 	"net/http"
 	"os"
 	"path/filepath"

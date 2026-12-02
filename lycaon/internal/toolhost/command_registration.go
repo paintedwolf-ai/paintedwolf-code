@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -36,7 +37,7 @@ type portablePythonRunner struct {
 	mu       sync.RWMutex
 	service  *portablepython.Service
 	boundary *sandbox.Boundary
-	http     pythonadmission.HTTPAuthority
+	http     pythonhttp.HTTPAuthority
 }
 
 func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
@@ -53,7 +54,7 @@ func (p *portablePythonRunner) registerHTTP(deps httpaction.Deps) error {
 	if err != nil {
 		return err
 	}
-	authority := pythonadmission.HTTPAuthority{Deps: deps}
+	authority := pythonhttp.HTTPAuthority{Deps: deps}
 	for _, limit := range catalog.Language.Limits {
 		switch limit.ID {
 		case "stream_bytes":
@@ -167,9 +168,9 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	return out, nil
 }
 
-func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonadmission.HTTPAuthority) {
+func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority) {
 	if p == nil {
-		return nil, nil, pythonadmission.HTTPAuthority{}
+		return nil, nil, pythonhttp.HTTPAuthority{}
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -181,7 +182,7 @@ func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Bou
 func buildPortablePythonRequest(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
-	http pythonadmission.HTTPAuthority,
+	http pythonhttp.HTTPAuthority,
 	tc tools.ToolContext,
 	initiatingTool string,
 	readOnly bool,

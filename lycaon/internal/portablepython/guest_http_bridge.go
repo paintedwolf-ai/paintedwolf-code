@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
@@ -30,12 +30,12 @@ const (
 
 // GuestHTTPBridgeFS implements wazero's experimental/sys.FS, exposing a
 // per-open virtual request/response file at /.pw_http/request that forwards
-// guest requests.Session payloads into pythonadmission.GuestHTTPAdapter.
+// guest requests.Session payloads into pythonhttp.GuestHTTPAdapter.
 type GuestHTTPBridgeFS struct {
 	experimentalsys.UnimplementedFS
 
 	ctx     context.Context
-	adapter *pythonadmission.GuestHTTPAdapter
+	adapter *pythonhttp.GuestHTTPAdapter
 	latch   *pythonruntime.StopLatch
 }
 
@@ -43,7 +43,7 @@ type GuestHTTPBridgeFS struct {
 // into adapter under ctx and latch.
 func NewGuestHTTPBridgeFS(
 	ctx context.Context,
-	adapter *pythonadmission.GuestHTTPAdapter,
+	adapter *pythonhttp.GuestHTTPAdapter,
 	latch *pythonruntime.StopLatch,
 ) *GuestHTTPBridgeFS {
 	return &GuestHTTPBridgeFS{
@@ -203,7 +203,7 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 		return experimentalsys.EACCES
 	}
 	if f.parent.adapter == nil {
-		out, err := json.Marshal(pythonadmission.GuestHTTPResponse{
+		out, err := json.Marshal(pythonhttp.GuestHTTPResponse{
 			Error: "host HTTP transport is not configured",
 		})
 		if err != nil {
@@ -229,7 +229,7 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 		if err == nil {
 			out = []byte(`{}`)
 		} else {
-			out, err = json.Marshal(pythonadmission.GuestHTTPStreamChunk{Error: err.Error()})
+			out, err = json.Marshal(pythonhttp.GuestHTTPStreamChunk{Error: err.Error()})
 		}
 	default:
 		out, err = f.parent.adapter.HandleJSON(f.parent.ctx, raw)
@@ -239,7 +239,7 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 		return experimentalsys.EACCES
 	}
 	if len(out) == 0 && err != nil {
-		out, err = json.Marshal(pythonadmission.GuestHTTPResponse{
+		out, err = json.Marshal(pythonhttp.GuestHTTPResponse{
 			Error: err.Error(),
 		})
 	}

@@ -12,7 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -28,7 +28,7 @@ func TLS(receivers ...*httptest.Server) *outboundhttp.ClientTLS {
 	return &outboundhttp.ClientTLS{Roots: roots}
 }
 
-func Authority(t *testing.T, receivers ...*httptest.Server) pythonadmission.HTTPAuthority {
+func Authority(t *testing.T, receivers ...*httptest.Server) pythonhttp.HTTPAuthority {
 	t.Helper()
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID, SessionID: t.Name(), ToolCallID: "fixture-request"}}
 	for _, r := range receivers {
@@ -46,5 +46,5 @@ func Authority(t *testing.T, receivers ...*httptest.Server) pythonadmission.HTTP
 	})
 	t.Cleanup(func() { _ = release(context.Background()) })
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: toolprofiles.DefaultToolProfileID, Tools: map[string]bool{"http_request": true}}})
-	return pythonadmission.HTTPAuthority{Deps: httpaction.Deps{Boundary: boundary}, Tool: tc, TLS: TLS(receivers...), BufferedLimit: 64 << 20, StreamLimit: 1 << 30}
+	return pythonhttp.HTTPAuthority{Deps: httpaction.Deps{Boundary: boundary}, Tool: tc, TLS: TLS(receivers...), BufferedLimit: 64 << 20, StreamLimit: 1 << 30}
 }
