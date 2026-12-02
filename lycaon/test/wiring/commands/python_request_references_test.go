@@ -123,10 +123,13 @@ print("placements-complete")`
 	}
 }
 
-func grantPythonReceiver(t *testing.T, run *secretSinkRun, server *httptest.Server) {
+func grantPythonReceiver(t *testing.T, run *secretSinkRun, servers ...*httptest.Server) {
 	t.Helper()
-	port := uint16(server.Listener.Addr().(*net.TCPAddr).Port)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "python-request", "fixture", nil) {
+	var ports []uint16
+	for _, server := range servers {
+		ports = append(ports, uint16(server.Listener.Addr().(*net.TCPAddr).Port))
+	}
+	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, ports, "python-request", "fixture", nil) {
 		t.Fatal("granting fixture receiver failed")
 	}
 }
