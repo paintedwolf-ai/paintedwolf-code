@@ -70,7 +70,7 @@ func (c *RoutingClient) observeStreamOutcome(ctx context.Context, sel *ModelSele
 func (c *RoutingClient) openOnce(ctx context.Context, sel *ModelSelection, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, *callAdmission, error) {
 	if c.registry != nil && sel != nil {
 		adm := c.foregroundAdmission(sel)
-		primary, err := c.registry.StreamWithSelection(withCallAdmission(ctx, adm), sel, req)
+		primary, err := c.registry.streamWithSelectionAdmitted(ctx, sel, req, adm)
 		if err != nil {
 			return nil, adm, stampSelection(fmt.Errorf("provider %s: %w", sel.ProviderID, err), sel)
 		}

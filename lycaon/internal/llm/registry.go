@@ -346,6 +346,10 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 
 // StreamWithSelection streams from the configured provider.
 func (r *Registry) StreamWithSelection(ctx context.Context, sel *ModelSelection, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	return r.streamWithSelectionAdmitted(ctx, sel, req, nil)
+}
+
+func (r *Registry) streamWithSelectionAdmitted(ctx context.Context, sel *ModelSelection, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
 	if sel == nil {
 		return nil, fmt.Errorf("nil model selection")
 	}
@@ -363,7 +367,7 @@ func (r *Registry) StreamWithSelection(ctx context.Context, sel *ModelSelection,
 	}
 	req.Model = sel.Model
 	req.Messages = transcript.Project(req.Messages)
-	return p.Stream(ctx, req)
+	return streamWithAdmission(ctx, p, req, adm)
 }
 
 var _ modelcall.ProviderRegistry = (*Registry)(nil)

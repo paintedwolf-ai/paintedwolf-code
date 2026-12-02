@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -265,11 +264,23 @@ func TestProtectedRefusalCancellationAndOverloadAccounting(t *testing.T) {
 	holdRel, err := plane.acquireForeground(t.Context(), lite)
 	testutil.FailErr(t, "hold foreground", err)
 	ledger.ops = nil
-	qCtx, qCancel := context.WithTimeout(t.Context(), 15*time.Millisecond)
+	qCtx, qCancel := context.WithCancel(t.Context())
 	defer qCancel()
-	_, qErr := sum.SummarizeRequired(qCtx, "sys", "clean text", 64)
-	if !errors.Is(qErr, context.DeadlineExceeded) {
-		t.Fatalf("queue cancel err = %v, want DeadlineExceeded", qErr)
+	qDone := make(chan error, 1)
+	go func() {
+		_, err := sum.SummarizeRequired(qCtx, "sys", "clean text", 64)
+		qDone <- err
+	}()
+	testutil.WaitFor(t, "requested utility waiter enqueued", func() bool {
+		plane.lanes.mu.Lock()
+		defer plane.lanes.mu.Unlock()
+		lane := plane.lanes.lanes[modelcall.CapacityKey(lite)]
+		return lane != nil && len(lane.backgroundQueue) == 1
+	})
+	qCancel()
+	qErr := <-qDone
+	if !errors.Is(qErr, context.Canceled) {
+		t.Fatalf("queue cancel err = %v, want Canceled", qErr)
 	}
 	holdRel()
 	if !slices.Equal(ledger.ops, []string{"begin", "void"}) {

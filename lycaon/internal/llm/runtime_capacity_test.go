@@ -71,13 +71,15 @@ func TestForegroundCancelsTitleAcrossAliases(t *testing.T) {
 				sum := newTestRegistrySummarizer(t, provider)
 				sum.Plane = NewUtilityPlane()
 				sum.Class = UtilityClassGift
+				decorated, err := sum.Registry.Get("lite")
+				testutil.FailErr(t, "get decorated lite provider", err)
 				done := make(chan error, 1)
 				go func() {
 					var err error
 					if stream {
 						_, err = sum.SummarizeStreamOnce(t.Context(), "system", "user", 32, nil)
 					} else {
-						_, err = sum.completeUtility(t.Context(), provider, "model", modelcall.CompletionRequest{})
+						_, err = sum.completeUtility(t.Context(), decorated, "model", modelcall.CompletionRequest{})
 					}
 					done <- err
 				}()

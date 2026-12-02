@@ -268,14 +268,7 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range parts {
-		sum.Violations = append(sum.Violations, part.Violations...)
-		sum.CoordinatorPromptCount += part.CoordinatorPromptCount
-		sum.CoordinatorProcCount += part.CoordinatorProcCount
-		sum.WorkerArtifactCount += part.WorkerArtifactCount
-		sum.ToolDescriptionCount += part.ToolDescriptionCount
-		sum.OARRuleEvalCount += part.OARRuleEvalCount
-	}
+	mergeCartesianSummaryParts(sum, parts)
 	sum.FolderlessParkVerified = parts[1].FolderlessParkVerified
 	sum.PlainPersonas = parts[2].PlainPersonas
 	sum.SkillAudit = parts[3].SkillAudit
@@ -288,6 +281,19 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	sum.Coverage = tracker.Report()
 	sum.Conditions = tracker.Conditions()
 	return sum, nil
+}
+
+func mergeCartesianSummaryParts(sum *CartesianSummary, parts []CartesianSummary) {
+	for i := range parts {
+		part := &parts[i]
+		sum.Violations = append(sum.Violations, part.Violations...)
+		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, part.PythonRoutingViolations...)
+		sum.CoordinatorPromptCount += part.CoordinatorPromptCount
+		sum.CoordinatorProcCount += part.CoordinatorProcCount
+		sum.WorkerArtifactCount += part.WorkerArtifactCount
+		sum.ToolDescriptionCount += part.ToolDescriptionCount
+		sum.OARRuleEvalCount += part.OARRuleEvalCount
+	}
 }
 
 func runSkillAuditMatrix(ctx context.Context, s *Stock, cache *hoststate.RenderCache, sum *CartesianSummary) error {

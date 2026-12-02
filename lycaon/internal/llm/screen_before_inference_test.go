@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -173,7 +172,7 @@ func TestScreenBeforeInferenceAllowsReadyPeerAcrossSharedSingleFlight(t *testing
 
 			reg := newScreenTestRegistry(t, screen, lite, coord)
 			plane := NewUtilityPlane()
-			plane.lanes.overlayWait = 25 * time.Millisecond
+			plane.lanes.overlayWait = 0
 			policy := newPolicyFixture(t, ModelPolicy{
 				Lite:        ModelRef{ProviderID: "ollama-lite", Model: "m"},
 				Coordinator: ModelRef{ProviderID: "ollama-coord", Model: "m"},

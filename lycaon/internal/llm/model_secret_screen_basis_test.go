@@ -83,13 +83,13 @@ func TestUnencodableScreenBasisRescreensAfterContention(t *testing.T) {
 	testutil.FailErr(t, "hold inference slot", err)
 	defer release()
 
-	ctx := withCallAdmission(t.Context(), &callAdmission{plane: plane, capacityKey: inner.id, singleFlight: true, foreground: true})
+	adm := &callAdmission{plane: plane, capacityKey: inner.id, singleFlight: true, foreground: true}
 	req := modelcall.CompletionRequest{
 		ResponseFormat: modelcall.JSONSchemaFormat("fixture", json.RawMessage(`{`)),
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := provider.Complete(ctx, req)
+		_, err := provider.completeAdmitted(t.Context(), req, adm)
 		done <- err
 	}()
 	awaitForegroundWaiter(t, plane.lanes, inner.id)

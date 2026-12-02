@@ -77,15 +77,23 @@ func (p *lifecycleProvider) start(ctx context.Context, req *modelcall.Completion
 }
 
 func (p *lifecycleProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	return p.completeAdmitted(ctx, req, nil)
+}
+
+func (p *lifecycleProvider) completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
 	ctx, trace := p.start(ctx, &req)
-	out, err := p.Provider.Complete(ctx, req)
+	out, err := completeWithAdmission(ctx, p.Provider, req, adm)
 	trace.record(ctx, "finished", "dispatched", trace.dispatched.Load(), "failed", err != nil)
 	return out, err
 }
 
 func (p *lifecycleProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	return p.streamAdmitted(ctx, req, nil)
+}
+
+func (p *lifecycleProvider) streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
 	ctx, trace := p.start(ctx, &req)
-	ch, err := p.Provider.Stream(ctx, req)
+	ch, err := streamWithAdmission(ctx, p.Provider, req, adm)
 	if err != nil {
 		trace.record(ctx, "finished", "dispatched", trace.dispatched.Load(), "failed", true)
 		return nil, err
@@ -132,8 +140,8 @@ const (
 // dispatchProvider starts network timing only after local policy and screening.
 type dispatchProvider struct{ modelcall.Provider }
 
-func dispatchContext(ctx context.Context) context.Context {
-	callAdmissionFrom(ctx).markDispatched()
+func dispatchContext(ctx context.Context, adm *callAdmission) context.Context {
+	adm.markDispatched()
 	notifyDispatch(ctx)
 	trace := lifecycleFromContext(ctx)
 	if trace == nil {
@@ -150,9 +158,17 @@ func dispatchContext(ctx context.Context) context.Context {
 }
 
 func (p *dispatchProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	return p.Provider.Complete(dispatchContext(ctx), req)
+	return p.completeAdmitted(ctx, req, nil)
+}
+
+func (p *dispatchProvider) completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
+	return p.Provider.Complete(dispatchContext(ctx, adm), req)
 }
 
 func (p *dispatchProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	return p.Provider.Stream(dispatchContext(ctx), req)
+	return p.streamAdmitted(ctx, req, nil)
+}
+
+func (p *dispatchProvider) streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
+	return p.Provider.Stream(dispatchContext(ctx, adm), req)
 }

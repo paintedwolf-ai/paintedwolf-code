@@ -14,8 +14,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type callAdmissionKey struct{}
-
 // callAdmission carries call-scoped capacity policy into the decorated provider chain
 // so preparation and secret screening run outside inference capacity.
 type callAdmission struct {
@@ -30,16 +28,23 @@ type callAdmission struct {
 	preempted  atomic.Bool
 }
 
-func withCallAdmission(ctx context.Context, adm *callAdmission) context.Context {
-	if adm == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, callAdmissionKey{}, adm)
+type admittedProvider interface {
+	completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error)
+	streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error)
 }
 
-func callAdmissionFrom(ctx context.Context) *callAdmission {
-	adm, _ := ctx.Value(callAdmissionKey{}).(*callAdmission)
-	return adm
+func completeWithAdmission(ctx context.Context, p modelcall.Provider, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
+	if ap, ok := p.(admittedProvider); ok {
+		return ap.completeAdmitted(ctx, req, adm)
+	}
+	return p.Complete(ctx, req)
+}
+
+func streamWithAdmission(ctx context.Context, p modelcall.Provider, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
+	if ap, ok := p.(admittedProvider); ok {
+		return ap.streamAdmitted(ctx, req, adm)
+	}
+	return p.Stream(ctx, req)
 }
 
 func (a *callAdmission) markDispatched() {
@@ -57,11 +62,6 @@ func (a *callAdmission) PreemptErr() error {
 		return context.Canceled
 	}
 	return nil
-}
-
-func isRegistryDecorated(p modelcall.Provider) bool {
-	_, ok := p.(*lifecycleProvider)
-	return ok
 }
 
 type secretScreenedProvider struct {
@@ -131,13 +131,12 @@ func (p *secretScreenedProvider) screenOnce(ctx context.Context, baseReq modelca
 	return screened, basis, err
 }
 
-func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelcall.CompletionRequest) (context.Context, modelcall.CompletionRequest, func(), error) {
+func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (context.Context, modelcall.CompletionRequest, func(), error) {
 	original := cloneCompletionRequest(req)
 	screened, basis, err := p.screenOnce(ctx, original, false)
 	if err != nil {
 		return nil, modelcall.CompletionRequest{}, nil, err
 	}
-	adm := callAdmissionFrom(ctx)
 	if adm == nil || adm.plane == nil || adm.plane.lanes == nil || !adm.singleFlight || adm.capacityKey == "" {
 		return ctx, screened, func() {}, nil
 	}
@@ -208,20 +207,28 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 }
 
 func (p *secretScreenedProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	admittedCtx, screened, release, err := p.screenAndAdmit(ctx, req)
+	return p.completeAdmitted(ctx, req, nil)
+}
+
+func (p *secretScreenedProvider) completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
+	admittedCtx, screened, release, err := p.screenAndAdmit(ctx, req, adm)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	return p.inner.Complete(admittedCtx, screened)
+	return completeWithAdmission(admittedCtx, p.inner, screened, adm)
 }
 
 func (p *secretScreenedProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	admittedCtx, screened, release, err := p.screenAndAdmit(ctx, req)
+	return p.streamAdmitted(ctx, req, nil)
+}
+
+func (p *secretScreenedProvider) streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
+	admittedCtx, screened, release, err := p.screenAndAdmit(ctx, req, adm)
 	if err != nil {
 		return nil, err
 	}
-	ch, err := p.inner.Stream(admittedCtx, screened)
+	ch, err := streamWithAdmission(admittedCtx, p.inner, screened, adm)
 	if err != nil {
 		release()
 		return nil, err
