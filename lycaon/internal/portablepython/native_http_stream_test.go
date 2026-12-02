@@ -15,9 +15,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 )
 
 func runStreamingScript(t *testing.T, svc *portablepython.Service, server *httptest.Server, code string, bufferLimit, streamLimit int64) *portablepython.ToolResponse {
