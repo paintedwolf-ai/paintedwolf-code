@@ -1,0 +1,84 @@
+package commands
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha3"
+	"encoding/base64"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/test/wiring"
+)
+
+func TestPythonPreparedBinaryRequestDoesNotEnterRecords(t *testing.T) {
+	run, sess := newSecretSinkRun(t)
+	seed := make([]byte, 32)
+	_, err := rand.Read(seed)
+	testutil.FailErr(t, "generate per-run binary fixture seed", err)
+	short := []byte{0, 255, 254}
+	large := sha3.SumSHAKE256(seed, 1<<20)
+	var correct atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want := short
+		if r.URL.Path == "/large" {
+			want = large
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || !bytes.Equal(body, want) {
+			t.Error("prepared bytes differ from the reference body")
+			return
+		}
+		correct.Add(1)
+	}))
+	defer server.Close()
+	grantPythonReceiver(t, run, server)
+	const code = `import hashlib, requests, sys
+url,seed=sys.argv[1:]
+assert requests.post(url+"/short",data=bytes((0,255,254))).status_code==200
+assert requests.post(url+"/large",data=hashlib.shake_256(bytes.fromhex(seed)).digest(1<<20)).status_code==200
+print("binary-transferred")`
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{server.URL, hex.EncodeToString(seed)}}}}
+	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "verify binary request bytes")
+	result := lastPythonResponse(t, run)
+	if correct.Load() != 2 || !result.CleanCompletion || !bytes.Contains([]byte(result.Stdout), []byte("binary-transferred")) {
+		t.Fatal("both byte-for-byte comparisons must complete")
+	}
+	check := func(data []byte) {
+		for _, b := range [][]byte{short, large[:96], []byte(base64.StdEncoding.EncodeToString(short)), []byte(base64.StdEncoding.EncodeToString(large[:96])), []byte(hex.EncodeToString(large[:96])), []byte(`\u0000\ufffd\ufffd`), []byte(`"body_base64"`), []byte(`"body_text"`)} {
+			if bytes.Contains(data, b) {
+				t.Fatal("a retained surface re-encoded the prepared body")
+			}
+		}
+	}
+	msgs, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
+	testutil.FailErr(t, "read transcript", err)
+	for _, m := range msgs {
+		check([]byte(m.Content))
+	}
+	dir := filepath.Join(os.Getenv("LYCAON_CONFIG_DIR"), "portable-python", "receipts")
+	files, err := os.ReadDir(dir)
+	testutil.FailErr(t, "read retained operation inputs", err)
+	executions, admissions := false, false
+	for _, f := range files {
+		data, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		testutil.FailErr(t, "read retained record", err)
+		check(data)
+		switch f.Name() {
+		case "executions.jsonl":
+			executions = bytes.Contains(data, []byte("binary-transferred"))
+		case "admissions.jsonl":
+			admissions = bytes.Contains(data, []byte("/large")) && bytes.Contains(data, []byte("/short"))
+		}
+	}
+	if !executions || !admissions {
+		t.Fatal("the stored source and both admitted inputs must be observed")
+	}
+}

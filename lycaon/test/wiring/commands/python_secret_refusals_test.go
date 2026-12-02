@@ -89,6 +89,7 @@ func TestPythonRefusesReferencesOutsideRequestSlots(t *testing.T) {
 	for _, tc := range []struct{ position, call string }{
 		{"url", `requests.get(url,params={"token":ref})`},
 		{"url", `requests.get(url+"/"+ref)`},
+		{"url", `requests.get(url,headers={"Host":ref})`},
 		{"header_name", `requests.get(url,headers={ref:"value"})`},
 		{"json_key", `requests.post(url,json={"nested":{ref:"value"}})`},
 		{"form_name", `requests.post(url,data={ref:"value"})`},
