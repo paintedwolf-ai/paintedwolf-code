@@ -346,7 +346,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 			req.Header.Set("Accept-Encoding", "gzip, deflate")
 		}
 		progress.RequestsStarted++
-		resp, err := client.Do(req)
+		resp, err := in.doHop(client, req)
 		progress.SentBodyBytes += tracer.sentBodyBytes(len(body))
 		if headTimer != nil {
 			headTimer.Stop()
