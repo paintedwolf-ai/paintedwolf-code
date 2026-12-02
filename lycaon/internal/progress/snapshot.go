@@ -39,6 +39,12 @@ func NewSnapshot(runID string, rows ...Row) Snapshot {
 	return Snapshot{Rows: cloned, RunID: runID, nextItemSeq: uint64(len(cloned) + 1)}
 }
 
+// CommitStamp identifies the database snapshot used for a conditional journal write.
+func (s Snapshot) CommitStamp() string { return s.version }
+
+// MatchesRows reports whether the supplied ordered rows still describe this snapshot.
+func (s Snapshot) MatchesRows(rows []Row) bool { return equalRows(s.Rows, rows) }
+
 // DocumentVersion returns the committed monotonic document version.
 func (s Snapshot) DocumentVersion() uint64 { return s.documentVersion }
 

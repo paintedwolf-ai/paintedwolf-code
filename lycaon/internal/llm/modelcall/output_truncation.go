@@ -132,6 +132,9 @@ func EnrichOutputTruncatedError(
 		return nil
 	}
 	cloned := *err
+	if cloned.CallID == "" {
+		cloned.CallID = req.Debug.CallID
+	}
 	if cloned.MaxTokens <= 0 {
 		cloned.MaxTokens = EffectiveOutputMaxTokens(req, entry)
 	}

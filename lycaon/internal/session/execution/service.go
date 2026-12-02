@@ -20,6 +20,7 @@ type Transcript interface {
 
 type Turns interface {
 	BeginTurn(ctx context.Context, in store.TurnStart) (store.TurnExecution, error)
+	SettleMemoryInterruptedTurn(ctx context.Context, turnID, attemptID, failure string) error
 	SettleTurn(ctx context.Context, turnID, attemptID string, status store.TurnStatus, finalOutputID, resultJSON, failure string) error
 	LatestCompletedTurnOutcome(ctx context.Context, sessionID string) (string, time.Time, error)
 	LatestTurnStatus(ctx context.Context, sessionID string) (store.TurnStatus, error)

@@ -55,7 +55,7 @@ func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []a
 	return fitted, err
 }
 
-func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (modelcall.CompletionRequest, error) {
+func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (fitted modelcall.CompletionRequest, fitErr error) {
 	var policyGroups [][]api.Message
 	if policies != nil {
 		policyGroups = policies.PolicyMessageGroups(req.Messages)
@@ -106,6 +106,16 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		return budget
 	}
 	budget := measure(req)
+	if budget.AttemptCeiling > 0 {
+		// An automatic ceiling limits the final fit while still allowing output
+		// to yield to an inseparable input frame. Explicit caller reserves stay hard.
+		if req.MaxTokens > 0 {
+			req.MaxTokens = min(req.MaxTokens, budget.Output)
+		}
+		defer func() {
+			fitted.MaxTokens = modelcall.CapOutputTokens(budget.Output, fitted.MaxTokens, budget.AttemptCeiling)
+		}()
+	}
 	if budget.Err != nil {
 		return req, budget.Err
 	}

@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -46,6 +47,7 @@ type PromptLoopDeps struct {
 
 type PromptRunInput struct {
 	SessionID, TurnID, AttemptID string
+	OpeningUserMessageID         string
 	Session                      *api.Session
 	History                      []api.Message
 	ProfileID, UserPrompt        string
@@ -70,6 +72,7 @@ type PromptRunResult struct {
 	TasksDispatchedCount int
 	Outcome              promptresult.Outcome
 	OutputTruncated      *promptresult.OutputTruncatedOutcome
+	PortableReplacement  *promptresult.PortableReplacement
 	CloseoutBlocked      *promptresult.CloseoutBlocked
 }
 
@@ -130,14 +133,8 @@ loop:
 		}
 		setup.sess = sess
 		in.ToolCtx = authority.toolContext(baseToolCtx)
-		sentBeforeCall, err := l.Inbox.takeUserSend(ctx, id, st, &userPrompt)
+		sentBeforeCall, err := l.Inbox.takeTurnInput(ctx, id, st, &userPrompt)
 		if err != nil {
-			return nil, err
-		}
-		if err := l.Inbox.takePolicyFeedback(ctx, id, st); err != nil {
-			return nil, err
-		}
-		if err := l.Inbox.takePhaseGuidance(ctx, id, st); err != nil {
 			return nil, err
 		}
 		modeUpgraded := l.Context.observeModeUpgrade(sess, id, previous, authority.Mode, st.history)
@@ -200,6 +197,9 @@ loop:
 		}
 
 		assistantMsg, completion, err := l.Model.runAssistantStreamTurn(turnCtx, id, sess, st.history, st, profileID, step, maxIter, in.HostTurn)
+		if errors.Is(err, errPortablePlanReady) {
+			continue
+		}
 		if err != nil {
 			if finalTurnGaveNoAnswer(turnCtx, err, st) && l.Closeout.canCloseWithoutAnswer(sess) {
 				if _, cerr := l.Closeout.endWithClosing(turnCtx, sess, id, surfaceID, st); cerr != nil {
@@ -269,6 +269,20 @@ loop:
 	return l.finalizePromptLoopRun(closeoutCtx, sess, id, profileID, userPrompt, maxIter, closeoutNudgeSent, loopExit, in, st)
 }
 
+func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoopTurnState, userPrompt *string) (bool, error) {
+	sent, err := l.takeUserSend(ctx, id, st, userPrompt)
+	if err != nil {
+		return false, err
+	}
+	if sent {
+		st.output.portable = nil
+	}
+	if err := l.takePolicyFeedback(ctx, id, st); err != nil {
+		return sent, err
+	}
+	return sent, l.takePhaseGuidance(ctx, id, st)
+}
+
 func (l *turnInbox) takeUserSend(
 	ctx context.Context,
 	sessionID string,
@@ -316,7 +330,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	setup := &promptLoopSetup{
 		sess: in.Session, sessionID: in.SessionID, profileID: in.ProfileID,
 		userPrompt: in.UserPrompt, state: &promptLoopTurnState{
-			history: in.History, machine: in.Machine, turnID: in.TurnID, attemptID: in.AttemptID,
+			openingUserMessageID: in.OpeningUserMessageID, history: in.History, machine: in.Machine, turnID: in.TurnID, attemptID: in.AttemptID,
 		},
 	}
 	if err := l.Projection.seedModelIteration(ctx, in.AttemptID, setup.state); err != nil {

@@ -18,21 +18,43 @@ const (
 	OutcomeSpendLimit Outcome = "spend_limit"
 )
 
-// OutputTruncatedOutcome carries structured details when a prompt turn ends on
-// an output token limit after recovery.
+// RecoveryStageOutcome records the actual terminal observation for one bounded call.
+type RecoveryStageOutcome struct {
+	CallID           string `json:"call_id,omitempty"`
+	FinishReason     string `json:"finish_reason,omitempty"`
+	CompletionTokens int    `json:"completion_tokens,omitempty"`
+}
+
+// PortableReplacement links a completed model call with its original failed
+// attempt. The ordinary invocation receipt records whether the tool ran.
+type PortableReplacement struct {
+	InvocationReceiptID string                `json:"invocation_receipt_id,omitempty"`
+	ProgressStamp       string                `json:"progress_stamp,omitempty"`
+	ProgressReceiptID   string                `json:"progress_receipt_id,omitempty"`
+	OriginalCallID      string                `json:"original_call_id"`
+	Plan                *RecoveryStageOutcome `json:"plan,omitempty"`
+	Action              *RecoveryStageOutcome `json:"action"`
+	ToolCallID          string                `json:"tool_call_id"`
+}
+
+// OutputTruncatedOutcome describes a turn that settled at the output ceiling.
 type OutputTruncatedOutcome struct {
-	ProviderID          string `json:"provider_id,omitempty"`
-	Model               string `json:"model,omitempty"`
-	FinishReason        string `json:"finish_reason,omitempty"`
-	MaxTokens           int    `json:"max_tokens,omitempty"`
-	ConfiguredMaxTokens int    `json:"configured_max_tokens,omitempty"`
-	ProviderMaxTokens   int    `json:"provider_max_tokens,omitempty"`
-	LowOutputCeiling    bool   `json:"low_output_ceiling,omitempty"`
-	NoAutomaticRetry    bool   `json:"no_automatic_retry,omitempty"`
-	ToolCallTruncated   bool   `json:"tool_call_truncated,omitempty"`
-	ToolName            string `json:"tool_name,omitempty"`
-	ToolArgsBytes       int    `json:"tool_args_bytes,omitempty"`
-	Notice              string `json:"notice,omitempty"`
+	ProgressReceiptID   string                `json:"progress_receipt_id,omitempty"`
+	CallID              string                `json:"call_id,omitempty"`
+	RecoveryPlan        *RecoveryStageOutcome `json:"recovery_plan,omitempty"`
+	RecoveryAction      *RecoveryStageOutcome `json:"recovery_action,omitempty"`
+	ProviderID          string                `json:"provider_id,omitempty"`
+	Model               string                `json:"model,omitempty"`
+	FinishReason        string                `json:"finish_reason,omitempty"`
+	MaxTokens           int                   `json:"max_tokens,omitempty"`
+	ConfiguredMaxTokens int                   `json:"configured_max_tokens,omitempty"`
+	ProviderMaxTokens   int                   `json:"provider_max_tokens,omitempty"`
+	LowOutputCeiling    bool                  `json:"low_output_ceiling,omitempty"`
+	NoAutomaticRetry    bool                  `json:"no_automatic_retry,omitempty"`
+	ToolCallTruncated   bool                  `json:"tool_call_truncated,omitempty"`
+	ToolName            string                `json:"tool_name,omitempty"`
+	ToolArgsBytes       int                   `json:"tool_args_bytes,omitempty"`
+	Notice              string                `json:"notice,omitempty"`
 }
 
 // CloseoutBlocked records why a turn stopped at a gated closeout while the
@@ -50,8 +72,9 @@ type Result struct {
 	Outcome   Outcome `json:"outcome,omitempty"`
 	// OutputTruncated describes the output-limit termination when Outcome is
 	// OutcomeOutputTruncated.
-	OutputTruncated *OutputTruncatedOutcome `json:"output_truncated,omitempty"`
-	CloseoutBlocked *CloseoutBlocked        `json:"closeout_blocked,omitempty"`
+	OutputTruncated     *OutputTruncatedOutcome `json:"output_truncated,omitempty"`
+	PortableReplacement *PortableReplacement    `json:"portable_replacement,omitempty"`
+	CloseoutBlocked     *CloseoutBlocked        `json:"closeout_blocked,omitempty"`
 	// Reach is what the final model request could call. It is
 	// not persisted: a replayed or recovered result carries none.
 	Reach toolreach.Request `json:"-"`

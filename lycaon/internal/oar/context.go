@@ -13,12 +13,20 @@ import (
 type ContentObservation struct {
 	Segments []ContentSegment
 	// TextAction is a tool call the response wrote as text.
-	TextAction      actionenvelope.Observation
-	EmptyResponse   *EmptyResponseObservation
-	InvalidResponse bool
+	TextAction       actionenvelope.Observation
+	PortableRecovery *PortableRecoveryObservation
+	EmptyResponse    *EmptyResponseObservation
+	InvalidResponse  bool
 	// ToolCallUnparsed records a native call the provider dropped as invalid JSON.
 	ToolCallUnparsed   bool
 	ToolCallDiagnostic string
+}
+
+// PortableRecoveryObservation carries settled adapter facts to the rule. The
+// approved plan itself stays in a separate model-authored message.
+type PortableRecoveryObservation struct {
+	ModelTier, Tool, Stage string
+	NoCallsReleased        bool
 }
 
 // EmptyResponseObservation describes the frozen request for a terminal response without usable output.
@@ -30,6 +38,9 @@ type EmptyResponseObservation struct {
 // SetContentObservation records response classification without parsing prose.
 func (gc *GuardContext) SetContentObservation(observation ContentObservation) {
 	gc.SetContentSegments(observation.Segments)
+	if p := observation.PortableRecovery; p != nil {
+		gc.setPortableRecoveryFacts(p)
+	}
 	if observation.EmptyResponse != nil {
 		gc.Rejection.RejectObservation = "terminal_empty_response"
 		gc.Response = *observation.EmptyResponse

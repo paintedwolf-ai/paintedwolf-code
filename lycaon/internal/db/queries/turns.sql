@@ -130,7 +130,11 @@ WHERE id = sqlc.arg(id) AND turn_id = sqlc.arg(turn_id) AND status = 'running';
 UPDATE turns
 SET status = sqlc.arg(status), revision = revision + 1,
     final_output_id = NULLIF(sqlc.arg(final_output_id), ''),
-    result_json = NULLIF(sqlc.arg(result_json), ''), error = sqlc.arg(error),
+    result_json = CASE
+      WHEN NULLIF(sqlc.arg(result_json), '') IS NULL AND json_valid(result_json)
+        AND json_type(result_json, '$.portable_replacement') = 'object'
+      THEN json_remove(result_json, '$.portable_recovery_call')
+      ELSE NULLIF(sqlc.arg(result_json), '') END, error = sqlc.arg(error),
     updated_at = sqlc.arg(updated_at), completed_at = sqlc.arg(completed_at),
     progressed_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND active_attempt_id = sqlc.arg(active_attempt_id) AND status = 'running';
