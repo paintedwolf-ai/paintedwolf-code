@@ -40,6 +40,7 @@ func BranchTreeChanges(ctx context.Context, branchRoot string, roots []projectro
 	if !ok || err != nil {
 		return nil, ok, err
 	}
+	defer parkIdleView(view)
 	var changes []workspacebaseline.Change
 	add := func(qp layeredfs.QualifiedPath, kind workspacebaseline.ChangeKind) {
 		if consumer.IsInternalStoragePath(qp.Rel) {
@@ -142,6 +143,7 @@ func BranchPathChange(ctx context.Context, branchRoot string, roots []projectroo
 	if !ok || err != nil {
 		return workspacebaseline.PathComparison{}, ok, err
 	}
+	defer parkIdleView(view)
 	loc, err := workspacebaseline.LocateInBranch(roots, branchRoot, path)
 	if err != nil {
 		return workspacebaseline.PathComparison{}, true, err
@@ -177,6 +179,7 @@ func BranchMovesUnchanged(ctx context.Context, branchRoot string, roots []projec
 	if !ok || err != nil {
 		return nil, ok, err
 	}
+	defer parkIdleView(view)
 	unchanged := make(map[workspacebaseline.PathMove]bool, len(moves))
 	for _, move := range moves {
 		from, err := workspacebaseline.LocateInBranch(roots, branchRoot, move.From)
