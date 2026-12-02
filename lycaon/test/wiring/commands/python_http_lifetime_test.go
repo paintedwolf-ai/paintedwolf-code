@@ -26,7 +26,7 @@ func TestPythonResponseLifetimes(t *testing.T) {
 		{"default stream beyond 30 seconds", "assert list(requests.get(url,stream=True).iter_lines())==[b'ok']*18", 2 * time.Second, 18},
 		{"close", "r.close()", 0, 1},
 		{"abandon", "", 0, 1},
-		{"idle timeout", "try:\n r.raw.read(8)\nexcept requests.RequestException:\n pass\nelse:\n raise AssertionError('stalled read returned')", 0, 1},
+		{"idle timeout", "try:\n r.raw.read(8)\nexcept requests.RequestException as err:\n assert url.partition('?')[0] in str(err) and 'query_marker' not in str(err)\nelse:\n raise AssertionError('stalled read returned')", 0, 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			run, _ := newSecretSinkRun(t)
@@ -58,7 +58,7 @@ func TestPythonResponseLifetimes(t *testing.T) {
 			if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "lifetime", "fixture", nil) {
 				t.Fatal("loopback grant failed")
 			}
-			code := fmt.Sprintf("import requests\nurl=%q\n", server.URL)
+			code := fmt.Sprintf("import requests\nurl=%q\n", server.URL+"/lifetime?query_marker=omitted")
 			if row.interval == 0 {
 				code += "r=requests.get(url,stream=True,timeout=2)\nassert r.raw.read(3)==b'ok\\n'\n"
 			}

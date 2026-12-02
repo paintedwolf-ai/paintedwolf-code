@@ -92,7 +92,7 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 		return nil, err
 	}
 	if dec.Kind != pythonruntime.DecisionAllow {
-		return nil, errors.New("HTTP admission refused")
+		return nil, fmt.Errorf("HTTP admission refused %s", a.referenceURL(evidenceURL(req.URL)))
 	}
 	limit := a.authority.BufferedLimit
 	if req.Stream {
@@ -122,18 +122,20 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTTPRequest, limit int64, h *guestStreamHandle, head chan<- GuestHTTPResponse) {
 	defer close(h.done)
 	started := false
+	requestTarget := a.referenceURL(evidenceURL(req.URL))
 	opts := httpaction.ExchangeOptions{MaxBodyBytes: limit, TLS: a.authority.TLS, WireHeaders: true, PreserveHeaderValues: true, ReviewLoopback: a.authority.ReviewLoopback}
 	opts.StreamBody = func(native outboundhttp.ResponseHead, body io.Reader) error {
 		started = true
+		requestTarget = a.referenceURL(evidenceURL(native.FinalURL))
 		res := a.responseHead(id, native)
 		head <- res
-		return h.serve(ctx, body)
+		return h.serve(ctx, body, requestTarget)
 	}
 	ex, err := a.performPrepared(ctx, req, opts)
 	rec := pythonadmission.HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: a.referenceURL(evidenceURL(req.URL)), FinalURL: a.referenceURL(evidenceURL(ex.FinalURL)), Redirects: a.evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.Response.BodyBytesSent, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
 	res := GuestHTTPResponse{}
 	if err != nil {
-		rec.Error = a.authority.EchoScreen.ReferenceEchoes(strings.TrimSpace(guestTransferError(err) + " " + evidenceURL(req.URL)))
+		rec.Error = guestTransferErrorAt(err, requestTarget)
 		res.Error = rec.Error
 		var decoding *outboundhttp.DecodingError
 		res.DecodingError = errors.As(err, &decoding)
