@@ -321,8 +321,11 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 			rejection.Data, _ = opts.Output.fact(rejection.Data).(map[string]any)
 		}
 		var redirect *outboundhttp.RedirectError
-		if errors.As(err, &redirect) && redirect.ProtectedLocation {
-			return exchanged{}, errors.Join(rejection, err)
+		var routeRefused *egressgate.HostDeniedError
+		var destinationRefused *egress.DestinationDeniedError
+		var dnsFailure *net.DNSError
+		if (errors.As(err, &redirect) && redirect.ProtectedLocation) || toolrejection.AsToolReject(err) != nil || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
+			return exchanged{}, &HopRefusal{Reject: rejection, Cause: err}
 		}
 		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
 	}

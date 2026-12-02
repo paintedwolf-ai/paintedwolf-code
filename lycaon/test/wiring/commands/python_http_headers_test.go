@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
+	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -27,6 +28,10 @@ func TestPythonAndCurlNativeHeaderReview(t *testing.T) {
 		hits[r.URL.Path]++
 		mu.Unlock()
 		switch r.URL.Path {
+		case "/override":
+			if r.Host != "other.example" {
+				t.Error("reviewed Host override was not sent")
+			}
 		case "/basic":
 			user, pass, ok := r.BasicAuth()
 			if !ok || user != "admin" || pass != "test-password" {
@@ -57,22 +62,28 @@ func TestPythonAndCurlNativeHeaderReview(t *testing.T) {
 	run.script.Steps = []wiring.CitableStep{
 		py("assert requests.get(url+'/basic',auth=('admin','test-password')).text=='reviewed'\nassert requests.get(url+'/cookie',headers={'Cookie':'session=plain'}).text=='reviewed'\nassert requests.get(url+'/status').status_code==418\nassert requests.get(url+'/plain').text=='reviewed'"),
 		curl("-u admin:test-password", "/basic"), curl("-H 'Cookie: session=plain'", "/cookie"), curl("", "/status"), curl("", "/plain"),
-		py("requests.get(url+'/reserved',headers={'Host':'other.example'})"), curl("-H 'Host: other.example'", "/reserved"),
+		py("assert requests.get(url+'/override',headers={'Host':'other.example'}).status_code==200"), curl("-H 'Host: other.example'", "/override"),
+		py("requests.get(url+'/reserved',headers={'Upgrade':'other'})"), curl("-H 'Upgrade: other'", "/reserved"),
 	}
-	promptAnsweringCards(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir}, "compare header and status handling")
+	promptReviewingCards(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir}, "compare header and status handling", func(_ int, card wire.CheckpointEvent) string {
+		if card.ToolApproval.Plan.Subject.Kind != wire.ApprovalSubjectKind("secret") {
+			t.Fatalf("unexpected card kind %s", card.ToolApproval.Plan.Subject.Kind)
+		}
+		return "send_unchanged"
+	})
 	result := lastPythonResponse(t, run)
 	outcomes := run.outcomes(t)
-	if result.Stop == nil || result.Stop.Code != "HTTP_REQUEST_HEADER_CONTROLLED" || result.Stop.ControlledHeader != "Host" || len(outcomes) != 5 || outcomes[4].stopCode != "HTTP_REQUEST_HEADER_CONTROLLED" {
+	if result.Stop == nil || result.Stop.Code != "HTTP_REQUEST_HEADER_CONTROLLED" || result.Stop.ControlledHeader != "Upgrade" || len(outcomes) != 6 || outcomes[5].stopCode != "HTTP_REQUEST_HEADER_CONTROLLED" {
 		t.Fatalf("reserved header: python=%v curl=%v", result.Stop, outcomes)
 	}
-	for _, outcome := range outcomes[:4] {
+	for _, outcome := range outcomes[:5] {
 		if outcome.stopCode != "" {
 			t.Fatalf("curl stopped: %v", outcome)
 		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	for _, path := range []string{"/basic", "/cookie", "/status", "/plain"} {
+	for _, path := range []string{"/basic", "/cookie", "/status", "/plain", "/override"} {
 		if hits[path] != 2 {
 			t.Errorf("%s received %d requests, want 2", path, hits[path])
 		}

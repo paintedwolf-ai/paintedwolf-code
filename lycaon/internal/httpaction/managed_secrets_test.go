@@ -701,9 +701,9 @@ func TestCompletedFirstHopCommitsOnceWhenRedirectDenied(t *testing.T) {
 	_, runErr := Perform(ctx, deps, resolved.Arguments, tc, ExchangeOptions{})
 	resolved.Finish(t.Context())
 
-	var tf *TransportFailure
+	var tf *HopRefusal
 	if !errors.As(runErr, &tf) || tf.Reject == nil || tf.Reject.Code != "HTTP_REQUEST_HOST_DENIED" {
-		t.Fatalf("hop1 denied err = %v, want TransportFailure HTTP_REQUEST_HOST_DENIED", runErr)
+		t.Fatalf("hop1 denied err = %v, want HopRefusal HTTP_REQUEST_HOST_DENIED", runErr)
 	}
 	if tf.Reject.Data["http_requests_started"] != 1 || tf.Reject.Data["http_responses_received"] != 1 || tf.Reject.Data["http_last_status"] != http.StatusFound {
 		t.Fatalf("hop1 denied transport data = %+v, want started=1 received=1 status=302", tf.Reject.Data)

@@ -138,7 +138,6 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		var decoding *outboundhttp.DecodingError
 		res.DecodingError = errors.As(err, &decoding)
 		var transport *httpaction.TransportFailure
-		var redirect *outboundhttp.RedirectError
 		if errors.As(err, &transport) {
 			rec.BytesReceived = transport.ResponseBytes
 			rec.BodyComplete = transport.BodyComplete
@@ -150,7 +149,7 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 			rec.Redirects = a.evidenceRedirects(progress.Redirects)
 		}
 		reject := toolrejection.AsToolReject(err)
-		if reject != nil && (!errors.As(err, &transport) || reject.Code != "HTTP_REQUEST_FAILED" || errors.As(err, &redirect)) {
+		if reject != nil && transport == nil {
 			rec.Decision = pythonruntime.DecisionStop
 			rec.StopCode = pythonruntime.StopCode(reject.Code)
 			if errors.As(err, &redirect) {

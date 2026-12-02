@@ -161,11 +161,8 @@ func exchangeCertainty(err error) toolcontract.EffectCertainty {
 
 // failure settles an unsuccessful run as a host refusal or curl's exit.
 func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
-	if _, denied := egressgate.Denied(inv.ctx); denied || (errors.Is(err, context.Canceled) && exchangeCertainty(err) != toolcontract.EffectUnknown) {
-		return inv.refused(err, 7)
-	}
-	var redirect *outboundhttp.RedirectError
-	if errors.As(err, &redirect) && redirect.ProtectedLocation {
+	var hopRefusal *httpaction.HopRefusal
+	if _, denied := egressgate.Denied(inv.ctx); denied || errors.As(err, &hopRefusal) || (errors.Is(err, context.Canceled) && exchangeCertainty(err) != toolcontract.EffectUnknown) {
 		return inv.refused(err, 7)
 	}
 	var transport *httpaction.TransportFailure

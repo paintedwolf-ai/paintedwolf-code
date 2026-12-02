@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // admitHopRoute gates the nominal hop URL and any explicitly mapped route
@@ -74,3 +75,12 @@ func hopRouteURL(hopURL *url.URL, host string, port uint16) *url.URL {
 	route.Host = net.JoinHostPort(trimmed, strconv.Itoa(int(port)))
 	return &route
 }
+
+// HopRefusal preserves the host decision and the exchange progress at a refused hop.
+type HopRefusal struct {
+	Reject *toolrejection.ToolReject
+	Cause  error
+}
+
+func (e *HopRefusal) Error() string   { return e.Reject.Error() }
+func (e *HopRefusal) Unwrap() []error { return []error{e.Reject, e.Cause} }
