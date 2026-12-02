@@ -164,6 +164,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	if resp.Stop != nil {
 		out.StopCode = string(resp.Stop.Code)
 		out.StopMsg = resp.Stop.Reason
+		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
 	}
 	return out, nil
 }
