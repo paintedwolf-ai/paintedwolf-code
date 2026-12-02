@@ -226,6 +226,8 @@ func (s *Service) resolveString(ctx context.Context, value string, access Resolv
 	if len(matches) == 0 {
 		return value, nil
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.sources[path] = value
 	// Offsets refer only to the input; inserted protected bytes are never scanned.
 	var resolved strings.Builder
