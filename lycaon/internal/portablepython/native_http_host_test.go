@@ -72,6 +72,11 @@ func TestNativeGuestReviewedHostOverride(t *testing.T) {
 				}
 			} else if second.Load() != 0 || resp.Stop == nil || resp.Stop.Code != "HTTP_REQUEST_HOST_DENIED" {
 				t.Fatalf("denied route: hits=%d stop=%v", second.Load(), resp.Stop)
+			} else {
+				records := resp.AdmissionEvidence.HTTPRecords()
+				if len(records) != 1 || len(records[0].Redirects) != 2 || !records[0].Redirects[0].Admitted || records[0].Redirects[1].Admitted || records[0].Redirects[1].StopCode != resp.Stop.Code {
+					t.Fatal("admission chain lost the distinction between delivered and refused hops")
+				}
 			}
 		})
 	}
