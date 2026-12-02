@@ -3,6 +3,7 @@ package secretcap
 import (
 	"bytes"
 	"encoding/base64"
+	"iter"
 	"regexp"
 	"strings"
 
@@ -27,21 +28,33 @@ func (r *Resolution) ReferenceEchoes(text string) string {
 // decodedEcho also tries the run past a glued prefix of up to three
 // characters, such as the n of an escaped newline in serialized output.
 func (r *Resolution) decodedEcho(run string) string {
+	return rewriteBase64Echo(run, func(yield func(string, string) bool) {
+		for id, value := range r.values {
+			if !yield(id, value.value) {
+				return
+			}
+		}
+	})
+}
+
+func rewriteBase64Echo(run string, values iter.Seq2[string, string]) string {
 	for offset := 0; offset < 4 && len(run)-offset >= 8; offset++ {
 		decoded, ok := decodeBase64Run(run[offset:])
 		if !ok {
 			continue
 		}
-		for id, v := range r.values {
-			if v.value == "" {
+		embedded := false
+		for id, value := range values {
+			if value == "" {
 				continue
 			}
-			if string(decoded) == v.value {
+			if string(decoded) == value {
 				return run[:offset] + secretmatch.ReferenceToken(id)
 			}
-			if bytes.Contains(decoded, []byte(v.value)) {
-				return run[:offset] + executionRedaction
-			}
+			embedded = embedded || bytes.Contains(decoded, []byte(value))
+		}
+		if embedded {
+			return run[:offset] + executionRedaction
 		}
 	}
 	return run

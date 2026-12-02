@@ -83,7 +83,7 @@ func TestHTTPRequestSendsJSONAndReturnsStructuredResponse(t *testing.T) {
 func TestRequestBodyRejectsMultipleSources(t *testing.T) {
 	_, err := assembleBody(t.Context(), testBoundary(), tools.ToolContext{}, map[string]any{
 		"body_text": "text", "form": []any{map[string]any{"name": "a", "value": "1"}},
-	})
+	}, nil)
 	if err == nil {
 		t.Fatal("multiple body sources were accepted")
 	}

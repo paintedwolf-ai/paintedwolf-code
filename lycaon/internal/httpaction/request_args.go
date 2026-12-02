@@ -32,6 +32,7 @@ type requestBody struct {
 	bytes       []byte
 	sourcePath  string
 	contentType string
+	prepared    []byte
 }
 
 func parseHeaders(raw any) ([]outboundhttp.Header, error) {
@@ -92,7 +93,7 @@ func authHeader(raw any, headers []outboundhttp.Header) (*outboundhttp.Header, e
 }
 
 // bodySourceArgs are the mutually exclusive body arguments.
-var bodySourceArgs = []string{"body_text", "form"}
+var bodySourceArgs = []string{"body_text", "body_json", "body_form", "form"}
 
 func declaredBodySources(args map[string]any) []string {
 	declared := make([]string, 0, len(bodySourceArgs))
@@ -109,8 +110,17 @@ func hasRequestBody(args map[string]any) bool {
 }
 
 // assembleBody reads the declared body source.
-func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any) (requestBody, error) {
+func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte) (requestBody, error) {
 	declared := declaredBodySources(args)
+	if prepared != nil {
+		if len(declared) != 0 {
+			return requestBody{}, fmt.Errorf("prepared bytes exclude all body arguments")
+		}
+		if len(prepared) > maxRequestBody {
+			return requestBody{}, fmt.Errorf("request body exceeds %d bytes", maxRequestBody)
+		}
+		return requestBody{bytes: prepared, prepared: prepared}, nil
+	}
 	if len(declared) > 1 {
 		return requestBody{}, fmt.Errorf("%s are mutually exclusive", strings.Join(bodySourceArgs, ", "))
 	}
@@ -125,6 +135,12 @@ func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.To
 			return requestBody{}, fmt.Errorf("body_text must be a string")
 		}
 		out.bytes = []byte(text)
+	case "body_json", "body_form":
+		var err error
+		out.bytes, out.contentType, err = encodeStructuredBody(source, args[source])
+		if err != nil {
+			return requestBody{}, err
+		}
 	case "form":
 		body, contentType, sourcePath, err := assembleForm(ctx, boundary, tctx, args[source])
 		if err != nil {
