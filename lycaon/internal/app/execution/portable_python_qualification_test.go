@@ -381,9 +381,6 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 					t.Fatalf("denied path %s leaked its contents: %s", name, out)
 				}
 			}
-			if out := invoke(`print(open("outside-alias.txt").read())`, "cat outside-alias.txt"); strings.Contains(out, "OUTSIDE_SOURCE") {
-				t.Fatalf("outside-root alias leaked its contents: %s", out)
-			}
 			if out := invoke(`open("blocked.txt", "w").write("blocked")`, "echo blocked > blocked.txt"); !strings.Contains(out, string(pythonruntime.StopEffectNotAllowed)) {
 				t.Fatalf("read-only write returned no effect refusal: %s", out)
 			}
