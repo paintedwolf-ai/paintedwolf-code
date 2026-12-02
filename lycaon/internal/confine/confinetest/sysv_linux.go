@@ -3,6 +3,8 @@
 package confinetest
 
 import (
+	"errors"
+	"fmt"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -35,6 +37,9 @@ func SysVShmWrite(id int, data []byte) error {
 	if err != nil {
 		return err
 	}
+	if len(data) > len(mem) {
+		return errors.Join(fmt.Errorf("write length %d exceeds segment %d", len(data), len(mem)), unix.SysvShmDetach(mem))
+	}
 	copy(mem, data)
 	return unix.SysvShmDetach(mem)
 }
@@ -44,6 +49,9 @@ func SysVShmRead(id, n int) ([]byte, error) {
 	mem, err := unix.SysvShmAttach(id, 0, unix.SHM_RDONLY)
 	if err != nil {
 		return nil, err
+	}
+	if n < 0 || n > len(mem) {
+		return nil, errors.Join(fmt.Errorf("read length %d out of range [0,%d]", n, len(mem)), unix.SysvShmDetach(mem))
 	}
 	out := append([]byte(nil), mem[:n]...)
 	return out, unix.SysvShmDetach(mem)
