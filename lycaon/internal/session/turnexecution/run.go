@@ -216,7 +216,7 @@ func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution,
 		runErr = lifecycle.Interruption{Source: source, Cause: runErr}
 	}
 	outcomeErr := runErr
-	if err := m.Turns.Finish(context.WithoutCancel(ctx), execution, outputID, resp, runErr); err != nil {
+	if err := m.Turns.Finish(ctx, execution, outputID, resp, runErr); err != nil {
 		source = ""
 		outcomeErr = err
 		resp = nil

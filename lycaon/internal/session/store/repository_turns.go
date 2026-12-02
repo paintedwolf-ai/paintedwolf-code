@@ -17,6 +17,7 @@ type TurnRepository interface {
 	BeginTurn(ctx context.Context, in TurnStart) (TurnExecution, error)
 	CheckpointTurn(ctx context.Context, turnID, attemptID string, phase TurnPhase, checkpointJSON string) error
 	ConfigureModelLimit(ctx context.Context, sessionID string, limit int) error
+	SettleMemoryInterruptedTurn(ctx context.Context, turnID, attemptID, failure string) error
 	SettleTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) error
 	FinishTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) (Turn, error)
 	LatestTurnClock(ctx context.Context, sessionID string) (TurnClock, bool, error)

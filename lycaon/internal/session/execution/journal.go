@@ -3,10 +3,12 @@ package execution
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
@@ -83,6 +85,8 @@ func (m *Journal) Finish(
 	resp *promptresult.Result,
 	runErr error,
 ) error {
+	interrupted := ctx.Err() != nil
+	ctx = context.WithoutCancel(ctx) // A canceled turn still needs its durable terminal record.
 	status := store.TurnStatusComplete
 	failure := ""
 	if runErr != nil {
@@ -100,12 +104,22 @@ func (m *Journal) Finish(
 		}
 		resultJSON = string(raw)
 	}
-	err := m.store.SettleTurn(
-		ctx, execution.Turn.ID, execution.Attempt.ID, status,
-		strings.TrimSpace(finalOutputID), resultJSON, failure,
-	)
+	var err error
+	if !interrupted && status == store.TurnStatusFailed && resp == nil && finalOutputID == "" && localMemoryInterrupted(runErr) {
+		err = m.store.SettleMemoryInterruptedTurn(ctx, execution.Turn.ID, execution.Attempt.ID, failure)
+	} else {
+		err = m.store.SettleTurn(
+			ctx, execution.Turn.ID, execution.Attempt.ID, status,
+			strings.TrimSpace(finalOutputID), resultJSON, failure,
+		)
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", store.ErrSettlementPending, err)
 	}
 	return nil
+}
+
+func localMemoryInterrupted(err error) bool {
+	var exhausted *failure.LocalAdmissionExhaustedError
+	return errors.As(err, &exhausted)
 }

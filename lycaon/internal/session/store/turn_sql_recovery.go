@@ -17,7 +17,7 @@ import (
 // FinishTurn atomically settles the active attempt and turn head.
 func (t *sqlTurns) FinishTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) (Turn, error) {
 	var turn Turn
-	err := finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, &turn)
+	err := finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, false, &turn)
 	if err != nil {
 		return Turn{}, err
 	}
@@ -31,10 +31,10 @@ func (t *sqlTurns) SettleTurn(ctx context.Context, turnID, attemptID string, sta
 		return err
 	}
 	defer lease.Release()
-	return finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, nil)
+	return finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, false, nil)
 }
 
-func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, readback *Turn) error {
+func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, memoryInterrupted bool, readback *Turn) error {
 	if status != TurnStatusComplete && status != TurnStatusFailed && status != TurnStatusInterrupted {
 		return fmt.Errorf("invalid terminal turn status %q", status)
 	}
@@ -55,6 +55,12 @@ func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, st
 	}
 	if rows != 1 {
 		return fmt.Errorf("turn attempt claim lost: %s", attemptID)
+	}
+	if memoryInterrupted {
+		resultJSON, err = appendPortableMemoryNotice(ctx, s, tx, q, turnID, attemptID)
+		if err != nil {
+			return err
+		}
 	}
 	rows, err = q.FinishTurnHead(ctx, db.FinishTurnHeadParams{
 		Status: string(status), FinalOutputID: finalOutputID, ResultJson: resultJSON,

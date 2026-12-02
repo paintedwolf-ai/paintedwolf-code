@@ -124,6 +124,61 @@ func (q *Queries) CompleteSubmissionsForRecoveredTurnsForSession(ctx context.Con
 	return err
 }
 
+const completedPortableFollowupReceipt = `-- name: CompletedPortableFollowupReceipt :one
+SELECT turn.session_id, turn.result_json, receipt.tool_name, receipt.id AS receipt_id
+FROM turns turn
+JOIN session_turn_heads head ON head.turn_id = turn.id AND head.session_id = turn.session_id
+JOIN invocation_receipts receipt ON receipt.session_id = turn.session_id
+    AND receipt.tool_call_id = json_extract(turn.result_json, '$.portable_replacement.tool_call_id')
+JOIN messages result ON result.session_id = turn.session_id AND result.role = 'tool' AND result.origin = 'tool'
+    AND json_extract(result.tool_result_json, '$.invocation.id') = receipt.id
+    AND json_extract(result.tool_result_json, '$.tool_call_id') = receipt.tool_call_id
+WHERE turn.id = ?1 AND turn.active_attempt_id = ?2
+    AND turn.origin = 'user' AND turn.status = 'running'
+    AND receipt.tool_name IN ('command', 'python') AND receipt.status = 'completed'
+    AND receipt.invoked = 1 AND receipt.failure_code = ''
+    AND NOT EXISTS (
+        SELECT 1 FROM messages next WHERE next.session_id = turn.session_id AND next.ord > result.ord
+          AND CASE next.role
+            WHEN 'user' THEN NOT (next.origin = 'host' AND next.visibility = 'internal' AND next.kind = 'coordinator_guidance')
+            WHEN 'tool' THEN COALESCE(json_extract(next.tool_result_json, '$.tool'), '') <> 'update_progress'
+            WHEN 'assistant' THEN next.draft_status <> 'withdrawn' AND NOT (
+                next.content = '' AND COALESCE(json_array_length(next.tool_calls_json), 0) > 0 AND NOT EXISTS (
+                    SELECT 1 FROM json_each(next.tool_calls_json) calls
+                    WHERE COALESCE(json_extract(calls.value, '$.name'), '') <> 'update_progress'
+                )
+            )
+            ELSE FALSE
+          END
+    )
+`
+
+type CompletedPortableFollowupReceiptParams struct {
+	TurnID    string         `json:"turn_id"`
+	AttemptID sql.NullString `json:"attempt_id"`
+}
+
+type CompletedPortableFollowupReceiptRow struct {
+	SessionID  string         `json:"session_id"`
+	ResultJson sql.NullString `json:"result_json"`
+	ToolName   string         `json:"tool_name"`
+	ReceiptID  string         `json:"receipt_id"`
+}
+
+// Follow the current turn's action through progress bookkeeping, but never past
+// another human request, substantive reply, or different tool effect.
+func (q *Queries) CompletedPortableFollowupReceipt(ctx context.Context, arg CompletedPortableFollowupReceiptParams) (CompletedPortableFollowupReceiptRow, error) {
+	row := q.db.QueryRowContext(ctx, completedPortableFollowupReceipt, arg.TurnID, arg.AttemptID)
+	var i CompletedPortableFollowupReceiptRow
+	err := row.Scan(
+		&i.SessionID,
+		&i.ResultJson,
+		&i.ToolName,
+		&i.ReceiptID,
+	)
+	return i, err
+}
+
 const interruptRunningTurnAttemptsForSession = `-- name: InterruptRunningTurnAttemptsForSession :exec
 UPDATE turn_attempts
 SET status = 'interrupted', error = 'host stopped during turn execution',

@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 
@@ -98,5 +99,62 @@ func TestPortableReplacementSurvivesFailedCloseout(t *testing.T) {
 	testutil.FailErr(t, "read failure evidence", json.Unmarshal([]byte(settled.ResultJSON), &out))
 	if out.PortableReplacement == nil || out.PortableReplacement.ProgressReceiptID != "progress" || out.PortableReplacement.ToolCallID != "normal-invocation" || out.PortableReplacement.Plan != nil {
 		t.Fatalf("lost direct action evidence: %s", settled.ResultJSON)
+	}
+}
+
+func TestMemoryFailurePublishesOnlyTheCurrentPortableReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, invocation string
+		later                  api.Message
+		visible                bool
+	}{
+		{name: "command", tool: "command", invocation: "completed", visible: true},
+		{name: "python after progress", tool: "python", invocation: "completed", later: api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "update_progress"}}, visible: true},
+		{name: "missing receipt", tool: "command"},
+		{name: "rejected", tool: "python", invocation: "rejected"},
+		{name: "subsequent human", tool: "python", invocation: "completed", later: api.Message{Role: api.MessageRoleUser, Content: "new request"}},
+		{name: "subsequent answer", tool: "command", invocation: "completed", later: api.Message{Role: api.MessageRoleAssistant, Content: "the final reply"}},
+		{name: "another effect", tool: "command", invocation: "completed", later: api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "python"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st := openTurnSQLStore(t)
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "session", err)
+			turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+			testutil.FailErr(t, "turn", err)
+			_, err = st.Turns.ClaimPortableRecovery(ctx, turn.Turn.ID, turn.Attempt.ID, "original")
+			testutil.FailErr(t, "claim", err)
+			link := &promptresult.PortableReplacement{OriginalCallID: "original", ToolCallID: "release", Action: &promptresult.RecoveryStageOutcome{CallID: "replacement"}}
+			testutil.FailErr(t, "link", st.Turns.LinkPortableReplacement(ctx, turn.Turn.ID, turn.Attempt.ID, link))
+			if tc.invocation != "" {
+				_, err = st.core.db.ExecContext(ctx, `INSERT INTO invocation_receipts(id,project_id,session_id,tool_call_id,tool_name,contract_digest,args_digest,owner,lifecycle,reversibility,evidence_policy,recovery_policy,status,invoked,started_at)
+					VALUES ('receipt',?,?,'release',?,'contract','digest','processes','effect_attempt','recoverable','attempt','abandon',?,1,'now')`, sess.ProjectID, sess.ID, tc.tool, tc.invocation)
+				testutil.FailErr(t, "normal invocation", err)
+			}
+			tool := api.Message{Role: api.MessageRoleTool, Origin: api.MessageOriginTool, ToolResult: &api.ToolResult{Tool: tc.tool, ToolCallID: "release", Content: "sensitive stdout", Invocation: &api.InvocationReceipt{ID: "receipt"}}}
+			testutil.FailErr(t, "result", st.Transcript.AppendMessages(ctx, sess.ID, tool))
+			if tc.later.Role != "" {
+				testutil.FailErr(t, "later", st.Transcript.AppendMessages(ctx, sess.ID, tc.later))
+			}
+			testutil.FailErr(t, "settle", st.Turns.SettleMemoryInterruptedTurn(ctx, turn.Turn.ID, turn.Attempt.ID, "native memory refused"))
+			row, err := st.core.queries.GetTurn(ctx, turn.Turn.ID)
+			testutil.FailErr(t, "settled turn", err)
+			var result promptresult.Result
+			testutil.FailErr(t, "read result", json.Unmarshal([]byte(row.ResultJson.String), &result))
+			if row.Status != "failed" || row.Error != "native memory refused" || result.PortableReplacement == nil || (result.MessageID != "") != tc.visible {
+				t.Fatalf("settlement: %+v / %+v", row, result)
+			}
+			if tc.visible {
+				msg, err := st.Transcript.GetMessage(ctx, sess.ID, result.MessageID)
+				testutil.FailErr(t, "notice", err)
+				if msg.Origin != api.MessageOriginHost || strings.Contains(msg.Content, "sensitive") || !strings.Contains(msg.Content, "finish its reply") || result.PortableReplacement.InvocationReceiptID != "receipt" {
+					t.Fatalf("notice %+v; result %+v", msg, result)
+				}
+			}
+			if st.Turns.SettleMemoryInterruptedTurn(ctx, turn.Turn.ID, turn.Attempt.ID, "duplicate") == nil {
+				t.Fatal("settled an old attempt twice")
+			}
+		})
 	}
 }
