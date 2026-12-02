@@ -42,6 +42,22 @@ func ReferenceTokenIndexes(text string) [][]int {
 	return referenceTokenPattern.FindAllStringSubmatchIndex(text, -1)
 }
 
+// CutBasicCredentials splits at the first colon outside a complete reference.
+// A token in the username carries its own colon, which is host grammar.
+func CutBasicCredentials(text string) (username, password string, ok bool) {
+	start := 0
+	for _, span := range referenceTokenPattern.FindAllStringIndex(text, -1) {
+		if i := strings.IndexByte(text[start:span[0]], ':'); i >= 0 {
+			return text[:start+i], text[start+i+1:], true
+		}
+		start = span[1]
+	}
+	if i := strings.IndexByte(text[start:], ':'); i >= 0 {
+		return text[:start+i], text[start+i+1:], true
+	}
+	return text, "", false
+}
+
 // ReplaceReferenceTokens rewrites each complete token through replace, which
 // receives the token's id.
 func ReplaceReferenceTokens(text string, replace func(id string) string) string {
