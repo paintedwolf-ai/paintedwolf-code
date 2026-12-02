@@ -108,7 +108,7 @@ func TestStreamCancellationKeepsDispatchedDelivery(t *testing.T) {
 	closed := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(closed)
-		_, _ = io.WriteString(w, "first")
+		_, _ = io.WriteString(w, "test\n")
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	}))
