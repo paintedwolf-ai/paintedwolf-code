@@ -255,20 +255,65 @@ func TestDispatchAdmissionOneCallSeveralAttempts(t *testing.T) {
 	}
 }
 
+type admissionSpyProvider struct {
+	modelcall.Provider
+	seen             atomic.Pointer[callAdmission]
+	dispatchedBefore atomic.Bool
+	dispatchedAfter  atomic.Bool
+}
+
+func (s *admissionSpyProvider) completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
+	s.seen.Store(adm)
+	s.dispatchedBefore.Store(adm.Dispatched())
+	out, err := completeWithAdmission(ctx, s.Provider, req, adm)
+	s.dispatchedAfter.Store(adm.Dispatched())
+	return out, err
+}
+
+func (s *admissionSpyProvider) streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
+	s.seen.Store(adm)
+	s.dispatchedBefore.Store(adm.Dispatched())
+	ch, err := streamWithAdmission(ctx, s.Provider, req, adm)
+	s.dispatchedAfter.Store(adm.Dispatched())
+	return ch, err
+}
+
+func attachAdmissionSpy(t *testing.T, decorated modelcall.Provider) *admissionSpyProvider {
+	t.Helper()
+	lp, ok := decorated.(*lifecycleProvider)
+	if !ok {
+		t.Fatalf("decorated provider type = %T, want *lifecycleProvider", decorated)
+	}
+	tp, ok := lp.Provider.(*thinkingPolicyProvider)
+	if !ok {
+		t.Fatalf("lifecycle inner type = %T, want *thinkingPolicyProvider", lp.Provider)
+	}
+	sp, ok := tp.Provider.(*secretScreenedProvider)
+	if !ok {
+		t.Fatalf("thinking inner type = %T, want *secretScreenedProvider", tp.Provider)
+	}
+	spy := &admissionSpyProvider{Provider: sp.inner}
+	sp.inner = spy
+	return spy
+}
+
 func TestDispatchAdmissionNoAdmissionAttachedWaitsForLane(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		call func(ctx context.Context, reg *Registry, p modelcall.Provider, req modelcall.CompletionRequest) error
+		name       string
+		observeSpy bool
+		call       func(ctx context.Context, reg *Registry, p modelcall.Provider, req modelcall.CompletionRequest) error
 	}{
 		{
-			name: "complete",
+			name:       "complete",
+			observeSpy: true,
 			call: func(ctx context.Context, _ *Registry, p modelcall.Provider, req modelcall.CompletionRequest) error {
 				_, err := p.Complete(ctx, req)
 				return err
 			},
 		},
 		{
-			name: "stream",
+			name:       "stream",
+			observeSpy: true,
 			call: func(ctx context.Context, _ *Registry, p modelcall.Provider, req modelcall.CompletionRequest) error {
 				ch, err := p.Stream(ctx, req)
 				if err != nil {
@@ -306,6 +351,11 @@ func TestDispatchAdmissionNoAdmissionAttachedWaitsForLane(t *testing.T) {
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
 
+			var spy *admissionSpyProvider
+			if tc.observeSpy {
+				spy = attachAdmissionSpy(t, decorated)
+			}
+
 			releaseLane, err := plane.acquireForeground(t.Context(), decorated)
 			testutil.FailErr(t, "hold lane", err)
 
@@ -327,6 +377,9 @@ func TestDispatchAdmissionNoAdmissionAttachedWaitsForLane(t *testing.T) {
 			if driver.calls.Load() != 0 {
 				t.Fatalf("driver calls while lane held = %d, want 0", driver.calls.Load())
 			}
+			if spy != nil && spy.seen.Load() != nil {
+				t.Fatal("effective admission crossed into dispatch before lane release")
+			}
 
 			releaseLane()
 			<-reachedDriver
@@ -336,6 +389,22 @@ func TestDispatchAdmissionNoAdmissionAttachedWaitsForLane(t *testing.T) {
 			}
 			if got := laneClaimCount(plane, decorated); got != 2 {
 				t.Fatalf("lane claims = %d, want 2 (holder + plain call)", got)
+			}
+			if spy != nil {
+				effective := spy.seen.Load()
+				if effective == nil {
+					t.Fatal("expected non-nil effective admission forwarded to dispatch")
+				}
+				if effective.plane != plane || !effective.foreground || !effective.singleFlight || effective.capacityKey != modelcall.CapacityKey(decorated) {
+					t.Fatalf("unexpected effective admission identity: planeMatch=%t foreground=%t singleFlight=%t key=%q want=%q",
+						effective.plane == plane, effective.foreground, effective.singleFlight, effective.capacityKey, modelcall.CapacityKey(decorated))
+				}
+				if spy.dispatchedBefore.Load() {
+					t.Fatal("effective admission was already marked dispatched before dispatchContext")
+				}
+				if !spy.dispatchedAfter.Load() || !effective.Dispatched() {
+					t.Fatal("effective admission was not marked dispatched by dispatchContext")
+				}
 			}
 		})
 	}

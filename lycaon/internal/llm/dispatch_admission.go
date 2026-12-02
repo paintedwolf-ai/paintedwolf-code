@@ -78,10 +78,10 @@ type secretScreenedProvider struct {
 	capacity           *modelcall.CapacityGroup
 }
 
-func (p *secretScreenedProvider) ID() string                          { return p.inner.ID() }
-func (p *secretScreenedProvider) Models() []modelcall.ModelInfo       { return p.inner.Models() }
-func (p *secretScreenedProvider) Profile() providerprofile.Profile    { return p.inner.Profile() }
-func (p *secretScreenedProvider) generationLimit() int                { return p.limit }
+func (p *secretScreenedProvider) ID() string                              { return p.inner.ID() }
+func (p *secretScreenedProvider) Models() []modelcall.ModelInfo           { return p.inner.Models() }
+func (p *secretScreenedProvider) Profile() providerprofile.Profile        { return p.inner.Profile() }
+func (p *secretScreenedProvider) generationLimit() int                    { return p.limit }
 func (p *secretScreenedProvider) CapacityGroup() *modelcall.CapacityGroup { return p.capacity }
 
 func (p *secretScreenedProvider) defaultForegroundAdmission() *callAdmission {
@@ -159,17 +159,17 @@ func (p *secretScreenedProvider) screenOnce(ctx context.Context, baseReq modelca
 	return screened, basis, err
 }
 
-func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (context.Context, modelcall.CompletionRequest, func(), error) {
+func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (context.Context, modelcall.CompletionRequest, *callAdmission, func(), error) {
 	original := cloneCompletionRequest(req)
 	screened, basis, err := p.screenOnce(ctx, original, false)
 	if err != nil {
-		return nil, modelcall.CompletionRequest{}, nil, err
+		return nil, modelcall.CompletionRequest{}, nil, nil, err
 	}
 	if adm == nil {
 		adm = p.defaultForegroundAdmission()
 	}
 	if adm == nil || adm.plane == nil || adm.plane.lanes == nil || !adm.singleFlight || adm.capacityKey == "" {
-		return ctx, screened, func() {}, nil
+		return ctx, screened, adm, func() {}, nil
 	}
 
 	waitCtx := ctx
@@ -223,7 +223,7 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 		}
 		lifecycleFromContext(ctx).record(ctx, "admitted",
 			"queue_ms", time.Since(queueStart).Milliseconds(), "contended", waited, "rescreened", rescreened, "failed", true)
-		return nil, modelcall.CompletionRequest{}, nil, admitErr
+		return nil, modelcall.CompletionRequest{}, nil, nil, admitErr
 	}
 	lifecycleFromContext(ctx).record(ctx, "admitted",
 		"queue_ms", time.Since(queueStart).Milliseconds(), "contended", waited, "rescreened", rescreened, "failed", false)
@@ -234,7 +234,7 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 			release()
 		}
 	}
-	return admittedCtx, screened, fullRelease, nil
+	return admittedCtx, screened, adm, fullRelease, nil
 }
 
 func (p *secretScreenedProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -242,12 +242,12 @@ func (p *secretScreenedProvider) Complete(ctx context.Context, req modelcall.Com
 }
 
 func (p *secretScreenedProvider) completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
-	admittedCtx, screened, release, err := p.screenAndAdmit(ctx, req, adm)
+	admittedCtx, screened, effective, release, err := p.screenAndAdmit(ctx, req, adm)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	return completeWithAdmission(admittedCtx, p.inner, screened, adm)
+	return completeWithAdmission(admittedCtx, p.inner, screened, effective)
 }
 
 func (p *secretScreenedProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
@@ -255,11 +255,11 @@ func (p *secretScreenedProvider) Stream(ctx context.Context, req modelcall.Compl
 }
 
 func (p *secretScreenedProvider) streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
-	admittedCtx, screened, release, err := p.screenAndAdmit(ctx, req, adm)
+	admittedCtx, screened, effective, release, err := p.screenAndAdmit(ctx, req, adm)
 	if err != nil {
 		return nil, err
 	}
-	ch, err := streamWithAdmission(admittedCtx, p.inner, screened, adm)
+	ch, err := streamWithAdmission(admittedCtx, p.inner, screened, effective)
 	if err != nil {
 		release()
 		return nil, err
