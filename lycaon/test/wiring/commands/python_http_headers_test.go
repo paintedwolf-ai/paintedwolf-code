@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )

@@ -4,7 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"io"
 	"io/fs"
 	"net/http"
