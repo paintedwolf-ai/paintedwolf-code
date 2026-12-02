@@ -148,6 +148,7 @@ type Secrets struct {
 	heldAsks            heldAskCounter
 	secretMatcher       *secretmatch.Matcher
 	secretIgnores       *projectignore.SecretService
+	secretService       *secretcap.Service
 	secretResolver      func(context.Context, map[string]any, secretcap.ResolveContext) (*secretcap.Resolution, error)
 	secretReceiptOnce   sync.Once
 	secretReceiptRT     *secretReceiptRuntime

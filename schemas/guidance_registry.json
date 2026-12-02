@@ -2734,7 +2734,7 @@
       "branch_instruction": "Do not retry the reference without a user-authorized deadline change",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference is past its agent-use deadline."
+      "summary": "{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a secret past its agent-use deadline.{% else %}The managed secret reference is past its agent-use deadline.{% endif %}"
     },
     "SECRET_REFERENCE_FAILED": {
       "branch_instruction": "Do not reveal or reconstruct the protected value",
@@ -2764,25 +2764,25 @@
       "branch_instruction": "Do not substitute a model-generated value",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference was not found."
+      "summary": "{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a secret reference that was not found.{% else %}The managed secret reference was not found.{% endif %}"
     },
     "SECRET_REFERENCE_OUTSIDE_SINK": {
-      "branch_instruction": "Do not put a reference in a here-document, `printf`, or a path",
+      "branch_instruction": "Do not put a secret in a here-document, path, redirect, or non-consuming builtin",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "A managed secret reference reached an argument that does not resolve it."
+      "summary": "{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A managed secret reference{% endif %} reached {% if paintedwolf.secret_place_here_document %}a here-document{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% else %}{% if paintedwolf.secret_place_redirect %}a redirect target{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% else %}{% if paintedwolf.secret_place_path %}a path argument{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% if paintedwolf.native_command %} on `{{ paintedwolf.native_command }}`{% endif %}{% else %}{% if paintedwolf.secret_place_builtin_argument %}an argument to `{% if paintedwolf.native_command %}{{ paintedwolf.native_command }}{% else %}{{ paintedwolf.rejection_field }}{% endif %}`{% else %}{% if paintedwolf.secret_place_non_sink_option %}a non-sink argument{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% if paintedwolf.native_command %} on `{{ paintedwolf.native_command }}`{% endif %}{% else %}an argument that does not resolve it{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}."
     },
     "SECRET_REFERENCE_OUT_OF_SCOPE": {
       "branch_instruction": "Do not copy identifiers across chat or project boundaries",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference is outside this chat's scope."
+      "summary": "{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a secret reference outside this chat's scope.{% else %}The managed secret reference is outside this chat's scope.{% endif %}"
     },
     "SECRET_REFERENCE_REVOKED": {
       "branch_instruction": "Do not retry the revoked reference",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference is revoked."
+      "summary": "{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a revoked secret.{% else %}The managed secret reference is revoked.{% endif %}"
     },
     "SECRET_REFERENCE_UNAVAILABLE": {
       "branch_instruction": "Do not reveal or reconstruct the protected value",
@@ -2814,10 +2814,32 @@
       "emit": "guard:tool",
       "summary": "The protected secret store is unavailable."
     },
+    "SECRET_USE_SERVICE_INVALID": {
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "`{{ paintedwolf.rejection_field }}` is invalid{% if paintedwolf.secret_use_entry_kind %} ({{ paintedwolf.secret_use_entry_kind }}){% endif %}: `secret_use.services` accepts only `http://` or `https://` origins with scheme, host, and optional port."
+    },
     "SECRET_USE_WITHOUT_REFERENCE": {
       "category": "recoverable",
       "emit": "guard:secret",
-      "summary": "This invocation declares secret_use but passes no managed secret reference."
+      "summary": "This invocation declares secret_use but uses no secret variable or managed reference."
+    },
+    "SECRET_VALUE_OPAQUE": {
+      "branch_instruction": "Do not measure, slice, compare, or split a secret variable",
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A secret value{% endif %} cannot be used in {% if paintedwolf.opaque_operation %}`{{ paintedwolf.opaque_operation }}`{% else %}an inspection or transformation operation{% endif %}."
+    },
+    "SECRET_VARIABLE_INVALID": {
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "{% if paintedwolf.rejection_reason %}{{ paintedwolf.rejection_reason }}{% else %}The requested secret variable name is invalid or unavailable.{% endif %}"
+    },
+    "SECRET_VARIABLE_UNSET": {
+      "branch_instruction": "Do not expand an unset variable into a credential argument",
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "Variable `${{ paintedwolf.unset_variable }}` is unset{% if paintedwolf.prefix_assignment_unseen %} when this command's arguments expand{% endif %}."
     },
     "SECURITY_DISABLED": {
       "branch_instruction": "Branch on Code; enable Security scanners in Settings before retrying scan tools",

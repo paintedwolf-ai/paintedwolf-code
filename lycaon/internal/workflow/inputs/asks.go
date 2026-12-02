@@ -92,6 +92,21 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 	if err != nil {
 		return UserInputHandle{}, err
 	}
+	if norm.rt == workflowdef.FeedbackResponseSecret && norm.secret != nil && norm.secret.Variable != "" && m.SecretVariableCheck != nil && m.SessionStore != nil {
+		if sess, sessErr := m.SessionStore.Get(ctx, sessionID); sessErr == nil && sess != nil {
+			reason, holder, ok, checkErr := m.SecretVariableCheck(ctx, sess.ProjectID, m.treeRoot(ctx, sessionID), norm.secret.Scope, norm.secret.Variable)
+			if checkErr != nil {
+				return UserInputHandle{}, checkErr
+			}
+			if !ok {
+				data := map[string]any{"field": "secret.variable", "reason": reason}
+				if holder != "" {
+					data["secret_variable_holder"] = holder
+				}
+				return UserInputHandle{}, askUserReject("SECRET_VARIABLE_INVALID", data)
+			}
+		}
+	}
 	inputDigest, err := askUserInputDigest(norm)
 	if err != nil {
 		return UserInputHandle{}, err
@@ -359,9 +374,10 @@ type Asks struct {
 	Publication     *publication.Runs
 	Cards           *Cards
 	Artifacts       visual.Store
-	RootSessionID   func(context.Context, string) string
-	SecretCapture   SecretCapture
-	Approvals       AskApprovals
+	RootSessionID       func(context.Context, string) string
+	SecretCapture       SecretCapture
+	SecretVariableCheck SecretVariableCheck
+	Approvals           AskApprovals
 	Feedback        *Feedback
 	OnToolAskOpened func(context.Context, string, string)
 	guards          sync.Map

@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -289,6 +290,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
+	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	sources := owners.sourceCapture()
 	ports := commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
@@ -300,8 +302,12 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		Memory:         memory,
 		Clock:          r.clock(),
 		ResourceLimits: confineLimits{},
-		Environment:    run.baseEnv,
-		ScratchDir:     tc.Host.SessionScratchDir,
+		Environment:         run.baseEnv,
+		SecretBindings:      secretBindings,
+		SecretBindingLoader: secretBindingLoader,
+		CredentialEnvKey:    defaultCredentialEnvKey,
+		CredentialArgFlag: defaultCredentialArgFlag,
+		ScratchDir:        tc.Host.SessionScratchDir,
 		Streams:        commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr},
 	}
 	// Evaluation writes its effects privately. They are merged into the call
@@ -320,6 +326,42 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		paths: paths, verification: verification, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
 
+}
+
+var bundledCredentialInspector = sync.OnceValue(func() *secretmint.Inspector {
+	ins, _ := secretmint.LoadBundled()
+	return ins
+})
+
+func resolveSecretBindings(ctx context.Context, executor *toolexecution.Executor, tc tools.ToolContext) (map[string]string, func() (map[string]string, error)) {
+	if snapshot, ok := toolexecution.SecretBindingsFrom(ctx); ok {
+		return snapshot, nil
+	}
+	if loader, ok := toolexecution.SecretBindingLoaderFrom(ctx); ok {
+		return nil, loader
+	}
+	if executor == nil || executor.Secrets == nil {
+		return nil, nil
+	}
+	var (
+		loadOnce sync.Once
+		loaded   map[string]string
+		loadErr  error
+	)
+	return nil, func() (map[string]string, error) {
+		loadOnce.Do(func() {
+			loaded, loadErr = executor.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
+		})
+		return loaded, loadErr
+	}
+}
+
+func defaultCredentialEnvKey(key string) bool {
+	return bundledCredentialInspector().IsCredentialEnvKey(key)
+}
+
+func defaultCredentialArgFlag(name string) bool {
+	return bundledCredentialInspector().IsCredentialFlag(name)
 }
 
 func (o ProgramOwners) sourceCapture() commandprogram.SourceCapture {
@@ -723,9 +765,9 @@ func (r *programRun) externalDefinition() (toolcontract.OperationDefinition, err
 }
 
 // launchCapabilityFields are the call's declarations that every confined launch
-// it reaches is reviewed with: confinement capabilities, SOCKS injection and
-// managed-secret use.
-var launchCapabilityFields = []string{"capability_request", "socks_proxy", "secret_use"}
+// it reaches is reviewed with: confinement capabilities and SOCKS injection.
+// Managed-secret use is validated once at the call boundary and carried on context.
+var launchCapabilityFields = []string{"capability_request", "socks_proxy"}
 
 func launchEnvelope(args map[string]any) map[string]any {
 	envelope := map[string]any{}
@@ -774,9 +816,6 @@ func (r *programRun) nativeArguments(base map[string]any, contract toolcontract.
 			}
 			request["loopback_connect"] = map[string]any{"ports": ports}
 		}
-	}
-	if secretUse, ok := r.envelope["secret_use"]; ok && contract.AcceptsSecretUse() {
-		arguments["secret_use"] = secretUse
 	}
 	return arguments
 }

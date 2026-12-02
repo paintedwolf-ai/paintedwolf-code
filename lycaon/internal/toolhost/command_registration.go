@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -38,6 +39,7 @@ type portablePythonRunner struct {
 	service  *portablepython.Service
 	boundary *sandbox.Boundary
 	http     pythonadmission.HTTPAuthority
+	secrets  *toolexecution.Secrets
 }
 
 func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
@@ -93,6 +95,11 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 
 	req := buildPortablePythonRequest(ctx, boundary, http, tc, "python", false)
 	req.RawArgs = args
+	env, err := p.guestEnvironment(ctx, tc, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Env = env
 	resp, err := executePortablePython(ctx, svc, tc, req)
 	if err != nil {
 		return "", err
@@ -126,7 +133,11 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	req.CLI = cmdReq.CLI
 	req.CWD = cmdReq.CWD
 	req.Args = cmdReq.Args
-	req.Env = cmdReq.Env
+	env, err := p.guestEnvironment(ctx, cmdReq.ToolCtx, cmdReq.Env)
+	if err != nil {
+		return command.PythonExecutionResponse{}, err
+	}
+	req.Env = env
 	req.Stdin = cmdReq.Stdin
 	for i := range req.RootSpecs {
 		if req.RootSpecs[i].ID == cmdReq.RootID {

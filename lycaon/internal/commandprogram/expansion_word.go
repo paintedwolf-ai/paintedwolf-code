@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/expand"
 )
@@ -17,6 +18,7 @@ type expansionPiece struct {
 	text   string
 	quoted bool
 	subst  *ProcessSubstitution
+	unset  *UnsetExpansion
 }
 
 // pieceBytes conservatively covers one piece record and its slice growth.
@@ -100,7 +102,10 @@ func (r *expansionRun) literal(ctx context.Context, text string, quote expand.Qu
 	var err error
 	expand.RemoveQuotes(text, quote, func(piece string, escaped bool) {
 		if err == nil && piece != "" {
-			err = r.emit(ctx, piece, escaped || quote != expand.UnquotedText)
+			if r.document != nil {
+				r.document.lineStart = false
+			}
+			err = r.assembly.add(piece, escaped || quote != expand.UnquotedText)
 		}
 	})
 	return err
@@ -182,6 +187,22 @@ func (r *expansionRun) onlyEmptyPositional(parts []commandsurface.WordNode) bool
 	return true
 }
 
+func checkSecretLoadError(scope ExpansionScope, span toolcontract.SourceSpan) error {
+	var err error
+	switch s := scope.(type) {
+	case *frame:
+		if s != nil && s.state != nil && s.state.vars != nil {
+			err = s.state.vars.SecretLoadError()
+		}
+	case *Variables:
+		err = s.SecretLoadError()
+	}
+	if err != nil {
+		return &ExpansionError{Code: "SECRET_STORE_UNAVAILABLE", Span: span, Expected: err.Error()}
+	}
+	return nil
+}
+
 func (r *expansionRun) parameter(ctx context.Context, part commandsurface.ParameterPart, quoted bool) error {
 	if part.Operator != "" {
 		return r.operated(ctx, part, quoted)
@@ -203,17 +224,37 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 	if err := r.unbound(part); err != nil {
 		return err
 	}
+	if part.Index == nil && part.Subscript == "" && !part.Length && part.Slice == nil && VariableName(part.Name) {
+		_, set := r.scope.Variable(part.Name)
+		if err := checkSecretLoadError(r.scope, part.Span); err != nil {
+			return err
+		}
+		if !set {
+			if err := r.assembly.recordUnset(part.Name, part.Span); err != nil {
+				return err
+			}
+		}
+	}
 	value, err := r.resolveParameterValue(part)
 	if err != nil {
 		return err
 	}
+	if err := checkSecretLoadError(r.scope, part.Span); err != nil {
+		return err
+	}
 	if part.Slice != nil {
+		if secretmatch.ContainsReferenceToken(value) {
+			return opaqueSecretError(part.Span, part.Name, "slice")
+		}
 		value, err = r.sliceString(value, part.Slice, part.Span)
 		if err != nil {
 			return err
 		}
 	}
 	if part.Length && part.Name != "@" && part.Name != "*" {
+		if secretmatch.ContainsReferenceToken(value) {
+			return opaqueSecretError(part.Span, part.Name, "length")
+		}
 		value = strconv.Itoa(utf8.RuneCountInString(value))
 	}
 	return r.emit(ctx, value, quoted)
@@ -304,6 +345,9 @@ func (r *expansionRun) emit(ctx context.Context, value string, quoted bool) erro
 	if r.document != nil {
 		r.document.lineStart = false
 	}
+	if secretmatch.ContainsReferenceToken(value) {
+		return r.assembly.add(value, true)
+	}
 	if quoted || r.mode != modeFields {
 		return r.assembly.add(value, quoted)
 	}
@@ -360,6 +404,9 @@ func (r *expansionRun) unbound(part commandsurface.ParameterPart) error {
 		set = true
 	case VariableName(part.Name):
 		_, set = r.scope.Variable(part.Name)
+		if err := checkSecretLoadError(r.scope, part.Span); err != nil {
+			return err
+		}
 	case positionalName(part.Name):
 		index, err := strconv.Atoi(part.Name)
 		set = err == nil && index <= len(r.scope.Positional())

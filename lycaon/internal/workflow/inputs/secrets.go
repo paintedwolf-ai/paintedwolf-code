@@ -15,7 +15,7 @@ import (
 // SecretCaptureRequest carries one protected response to storage.
 type SecretCaptureRequest struct {
 	ProjectID, RootSessionID, SessionID, OperationID string
-	Name, Purpose, Scope, Value                      string
+	Name, Variable, Purpose, Scope, Value            string
 	// PersonID is the person who answered with the value.
 	PersonID    string
 	AgentUseTTL time.Duration
@@ -24,16 +24,27 @@ type SecretCaptureRequest struct {
 // SecretCaptureResult contains value-free storage metadata.
 type SecretCaptureResult struct {
 	Reference string
+	Variable  string
 	Discard   func(context.Context) error
 }
 
 // SecretCapture stores one protected response.
 type SecretCapture func(ctx context.Context, req SecretCaptureRequest) (SecretCaptureResult, error)
 
+// SecretVariableCheck validates an explicit secret variable name before prompting.
+type SecretVariableCheck func(ctx context.Context, projectID, rootSessionID, scope, variable string) (reason, holder string, ok bool, err error)
+
 // SetSecretCapture installs protected storage for secret ask_user responses.
 func (m *Asks) SetSecretCapture(capture SecretCapture) {
 	if m != nil {
 		m.SecretCapture = capture
+	}
+}
+
+// SetSecretVariableCheck installs pre-prompt variable availability checks.
+func (m *Asks) SetSecretVariableCheck(check SecretVariableCheck) {
+	if m != nil {
+		m.SecretVariableCheck = check
 	}
 }
 
@@ -85,7 +96,7 @@ func (m *Asks) ResolveUserSecret(
 	}
 	result, err := m.SecretCapture(ctx, SecretCaptureRequest{
 		ProjectID: sess.ProjectID, RootSessionID: rootSessionID, SessionID: sessionID,
-		OperationID: "ask_user:" + ask.ID, Name: ask.Secret.Name, Purpose: ask.Secret.Purpose,
+		OperationID: "ask_user:" + ask.ID, Name: ask.Secret.Name, Variable: ask.Secret.Variable, Purpose: ask.Secret.Purpose,
 		Scope: ask.Secret.Scope, Value: value, PersonID: answerer.ID,
 		AgentUseTTL: time.Duration(ask.Secret.AgentUseTTLSeconds) * time.Second,
 	})
@@ -117,6 +128,7 @@ func (m *Asks) ResolveUserSecret(
 		now := time.Now().UTC()
 		pending.State = runstate.CoordinatorAskAnswered
 		pending.Response = result.Reference
+		pending.SecretVariable = result.Variable
 		pending.ResolvedBy, pending.ResolvedByPersonID = "user", answerer.ID
 		pending.AnsweredAt = &now
 		currentVars = runstate.SetFeedbackResponse(currentVars, phaseID, result.Reference)

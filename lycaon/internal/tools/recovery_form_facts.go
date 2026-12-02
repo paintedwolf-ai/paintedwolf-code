@@ -137,6 +137,9 @@ func registerWriteAndArchiveFormRecoveryFacts(
 	put("secret_external_command_admitted", func() any {
 		return cmdFieldAdmitted && request.ProgramMode("external", "dispatch")
 	})
+	put("secret_variable_admitted", func() any {
+		return cmdFieldAdmitted || request.Status("verify") == toolreach.Callable
+	})
 	put("secret_forms_loadable_without_schema", func() any {
 		return loaderOnly(editSecret, replaceSecret, jqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
 	})

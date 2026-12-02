@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -77,6 +78,10 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		record, escaped, sawDelim, timedOut, readErr := readRecordWithTimeout(ctx, f, s, fields, duration, timed, delim, raw)
 		if readErr != nil {
 			return ownerResult(readErr), readErr
+		}
+		if secretmatch.ContainsReferenceToken(string(record)) {
+			opaqueErr := opaqueSecretError(s.Span, "", "read")
+			return ownerResult(opaqueErr), f.expansionRefusal(s.SyntaxLocation, opaqueErr)
 		}
 		ifs, set := f.Variable("IFS")
 		if !set {

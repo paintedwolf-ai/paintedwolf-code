@@ -4,9 +4,20 @@ import (
 	"context"
 	"errors"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func (r PredicateRuntime) compare(ctx context.Context, op, lhs string, rhs PredicateValue, patterns bool) (bool, error) {
+	if secretmatch.ContainsReferenceToken(lhs) {
+		return false, opaqueSecretError(toolcontract.SourceSpan{}, "", "compare")
+	}
+	for _, frag := range rhs {
+		if secretmatch.ContainsReferenceToken(frag.Value) {
+			return false, opaqueSecretError(toolcontract.SourceSpan{}, "", "compare")
+		}
+	}
 	switch op {
 	case "=", "==", "!=":
 		var equal bool

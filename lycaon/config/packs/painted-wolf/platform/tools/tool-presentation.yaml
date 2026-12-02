@@ -404,17 +404,17 @@ tools:
     activity: {headline: "coordinating", salience: incidental, role: coordination}
   secret_generate:
     label: "Create secret"
-    title_keys: [name]
+    title_keys: [variable, name]
     running_label: "Generating secret…"
     activity: {headline: "configuring credentials", salience: defining, role: coordination}
   secret_list:
     label: "Secrets"
     title_keys: []
-    running_label: "Listing secret references…"
+    running_label: "Listing secrets…"
     activity: {headline: "configuring credentials", salience: supporting, role: coordination}
   secret_revoke:
     label: "Revoke secret"
-    title_keys: [reference]
+    title_keys: [variable, reference]
     running_label: "Revoking secret…"
     activity: {headline: "configuring credentials", salience: defining, role: coordination}
   stat:

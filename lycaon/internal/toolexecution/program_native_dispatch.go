@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -185,14 +186,22 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := validateNativeArguments(facts, effect.Argv, arguments.values, tc); err != nil {
 		return result, err
 	}
-	if err := validateNativeSecretSlots(facts.Contract, arguments.values); err != nil {
+	if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
 		return result, err
 	}
-	secretUse, err := parseSecretUse(facts.Identity, facts.Contract, arguments.values)
-	if err != nil {
-		return result, err
+	if facts.Identity == "external" {
+		if _, hasRaw := arguments.values["secret_use"]; hasRaw {
+			secretUse, err := parseSecretUse(facts.Identity, facts.Contract, arguments.values)
+			if err != nil {
+				return result, err
+			}
+			ctx = withSecretUse(ctx, secretUse)
+		} else if !secretcap.ReferenceUseInSlots(arguments.values, nil).Complete {
+			ctx = withSecretUse(ctx, nil)
+		}
+	} else {
+		ctx = withSecretUse(ctx, nil)
 	}
-	ctx = withSecretUse(ctx, secretUse)
 	defer func() { tc.Effects.Secrets.Finish(ctx) }()
 	var firstWait sync.Once
 	ctx = hitl.WithCheckpointWaitNotification(ctx, func(ctx context.Context, checkpointID string) {

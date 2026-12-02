@@ -22,7 +22,7 @@ import (
 // GenerateRequest describes new random key material.
 type GenerateRequest struct {
 	ProjectID, ChatSessionID, SessionID, OperationID string
-	Name, Purpose, Scope, Format                     string
+	Name, Variable, Purpose, Scope, Format           string
 	Bytes                                            int
 	AgentUseTTL                                      time.Duration
 }
@@ -30,7 +30,7 @@ type GenerateRequest struct {
 // PutRequest stores a supplied value as a new capability.
 type PutRequest struct {
 	ProjectID, ChatSessionID, SessionID, OperationID string
-	Name, Purpose, Scope, Origin, Value              string
+	Name, Variable, Purpose, Scope, Origin, Value    string
 	// PersonID is the person who supplied or marked the value. Agent-authored
 	// origins carry none.
 	PersonID    string
@@ -51,7 +51,7 @@ type PutResult struct {
 // CreateSettingsSecretRequest is a project secret a person entered in settings.
 type CreateSettingsSecretRequest struct {
 	ProjectID, OperationID, PersonID string
-	Name, Purpose, Value             string
+	Name, Variable, Purpose, Value   string
 	AgentUseEndsAt                   string
 }
 
@@ -67,7 +67,7 @@ func (s *Service) Generate(ctx context.Context, req GenerateRequest) (Metadata, 
 	}
 	result, err := s.Put(ctx, PutRequest{
 		ProjectID: req.ProjectID, ChatSessionID: req.ChatSessionID, SessionID: req.SessionID,
-		OperationID: req.OperationID, Name: req.Name, Purpose: req.Purpose, Scope: req.Scope,
+		OperationID: req.OperationID, Name: req.Name, Variable: req.Variable, Purpose: req.Purpose, Scope: req.Scope,
 		Origin: OriginGenerated, Value: value, AgentUseTTL: req.AgentUseTTL, Format: req.Format, EntropyBits: entropyBits,
 	})
 	if errors.Is(err, ErrInvalidPut) {
@@ -84,7 +84,7 @@ func (s *Service) CreateSettingsSecret(ctx context.Context, req CreateSettingsSe
 	}
 	result, err := s.Put(ctx, PutRequest{
 		ProjectID: req.ProjectID, OperationID: req.OperationID, PersonID: req.PersonID, Name: req.Name,
-		Purpose: req.Purpose, Scope: ScopeProject, Origin: OriginSettingsEntered,
+		Variable: req.Variable, Purpose: req.Purpose, Scope: ScopeProject, Origin: OriginSettingsEntered,
 		Value: req.Value, AgentUseEndsAt: deadlineStamp,
 	})
 	return result.Metadata, err
@@ -120,8 +120,42 @@ func (s *Service) Put(ctx context.Context, req PutRequest) (PutResult, error) {
 
 	id := uuid.NewString()
 	now := s.repository.now().UTC()
-	if err := s.repository.createWithFirstVersion(ctx, id, req, now, nil); err != nil {
-		return PutResult{}, err
+	var createErr error
+	for attempt := 0; attempt < 8; attempt++ {
+		variable, varErr := s.repository.resolveVariableForCreate(ctx, req)
+		if varErr != nil {
+			return PutResult{}, varErr
+		}
+		attemptReq := req
+		attemptReq.Variable = variable
+		createErr = s.repository.createWithFirstVersion(ctx, id, attemptReq, now, nil)
+		if createErr == nil {
+			break
+		}
+		if isVariableUniqueConstraintError(createErr) {
+			if req.Variable != "" {
+				return PutResult{}, &VariableInvalidError{
+					Variable: req.Variable,
+					Reason:   fmt.Sprintf("variable %q is already held in %s scope", req.Variable, req.Scope),
+					Holder:   req.Scope,
+				}
+			}
+			continue
+		}
+		if req.OperationID != "" && isOperationIDUniqueConstraintError(createErr) {
+			existing, lookupErr := s.repository.queries.GetManagedSecretByOperation(ctx, db.GetManagedSecretByOperationParams{
+				ProjectID:   req.ProjectID,
+				OperationID: req.OperationID,
+			})
+			if lookupErr == nil {
+				meta, metaErr := s.repository.metadataRow(ctx, existing)
+				return PutResult{Metadata: meta}, metaErr
+			}
+		}
+		return PutResult{}, createErr
+	}
+	if createErr != nil {
+		return PutResult{}, createErr
 	}
 	s.repository.screeningGeneration.Add(1)
 	s.repository.rememberValue(req.ChatSessionID, req.Name, id, req.Value)
@@ -151,7 +185,7 @@ func (s *repository) createWithFirstVersion(ctx context.Context, id string, req 
 	}
 	stamp := timelayout.Format(now)
 	params := db.CreateManagedSecretParams{
-		ID: id, ProjectID: req.ProjectID, Scope: req.Scope, Name: req.Name,
+		ID: id, ProjectID: req.ProjectID, Scope: req.Scope, Name: req.Name, Variable: req.Variable,
 		Purpose: req.Purpose, Origin: req.Origin, Format: nullable(req.Format),
 		EntropyBits: nullableInt(req.EntropyBits), OperationID: req.OperationID,
 		CreatedAt: stamp, CreatedBySessionID: nullable(req.SessionID),
@@ -217,6 +251,9 @@ func (s *repository) sameOperationInput(ctx context.Context, existing db.Managed
 	if existing.Name != req.Name || existing.Purpose != req.Purpose || existing.Scope != req.Scope || existing.Origin != req.Origin {
 		return false, nil
 	}
+	if req.Variable != "" && existing.Variable != req.Variable {
+		return false, nil
+	}
 	if req.Scope == ScopeChat && existing.ChatSessionID.String != req.ChatSessionID {
 		return false, nil
 	}
@@ -257,6 +294,7 @@ func normalizePut(req PutRequest) PutRequest {
 	req.OperationID = strings.TrimSpace(req.OperationID)
 	req.PersonID = strings.TrimSpace(req.PersonID)
 	req.Name = strings.TrimSpace(req.Name)
+	req.Variable = strings.TrimSpace(req.Variable)
 	req.Purpose = strings.TrimSpace(req.Purpose)
 	req.Scope = strings.TrimSpace(req.Scope)
 	req.Origin = strings.TrimSpace(req.Origin)
@@ -423,6 +461,7 @@ func normalizeGenerate(req GenerateRequest) GenerateRequest {
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	req.OperationID = strings.TrimSpace(req.OperationID)
 	req.Name = strings.TrimSpace(req.Name)
+	req.Variable = strings.TrimSpace(req.Variable)
 	req.Purpose = strings.TrimSpace(req.Purpose)
 	req.Scope = strings.TrimSpace(req.Scope)
 	req.Format = strings.TrimSpace(req.Format)

@@ -337,6 +337,7 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 		if r.pythonRunner != nil {
 			r.pythonRunner.mu.Lock()
 			r.pythonRunner.http.ReviewLoopback = executor.Capabilities.ReviewHTTPPort
+			r.pythonRunner.secrets = executor.Secrets
 			r.pythonRunner.mu.Unlock()
 		}
 		executor.SetProgramEntry("command", command.CaptureInvocation)
