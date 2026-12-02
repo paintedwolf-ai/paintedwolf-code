@@ -151,21 +151,24 @@ export function WorkspaceStage(props: Props) {
   const { backFor, stageBack } = props.workspaceContext;
   const openProvidersSettings = () => openSettings("providers");
   const itemSubject = windowSubject();
-  const ProjectStage = (stageProps: { stage: ContextNavItemId }) => {
-    const stage = stageProps.stage;
-    const projectId = props.shell.state.activeProjectId;
+  const ProjectStage = (stageProps: { stage: ContextNavItemId; projectId: string | null }) => {
+    const { stage, projectId } = stageProps;
     if (stage !== "search" && !projectId) return null;
-    const args = stage === "search" ? searchArgs() : undefined;
-    const pid = projectId ?? args?.originProjectId ?? null;
+    const searchOrigin = () => projectId ?? searchArgs()?.originProjectId ?? null;
+    const pid = () => stage === "search" ? searchOrigin() : projectId;
     const definition = stageDefinition(stage);
     return definition.render({
-      projectId: pid,
+      get projectId() {
+        return pid();
+      },
       get projectName() {
-        return (pid ? props.projects.byId(pid)?.name?.trim() : undefined) || "Untitled project";
+        const id = pid();
+        return (id ? props.projects.byId(id)?.name?.trim() : undefined) || "Untitled project";
       },
       appStore: props.appStore,
       get roots() {
-        return (pid ? props.projects.byId(pid)?.roots : undefined) ?? [];
+        const id = pid();
+        return (id ? props.projects.byId(id)?.roots : undefined) ?? [];
       },
       get projects() {
         return props.projects.state.projects;
@@ -173,11 +176,7 @@ export function WorkspaceStage(props: Props) {
       back: () => stageBack(stage),
       search: {
         get originProjectId() {
-          return (
-            props.shell.state.activeProjectId ??
-            searchArgs()?.originProjectId ??
-            null
-          );
+          return searchOrigin();
         },
         get seed() {
           return searchArgs()?.seed;
@@ -207,7 +206,7 @@ export function WorkspaceStage(props: Props) {
         onSearchNavigate: (target) => void navigateFromSearch(target),
         onOpenInNewWindow:
           stage === "files" &&
-          pid &&
+          projectId &&
           isTauriRuntime()
             ? (key, position) =>
                 key
@@ -215,12 +214,12 @@ export function WorkspaceStage(props: Props) {
                   : void detachStageToWindow("files")
             : undefined,
         onOpenFileInNewWindow:
-          stage === "files" && pid && isTauriRuntime()
+          stage === "files" && projectId && isTauriRuntime()
             ? (rootId, path, title) =>
                 openFileWindow({ rootId, path, title })
             : undefined,
         fileTabWindowDrag:
-          stage === "files" && pid && isTauriRuntime()
+          stage === "files" && projectId && isTauriRuntime()
             ? {
                 begin: beginFileWindowDrag,
                 move: moveItemWindowDrag,
@@ -231,17 +230,17 @@ export function WorkspaceStage(props: Props) {
             : undefined,
         restoreFilesHotExit: itemSubject?.kind !== "file",
         onFileTabMovedOut:
-          stage === "files" && pid && itemSubject?.kind === "file"
+          stage === "files" && projectId && itemSubject?.kind === "file"
             ? () => {
-                if (projectFilesState(pid).order.length > 0) return;
-                suppressFilesHotExitWrite(pid);
+                if (projectFilesState(projectId).order.length > 0) return;
+                suppressFilesHotExitWrite(projectId);
                 void closeCurrentPeerWindow().catch((err) => {
-                  clearFilesHotExitSuppress(pid);
+                  clearFilesHotExitSuppress(projectId);
                   console.debug("[item-window] close empty file window failed", err);
                 });
               }
             : undefined,
-        onRevealInTranscript: (target) => revealInTranscript(pid, target),
+        onRevealInTranscript: (target) => revealInTranscript(pid(), target),
         onOpenSearch: (args) =>
           openStageWithPlacement("search", "routed", () =>
             openSearch({ originProjectId: args.originProjectId, seed: args.seed })),
@@ -386,17 +385,17 @@ export function WorkspaceStage(props: Props) {
       />
     );
   }
-  const stage = parseStageSurfaceKey(key);
-  if (!stage || !(CONTEXT_NAV_CATALOG as readonly string[]).includes(stage)) {
+  const identity = parseStageSurfaceKey(key);
+  if (!identity || !(CONTEXT_NAV_CATALOG as readonly string[]).includes(identity.stage)) {
     return null;
   }
-  const id = stage as ContextNavItemId;
+  const id = identity.stage as ContextNavItemId;
   if (id === "files") {
     return (
       <div class="den-resident-stage-content" data-boot="ready">
-        <ProjectStage stage={id} />
+        <ProjectStage stage={id} projectId={identity.projectId} />
       </div>
     );
   }
-  return <ProjectStage stage={id} />;
+  return <ProjectStage stage={id} projectId={identity.projectId} />;
 }

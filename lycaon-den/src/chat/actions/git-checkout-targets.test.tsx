@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, fireEvent, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { stubClient } from "../../test/client-fixture.ts";
 import { gitWorkspaceStatus } from "../../test/git-status-fixture.ts";
 import { createAppStore } from "../../store/app-state.ts";
@@ -179,18 +179,26 @@ describe("git checkout targets", () => {
     expect(client.pullGit).toHaveBeenCalledWith("proj-1", "repo-1", "sess-1", "wt-selected", { remote: "origin", ref: "main" });
   });
 
-  it("closes an open discard confirmation dialog if the checkout target changes", async () => {
-    const [status, setStatus] = createSignal<GitWorkspaceStatus>(
-      gitWorkspaceStatus({
-        repo_id: "repo-1",
-        worktree_id: "wt-a",
-        head_sha: "11111111",
-        dirty: true,
-        unstaged_count: 1,
-        changed_count: 1,
-        files: [{ path: "a.txt", status: " M", root_id: "root-1", root_relative_path: "a.txt" }],
-      }),
-    );
+  it("closes an open discard confirmation dialog if the checkout target changes", () => {
+    const targetA = gitWorkspaceStatus({
+      repo_id: "repo-1",
+      worktree_id: "wt-a",
+      head_sha: "11111111",
+      dirty: true,
+      unstaged_count: 1,
+      changed_count: 1,
+      files: [{ path: "a.txt", status: " M", root_id: "root-1", root_relative_path: "a.txt" }],
+    });
+    let currentStatus = targetA;
+    const [publishedStatus, publishStatus] = createSignal(targetA);
+    const status = () => {
+      publishedStatus();
+      return currentStatus;
+    };
+    const setStatus = (next: GitWorkspaceStatus) => {
+      currentStatus = next;
+      publishStatus(next);
+    };
     const onDiscard = vi.fn();
 
     const view = render(() => (
@@ -213,6 +221,7 @@ describe("git checkout targets", () => {
     ));
 
     fireEvent.click(view.getByTestId("git-discard"));
+    flush();
     expect(screen.queryByTestId("git-discard-modal")).not.toBeNull();
 
     // Switching checkout target closes the modal so confirming cannot discard another checkout.
@@ -228,7 +237,15 @@ describe("git checkout targets", () => {
       }),
     );
 
+    flush();
     expect(screen.queryByTestId("git-discard-modal")).toBeNull();
+    expect(onDiscard).not.toHaveBeenCalled();
+
+    fireEvent.click(view.getByTestId("git-discard"));
+    flush();
+    const staleConfirm = screen.getByTestId("git-discard-confirm");
+    setStatus(targetA);
+    fireEvent.click(staleConfirm);
     expect(onDiscard).not.toHaveBeenCalled();
   });
 

@@ -5,9 +5,9 @@ import { parseAppState } from "../../platform/persistence/app-state-parse.ts";
 import { loadAppState } from "../../platform/persistence/app-state.ts";
 import { flushAppState, getAppStateSnapshot, setAppStateSnapshot } from "../../store/app-state-snapshot.ts";
 import {
-  lastStartedModePref,
+  defaultSessionModePref,
   messageTimesPref,
-  rememberStartedMode,
+  saveDefaultSessionMode,
   resolveMessageTimes,
   saveMessageTimes,
   syncChatPrefsFromSnapshot,
@@ -35,21 +35,22 @@ describe("chat-prefs", () => {
     expect(loaded.chat?.messageTimes).toBe("always");
   });
 
-  it("persists the last started mode alongside existing chat preferences", async () => {
+  it("persists the configured default mode alongside existing chat preferences", async () => {
     const saving = saveMessageTimes("always");
     await flushAppState();
     await saving;
-    rememberStartedMode("ask");
-    expect(lastStartedModePref()).toBe("ask");
-    expect(getAppStateSnapshot().chat).toEqual({ messageTimes: "always", lastStartedMode: "ask" });
+    const savingMode = saveDefaultSessionMode("ask");
+    expect(defaultSessionModePref()).toBe("ask");
+    expect(getAppStateSnapshot().chat).toEqual({ messageTimes: "always", defaultSessionMode: "ask" });
     await flushAppState();
-    expect((await loadAppState()).chat).toEqual({ messageTimes: "always", lastStartedMode: "ask" });
+    await savingMode;
+    expect((await loadAppState()).chat).toEqual({ messageTimes: "always", defaultSessionMode: "ask" });
   });
 
-  it("defaults an unrecognized last started mode to Agent", () => {
-    setAppStateSnapshot(parseAppState({ ...EMPTY_APP_STATE_V1, chat: { lastStartedMode: "planning" } }));
+  it.each([{ lastStartedMode: "ask" }, { defaultSessionMode: "planning" }])("defaults to Agent for %j", (chat) => {
+    setAppStateSnapshot(parseAppState({ ...EMPTY_APP_STATE_V1, chat }));
     syncChatPrefsFromSnapshot();
-    expect(lastStartedModePref()).toBe("agent");
+    expect(defaultSessionModePref()).toBe("agent");
   });
 
   it("reads a stored choice back into the preference", () => {

@@ -1,7 +1,8 @@
-import { For, Show, createResource } from "solid-js";
+import { For, Show } from "solid-js";
 import type { BriefingRecord, BriefingRecordItem, BriefingRecordSection } from "../api/types.ts";
 import type { BriefingsClient } from "../api/http-capabilities/briefings.ts";
 import { isApiErrorCode } from "../api/http.ts";
+import { createSurfaceQuery } from "../ui/surface-query.ts";
 import { Scrollport } from "../components/primitives/Scrollport.tsx";
 import { LineLayoutControl } from "../files/editor/FilesEditorChrome.tsx";
 import { ChatContentLink } from "../components/transcript/ChatContentLink.tsx";
@@ -18,16 +19,24 @@ type Loaded = { record: BriefingRecord } | { missing: true } | { failed: true };
 
 /** A read-only evidence record: the summary, then what each of its sections was given and how it was made. */
 export function BriefingEvidencePage(props: Props) {
-  const [loaded] = createResource(
-    () => (props.client ? { client: props.client, projectId: props.projectId, recordId: props.recordId } : null),
-    async ({ client, projectId, recordId }): Promise<Loaded> => {
+  const evidence = createSurfaceQuery({
+    name: "briefing-evidence",
+    required: false,
+    source: () => props.client ? {
+      client: props.client,
+      projectId: props.projectId,
+      recordId: props.recordId,
+      key: JSON.stringify([props.projectId, props.recordId]),
+    } : null,
+    load: async ({ client, projectId, recordId }): Promise<Loaded> => {
       try {
         return { record: await client.getBriefingRecord(projectId, recordId) };
       } catch (error) {
         return isApiErrorCode(error, ["briefing_record_not_found"]) ? { missing: true } : { failed: true };
       }
     },
-  );
+  });
+  const loaded = evidence.value;
   const record = () => {
     const value = loaded();
     return value && "record" in value ? value.record : null;

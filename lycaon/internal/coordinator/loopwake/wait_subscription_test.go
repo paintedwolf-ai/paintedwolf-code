@@ -135,7 +135,7 @@ func TestLoopNeedsDecisionWakesThroughAllWorkersIdleWait(t *testing.T) {
 	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
 		return false, nil // siblings still running
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -178,7 +178,7 @@ func TestLoopSubscriptionFiltersPerJobWake(t *testing.T) {
 	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
 		return false, nil
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts++
 		return &promptresult.Result{}, nil
 	}

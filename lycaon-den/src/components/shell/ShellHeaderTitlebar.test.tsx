@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
 import { ShellSessionDrawerHost, ShellStageColumn } from "./ShellColumns.tsx";
@@ -41,8 +41,10 @@ describe("ShellHeaderTitlebar session tabs", () => {
     ));
     expect(screen.queryByTestId("rail")).toBeNull();
     setPresent(true);
+    flush();
     expect(screen.getByTestId("rail")).toBeTruthy();
     setPresent(false);
+    flush();
     expect(screen.queryByTestId("rail")).toBeNull();
   });
 

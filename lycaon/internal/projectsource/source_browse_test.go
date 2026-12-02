@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/watchfd"
 )
 
 func browseFixtureProject(t *testing.T) (*Project, string) {
@@ -201,9 +201,9 @@ func TestSourceListingReportsWatchCoveragePerDirectory(t *testing.T) {
 	testutil.FailErr(t, "observe unseeded subdirectory", err)
 	// A recursive root stream already sees writes in an unseeded directory; a
 	// per-directory backend sees nothing there until the catalog seeds it.
-	if unseeded.WatchComplete != watchfd.Recursive {
+	if unseeded.WatchComplete != descriptors.RecursiveWatch {
 		t.Fatalf("unseeded directory watch_complete = %v, want %v for this backend",
-			unseeded.WatchComplete, watchfd.Recursive)
+			unseeded.WatchComplete, descriptors.RecursiveWatch)
 	}
 
 	repochange.EnsureRoot(t.Context(), rootPath)

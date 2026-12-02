@@ -148,15 +148,11 @@ export function openInlineEdit(state: InlineEditOpenState): boolean {
 
 export function closeInlineEdit() {
   if (running()) return;
-  setOpenState(null);
-  setInstruction("");
-  setError(null);
-  historyCursor = -1;
-  historyAnchor = null;
+  finishInlineEdit();
 }
 
-/** Force-close even while running (cancel). */
-export function cancelInlineEdit() {
+/** Clear both the panel and its running state after settlement. */
+export function finishInlineEdit() {
   setRunning(false);
   setOpenState(null);
   setInstruction("");
@@ -164,6 +160,8 @@ export function cancelInlineEdit() {
   historyCursor = -1;
   historyAnchor = null;
 }
+
+export { finishInlineEdit as cancelInlineEdit };
 
 export function setInlineEditRunning(value: boolean, noun?: string) {
   setRunning(value);
@@ -209,10 +207,7 @@ export function walkInlineEditHistory(delta: -1 | 1): string | null {
 
 registerEscapeLadderLayer("inlineEdit", {
   isOpen: () => openState() != null,
-  dismiss: () => {
-    if (running()) cancelInlineEdit();
-    else closeInlineEdit();
-  },
+  dismiss: finishInlineEdit,
 });
 
 export function resetInlineEditForTests() {

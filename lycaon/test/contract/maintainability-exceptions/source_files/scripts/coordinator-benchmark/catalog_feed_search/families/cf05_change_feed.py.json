@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/catalog_feed_search/families/cf05_change_feed.py",
+  "cap": 1315,
+  "reason": "The six live feed scenarios, predicate checks, shrinking and evidence writing share one replay driver. Keep the guarded live and reduced runs on the same feed and evidence path."
+}

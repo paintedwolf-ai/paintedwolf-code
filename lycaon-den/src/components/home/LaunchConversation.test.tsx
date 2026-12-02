@@ -1,10 +1,12 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLaunchRuntime, submitHomeLaunch, updateLaunch } from "../../home/launch/home-launches.ts";
 import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
 import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
 import type { LaunchChip } from "../../home/launch/home-launch-model.ts";
 import type { HomeLaunchController } from "../shell/home-launch-controller.ts";
+import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { LaunchConversation } from "./LaunchConversation.tsx";
 import { PendingLaunches } from "./PendingLaunches.tsx";
 
@@ -38,6 +40,43 @@ describe("LaunchConversation", () => {
     expect(bubble.getAttribute("data-operation-id")).toBe(id);
   });
 
+  it("focuses on presentation and keeps the pending row mounted through status changes", () => {
+    const id = launch();
+    const [interactive, setInteractive] = createSignal(false);
+    render(() => (
+      <>
+        <button>Outside</button>
+        <ResidentPresenceProvider presence="active" interactive={interactive()}>
+          <LaunchConversation launchId={id} controller={controller()} onOpenProviders={vi.fn()} />
+        </ResidentPresenceProvider>
+      </>
+    ));
+    const outside = screen.getByRole("button", { name: "Outside" });
+    outside.focus();
+    flush();
+    expect(document.activeElement).toBe(outside);
+
+    const bubble = screen.getByTestId("pending-send-bubble");
+    setInteractive(true);
+    flush();
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "New chat" }));
+
+    outside.focus();
+    setLaunchRuntime(id, { slow: true, step: "attaching" });
+    updateLaunch(id, (record) => ({ ...record, proposedText: "Updated idea" }));
+    flush();
+    expect(screen.getByRole("status").textContent).toBe("Attaching files…");
+    expect(screen.getByTestId("pending-send-bubble")).toBe(bubble);
+    expect(bubble.textContent).toContain("Updated idea");
+    expect(bubble.getAttribute("data-operation-id")).toBe(id);
+    expect(document.activeElement).toBe(outside);
+
+    setLaunchRuntime(id, { blocker: { code: "engine_offline" } });
+    flush();
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(screen.getByTestId("pending-send-bubble")).toBe(bubble);
+  });
+
   it("routes each blocker's actions to the controller", () => {
     const id = launch();
     const actions = controller();
@@ -45,18 +84,22 @@ describe("LaunchConversation", () => {
     render(() => <LaunchConversation launchId={id} controller={actions} onOpenProviders={onOpenProviders} />);
 
     setLaunchRuntime(id, { blocker: { code: "engine_offline" } });
+    flush();
     fireEvent.click(screen.getByTestId("launch-action-retry"));
     expect(actions.retry).toHaveBeenCalledWith(id);
 
     setLaunchRuntime(id, { blocker: { code: "provider", message: "No model is configured." } });
+    flush();
     fireEvent.click(screen.getByTestId("launch-action-open_settings"));
     expect(onOpenProviders).toHaveBeenCalledOnce();
 
     setLaunchRuntime(id, { blocker: { code: "destination_changed" } });
+    flush();
     fireEvent.click(screen.getByTestId("launch-action-send_here"));
     expect(actions.sendHere).toHaveBeenCalledWith(id);
 
     setLaunchRuntime(id, { blocker: { code: "stopped" } });
+    flush();
     expect(screen.queryByTestId("launch-stop")).toBeNull();
     fireEvent.click(screen.getByTestId("launch-action-edit_on_home"));
     expect(actions.editOnHome).toHaveBeenCalledWith(id);
@@ -67,6 +110,7 @@ describe("LaunchConversation", () => {
     const actions = controller();
     render(() => <LaunchConversation launchId={id} controller={actions} onOpenProviders={vi.fn()} />);
     setLaunchRuntime(id, { save: "failed", saveError: "The disk is full." });
+    flush();
     expect(screen.getByTestId("launch-save-notice").textContent).toContain("The disk is full.");
     fireEvent.click(screen.getByTestId("launch-action-retry_saving"));
     expect(actions.retrySaving).toHaveBeenCalledWith(id);
@@ -90,9 +134,11 @@ describe("LaunchConversation", () => {
     const actions = controller();
     render(() => <LaunchConversation launchId={id} controller={actions} onOpenProviders={vi.fn()} />);
     fireEvent.click(screen.getByTestId("launch-edit"));
+    flush();
     fireEvent.input(screen.getByTestId("launch-edit-input"), { target: { value: "Build a chess game instead" } });
     fireEvent.click(screen.getByTestId("launch-edit-save"));
     expect(actions.edit).toHaveBeenCalledWith(id, "Build a chess game instead");
+    flush();
     fireEvent.click(screen.getByTestId("launch-stop"));
     expect(actions.stop).toHaveBeenCalledWith(id);
   });
@@ -111,6 +157,7 @@ it("reopens pending ideas by their saved identity and shows each recovery state"
   expect(screen.queryByTestId("pending-launches")).toBeNull();
 
   const first = launch();
+  flush();
   expect(screen.getByText("1 idea is starting")).toBeTruthy();
   const second = submitHomeLaunch({
     text: "", mode: "ask", compositionId: "attachment-composition", compositionRevision: 1,
@@ -120,11 +167,13 @@ it("reopens pending ideas by their saved identity and shows each recovery state"
     text: "\n  Compare plans  \nNext line", mode: "ask", compositionId: "review-composition", compositionRevision: 1,
     chips: [],
   }, () => undefined);
+  flush();
   expect(screen.getByText("3 ideas are starting")).toBeTruthy();
 
   setLaunchRuntime(first, { blocker: { code: "engine_offline" } });
   setLaunchRuntime(second, { blocker: { code: "stopped" } });
   setLaunchRuntime(third, { blocker: { code: "provider", message: "Choose a model" } });
+  flush();
 
   fireEvent.click(screen.getByRole("button", { name: "notes.txt — Stopped" }));
   expect(onOpen).toHaveBeenCalledWith(second);
@@ -137,17 +186,22 @@ it("keeps the right recovery action for a blocked or deleted chat", () => {
   const actions = controller();
   render(() => <LaunchConversation launchId={id} controller={actions} onOpenProviders={vi.fn()} />);
   setLaunchRuntime(id, { blocker: { code: "host_outdated" } });
+  flush();
   expect(screen.getByTestId("launch-action-copy").textContent).toBe("Copy idea");
   setLaunchRuntime(id, { blocker: { code: "host_failed", failure: "draft_workspace_occupied", resumable: false } });
+  flush();
   fireEvent.click(screen.getByTestId("launch-action-start_again"));
   expect(actions.startAgain).toHaveBeenCalledWith(id);
   setLaunchRuntime(id, { blocker: { code: "host_failed", failure: "unknown", resumable: true } });
+  flush();
   fireEvent.click(screen.getByTestId("launch-action-retry"));
   expect(actions.retry).toHaveBeenCalledWith(id);
   setLaunchRuntime(id, { blocker: { code: "chat_failed" } });
+  flush();
   fireEvent.click(screen.getByTestId("launch-action-open_chat"));
   expect(actions.openChat).toHaveBeenCalledWith(id);
   setLaunchRuntime(id, { blocker: { code: "retired" } });
+  flush();
   fireEvent.click(screen.getByTestId("launch-action-remove"));
   expect(actions.discard).toHaveBeenCalledWith(id);
 });

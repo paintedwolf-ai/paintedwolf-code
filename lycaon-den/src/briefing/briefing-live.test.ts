@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BriefingRequest, BriefingSnapshot } from "../api/types.ts";
 import type { BriefingsClient } from "../api/http-capabilities/briefings.ts";
@@ -65,6 +65,8 @@ function watch(projectId: string, wanted: BriefingTarget) {
     dispose = done;
     return useBriefing(() => projectId, () => wanted);
   });
+  flush();
+
   return { view, dispose };
 }
 

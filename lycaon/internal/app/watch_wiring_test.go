@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -145,10 +147,20 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 
+	// Keep the workspace and its catalog cache alive until the app drains
+	// the live watcher and its derived source work.
+	root := t.TempDir()
 	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	built, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build", err)
-	t.Cleanup(func() { _ = built.Close() })
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close Watch fixture", built.Close())
+		_, err := os.Stat(root)
+		testutil.FailErr(t, "workspace stays available through Watch shutdown", err)
+		if repochange.Coverage(root).Watching {
+			t.Fatal("Watch fixture left a live workspace watcher after Close")
+		}
+	})
 
 	ws := built.CoordinatorRuntime.CoordinatorLoop().Waits.Subscriptions.WatchStore()
 	if ws == nil {
@@ -159,8 +171,10 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 		t.Fatal("expected background process registry wired by Build")
 	}
 
-	root := t.TempDir()
 	testdbseed.InsertProjectRoot(t, built.DB, testdbseed.DefaultProjectID, root)
+	if _, exists := built.Server.Sources.Watch.EnsureSourceWatch(t.Context(), testdbseed.DefaultProjectID); !exists || !repochange.Coverage(root).Watching {
+		t.Fatal("Watch fixture did not bind its workspace")
+	}
 	sess, err := built.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
 	testutil.FailErr(t, "create session", err)
 

@@ -5,7 +5,7 @@ import { buildPagedTreeModel } from "./files-tree-paged-model.ts";
 import { type TreePresentation } from "./files-tree-navigation.ts";
 import { SegmentedScroll } from "../../ui/paged-view/geometry.ts";
 import { observeScrollportOffset } from "../../platform/scrolling/scrollport-offset.ts";
-import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, onCleanup, untrack } from "solid-js";
 import {
   scrollportMotionForHost,
   scrollportMotionForViewport,
@@ -16,7 +16,6 @@ import { FILES_TREE_ROW_HEIGHT_PX } from "./project-files-tree-flat.ts";
 import { type FixedVirtualWindow, fixedVirtualWindow, observeVirtualScrollOffset, windowCoversRows } from "./files-tree-virtual-scroll.ts";
 import {
   EMPTY_STICKY_SLOTS,
-  NO_STICKY_FOLD,
   retainStickySlots,
   stickyStackFromIndex,
   treeLayoutRange,
@@ -105,30 +104,33 @@ export function createFilesTreeScrolling(options: {
     const stickyStack = createMemo(() => stickyStackFromIndex(
       deps.displayModel(), virtualScrollTop(), virtualViewportHeight(), editorTreeVisibleLevelsPref(),
     ));
-    const stickySlots = createMemo<readonly StickySlot[]>(previous => retainStickySlots(previous, stickyStack().slots), EMPTY_STICKY_SLOTS);
-    const stickyTops = createMemo(() => stickyStack().tops, undefined, {
+    const stickySlots = createMemo<readonly StickySlot[]>(previous => retainStickySlots(previous ?? EMPTY_STICKY_SLOTS, stickyStack().slots));
+    const stickyTops = createMemo(() => stickyStack().tops, {
       equals: (a, b) => a.length === b.length && a.every((top, index) => top === b[index]),
     });
     const stickyHeight = () => stickyStack().height;
-    const stickyFold = createMemo<StickyFold>(() => stickyStack().fold, NO_STICKY_FOLD, {
+    const stickyFold = createMemo<StickyFold>(() => stickyStack().fold, {
       equals: (a, b) => a.floor === b.floor && a.levels === b.levels,
     });
-    const stickyKeys = createMemo(() => stickySlots().map(slot => slot.key), undefined, {
+    const stickyKeys = createMemo(() => stickySlots().map(slot => slot.key), {
       equals: (a, b) => a.length === b.length && a.every((key, index) => key === b[index]),
     });
-    createEffect(() => {
-      options.scrollEpoch();
+    createEffect(options.scrollEpoch, () => {
       deps.setStickyHostEl(resolveStickyHost());
     });
 
     // Thumb drags use a narrow row window until release.
     let thumbDrag = false;
-    const updateVirtualWindow = () => {
+    const updateVirtualWindow = (
+      scrollTop = untrack(virtualScrollTop),
+      viewportHeight = virtualViewportHeight(),
+    ) => {
+      const count = deps.displayModel().length;
       setVirtualWindow((previous) =>
         fixedVirtualWindow({
-          count: deps.displayModel().length,
-          scrollTop: untrack(virtualScrollTop),
-          viewportHeight: virtualViewportHeight(),
+          count,
+          scrollTop,
+          viewportHeight,
           rowHeight: FILES_TREE_ROW_HEIGHT_PX,
           bufferViewports: thumbDrag ? THUMB_DRAG_BUFFER_VIEWPORTS : VIRTUAL_BUFFER_VIEWPORTS,
           previous: previous ?? undefined,
@@ -137,26 +139,28 @@ export function createFilesTreeScrolling(options: {
     };
 
     /** Publishes destination rows and their layout before a programmatic scroll commit. */
-    const layoutViewport = (offset: number) => batch(() => {
+    const layoutViewport = (offset: number) => {
+      const height = virtualViewportHeight();
       const physical = geometry.reveal(Math.floor(offset / FILES_TREE_ROW_HEIGHT_PX),
-        offset % FILES_TREE_ROW_HEIGHT_PX, deps.displayModel().length, virtualViewportHeight());
+        offset % FILES_TREE_ROW_HEIGHT_PX, deps.displayModel().length, height);
+      const logical = geometry.logicalOffset(physical);
       setGeometryVersion(version => version + 1);
       setPaintOffset(0);
-      setVirtualScrollTop(geometry.logicalOffset(physical));
-      updateVirtualWindow();
+      setVirtualScrollTop(logical);
+      updateVirtualWindow(logical, height);
       return physical;
-    });
+    };
 
     const adoptScrollEl = () => {
       const next = resolveScrollEl();
       if (next === options.scrollElement()) return;
       options.setScrollElement(next);
       scrollViewportHeight = next?.clientHeight ?? 0;
-      setVirtualScrollTop(options.restoration.pendingScroll ?? geometry.logicalOffset(next?.scrollTop ?? 0));
-      setVirtualViewportHeight(
-        Math.max(FILES_TREE_ROW_HEIGHT_PX, scrollViewportHeight || 480),
-      );
-      updateVirtualWindow();
+      const logical = options.restoration.pendingScroll ?? geometry.logicalOffset(next?.scrollTop ?? 0);
+      const height = Math.max(FILES_TREE_ROW_HEIGHT_PX, scrollViewportHeight || 480);
+      setVirtualScrollTop(logical);
+      setVirtualViewportHeight(height);
+      updateVirtualWindow(logical, height);
       options.setScrollEpoch((n) => n + 1);
     };
 
@@ -178,7 +182,9 @@ export function createFilesTreeScrolling(options: {
 
     createEffect(() => {
       const current = deps.state();
-      if (!deps.surfaceLive() || untrack(scrollbarTarget)?.intent !== `${current?.id}:${current?.intent_revision}`) cancelScrollbarNavigation();
+      return { live: deps.surfaceLive(), intent: `${current?.id}:${current?.intent_revision}` };
+    }, ({ live, intent }) => {
+      if (!live || untrack(scrollbarTarget)?.intent !== intent) untrack(cancelScrollbarNavigation);
     });
 
     const viewportCovered = (offset: number) => {
@@ -205,12 +211,10 @@ export function createFilesTreeScrolling(options: {
       if (scrollbarTarget()?.offset === offset) return;
       if (source === "thumb_drag") thumbDrag = true;
       const commit = (offset: number) => {
-        const physical = batch(() => {
-          setVirtualScrollTop(offset);
-          cancelScrollbarNavigation();
-          return layoutViewport(offset);
-        });
+        cancelScrollbarNavigation();
+        const physical = layoutViewport(offset);
         // Destination rows reach the DOM before the scroll offset changes.
+        flush();
         scrollportMotionForHost(host)?.commit(physical, source);
       };
       deps.cancelRebase();
@@ -221,13 +225,12 @@ export function createFilesTreeScrolling(options: {
       const intent = `${current.id}:${current.intent_revision}`;
       const target: ScrollbarTarget = { offset, origin: currentScrollTop(viewport), intent, abort: new AbortController() };
       const reading = scrollbarRead !== undefined;
-      batch(() => {
-        const previous = scrollbarTarget();
-        // Thumb movement retargets the active read without restarting it.
-        if (previous && previous !== scrollbarRead) previous.abort.abort();
-        setScrollbarTarget(target); setPaintOffset(0); deps.viewportReader()?.clear();
-        if (native) setPaintOffset(currentScrollTop(viewport) - geometry.physicalOffset(untrack(virtualScrollTop)));
-      });
+      const previous = scrollbarTarget();
+      // Thumb movement retargets the active read without restarting it.
+      if (previous && previous !== scrollbarRead) previous.abort.abort();
+      setScrollbarTarget(target);
+      setPaintOffset(native ? currentScrollTop(viewport) - geometry.physicalOffset(untrack(virtualScrollTop)) : 0);
+      deps.viewportReader()?.clear();
       const rowRange = (at: number) => {
         const model = deps.displayModel();
         const start = Math.floor(at / FILES_TREE_ROW_HEIGHT_PX);
@@ -261,7 +264,7 @@ export function createFilesTreeScrolling(options: {
       readDestination(target);
     };
 
-    onMount(() => {
+    createEffect(() => true, () => untrack(() => {
       adoptScrollEl();
       const viewport = resolveScrollEl();
       const host = options.navElement()?.closest<HTMLElement>(".den-files-tree-scroll-frame");
@@ -276,10 +279,9 @@ export function createFilesTreeScrolling(options: {
           scrollTo: (offset, source) => seekViewport(offset, source),
         },
       });
-      onCleanup(detach);
       // Thumb release refills the buffer and permits a pending presentation change.
       const motion = scrollportMotionForHost(host);
-      if (motion) onCleanup(motion.input.subscribeInputSettled(() => deps.setGestureVersion(version => version + 1)));
+      const stopSettled = motion?.input.subscribeInputSettled(() => deps.setGestureVersion(version => version + 1));
       const onDirectInput = () => {
         if (deps.revealViewport() || deps.navigatingViewport()) deps.cancelTreeReveal();
         options.restoration.pendingScroll = undefined; options.restoration.activeReveal = null;
@@ -291,13 +293,17 @@ export function createFilesTreeScrolling(options: {
       host.addEventListener(DEN_SCROLLPORT_INPUT_EVENT, onDirectInput);
       host.addEventListener("pointerdown", onDirectInput, true);
       host.addEventListener("keydown", onDirectInput, true);
-      onCleanup(() => {
+      let attached = true;
+      queueMicrotask(() => { if (attached) tryApplyPendingScrollRestore(); });
+      return () => {
+        attached = false;
+        detach();
+        stopSettled?.();
         host.removeEventListener(DEN_SCROLLPORT_INPUT_EVENT, onDirectInput);
         host.removeEventListener("pointerdown", onDirectInput, true);
         host.removeEventListener("keydown", onDirectInput, true);
-      });
-      queueMicrotask(tryApplyPendingScrollRestore);
-    });
+      };
+    }, false));
 
     createEffect(() => {
       const rowCount = deps.displayModel().length;
@@ -305,8 +311,9 @@ export function createFilesTreeScrolling(options: {
       const target = scrollbarTarget();
       void options.scrollEpoch();
       const host = options.navElement()?.closest<HTMLElement>(".den-files-tree-scroll-frame");
-      if (!host) return;
-      updateThemedViewportScrollbar(host, `${rowCount}:${viewportHeight}:${geometryVersion()}:${target?.offset ?? ""}`);
+      return { host, revision: `${rowCount}:${viewportHeight}:${geometryVersion()}:${target?.offset ?? ""}` };
+    }, ({ host, revision }) => {
+      if (host) untrack(() => updateThemedViewportScrollbar(host, revision));
     });
 
     const expandedDirsStillLoading = () => deps.state()?.state !== "ready";
@@ -324,37 +331,40 @@ export function createFilesTreeScrolling(options: {
       const motion = host ? scrollportMotionForHost(host) : undefined;
       if (!motion) return;
       if (!viewportCovered(Math.min(top, Math.max(0, deps.displayModel().length * FILES_TREE_ROW_HEIGHT_PX - virtualViewportHeight())))) return;
-      const physical = batch(() => {
-        options.restoration.pendingScroll = undefined;
-        return layoutViewport(top);
-      });
+      options.restoration.pendingScroll = undefined;
+      const physical = layoutViewport(top);
+      flush();
       motion.commit(physical, "restore_anchor");
     };
 
-    createEffect(() => {
-      options.scrollEpoch();
-      deps.displayModel().length;
-      deps.dirStates();
-      tryApplyPendingScrollRestore();
+    createEffect(() => ({
+      epoch: options.scrollEpoch(),
+      count: deps.displayModel().length,
+      dirs: deps.dirStates(),
+      frame: deps.presentedTree().presentation,
+      state: deps.state(),
+      height: virtualViewportHeight(),
+      reveal: deps.revealViewport(),
+    }), () => {
+      let current = true;
+      queueMicrotask(() => { if (current) tryApplyPendingScrollRestore(); });
+      return () => { current = false; };
     });
 
-    createEffect(() => {
-      options.scrollEpoch();
-      const projectId = deps.viewStateKey();
-      const el = options.scrollElement();
+    createEffect(() => ({
+      epoch: options.scrollEpoch(),
+      projectId: deps.viewStateKey(),
+      el: options.scrollElement(),
+    }), ({ projectId, el }) => {
       if (!el || !projectId) return;
       const stopPaint = observeScrollportOffset(el, offset => {
         if (options.restoration.pendingScroll != null) return;
         // Unprepared destinations retain the last painted rows.
         const logical = geometry.logicalOffset(offset);
         const prepared = viewportPrepared(logical);
-        batch(() => {
-          setPaintOffset(prepared ? 0 : offset - geometry.physicalOffset(untrack(virtualScrollTop)));
-          // Native movement updates pinned geometry and indentation in the same event.
-          if (prepared) {
-            setVirtualScrollTop(logical);
-          }
-        });
+        setPaintOffset(prepared ? 0 : offset - geometry.physicalOffset(untrack(virtualScrollTop)));
+        // Native movement updates pinned geometry and indentation in the same event.
+        if (prepared) setVirtualScrollTop(logical);
       });
       const stop = untrack(() => observeVirtualScrollOffset(el, (offset, scrolling) => {
         if (options.restoration.pendingScroll != null) return;
@@ -366,21 +376,21 @@ export function createFilesTreeScrolling(options: {
         }
         if (scrolling && target && offset !== target.origin) cancelScrollbarNavigation();
         const physical = geometry.recenter(offset, deps.displayModel().length, virtualViewportHeight());
-        batch(() => {
-          if (physical !== offset) setGeometryVersion(version => version + 1);
-          setPaintOffset(0);
-          setVirtualScrollTop(geometry.logicalOffset(physical));
-          updateVirtualWindow();
-        });
+        const next = geometry.logicalOffset(physical);
+        if (physical !== offset) setGeometryVersion(version => version + 1);
+        setPaintOffset(0);
+        setVirtualScrollTop(next);
+        updateVirtualWindow(next);
         if (physical !== offset) scrollportMotionForViewport(el)?.commit(physical, "restore_anchor");
       }));
-      onCleanup(() => { stopPaint(); stop(); });
+      return () => { stopPaint(); stop(); };
     });
 
-    createEffect(() => {
-      options.scrollEpoch();
-      const projectId = deps.viewStateKey();
-      const el = options.scrollElement();
+    createEffect(() => ({
+      epoch: options.scrollEpoch(),
+      projectId: deps.viewStateKey(),
+      el: options.scrollElement(),
+    }), ({ projectId, el }) => {
       if (!el || !projectId) return;
       const stop = subscribeScrollActivity(el, (phase) => {
         setScrollActive(phase === "start");
@@ -391,12 +401,10 @@ export function createFilesTreeScrolling(options: {
           setFilesTreeScrollTop(projectId, geometry.logicalOffset(currentScrollTop(el)));
         }
       });
-      onCleanup(stop);
+      return stop;
     });
 
-    createEffect(() => {
-      options.scrollEpoch();
-      const el = options.scrollElement();
+    createEffect(() => ({ epoch: options.scrollEpoch(), el: options.scrollElement() }), ({ el }) => {
       if (!el) return;
       const emit = (height: number) => {
         const nextHeight = Math.max(
@@ -406,7 +414,7 @@ export function createFilesTreeScrolling(options: {
         if (nextHeight === scrollViewportHeight) return;
         scrollViewportHeight = nextHeight;
         setVirtualViewportHeight(nextHeight);
-        updateVirtualWindow();
+        untrack(() => updateVirtualWindow(untrack(virtualScrollTop), nextHeight), false);
       };
       // Seed before the first resize entry.
       emit(el.clientHeight);
@@ -414,27 +422,28 @@ export function createFilesTreeScrolling(options: {
       // Coalesce viewport height and row-window changes in one reactive update.
       const observer = new ResizeObserver((entries) => {
         const box = entries[entries.length - 1]?.contentRect;
-        if (box) batch(() => emit(box.height));
+        if (box) emit(box.height);
       });
       observer.observe(el);
-      onCleanup(() => observer.disconnect());
+      return () => observer.disconnect();
     });
 
     let geometryRows = 0;
-    createEffect(() => {
-      const rows = deps.displayModel().length;
-      virtualViewportHeight();
-      if (rows < geometryRows) untrack(() => {
+    createEffect(() => ({
+      rows: deps.displayModel().length,
+      height: virtualViewportHeight(),
+    }), ({ rows }) => untrack(() => {
+      if (rows < geometryRows) {
         const physical = layoutViewport(untrack(virtualScrollTop));
         const host = options.navElement()?.closest<HTMLElement>(".den-files-tree-scroll-frame");
         const motion = host ? scrollportMotionForHost(host) : undefined;
         motion?.cancelApplicationMotion();
         motion?.commit(physical, "tail_bound");
         motion?.tail.releaseTailRange();
-      });
+      }
       geometryRows = rows;
       updateVirtualWindow();
-    });
+    }, false));
 
     return { virtualWindow, stickySlots, stickyTops, stickyHeight, stickyFold, stickyKeys, forwardStickyWheel, layoutViewport };
   }

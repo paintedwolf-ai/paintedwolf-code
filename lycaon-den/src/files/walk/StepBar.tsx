@@ -2,7 +2,6 @@ import {
   For,
   Show,
   createEffect,
-  on,
   createMemo,
   createSignal,
   onCleanup,
@@ -94,27 +93,29 @@ function MarkerOutline(props: {
   dash?: MarkerDash;
 }) {
   const centre = MARKER_BOX_PX / 2;
-  return props.square ? (
-    <rect
-      class={props.class}
-      x={centre - props.half}
-      y={centre - props.half}
-      width={props.half * 2}
-      height={props.half * 2}
-      // Concentric corners: every outline keeps the body's corner centre.
-      rx={props.half - MARKER_BODY_PX / 2}
-      stroke-width={props.strokeWidth}
-    />
-  ) : (
-    <circle
-      class={props.class}
-      cx={centre}
-      cy={centre}
-      r={props.half}
-      stroke-width={props.strokeWidth}
-      stroke-dasharray={props.dash?.array}
-      stroke-dashoffset={props.dash?.offset}
-    />
+  return (
+    <Show when={props.square} fallback={(
+      <circle
+        class={props.class}
+        cx={centre}
+        cy={centre}
+        r={props.half}
+        stroke-width={props.strokeWidth}
+        stroke-dasharray={props.dash?.array}
+        stroke-dashoffset={props.dash?.offset}
+      />
+    )}>
+      <rect
+        class={props.class}
+        x={centre - props.half}
+        y={centre - props.half}
+        width={props.half * 2}
+        height={props.half * 2}
+        // Concentric corners: every outline keeps the body's corner centre.
+        rx={props.half - MARKER_BODY_PX / 2}
+        stroke-width={props.strokeWidth}
+      />
+    </Show>
   );
 }
 
@@ -126,8 +127,7 @@ function StepMarker(props: { step: WalkStep }) {
     hollow() ? MARKER_BODY_PX - MARKER_STROKE_PX / 2 : MARKER_BODY_PX;
   return (
     <svg
-      class="den-step-marker"
-      classList={{ "den-step-marker--hollow": hollow() }}
+      class={["den-step-marker", { "den-step-marker--hollow": hollow() }]}
       width={MARKER_BOX_PX}
       height={MARKER_BOX_PX}
       viewBox={`0 0 ${MARKER_BOX_PX} ${MARKER_BOX_PX}`}
@@ -326,7 +326,7 @@ export function StepBar(props: Props) {
 
   let focusAfterSelection = false;
   const selectionRevision = createMemo(() => state().selectionRevision);
-  createEffect(on(selectionRevision, () => {
+  createEffect(selectionRevision, () => {
     if (!focusAfterSelection) return;
     focusAfterSelection = false;
     queueMicrotask(() => {
@@ -334,7 +334,7 @@ export function StepBar(props: Props) {
       const step = steps()[at()];
       if (step) dotEls.get(step.key)?.focus({ preventScroll: true });
     });
-  }));
+  });
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.target instanceof Element && event.target.closest("input, [role=dialog]")) return;
@@ -369,10 +369,16 @@ export function StepBar(props: Props) {
     }
   };
 
+  const revealPresentation = createMemo(() => {
+    const { classList, "aria-busy": busy, "aria-hidden": hidden, ...attrs } = surfaceRevealDom(props.presentation);
+    return { classes: classList, attrs, busy, hidden };
+  });
   return (
     <div
-      class="den-step-bar"
-      {...surfaceRevealDom(props.presentation)}
+      {...revealPresentation().attrs}
+      class={["den-step-bar", revealPresentation().classes]}
+      aria-busy={revealPresentation().busy ? "true" : "false"}
+      aria-hidden={revealPresentation().hidden ? "true" : "false"}
       data-testid="step-bar"
       role="group"
       aria-label="Walk file changes"
@@ -454,8 +460,7 @@ export function StepBar(props: Props) {
                 return (
                   <button
                     type="button"
-                    class="den-step-bar__dot"
-                    classList={{
+                    class={["den-step-bar__dot", {
                       "den-step-bar__dot--past": index() < at(),
                       "den-step-bar__dot--current": index() === at(),
                       "den-step-bar__dot--create": walkStepKind(step()) === "create",
@@ -465,12 +470,12 @@ export function StepBar(props: Props) {
                       "den-step-bar__dot--command": walkStepKind(step()) === "command",
                       "den-step-bar__dot--outside": walkStepKind(step()) === "outside",
                       "den-step-bar__dot--new": state().unseenStepKeys.includes(key),
-                    }}
+                    }]}
                     style={{ left: `${position(index())}px` }}
                     data-testid="step-bar-dot"
                     aria-current={index() === at() ? "step" : undefined}
                     aria-label={`Step ${index() + 1} of ${count()}. ${label()}`}
-                    tabIndex={index() === at() ? 0 : -1}
+                    tabindex={index() === at() ? 0 : -1}
                     ref={(element) => {
                       dotEls.set(key, element);
                     }}

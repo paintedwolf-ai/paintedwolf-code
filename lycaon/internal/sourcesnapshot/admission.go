@@ -46,6 +46,9 @@ func admittedFiles(ctx context.Context, root Root, scope *sourcescope.Scope, vis
 // admittedUnder surveys the subtree at relDir with the same scope a root
 // survey uses, so a delta observation admits exactly what a full one would.
 func admittedUnder(ctx context.Context, root Root, scope *sourcescope.Scope, relDir string, visit func(fileRef) error) ([]Boundary, error) {
+	if err := scope.Err(); err != nil {
+		return nil, err
+	}
 	relDir = cleanRelDir(relDir)
 	var boundaries []Boundary
 	walkRoot := root.Path

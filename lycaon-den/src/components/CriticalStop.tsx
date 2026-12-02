@@ -1,7 +1,8 @@
 import { Show } from "solid-js";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { DenButton } from "./primitives/DenButton.tsx";
 import { Scrollport } from "./primitives/Scrollport.tsx";
+import { ShowLatest } from "./primitives/ShowLatest.tsx";
 
 export type CriticalStopAction = {
   label: string;
@@ -16,7 +17,7 @@ export type CriticalStopProps = {
   message: string;
   /** Optional remedy line, rendered in the emphasis style below the message. */
   detail?: string;
-  /** Recovery action. */
+  /** Recovery action(). */
   primaryAction?: CriticalStopAction;
   /** Lower-emphasis action, e.g. saving the diagnostics bundle for a report. */
   secondaryAction?: CriticalStopAction;
@@ -24,7 +25,7 @@ export type CriticalStopProps = {
   facts?: string;
   /** Selectable host failure evidence. */
   diagnostic?: string;
-  /** Outcome of the last secondary action. */
+  /** Outcome of the last secondary action(). */
   status?: string;
   /** Condition-specific recovery controls. */
   children?: JSX.Element;
@@ -62,30 +63,30 @@ export function CriticalStop(props: CriticalStopProps): JSX.Element {
           {props.diagnostic}
         </Scrollport>
       </Show>
-      <Show when={props.primaryAction} keyed>
+      <ShowLatest when={props.primaryAction}>
         {(action) => (
           <DenButton
             variant="primary"
             data-testid="critical-stop-primary"
-            disabled={action.disabled}
-            onClick={() => void action.onClick()}
+            disabled={action().disabled}
+            onClick={() => void action().onClick()}
           >
-            {action.label}
+            {action().label}
           </DenButton>
         )}
-      </Show>
-      <Show when={props.secondaryAction} keyed>
+      </ShowLatest>
+      <ShowLatest when={props.secondaryAction}>
         {(action) => (
           <DenButton
             variant="secondary"
             data-testid="critical-stop-secondary"
-            disabled={action.disabled}
-            onClick={() => void action.onClick()}
+            disabled={action().disabled}
+            onClick={() => void action().onClick()}
           >
-            {action.label}
+            {action().label}
           </DenButton>
         )}
-      </Show>
+      </ShowLatest>
       <Show when={props.status}>
         <p class="den-critical-stop__status" data-testid="critical-stop-status">
           {props.status}

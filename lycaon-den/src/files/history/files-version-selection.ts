@@ -4,13 +4,11 @@ import type { FileBufferKey } from "../components/project-files-model.ts";
 import type { DenEditorVersionComparison } from "../../../shared/app-state-types.ts";
 import { editorVersionComparisonPref } from "../../settings/editor/editor-prefs.ts";
 
-const [selections, setSelections] = createSignal(
-  new Map<string, FileVersionView>(),
-);
-
-const [versionComparisons, setVersionComparisons] = createSignal(
-  new Map<string, DenEditorVersionComparison>(),
-);
+// Commands read and write the same turn. Signals publish changes to reactive consumers.
+const selections = new Map<string, FileVersionView>();
+const versionComparisons = new Map<string, DenEditorVersionComparison>();
+const [selectionRevision, bumpSelectionRevision] = createSignal(0);
+const [comparisonRevision, bumpComparisonRevision] = createSignal(0);
 
 function id(projectId: string, key: FileBufferKey): string {
   return `${projectId}\0${key}`;
@@ -34,7 +32,8 @@ export function selectedFileVersion(
   projectId: string,
   key: FileBufferKey,
 ): FileVersionView | null {
-  return selections().get(id(projectId, key)) ?? null;
+  void selectionRevision();
+  return selections.get(id(projectId, key)) ?? null;
 }
 
 /** The comparison mode for historical inspection, or null when using default. */
@@ -42,7 +41,8 @@ export function selectedVersionComparison(
   projectId: string,
   key: FileBufferKey,
 ): DenEditorVersionComparison | null {
-  return versionComparisons().get(id(projectId, key)) ?? null;
+  void comparisonRevision();
+  return versionComparisons.get(id(projectId, key)) ?? null;
 }
 
 export function setSelectedVersionComparison(
@@ -50,14 +50,10 @@ export function setSelectedVersionComparison(
   key: FileBufferKey,
   comparison: DenEditorVersionComparison | null,
 ): void {
-  setVersionComparisons((current) => {
-    const at = id(projectId, key);
-    if (!comparison && !current.has(at)) return current;
-    const next = new Map(current);
-    if (comparison) next.set(at, comparison);
-    else next.delete(at);
-    return next;
-  });
+  const at = id(projectId, key);
+  if (comparison) versionComparisons.set(at, comparison);
+  else if (!versionComparisons.delete(at)) return;
+  bumpComparisonRevision((previous) => previous + 1);
 }
 
 /** The comparison a displayed version paints: the chosen one, else the version's own, else the device default. */
@@ -92,25 +88,25 @@ export function setSelectedFileVersion(
   key: FileBufferKey,
   version: FileVersionView | null,
 ): void {
-  pending.delete(id(projectId, key));
+  const at = id(projectId, key);
+  pending.delete(at);
   if (!version) {
     setSelectedVersionComparison(projectId, key, null);
-  } else if (version.initialComparison && !selectedVersionComparison(projectId, key)) {
-    setSelectedVersionComparison(projectId, key, version.initialComparison);
+    if (!selections.delete(at)) return;
+  } else {
+    if (version.initialComparison && !versionComparisons.has(at)) {
+      setSelectedVersionComparison(projectId, key, version.initialComparison);
+    }
+    selections.set(at, version);
   }
-  setSelections((current) => {
-    const at = id(projectId, key);
-    if (!version && !current.has(at)) return current;
-    const next = new Map(current);
-    if (version) next.set(at, version);
-    else next.delete(at);
-    return next;
-  });
+  bumpSelectionRevision((previous) => previous + 1);
 }
 
 export function resetFileVersionSelectionForTests(): void {
   pending.clear();
-  setSelections(new Map());
-  setVersionComparisons(new Map());
+  selections.clear();
+  versionComparisons.clear();
+  bumpSelectionRevision((previous) => previous + 1);
+  bumpComparisonRevision((previous) => previous + 1);
 }
 

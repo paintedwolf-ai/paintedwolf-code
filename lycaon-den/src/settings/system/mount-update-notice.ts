@@ -1,4 +1,4 @@
-import { createEffect, createRoot, on, onCleanup } from "solid-js";
+import { createEffect, createRoot } from "solid-js";
 import { APP_SCOPE } from "../../notices/notice-scope.ts";
 import type { NoticeStore } from "../../notices/notice-store.ts";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
@@ -45,9 +45,9 @@ export function mountUpdateNotice(options: {
 }): () => void {
   const updates = options.updates ?? nativeUpdateState;
   return createRoot((dispose) => {
-    onCleanup(updates.mount());
+    createEffect(() => updates, (current) => current.mount());
     let published: string | undefined;
-    createEffect(on(updates.state, (state) => {
+    createEffect(updates.state, (state) => {
       const code = noticeFor(state);
       const identity = code ? noticeIdentity(state, code) : undefined;
       if (identity === published) return;
@@ -59,7 +59,7 @@ export function mountUpdateNotice(options: {
         code, severity: code === "update_failed" || code === "update_feed_rejected" ? "warning" : "info",
         title: copy.title, message: copy.message, suggestedAction: copy.suggestedAction,
       }, APP_SCOPE);
-    }));
+    });
     return dispose;
   });
 }

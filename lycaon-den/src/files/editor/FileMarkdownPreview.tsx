@@ -24,15 +24,14 @@ type PreviewProps = {
 
 export function FileMarkdownPreview(props: PreviewProps) {
   let scrollport!: HTMLDivElement;
-  createEffect(() => {
-    if (props.source.length <= MARKDOWN_PREVIEW_ASYNC_CHARS) props.onReadyChange?.(true);
+  createEffect(() => props.source, (source) => {
+    if (source.length <= MARKDOWN_PREVIEW_ASYNC_CHARS) props.onReadyChange?.(true);
   });
   return (
-    <Scrollport class="den-files-editor__preview"
-      classList={{ "den-files-editor__preview--preparing": props.preparing }}
+    <Scrollport class={props.preparing ? "den-files-editor__preview den-files-editor__preview--preparing" : "den-files-editor__preview"}
       contentClass="den-files-editor__preview-content"
       viewportRef={(el) => { scrollport = el; }}
-      aria-hidden={props.preparing ? true : undefined}
+      aria-hidden={props.preparing ? "true" : undefined}
       inert={props.preparing ? true : undefined}
       data-testid="files-editor-preview">
       <Show when={props.source.length > MARKDOWN_PREVIEW_ASYNC_CHARS} fallback={
@@ -59,9 +58,8 @@ function LargeMarkdownPreview(props: PreviewProps & { scrollport: () => HTMLDivE
     () => props.projectId,
   );
 
-  createEffect(() => {
-    const source = props.source;
-    if (!live()) return;
+  createEffect(() => live() ? props.source : undefined, (source) => {
+    if (source === undefined) return;
     const attempt = intent.begin();
     setPending(true);
     setFailed(null);
@@ -116,22 +114,24 @@ function LargeMarkdownPreview(props: PreviewProps & { scrollport: () => HTMLDivE
         fail();
       }
     });
-    onCleanup(() => {
+    return () => {
       intent.cancel();
       cancelPaint();
       worker?.terminate();
       readers.clear();
-    });
+    };
   });
 
   return (
-    <div class="den-markdown-preview-presentation" aria-busy={pending()}>
+    <div class="den-markdown-preview-presentation" aria-busy={pending() ? "true" : "false"}>
       <For each={documents()}>{(document) => (
         <div
-          class="den-files-editor__preview-body den-retained-presentation"
-          classList={{ "den-markdown-preview-candidate": displayed() !== document }}
+          class={[
+            "den-files-editor__preview-body den-retained-presentation",
+            { "den-markdown-preview-candidate": displayed() !== document },
+          ]}
           data-retained={displayed() === document && waiting() ? "true" : "false"}
-          aria-hidden={pending() ? true : undefined}
+          aria-hidden={pending() ? "true" : undefined}
           inert={pending() ? true : undefined}
         >
           <VirtualMarkdownDocument document={document} projectId={props.projectId} scrollport={props.scrollport} />

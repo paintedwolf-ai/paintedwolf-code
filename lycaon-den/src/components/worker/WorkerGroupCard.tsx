@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import {
   useTranscriptEntry,

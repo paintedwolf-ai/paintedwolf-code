@@ -1,5 +1,5 @@
 import { render, screen } from "@solidjs/testing-library";
-import { Show } from "solid-js";
+import { flush, Show } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { createAppStore } from "../store/app-state.ts";
 import { createShellStore } from "../store/shell-store.ts";
@@ -114,6 +114,7 @@ describe("shell stage scope across a cross-project launch", () => {
     // The user asked for a new project: the veil is up before any request.
     appStore.actions.clearChatForSessionSwitch("*");
     const token = shell.beginWorkspaceOpening({ label: "Untitled" });
+    flush();
     expect(deriveStageScope(shell.state, appStore.state).phase).toBe("opening");
     expect(screen.getByTestId("project-loading-stage")).toBeTruthy();
     expect(screen.queryByTestId("home-view")).toBeNull();
@@ -136,6 +137,7 @@ describe("shell stage scope across a cross-project launch", () => {
 
     // The response lands; the switch proper replaces the opening.
     shell.beginStageSwitch({ projectId: "proj-new", kind: "cross-project" });
+    flush();
     expect(shell.state.opening).toBeNull();
     expect(deriveStageScope(shell.state, appStore.state).phase).toBe("switching");
     expect(screen.getByTestId("project-loading-stage")).toBeTruthy();
@@ -143,6 +145,7 @@ describe("shell stage scope across a cross-project launch", () => {
 
     // A stale abandon from the superseded open changes nothing.
     shell.abandonWorkspaceOpening(token);
+    flush();
     expect(shell.state.activeProjectId).toBe("proj-new");
   });
 
@@ -152,8 +155,10 @@ describe("shell stage scope across a cross-project launch", () => {
     render(() => <StageGate shell={shell} appStore={appStore} />);
 
     const token = shell.beginWorkspaceOpening({ label: "widgets" });
+    flush();
     expect(screen.queryByTestId("home-view")).toBeNull();
     shell.abandonWorkspaceOpening(token);
+    flush();
     expect(deriveStageScope(shell.state, appStore.state).phase).toBe("home");
     expect(screen.getByTestId("home-view")).toBeTruthy();
     expect(screen.queryByTestId("project-loading-stage")).toBeNull();

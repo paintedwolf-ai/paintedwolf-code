@@ -47,10 +47,9 @@ function scopeButton(
   return (
     <button
       type="button"
-      class="den-rename-scope__option"
-      classList={{ "den-rename-scope__option--on": current() === scope }}
+      class={["den-rename-scope__option", { "den-rename-scope__option--on": current() === scope }]}
       role="radio"
-      aria-checked={current() === scope}
+      aria-checked={current() === scope ? "true" : "false"}
       data-testid={testId}
       onClick={() => setInlineEditRenameScope(scope)}
     >

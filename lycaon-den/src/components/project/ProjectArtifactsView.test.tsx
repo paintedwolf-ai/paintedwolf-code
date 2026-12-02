@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactListItem, VisualArtifactSource } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { resetSurfaceQueriesForTests } from "../../ui/surface-query.ts";
 import { notifyArtifactChanged } from "../../chat/visual/artifact-change-store.ts";
@@ -127,15 +127,19 @@ describe("ProjectArtifactsView", () => {
     appStore.actions.setSidecarStatus("connected");
     render(() => <ProjectArtifactsView projectId="proj-1" appStore={appStore} />);
     fireEvent.click(await readyThumb("Enlarge Orchard interaction"));
+    flush();
     const second = await screen.findByRole("option", { name: "click #load" });
     fireEvent.click(second);
+    flush();
     expect(second.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("img", { name: "click #load" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Enlarge click #load" })).toBeNull();
     fireEvent.keyDown(second, { key: "ArrowLeft" });
+    flush();
     expect(screen.getByRole("option", { name: "initial" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByTestId("project-artifacts-lightbox")).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
+    flush();
     expect(screen.queryByTestId("project-artifacts-lightbox")).toBeNull();
   });
 
@@ -153,6 +157,7 @@ describe("ProjectArtifactsView", () => {
     if (failure === "decode") {
       const img = await screen.findByRole("img", { name: "Screenshot B" });
       fireEvent.error(img);
+      flush();
     }
     await screen.findByTestId("project-artifact-load-error");
     expect(thumb.getAttribute("aria-busy")).toBe("false");
@@ -203,14 +208,17 @@ describe("ProjectArtifactsView", () => {
     expect(gallery.contains(screen.getByTestId("project-artifacts-pager"))).toBe(false);
 
     fireEvent.click(screen.getByTestId("project-artifacts-pager-next"));
+    flush();
     expect((await screen.findByTestId("project-artifacts-error")).textContent).toBe("page 2 failed");
     expect(screen.getAllByTestId("project-artifact-tile")).toHaveLength(2);
     expect(screen.getByText("Page 1")).toBeTruthy();
     fireEvent.click(screen.getByTestId("project-artifacts-pager-prev"));
+    flush();
     expect(screen.queryByTestId("project-artifacts-error")).toBeNull();
 
     failPage2 = false;
     fireEvent.click(screen.getByTestId("project-artifacts-pager-next"));
+    flush();
     await waitFor(() => {
       expect(listProjectArtifacts).toHaveBeenLastCalledWith("proj-1", { limit: 12, cursor: "cursor-1" });
       expect(screen.getAllByTestId("project-artifact-tile")).toHaveLength(1);
@@ -218,18 +226,25 @@ describe("ProjectArtifactsView", () => {
     expect(screen.getByText("Page 2")).toBeTruthy();
     expect(screen.getByTestId("project-artifacts-pager-next").hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByTestId("project-artifacts-chat-filter"));
+    flush();
     expect(screen.getAllByRole("option").map((el) => el.getAttribute("data-value"))).toEqual(["all", ...FIXTURE_SESSIONS]);
     fireEvent.keyDown(document, { key: "Escape" });
+    flush();
 
     fireEvent.click(screen.getByTestId("project-artifacts-pager-prev"));
+    flush();
     expect(screen.getAllByTestId("project-artifact-tile")).toHaveLength(2);
     expect(screen.getByText("Page 1")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("project-artifacts-pager-next"));
+    flush();
     await waitFor(() => expect(screen.getByText("Page 2")).toBeTruthy());
     fireEvent.contextMenu(screen.getByTestId("project-artifact-tile"));
+    flush();
     fireEvent.click(screen.getByTestId("menu-delete-artifact"));
+    flush();
     fireEvent.click(await screen.findByTestId("project-artifact-delete-confirm-action"));
+    flush();
     await waitFor(() => {
       expect(screen.getByText("Page 1")).toBeTruthy();
       expect(screen.getAllByTestId("project-artifact-tile")).toHaveLength(2);
@@ -263,12 +278,15 @@ describe("ProjectArtifactsView", () => {
       return element;
     });
     fireEvent.loadedData(video);
+    flush();
     fireEvent.contextMenu(tile);
+    flush();
     expect(
       screen.getByTestId("menu-add-to-chat").getAttribute("aria-disabled"),
     ).toBe("true");
     expect(screen.getByTestId("menu-delete-artifact")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
+    flush();
     await waitFor(() => {
       if (screen.queryByTestId("menu-delete-artifact")) {
         throw new Error("context menu still open");
@@ -276,6 +294,7 @@ describe("ProjectArtifactsView", () => {
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "Enlarge Live tool recording" }));
+    flush();
     expect(await screen.findByTestId("project-artifacts-lightbox")).toBeTruthy();
     expect(document.querySelector("video.den-transcript-visual-lightbox__img")).toBeTruthy();
   });
@@ -351,6 +370,7 @@ describe("ProjectArtifactsView", () => {
     await screen.findByTestId("project-artifacts-gallery");
 
     fireEvent.click(screen.getByTestId("project-artifacts-source-capture"));
+    flush();
     await waitFor(() => {
       expect(listProjectArtifacts).toHaveBeenLastCalledWith("proj-1", { limit: 12, source: "capture" });
       expect(screen.getAllByTestId("project-artifact-tile")).toHaveLength(1);
@@ -358,14 +378,18 @@ describe("ProjectArtifactsView", () => {
     expect(screen.getByTestId("project-artifact-tile").getAttribute("data-artifact-id")).toBe("art-capture");
 
     fireEvent.click(screen.getByTestId("project-artifacts-source-workspace"));
+    flush();
     expect(await screen.findByTestId("project-artifacts-filter-empty")).toBeTruthy();
     expect(screen.queryByTestId("project-artifacts-empty")).toBeNull();
 
     fireEvent.click(screen.getByTestId("project-artifacts-source-all"));
+    flush();
     fireEvent.click(screen.getByTestId("project-artifacts-chat-filter"));
+    flush();
     const chat = screen.getAllByRole("option").find((opt) => opt.getAttribute("data-value") === "sess-eeee-ffff-0000-111111111111");
     if (!chat) throw new Error("Missing chat filter option");
     fireEvent.click(chat);
+    flush();
     await waitFor(() => {
       expect(listProjectArtifacts).toHaveBeenLastCalledWith("proj-1", { limit: 12, session_id: "sess-eeee-ffff-0000-111111111111" });
       expect(screen.getAllByTestId("project-artifact-tile")).toHaveLength(1);
@@ -459,7 +483,9 @@ describe("ProjectArtifactsView", () => {
     const tile = screen.getAllByTestId("project-artifact-tile")[0]!;
     expect(tile.getAttribute("draggable")).toBe("true");
     fireEvent.contextMenu(tile);
+    flush();
     fireEvent.click(screen.getByTestId("menu-add-to-chat"));
+    flush();
     expect(addToChat).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "artifact",
@@ -498,7 +524,9 @@ describe("ProjectArtifactsView", () => {
 
     const tile = screen.getAllByTestId("project-artifact-tile")[0]!;
     fireEvent.contextMenu(tile);
+    flush();
     fireEvent.click(screen.getByTestId("menu-delete-artifact"));
+    flush();
 
     const impact = await screen.findByTestId("project-artifact-delete-impact");
     // Counts use persisted reference rows.
@@ -508,6 +536,7 @@ describe("ProjectArtifactsView", () => {
     fireEvent.click(
       screen.getByTestId("project-artifact-delete-confirm-action"),
     );
+    flush();
     await waitFor(() => {
       expect(deleteProjectArtifact).toHaveBeenCalledWith("proj-1", "art-render");
     });

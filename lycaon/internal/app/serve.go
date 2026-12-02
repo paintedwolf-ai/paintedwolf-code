@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -128,6 +129,15 @@ func (a *ServeApp) Close() error {
 	return err
 }
 
+// serveHTTP treats the descriptor listener's cancellation as normal shutdown.
+func serveHTTP(ctx context.Context, server *http.Server, listener net.Listener) error {
+	err := server.Serve(listener)
+	if errors.Is(err, http.ErrServerClosed) || (ctx.Err() != nil && errors.Is(err, net.ErrClosed)) {
+		return nil
+	}
+	return err
+}
+
 var storeClaimCheckInterval = 5 * time.Second
 
 // watchStoreClaim delivers the loss of the store claim.
@@ -157,6 +167,8 @@ func (a *ServeApp) Run(ctx context.Context) error {
 			return fmt.Errorf("startup protocol: %w", err)
 		}
 	}
+	stopDescriptorSamples := descriptors.Process().Monitor(ctx)
+	defer stopDescriptorSamples()
 	stopPerformance := observability.StartRuntimeSampler(ctx, a.resources.performanceGauges)
 	defer stopPerformance()
 	if err := a.startRunners(ctx); err != nil {
@@ -186,8 +198,7 @@ func (a *ServeApp) Run(ctx context.Context) error {
 			return fmt.Errorf("startup protocol: %w", err)
 		}
 	}
-	var lc net.ListenConfig
-	listener, err := lc.Listen(ctx, "tcp", a.ListenAddr)
+	listener, err := descriptors.Process().Listen(ctx, "tcp", a.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", a.ListenAddr, err)
 	}
@@ -230,13 +241,15 @@ func (a *ServeApp) Run(ctx context.Context) error {
 
 	a.resources.setHTTPServer(&http.Server{
 		Handler:           a.Server,
+		ConnContext:       descriptors.ConnectionContext,
+		IdleTimeout:       60 * time.Second,
 		ReadHeaderTimeout: 10 * time.Second,
 	})
 
 	errChan := make(chan error, 1)
 	go func() {
 		slog.InfoContext(ctx, "server listening", "addr", a.ListenAddr)
-		if err := a.resources.httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
+		if err := serveHTTP(ctx, a.resources.httpServer, listener); err != nil {
 			errChan <- err
 		}
 	}()

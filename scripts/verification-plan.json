@@ -125,6 +125,12 @@
       "exclude": "/test/(contract|integration|security|smoke|wiring)(/|$)",
       "report_all_failures": true
     },
+    "test:nativegen:macos": {
+      "options": [],
+      "packages": [
+        "./internal/llm/providers/nativegen"
+      ]
+    },
     "test:wiring": {
       "options": [],
       "packages": [
@@ -1214,7 +1220,7 @@
         "test:fuzz:findings",
         "release:contracts:check"
       ],
-      "minutes": 120,
+      "minutes": 180,
       "profiles": [
         "fast"
       ],
@@ -1311,6 +1317,7 @@
       ],
       "minutes": 60,
       "profiles": [
+        "fast",
         "check",
         "integration",
         "nightly"
@@ -1642,6 +1649,7 @@
     },
     "native-macos": {
       "targets": [
+        "test:nativegen:macos",
         "den:test:rust",
         "decide:test"
       ],
@@ -1655,7 +1663,8 @@
       "platform": "macos",
       "runner": "macos-15",
       "changes": [
-        "updater-native"
+        "updater-native",
+        "nativegen-macos"
       ]
     }
   },
@@ -1752,6 +1761,7 @@
     },
     "managed_browser": {
       "targets": {
+        "coverage:changes": [],
         "den:harness:canary": [],
         "den:harness:test": []
       }
@@ -1806,6 +1816,7 @@
     },
     "engine_free": {
       "targets": {
+        "test:nativegen:macos": [],
         "den:test:rust": [],
         "decide:test": [],
         "scripts:coverage:changes": [],

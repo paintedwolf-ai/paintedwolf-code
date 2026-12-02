@@ -1,11 +1,16 @@
 package hostcontracts
 
 import (
+	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
+	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestProviderPatchNullRestoresDefaultsAndOmissionPreservesValues(t *testing.T) {
@@ -74,5 +79,60 @@ func TestProviderPatchNullRestoresDefaultsAndOmissionPreservesValues(t *testing.
 				t.Fatalf("empty patch changed provider: before=%+v after=%+v", before, after)
 			}
 		})
+	}
+}
+
+func TestProviderConcurrencyRoundTrip(t *testing.T) {
+	discovery := contractfixture.NewProvADiscoveryServer(t)
+	ship := contractfixture.FakeProvidersYAML(discovery.URL)
+	server, base := contractfixture.NewProviderTestServerWithCatalogs(t, ship, ship)
+	got := contractfixture.CreateProviderJSON(t, base, `{"id":"concurrent-route","kind":"prov-a","max_concurrent_requests":3}`)
+	if got.MaxConcurrentRequests == nil || *got.MaxConcurrentRequests != 3 {
+		t.Fatalf("create: %+v", got.MaxConcurrentRequests)
+	}
+	got = contractfixture.PutProviderJSON(t, base, "concurrent-route", `{"label":"Renamed"}`)
+	if got.MaxConcurrentRequests == nil || *got.MaxConcurrentRequests != 3 {
+		t.Fatal("partial update dropped concurrency")
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, base+"/v1/providers/concurrent-route",
+		strings.NewReader(`{"label":"Must not persist","max_concurrent_requests":0}`))
+	testutil.FailErr(t, "build invalid concurrency update", err)
+	req.Header.Set("Authorization", "Bearer "+hostapi.TestAPIToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	testutil.FailErr(t, "submit invalid concurrency update", err)
+	defer resp.Body.Close()
+	var rejected wire.ErrorResponse
+	testutil.FailErr(t, "decode invalid concurrency response", json.NewDecoder(resp.Body).Decode(&rejected))
+	if resp.StatusCode != http.StatusBadRequest || rejected.Code != wire.ApiErrorCodeInvalidRequest ||
+		rejected.Details["field"] != "max_concurrent_requests" || rejected.Details["reason"] != "must be positive" {
+		t.Fatalf("invalid concurrency response = %d %+v", resp.StatusCode, rejected)
+	}
+	catalog := server.Admin.Project.Verification.LLMService.Catalog
+	testutil.FailErr(t, "reload provider catalog after rejection", catalog.Reload())
+	stored, ok := catalog.Get("concurrent-route")
+	if !ok || stored.Label != "Renamed" || stored.MaxConcurrentRequests == nil || *stored.MaxConcurrentRequests != 3 {
+		t.Fatal("invalid concurrency update changed the stored provider")
+	}
+	got = contractfixture.PutProviderJSON(t, base, "concurrent-route", `{"max_concurrent_requests":null}`)
+	if got.MaxConcurrentRequests != nil {
+		t.Fatal("explicit reset did not restore default")
+	}
+}
+
+func TestLoadLocalGenerationReportsUnavailableRuntime(t *testing.T) {
+	_, base := contractfixture.NewProviderTestServer(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		base+"/v1/providers/"+llm.IncludedProviderID+"/local-model/load", nil)
+	testutil.FailErr(t, "build local model load request", err)
+	req.Header.Set("Authorization", "Bearer "+hostapi.TestAPIToken)
+	resp, err := http.DefaultClient.Do(req)
+	testutil.FailErr(t, "load local model", err)
+	defer resp.Body.Close()
+	var failure wire.ErrorResponse
+	testutil.FailErr(t, "decode local model load response", json.NewDecoder(resp.Body).Decode(&failure))
+	if resp.StatusCode != http.StatusBadRequest || failure.Code != wire.ApiErrorCodeInvalidRequest ||
+		strings.TrimSpace(failure.Message) == "" {
+		t.Fatalf("load without a native runtime = %d %+v", resp.StatusCode, failure)
 	}
 }

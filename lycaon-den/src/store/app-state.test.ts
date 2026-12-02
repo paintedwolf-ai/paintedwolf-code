@@ -1,3 +1,4 @@
+import { createRenderEffect, createRoot, createSignal, flush } from "solid-js";
 import {
   describe,
   expect,
@@ -16,6 +17,31 @@ describe("createAppStore", () => {
     const store = createAppStore();
     store.actions.setSidecarStatus("connected");
     expect(store.state.sidecarStatus).toBe("connected");
+  });
+
+  it("keeps command reads current without settling reactive observers early", () => {
+    const store = createAppStore();
+    const [unrelated, setUnrelated] = createSignal(0);
+    const seen: Array<[string, number]> = [];
+    const dispose = createRoot((dispose) => {
+      createRenderEffect(
+        () => [store.state.sidecarStatus, unrelated()] as const,
+        ([status, revision]) => { seen.push([status, revision]); },
+      );
+      return dispose;
+    });
+    try {
+      setUnrelated(1);
+      store.actions.setSidecarStatus("connected");
+      expect(store.state.sidecarStatus).toBe("connected");
+      store.actions.setSidecarStatus("disconnected");
+      expect(store.state.sidecarStatus).toBe("disconnected");
+      expect(seen).toEqual([["connecting", 0]]);
+      flush();
+      expect(seen).toEqual([["connecting", 0], ["disconnected", 1]]);
+    } finally {
+      dispose();
+    }
   });
 
   it("mergeSession updates current session status", () => {

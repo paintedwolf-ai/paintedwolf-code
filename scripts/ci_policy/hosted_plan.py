@@ -5,7 +5,7 @@ import re
 
 from ci_policy.hosted_schedule import order, PRIORITIES
 from ci_policy.timings import row_key
-from ci_policy.native_admission import SCRIPT_COVERAGE, runs_package_metadata, runs_script_coverage
+from ci_policy.native_admission import runs_package_metadata
 from verification_plan import EVERY_SUITE, catalog, expand
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +36,7 @@ BASED_PROFILES = {"fast", GATE}
 # Change areas a lane declares in `changes`; the change planner selects the lanes of each area it finds.
 AREAS = {"always", "go", "go-code", "den", "den-tests", "scripts", "dependencies", "confinement", "command-language",
          "command-scale", "shell-native", "updater-native", "decide-native",
-         "documentcore-native"}
+         "documentcore-native", "nativegen-macos"}
 # Execution a lane declares in `phases`: admission's check phases, admission's test phases, the Go packages
 # a change affects, or the Go packages whose source it edits. Each belongs to one lane.
 PHASES = {"admission", "admission-tests", "affected-packages", "changed-packages"}
@@ -148,8 +148,11 @@ def lanes():
                    for stage in expand(lane["targets"]))
     expected_fast = Counter(stage['name'] for stage in expand([FAST_GATE])
                             if stage['name'] != 'licenses:notices' and stage['name'] not in STATIC_STAGES)
+    # Hosted PRs judge every base-relative check, including those the shorter local gate omits.
+    for name in CHANGE_GATES.keys() & expected.keys():
+        expected_fast.setdefault(name, 1)
     if fast != expected_fast:
-        raise ValueError(f"CI fast tier must run stages of {FAST_GATE} once each: {dict(fast)}")
+        raise ValueError(f"CI fast tier must run the required {FAST_GATE} stages and change gates once each: {dict(fast)}")
     expected_check = Counter(stage["name"] for stage in expand([GATE]))
     expected = Counter(stage["name"] for stage in stages_of([replacement[0] for name in expected_check.elements()
                                                              for replacement in CHANGE_GATES.get(name, [[name]])])
@@ -158,8 +161,7 @@ def lanes():
                      for stage in stages_of(profile_targets(lane, "integration")))
     if actual != expected:
         raise ValueError(f"integration partition differs from check: {expected - actual}, {actual - expected}")
-    # Admission runs the script suites' changed coverage when a change reaches them.
-    unjudged = (QUEUE_LEAVES | set(CHANGE_GATES)) & set(expected_check) - set(fast) - STATIC_STAGES - {SCRIPT_COVERAGE}
+    unjudged = (QUEUE_LEAVES | set(CHANGE_GATES)) & set(expected_check) - set(fast) - STATIC_STAGES
     if unjudged:
         raise ValueError(f"the merge queue leaves stages no pull request runs: {sorted(unjudged)}")
     platform = {stage["name"] for lane in values.values() if lane.get("platform") == GATE_PLATFORM
@@ -304,10 +306,8 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
                            "playwright": needs["playwright"],
                            "userlands": needs["userlands"],
                            "linux_launch": needs["linux_launch"],
-                           # Admission runs package metadata and script coverage in the ready lane when the change needs them.
                            "repository_tools": needs["repository_tools"]
-                           or (lane.get("phases") == "admission"
-                               and (runs_package_metadata(scope) or runs_script_coverage(scope))),
+                           or (lane.get("phases") == "admission" and runs_package_metadata(scope)),
                            "nix": needs["nix"],
                            "analysis": {(True, True): "all", (True, False): "lint", (False, True): "vulnerabilities",
                                         (False, False): "none"}[needs["analysis_lint"], needs["analysis_vulnerabilities"]],

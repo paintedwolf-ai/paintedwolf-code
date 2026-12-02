@@ -1,5 +1,5 @@
 import { useResidentInteractive } from "../ui/resident-presence-context.tsx";
-import { For, Show, createSignal, createMemo, createUniqueId, onCleanup, createEffect, on } from "solid-js";
+import { For, Show, createSignal, createMemo, createUniqueId, onCleanup, createEffect, untrack } from "solid-js";
 import { AnchoredSurface } from "./primitives/AnchoredSurface.tsx";
 import type { AnchoredSide } from "./primitives/AnchoredSurface.tsx";
 import {
@@ -130,7 +130,12 @@ const VIRTUAL_FOCUS_KEYS = new Set([
 function ContextMenuSurface(props: SurfaceProps) {
   const items = createMemo(() => props.items);
   const interactive = useResidentInteractive();
-  const [focusIdx, setFocusIdx] = createSignal(0);
+  const [focusIdx, publishFocusIdx] = createSignal(0);
+  let focusIndex = 0;
+  const setFocusIdx = (index: number) => {
+    focusIndex = index;
+    publishFocusIdx(index);
+  };
   const [openSubmenuIdx, setOpenSubmenuIdx] = createSignal<number | null>(null);
   const [virtualFocus, setVirtualFocus] = createSignal(false);
   let menuEl: HTMLDivElement | undefined;
@@ -180,7 +185,7 @@ function ContextMenuSurface(props: SurfaceProps) {
   const onKeyDown = (event: KeyboardEvent) => {
     const enabled = enabledIndexes();
     if (enabled.length === 0) return;
-    const current = enabled.indexOf(focusIdx());
+    const current = enabled.indexOf(focusIndex);
     const at = current < 0 ? 0 : current;
     const focusSlot = (slot: number) => {
       const next = enabled[slot];
@@ -194,11 +199,11 @@ function ContextMenuSurface(props: SurfaceProps) {
       );
       if (item) focusRetainingSelection(item);
     };
-    const item = items()[focusIdx()];
+    const item = items()[focusIndex];
     if (event.key === "ArrowRight" && item?.submenu?.length) {
       event.preventDefault();
       event.stopPropagation();
-      openSubmenu(focusIdx(), true);
+      openSubmenu(focusIndex, true);
     } else if (event.key === "ArrowLeft" && props.onReturnToParent) {
       event.preventDefault();
       event.stopPropagation();
@@ -218,7 +223,7 @@ function ContextMenuSurface(props: SurfaceProps) {
     } else if (event.key === "Enter") {
       if (item?.submenu?.length) {
         event.preventDefault();
-        openSubmenu(focusIdx(), true);
+        openSubmenu(focusIndex, true);
       } else if (item && !item.disabled) {
         event.preventDefault();
         select(item);
@@ -226,7 +231,7 @@ function ContextMenuSurface(props: SurfaceProps) {
     }
   };
 
-  createEffect(on(() => interactive(), (active) => {
+  createEffect(interactive, (active) => untrack(() => {
     if (!active) return;
     const el = menuEl;
     if (!el) return;
@@ -253,12 +258,11 @@ function ContextMenuSurface(props: SurfaceProps) {
         props.dismissTree();
       };
       document.addEventListener("keydown", onDocumentKey, true);
-      onCleanup(() => document.removeEventListener("keydown", onDocumentKey, true));
-      return;
+      return () => document.removeEventListener("keydown", onDocumentKey, true);
     }
 
     focusOnPlacement = true;
-    onCleanup(() => { focusOnPlacement = false; });
+    return () => { focusOnPlacement = false; };
   }));
 
   const focusFirstItem = (surface: HTMLElement) => {
@@ -266,7 +270,7 @@ function ContextMenuSurface(props: SurfaceProps) {
     focusOnPlacement = false;
     if (!interactive()) return;
     const item = surface.querySelector<HTMLButtonElement>(
-      `[data-menu-index="${focusIdx()}"]`,
+      `[data-menu-index="${focusIndex}"]`,
     );
     if (item) focusRetainingSelection(item);
   };
@@ -322,7 +326,7 @@ function ContextMenuSurface(props: SurfaceProps) {
         <For each={items()}>
           {(item, index) => {
             const descriptionId = createUniqueId();
-            const autoSep =
+            const autoSep = () =>
               item.danger === true &&
               !item.separator &&
               index() > 0 &&
@@ -339,11 +343,10 @@ function ContextMenuSurface(props: SurfaceProps) {
                 </Show>
                 <Show when={item.header === true && item.separator !== true}>
                   <div
-                    class="den-context-menu__header"
-                    classList={{
+                    class={["den-context-menu__header", {
                       "den-context-menu__header--descriptive":
                         Boolean(item.kicker || item.description),
-                    }}
+                    }]}
                     role="presentation"
                     data-testid={item.testId}
                   >
@@ -361,7 +364,7 @@ function ContextMenuSurface(props: SurfaceProps) {
                   </div>
                 </Show>
                 <Show when={item.separator !== true && item.header !== true}>
-                  <Show when={autoSep}>
+                  <Show when={autoSep()}>
                     <div class="den-context-menu__sep" role="separator" />
                   </Show>
                   {(() => {
@@ -396,18 +399,17 @@ function ContextMenuSurface(props: SurfaceProps) {
                           aria-checked={
                             item.checked === undefined
                               ? undefined
-                              : item.checked === true
+                              : item.checked === true ? "true" : "false"
                           }
                           aria-label={item.label}
                           aria-describedby={item.description ? descriptionId : undefined}
                           aria-haspopup={hasSubmenu() ? "menu" : undefined}
                           aria-expanded={
                             hasSubmenu()
-                              ? openSubmenuIdx() === index()
+                              ? openSubmenuIdx() === index() ? "true" : "false"
                               : undefined
                           }
-                          class="den-context-menu__item"
-                          classList={{
+                          class={["den-context-menu__item", {
                             "den-context-menu__item--danger":
                               item.danger === true,
                             "den-context-menu__item--disabled":
@@ -416,7 +418,7 @@ function ContextMenuSurface(props: SurfaceProps) {
                               hasCheckColumn(),
                             "den-context-menu__item--virtual-focus":
                               virtualFocus() && focusIdx() === index() && !disabled(),
-                          }}
+                          }]}
                           disabled={disabled()}
                           aria-disabled={disabled() ? "true" : undefined}
                           data-menu-index={index()}
@@ -441,11 +443,10 @@ function ContextMenuSurface(props: SurfaceProps) {
                         >
                           <Show when={hasCheckColumn()}>
                             <span
-                              class="den-context-menu__check"
-                              classList={{
+                              class={["den-context-menu__check", {
                                 "den-context-menu__check--on":
                                   item.checked === true,
-                              }}
+                              }]}
                               aria-hidden="true"
                             >
                               ✓

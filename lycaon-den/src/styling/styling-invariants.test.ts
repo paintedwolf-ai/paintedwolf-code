@@ -38,8 +38,7 @@ describe("styling invariant helpers", () => {
   it("extractClassHooksFromSource ignores data-testid values", () => {
     const hooks = extractClassHooksFromSource(`
       <section
-        class="den-chat-stream-body"
-        classList={{ "den-chat-stream-body--wide": true }}
+        class={["den-chat-stream-body", { "den-chat-stream-body--wide": wide() }]}
         data-testid="den-chat-stream-body-testid"
       />
     `);

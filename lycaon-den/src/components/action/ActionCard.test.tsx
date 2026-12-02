@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import type { ActionDescriptor, BackgroundProcessEvent } from "../../api/types.ts";
@@ -38,6 +38,7 @@ const descriptor: ActionDescriptor = {
 
 function open(container: HTMLElement) {
   fireEvent.click(container.querySelector('[data-testid="action-card"] > button')!);
+  flush();
 }
 
 describe("ActionCard", () => {
@@ -57,21 +58,26 @@ describe("ActionCard", () => {
     const shell = card.getByTestId("action-card");
     const exit: BackgroundProcessEvent = { session_id: sessionId, process_id: "p1", stream: "exit", end_offset: 0, running: false, exit_code: 1 };
     applyBackgroundProcessEvent({ ...exit, process_id: "unrelated", activity: { state: "failed", outcome: "Failed · exit 1" } });
+    flush();
     expect(shell.getAttribute("data-status")).toBe("running");
 
     applyBackgroundProcessEvent({ ...exit, activity: { state: "completed", outcome: "Completed · exit 1" } });
+    flush();
     expect(shell.getAttribute("data-status")).toBe("done");
     expect(shell.textContent).toContain("Completed · exit 1");
 
     applyBackgroundProcessOutputs(sessionId, [{ process_id: "p1", chunks: [], running: false, exit_code: 2, activity: { state: "failed", outcome: "Failed · exit 2" } }]);
+    flush();
     expect(shell.getAttribute("data-status")).toBe("error");
     expect(shell.textContent).toContain("Failed · exit 2");
 
     applyBackgroundProcessEvent({ ...exit, termination_reason: "stopped_by_user", activity: { state: "interrupted", outcome: "Interrupted" } });
+    flush();
     expect(shell.getAttribute("data-status")).toBe("done");
     expect(shell.textContent).toContain("Stopped by you");
 
     applyBackgroundProcessEvent({ ...exit, termination_reason: "timed_out", activity: { state: "failed", outcome: "Timed out" } });
+    flush();
     expect(shell.getAttribute("data-status")).toBe("error");
     expect(shell.textContent).toContain("Timed out");
     resetBackgroundProcessStoreForTests();
@@ -190,9 +196,9 @@ describe("ActionCard", () => {
     const actions = { isBlocked: (host: string) => blocked.has(host), blockHost: async (host: string) => { blocked.add(host); setTick((n) => n + 1); } };
     const network: CardAction = { ...descriptor, facts: [{ kind: "network", hosts: ["a.test", "b.test"], egress: "proxy_only" }], row: ["network"], preview: undefined };
     const { container } = render(() => (
-      <NetworkActionContext.Provider value={actions}>
+      <NetworkActionContext value={actions}>
         <ActionCard part={{ ...reached("a.test", "allow"), foldMembers: [reached("b.test", "deny")] }} action={network} layout="chat" />
-      </NetworkActionContext.Provider>
+      </NetworkActionContext>
     ));
     open(container);
     const body = container.querySelector('[data-testid="action-card-body"]')!;
@@ -256,7 +262,10 @@ describe("ActionCard", () => {
     open(container);
     const output = container.querySelector('[data-testid="action-link-output"]');
     const opener = container.querySelector('[data-testid="action-opener"]');
+    expect(output).not.toBeNull();
+    expect(opener).not.toBeNull();
     setCurrent(structuredClone(descriptor));
+    flush();
     expect(container.querySelector('[data-testid="action-link-output"]')).toBe(output);
     expect(container.querySelector('[data-testid="action-opener"]')).toBe(opener);
   });
@@ -278,7 +287,8 @@ describe("ActionCard", () => {
   it("formats every action fact kind and compact row outcome", () => {
     expect(formatFact({ kind: "took", duration_ms: 250 })).toBe("250 ms");
     expect(formatFact({ kind: "took", duration_ms: 125_000 })).toBe("2m 5s");
-    expect(formatFact({ kind: "result", outcome: "failed", exit_code: 2 })).toBe("Failed · exit 2");
+    expect(formatFact({ kind: "result", outcome: "failed", exit_code: 2 })).toBe("Did not complete · exit 2");
+    expect(formatFact({ kind: "result", outcome: "refused" })).toBe("Declined");
     expect(formatFact({ kind: "result", exit_code: 1 })).toBe("Exit 1");
     expect(formatFact({ kind: "result", outcome: "passed", http_status: 200 })).toBe("Passed · 200");
     expect(formatFact({ kind: "result", outcome: "committed", ref: "abc1234" })).toBe("Committed abc1234");
@@ -287,7 +297,7 @@ describe("ActionCard", () => {
     expect(formatFact({ kind: "found", items: ["read_file", "grep"] })).toBe("read_file · grep");
     expect(formatFact({ kind: "found", high: 1, low: 2 })).toBe("1 high · 2 low");
     expect(formatFact({ kind: "found", count: 3, noun: "matches", files: 2 })).toBe("3 matches in 2 files");
-    expect(formatFact({ kind: "steps", count: 3, unit: "calls", failed: 1 })).toBe("3 calls · 1 failed");
+    expect(formatFact({ kind: "steps", count: 3, unit: "calls", failed: 1 })).toBe("3 calls · 1 did not complete");
     expect(formatFact({ kind: "stopped_by", by: "approval", decided_by: "policy", decided_at: "2026-11-16T10:00:00Z" })).toContain("Approved by policy · ");
     expect(formatFact({ kind: "stopped_by", by: "budget" })).toBe("Budget limit");
     expect(formatFact({ kind: "stopped_by", by: "policy", code: "DENY_NET" })).toBe("Policy · DENY_NET");

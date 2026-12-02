@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { produce } from "solid-js/store";
 import { afterEach, expect, it, vi } from "vitest";
 import { filesControllerFixture, controllerSource } from "../../test/files-controller-fixture.ts";
 import { createBufferRefresh } from "./files-buffer-refresh.ts";
@@ -13,7 +12,7 @@ afterEach(() => { resetProjectFilesForTests(); vi.clearAllMocks(); });
 
 it.each(["observe", "evict"] as const)("reports current document %s failure without losing its identity", async boundary => {
   const f = filesControllerFixture(`refresh-${boundary}`); const key = f.open();
-  setFilesStore(f.projectId, produce(state => { state.byKey[key]!.documentId = "document"; }));
+  setFilesStore(f.projectId, state => { state.byKey[key]!.documentId = "document"; });
   const error = new Error(`${boundary} failed`); const setSaveError = vi.fn();
   vi.mocked(editorReplica).mockReturnValue(boundary === "observe" ? {} as NonNullable<ReturnType<typeof editorReplica>> : undefined);
   vi.mocked(observeEditorDocument).mockRejectedValue(error); vi.mocked(evictEditorDocument).mockRejectedValue(error);

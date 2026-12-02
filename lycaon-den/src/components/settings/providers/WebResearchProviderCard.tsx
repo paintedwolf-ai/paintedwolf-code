@@ -50,7 +50,7 @@ export function WebResearchProviderCard(props: Props) {
         </strong>
         <span
           class="den-settings-provider-status"
-          data-configured={providerIsReady(props.meta)}
+          data-configured={String(providerIsReady(props.meta))}
         >
           {providerStatusLabel(props.meta)}
         </span>

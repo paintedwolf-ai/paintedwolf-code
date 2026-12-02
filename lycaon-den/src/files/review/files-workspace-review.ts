@@ -85,14 +85,18 @@ export function createFilesWorkspaceReview(options: WorkspaceReview) {
   });
 
   createEffect(() => {
-    syncReviewPresence(scope.projectId(), agentPresenceFor(scope.projectId()));
-  });
+    const projectId = scope.projectId();
+    return { projectId, presence: agentPresenceFor(projectId) };
+  }, ({ projectId, presence }) => syncReviewPresence(projectId, presence));
 
   // The lens page is named by the comparison it follows, so the eye renames its tab.
   createEffect(() => {
     void scopeContentVersion();
-    const name = diffsPageCopy({ kind: "lens" }, resolvedLensView(scope.projectId())).tab;
-    untrack(() => renameFilesBuffer(scope.projectId(), diffsBufferKey(diffsAddressKey({ kind: "lens" })), name));
+    const projectId = scope.projectId();
+    const name = diffsPageCopy({ kind: "lens" }, resolvedLensView(projectId)).tab;
+    return { projectId, name };
+  }, ({ projectId, name }) => {
+    untrack(() => renameFilesBuffer(projectId, diffsBufferKey(diffsAddressKey({ kind: "lens" })), name));
   });
 
   return { versionHistory, versions, versionHistoryForBuffer, loadVersionHistory,

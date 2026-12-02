@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
 // OverlayLaneWait bounds opportunistic utility admission.
@@ -18,9 +20,10 @@ type utilityLanes struct {
 }
 
 type singleLane struct {
-	busy              bool
+	active            int
+	limit             int
 	generation        uint64
-	backgroundCancel  context.CancelFunc
+	background        map[uint64]context.CancelFunc
 	backgroundReady   time.Time
 	foregroundWaiting int
 	foregroundQueue   []*laneWaiter
@@ -28,11 +31,10 @@ type singleLane struct {
 }
 
 type laneWaiter struct {
-	foreground  bool
-	preemptable bool
-	queued      bool
-	notified    bool
-	ready       chan struct{}
+	request  laneRequest
+	queued   bool
+	notified bool
+	ready    chan struct{}
 }
 
 func (w *laneWaiter) signalLocked() {
@@ -53,37 +55,47 @@ func (l *utilityLanes) overlayWaitOrDefault() time.Duration {
 	return OverlayLaneWait
 }
 
-func (l *utilityLanes) acquire(ctx context.Context, providerID string, singleFlight bool, class UtilityClass) (func(), error) {
+func (l *utilityLanes) acquire(ctx context.Context, providerID string, singleFlight bool, class UtilityClass) (context.Context, func(), error) {
 	wait := ctx
 	if class == UtilityClassOverlay {
 		var cancel context.CancelFunc
 		wait, cancel = context.WithTimeout(ctx, l.overlayWaitOrDefault())
 		defer cancel()
 	}
-	release, err := l.admit(wait, providerID, singleFlight, false, nil)
-	if err != nil && ctx.Err() == nil && class == UtilityClassOverlay {
-		return nil, ErrLiteBusy
+	work := ctx
+	var request laneRequest
+	if class.urgency() == modelcall.UrgencyBackground {
+		work, request.preempt = context.WithCancel(ctx)
+		request.waitForIdle = class != UtilityClassOverlay
 	}
-	return release, err
+	release, err := l.admit(wait, providerID, singleFlight, request)
+	if err != nil {
+		if request.preempt != nil {
+			request.preempt()
+		}
+		if ctx.Err() == nil && class == UtilityClassOverlay {
+			err = ErrLiteBusy
+		}
+		return nil, nil, err
+	}
+	if request.preempt == nil {
+		return work, release, nil
+	}
+	return work, func() { request.preempt(); release() }, nil
+}
+
+type laneRequest struct {
+	foreground  bool
+	preempt     context.CancelFunc
+	waitForIdle bool
 }
 
 func (l *utilityLanes) acquireForeground(ctx context.Context, providerID string, singleFlight bool) (func(), error) {
-	return l.admit(ctx, providerID, singleFlight, true, nil)
+	return l.admit(ctx, providerID, singleFlight, laneRequest{foreground: true})
 }
 
-// acquireBackground allows foreground work to cancel a dispensable projection.
-func (l *utilityLanes) acquireBackground(ctx context.Context, providerID string, singleFlight bool) (context.Context, func(), error) {
-	work, cancel := context.WithCancel(ctx)
-	release, err := l.admit(work, providerID, singleFlight, false, cancel)
-	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
-	return work, func() { cancel(); release() }, nil
-}
-
-func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFlight, foreground bool, preempt context.CancelFunc) (func(), error) {
-	release, _, _, err := l.admitWithRevalidate(ctx, providerID, singleFlight, foreground, preempt, nil, nil)
+func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFlight bool, request laneRequest) (func(), error) {
+	release, _, _, err := l.admitWithRevalidate(ctx, providerID, singleFlight, request, nil, nil)
 	return release, err
 }
 
@@ -96,25 +108,61 @@ func (l *utilityLanes) laneLocked(providerID string) *singleLane {
 	return lane
 }
 
-func preemptBackgroundLocked(ctx context.Context, lane *singleLane, foreground bool) {
-	if foreground && lane.backgroundCancel != nil && ctx.Err() == nil {
-		lane.backgroundCancel()
-		lane.backgroundCancel = nil
-		lane.busy = false
+func preemptBackgroundLocked(ctx context.Context, lane *singleLane, mayPreempt bool) {
+	if !mayPreempt || ctx.Err() != nil || lane.active < max(lane.limit, 1) {
+		return
+	}
+	for _, cancel := range lane.background {
+		if cancel == nil {
+			return
+		}
+	}
+	for id, cancel := range lane.background {
+		if lane.limit > 1 {
+			// Network work retains capacity until its upstream stream actually drains.
+			lane.background[id] = nil
+		} else {
+			delete(lane.background, id)
+			lane.active--
+		}
+		cancel()
+		break
 	}
 }
 
 func wakeNextLocked(lane *singleLane) {
-	if lane.busy {
+	if lane.active >= max(1, lane.limit) {
 		return
 	}
 	if len(lane.foregroundQueue) > 0 {
 		lane.foregroundQueue[0].signalLocked()
 		return
 	}
-	if len(lane.backgroundQueue) > 0 {
-		lane.backgroundQueue[0].signalLocked()
+	if next := nextUtilityWaiter(lane); next != nil {
+		next.signalLocked()
 	}
+}
+
+// Requested calls can displace background work. During the post-turn idle
+// window, an overlay can run before a title or summary becomes eligible.
+func nextUtilityWaiter(lane *singleLane) *laneWaiter {
+	var eligible *laneWaiter
+	idle := !time.Now().Before(lane.backgroundReady)
+	for _, w := range lane.backgroundQueue {
+		if w.request.preempt == nil {
+			return w
+		}
+		if eligible == nil && (idle || !w.request.waitForIdle) {
+			eligible = w
+		}
+	}
+	if eligible != nil {
+		return eligible
+	}
+	if len(lane.backgroundQueue) > 0 {
+		return lane.backgroundQueue[0]
+	}
+	return nil
 }
 
 func enqueueWaiterLocked(lane *singleLane, w *laneWaiter) {
@@ -124,7 +172,7 @@ func enqueueWaiterLocked(lane *singleLane, w *laneWaiter) {
 	w.queued = true
 	w.notified = false
 	w.ready = make(chan struct{})
-	if w.foreground {
+	if w.request.foreground {
 		lane.foregroundWaiting++
 		lane.foregroundQueue = append(lane.foregroundQueue, w)
 	} else {
@@ -138,7 +186,7 @@ func detachWaiterLocked(lane *singleLane, w *laneWaiter) {
 		return
 	}
 	w.queued = false
-	if w.foreground {
+	if w.request.foreground {
 		lane.foregroundWaiting--
 		lane.foregroundQueue = slices.DeleteFunc(lane.foregroundQueue, func(cur *laneWaiter) bool { return cur == w })
 	} else {
@@ -151,11 +199,11 @@ func removeWaiterLocked(lane *singleLane, w *laneWaiter) {
 	wakeNextLocked(lane)
 }
 
-func (l *utilityLanes) tryClaimLocked(lane *singleLane, foreground bool, preempt context.CancelFunc, waiter *laneWaiter) (func(), bool, time.Duration) {
-	if lane.busy {
+func (l *utilityLanes) tryClaimLocked(lane *singleLane, request laneRequest, waiter *laneWaiter) (func(), bool, time.Duration) {
+	if lane.active >= max(1, lane.limit) {
 		return nil, false, 0
 	}
-	if foreground {
+	if request.foreground {
 		if waiter == nil {
 			if len(lane.foregroundQueue) > 0 {
 				return nil, false, 0
@@ -171,10 +219,10 @@ func (l *utilityLanes) tryClaimLocked(lane *singleLane, foreground bool, preempt
 			if len(lane.backgroundQueue) > 0 {
 				return nil, false, 0
 			}
-		} else if len(lane.backgroundQueue) == 0 || lane.backgroundQueue[0] != waiter {
+		} else if nextUtilityWaiter(lane) != waiter {
 			return nil, false, 0
 		}
-		if preempt != nil {
+		if request.waitForIdle {
 			if idle := time.Until(lane.backgroundReady); idle > 0 {
 				return nil, false, idle
 			}
@@ -183,18 +231,25 @@ func (l *utilityLanes) tryClaimLocked(lane *singleLane, foreground bool, preempt
 	if waiter != nil {
 		detachWaiterLocked(lane, waiter)
 	}
-	lane.busy = true
+	lane.active++
 	lane.generation++
 	generation := lane.generation
-	lane.backgroundCancel = preempt
+	if request.preempt != nil {
+		if lane.background == nil {
+			lane.background = make(map[uint64]context.CancelFunc)
+		}
+		lane.background[generation] = request.preempt
+	}
+	wakeNextLocked(lane)
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
 			l.mu.Lock()
-			if lane.generation == generation {
-				lane.busy = false
-				lane.backgroundCancel = nil
-				if foreground {
+			_, held := lane.background[generation]
+			if request.preempt == nil || held {
+				delete(lane.background, generation)
+				lane.active--
+				if request.foreground {
 					lane.backgroundReady = time.Now().Add(backgroundIdleWait)
 				}
 				wakeNextLocked(lane)
@@ -211,8 +266,8 @@ func (l *utilityLanes) tryClaimLocked(lane *singleLane, foreground bool, preempt
 func (l *utilityLanes) admitWithRevalidate(
 	ctx context.Context,
 	providerID string,
-	singleFlight, foreground bool,
-	preempt context.CancelFunc,
+	singleFlight bool,
+	request laneRequest,
 	checkFresh func() bool,
 	rescreen func() error,
 ) (release func(), waited, rescreened bool, err error) {
@@ -226,16 +281,17 @@ func (l *utilityLanes) admitWithRevalidate(
 			return nil, waited, rescreened, err
 		}
 		lane := l.laneLocked(providerID)
-		preemptBackgroundLocked(ctx, lane, foreground)
-		release, claimed, idleWait := l.tryClaimLocked(lane, foreground, preempt, nil)
+		preemptBackgroundLocked(ctx, lane, request.preempt == nil)
+		release, claimed, idleWait := l.tryClaimLocked(lane, request, nil)
 		if claimed {
 			l.mu.Unlock()
 			return release, waited, rescreened, nil
 		}
-		waiter := &laneWaiter{foreground: foreground, preemptable: preempt != nil}
+		waiter := &laneWaiter{request: request}
 		enqueueWaiterLocked(lane, waiter)
 		ready := waiter.ready
 		l.mu.Unlock()
+		modelcall.ReleaseResidentPreparation(ctx)
 		waited = true
 
 		for {
@@ -284,8 +340,8 @@ func (l *utilityLanes) admitWithRevalidate(
 				waiter.ready = make(chan struct{})
 				waiter.notified = false
 			}
-			preemptBackgroundLocked(ctx, lane, foreground)
-			release, claimed, idleWait = l.tryClaimLocked(lane, foreground, preempt, waiter)
+			preemptBackgroundLocked(ctx, lane, request.preempt == nil)
+			release, claimed, idleWait = l.tryClaimLocked(lane, request, waiter)
 			ready = waiter.ready
 			l.mu.Unlock()
 			if claimed {

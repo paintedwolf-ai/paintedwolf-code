@@ -15,6 +15,41 @@ import (
 
 // Publication serializes writers without holding the mutex used by readers.
 func (s *indexStore) acquireStructurePublication(ctx context.Context) (func(), error) {
+	for {
+		release, err := s.acquirePublicationGate(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		frozen := s.copyFreeze
+		s.mu.Unlock()
+		if frozen == nil {
+			return release, nil
+		}
+		release()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-frozen:
+		}
+	}
+}
+
+// Freeze admission at a stable head, then release the gate before copying.
+// Readers continue using both the current generation and its predecessors.
+func (s *indexStore) freezeStructurePublication(ctx context.Context) (func(), error) {
+	release, err := s.acquireStructurePublication(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	frozen := make(chan struct{})
+	s.copyFreeze = frozen
+	s.mu.Unlock()
+	release()
+	return func() { s.mu.Lock(); s.copyFreeze = nil; close(frozen); s.mu.Unlock() }, nil
+}
+func (s *indexStore) acquirePublicationGate(ctx context.Context) (func(), error) {
 	s.mu.Lock()
 	if s.pins.drained || s.navigation.Retired() {
 		s.mu.Unlock()
@@ -57,8 +92,12 @@ func (s *indexStore) publishStructure(ctx context.Context, builder *structuralBu
 		} else {
 			current.Release()
 		}
-		next, err := builder.preparePublication(ctx, expected)
+		next, err := s.prepareBoundedPublication(ctx, builder, expected)
 		if err != nil {
+			return err
+		}
+		if err = next.prepareCopyBudget(ctx, &s.copySpace); err != nil {
+			next.close()
 			return err
 		}
 		installed, err := s.installPreparedStructure(ctx, next, expected)
@@ -137,6 +176,11 @@ func (s *indexStore) installPreparedStructure(ctx context.Context, next *structu
 	if s.structure.id != expected {
 		s.mu.Unlock()
 		return false, nil
+	}
+	if err := s.copySpace.ReserveCopy(next.copyPlan, defaultTreeStorePolicy().maxBytes); err != nil {
+		s.mu.Unlock()
+		next.close()
+		return false, err
 	}
 	// Newer invalidations remain queued; this generation records what was read.
 	s.installStructureLocked(next)

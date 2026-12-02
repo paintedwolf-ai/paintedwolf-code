@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { SettingsStagePanel } from "./SettingsStagePanel.tsx";
@@ -32,7 +32,7 @@ describe("SettingsStagePanel", () => {
     expect(container.querySelector(".den-stage-back")).toBeNull();
   });
 
-  it("forwards region entry inward and leaves pointer focus on the panel", () => {
+  it("forwards region entry inward and leaves pointer focus on the panel", async () => {
     const appStore = createAppStore();
     appStore.actions.setSidecarStatus("connected");
     const { container } = render(() => (
@@ -43,6 +43,7 @@ describe("SettingsStagePanel", () => {
     ));
     const panel = container.querySelector<HTMLElement>(".den-settings-panel")!;
     const first = screen.getByText("first");
+    await waitFor(() => expect(panel.dataset.boot).toBe("ready"));
 
     // WebKit never mouse-focuses buttons; the click focuses the tabindex=-1 panel.
     panel.focus();

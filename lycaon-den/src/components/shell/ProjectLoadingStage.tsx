@@ -18,15 +18,14 @@ export function ProjectLoadingStage(props: Props) {
     <section
       class="project-loading-stage"
       data-testid="project-loading-stage"
-      aria-busy={!failed()}
+      aria-busy={!failed() ? "true" : "false"}
       aria-live="polite"
       // Text descendants remain draggable.
       {...tauriDragRegionProps({ deep: true })}
     >
       <p class="project-loading-stage__title">{label()}</p>
       <p
-        class="project-loading-stage__hint"
-        classList={{ "project-loading-stage__hint--error": failed() }}
+        class={["project-loading-stage__hint", { "project-loading-stage__hint--error": failed() }]}
         role={failed() ? "alert" : undefined}
       >
         {props.hint ?? PROJECT_WORKSPACE_LOADING_HINT}

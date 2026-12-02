@@ -1,6 +1,11 @@
 package nativegen
 
-import "context"
+import (
+	"context"
+	"errors"
+
+	"github.com/lycaon/lycaon/internal/inference"
+)
 
 func (p *Runtime) acquire(ctx context.Context) (context.Context, func(), error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -56,4 +61,23 @@ func (p *Runtime) acquirePreparation(ctx context.Context) (context.Context, func
 		p.gate <- struct{}{}
 		p.admissionMu.Unlock()
 	}, true
+}
+
+var ErrBackgroundBusy = errors.New("native generation: background work yielded to a foreground request")
+
+func (p *Runtime) acquireRequest(ctx context.Context, priority inference.Priority) (context.Context, func(), error) {
+	if priority != inference.Background {
+		return p.acquire(ctx)
+	}
+	work, release, ok := p.acquirePreparation(ctx)
+	if ok {
+		return work, release, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if err := p.lifetime.Err(); err != nil {
+		return nil, nil, err
+	}
+	return nil, nil, ErrBackgroundBusy
 }

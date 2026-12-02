@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wea/tb06_sidecar_runner.py",
+  "cap": 1920,
+  "reason": "Attribution, restore, held editor edits and rewind share the live revision ledger and restart witnesses. Keep the held-edit settlement and rewind checks beside the scenario ownership that creates their saved evidence."
+}

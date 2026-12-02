@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 const (
@@ -29,13 +30,6 @@ var structuralEncodedBytes atomic.Int64
 
 // A spill has no path, so the block cache keys on this serial instead.
 var structuralSpillSerial atomic.Uint64
-
-// structuralSpilledBytes is how much encoded structure lives in spill files.
-var structuralSpilledBytes atomic.Int64
-
-// SpilledBytes reports disk held by spill files. They have no directory entry,
-// so a size walk of the cache tree misses them.
-func SpilledBytes() int64 { return structuralSpilledBytes.Load() }
 
 var (
 	errStructuralSegmentsClosed = errors.New("structural segments are closed")
@@ -56,8 +50,10 @@ type structuralSegments struct {
 	dir         string
 	memoryLimit int64
 	chunks      []structuralSegmentChunk
-	spill       *os.File
+	spill       *scratch.Extent
 	spillID     uint64
+	records     int64
+	escrow      *scratch.CatalogReservation
 	spillBuffer []byte
 	spillOffset int64
 	bytes       int64
@@ -114,16 +110,16 @@ func (s *structuralSegments) Append(ctx context.Context, body []byte) (uint64, e
 	}()
 	id := uint64(offset) + 1
 	if s.spill == nil && !s.appendMemoryLocked(record) {
-		if err := s.startSpillLocked(); err != nil {
+		if err := s.startSpillLocked(ctx); err != nil {
 			return 0, err
 		}
 	}
 	if s.spill != nil {
-		if err := s.appendSpillLocked(record); err != nil {
+		if err := s.appendSpillLocked(ctx, record); err != nil {
 			return 0, err
 		}
-		structuralSpilledBytes.Add(int64(len(record)))
 	}
+	s.records++
 	s.bytes += int64(len(record))
 	committed = true
 	return id, nil
@@ -154,29 +150,27 @@ func (s *structuralSegments) appendMemoryLocked(record []byte) bool {
 	return true
 }
 
-// The spill is unlinked at creation, so its descriptor is the only handle and a
-// killed process leaves nothing behind. That descriptor lives as long as the
-// segment, so open spills grow with the chain until compaction collapses it.
-func (s *structuralSegments) startSpillLocked() error {
-	file, err := createStructuralTempFile(s.dir, "structural-segments-*.tmp")
+// Spilled segments keep independent extent lifetimes within a shared backing file.
+func (s *structuralSegments) startSpillLocked(ctx context.Context) error {
+	file, err := s.escrow.NewExtent(s.dir, defaultTreeStorePolicy().maxBytes)
 	if err != nil {
 		return err
 	}
 	for _, chunk := range s.chunks {
-		if err := writeAll(file, chunk.body); err != nil {
+		if _, err := file.WriteContext(ctx, chunk.body); err != nil {
 			_ = file.Close()
 			return err
 		}
 	}
 	s.spill, s.spillID, s.chunks = file, structuralSpillSerial.Add(1), nil
-	structuralSpilledBytes.Add(s.bytes)
+	s.spillOffset = s.bytes
 	structuralResidentBytes.Add(-s.resident)
 	s.resident = 0
 	return nil
 }
 
 // Buffered append keeps page-sized writes off the filesystem syscall path.
-func (s *structuralSegments) appendSpillLocked(record []byte) error {
+func (s *structuralSegments) appendSpillLocked(ctx context.Context, record []byte) error {
 	if s.spillBuffer == nil {
 		capacity := min(int64(structuralSegmentChunkSize), s.memoryLimit)
 		if capacity >= int64(len(record)) && reserveStructuralResident(capacity) {
@@ -184,17 +178,18 @@ func (s *structuralSegments) appendSpillLocked(record []byte) error {
 			s.resident += capacity
 		}
 	}
-	if len(s.spillBuffer)+len(record) > cap(s.spillBuffer) {
-		if err := writeAllAt(s.spill, s.spillBuffer, s.spillOffset); err != nil {
+	if len(s.spillBuffer) > 0 && len(s.spillBuffer)+len(record) > cap(s.spillBuffer) {
+		if _, err := s.spill.WriteAtContext(ctx, s.spillBuffer, s.spillOffset); err != nil {
 			return err
 		}
+		s.spillOffset += int64(len(s.spillBuffer))
 		s.spillBuffer = s.spillBuffer[:0]
 	}
 	if len(s.spillBuffer) == 0 {
 		s.spillOffset = s.bytes
 	}
 	if len(record) > cap(s.spillBuffer) {
-		if err := writeAllAt(s.spill, record, s.bytes); err != nil {
+		if _, err := s.spill.WriteAtContext(ctx, record, s.bytes); err != nil {
 			return err
 		}
 		s.spillOffset += int64(len(record))
@@ -323,7 +318,7 @@ func (s *structuralSegments) Seal() error {
 	if err := s.flushSpillLocked(); err != nil {
 		return err
 	}
-	// A sealed spill keeps its descriptor, the only handle to an unlinked file.
+	// A sealed spill retains its logical extent until its final reader leaves.
 	// Its append buffer is dead, so that reservation returns to the shared pool.
 	// An unspilled segment still holds its chunks, so its reservation stands.
 	if s.spill != nil && s.spillBuffer != nil {
@@ -374,8 +369,7 @@ func (s *structuralSegments) Close() error {
 	if file == nil {
 		return nil
 	}
-	// Closing the last descriptor is what reclaims the bytes of an unlinked file.
-	structuralSpilledBytes.Add(-encoded)
+	// Release the segment cache before the raw pages can be assigned again.
 	clearStructuralSpillBlocks(spillID)
 	return file.Close()
 }
@@ -437,6 +431,7 @@ type structuralSegmentWriter struct {
 	memoryLimit int64
 	targetBytes int64
 	segments    map[uint32]*structuralSegment
+	escrow      *scratch.CatalogReservation
 	currentID   uint32
 	current     *structuralSegment
 	total       int64
@@ -514,6 +509,7 @@ func (w *structuralSegmentWriter) openSegmentLocked() error {
 	if err != nil {
 		return err
 	}
+	bytes.escrow = w.escrow
 	segment := &structuralSegment{bytes: bytes}
 	segment.retain()
 	w.currentID, w.current = id, segment

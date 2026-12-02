@@ -1,6 +1,7 @@
-import { createSignal } from "solid-js";
+import { clickAndCommit } from "../../test/tool-surface-fixture.ts";
+import { createSignal, flush, untrack } from "solid-js";
 import { expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor, within } from "@solidjs/testing-library";
+import { render, waitFor, within } from "@solidjs/testing-library";
 import type { CommandActivity, CommandProgramReceipt } from "../../api/types.ts";
 import type { ActivitySpanEntry } from "../../chat/transcript/projection/transcript-item-model.ts";
 import { clearCommandActivities, observeCommandActivity } from "../../chat/tool/command-activity-live.ts";
@@ -35,10 +36,11 @@ it("preserves group and row elements and expansion while later work arrives", as
   const [entries, setEntries] = createSignal([entry("read", "Exploring project files")]);
   const view = render(() => <CommandActivitySpan label="Running commands" entries={entries()} layout="chat" entryKey="command-groups-stability" renderToolEntry={part => <ToolPartShell part={part()} layout="chat"><span>Recorded detail</span></ToolPartShell>} />);
   const group = view.container.querySelector('[data-testid="activity-span-card"]')!;
-  fireEvent.click(disclosureToggle(group));
+  clickAndCommit(disclosureToggle(group));
   const row = group.querySelector('[data-testid="tool-part-card"]')!;
   await waitFor(() => expect(isDisclosureOpen(row)).toBe(true));
   setEntries([entry("read", "Exploring project files", "completed"), entry("build", "Running programs")]);
+  flush();
   expect(view.container.querySelectorAll('[data-testid="activity-span-card"]')).toHaveLength(1);
   expect(view.container.querySelector('[data-testid="activity-span-card"]')).toBe(group);
   expect(group.querySelector('[data-testid="tool-part-card"]')).toBe(row);
@@ -55,12 +57,15 @@ it("advances the span label only on a strict rank increase (AT-ACT-HEAD-01)", ()
   expect(sequence()).toBe("");
   expect(label()).toBe("Reading files");
   setEntries([entry("read", "Reading files", "completed", "inspect"), entry("search", "Searching codebase", "completed", "inspect")]);
+  flush();
   expect(sequence()).toBe("Reading files → Searching codebase");
   expect(label()).toBe("Reading files");
   setEntries([entry("read", "Reading files", "completed", "inspect"), entry("search", "Searching codebase", "completed", "inspect"), entry("map", "Mapping codebase", "completed", "inspect")]);
+  flush();
   expect(label()).toBe("Mapping codebase");
   expect(sequence()).toBe("Reading files → Searching codebase → Mapping codebase");
   setEntries(previous => [...previous, entry("again", "Reading files"), entry("build", "Running programs"), entry("test", "Running tests")]);
+  flush();
   expect(sequence()).toBe("Reading files → Searching codebase → Mapping codebase · +2");
 });
 
@@ -96,14 +101,15 @@ it.each([
   const headerSequence = () => span.querySelector(".den-activity-span-hint")?.textContent;
   const rows = () => Array.from(span.querySelectorAll('[data-testid="tool-part-card"]'));
   expect(span.getAttribute("data-status")).toBe("error");
-  expect(failureChip()?.textContent).toBe("16 failed");
-  expect(toggle.getAttribute("aria-label")).toContain("16 failed");
+  expect(failureChip()?.textContent).toBe("16 did not complete");
+  expect(toggle.getAttribute("aria-label")).toContain("16 did not complete");
   expect(headerSequence()).toBe("");
 
-  fireEvent.click(toggle);
+  clickAndCommit(toggle);
   const failedRows = rows();
   expect(failedRows).toHaveLength(16);
   setEntries([...attempts, entry("verification", group, "completed", "execute")]);
+  flush();
   expect(span.getAttribute("data-status")).toBe("done");
   expect(failureChip()).toBeNull();
   expect(toggle.getAttribute("aria-label")).toContain(formatActivityCountChip(entries(), 0, true));
@@ -118,8 +124,8 @@ it.each([
 
   try {
     await saveVerboseMode(true);
-    expect(failureChip()?.textContent).toBe("16 failed");
-    expect(toggle.getAttribute("aria-label")).toContain("16 failed");
+    expect(failureChip()?.textContent).toBe("16 did not complete");
+    expect(toggle.getAttribute("aria-label")).toContain("16 did not complete");
     expect(headerSequence()).toBe(sequence);
     expect(rows()).toHaveLength(17);
     expect(isDisclosureOpen(span)).toBe(true);
@@ -147,13 +153,13 @@ it.each([true, false])("opens an attached decision and every folded program rece
       renderToolEntry={part => <ToolPartCard part={part()} layout="chat" projectId="project" slots={{}} />}
     />);
     const group = view.getByTestId("activity-span-card");
-    fireEvent.click(disclosureToggle(group));
+    clickAndCommit(disclosureToggle(group));
     await waitFor(() => expect(isDisclosureOpen(view.getByTestId("action-card"))).toBe(true));
-    fireEvent.click(view.getByTestId("command-activity-decisions"));
+    clickAndCommit(view.getByTestId("command-activity-decisions"));
     expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ document: expect.objectContaining({
       content: { kind: "inline", text: expect.any(String) },
     }) }));
-    fireEvent.click(view.getByTestId("action-link-receipt"));
+    clickAndCommit(view.getByTestId("action-link-receipt"));
     expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ document: expect.objectContaining({
       content: { kind: "command_receipts", scopes: [
         { programId: "program-first", activityId: "first" }, { programId: "program-next", activityId: "next" },
@@ -180,13 +186,14 @@ it("keeps independently visible rows when a session's span remounts under a new 
   const original = render(() => span(entries, "original"));
   const rowKeys = (container: HTMLElement) => [...container.querySelectorAll("[data-activity-entry-key]")]
     .map(row => row.getAttribute("data-activity-entry-key"));
-  fireEvent.click(disclosureToggle(original.getByTestId("activity-span-card")));
+  clickAndCommit(disclosureToggle(original.getByTestId("activity-span-card")));
   expect(rowKeys(original.container)).toEqual(["second"]);
   setEntries([first, second]);
+  flush();
   expect(rowKeys(original.container)).toEqual(["second", "first"]);
   original.unmount();
   const remount = render(() => span(() => [first, second], "remount"));
-  fireEvent.click(disclosureToggle(remount.getByTestId("activity-span-card")));
+  clickAndCommit(disclosureToggle(remount.getByTestId("activity-span-card")));
   expect(rowKeys(remount.container)).toEqual(["second", "first"]);
 });
 
@@ -245,7 +252,7 @@ it("maintains read-row continuity and per-member Files receipts across live hand
           sessionId={sessionA}
           entryKey={key}
           renderToolEntry={part => {
-            const id = part().id;
+            const id = untrack(() => part().id, false);
             if (id === "assistant:call-a") leadMountCount += 1;
             renderedAccessors.set(id, part);
             return <ToolPartCard part={part()} layout="chat" projectId="project" slots={{}} />;
@@ -256,7 +263,7 @@ it("maintains read-row continuity and per-member Files receipts across live hand
     // Step 1: A settled.
     const view = mountSpan("handoff-initial");
     const group = view.getByTestId("activity-span-card");
-    fireEvent.click(disclosureToggle(group));
+    clickAndCommit(disclosureToggle(group));
     expect(rowKeys(view.container)).toEqual(["assistant:call-a"]);
     expect(renderedAccessors.get("assistant:call-a")?.().commandActivity?.calls.map(c => c.id)).toEqual([
       "assistant:call-a",
@@ -285,6 +292,7 @@ it("maintains read-row continuity and per-member Files receipts across live hand
       },
     });
     setEntries([readA, liveB]);
+    flush();
     expect(rowKeys(view.container)).toEqual(["assistant:call-a"]);
     expect(leadMountCount).toBe(1);
     expect(renderedAccessors.get("assistant:call-a")?.().commandActivity?.calls.map(c => c.id)).toEqual([
@@ -296,6 +304,7 @@ it("maintains read-row continuity and per-member Files receipts across live hand
     // Step 3: Clear live progress and deliver B settled with the same program and activity IDs.
     clearCommandActivities(sessionA);
     setEntries([readA, readB]);
+    flush();
     expect(rowKeys(view.container)).toEqual(["assistant:call-a"]);
     expect(leadMountCount).toBe(1);
     expect(renderedAccessors.get("assistant:call-a")?.().commandActivity?.calls.map(c => c.id)).toEqual([
@@ -307,10 +316,10 @@ it("maintains read-row continuity and per-member Files receipts across live hand
     // Remount in the same session after clearing live progress and open Files for the folded receipts.
     view.unmount();
     const remounted = mountSpan("handoff-remount");
-    fireEvent.click(disclosureToggle(remounted.getByTestId("activity-span-card")));
+    clickAndCommit(disclosureToggle(remounted.getByTestId("activity-span-card")));
     await waitFor(() => expect(isDisclosureOpen(remounted.getByTestId("action-card"))).toBe(true));
     expect(rowKeys(remounted.container)).toEqual(["assistant:call-a"]);
-    fireEvent.click(remounted.getByTestId("action-link-receipt"));
+    clickAndCommit(remounted.getByTestId("action-link-receipt"));
     expect(sink).toHaveBeenLastCalledWith(
       expect.objectContaining({
         document: expect.objectContaining({
@@ -344,26 +353,27 @@ it("maintains read-row continuity and per-member Files receipts across live hand
         />
       ));
     const outView = mountOut("out-initial");
-    fireEvent.click(disclosureToggle(outView.getByTestId("activity-span-card")));
+    clickAndCommit(disclosureToggle(outView.getByTestId("activity-span-card")));
     expect(rowKeys(outView.container)).toEqual(["assistant:call-b"]);
 
     setOutEntries([readA, readB]);
     clearCommandActivities(sessionOutOfOrder);
+    flush();
     expect(rowKeys(outView.container)).toEqual(["assistant:call-b", "assistant:call-a"]);
 
     outView.unmount();
     const outRemount = mountOut("out-remount");
-    fireEvent.click(disclosureToggle(outRemount.getByTestId("activity-span-card")));
+    clickAndCommit(disclosureToggle(outRemount.getByTestId("activity-span-card")));
     expect(rowKeys(outRemount.container)).toEqual(["assistant:call-b", "assistant:call-a"]);
 
     const cards = outRemount.getAllByTestId("action-card");
     expect(cards).toHaveLength(2);
 
     if (!isDisclosureOpen(cards[0]!)) {
-      fireEvent.click(disclosureToggle(cards[0]!));
+      clickAndCommit(disclosureToggle(cards[0]!));
     }
     const firstReceiptBtn = await waitFor(() => within(cards[0]!).getByTestId("action-link-receipt"));
-    fireEvent.click(firstReceiptBtn);
+    clickAndCommit(firstReceiptBtn);
     expect(sink).toHaveBeenLastCalledWith(
       expect.objectContaining({
         document: expect.objectContaining({
@@ -373,10 +383,10 @@ it("maintains read-row continuity and per-member Files receipts across live hand
     );
 
     if (!isDisclosureOpen(cards[1]!)) {
-      fireEvent.click(disclosureToggle(cards[1]!));
+      clickAndCommit(disclosureToggle(cards[1]!));
     }
     const secondReceiptBtn = await waitFor(() => within(cards[1]!).getByTestId("action-link-receipt"));
-    fireEvent.click(secondReceiptBtn);
+    clickAndCommit(secondReceiptBtn);
     expect(sink).toHaveBeenLastCalledWith(
       expect.objectContaining({
         document: expect.objectContaining({
@@ -388,6 +398,7 @@ it("maintains read-row continuity and per-member Files receipts across live hand
   } finally {
     clearCommandActivities(sessionA);
     clearCommandActivities(sessionOutOfOrder);
+    flush();
     unregister();
   }
 });

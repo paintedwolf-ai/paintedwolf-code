@@ -212,11 +212,15 @@ func TestAbortCheckpointErrorStillSettlesSessionIdle(t *testing.T) {
 }
 
 type deadlineAwareWorkerAbort struct {
-	calls atomic.Int32
+	calls          atomic.Int32
+	expiredOnEntry atomic.Bool
 }
 
 func (d *deadlineAwareWorkerAbort) AbortAllWorkers(ctx context.Context, _, _, _ string) error {
 	d.calls.Add(1)
+	if ctx.Err() != nil {
+		d.expiredOnEntry.Store(true)
+	}
 	<-ctx.Done()
 	return nil
 }
@@ -245,6 +249,9 @@ func TestAbortBoundsSlowWorkerReleaseWithTimeout(t *testing.T) {
 	}
 	if got := abort.calls.Load(); got != 2 {
 		t.Fatalf("AbortAllWorkers calls = %d, want 2", got)
+	}
+	if abort.expiredOnEntry.Load() {
+		t.Fatal("worker sweep started with an expired release context")
 	}
 	got, err := st.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "get session", err)

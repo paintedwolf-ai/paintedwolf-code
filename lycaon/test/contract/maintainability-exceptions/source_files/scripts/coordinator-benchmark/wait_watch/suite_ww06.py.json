@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wait_watch/suite_ww06.py",
+  "cap": 1028,
+  "reason": "The cold restart, stop fence and budget recovery slots share the same live sidecar harness. Keep restart confirmation, persisted-delivery checks, and teardown beside the scenarios."
+}

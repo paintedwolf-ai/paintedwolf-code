@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -61,22 +62,18 @@ func (s *Service) ApplyModelPolicy(ctx context.Context, scope SettingsScope, pro
 	if scope == SettingsScopeGlobal {
 		patch = initialCoordinatorPatch(overlay, patch)
 	}
-	previousThinking := overlay.ThinkingOverrides
+	previous := overlay
 	overlay = applyPolicyPatch(overlay, patch)
 	if err := validatePolicyShape(overlay); err != nil {
 		return &PolicyValidationError{Err: err}
 	}
-	effective, err := s.Policy.effectiveWithOverlay(scope, overlay)
-	if err != nil {
-		return &PolicyValidationError{Err: err}
-	}
 	if patch.Coordinator != nil || patch.Lite != nil || patch.AgentPool != nil {
-		if err := s.ValidatePolicyModels(ctx, effective); err != nil {
+		if err := s.validateNewAssignments(ctx, previous, overlay); err != nil {
 			return &PolicyValidationError{Err: err}
 		}
 	}
 	if patch.ThinkingOverrides != nil {
-		if err := s.validateThinkingPolicy(ctx, *patch.ThinkingOverrides, previousThinking); err != nil {
+		if err := s.validateThinkingPolicy(ctx, *patch.ThinkingOverrides, previous.ThinkingOverrides); err != nil {
 			return &PolicyValidationError{Err: err}
 		}
 	}
@@ -190,10 +187,11 @@ func providerEntryOf(e CatalogEntry) ProviderEntry {
 	entry := ProviderEntry{
 		ID: e.ID, Kind: e.Kind, Label: e.Label, BaseURL: e.BaseURL, EndpointStyle: e.EndpointStyle,
 		APIKeyEnv: e.APIKeyEnv, RequiresAPIKey: e.LocalRequiresAPIKey(), AmbientAuth: e.AmbientAuth,
-		Models: append([]modelinfo.Entry(nil), e.Models...), LocalFree: e.LocalFree,
+		Models: append([]modelinfo.Entry(nil), e.Models...), LocalFree: e.LocalFree, MaxConcurrentRequests: e.MaxConcurrentRequests,
 		SecretScreenTrust: e.SecretScreenTrust, SecretScreenTrustOperation: e.SecretScreenTrustOperation,
-		Platforms:        append([]string(nil), e.Platforms...),
-		RejectionReasons: e.LocalRejectionReasons(),
+		Platforms:                   append([]string(nil), e.Platforms...),
+		RejectionReasons:            e.LocalRejectionReasons(),
+		AdaptiveOrchestrationEffort: e.LocalAdaptiveOrchestrationEffort,
 	}
 	if e.HTTPRetryOverride {
 		retry := e.HTTPRetry.Clone()
@@ -293,9 +291,10 @@ func (s *Service) restoreProvider(id string, entry CatalogEntry, existed bool) e
 		ID: entry.ID, Kind: entry.Kind, Label: entry.Label, BaseURL: entry.BaseURL,
 		EndpointStyle: entry.EndpointStyle, APIKeyEnv: entry.APIKeyEnv,
 		RequiresAPIKey: &requires, AmbientAuth: entry.AmbientAuth,
-		Models: entry.Models, LocalFree: entry.LocalFree,
+		Models: entry.Models, LocalFree: entry.LocalFree, MaxConcurrentRequests: entry.MaxConcurrentRequests,
 		Platforms: entry.Platforms, HTTPRetryOverride: httpRetryOverride,
-		RejectionReasons: entry.LocalRejectionReasons(),
+		RejectionReasons:            entry.LocalRejectionReasons(),
+		AdaptiveOrchestrationEffort: entry.LocalAdaptiveOrchestrationEffort,
 	})
 }
 
@@ -451,18 +450,32 @@ func (s *Service) unassignableModelError(kind string, ref ModelRef, resolved mer
 }
 
 // ValidatePolicyModels verifies every policy assignment.
-func (s *Service) ValidatePolicyModels(ctx context.Context, p ModelPolicy) error {
+func (s *Service) ValidatePolicyModels(ctx context.Context, policy ModelPolicy) error {
+	return s.validateNewAssignments(ctx, ModelPolicy{}, policy)
+}
+
+func (s *Service) validateNewAssignments(ctx context.Context, previous, updated ModelPolicy) error {
 	check := func(ref ModelRef, role string) error {
-		return s.ValidateModelRef(ctx, ref, role)
+		if err := s.ValidateModelRef(ctx, ref, role); err != nil {
+			return fmt.Errorf("%s assignment: %w", role, err)
+		}
+		return nil
 	}
-	if err := check(p.Coordinator, PolicySlotCoordinator); err != nil {
-		return err
+	if updated.Coordinator != previous.Coordinator {
+		if err := check(updated.Coordinator, PolicySlotCoordinator); err != nil {
+			return err
+		}
 	}
-	if err := check(p.Lite, PolicySlotLite); err != nil {
-		return err
+	if updated.Lite != previous.Lite {
+		if err := check(updated.Lite, PolicySlotLite); err != nil {
+			return err
+		}
 	}
-	for _, m := range p.AgentPool.Models {
-		if err := check(m, PolicySlotAgentPool); err != nil {
+	for _, ref := range updated.AgentPool.Models {
+		if slices.Contains(previous.AgentPool.Models, ref) {
+			continue
+		}
+		if err := check(ref, PolicySlotAgentPool); err != nil {
 			return err
 		}
 	}

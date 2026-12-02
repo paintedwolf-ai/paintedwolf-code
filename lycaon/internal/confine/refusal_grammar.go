@@ -34,6 +34,8 @@ type kernelRefusal struct {
 	Operation string
 	Target    string
 	Count     int
+	// CreatesDirectory is supplied by the Linux syscall supervisor.
+	CreatesDirectory bool
 	// Truncated reports a target the kernel cut short.
 	Truncated bool
 }

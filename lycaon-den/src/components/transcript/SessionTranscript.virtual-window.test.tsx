@@ -4,7 +4,7 @@ import { effectiveTextScale } from "../../platform/desktop/accessibility-text-si
 import { transcriptLayoutRevision } from "../../chat/transcript/layout/transcript-layout-revision.ts";
 import { resetSessionTranscriptChatTest } from "./session-transcript-chat-test-harness.ts";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, waitFor } from "@solidjs/testing-library";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
@@ -254,6 +254,7 @@ describe("SessionTranscript virtual window", () => {
     motion.tail.setTailPin(() => true);
     try {
       setTranscriptSpacing({ ...DEFAULT_TRANSCRIPT_SPACING, messageGap: 2 });
+      flush();
       expect(schedule).not.toHaveBeenCalled();
       expect(notify).toHaveBeenCalledOnce();
     } finally {

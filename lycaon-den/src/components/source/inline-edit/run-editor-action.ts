@@ -18,6 +18,7 @@ import { wordAtPos } from "../../../files/editor/editor-symbol-target.ts";
 import {
   cancelInlineEdit,
   closeInlineEdit,
+  finishInlineEdit,
   inlineEditOpen,
   inlineEditRenameScope,
   openInlineEdit,
@@ -232,8 +233,7 @@ export async function submitInlineEditPanel(
         instruction,
         symbol,
       });
-      setInlineEditRunning(false);
-      closeInlineEdit();
+      finishInlineEdit();
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         cancelInlineEdit();
@@ -251,8 +251,7 @@ export async function submitInlineEditPanel(
       scope: open.scope,
       instruction,
     });
-    setInlineEditRunning(false);
-    closeInlineEdit();
+    finishInlineEdit();
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
       cancelInlineEdit();

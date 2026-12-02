@@ -89,15 +89,6 @@ func HostSubdir(dataDir, projectID, rel string) (string, error) {
 	return dir, nil
 }
 
-// RemoveHostDataDir best-effort deletes projects/{projectID} under the data dir.
-func RemoveHostDataDir(dataDir, projectID string) error {
-	dir := HostDataDir(dataDir, projectID)
-	if dir == "" {
-		return nil
-	}
-	return bloblifecycle.RemoveTree(filepath.Dir(filepath.Dir(dir)), dir)
-}
-
 // PathKeyedHostDataDir returns a stable host-data tree for a workspace path when
 // no project_id is available (e.g. code_scans keyed by canonical_path).
 func PathKeyedHostDataDir(dataDir, workspacePath string) string {

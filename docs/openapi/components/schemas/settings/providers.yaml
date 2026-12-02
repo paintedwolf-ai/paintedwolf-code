@@ -67,6 +67,11 @@ components:
             key is the only way in. Setting requires_api_key false on an
             instance of such a kind selects the ambient chain — there is no
             separate credential-mode field.
+        max_concurrent_requests:
+          type: [integer, "null"]
+          minimum: 1
+          x-go-type: "*int"
+          description: Generation concurrency override. An omitted override uses the provider default.
         secret_screen_trusted:
           type: boolean
           description: >
@@ -390,6 +395,11 @@ components:
           x-go-pointer: true
           type: boolean
           description: Whether this AI provider needs an API key. Omit to take the kind's default.
+        max_concurrent_requests:
+          type: [integer, "null"]
+          minimum: 1
+          x-go-type: "*int"
+          description: Generation concurrency override. An omitted override uses the provider default.
         secret_screen_trusted:
           x-go-pointer: true
           type: boolean
@@ -420,6 +430,11 @@ components:
           x-go-pointer: true
           type: [boolean, "null"]
           description: Whether this AI provider needs an API key. Null inherits the provider kind default.
+        max_concurrent_requests:
+          type: [integer, "null"]
+          minimum: 1
+          x-go-type: "*int"
+          description: Generation concurrency override. An omitted override uses the provider default.
         secret_screen_trusted:
           x-go-pointer: true
           type: [boolean, "null"]

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -30,20 +29,21 @@ const (
 // WorkerCompletionReport is structured worker finish metadata.
 // The host supplies changed files and resolved citations.
 type WorkerCompletionReport struct {
-	CoverageGaps        []api.WorkerCoverageGap  `json:"coverage_gaps,omitempty"`
-	CoverageReview      *api.CoverageReview      `json:"coverage_review,omitempty"`
-	Verification        *verification.Assessment `json:"verification,omitempty"`
-	DeclaredLegStatus   string                   `json:"declared_leg_status,omitempty"`
-	LegStatus           string                   `json:"leg_status"`
-	FilesModified       []string                 `json:"files_modified,omitempty"`
-	ObjectivesMet       []string                 `json:"objectives_met,omitempty"`
-	RemainingRisk       []string                 `json:"remaining_risk,omitempty"`
-	SuggestedNextTask   string                   `json:"suggested_next_task,omitempty"`
-	Brief               string                   `json:"brief,omitempty"`
-	Findings            []WorkerFinding          `json:"findings,omitempty"`
-	CitedURLs           []string                 `json:"cited_urls,omitempty"`
-	CitedResults        []string                 `json:"cited_results,omitempty"`
-	EvidenceObligations []EvidenceObligation     `json:"evidence_obligations,omitempty"`
+	CoverageGaps        []api.WorkerCoverageGap        `json:"coverage_gaps,omitempty"`
+	CoverageReview      *api.CoverageReview            `json:"coverage_review,omitempty"`
+	Verification        *verification.Assessment       `json:"verification,omitempty"`
+	DeclaredLegStatus   string                         `json:"declared_leg_status,omitempty"`
+	LegStatus           string                         `json:"leg_status"`
+	FilesModified       []string                       `json:"files_modified,omitempty"`
+	ObjectivesMet       []string                       `json:"objectives_met,omitempty"`
+	RemainingRisk       []string                       `json:"remaining_risk,omitempty"`
+	SuggestedNextTask   string                         `json:"suggested_next_task,omitempty"`
+	Brief               string                         `json:"brief,omitempty"`
+	FindingDispositions []api.WorkerFindingDisposition `json:"finding_dispositions,omitempty"`
+	Findings            []WorkerFinding                `json:"findings,omitempty"`
+	CitedURLs           []string                       `json:"cited_urls,omitempty"`
+	CitedResults        []string                       `json:"cited_results,omitempty"`
+	EvidenceObligations []EvidenceObligation           `json:"evidence_obligations,omitempty"`
 }
 
 const (
@@ -153,6 +153,10 @@ func decodeWorkerCompletionReport(candidate string) (WorkerCompletionReport, boo
 	if err := json.Unmarshal([]byte(candidate), &report); err != nil {
 		return WorkerCompletionReport{}, false
 	}
+	report.FindingDispositions = nil
+	for i := range report.Findings {
+		report.Findings[i].Cite = ""
+	}
 	report.FilesModified = nil
 	report.EvidenceObligations = nil
 	report.Normalize()
@@ -189,7 +193,9 @@ func (r *WorkerCompletionReport) normalizeListsAndLeg() {
 	r.FilesModified = normalizeReportStringList(r.FilesModified, 0)
 	r.ObjectivesMet = normalizeReportStringList(r.ObjectivesMet, 0)
 	r.RemainingRisk = normalizeReportStringList(r.RemainingRisk, 0)
-	r.Findings = normalizeFindings(r.Findings, 0)
+	if r.FindingDispositions == nil {
+		r.Findings, r.FindingDispositions = normalizeFindings(r.Findings)
+	}
 	r.CitedURLs = normalizeReportStringList(r.CitedURLs, 0)
 	r.CitedResults = normalizeReportStringList(r.CitedResults, 0)
 	r.EvidenceObligations = normalizeEvidenceObligations(r.EvidenceObligations)
@@ -220,13 +226,15 @@ func normalizeEvidenceObligations(in []EvidenceObligation) []EvidenceObligation 
 	return out
 }
 
-func normalizeFindings(in []WorkerFinding, max int) []WorkerFinding {
+func normalizeFindings(in []WorkerFinding) ([]WorkerFinding, []api.WorkerFindingDisposition) {
 	if len(in) == 0 {
-		return nil
+		return nil, nil
 	}
-	seen := map[string]struct{}{}
+	seen := make(map[WorkerFinding]int)
+	rows := make([]api.WorkerFindingDisposition, 0, len(in))
 	var out []WorkerFinding
-	for _, item := range in {
+	for index, item := range in {
+		row := api.WorkerFindingDisposition{SubmittedRow: index + 1}
 		item.Path = strings.TrimSpace(item.Path)
 		item.Evidence = strings.TrimSpace(item.Evidence)
 		item.Excerpt = strings.TrimSpace(item.Excerpt)
@@ -239,20 +247,25 @@ func normalizeFindings(in []WorkerFinding, max int) []WorkerFinding {
 		} else {
 			item.Severity = "" // only vulnerability claims carry a band
 		}
+		// Cite is assigned by the host after evidence validation.
+		key := item
+		key.Cite = ""
 		if item.Path == "" && item.Note == "" {
-			continue
+			row.Disposition = "invalid"
+			row.Reason = "missing_claim_text"
+		} else if retained, ok := seen[key]; ok {
+			row.Disposition = "equivalent"
+			row.RetainedRow = retained
+			row.Reason = "equivalent_finding"
+		} else {
+			out = append(out, item)
+			row.Disposition = "accepted"
+			row.RetainedRow = len(out)
+			seen[key] = len(out)
 		}
-		key := item.Path + "|" + item.Evidence + "|" + strconv.Itoa(item.Line) + "|" + item.Excerpt + "|" + item.Claim
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, item)
-		if max > 0 && len(out) >= max {
-			break
-		}
+		rows = append(rows, row)
 	}
-	return out
+	return out, rows
 }
 
 func normalizeFindingClaim(claim string) string {
@@ -466,7 +479,7 @@ func (r WorkerCompletionReport) ParentReport() WorkerCompletionReport {
 	r.RemainingRisk = parentReportNarrativeList(r.RemainingRisk)
 	r.CitedURLs = normalizeReportStringList(r.CitedURLs, maxReportListItems)
 	r.CitedResults = normalizeReportStringList(r.CitedResults, maxReportListItems)
-	r.Findings = normalizeFindings(r.Findings, maxReportListItems)
+	r.Findings = append([]WorkerFinding(nil), r.Findings[:min(len(r.Findings), maxReportListItems)]...)
 	for i := range r.Findings {
 		r.Findings[i].Note = runeclamp.Fit(r.Findings[i].Note, maxFindingNoteChars)
 		if r.Findings[i].Cite != "" {

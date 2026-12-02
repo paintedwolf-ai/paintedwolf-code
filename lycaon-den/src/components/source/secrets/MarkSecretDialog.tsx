@@ -1,6 +1,6 @@
 import { ChromeDragSurface } from "../../shell/ChromeDragSurface.tsx";
 import { PreparedSurface } from "../../primitives/PreparedSurface.tsx";
-import { Show, createResource, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import { Scrollport } from "../../primitives/Scrollport.tsx";
 import type { SecretMarkPreview } from "../../../api/types.ts";
@@ -45,23 +45,45 @@ export function MarkSecretDialog(props: Props) {
     props.onClose();
   };
 
-  const [previewResource] = createResource(
-    () => {
-      const target = props.target;
-      return target ? { target, trim: trim() } : null;
+  type Preview = {
+    target: MarkSecretTarget;
+    trim: boolean;
+    value?: SecretMarkPreview;
+    error?: unknown;
+  };
+  const [previewResult, setPreviewResult] = createSignal<Preview>();
+  createEffect(
+    () => props.target ? { target: props.target, trim: trim() } : undefined,
+    request => {
+      if (!request) {
+        setPreviewResult(undefined);
+        return;
+      }
+      let current = true;
+      void Promise.resolve().then(() => request.target.preview(request.trim)).then(
+        value => { if (current) setPreviewResult({ ...request, value }); },
+        error => { if (current) setPreviewResult({ ...request, error }); },
+      );
+      return () => { current = false; };
     },
-    async (args) => args.target.preview(args.trim),
   );
-  // Guard the throwing resource accessor so preview errors stay in this sheet.
-  const previewError = () => previewResource.error;
-  const preview = () =>
-    previewResource.error === undefined ? previewResource() : undefined;
+  const resultForTarget = () => {
+    const result = previewResult();
+    return result?.target === props.target ? result : undefined;
+  };
+  const settledPreview = () => {
+    const result = resultForTarget();
+    return result?.trim === trim() ? result : undefined;
+  };
+  const previewError = () => settledPreview()?.error;
+  const preview = () => resultForTarget()?.value;
+  const previewReady = () => props.target == null || settledPreview() !== undefined;
 
   const canSubmit = () =>
     !submitting() &&
     name().trim().length > 0 &&
     purpose().trim().length > 0 &&
-    preview()?.eligible === true;
+    settledPreview()?.value?.eligible === true;
 
   const submit = async () => {
     const target = props.target;
@@ -113,7 +135,7 @@ export function MarkSecretDialog(props: Props) {
                 </Show>
               </p>
 
-              <PreparedSurface name="secret-preview" ready={() => !previewResource.loading}>
+              <PreparedSurface name="secret-preview" ready={previewReady}>
               <Scrollport class="den-dialog__body" contentClass="flex flex-col gap-3 pt-1 pb-4">
                 <div class="den-mark-secret__receipt" data-testid="mark-secret-receipt">
                   <Show

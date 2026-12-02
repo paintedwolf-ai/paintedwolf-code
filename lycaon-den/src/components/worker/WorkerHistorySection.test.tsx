@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkerHistoryResponse, WorkerTask } from "../../api/types.ts";
 import {
@@ -237,7 +237,7 @@ describe("WorkerHistorySection", () => {
     const toggle = await screen.findByTestId("worker-round-summary-toggle-1");
     expect(requestBriefing).not.toHaveBeenCalled();
 
-    fireEvent.click(toggle);
+    flush(() => fireEvent.click(toggle));
     time += BRIEFING_DEBOUNCE_MS;
     for (const [id, timer] of [...timers]) {
       if (timer.at <= time) {

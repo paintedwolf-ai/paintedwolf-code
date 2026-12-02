@@ -1,4 +1,4 @@
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { createStageTabRail } from "./stage-tab-rail.ts";
 
@@ -46,12 +46,16 @@ describe("stage tab rail selection", () => {
       dispose = d;
       return createStageTabRail<string>(facts, stage);
     });
+    flush();
     return { rail, setFacts, setStage, dispose };
   }
 
   it("keeps the selected tab while the same stage shows the same session", () => {
-    const { rail, dispose } = mount();
+    const { rail, setFacts, dispose } = mount();
     rail.selectTab("git");
+    flush();
+    setFacts({ ...offScreen });
+    flush();
     expect(rail.openTab()).toBe("git");
     dispose();
   });
@@ -60,6 +64,7 @@ describe("stage tab rail selection", () => {
     const { rail, setStage, dispose } = mount();
     rail.selectTab("git");
     setStage("search");
+    flush();
     expect(rail.openTab()).toBeNull();
     dispose();
   });
@@ -68,8 +73,11 @@ describe("stage tab rail selection", () => {
     const { rail, setFacts, dispose } = mount();
     rail.selectTab("progress");
     setFacts({ ...offScreen, conversationShown: true });
+    flush();
     expect(rail.sessionId()).toBeNull();
+    expect(rail.openTab()).toBeNull();
     setFacts(offScreen);
+    flush();
     expect(rail.sessionId()).toBe("s1");
     expect(rail.openTab()).toBeNull();
     dispose();
@@ -79,6 +87,7 @@ describe("stage tab rail selection", () => {
     const { rail, setFacts, dispose } = mount();
     rail.selectTab("workers");
     setFacts({ ...offScreen, presentedSessionId: "s2", boundSessionId: "s2" });
+    flush();
     expect(rail.sessionId()).toBe("s2");
     expect(rail.openTab()).toBeNull();
     dispose();

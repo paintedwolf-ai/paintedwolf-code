@@ -1,6 +1,6 @@
 import { sourceEffectFixture } from "../source/source-effect-fixture.ts";
 import { cleanup, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SourceComparison, SourceWalkEffect } from "../../api/types.ts";
 import { ReviewWalkContext } from "./ReviewWalkContext.tsx";
@@ -254,6 +254,7 @@ describe("ReviewWalkContext", () => {
     expect(screen.queryByText("src/old-b.ts")).toBeNull();
 
     setStep(second);
+    flush();
 
     expect(screen.getByTestId("review-walk-path").textContent).toBe("src/b.ts");
     expect(screen.getByTestId("review-walk-turn").textContent).toBe("9");

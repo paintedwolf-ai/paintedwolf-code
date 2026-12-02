@@ -3,6 +3,8 @@ package llm
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,9 +13,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -43,7 +47,7 @@ func TestRegistryReadsDoNotWaitForRebuildDiscovery(t *testing.T) {
 
 	yaml := "providers:\n  - id: ollama\n    kind: ollama\n    base_url: " + server.URL + "/v1\n    api_key_env: \"\"\n    models: []\n" + MinimalShipHTTPRetryYAML
 	catalog := mustCatalogCloneShipToLocal(t, yaml)
-	registry, err := NewRegistry(t.Context(), catalog, credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age")), nil)
+	registry, err := fixtureRegistry(t, catalog, credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age")), nil)
 	if err == nil {
 		registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	}
@@ -84,7 +88,7 @@ func TestRefreshModelsRechecksAmbientProvider(t *testing.T) {
 	t.Cleanup(server.Close)
 	yaml := "providers:\n  - id: ambient\n    kind: openai-compatible\n    base_url: " + server.URL + "/v1\n    api_key_env: \"\"\n    ambient_auth: test-chain\n    models:\n      - id: model\n" + MinimalShipHTTPRetryYAML
 	catalog := mustCatalogCloneShipToLocal(t, yaml)
-	registry, err := NewRegistry(t.Context(), catalog, credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age")), nil)
+	registry, err := fixtureRegistry(t, catalog, credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age")), nil)
 	if err == nil {
 		registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	}
@@ -123,7 +127,7 @@ func TestEnsureConfiguredRecoversWhenAmbientCredentialsAppear(t *testing.T) {
       - id: google/test-model
 ` + MinimalShipHTTPRetryYAML
 	catalog := mustCatalogCloneShipToLocal(t, yaml)
-	registry, err := NewRegistry(t.Context(), catalog, credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age")), nil)
+	registry, err := fixtureRegistry(t, catalog, credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age")), nil)
 	if err == nil {
 		registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	}
@@ -157,7 +161,7 @@ func TestEffectiveModelsDoesNotRepeatCachedDiscoveryFailure(t *testing.T) {
 	catalog := mustCatalogCloneShipToLocal(t, yaml)
 	credentials := credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age"))
 	testutil.FailErr(t, "store credential", credentials.Set("hosted", "secret"))
-	registry, err := NewRegistry(t.Context(), catalog, credentials, nil)
+	registry, err := fixtureRegistry(t, catalog, credentials, nil)
 	if err == nil {
 		registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	}
@@ -199,5 +203,60 @@ func TestRegistryUnwiredScreenRefusesEveryRequest(t *testing.T) {
 	testutil.FailErr(t, "get explicitly screened provider", err)
 	if _, ok := provider.(*lifecycleProvider); !ok {
 		t.Fatal("screen installation lost lifecycle wrapper")
+	}
+}
+
+// Keep the server alive so only provider retirement can close the connection.
+func TestRegistryClosePreservesActiveProviderResponseAndRetiresItsSocket(t *testing.T) {
+	started, release, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"intact"},"finish_reason":"stop"}]}`)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			close(closed)
+		}
+	}
+	server.Start()
+	defer server.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	p := openaicompat.New("fixture", server.URL, "", nil)
+	reg := &Registry{}
+	reg.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+		Providers: map[string]modelcall.Provider{"fixture": wrapProviderIfDebug(p)},
+	}))
+	done := make(chan error, 1)
+	go func() {
+		reply, err := p.Complete(t.Context(), modelcall.CompletionRequest{Model: "fixture"})
+		if err == nil && reply.Content != "intact" {
+			err = fmt.Errorf("content = %q", reply.Content)
+		}
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("provider did not reach loopback server")
+	}
+	testutil.FailErr(t, "close registry", reg.Close(t.Context()))
+	close(release)
+	select {
+	case err := <-done:
+		testutil.FailErr(t, "finish active request", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("active request did not finish")
+	}
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("retired provider retained idle socket")
 	}
 }

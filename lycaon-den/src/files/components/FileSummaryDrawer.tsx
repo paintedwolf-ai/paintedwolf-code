@@ -1,10 +1,8 @@
 import {
   Show,
-  batch,
   createEffect,
   createMemo,
   createSignal,
-  onCleanup,
   untrack,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
@@ -86,7 +84,7 @@ function persistHeight(value: number): void {
 
 export function FileSummaryDrawer(props: Props) {
   const projectId = () => props.projectId.trim();
-  const [open, setOpen] = createSignal(openByProject.get(projectId()) ?? false);
+  const [open, setOpen] = createSignal(openByProject.get(untrack(projectId)) ?? false);
   const [height, setHeight] = createSignal(storedHeight());
   const [view, setView] = createSignal<FileSummaryView | null>(null);
   const [lastSettledView, setLastSettledView] =
@@ -147,21 +145,24 @@ export function FileSummaryDrawer(props: Props) {
   const retainingView = () => busy() && viewSettled(view());
   const panelLoading = () => busy() && !retainingView();
 
-  createEffect(() => {
-    if (!fileSummariesSettingKnown() || !fileSummariesEnabled()) {
+  createEffect(() => ({
+    enabled: fileSummariesSettingKnown() && fileSummariesEnabled(),
+    id: projectId(),
+    selection: props.selection,
+    client: props.client,
+    requestedManual: manualRequest(),
+    open: open(),
+  }), ({ enabled, id, selection, client, requestedManual, open }) => {
+    if (!enabled) {
       setDrawerOpen(false);
       setView(null);
       setLastSettledView(null);
       setActiveLoad(null);
       return;
     }
-    const id = projectId();
-    const selection = props.selection;
-    const client = props.client;
-    const requestedManual = manualRequest();
     if (untrack(view)?.projectId !== id) setView(null);
     if (untrack(lastSettledView)?.projectId !== id) setLastSettledView(null);
-    if (!open()) {
+    if (!open) {
       setActiveLoad(null);
       return;
     }
@@ -221,10 +222,8 @@ export function FileSummaryDrawer(props: Props) {
     const receive = (value: LiveFileBriefing) => {
       if (cancelled) return;
       if (briefingSettled(value)) {
-        batch(() => {
-          showView(id, identity, target, selection.contextLabel, value);
-          setActiveLoad(null);
-        });
+        showView(id, identity, target, selection.contextLabel, value);
+        setActiveLoad(null);
         return;
       }
       setActiveLoad({
@@ -279,19 +278,17 @@ export function FileSummaryDrawer(props: Props) {
       } catch (requestError) {
         if (!cancelled) {
           const current = untrack(view);
-          batch(() => {
-            showView(
-              id,
-              identity,
-              target,
-              selection.contextLabel,
-              current?.identity === identity ? current.summary : null,
-              requestError instanceof Error
-                ? requestError.message
-                : "Could not summarize this file.",
-            );
-            setActiveLoad(null);
-          });
+          showView(
+            id,
+            identity,
+            target,
+            selection.contextLabel,
+            current?.identity === identity ? current.summary : null,
+            requestError instanceof Error
+              ? requestError.message
+              : "Could not summarize this file.",
+          );
+          setActiveLoad(null);
         }
       }
     };
@@ -308,11 +305,11 @@ export function FileSummaryDrawer(props: Props) {
     });
 
     void request(manual ? "manual" : "automatic");
-    onCleanup(() => {
+    return () => {
       cancelled = true;
       unsubscribe();
       resync();
-    });
+    };
   });
 
   const maximumHeight = () =>
@@ -378,7 +375,7 @@ export function FileSummaryDrawer(props: Props) {
         <button
           type="button"
           class="den-file-summary-drawer__bar"
-          aria-expanded={open()}
+          aria-expanded={open() ? "true" : "false"}
           aria-controls="file-summary-drawer-content"
           data-testid="file-summary-toggle"
           onClick={() => setDrawerOpen(!open())}
@@ -395,7 +392,7 @@ export function FileSummaryDrawer(props: Props) {
             class="den-file-summary-drawer__body"
             contentClass="den-file-summary-drawer__content"
             data-testid="file-summary-scroll"
-            aria-busy={busy() ? true : undefined}
+            aria-busy={busy() ? "true" : undefined}
           >
             <Show when={retainingView() ? activeLoad() : null} keyed>
               {(loading) => (

@@ -1,5 +1,5 @@
 import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SourceWalkResponse } from "../../api/types.ts";
 import { invokeCommand } from "../../shortcuts/dispatcher.ts";
@@ -81,6 +81,7 @@ describe("diffs page command routing", () => {
     const [shown, setShown] = createSignal<"a" | "b">("b");
     const { a, b } = await mountPair(["a", "b"], shown);
     setShown("a");
+    flush();
     const before = b.textContent;
 
     invokeCommand("files.diffToggleCollapse");

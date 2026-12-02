@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wea/runner.py",
+  "cap": 1141,
+  "reason": "The campaign driver and its control tracks share sidecar startup, model admission, receipt extraction and cleanup. The authority control observes the same driver contracts as the product cases."
+}

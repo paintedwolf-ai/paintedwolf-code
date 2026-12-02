@@ -3,7 +3,7 @@
  * them from here, so its summary is the same whether or not its rows are mounted.
  */
 
-import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { fileEditFoldFingerprint, fileEditLineStat, type FileEditFold, type FileEditLineStat } from "./file-edit-fold.ts";
 import { fileEditReader } from "./file-edit-reader.ts";
@@ -23,20 +23,29 @@ export function createFoldNetStats(
   const requested = new Set<string>();
   let disposed = false;
   onCleanup(() => { disposed = true; });
-  createEffect(() => {
-    const client = getLycaonClient();
-    const project = projectId();
-    const session = sessionId();
-    if (!client || !project || !session) return;
-    for (const fold of folds()) {
-      const key = fileEditFoldFingerprint(fold);
-      if (!foldNeedsMeasuredNet(fold) || requested.has(key)) continue;
-      requested.add(key);
-      void fileEditReader(client, project, session, fold).summary().then(
-        (stat) => { if (!disposed) setStats((previous) => new Map(previous).set(key, stat)); },
-        (cause) => { if (!disposed) setError(cause); },
-      );
-    }
-  });
+  createEffect(
+    () => {
+      const client = getLycaonClient();
+      const project = projectId();
+      const session = sessionId();
+      if (!client || !project || !session) return;
+      const measurements = folds().filter(foldNeedsMeasuredNet).map((fold) => ({
+        fold, key: fileEditFoldFingerprint(fold),
+      }));
+      return { client, project, session, measurements };
+    },
+    (input) => {
+      if (!input) return;
+      const { client, project, session, measurements } = input;
+      for (const { fold, key } of measurements) {
+        if (requested.has(key)) continue;
+        requested.add(key);
+        void untrack(() => fileEditReader(client, project, session, fold).summary(), false).then(
+          (stat) => { if (!disposed) setStats((previous) => new Map(previous).set(key, stat)); },
+          (cause) => { if (!disposed) setError(cause); },
+        );
+      }
+    },
+  );
   return { stats, error };
 }

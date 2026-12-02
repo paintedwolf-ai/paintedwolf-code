@@ -1,10 +1,16 @@
 package sessions
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,7 +42,7 @@ func TestCredentialEvidenceWaitersCancelWithoutReleasingActiveCapture(t *testing
 		run  func(context.Context) error
 	}{
 		{"provider", func(ctx context.Context) error {
-			_, err := runtime.ModelScreeningValues(ctx, "proj-1", "chat")
+			_, err := runtime.ModelScreeningValuesForWait(ctx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "chat"})
 			return err
 		}},
 		{"tool", func(ctx context.Context) error { return awaitCredentials(ctx, files) }},
@@ -96,6 +102,10 @@ func TestCredentialIndexShutdownCancelsAndDrainsAdmittedWork(t *testing.T) {
 }
 
 func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *testing.T) {
+	var buildLogs credentialBuildLog
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buildLogs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
@@ -148,9 +158,13 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 		testutil.Receive(t, "credential waiter resumes waiting", armed)
 		return result, opened
 	}
+	observed := make(chan tools.CredentialRootWait, 3)
 	screen := func(id string) func(context.Context) error {
 		return func(ctx context.Context) error {
-			_, err := securityRuntime.ModelScreeningValues(ctx, "proj-1", id)
+			_, err := securityRuntime.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
+				ProjectID: "proj-1", SessionID: id,
+				ObserveRootWait: func(wait tools.CredentialRootWait) { observed <- wait },
+			})
 			return err
 		}
 	}
@@ -166,6 +180,7 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	briefingCtx, cancelBriefing := context.WithCancel(t.Context())
 	defer cancelBriefing()
 	briefingDone, briefingLease := startWaiter(briefingCtx, screen("briefing"))
+	now.Store(epoch.Add(10 * time.Millisecond).UnixNano())
 	cancelBriefing()
 	if err := testutil.Receive(t, "cancel briefing admission", briefingDone); !errors.Is(err, context.Canceled) {
 		t.Fatalf("briefing admission = %v, want caller cancellation", err)
@@ -174,6 +189,11 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 		t.Fatalf("briefing closed the wrong activity: %+v", closed)
 	}
 	activity.none(t)
+	want := tools.CredentialRootWait{RootID: "r1", Duration: 10 * time.Millisecond, Failed: true}
+	if got := testutil.Receive(t, "canceled root wait observation", observed); got != want {
+		t.Fatalf("root wait = %+v, want %+v", got, want)
+	}
+	buildLogs.assertBuildPasses(t, 0)
 
 	release()
 	testutil.FailErr(t, "foreground admission", testutil.Receive(t, "foreground evidence", modelDone))
@@ -188,10 +208,22 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	}
 	activity.none(t)
 	assertCredentialEvidencePasses(t, files, 1)
+	buildLogs.assertBuildPasses(t, 1)
+	want.Failed = false
+	if got := testutil.Receive(t, "settled root wait observation", observed); got != want {
+		t.Fatalf("root wait = %+v, want %+v", got, want)
+	}
+	testutil.FailErr(t, "reuse ready evidence", screen("ready")(t.Context()))
+	select {
+	case got := <-observed:
+		t.Fatalf("ready root produced a wait record: %+v", got)
+	default:
+	}
 
-	now.Store(epoch.Add(repochange.CoverageRevalidationInterval).UnixNano())
+	now.Add(int64(repochange.CoverageRevalidationInterval))
 	testutil.FailErr(t, "reconcile expired incomplete coverage", awaitCredentials(t.Context(), files))
 	assertCredentialEvidencePasses(t, files, 2)
+	buildLogs.assertBuildPasses(t, 2)
 }
 
 func assertCredentialEvidencePasses(t *testing.T, files *credentialFiles, want int) {
@@ -201,5 +233,106 @@ func assertCredentialEvidencePasses(t *testing.T, files *credentialFiles, want i
 	files.index.mu.Unlock()
 	if got != want || len(files.harvest.FileValues("proj-1")) != 1 {
 		t.Fatalf("index completed %d passes with %d bindings, want %d passes and one binding", got, len(files.harvest.FileValues("proj-1")), want)
+	}
+}
+
+type credentialBuildLog struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (l *credentialBuildLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buffer.Write(p)
+}
+
+func (l *credentialBuildLog) assertBuildPasses(t *testing.T, want int) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if bytes.Contains(l.buffer.Bytes(), []byte("fixture-credential-334455")) {
+		t.Fatal("credential build log contains a credential value")
+	}
+	count := 0
+	for _, line := range bytes.Split(bytes.TrimSpace(l.buffer.Bytes()), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var record struct {
+			Phase       string `json:"phase"`
+			RootID      string `json:"root_id"`
+			Directories int    `json:"directories_visited"`
+			Files       int    `json:"credential_files_read"`
+			Full        bool   `json:"full"`
+			Failed      bool   `json:"failed"`
+		}
+		testutil.FailErr(t, "decode credential build log", json.Unmarshal(line, &record))
+		if record.Phase != "credential_build" {
+			continue
+		}
+		count++
+		if record.RootID != "r1" || record.Directories != 2 || record.Files != 1 || !record.Full || record.Failed {
+			t.Fatalf("unexpected credential build: %+v", record)
+		}
+	}
+	if count != want {
+		t.Fatalf("credential build records = %d, want %d", count, want)
+	}
+}
+
+func TestCredentialCoverageDeniedAcrossConsumers(t *testing.T) {
+	files := credentialFilesFixture(t)
+	root := attachCredentialRoot(t, files)
+	hidden := filepath.Join(root, "private-fixture")
+	testutil.FailErr(t, "create private directory", os.Mkdir(hidden, 0700))
+	testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(hidden, ".env"), []byte("TOKEN=sample-restored-3258"), 0600))
+	testutil.FailErr(t, "deny fixture", os.Chmod(hidden, 0))
+	t.Cleanup(func() { _ = os.Chmod(hidden, 0700) })
+	if _, err := os.ReadDir(hidden); !errors.Is(err, os.ErrPermission) {
+		t.Skip("test identity can read mode-zero directories")
+	}
+	var scans atomic.Int32
+	files.index.onScan = func(string, string) { scans.Add(1) }
+	rt := &security.Runtime{CredentialFiles: files}
+	registry := tools.NewDefaultRegistry()
+	calls := 0
+	testutil.FailErr(t, "register counter", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) { calls++; return "ok", nil }))
+	executor := toolexecution.NewExecutor(nil, registry, "implement")
+	invoke := func(id string) error {
+		_, err := executor.Invoke(t.Context(), "wait", map[string]any{}, tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: id, ToolCallID: id, Agent: "implement"},
+			Effects:  tools.InvocationEffects{CredentialFiles: files}})
+		return err
+	}
+	for _, id := range []string{"manual", "auxiliary"} {
+		_, err := rt.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: id})
+		var issue *projectroot.CoverageIssue
+		if !errors.As(err, &issue) || strings.Contains(err.Error(), "private-fixture") || !strings.Contains(err.Error(), "narrower") {
+			t.Fatalf("coverage cause = %v", err)
+		}
+		if got := files.CredentialScreeningIssue("proj-1", "r1", root); got != issue.Error() {
+			t.Fatalf("root status = %q, admission = %q", got, issue.Error())
+		}
+		if err := invoke(id); err == nil {
+			t.Fatal("dependent tool admitted during incomplete coverage")
+		}
+	}
+	if calls != 0 || scans.Load() != 1 {
+		t.Fatalf("incomplete coverage dispatched %d tools, performed %d scans", calls, scans.Load())
+	}
+	testutil.FailErr(t, "seed healthy project", files.queries.CreateProject(t.Context(), db.CreateProjectParams{ID: "healthy", CreatedAt: "2026-01-01", LastOpenedAt: "2026-01-01"}))
+	healthy := t.TempDir()
+	testutil.FailErr(t, "attach healthy project", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{ID: "healthy-root", ProjectID: "healthy", Path: healthy, Label: "healthy", IsPrimary: 1, AddedAt: "2026-01-01", Kind: "attached"}))
+	if _, err := rt.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "healthy", SessionID: "clean"}); err != nil {
+		t.Fatalf("healthy attached project affected: %v", err)
+	}
+	testutil.FailErr(t, "restore permission", os.Chmod(hidden, 0700))
+	testutil.FailErr(t, "readmit tool", invoke("restored"))
+	if calls != 1 || scans.Load() != 3 || files.CredentialScreeningIssue("proj-1", "r1", root) != "" {
+		t.Fatalf("revalidated state: calls=%d scans=%d", calls, scans.Load())
+	}
+	if got := files.harvest.FileValues("proj-1"); len(got) != 1 || got[0].Secret() != "sample-restored-3258" {
+		t.Fatalf("restored scope omitted protected evidence")
 	}
 }

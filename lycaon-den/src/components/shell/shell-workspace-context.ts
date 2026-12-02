@@ -179,7 +179,9 @@ export function createShellWorkspaceContext({ activeProjectId, presentedChat,
   };
   createEffect(() => {
     const entry = sourceReturn();
-    if (entry && entry.projectId !== activeProjectId()) clearSourceReturn();
+    return entry != null && entry.projectId !== activeProjectId();
+  }, (crossedProject) => {
+    if (crossedProject) clearSourceReturn();
   });
 
   /** Back chrome for the Shell's reserved titlebar band. */
@@ -199,7 +201,7 @@ export function createShellWorkspaceContext({ activeProjectId, presentedChat,
       ? null
       : backFor(stage, `${stage}-back`);
 
-  createEffect(() => setCurrentWorkspaceContexts(shownWorkspaceContexts()));
+  createEffect(shownWorkspaceContexts, setCurrentWorkspaceContexts);
 
   return { shownWorkspaceContexts, backFor, sourceBack, titlebarBack, stageBack, stageTabs };
 }

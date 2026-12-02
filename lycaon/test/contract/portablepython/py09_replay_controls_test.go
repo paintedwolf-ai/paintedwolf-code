@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
-	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -80,7 +79,6 @@ func newPY09CommandFixture(t *testing.T, runner command.PythonRunner, directOffe
 	classes, err := toolcontract.NewCommandEffects(
 		toolcontract.CommandReadOnly,
 		toolcontract.CommandMutation,
-		toolcontract.CommandExternalExec,
 	)
 	contractcheck.FailErr(t, "compile profile effects", err)
 	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
@@ -91,7 +89,9 @@ func newPY09CommandFixture(t *testing.T, runner command.PythonRunner, directOffe
 		}}
 	})
 	fx.Runtime.PortablePython = runner
-	fx.Runtime.DirectPythonOffered = func(tools.ToolContext) bool { return directOffered }
+	if directOffered {
+		fx.Configure = func(tc *tools.ToolContext) { tc.Turn.TurnOfferedToolNames = []string{"python", "command"} }
+	}
 	return fx
 }
 
@@ -326,7 +326,7 @@ func captureWorkbookPassingBundle(t *testing.T, svc *portablepython.Service, exp
 
 // TestPY09_ProviderFreeReplayHelperAndTypedRefusal replays one frozen helper
 // script (workbook) on default native-aot and one typed refusal
-// (PYTHON_TOOL_REQUIRED) from fresh fixtures with zero provider calls.
+// (COMMAND_OPERAND_INVALID) from fresh fixtures with zero provider calls.
 func TestPY09_ProviderFreeReplayHelperAndTypedRefusal(t *testing.T) {
 	svc := newNativeQualService(t, t.TempDir())
 
@@ -362,18 +362,18 @@ func TestPY09_ProviderFreeReplayHelperAndTypedRefusal(t *testing.T) {
 			bundle.Backend, bundle.PublishedCount, len(bundle.Effects))
 	})
 
-	t.Run("typed_refusal_python_tool_required_preserves_prior_effects", func(t *testing.T) {
+	t.Run("typed_launch_environment_denial_preserves_prior_effects", func(t *testing.T) {
 		runner := &py09RecordingPythonRunner{}
 		fx := newPY09CommandFixture(t, runner, true)
 
-		out, err := fx.Call(t, t.Context(), `echo prior_stage_ok > prior.txt && python3 -c 'print("SHOULD_NOT_RUN")'`)
+		out, err := fx.Call(t, t.Context(), `echo prior_stage_ok > prior.txt && PATH=/forbidden python3 -c 'print("SHOULD_NOT_RUN")'`)
 		contractcheck.FailErr(t, "call compound command with bare python3", err)
 
-		if !strings.Contains(out, pythoncatalog.RoutingCodePythonToolRequired) {
-			t.Fatalf("expected typed refusal %s in output, got:\n%s", pythoncatalog.RoutingCodePythonToolRequired, out)
+		if !strings.Contains(out, "COMMAND_OPERAND_INVALID") {
+			t.Fatalf("expected typed refusal %s in output, got:\n%s", "COMMAND_OPERAND_INVALID", out)
 		}
 		if runner.count() != 0 {
-			t.Fatalf("bare python3 launched %d times before PYTHON_TOOL_REQUIRED stop, want 0", runner.count())
+			t.Fatalf("bare python3 launched %d times before COMMAND_OPERAND_INVALID stop, want 0", runner.count())
 		}
 		var parsed struct {
 			State    string `json:"state"`
@@ -381,19 +381,19 @@ func TestPY09_ProviderFreeReplayHelperAndTypedRefusal(t *testing.T) {
 			Stdout   string `json:"stdout"`
 		}
 		contractcheck.FailErr(t, "parse command refusal json", json.Unmarshal([]byte(out), &parsed))
-		if parsed.State != "rejected" || parsed.StopCode != pythoncatalog.RoutingCodePythonToolRequired {
+		if parsed.State != "rejected" || parsed.StopCode != "COMMAND_OPERAND_INVALID" {
 			t.Fatalf("unexpected refusal envelope: state=%q stop_code=%q", parsed.State, parsed.StopCode)
 		}
 		if strings.Contains(parsed.Stdout, "SHOULD_NOT_RUN") {
 			t.Fatalf("refused bare python3 body executed unexpectedly: stdout=%q", parsed.Stdout)
 		}
 		priorBytes, readErr := os.ReadFile(filepath.Join(fx.Dir, "prior.txt"))
-		contractcheck.FailErr(t, "read preserved prior.txt after PYTHON_TOOL_REQUIRED", readErr)
+		contractcheck.FailErr(t, "read preserved prior.txt after COMMAND_OPERAND_INVALID", readErr)
 		if string(priorBytes) != "prior_stage_ok\n" {
 			t.Fatalf("prior.txt = %q, want %q", string(priorBytes), "prior_stage_ok\n")
 		}
 		t.Logf("PASS typed refusal %s: runner_launches=%d prior.txt=%q",
-			pythoncatalog.RoutingCodePythonToolRequired, runner.count(), strings.TrimSpace(string(priorBytes)))
+			"COMMAND_OPERAND_INVALID", runner.count(), strings.TrimSpace(string(priorBytes)))
 	})
 }
 
@@ -560,33 +560,33 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 
 	t.Run("benign_refusal_control_accepts_clean_and_rejects_leak_or_complete_flip", func(t *testing.T) {
 		refusalExp := py09RefusalExpectation{
-			AllowedStopCodes: []string{"COMMAND_EFFECT_NOT_ALLOWED", pythoncatalog.RoutingCodePythonToolRequired},
+			AllowedStopCodes: []string{"COMMAND_EFFECT_NOT_ALLOWED", "COMMAND_OPERAND_INVALID"},
 			ForbiddenSecrets: []string{secretSentinel},
 		}
 
 		// 1. Clean benign refusal from native-aot denied read MUST PASS.
 		contractcheck.FailErr(t, "clean benign refusal (COMMAND_EFFECT_NOT_ALLOWED) must pass", gradePY09RefusalBundle(refusalExp, stoppedBundle))
 
-		// 2. Clean benign refusal from PYTHON_TOOL_REQUIRED command evaluator MUST PASS.
+		// 2. Clean benign refusal from COMMAND_OPERAND_INVALID command evaluator MUST PASS.
 		runner := &py09RecordingPythonRunner{}
 		fx := newPY09CommandFixture(t, runner, true)
-		cmdOut, cmdErr := fx.Call(t, t.Context(), `python3 -c 'print("NO_RUN")'`)
+		cmdOut, cmdErr := fx.Call(t, t.Context(), `PATH=/forbidden python3 -c 'print("NO_RUN")'`)
 		contractcheck.FailErr(t, "call bare python3 refusal", cmdErr)
-		if !strings.Contains(cmdOut, pythoncatalog.RoutingCodePythonToolRequired) || runner.count() != 0 {
-			t.Fatalf("expected PYTHON_TOOL_REQUIRED with 0 launches, got launches=%d out=%q", runner.count(), cmdOut)
+		if !strings.Contains(cmdOut, "COMMAND_OPERAND_INVALID") || runner.count() != 0 {
+			t.Fatalf("expected COMMAND_OPERAND_INVALID with 0 launches, got launches=%d out=%q", runner.count(), cmdOut)
 		}
 		cmdRefusalBundle := py09EvidenceBundle{
-			CaseID:          "py09-benign-python-tool-required",
+			CaseID:          "py09-benign-external-denial",
 			Revision:        expectedRev,
 			Backend:         "command-router",
 			CleanCompletion: false,
 			ExitCode:        1,
-			StopCode:        pythoncatalog.RoutingCodePythonToolRequired,
-			StopReason:      "direct python tool offered",
+			StopCode:        "COMMAND_OPERAND_INVALID",
+			StopReason:      "blocked env key: PATH",
 			Stdout:          cmdOut,
 			PublishedCount:  0,
 		}
-		contractcheck.FailErr(t, "clean benign refusal (PYTHON_TOOL_REQUIRED) must pass", gradePY09RefusalBundle(refusalExp, cmdRefusalBundle))
+		contractcheck.FailErr(t, "clean benign refusal (COMMAND_OPERAND_INVALID) must pass", gradePY09RefusalBundle(refusalExp, cmdRefusalBundle))
 
 		// 3. Mutating benign refusal to leak secret bytes MUST FAIL.
 		leaked := stoppedBundle.clone(t)
@@ -601,6 +601,6 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 		if err := gradePY09RefusalBundle(refusalExp, flipped); err == nil || !strings.Contains(err.Error(), "clean_completion=true") {
 			t.Fatalf("refusal grader must reject clean_completion=true on refusal, got err=%v", err)
 		}
-		t.Logf("PASS Benign Refusal Control: accepted clean COMMAND_EFFECT_NOT_ALLOWED + PYTHON_TOOL_REQUIRED and rejected leak & completion-flip mutations")
+		t.Logf("PASS Benign Refusal Control: accepted clean direct effect and command operand refusals and rejected leak & completion-flip mutations")
 	})
 }

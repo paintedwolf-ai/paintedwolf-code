@@ -320,3 +320,22 @@ fn capped_headers_and_cancel_do_not_inject_tokens_or_leak_envelope_state() {
     while runner.advance(3).unwrap().generated_tokens == 0 {}
     assert_eq!(runner.active.as_ref().unwrap().last_token, Some(20));
 }
+
+#[test]
+fn large_valid_output_survives_both_old_limits() {
+    let mut runner = Executor::new(Fake::default(), 32768, 128, vec![1, 106], vec![]).unwrap();
+    let mut request = request(1);
+    request.max_new_tokens = MAX_OUTPUT_TOKENS;
+    let mut samples = VecDeque::from(vec![20; 5000]);
+    samples.push_back(106);
+    runner.backend.samples = samples;
+    runner.begin(request, None, Envelope::fixture()).unwrap();
+    loop {
+        let step = runner.advance(1).unwrap();
+        if let Some(stop) = step.stop_reason {
+            assert_eq!(stop, StopReason::Eos);
+            assert_eq!(step.generated_tokens, 5001);
+            break;
+        }
+    }
+}

@@ -11,15 +11,18 @@ import { resolveFontSelection } from "../../fonts/font-catalog.ts";
 import type { DenFontRole } from "../../fonts/font-catalog.generated.ts";
 import { patchAppearancePrefs } from "./appearance-state.ts";
 
-const [uiFont, setUiFont] = createSignal(resolveFontSelection("ui", undefined));
-const [monoFont, setMonoFont] = createSignal(resolveFontSelection("mono", undefined));
+let currentFonts = resolveFontPrefs();
+const [fontVersion, bumpFontVersion] = createSignal(0);
 
 export function fontSelection(role: DenFontRole): string {
-  return role === "mono" ? monoFont() : uiFont();
+  fontVersion();
+  return currentFonts[role];
 }
 
-function selections(): Record<DenFontRole, string> {
-  return { ui: uiFont(), mono: monoFont() };
+function updateFontSelections(next: Record<DenFontRole, string>): void {
+  if (next.ui === currentFonts.ui && next.mono === currentFonts.mono) return;
+  currentFonts = next;
+  bumpFontVersion(value => value + 1);
 }
 
 export function resolveFontPrefs(
@@ -33,22 +36,20 @@ export function resolveFontPrefs(
 
 export function syncFontPrefsFromSnapshot(): void {
   const resolved = resolveFontPrefs(getAppStateSnapshot().appearance);
-  setUiFont(resolved.ui);
-  setMonoFont(resolved.mono);
-  applyFonts();
+  updateFontSelections(resolved);
+  applyFonts(resolved);
 }
 
 /** Applies fonts and records the resulting boot paint. */
-function applyFonts(): void {
-  applyFontSelections(selections());
-  warmFontSelections(selections());
-  rememberBootFonts(selections());
+function applyFonts(next: Record<DenFontRole, string>): void {
+  applyFontSelections(next);
+  warmFontSelections(next);
+  rememberBootFonts(next);
 }
 
 async function persist(next: Record<DenFontRole, string>): Promise<void> {
-  setUiFont(next.ui);
-  setMonoFont(next.mono);
-  applyFonts();
+  updateFontSelections(next);
+  applyFonts(next);
   await patchAppearancePrefs({
     uiFont: next.ui,
     monoFont: next.mono,
@@ -59,12 +60,10 @@ export async function setFontSelection(
   role: DenFontRole,
   selection: string,
 ): Promise<void> {
-  await persist({ ...selections(), [role]: selection });
+  await persist({ ...currentFonts, [role]: selection });
 }
 
 /** Test-only preference reset. */
 export function resetFontPrefsForTests(prefs?: DenAppearancePrefs): void {
-  const resolved = resolveFontPrefs(prefs);
-  setUiFont(resolved.ui);
-  setMonoFont(resolved.mono);
+  updateFontSelections(resolveFontPrefs(prefs));
 }

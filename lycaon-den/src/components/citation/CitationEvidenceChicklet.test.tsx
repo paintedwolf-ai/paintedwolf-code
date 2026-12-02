@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { disclosureToggle, isDisclosureOpen, expectSameCollapsedFace } from "../../test/transcript-disclosure-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
@@ -26,7 +27,7 @@ describe("CitationEvidenceChicklet", () => {
     const details = screen.getByTestId("citation-evidence-chicklet") as HTMLElement;
     expect(isDisclosureOpen(details)).toBe(false);
 
-    disclosureToggle(details).click();
+    flush(() => disclosureToggle(details).click());
     expect(isDisclosureOpen(details)).toBe(true);
     expect(screen.getByTestId("citation-grounding-panel")).toBeTruthy();
     expect(screen.getByText("Path citations")).toBeTruthy();
@@ -75,13 +76,15 @@ describe("CitationEvidenceChicklet", () => {
       return animation;
     });
 
-    summary.click();
+    flush(() => summary.click());
+    await Promise.resolve();
     expect(isDisclosureOpen(details)).toBe(true);
     expect(details.dataset.animating).toBe("true");
     expect(details.style.overflow).toBe("hidden");
-    expect(details.style.clipPath).toBe(
-      `inset(0 round ${details.style.borderRadius})`,
-    );
+    const expectedClip = document.createElement("div").style;
+    expectedClip.clipPath = `inset(0 round ${details.style.borderRadius})`;
+    expect(expectedClip.clipPath).not.toBe("");
+    expect(details.style.clipPath).toBe(expectedClip.clipPath);
     expect(details.animate).toHaveBeenLastCalledWith(
       { height: ["24px", "180px"] },
       expect.objectContaining({ duration: 240, fill: "forwards" }),
@@ -93,7 +96,8 @@ describe("CitationEvidenceChicklet", () => {
     );
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-    summary.click();
+    flush(() => summary.click());
+    await Promise.resolve();
     expect(isDisclosureOpen(details)).toBe(true);
     expect(details.dataset.closing).toBe("true");
     expect(details.dataset.animating).toBe("true");
@@ -183,4 +187,19 @@ describe("CitationEvidenceChicklet under the WebKitGTK AT-SPI workaround", () =>
       return { card: () => view.container.querySelector('[data-testid="citation-evidence-chicklet"]'), unmount: view.unmount };
     });
   });
+});
+
+it("keeps an observed inspection basis visible when citations are optional and after reopen", () => {
+  const grounding = { traced: true, evidence_optional: true, inspection_basis: {} };
+  const first = render(() => <CitationEvidenceChicklet grounding={grounding} />);
+  expect(screen.getByText("No new sources inspected")).toBeTruthy();
+  first.unmount();
+  const reopened = render(() => <CitationEvidenceChicklet grounding={JSON.parse(JSON.stringify({
+    ...grounding, inspection_basis: { inspected: [{ path: "code.go", line: 1, line_end: 151, kind: "read" }] },
+  }))} />);
+  expect(screen.getByText("Sources inspected this turn")).toBeTruthy();
+  expect(screen.getByText("code.go:1–151")).toBeTruthy();
+  reopened.unmount();
+  render(() => <CitationEvidenceChicklet grounding={{ traced:true,evidence_optional:true }} />);
+  expect(screen.queryByText("No new sources inspected")).toBeNull();
 });

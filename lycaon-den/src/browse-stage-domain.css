@@ -281,6 +281,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+.den-browse-segmented.den-browse-segmented--compact {
+  flex-wrap: nowrap;
+  padding: 2px;
+}
+
+.den-browse-segmented--compact .den-browse-segment {
+  padding: 2px 8px;
+  font-size: var(--text-den-compact);
+}
+
 /* Settings rows hold one line, so this track overflows rather than wrapping. */
 .den-settings-segmented.den-browse-segmented {
   flex-wrap: nowrap;

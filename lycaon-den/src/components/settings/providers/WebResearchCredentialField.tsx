@@ -45,9 +45,8 @@ export function WebResearchCredentialField(props: Props) {
           <span class="den-settings-provider-key-label">
             <span>API key</span>
             <span
-              class="den-settings-provider-status"
-              classList={{ "den-settings-warn": rejected() || missing() }}
-              data-configured={!rejected() && !missing()}
+              class={["den-settings-provider-status", { "den-settings-warn": rejected() || missing() }]}
+              data-configured={String(!rejected() && !missing())}
               data-testid={`web-research-key-status-${props.meta.id}`}
             >
               {credentialStatus()}

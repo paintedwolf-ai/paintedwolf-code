@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal, untrack } from "solid-js";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DenSelect } from "../../primitives/DenSelect.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
@@ -114,19 +114,15 @@ export function EditorSettingsPanel() {
   const [detectedEditors, setDetectedEditors] = createSignal<LoadState<FoundEditor[] | null>>(
     unloaded(),
   );
-  createEffect(() => {
-    if (ready()) return;
-    void (async () => {
-      await loadSharedAppState();
-      syncEditorPrefsFromSnapshot();
-      syncExternalOpenPrefsFromSnapshot();
-      try {
-        setDetectedEditors(loaded(hostSharesDevice() ? await detectEditors() : null));
-      } catch (err) {
-        setDetectedEditors(loadFailed<FoundEditor[] | null>(err));
-      }
-      setReady(true);
-    })();
+  void loadSharedAppState().then(async () => {
+    syncEditorPrefsFromSnapshot();
+    syncExternalOpenPrefsFromSnapshot();
+    try {
+      setDetectedEditors(loaded(hostSharesDevice() ? await detectEditors() : null));
+    } catch (err) {
+      setDetectedEditors(loadFailed<FoundEditor[] | null>(err));
+    }
+    setReady(true);
   });
 
   const prefs = () => externalOpenPrefs();
@@ -168,14 +164,14 @@ export function EditorSettingsPanel() {
   const fontFamilyIsCustom = () => !editorFontIsGuaranteed(editorFontFamilyPref());
 
   // Unsaved custom values keep the field open.
-  const [customFontOpen, setCustomFontOpen] = createSignal(fontFamilyIsCustom());
+  const [customFontOpen, setCustomFontOpen] = createSignal(untrack(fontFamilyIsCustom));
   const showCustomFont = () => customFontOpen() || fontFamilyIsCustom();
   const fontFamilySelectValue = () =>
     showCustomFont() ? "custom" : editorFontFamilyPref();
 
   // Preference updates leave the active draft intact.
   const [customFont, setCustomFont] = createSignal(
-    fontFamilyIsCustom() ? editorFontFamilyPref() : "",
+    untrack(() => fontFamilyIsCustom() ? editorFontFamilyPref() : ""),
   );
 
   // Bundled fonts need no runtime probe.

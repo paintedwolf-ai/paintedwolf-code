@@ -486,7 +486,7 @@ func (p *skillCaseProducer) Run(ctx context.Context, site, recipient, id string,
 	}
 	tracker.ObserveConditions(renderRecipient, occurrenceRecipient)
 	tracker.SetCase(id)
-	restore := tracker.Install()
+	ctx, restore := tracker.ScopeTemplateRecording(ctx)
 	_, err = RenderSkill(ctx, sk, vars)
 	restore()
 	if err != nil {

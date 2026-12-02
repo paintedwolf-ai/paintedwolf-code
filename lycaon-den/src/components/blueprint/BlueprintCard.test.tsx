@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
 import type { BlueprintMeta } from "../../api/types.ts";
@@ -83,9 +84,11 @@ describe("BlueprintCard", () => {
   it("opens the revise form in place of the decision", () => {
     const handlers = renderCard();
     screen.getByTestId("blueprint-revise").click();
+    flush();
     const input = screen.getByTestId("blueprint-revise-input") as HTMLTextAreaElement;
     input.value = "tighten the scope";
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    flush();
     screen.getByTestId("blueprint-revise-send").click();
     expect(handlers.onRevise).toHaveBeenCalledWith("tighten the scope");
   });
@@ -170,6 +173,7 @@ describe("BlueprintCard", () => {
     );
     expect(screen.queryByTestId("blueprint-card-body")).toBeNull();
     screen.getByTestId("blueprint-card-toggle").click();
+    flush();
     expect(screen.getByTestId("blueprint-card-body")).toBeTruthy();
   });
 

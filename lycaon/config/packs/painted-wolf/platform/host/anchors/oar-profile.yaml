@@ -304,6 +304,10 @@ host_facts:
    type: bool
  - name: paintedwolf.tool_is_delegation
    type: bool
+ - name: paintedwolf.tool_is_python
+   type: bool
+ - name: paintedwolf.tool_is_program
+   type: bool
  - name: paintedwolf.tool_is_task
    type: bool
  - name: paintedwolf.tool_payload_chunkable

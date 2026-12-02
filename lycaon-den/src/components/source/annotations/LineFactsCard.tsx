@@ -1,4 +1,4 @@
-import { createEffect, createMemo, For, Show } from "solid-js";
+import { createEffect, For, Show } from "solid-js";
 import { AnchoredSurface } from "../../primitives/AnchoredSurface.tsx";
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import type { LineFacts, LineFactRow } from "./line-facts.ts";
@@ -22,15 +22,18 @@ type Props = {
 export function LineFactsCard(props: Props) {
   let surface: HTMLDivElement | undefined;
   const rows = () => [...(surface?.querySelectorAll<HTMLButtonElement>(".files-line-facts__row") ?? [])];
-  const entryLine = createMemo(() => props.state?.enter ? props.state.line : null);
-  createEffect(() => {
-    const line = entryLine();
-    if (line == null) return;
-    // Keyboard entry also focuses a card that is already positioned.
-    queueMicrotask(() => {
-      if (entryLine() === line && !surface?.contains(document.activeElement)) rows()[0]?.focus({ preventScroll: true });
-    });
-  });
+  createEffect(
+    () => props.state?.enter ? props.state.line : null,
+    line => {
+      if (line == null) return;
+      // Keyboard entry also focuses a card that is already positioned.
+      let active = true;
+      queueMicrotask(() => {
+        if (active && !surface?.contains(document.activeElement)) rows()[0]?.focus({ preventScroll: true });
+      });
+      return () => { active = false; };
+    },
+  );
   return <ShowLatest when={props.state}>{state => (
     <AnchoredSurface
       ref={element => { surface = element; }}
@@ -86,26 +89,22 @@ export function LineFactsCard(props: Props) {
                   </Show>
                 )}
               </Show>
-              <For each={sectionRows().map(row => row.key)}>{key => {
-                const initial = sectionRows().find(item => item.key === key);
-                if (!initial) return null;
-                const row = () => sectionRows().find(item => item.key === key) ?? initial;
-                return (
+              <For each={sectionRows()} keyed={item => item.key}>{row => (
                 <button type="button" class="files-line-facts__row" onClick={() => props.onActivate(row(), state().line)}>
-                  <span class="files-line-facts__swatch" classList={{ "files-line-facts__swatch--finding": row().target.kind === "finding" }}
+                  <span class={["files-line-facts__swatch", { "files-line-facts__swatch--finding": row().target.kind === "finding" }]}
                     style={{ "--line-fact-color": row().color ?? "color-mix(in srgb, var(--den-text-muted) 55%, var(--den-background))" }} aria-hidden="true" />
                   <span class="files-line-facts__main">
                     <span class="files-line-facts__who" data-tip={row().title} data-tip-when-clipped>{row().title}</span>
-                    <span class="files-line-facts__fact" classList={{ "files-line-facts__fact--waiting": row().waiting }}>
-                      {row().fact}<Show when={row().when}>{when => ` · ${when()}`}</Show><Show when={row().tool}> · <span class="files-line-facts__tool">{row().tool}</span></Show>
+                    <span class={["files-line-facts__fact", { "files-line-facts__fact--waiting": row().waiting }]}>
+                      {row().fact}<Show when={row().when} keyed>{when => ` · ${when}`}</Show><Show when={row().tool}> · <span class="files-line-facts__tool">{row().tool}</span></Show>
                     </span>
                   </span>
-                  <span class="files-line-facts__go" classList={{ "files-line-facts__go--waiting": row().waiting }}>
+                  <span class={["files-line-facts__go", { "files-line-facts__go--waiting": row().waiting }]}>
                     {row().target.kind === "finding" ? "Open finding" : row().target.kind === "worker" ? "Show worker" : row().waiting ? "Review" : "Open in chat"}
                     <span aria-hidden="true">›</span>
                   </span>
                 </button>
-              ); }}</For>
+              )}</For>
             </section>
             </Show>;
           }}</For>

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type {
   CostSummary,
@@ -420,6 +420,7 @@ describe("ProjectCostView", () => {
     await screen.findByTestId("project-cost-kpis");
     expect(costStore.state.liveConsumers).toBe(1);
     setPresence("idle");
+    flush();
     expect(costStore.state.liveConsumers).toBe(0);
     const calls = client.getProjectCostReport.mock.calls.length;
     costStore.emitInvalidated();

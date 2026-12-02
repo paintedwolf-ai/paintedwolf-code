@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import "../../test/document-outbox-fixture.ts";
 import { PROJECT, ROOTS, loadedBuffer, resetProjectFilesViewTest, filesViewTestFakes, PROJECT_SOURCE_IDENTITY } from "./project-files-view-test-harness.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -135,6 +136,7 @@ describe("ProjectFilesView stage chrome", () => {
     const tabbable = tabs.filter((t) => t.getAttribute("tabindex") === "0");
     expect(tabbable).toHaveLength(1);
     fireEvent.keyDown(tablist, { key: "ArrowLeft" });
+    flush();
     const after = screen
       .getAllByTestId("files-tab")
       .filter((t) => t.getAttribute("tabindex") === "0");
@@ -145,6 +147,7 @@ describe("ProjectFilesView stage chrome", () => {
     )!;
     const previewTab = document.querySelector(".den-files-tab--preview [role=tab]");
     fireEvent.dblClick(previewTab!);
+    flush();
     expect(projectFilesState(PROJECT).byKey[previewKey]?.preview).toBe(false);
     expect(document.querySelector(".den-files-tab--preview")).toBeNull();
     openFilesBuffer(PROJECT, {
@@ -212,6 +215,7 @@ describe("ProjectFilesView stage chrome", () => {
             : rect(0, 0);
     }
     fireEvent.scroll(scroller);
+    flush();
 
     const overflow = await screen.findByTestId("files-tabs-overflow");
     const tabs = [...document.querySelectorAll<HTMLElement>(".den-files-tab")];
@@ -220,10 +224,12 @@ describe("ProjectFilesView stage chrome", () => {
       expect(tabs[1]?.dataset.filesHidden).toBe("true");
     });
     fireEvent.click(overflow);
+    flush();
     expect(screen.getByTestId("files-open-list")).toBeTruthy();
     expect(overflow.getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.click(overflow);
+    flush();
     expect(screen.queryByTestId("files-open-list")).toBeNull();
     expect(overflow.getAttribute("aria-expanded")).toBe("false");
 
@@ -271,13 +277,17 @@ describe("ProjectFilesView stage chrome", () => {
       clientX: 10,
       clientY: 10,
     });
+    flush();
     fireEvent.click(await screen.findByTestId("files-ctx-tab-close-tabs"));
+    flush();
     const closeAll = await screen.findByTestId("files-ctx-tab-close-all");
     fireEvent.click(closeAll);
+    flush();
 
     expect(screen.getByTestId("editor-unsaved-dialog")).toBeTruthy();
     expect(screen.getByTestId("editor-unsaved-bulk-body")).toBeTruthy();
     fireEvent.click(screen.getByTestId("editor-unsaved-cancel"));
+    flush();
     expect(projectFilesState(PROJECT).order).toHaveLength(3);
     expect(screen.queryByTestId("editor-unsaved-dialog")).toBeNull();
     unmount();

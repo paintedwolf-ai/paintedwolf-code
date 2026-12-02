@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createSignal, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceReaderEndpoint } from "../../api/types.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
@@ -66,17 +66,19 @@ export function createLastDeletion(args: {
     const head = args.committedHead();
     const buffer = args.buffer();
     if (!args.absent() || buffer.deleted || head == null) return;
-    const client = args.client(), projectId = args.projectId();
-    const target = { path: buffer.path, rootId: buffer.rootId, baseline: "commit" as const, expectedHead: head };
+    return { client: args.client(), projectId: args.projectId(), sessionId: args.sessionId(), fileId: buffer.fileId,
+      target: { path: buffer.path, rootId: buffer.rootId, baseline: "commit" as const, expectedHead: head } };
+  }, (request) => {
+    if (!request) return;
+    const { client, projectId, sessionId, fileId, target } = request;
     setCommitted({ kind: "pending" });
     if (!client) { setCommitted({ kind: "unrecorded" }); return; }
     let cancelled = false;
-    onCleanup(() => { cancelled = true; });
-    void loadSourceComparison(client, projectId, target, args.sessionId()).then((diff) => {
+    void loadSourceComparison(client, projectId, target, sessionId).then((diff) => {
       if (cancelled) return;
       const endpoints = comparisonEndpoints(diff);
       const version = endpoints?.after.state === "absent"
-        ? fileVersionFromComparison({ versionId: "", fileId: buffer.fileId ?? "", rootId: target.rootId, path: target.path, op: "delete", ts: "", initialComparison: "before" }, diff)
+        ? fileVersionFromComparison({ versionId: "", fileId: fileId ?? "", rootId: target.rootId, path: target.path, op: "delete", ts: "", initialComparison: "before" }, diff)
         : null;
       if (!version) {
         setCommitted({ kind: "unrecorded" });
@@ -91,6 +93,7 @@ export function createLastDeletion(args: {
       setCommitted({ kind: "unrecorded" });
       reportSurfaceFailure(committedFileFailure, err, projectId);
     });
+    return () => { cancelled = true; };
   });
   return () => {
     if (!args.absent()) return { kind: "unrecorded" };

@@ -1,4 +1,4 @@
-import { batch, createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { retainStageSurface, useResidentStack } from "../ui/resident-surfaces.ts";
 import type { StageColumnResolution } from "./stage-placement.ts";
@@ -21,12 +21,16 @@ function harness() {
     });
     return dispose;
   });
-  stack.markReady("stage:p1:files");
-  const navigate = (key: string | null, next: StageColumnResolution = FULL) => batch(() => {
+  flush();
+  const markReady = (key: string) => flush(() => stack.markReady(key));
+  markReady("stage:p1:files");
+  // Mount's first layout establishes the outgoing split.
+  layout();
+  const navigate = (key: string | null, next: StageColumnResolution = FULL) => flush(() => {
     setColumn(next);
     setRequested(key);
   });
-  return { stack, layout, navigate, setProjectId, setMounted, dispose };
+  return { stack, layout, navigate, markReady, setProjectId, setMounted, dispose };
 }
 
 describe("stage layout publication", () => {
@@ -37,7 +41,7 @@ describe("stage layout publication", () => {
       expect(h.stack.pending()).toBe("settings");
       expect(h.stack.displayed()).toBe("stage:p1:files");
       expect(h.layout()).toEqual(SPLIT);
-      h.stack.markReady("settings");
+      h.markReady("settings");
       expect(h.stack.displayed()).toBe("settings");
       expect(h.layout()).toEqual(FULL);
       h.navigate("stage:p1:files", SPLIT);
@@ -51,9 +55,9 @@ describe("stage layout publication", () => {
     try {
       h.navigate("settings");
       h.navigate("project-config:p1");
-      h.stack.markReady("settings");
+      h.markReady("settings");
       expect(h.layout()).toEqual(SPLIT);
-      h.stack.markReady("project-config:p1");
+      h.markReady("project-config:p1");
       expect(h.layout()).toEqual(FULL);
     } finally { h.dispose(); }
   });
@@ -63,7 +67,7 @@ describe("stage layout publication", () => {
     try {
       h.navigate("settings");
       h.navigate("stage:p1:files", SPLIT);
-      h.stack.markReady("settings");
+      h.markReady("settings");
       expect(h.stack.displayed()).toBe("stage:p1:files");
       expect(h.layout()).toEqual(SPLIT);
     } finally { h.dispose(); }
@@ -83,8 +87,8 @@ describe("stage layout publication", () => {
     const h = harness();
     try {
       h.navigate("settings");
-      if (change === "project") h.setProjectId("p2");
-      else h.setMounted(false);
+      if (change === "project") flush(() => h.setProjectId("p2"));
+      else flush(() => h.setMounted(false));
       expect(h.layout()).toEqual(FULL);
     } finally { h.dispose(); }
   });

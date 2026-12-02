@@ -232,6 +232,16 @@ describe("editor-prefs", () => {
     expect(editorAgentActivityPref()).toBe(true);
   });
 
+  it("preserves two ruler choices made before the next paint", async () => {
+    const hideChanges = saveEditorScrollbarTickKind("changes", false);
+    const hideMatches = saveEditorScrollbarTickKind("matches", false);
+    expect(editorScrollbarTickKindsPref()).toMatchObject({ changes: false, matches: false });
+    await flushAppState();
+    await Promise.all([hideChanges, hideMatches]);
+    expect(getAppStateSnapshot().editor?.scrollbarTickKinds)
+      .toMatchObject({ changes: false, matches: false });
+  });
+
   it("falls back unknown font families at render", () => {
     expect(cssFontFamilyForEditor("default")).toBe("var(--den-font-mono)");
     expect(cssFontFamilyForEditor("NoSuchFont")).toContain("NoSuchFont");

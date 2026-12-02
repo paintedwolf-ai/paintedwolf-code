@@ -36,10 +36,9 @@ export function VisualPresentBlock(props: Props) {
   return (
     <Show when={artifacts().length > 0}>
       <div
-        class="den-visual-present"
-        classList={{
+        class={["den-visual-present", {
           "den-visual-present--strip": artifacts().length >= 2,
-        }}
+        }]}
         data-testid="visual-present-block"
       >
         <KeyedIndex each={artifacts()} keyOf={(a) => a.id}>

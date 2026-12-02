@@ -76,6 +76,33 @@ describe("useActionCoverage", () => {
     }
   });
 
+  it("shares terminal results across concurrent cards and remounts within one chat and client", async () => {
+    const lookup = vi.fn().mockRejectedValue(new LycaonApiError("missing", 404, "source_history_not_found"));
+    const client = stubClient({ getProjectSourceCommandObservation: lookup });
+    const mount = (sessionId: string, projectId = "proj", connection = client) => createRoot((dispose) => {
+      useActionCoverage(() => actionWithWindows(["missing"]), { client: connection, projectId, sessionId });
+      return dispose;
+    });
+    const first = mount("chat");
+    const second = mount("chat");
+    await flush();
+    first();
+    second();
+    const reopened = mount("chat");
+    invalidateSourceQueries({ projectId: "proj" });
+    await flush();
+    expect(lookup).toHaveBeenCalledTimes(1);
+    reopened();
+    const otherChat = mount("other");
+    const otherProject = mount("chat", "other");
+    const otherClient = mount("chat", "proj", stubClient({ getProjectSourceCommandObservation: lookup }));
+    await flush();
+    expect(lookup).toHaveBeenCalledTimes(4);
+    otherChat();
+    otherProject();
+    otherClient();
+  });
+
   it("retries transient errors on source invalidation until settled", async () => {
     const getObservation = vi.fn()
       .mockRejectedValueOnce(new LycaonApiError("temporary", 500, "internal_error"))
@@ -139,7 +166,7 @@ describe("useActionCoverage", () => {
       await vi.waitFor(() => expect(livePolls).toBe(1));
       await vi.waitFor(() => expect(prunedPolls).toBe(1));
       await flush();
-      expect(resolved().facts.find((f) => f.kind === "source_observation")).toBeUndefined();
+      expect(resolved().facts.find((f) => f.kind === "source_observation")?.caption).toContain("unavailable");
 
       invalidateSourceQueries({ projectId: "proj-1" });
       await vi.waitFor(() => expect(livePolls).toBe(2));

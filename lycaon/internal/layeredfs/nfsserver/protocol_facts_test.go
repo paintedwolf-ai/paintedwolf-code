@@ -2,12 +2,15 @@ package nfsserver_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/nfsserver"
@@ -253,37 +256,89 @@ func TestFilesystemFactsAreReal(t *testing.T) {
 // TestCloseUnderTrafficSettles closes the server while connections send requests: no request may
 // reach a closed channel, and Close must return.
 func TestCloseUnderTrafficSettles(t *testing.T) {
+	var msg bytes.Buffer
+	for _, v := range []uint32{1, 0, 2, 100003, 3, 0, 0, 0, 0, 0} {
+		putU32(&msg, v)
+	}
+	var frame bytes.Buffer
+	putU32(&frame, uint32(msg.Len())|0x80000000)
+	_, _ = frame.Write(msg.Bytes())
+
 	for round := range 30 {
 		env := newLimitedEnv(t, nfsserver.Config{}, nil, seedFiles(t, 1))
-		var wg sync.WaitGroup
-		for range 4 {
-			conn, err := net.Dial("tcp", env.srv.Addr().String())
-			if err != nil {
-				t.Fatalf("dial: %v", err)
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer func() { _ = conn.Close() }()
-				var msg bytes.Buffer
-				for _, v := range []uint32{1, 0, 2, 100003, 3, 0, 0, 0, 0, 0} {
-					putU32(&msg, v)
-				}
-				var frame bytes.Buffer
-				putU32(&frame, uint32(msg.Len())|0x80000000)
-				_, _ = frame.Write(msg.Bytes())
-				for {
-					if _, err := conn.Write(frame.Bytes()); err != nil {
-						return
-					}
-				}
-			}()
-		}
-		if err := env.srv.Close(); err != nil {
-			t.Fatalf("round %d close: %v", round, err)
-		}
-		wg.Wait()
+		closeWhileServingRPCs(t, round, env.srv, frame.Bytes())
 	}
+}
+
+func closeWhileServingRPCs(t *testing.T, round int, srv *nfsserver.Server, frame []byte) {
+	t.Helper()
+	const clients = 4
+	deadline := time.Now().Add(5 * time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	ready := make(chan error, clients)
+	finished := make(chan error, clients)
+	var dialer net.Dialer
+	for range clients {
+		conn, err := dialer.DialContext(ctx, "tcp", srv.Addr().String())
+		if err != nil {
+			t.Fatalf("round %d dial RPC fixture: %v", round, err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		if err := conn.SetDeadline(deadline); err != nil {
+			t.Fatalf("round %d set RPC fixture deadline: %v", round, err)
+		}
+		go serveRPCFixtureTraffic(conn, frame, ready, finished)
+	}
+	for range clients {
+		if err := <-ready; err != nil {
+			t.Fatalf("round %d initial RPC reply: %v", round, err)
+		}
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- srv.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("round %d close server: %v", round, err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("round %d close server: %v", round, ctx.Err())
+	}
+	for range clients {
+		if err := <-finished; err != nil {
+			t.Fatalf("round %d settle client traffic: %v", round, err)
+		}
+	}
+}
+
+func serveRPCFixtureTraffic(conn net.Conn, frame []byte, ready, finished chan<- error) {
+	defer func() { _ = conn.Close() }()
+	err := exchangeRPCFixture(conn, frame)
+	ready <- err
+	for err == nil {
+		err = exchangeRPCFixture(conn, frame)
+	}
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		finished <- err
+		return
+	}
+	finished <- nil
+}
+
+func exchangeRPCFixture(conn net.Conn, frame []byte) error {
+	if _, err := conn.Write(frame); err != nil {
+		return err
+	}
+	var header [4]byte
+	if _, err := io.ReadFull(conn, header[:]); err != nil {
+		return err
+	}
+	// The NULL call has a single reply record.
+	_, err := io.CopyN(io.Discard, conn, int64(binary.BigEndian.Uint32(header[:])&0x7fffffff))
+	return err
 }
 
 func TestAppleDoubleMatchesTheKernelLayout(t *testing.T) {

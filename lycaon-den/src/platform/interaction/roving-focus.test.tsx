@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRovingFocus } from "./roving-focus.ts";
 
 type HarnessProps = {
@@ -42,10 +42,26 @@ function items(): HTMLButtonElement[] {
   return [...screen.getByRole("toolbar").children] as HTMLButtonElement[];
 }
 
+afterEach(cleanup);
+
 describe("createRovingFocus", () => {
   it("leaves one tab stop and takes disabled items out of the tab order", async () => {
     render(() => <Harness />);
     await waitFor(() => expect(items().map((item) => item.tabIndex)).toEqual([0, -1, -1]));
+  });
+
+  it("updates the tab stop after a mutation and removes its listener with the owner", async () => {
+    const view = render(() => <Harness />);
+    const [one, two, three] = items();
+    await waitFor(() => expect(one?.tabIndex).toBe(0));
+
+    one!.disabled = true;
+    await waitFor(() => expect([one?.tabIndex, two?.tabIndex, three?.tabIndex]).toEqual([-1, -1, 0]));
+
+    view.unmount();
+    const event = new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true });
+    three!.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
   });
 
   it("moves focus past disabled items without activating them", () => {

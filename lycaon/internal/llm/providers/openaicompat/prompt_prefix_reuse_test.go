@@ -36,7 +36,7 @@ func TestPrefixReuseAttributesFirstDifferencesAC_KV_07(t *testing.T) {
 	defer server.Close()
 	const model = "fixture-model"
 	profile := providerprofile.Together()
-	provider := New("fixture", server.URL, "fixture", []modelinfo.Entry{{ID: model}}).WithProfile(profile)
+	provider := newFixtureProvider(t, "fixture", server.URL, "fixture", []modelinfo.Entry{{ID: model}}).WithProfile(profile)
 	usage := modelcall.TokenUsage{Present: true, PromptTokens: 5000, CacheReadInputTokens: 1234}
 
 	standing := api.Message{ID: "standing", Role: api.MessageRoleSystem, Content: strings.Repeat("standing ", 200), PromptCacheBreakpoint: api.PromptCacheTierStanding}

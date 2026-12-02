@@ -28,6 +28,7 @@ type OutputTruncatedOutcome struct {
 	ConfiguredMaxTokens int    `json:"configured_max_tokens,omitempty"`
 	ProviderMaxTokens   int    `json:"provider_max_tokens,omitempty"`
 	LowOutputCeiling    bool   `json:"low_output_ceiling,omitempty"`
+	NoAutomaticRetry    bool   `json:"no_automatic_retry,omitempty"`
 	ToolCallTruncated   bool   `json:"tool_call_truncated,omitempty"`
 	ToolName            string `json:"tool_name,omitempty"`
 	ToolArgsBytes       int    `json:"tool_args_bytes,omitempty"`

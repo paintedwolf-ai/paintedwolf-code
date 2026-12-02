@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -20,6 +21,41 @@ func subscribeForTest(t *testing.T, m *fsnotifyMux) *fsnotifyPlatformWatcher {
 	testutil.FailErr(t, "subscribe", err)
 	t.Cleanup(func() { _ = w.Close() })
 	return w
+}
+
+func TestWatchAdmissionRecoversAfterDescriptorCapacityReturns(t *testing.T) {
+	controller := descriptors.Process()
+	var leases []*descriptors.Lease
+	release := func() {
+		for _, lease := range leases {
+			lease.Release()
+		}
+		leases = nil
+	}
+	defer release()
+	for {
+		lease, ok := controller.TryAcquire(descriptors.Watch, 4)
+		if !ok {
+			break
+		}
+		leases = append(leases, lease)
+	}
+	if len(leases) == 0 {
+		t.Fatal("watch controller had no capacity to reserve")
+	}
+	reg := newBudgetedRegistry(16)
+	t.Cleanup(reg.CloseAll)
+	root := t.TempDir()
+	reg.Ensure(t.Context(), root)
+	if got := reg.Coverage(root); got.Complete || got.Watched != 0 {
+		t.Fatalf("coverage during saturation = %+v, want no watch", got)
+	}
+
+	release()
+	reg.Ensure(t.Context(), root)
+	if got := reg.Coverage(root); got.Watched == 0 {
+		t.Fatalf("coverage after releasing capacity = %+v, want root watch", got)
+	}
 }
 
 // awaitEventNamed drains w until an event names want.
@@ -57,8 +93,14 @@ func awaitNoEventNamed(t *testing.T, w *fsnotifyPlatformWatcher, unwanted string
 func TestRootsShareOneStreamAndKeepTheirOwnRegistrations(t *testing.T) {
 	m := &fsnotifyMux{}
 	dir := t.TempDir()
+	controller := descriptors.Process()
+	watchLease := func() int { return controller.Snapshot().ByClass[descriptors.Watch] }
+	baseline := watchLease()
 	first := subscribeForTest(t, m)
 	second := subscribeForTest(t, m)
+	if got := watchLease(); got != baseline+4 {
+		t.Fatalf("watch descriptors for two roots = %d, want %d", got, baseline+4)
+	}
 	stream := m.fw
 	testutil.FailErr(t, "first add", first.Add(dir))
 	testutil.FailErr(t, "second add", second.Add(dir))
@@ -87,6 +129,9 @@ func TestRootsShareOneStreamAndKeepTheirOwnRegistrations(t *testing.T) {
 	if m.fw != stream {
 		t.Fatal("closing one root replaced the shared stream")
 	}
+	if got := watchLease(); got != baseline+4 {
+		t.Fatalf("watch descriptors after first close = %d, want %d", got, baseline+4)
+	}
 	testutil.FailErr(t, "write three", os.WriteFile(filepath.Join(dir, "three"), nil, 0o644))
 	awaitEventNamed(t, second, filepath.Join(dir, "three"))
 
@@ -99,6 +144,9 @@ func TestRootsShareOneStreamAndKeepTheirOwnRegistrations(t *testing.T) {
 		t.Fatal("a root after the last close did not open a fresh stream")
 	}
 	testutil.FailErr(t, "close fresh root", again.Close())
+	if got := watchLease(); got != baseline {
+		t.Fatalf("watch descriptors after all roots close = %d, want %d", got, baseline)
+	}
 }
 
 // Closing a root returns its registrations to the stream, so a directory only

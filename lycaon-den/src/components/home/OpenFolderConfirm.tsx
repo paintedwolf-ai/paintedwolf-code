@@ -1,6 +1,6 @@
 import { ChromeDragSurface } from "../shell/ChromeDragSurface.tsx";
 import { chromeProps } from "../../styling/ui-chrome.ts";
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import type { FolderDetect, FolderDetectProject } from "../../api/types.ts";
 import { createModalFocusTrap } from "../../platform/interaction/modal-focus-trap.ts";
 import { EXTENSION_SUGGESTIONS_COPY } from "../../settings/extensions/extension-suggestions-copy.ts";
@@ -55,9 +55,7 @@ export const OPEN_FOLDER_BACKDROP_ARM_MS = 350;
 export function OpenFolderConfirm(props: Props) {
   let dialogEl: HTMLDivElement | undefined;
   const [installIds, setInstallIds] = createSignal<string[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = createSignal<string | null>(
-    defaultOpenFolderProjectId(props.detect),
-  );
+  const [selectedProjectId, setSelectedProjectId] = createSignal<string | null>(null);
   const [backdropArmed, setBackdropArmed] = createSignal(false);
   const titlePath = () => props.detect?.path ?? props.path ?? "";
   const existingProjects = () => detectedFolderProjects(props.detect);
@@ -66,15 +64,15 @@ export function OpenFolderConfirm(props: Props) {
   const hasInstalls = () => hasInstallableExtensionSuggestions(suggestions());
 
   createEffect(() => {
-    if (!props.open || props.path == null) {
-      setBackdropArmed(false);
-      return;
-    }
-    setSelectedProjectId(defaultOpenFolderProjectId(props.detect));
-    setInstallIds([]);
+    if (!props.open || props.path == null) return null;
+    return { projectId: defaultOpenFolderProjectId(props.detect) };
+  }, (selection) => {
     setBackdropArmed(false);
+    if (!selection) return;
+    setSelectedProjectId(selection.projectId);
+    setInstallIds([]);
     const timer = window.setTimeout(() => setBackdropArmed(true), OPEN_FOLDER_BACKDROP_ARM_MS);
-    onCleanup(() => window.clearTimeout(timer));
+    return () => window.clearTimeout(timer);
   });
 
   createModalFocusTrap(
@@ -120,8 +118,7 @@ export function OpenFolderConfirm(props: Props) {
           <ChromeDragSurface class="den-dialog-backdrop__chrome-drag" />
           <div
             ref={dialogEl}
-            class="den-dialog"
-            classList={{ "den-dialog--wide": hasInstalls() || hasExistingProjects() }}
+            class={["den-dialog", { "den-dialog--wide": hasInstalls() || hasExistingProjects() }]}
             role="dialog"
             aria-modal="true"
             aria-labelledby="open-folder-title"
@@ -147,7 +144,7 @@ export function OpenFolderConfirm(props: Props) {
                       <button
                         type="button"
                         role="radio"
-                        aria-checked={selectedProjectId() === project.id}
+                        aria-checked={selectedProjectId() === project.id ? "true" : "false"}
                         class="den-dialog__row"
                         data-testid={`open-folder-choice-project-${project.id}`}
                         disabled={props.busy}
@@ -165,7 +162,7 @@ export function OpenFolderConfirm(props: Props) {
                   <button
                     type="button"
                     role="radio"
-                    aria-checked={selectedProjectId() === null}
+                    aria-checked={selectedProjectId() === null ? "true" : "false"}
                     class="den-dialog__row"
                     data-testid="open-folder-choice-new"
                     disabled={props.busy}

@@ -9,7 +9,7 @@ import { mockAttachmentCapabilities } from "../../api/mocks/fixtures.ts";
 import { setPreflightReport } from "../../platform/persistence/preflight-report.ts";
 import { registerComposerAttachmentSink, addToChat } from "../../chat/composer/add-to-chat.ts";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 
 describe("Composer", () => {
 
@@ -97,6 +97,7 @@ describe("Composer", () => {
     fireEvent.paste(input, {
       clipboardData: { items: [], getData: () => pasted },
     });
+    flush();
 
     expect(input.value).toBe("keep this ask");
     expect(getByTestId("composer-pasted-text-upload").getAttribute("aria-busy")).toBe("true");
@@ -170,6 +171,7 @@ describe("Composer", () => {
     fireEvent.paste(input, {
       clipboardData: { items: [], getData: () => pasted },
     });
+    flush();
 
     const retry = await findByTestId("composer-pasted-text-retry");
     expect(getByTestId("composer-pasted-text-upload").classList.contains("den-composer-chip--reject")).toBe(true);
@@ -258,6 +260,7 @@ describe("Composer", () => {
     expect(rail.closest(".den-composer-row")).toBeNull();
     expect(row?.parentElement).toBe(rail.closest(".den-composer-chip-rail")?.parentElement);
     fireEvent.click(getByTestId("composer-attach-clear"));
+    flush();
     expect(
       document.querySelectorAll('[data-testid="composer-attachment-chip"]'),
     ).toHaveLength(0);
@@ -467,6 +470,7 @@ describe("Composer", () => {
 
     await findByTestId("composer-attach-error");
     fireEvent.click(getByTestId("composer-attach-clear"));
+    flush();
     expect(queryByTestId("composer-attach-error")).toBeNull();
   });
 
@@ -489,10 +493,12 @@ describe("Composer", () => {
     await findByTestId("composer-attach-error");
 
     setSessionId("sess-clean");
+    flush();
     expect(queryByTestId("composer-attach-error")).toBeNull();
     expect(queryByTestId("composer-attachment-chip")).toBeNull();
 
     setSessionId("sess-reject");
+    flush();
     expect(getByTestId("composer-attach-error")).toBeTruthy();
     expect(getByTestId("composer-attachment-chip")).toBeTruthy();
   });

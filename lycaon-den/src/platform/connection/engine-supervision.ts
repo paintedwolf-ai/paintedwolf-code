@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { isTauriRuntime } from "../runtime.ts";
 import { listenHostEvent } from "../windows/window-channel.ts";
 
@@ -96,7 +96,8 @@ export async function watchEngineState(onChange: (state: EngineState) => void): 
   return stop;
 }
 
-/** Replaces the observed state; tests only. */
+/** Publishes the observed state before a test exercises its consumers. */
 export function setEngineStateForTest(state: EngineState): void {
   setEngineState(state);
+  flush();
 }

@@ -32,6 +32,7 @@ export function SessionModeSwitch(props: Props) {
   return (
     <BrowseSegmented
       ref={props.ref}
+      size="compact"
       semantics="radio"
       ariaLabel="Session mode"
       class="den-session-mode"

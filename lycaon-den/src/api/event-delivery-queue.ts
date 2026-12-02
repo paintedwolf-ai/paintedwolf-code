@@ -1,4 +1,3 @@
-import { batch } from "solid-js";
 import { latestMessageSnapshot } from "../chat/transcript/projection/messages-equal.ts";
 import type { EventEnvelope } from "./types.ts";
 
@@ -93,19 +92,18 @@ export function createEventDeliveryQueue(
     bufferedIds.clear();
     sortMessagesInPlace(draining);
     let failure: { err: unknown } | undefined;
-    batch(() => {
-      for (const entry of draining) {
-        if (entry.applied) continue;
-        try {
-          apply(entry.envelope);
-          entry.applied = true;
-          options.onApplied?.(entry.deliveries);
-        } catch (err) {
-          failure = { err };
-          return;
-        }
+    // Solid publishes after this synchronous drain, including the checkpoint.
+    for (const entry of draining) {
+      if (entry.applied) continue;
+      try {
+        apply(entry.envelope);
+        entry.applied = true;
+        options.onApplied?.(entry.deliveries);
+      } catch (err) {
+        failure = { err };
+        break;
       }
-    });
+    }
     let checkpoint: string | undefined;
     for (const delivery of deliveries) {
       if (!delivery.entry.applied) break;

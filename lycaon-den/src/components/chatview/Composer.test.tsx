@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { Composer, pressComposerKey, typeDraft } from "../../test/composer-view-fixture.tsx";
 import { describe, expect, it, vi } from "vitest";
@@ -29,6 +30,7 @@ describe("Composer", () => {
       expect(input.value).toBe("after restart");
       expect(view.getByTestId("composer-attachment-chip")).toBeTruthy();
       release();
+      flush();
       expect(send.disabled).toBe(false);
       pressComposerKey(input, { key: "Enter", code: "Enter" });
       await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
@@ -55,6 +57,7 @@ describe("Composer", () => {
       expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: "see the note", attachments: [{ blob_id: "a".repeat(64) }] }));
     } else {
       expect(onSend).not.toHaveBeenCalled();
+      flush();
       expect(view.getByTestId("composer-attach-error").textContent).toBeTruthy();
     }
     expect(input.value).toBe("see the note");
@@ -70,8 +73,10 @@ describe("Composer", () => {
 
     expect(send.disabled).toBe(true);
     fireEvent.input(input, { target: { value: "   " } });
+    flush();
     expect(send.disabled).toBe(true);
     fireEvent.input(input, { target: { value: "ready" } });
+    flush();
     expect(send.disabled).toBe(false);
   });
 
@@ -121,6 +126,7 @@ describe("Composer", () => {
     fireEvent.input(getByTestId("chat-composer"), {
       target: { value: "use bun install instead" },
     });
+    flush();
     getByTestId("composer-approval-redirect");
   });
 
@@ -135,6 +141,7 @@ describe("Composer", () => {
     ));
     const input = getByTestId("chat-composer") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "  hello  " } });
+    flush();
     pressComposerKey(input, { key: "Enter", code: "Enter" });
     expect(onSend).toHaveBeenCalledWith(
       expect.objectContaining({ text: "hello" }),
@@ -180,6 +187,7 @@ describe("Composer", () => {
     fireEvent.input(streamingDraft.getByTestId("chat-composer"), {
       target: { value: "queue me" },
     });
+    flush();
     expect(streamingDraft.queryByTestId("stop-coordinator")).toBeNull();
     expect(
       streamingDraft.getByTestId("composer-send").getAttribute("aria-label"),
@@ -240,6 +248,7 @@ describe("Composer", () => {
     fireEvent.input(active.getByTestId("chat-composer"), {
       target: { value: "follow up" },
     });
+    flush();
     expect(active.queryByTestId("stop-coordinator")).toBeNull();
     expect(active.getByTestId("composer-send")).toBeTruthy();
     expect(active.getByTestId("thinking-indicator")).toBeTruthy();
@@ -264,6 +273,7 @@ describe("Composer", () => {
     fireEvent.input(getByTestId("chat-composer"), {
       target: { value: "queue this" },
     });
+    flush();
     expect(queryByTestId("stop-coordinator")).toBeNull();
     expect(getByTestId("composer-send")).toBeTruthy();
   });
@@ -304,7 +314,9 @@ describe("Composer", () => {
     fireEvent.input(getByTestId("chat-composer"), {
       target: { value: "queue this" },
     });
+    flush();
     fireEvent.click(getByTestId("composer-send"));
+    flush();
 
     expect(queryByTestId("composer-send")).toBeNull();
     expect(getByTestId("stop-coordinator")).toBeTruthy();

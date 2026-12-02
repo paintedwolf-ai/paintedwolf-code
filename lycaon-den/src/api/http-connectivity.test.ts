@@ -61,7 +61,7 @@ describe("gateway reachability", () => {
     expect(unreachable).not.toHaveBeenCalled();
   });
 
-  it("does not probe or change connectivity for a cancelled request", async () => {
+  it("does not dispatch or probe if the request is already cancelled", async () => {
     const reachable = vi.fn();
     const unreachable = vi.fn();
     setBackendReachabilityObserver({ reachable, unreachable });
@@ -74,6 +74,28 @@ describe("gateway reachability", () => {
     await expect(lycaonFetch(connection, "/v1/projects", { signal: controller.signal }))
       .rejects.toBe(error);
     expect(error).not.toBeInstanceOf(BackendTransportError);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(reachable).not.toHaveBeenCalled();
+    expect(unreachable).not.toHaveBeenCalled();
+  });
+
+  it("does not probe or report connectivity when a dispatched request is cancelled", async () => {
+    const reachable = vi.fn();
+    const unreachable = vi.fn();
+    setBackendReachabilityObserver({ reachable, unreachable });
+    const controller = new AbortController();
+    const error = new DOMException("Cancelled", "AbortError");
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const signal = init.signal!;
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      throw signal.reason;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const request = lycaonFetch(connection, "/v1/projects", { signal: controller.signal });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    controller.abort(error);
+    await expect(request).rejects.toBe(error);
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(reachable).not.toHaveBeenCalled();
     expect(unreachable).not.toHaveBeenCalled();

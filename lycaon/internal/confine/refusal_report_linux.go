@@ -42,7 +42,10 @@ func refusalReport(c Confinement) (*os.File, func()) {
 				feed.degrade(WitnessIncomplete)
 				continue
 			}
-			feed.record(kernelRefusal{Process: r.Process, Operation: r.Operation, Target: r.Target, Count: 1})
+			feed.record(kernelRefusal{
+				Process: r.Process, Operation: r.Operation, Target: r.Target, Count: 1,
+				CreatesDirectory: r.CreatesDirectory,
+			})
 		}
 		if scanner.Err() != nil {
 			feed.degrade(WitnessIncomplete)

@@ -192,16 +192,23 @@ func TestProgramInvocationSeparatesMultiModeAndGitSubcommands(t *testing.T) {
 
 func TestProgramInvocationReflectsReadOnlyPythonAdmission(t *testing.T) {
 	readOnly := Offered([]string{"command"}).WithProgramTable(NewProgramTable(
-		map[string]bool{"python": true, "pytest": true},
-		map[string]map[string]bool{"python": {"read-only": true}, "pytest": {"read-only": true}},
+		map[string]bool{"pytest": true, "markdown-it": true},
+		map[string]map[string]bool{"pytest": {"read-only": true}, "markdown-it": {"default": true}},
 	))
 	ctx := t.Context()
-	if !readOnly.ProgramInvocation(ctx, "python", "-c", "print(42)") ||
-		!readOnly.ProgramInvocation(ctx, "pytest", "-q", "tests") {
-		t.Fatal("read-only Python programs were absent from the command floor")
+	if !readOnly.ProgramInvocation(ctx, "pytest", "-q", "tests") {
+		t.Fatal("pytest invocation did not select its admitted read-only mode")
+	}
+	if !readOnly.ProgramInvocation(ctx, "markdown-it", "README.md") {
+		t.Fatal("markdown-it invocation did not select its admitted read effect")
 	}
 	if readOnly.ProgramMode("pytest", "default") ||
 		readOnly.ProgramInvocation(ctx, "pytest", "--not-a-version-1-option") {
 		t.Fatal("read-only availability admitted a writable mode or unsupported invocation")
+	}
+	for _, command := range []string{"python", "python3"} {
+		if readOnly.ProgramInvocation(ctx, command, "-c", "print(42)") {
+			t.Errorf("bare interpreter %s was admitted as a portable command", command)
+		}
 	}
 }

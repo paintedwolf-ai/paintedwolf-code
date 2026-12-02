@@ -4,7 +4,6 @@ import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import { CacheSavingsNote } from "../../cost/CacheSavingsNote.tsx";
 import {
   For,
-  batch,
   Show,
   createEffect,
   createMemo,
@@ -96,19 +95,25 @@ export function ProjectCostView(props: Props) {
   const [query, setQuery] = createSignal("");
   const [search, setSearch] = createSignal("");
   const [sort, setSort] = createSignal<ProjectCostSort>("cost");
-  const [page, setPage] = createSignal(0);
-  const [cursors, setCursors] = createSignal([""]);
+  const [pagination, setPagination] = createSignal<{ projectId: string; index: number; cursors: string[] }>();
+  const currentPage = () => {
+    const page = pagination();
+    return page?.projectId === props.projectId ? page : undefined;
+  };
+  const page = () => currentPage()?.index ?? 0;
   const [exporting, setExporting] = createSignal(false);
   const [exportError, setExportError] = createSignal<string>();
-  const resetPage = () => { setPage(0); setCursors([""]); };
-  createEffect(() => { props.projectId; resetPage(); });
-  createEffect(() => {
-    const value = query().trim();
-    if (value === untrack(search)) return;
-    const timer = setTimeout(() => batch(() => { setSearch(value); resetPage(); }), 250);
-    onCleanup(() => clearTimeout(timer));
+  const resetPage = () => setPagination(undefined);
+  createEffect(() => props.projectId, () => { resetPage(); }, { defer: true });
+  createEffect(() => query().trim(), (value) => {
+    if (value === untrack(search, false)) return;
+    const timer = setTimeout(() => { setSearch(value); resetPage(); }, 250);
+    return () => clearTimeout(timer);
   });
-  const reportOptions = () => ({ limit: COST_PAGE_SIZE, search: search(), sort: sort(), cursor: cursors()[page()] ?? "" });
+  const reportOptions = () => {
+    const page = currentPage();
+    return { limit: COST_PAGE_SIZE, search: search(), sort: sort(), cursor: page?.cursors[page.index] ?? "" };
+  };
   const reportKey = () => JSON.stringify([props.projectId, reportOptions()]);
   const [enabled, setEnabled] = createSignal(false);
   const [ceiling, setCeiling] = createSignal(String(DEFAULT_SPEND_LIMIT_USD));
@@ -144,12 +149,14 @@ export function ProjectCostView(props: Props) {
   const refetch = () => Promise.all([costQuery.refresh(), settingsQuery.refresh()]);
   const showPage = (next: number) => {
     if (costQuery.loading() || next < 0) return;
-    if (next > page()) {
+    const current = currentPage();
+    let cursors = current?.cursors ?? [""];
+    if (next > (current?.index ?? 0)) {
       const cursor = costQuery.value()?.next_cursor;
       if (!cursor) return;
-      setCursors((held) => [...held.slice(0, next), cursor]);
+      cursors = [...cursors.slice(0, next), cursor];
     }
-    setPage(next);
+    setPagination({ projectId: props.projectId, index: next, cursors });
   };
 
   // Refresh usage without resetting limit edits.
@@ -192,8 +199,7 @@ export function ProjectCostView(props: Props) {
   // Sync the form only from full loads.
   const loadedLimits = createMemo(() => data()?.limits);
 
-  createEffect(() => {
-    const limits = loadedLimits();
+  createEffect(loadedLimits, (limits) => {
     if (!limits) return;
     setEnabled(limits.spend_ceiling_enabled === true);
     const ceilingUsd = limits.session_spend_ceiling_nano_usd != null
@@ -653,7 +659,7 @@ export function ProjectCostView(props: Props) {
                                   { value: "activity", label: "Recent activity" },
                                   { value: "tokens", label: "Most tokens" },
                                 ]}
-                                onValueChange={(value) => batch(() => { setSort(value as ProjectCostSort); resetPage(); })}
+                                onValueChange={(value) => { setSort(value as ProjectCostSort); resetPage(); }}
                               />
                             </label>
                           </div>

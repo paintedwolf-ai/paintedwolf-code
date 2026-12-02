@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, onMount, type Accessor } from "solid-js";
+import { createEffect, onSettled, untrack, type Accessor } from "solid-js";
 import { isPresented } from "../../ui/presented.ts";
 
 export type RovingFocusOptions = {
@@ -48,16 +48,19 @@ export function createRovingFocus(
 ): void {
   const active = options.active ?? (() => true);
 
-  createEffect(() => {
-    if (!active()) return;
+  createEffect(active, enabled => {
+    if (!enabled) return;
+    let pending = true;
     queueMicrotask(() => {
+      if (!pending) return;
       const element = container();
       if (element) syncTabStops(element, options);
     });
+    return () => { pending = false; };
   });
 
-  onMount(() => {
-    const element = container();
+  onSettled(() => {
+    const element = untrack(container);
     if (!element) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -97,7 +100,7 @@ export function createRovingFocus(
       if (options.selectionFollowsFocus) item.click();
     };
 
-    if (active()) syncTabStops(element, options);
+    if (untrack(active)) syncTabStops(element, options);
     element.addEventListener("keydown", onKeyDown);
     const observer = typeof MutationObserver === "undefined"
       ? null
@@ -110,10 +113,10 @@ export function createRovingFocus(
       childList: true,
       subtree: true,
     });
-    onCleanup(() => {
+    return () => {
       observer?.disconnect();
       element.removeEventListener("keydown", onKeyDown);
-    });
+    };
   });
 }
 

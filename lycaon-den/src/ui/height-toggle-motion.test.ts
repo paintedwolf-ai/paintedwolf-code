@@ -64,6 +64,13 @@ function surface() {
   return shell;
 }
 
+function roundedClipPath(): string {
+  const style = document.createElement("div").style;
+  style.clipPath = "inset(0 round 8px)";
+  expect(style.clipPath).not.toBe("");
+  return style.clipPath;
+}
+
 afterEach(() => {
   document.head.replaceChildren();
   document.body.replaceChildren();
@@ -86,12 +93,12 @@ describe("height toggle motion", () => {
     });
 
     expect(shell.style.borderRadius).toBe("8px");
-    expect(shell.style.clipPath).toBe("inset(0 round 8px)");
+    expect(shell.style.clipPath).toBe(roundedClipPath());
     expect(shell.style.overflow).toBe("hidden");
     expect(shell.hasAttribute("data-animating")).toBe(true);
 
     animation.finish();
-    expect(shell.style.clipPath).toBe("inset(0 round 8px)");
+    expect(shell.style.clipPath).toBe(roundedClipPath());
     await nextFrame();
 
     expect(shell.style.borderRadius).toBe("");
@@ -117,7 +124,7 @@ describe("height toggle motion", () => {
 
     animation.finish();
     expect(getComputedStyle(shell).borderRadius).toBe("8px");
-    expect(shell.style.clipPath).toBe("inset(0 round 8px)");
+    expect(shell.style.clipPath).toBe(roundedClipPath());
     await nextFrame();
 
     expect(shell.style.clipPath).toBe("");

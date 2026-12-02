@@ -1,4 +1,4 @@
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
 import { createShellSessionDrawer } from "./shell-session-drawer.ts";
@@ -30,6 +30,7 @@ function drawer(
     created.observeActiveChat();
     return created;
   });
+  flush();
   return { value, appStore, setChat, revealConversation, resumeSession, navigateFromSearch, revealFromSearch, dispose };
 }
 
@@ -40,16 +41,16 @@ describe("session drawer", () => {
       { id: "w-default", parent_session_id: "s1", project_id: "p", agent_type: "implementer", status: "running", created_at: "2026-01-01T00:00:00Z" },
     ]);
     expect(value.drawerContent()).toBeNull();
-    value.openWorklog();
+    flush(() => value.openWorklog());
     expect(value.worklogOpen()).toBe(true);
-    value.openWorkers();
+    flush(() => value.openWorkers());
     expect(value.drawerContent()).toBe("worker");
     expect(value.selectedWorkerId()).toBe("w-default");
-    value.openWorkers("w1", { scrollTo: "evidence" });
+    flush(() => value.openWorkers("w1", { scrollTo: "evidence" }));
     expect(value.workerDrawerFocus()).toBe("evidence");
-    value.acknowledgeDrawerFocus();
+    flush(() => value.acknowledgeDrawerFocus());
     expect(value.workerDrawerFocus()).toBeNull();
-    value.closeDrawer();
+    flush(() => value.closeDrawer());
     expect(value.drawerContent()).toBeNull();
     dispose();
   });
@@ -62,9 +63,10 @@ describe("session drawer", () => {
     none.dispose();
 
     const { value, setChat, dispose } = drawer();
-    value.openWorklog();
-    setChat({ projectId: "p", sessionId: "s2" });
-    await Promise.resolve();
+    flush(() => value.openWorklog());
+    flush(() => setChat({ projectId: "p", sessionId: "s1" }));
+    expect(value.worklogOpen()).toBe(true);
+    flush(() => setChat({ projectId: "p", sessionId: "s2" }));
     expect(value.drawerContent()).toBeNull();
     dispose();
   });
@@ -92,9 +94,7 @@ describe("session drawer", () => {
       },
     ]);
     value.openNotificationSession("child-sess");
-    await Promise.resolve();
-    await new Promise((r) => queueMicrotask(() => r(undefined)));
-    expect(value.drawerContent()).toBe("worker");
+    await vi.waitFor(() => expect(value.drawerContent()).toBe("worker"));
     expect(value.selectedWorkerId()).toBe("job-child");
     dispose();
   });
@@ -112,8 +112,7 @@ describe("session drawer", () => {
       checkpointId: "cp-missing",
       anchor: { messageId: "m1" } as never,
     });
-    await new Promise((r) => setTimeout(r, 0));
-    expect(revealFromSearch).toHaveBeenCalled();
+    await vi.waitFor(() => expect(revealFromSearch).toHaveBeenCalled());
 
     appStore.actions.setWorkers([
       {
@@ -129,8 +128,7 @@ describe("session drawer", () => {
       sessionId: "s1",
       workerId: "w-search",
     } as never);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(value.workersOpen()).toBe(true);
+    await vi.waitFor(() => expect(value.workersOpen()).toBe(true));
     expect(value.selectedWorkerId()).toBe("w-search");
     dispose();
   });

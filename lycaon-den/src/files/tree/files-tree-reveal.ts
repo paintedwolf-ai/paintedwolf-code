@@ -1,5 +1,5 @@
 import { filesPaneChrome } from "../components/files-pane-chrome.ts";
-import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
+import { createEffect, createSignal, flush, onCleanup, untrack, type Accessor } from "solid-js";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { filesTreeDirKey } from "./files-tree-keys.ts";
 import { connectSourceTreeWorkspace, type SourceTreeBrowse, type SourceTreeConnection } from "./source-tree-store.ts";
@@ -35,23 +35,31 @@ export function createFilesTreeReveal(options: {
   const [connection, setConnection] = createSignal<SourceTreeConnection>();
   const [revision, setRevision] = createSignal(0);
   const [failed, setFailed] = createSignal(new Set<string>());
+  let ownerDisposed = false;
+  onCleanup(() => { ownerDisposed = true; });
 
-  createEffect(() => {
-    const workspaceId = options.workspaceId();
-    if (!options.available() || !workspaceId) return;
+  createEffect(() => options.available() ? options.workspaceId() : undefined, (workspaceId) => {
+    setFailed(new Set<string>());
+    if (!workspaceId) {
+      setConnection(undefined);
+      return;
+    }
     const next = connectSourceTreeWorkspace({ projectId: options.projectId, workspaceId, browse: options.browse });
     setConnection(next);
-    setFailed(new Set<string>());
     const unsubscribe = next.subscribe(() => setRevision((value) => value + 1));
-    onCleanup(() => {
+    return () => {
       unsubscribe();
       next.disconnect();
-      setConnection(undefined);
-    });
+    };
   });
 
-  createEffect(() => {
+  const currentConnection = () => {
     const current = connection();
+    return current?.workspaceId === options.workspaceId().trim() ? current : undefined;
+  };
+
+  createEffect(() => {
+    const current = currentConnection();
     if (!current) return;
     const roots = options.rootIds();
     const directories = new Map<string, { rootId: string; dir: string }>();
@@ -60,9 +68,12 @@ export function createFilesTreeReveal(options: {
       const dir = parentDirectory(buffer.path);
       directories.set(filesTreeDirKey(buffer.rootId, dir), { rootId: buffer.rootId, dir });
     }
+    return { current, directories };
+  }, (observation) => {
+    if (!observation) return;
+    const { current, directories } = observation;
     current.observe(directories.keys(), true);
     let disposed = false;
-    onCleanup(() => { disposed = true; });
     untrack(() => {
       for (const [key, address] of directories) {
         void current.load(address.rootId, address.dir).catch(() => {
@@ -70,10 +81,11 @@ export function createFilesTreeReveal(options: {
         });
       }
     });
+    return () => { disposed = true; };
   });
 
   const unavailable = (buffer: TreeBuffer | null | undefined): string | null => {
-    if (!options.available()) return "The file tree is unavailable in this window.";
+    if (ownerDisposed || !options.available()) return "The file tree is unavailable in this window.";
     if (!buffer || !hasFilesTreeAddress(buffer)) return "This tab has no item in the file tree.";
     const outside = options.outsideAddress?.(buffer.rootId, buffer.path);
     if (outside) return outside.available ? null : "The containing folder is unavailable.";
@@ -82,14 +94,15 @@ export function createFilesTreeReveal(options: {
     if (options.deletedPaths(buffer.rootId).includes(buffer.path)) return null;
     void revision();
     const dir = parentDirectory(buffer.path);
-    const snapshot = connection()?.get(buffer.rootId, dir);
+    const current = currentConnection();
+    const snapshot = current?.get(buffer.rootId, dir);
     if (snapshot) {
       const name = buffer.path.slice(buffer.path.lastIndexOf("/") + 1);
       return snapshot.listing.entries.some((entry) => entry.name === name && !entry.is_dir)
         ? null : "This file is not in the current tree.";
     }
     if (buffer.sourcePresent) return null;
-    return failed().has(filesTreeDirKey(buffer.rootId, dir))
+    return current && failed().has(filesTreeDirKey(buffer.rootId, dir))
       ? "The file's tree location is unavailable." : "Checking the file's tree location…";
   };
 
@@ -99,6 +112,10 @@ export function createFilesTreeReveal(options: {
       const reason = unavailable(buffer());
       return reason ? { disabled: true, description: reason } : {
         onSelect: () => {
+          if (ownerDisposed) return;
+          // A menu action is an imperative boundary. Recheck after pending scope writes land.
+          flush();
+          if (ownerDisposed) return;
           const current = buffer();
           if (current && !unavailable(current)) reveal(current.rootId, current.path);
         },

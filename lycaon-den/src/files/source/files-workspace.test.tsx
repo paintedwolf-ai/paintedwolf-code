@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import type { SourceBrowseTarget } from "../../api/http-capabilities/source.ts";
@@ -37,6 +37,7 @@ describe("mounted workspace root metadata", () => {
     const change = (op: "create" | "rename" | "delete", path: string, fromPath?: string) => {
       applySourceTreeChanges({ project_id: PROJECT, workspace_id: workspaceId, workspace_kind: "project", resync: false,
         changes: [{ root_id: rootId, op, path, from_path: fromPath, is_dir: false, origin: "user", changed_at: new Date().toISOString() }] });
+      flush();
     };
     change("create", "new ü.txt");
     expect(screen.getByTestId("directory").textContent).toContain("new ü.txt");
@@ -75,6 +76,7 @@ describe("mounted workspace root metadata", () => {
     const listings = browseProjectSource.mock.calls.length;
 
     confirm({ root_id: rootId, op: "create", path: "draft copy.md", is_dir: false, origin: "user", changed_at: new Date().toISOString() });
+    flush();
     expect(screen.getByTestId("directory").textContent).toBe('["draft copy.md","draft.md"]');
     expect(browseProjectSource).toHaveBeenCalledTimes(listings);
     mounted.unmount();
@@ -148,7 +150,7 @@ describe("mounted workspace root metadata", () => {
         projectId: PROJECT, roots: () => ROOTS, client: () => client, chatSessionId: chat,
         reachable: () => true, restoreHotExit: () => false,
       });
-      createEffect(() => { settled.push(workspace.workspaceSettled()); });
+      createEffect(workspace.workspaceSettled, (ready) => { settled.push(ready); });
       return <output data-testid="directory">{JSON.stringify(workspace.directoryEntries(ROOTS[0]!.id, ".")?.map((entry) => entry.name))}</output>;
     });
     await waitFor(() => expect(screen.getByTestId("directory").textContent).toBe('["shared.txt"]'));
@@ -200,10 +202,11 @@ describe("mounted workspace root metadata", () => {
     { is_primary: false },
     { kind: "draft" as const },
   ])("publishes changed root metadata %j without remounting", async (change: Partial<ProjectRoot>) => {
-    const [roots, setRoots] = createSignal(ROOTS.map((root) => ({ ...root })));
+    let hostRoots = ROOTS.map((root) => ({ ...root }));
+    const [roots, setRoots] = createSignal(hostRoots);
     const client = stubClient({
       ...getLycaonClient()!,
-      getSourceWorkspace: async () => sourceWorkspace("workspace-roots", roots()),
+      getSourceWorkspace: async () => sourceWorkspace("workspace-roots", hostRoots),
       browseProjectSource: async (_projectId: string, input: SourceBrowseTarget = {}) => ({
         workspace_id: "workspace-roots", root_id: input.rootId ?? ROOTS[0]!.id, dir: input.dir ?? "",
         watch_complete: true, entries: [],
@@ -218,6 +221,7 @@ describe("mounted workspace root metadata", () => {
     });
     await waitFor(() => expect(screen.getByTestId("workspace").textContent).toBe(JSON.stringify(ROOTS)));
     const updated = ROOTS.map((root) => ({ ...root, ...change }));
+    hostRoots = updated;
     setRoots(updated);
     await waitFor(() => expect(screen.getByTestId("workspace").textContent).toBe(JSON.stringify(updated)));
   });

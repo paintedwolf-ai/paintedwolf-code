@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { stubClient } from "../../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 
@@ -92,7 +93,7 @@ describe("held release approvals", () => {
 
   it("approves directly while the chat is unlocked", async () => {
     resolveCheckpointWithPresence.mockReset();
-    applyChatVault({ chat_session_id: "session-1", unlocked: true });
+    flush(() => applyChatVault({ chat_session_id: "session-1", unlocked: true }));
     try {
       const f = fixture();
       const option = held.tool_approval!.plan.options.find((candidate) => candidate.decision_action === "approve")!;
@@ -100,21 +101,22 @@ describe("held release approvals", () => {
       expect(f.resolveCheckpoint).toHaveBeenCalled();
       expect(resolveCheckpointWithPresence).not.toHaveBeenCalled();
     } finally {
-      applyChatVault({ chat_session_id: "session-1", unlocked: false });
+      flush(() => applyChatVault({ chat_session_id: "session-1", unlocked: false }));
     }
   });
 
   it("confirms the person when the chat locked in the meantime", async () => {
     resolveCheckpointWithPresence.mockReset().mockResolvedValue({});
-    applyChatVault({ chat_session_id: "session-1", unlocked: true });
+    flush(() => applyChatVault({ chat_session_id: "session-1", unlocked: true }));
     try {
       const f = fixture();
       f.resolveCheckpoint.mockRejectedValueOnce(new LycaonApiError("locked", 409, "presence_required"));
       const option = held.tool_approval!.plan.options.find((candidate) => candidate.decision_action === "approve")!;
       await resolveToolApproval(f.client, held, "approve", { optionId: option.id });
+      expect(f.resolveCheckpoint).toHaveBeenCalledOnce();
       expect(resolveCheckpointWithPresence).toHaveBeenCalledWith("session-1", "checkpoint-tool", option.id);
     } finally {
-      applyChatVault({ chat_session_id: "session-1", unlocked: false });
+      flush(() => applyChatVault({ chat_session_id: "session-1", unlocked: false }));
     }
   });
 

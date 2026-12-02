@@ -23,7 +23,6 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -317,37 +316,33 @@ func runCF08PreparingPreview(t *testing.T, catalog *sourcecatalog.Catalog, i int
 	if (i/3)%2 == 0 {
 		// Refreshing readable generation -> catalog_refreshing -> preparing immediately.
 		localCatalog := sourcecatalog.New()
+		defer func() { _ = localCatalog.Drain(context.Background()) }()
 		if _, err := awaitReplacePreview(t.Context(), localCatalog, req); err != nil {
-			_ = localCatalog.Drain(context.Background())
 			return fmt.Sprintf("R01[%d] settle before refresh: %v", i, err), nil
 		}
-		release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-			Lane: dir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-		})
+		release, err := holdSearchDirectoryLane(t.Context(), dir)
 		if err != nil {
-			_ = localCatalog.Drain(context.Background())
 			return fmt.Sprintf("R01[%d] acquire refresh barrier: %v", i, err), nil
 		}
-		_ = os.WriteFile(filepath.Join(dir, "late.txt"), []byte(fmt.Sprintf("%s_late\n", tok)), 0o644)
+		defer release()
+		if err := os.WriteFile(filepath.Join(dir, "late.txt"), []byte(fmt.Sprintf("%s_late\n", tok)), 0o644); err != nil {
+			return fmt.Sprintf("R01[%d] write late match: %v", i, err), nil
+		}
 		localCatalog.InvalidateRoot(dir, "late.txt")
 		res, err := previewReplace(t.Context(), localCatalog, req)
-		release()
-		_ = localCatalog.Drain(context.Background())
 		if err != nil {
 			failMsg = fmt.Sprintf("R01[%d] preparing refresh err: %v", i, err)
 		} else {
 			for _, iss := range res.Issues {
 				gaps = append(gaps, string(iss.Reason))
 			}
-			if res.State != ReplacePreviewPreparing || len(res.Files) != 0 || len(res.Issues) == 0 {
+			if res.State != ReplacePreviewPreparing || len(res.Files) != 0 || !hasCoverageIssue(res.Issues, IssueCatalogRefreshing) {
 				failMsg = fmt.Sprintf("R01[%d] preparing refresh mismatch: state=%s files=%d issues=%v", i, res.State, len(res.Files), res.Issues)
 			}
 		}
 	} else {
 		// Cold warming root -> catalog_warming -> preparing.
-		release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-			Lane: dir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-		})
+		release, err := holdSearchDirectoryLane(t.Context(), dir)
 		if err != nil {
 			return fmt.Sprintf("R01[%d] acquire cold barrier: %v", i, err), nil
 		}
@@ -359,7 +354,7 @@ func runCF08PreparingPreview(t *testing.T, catalog *sourcecatalog.Catalog, i int
 			for _, iss := range res.Issues {
 				gaps = append(gaps, string(iss.Reason))
 			}
-			if res.State != ReplacePreviewPreparing || len(res.Files) != 0 || len(res.Issues) == 0 {
+			if res.State != ReplacePreviewPreparing || len(res.Files) != 0 || !hasCoverageIssue(res.Issues, IssueCatalogWarming) {
 				failMsg = fmt.Sprintf("R01[%d] preparing cold mismatch: state=%s files=%d issues=%v", i, res.State, len(res.Files), res.Issues)
 			}
 		}
@@ -405,9 +400,7 @@ func assertCF08PreviewStateEdges(t *testing.T, catalog *sourcecatalog.Catalog, r
 		if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("hello world\n"), 0o644); err != nil {
 			return err
 		}
-		release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-			Lane: dir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-		})
+		release, err := holdSearchDirectoryLane(t.Context(), dir)
 		if err != nil {
 			return err
 		}
@@ -419,7 +412,7 @@ func assertCF08PreviewStateEdges(t *testing.T, catalog *sourcecatalog.Catalog, r
 		if err != nil {
 			return err
 		}
-		if res.State != ReplacePreviewPreparing || len(res.Files) != 0 || len(res.Issues) == 0 {
+		if res.State != ReplacePreviewPreparing || len(res.Files) != 0 || !hasCoverageIssue(res.Issues, IssueCatalogWarming) {
 			return fmt.Errorf("expected empty preparing preview with issues, got %+v", res)
 		}
 		return nil
@@ -471,9 +464,7 @@ func assertCF08PreviewStateEdges(t *testing.T, catalog *sourcecatalog.Catalog, r
 		if err := os.WriteFile(filepath.Join(dir, "swap.txt"), []byte("alpha and beta\n"), 0o644); err != nil {
 			return err
 		}
-		release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-			Lane: dir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-		})
+		release, err := holdSearchDirectoryLane(t.Context(), dir)
 		if err != nil {
 			return err
 		}

@@ -1,5 +1,7 @@
 package progress
 
+import "reflect"
+
 import api "github.com/lycaon/lycaon/pkg/api"
 
 // DiffSteps compares visible rows across snapshots by their stable row IDs.
@@ -30,14 +32,14 @@ func DiffSteps(before, after Snapshot) []api.ProgressChange {
 					changes = append(changes, api.ProgressChange{
 						Kind:  transitionKind(n.State),
 						Label: nLabel,
-						State: n.State,
+						State: n.State, Verification: n.Verification.summary(),
 					})
-				} else if pLabel != nLabel {
+				} else if pLabel != nLabel || !reflect.DeepEqual(p.Verification, n.Verification) {
 					changes = append(changes, api.ProgressChange{
 						Kind:      api.ProgressChangeUpdated,
 						Label:     nLabel,
 						PrevLabel: pLabel,
-						State:     n.State,
+						State:     n.State, Verification: n.Verification.summary(),
 					})
 				}
 				continue
@@ -46,7 +48,7 @@ func DiffSteps(before, after Snapshot) []api.ProgressChange {
 		changes = append(changes, api.ProgressChange{
 			Kind:  api.ProgressChangeCreated,
 			Label: nLabel,
-			State: n.State,
+			State: n.State, Verification: n.Verification.summary(),
 		})
 	}
 	for _, p := range prevVisible {

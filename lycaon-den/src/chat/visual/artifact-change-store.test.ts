@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ARTIFACT_REFRESH_DEBOUNCE_MS,
@@ -13,7 +14,7 @@ import {
 import { clearFrameArchives, filmstripCache } from "./frame-archive-cache.ts";
 import { buildTestFilmstripZip, zipAsBlob } from "./filmstrip-zip.fixture.ts";
 import { FILMSTRIP_MIME } from "./filmstrip-zip.ts";
-import { clearVisualArtifactSrcs, visualArtifactSrc, visualArtifactSrcSync } from "./visual-artifact-src.ts";
+import { clearVisualArtifactSrcs, visualArtifactSrc, visualArtifactSrcSync } from "./visual-artifact-cache.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 
 afterEach(() => {
@@ -141,6 +142,7 @@ describe("artifact-change-store", () => {
       op: "deleted",
     });
 
+    flush();
     expect(artifactWasDeleted("art-del")).toBe(true);
     expect(visualArtifactSrcSync("sess-1", "art-del")).toBeUndefined();
     expect(revokeSpy).toHaveBeenCalledWith("blob:test/deleted");

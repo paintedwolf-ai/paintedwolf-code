@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/watchfd"
 )
 
 // TestLinuxRepeatedRootReturnRebindsAndRetires verifies that repeated real
@@ -30,7 +30,7 @@ func TestLinuxRepeatedRootReturnRebindsAndRetires(t *testing.T) {
 	reg := &watcherRegistry{
 		byDir:   map[string]*worktreeWatcher{},
 		maxDirs: 64,
-		budget:  watchfd.NewBudget(64),
+		budget:  descriptors.NewWatchRegistrations(64),
 	}
 	t.Cleanup(reg.CloseAll)
 

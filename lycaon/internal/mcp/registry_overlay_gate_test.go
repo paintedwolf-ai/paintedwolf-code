@@ -315,3 +315,32 @@ func TestEmptyProjectOverlayKeepsTheDeviceGeneration(t *testing.T) {
 		t.Fatalf("project rejected rows %+v differ from the device's %+v", project.Rejected, device.Rejected)
 	}
 }
+
+func TestUnusableProjectPolicyDoesNotAuthorizeInheritedProviders(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	const device = "providers:\n  - {id: restricted, url: 'http://127.0.0.1:8765/mcp', enabled: true}\n  - {id: sibling, url: 'http://127.0.0.1:8766/mcp', enabled: true}\n"
+	const mixed = "providers:\n  - {id: restricted, enabled: false, tool_loading: invalid}\n"
+	f := newOverlayFixture(t, "providers: []\n", device, mixed, map[string][]*sdkmcp.Tool{"restricted": {{Name: "query"}}, "sibling": {{Name: "query"}}})
+	ctx := t.Context()
+	refused := func(id string) {
+		t.Helper()
+		if _, err := f.reg.Calls.CallTool(ctx, f.scope(), id, "query", nil); err == nil {
+			t.Fatalf("called %s with unavailable project policy", id)
+		}
+	}
+	refused("restricted")
+	if _, err := f.reg.Calls.CallTool(ctx, f.scope(), "sibling", "query", nil); err != nil {
+		testutil.FailErr(t, "f.reg.Calls.CallTool failed", err)
+	}
+	path := filepath.Join(f.projectDir, settingsoverlay.DirName(), "mcp.yaml")
+	testutil.FailErr(t, "make policy unreadable", os.WriteFile(path, []byte("{broken yaml"), 0600))
+	refused("restricted")
+	refused("sibling")
+	if n := f.calls["restricted"]["query"]; n != 0 {
+		t.Fatalf("dispatched %d denied calls", n)
+	}
+	testutil.FailErr(t, "remove optional overlay", os.Remove(path))
+	if _, err := f.reg.Calls.CallTool(ctx, f.scope(), "restricted", "query", nil); err != nil {
+		testutil.FailErr(t, "f.reg.Calls.CallTool failed", err)
+	}
+}

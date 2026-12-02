@@ -23,6 +23,13 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
 FROM worker_jobs
 WHERE id = ?;
 
+-- name: WorkerJobHasParentSession :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_jobs job
+    JOIN sessions parent ON parent.id = job.parent_session_id
+    WHERE job.id = sqlc.arg(job_id)
+);
+
 -- name: GetWorkerJobBySourceToolCall :one
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
        execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
@@ -49,6 +56,15 @@ LIMIT 1;
 -- name: NextPendingWorkerJob :one
 SELECT id, parent_session_id FROM worker_jobs
 WHERE status = 'pending' AND cancel_requested_at IS NULL
+  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
+  AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
+    OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
+                                 ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
+       FROM worker_jobs probe
+       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
+    ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
     -- A long-lived producer is ready on its latest round, not the one named.
@@ -60,9 +76,9 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
         OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
   )
-  AND execution_target = sqlc.arg(execution_target)
-  AND (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
-ORDER BY created_at, id LIMIT 1;
+  AND worker_jobs.execution_target = sqlc.arg(execution_target)
+  AND (sqlc.arg(project_id) = '' OR worker_jobs.project_id = sqlc.arg(project_id))
+ORDER BY worker_jobs.created_at, worker_jobs.id LIMIT 1;
 
 -- Admission holds the session gate before the claim transaction starts.
 -- name: ClaimWorkerJob :one
@@ -71,6 +87,15 @@ SET status = 'running', started_at = COALESCE(started_at, sqlc.arg(started_at)),
     claim_token = sqlc.arg(claim_token), attempt = attempt + 1,
     heartbeat_at = sqlc.arg(heartbeat_at), lease_expires_at = sqlc.arg(lease_expires_at)
 WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_at IS NULL
+  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
+  AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
+    OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
+                                 ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
+       FROM worker_jobs probe
+       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
+    ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
     -- A long-lived producer is ready on its latest round, not the one named.
@@ -153,7 +178,7 @@ WHERE id = sqlc.arg(id) AND status = 'running'
 -- A failed write round with changes keeps them pending on its branch.
 -- name: FailWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'failed', error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
+SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
@@ -531,3 +556,24 @@ JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM w
     JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
     WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
 WHERE dependency.worker_job_id = ? ORDER BY dependency.prerequisite_id;
+
+-- name: ListFailedWorkerFindingNotes :many
+WITH RECURSIVE ancestors(id,parent_session_id) AS (
+    SELECT s.id,s.parent_session_id FROM sessions s
+    JOIN worker_jobs w ON w.parent_session_id = s.id WHERE w.id = sqlc.arg(job_id)
+    UNION ALL
+    SELECT s.id,s.parent_session_id FROM sessions s JOIN ancestors a ON s.id = a.parent_session_id
+)
+SELECT f.id, f.summary, f.ref, COUNT(*) OVER () AS total
+FROM findings f JOIN ancestors a ON a.id = f.session_id AND a.parent_session_id IS NULL
+WHERE f.agent = sqlc.arg(job_id)
+ORDER BY f.id LIMIT 8;
+
+-- name: LastFailedWorkerAcceptedReport :one
+SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance
+FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
+WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
+  AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
+  AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
+  AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
+ORDER BY m.ord DESC LIMIT 1;

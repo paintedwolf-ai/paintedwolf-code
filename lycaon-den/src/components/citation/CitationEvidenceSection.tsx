@@ -35,8 +35,7 @@ export function CitationEvidenceSection(props: Props) {
       {(detail) => (
         <section
           id={props.id}
-          class={props.sectionClass}
-          classList={props.sectionClassList}
+          class={[props.sectionClass, props.sectionClassList]}
           data-testid={props.testId}
           data-evidence-outcome={detail.outcome}
         >

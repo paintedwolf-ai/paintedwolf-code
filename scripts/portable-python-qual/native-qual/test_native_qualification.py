@@ -127,6 +127,7 @@ class InstalledScenario:
         self.approvals = []
         self.sidecar_profiles = []
         self.prompt_ids = []
+        self.workbook_workflow_started = False
         self.session_polls = 0
         for binary in (self.binary, self.tauri):
             binary.write_text("test executable\n", encoding="utf-8")
@@ -207,7 +208,16 @@ class InstalledScenario:
             return 201, {"id": "project-qualified"}
         if path == "/v1/sessions":
             return 201, {"id": "session-qualified"}
+        if path == "/v1/sessions/session-qualified/workflow-runs" and self.workbook:
+            assert method == "POST"
+            assert body["workflow_id"] == "portable-python-workbook"
+            manifest = (self.workspace / ".paintedwolf" / "workflows" / body["workflow_id"] / "workflow.yaml")
+            assert json.loads(manifest.read_text(encoding="utf-8"))["coordinator_profile"] == "implement"
+            self.workbook_workflow_started = True
+            return 201, {"current_phase": "workbook"}
         if path.endswith("/prompts"):
+            if self.workbook:
+                assert self.workbook_workflow_started
             self.prompt_ids.append(body["operation_id"])
             if len(self.prompt_ids) == 1:
                 raise RuntimeError("session_preparing")
@@ -223,7 +233,8 @@ class InstalledScenario:
             return 200, [{"role": "tool", "content": "retained transcript"}]
         if path == "/v1/sessions/session-qualified":
             self.session_polls += 1
-            return 200, {"status": "running" if self.session_polls == 1 else "idle"}
+            status = "running" if self.session_polls == 1 or self.workbook else "idle"
+            return 200, {"status": status}
         raise AssertionError(f"unexpected request {method} {path}")
 
     def write_execution_evidence(self):
@@ -231,7 +242,7 @@ class InstalledScenario:
         assert (self.workspace / ("workbook.py" if self.workbook else "py09_witness.py")).is_file()
         json_file(self.result_path, self.result)
         cfg = Path(self.sidecar_profiles[0])
-        json_file(cfg / "executions.jsonl", {**RESULT, "runtime_image_id": IMAGE_ID})
+        json_file(cfg / "executions.jsonl", {**RESULT, "runtime_image_id": IMAGE_ID, "actor": "implement"})
         for receipt in ("admissions.jsonl", "publications.jsonl"):
             json_file(cfg / receipt, {"execution_id": RESULT["execution_id"]})
         if self.workbook:
@@ -280,6 +291,7 @@ class InstalledQualificationTest(unittest.TestCase):
         self.assertEqual(verdict["status"], "PASS")
         self.assertEqual(verdict["staged_engine"]["engine_tag"], ENGINE_TAG)
         self.assertEqual(verdict["tool_invocation"]["execution_id"], RESULT["execution_id"])
+        self.assertEqual(verdict["tool_invocation"]["receipt_profile"], "implement")
         self.assertEqual(verdict["workbook_readback"]["split_totals"], {"train": 13, "holdout": 3})
         self.assertEqual(scenario.prompt_ids, [scenario.prompt_ids[0]] * 2)
         self.assertEqual(scenario.approvals[0]["option_id"], "selected")
@@ -355,8 +367,14 @@ class InstalledQualificationTest(unittest.TestCase):
                     self.assertEqual(call, {"name": "python", "arguments": {"script": script}})
                     _, completion = client.req("POST", "/api/chat", {"messages": [{"role": "tool", "content": "ok"}]})
                     self.assertTrue(completion["done"])
-                    self.assertEqual(result.read_text(), "ok")
-                    self.assertEqual(len(requests.read_text().splitlines()), 2)
+                    if name == "verify-build-to-tool":
+                        self.assertFalse(result.exists())
+                        response = json.dumps(RESULT)
+                        client.req("POST", "/api/chat", {"messages": [{"role": "tool", "content": response}]})
+                        self.assertEqual(json.loads(result.read_text()), RESULT)
+                    else:
+                        self.assertEqual(result.read_text(), "ok")
+                    self.assertEqual(len(requests.read_text().splitlines()), 3 if name == "verify-build-to-tool" else 2)
                     self.assertIn('"status": "ok"', client.req_text("GET", "/health"))
                     with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
                         client.req("POST", "/unknown", {})

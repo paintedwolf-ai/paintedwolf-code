@@ -1,5 +1,7 @@
 /** Main-thread stall instrumentation. */
 
+import { untrack } from "solid-js";
+
 import {
   denScrollDebugLog,
   isStreamScrollDebugEnabled,
@@ -43,7 +45,7 @@ function flushSyncTotals(now: number): void {
   if (isStreamScrollDebugEnabled()) {
     for (const event of events) denScrollDebugLog("perf", event.event, event.detail);
   }
-  if (fullDebugLoggingPref()) postDenPerfEvents(events);
+  if (untrack(fullDebugLoggingPref, false)) postDenPerfEvents(events);
   syncTotals.clear();
 }
 
@@ -69,7 +71,7 @@ function nowMs(): number {
 }
 
 export function isPerfCaptureEnabled(): boolean {
-  return isStreamScrollDebugEnabled() || fullDebugLoggingPref();
+  return isStreamScrollDebugEnabled() || untrack(fullDebugLoggingPref, false);
 }
 
 /** Reports when timer delay cannot measure main-thread load. */
@@ -86,7 +88,7 @@ export function recordPerfDiagnostic(event: string, detail: PerfDetail): void {
   if (isStreamScrollDebugEnabled()) {
     denScrollDebugLog("perf", event, detail);
   }
-  if (fullDebugLoggingPref()) {
+  if (untrack(fullDebugLoggingPref, false)) {
     postDenPerfEvents([{ event, channel: "perf", detail }]);
   }
 }
@@ -120,7 +122,7 @@ export function installMainThreadPerfObserver(): void {
   }
 
   totalsSince = nowMs();
-  if (fullDebugLoggingPref()) {
+  if (untrack(fullDebugLoggingPref, false)) {
     postDenPerfEvents([{
       event: "clock-sync", detail: { perf_ms: totalsSince, epoch_ms: Date.now() },
     }]);

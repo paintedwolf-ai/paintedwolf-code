@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { filesControllerFixture } from "../../test/files-controller-fixture.ts";
 import { createFilesTreeInteraction } from "./files-tree-interaction.ts";
@@ -42,10 +42,13 @@ function fixture() {
 it("resolves creation targets from folders, files, and the project root", () => {
   const f = fixture(); expect(f.interaction.createTargetDir()).toEqual({ rootId: "root", dir: "." });
   f.interaction.setSelectedEntry({ rootId: "root", path: "src", kind: "folder" });
+  flush();
   expect(f.interaction.createTargetDir()).toEqual({ rootId: "root", dir: "src" });
   f.interaction.setSelectedEntry({ rootId: "root", path: "src/file.ts", kind: "file" });
+  flush();
   expect(f.interaction.createTargetDir()).toEqual({ rootId: "root", dir: "src" });
   f.interaction.setSelectedEntry({ rootId: "root", path: "file.ts", kind: "file" });
+  flush();
   expect(f.interaction.createTargetDir()).toEqual({ rootId: "root", dir: "." });
 });
 
@@ -53,17 +56,23 @@ it("defers explicit reveal until the matching workspace settles", () => {
   const f = fixture(); f.interaction.setFilterQuery("stale filter"); f.interaction.revealInTree(" ", "src/file.ts");
   expect(f.options.showFilesTree).toHaveBeenCalledOnce(); expect(f.interaction.filterQuery()).toBe("");
   expect(f.tree.revealPath).not.toHaveBeenCalled(); f.setSettled(true);
+  flush();
   expect(f.tree.revealPath).toHaveBeenCalledWith("root", "src/file.ts", false);
   expect(f.interaction.explicitTreeReveal()?.path).toBe("src/file.ts");
-  f.interaction.revealInTree("root", "src", true); expect(f.interaction.explicitTreeReveal()).toBeNull();
+  f.interaction.revealInTree("root", "src", true);
+  flush();
+  expect(f.interaction.explicitTreeReveal()).toBeNull();
 });
 
 it("observes selected directories only after settlement and releases them", () => {
   const f = fixture(); f.interaction.setSelectedEntry({ rootId: "root", path: "src", kind: "folder" });
+  flush();
   expect(f.options.observeDirectory).not.toHaveBeenCalled(); f.setSettled(true);
+  flush();
   expect(f.options.observeDirectory).toHaveBeenCalledWith("root", "src");
   const stop = f.options.observeDirectory.mock.results[0]!.value;
-  f.interaction.setSelectedEntry({ rootId: "root", path: "file.ts", kind: "file" }); expect(stop).toHaveBeenCalledOnce();
+  f.interaction.setSelectedEntry({ rootId: "root", path: "file.ts", kind: "file" });
+  flush(); expect(stop).toHaveBeenCalledOnce();
 });
 
 it("uses project and chat addresses for browse and create, then records lifecycle history", async () => {
@@ -87,9 +96,15 @@ it("guards dirty paths and projects confirmed changes into the tree", async () =
 
 it("opens selected files and builds tab menus from current buffer identities", () => {
   const f = fixture(); f.interaction.openFile({ rootId: "root", rootLabel: "Root", path: "src/file.ts" }, "permanent");
-  const key = f.state().activeKey!; expect(f.interaction.selectedEntry()).toEqual({ rootId: "root", path: "src/file.ts", kind: "file" });
-  f.interaction.openTabContextMenu(key, { x: 12, y: 20 }); expect(f.interaction.ctxMenu()?.items.length).toBeGreaterThan(0);
-  f.interaction.setCtxMenu(null); f.interaction.openTabContextMenu("missing", { x: 12, y: 20 }); expect(f.interaction.ctxMenu()).toBeNull();
+  const key = f.state().activeKey!;
+  flush();
+  expect(f.interaction.selectedEntry()).toEqual({ rootId: "root", path: "src/file.ts", kind: "file" });
+  f.interaction.openTabContextMenu(key, { x: 12, y: 20 });
+  flush();
+  expect(f.interaction.ctxMenu()?.items.length).toBeGreaterThan(0);
+  f.interaction.setCtxMenu(null); f.interaction.openTabContextMenu("missing", { x: 12, y: 20 });
+  flush();
+  expect(f.interaction.ctxMenu()).toBeNull();
 });
 
 it("opens live rows through their location and retained deletions by their history address", async () => {
@@ -102,6 +117,7 @@ it("opens live rows through their location and retained deletions by their histo
     id: locationId, root_id: rootId, session_id: "chat", kind: "folder",
     anchor: "home/me/notes", path: "/home/me/notes", label: "notes", hidden: false, available: true,
   }]);
+  flush();
   const openChatLocationFile = vi.fn().mockResolvedValue({ root_id: rootId, path, file_id: "outside-file" });
   Object.assign(f.client, { openChatLocationFile });
   f.interaction.openFile({ rootId, locationId, path, rootLabel: "Outside project" }, "permanent");

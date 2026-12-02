@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"io"
 	"net"
 	"net/http"
@@ -42,7 +43,7 @@ func defaultDiscoveryEnvironment(configDir string) discoveryEnvironment {
 				Transport: &http.Transport{
 					Proxy:             nil,
 					DisableKeepAlives: true,
-					DialContext:       loopbackDialContext(timeout),
+					DialContext:       descriptors.Process().Dial(loopbackDialContext(timeout)),
 				},
 				CheckRedirect: func(*http.Request, []*http.Request) error {
 					return http.ErrUseLastResponse

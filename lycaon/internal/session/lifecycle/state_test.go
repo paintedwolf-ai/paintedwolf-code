@@ -3,11 +3,33 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func TestCancellationSourcePreservesAttributionAndJoinedFailures(t *testing.T) {
+	user := Interruption{Source: api.TurnCancellationSourceUser, Cause: context.Canceled}
+	shutdown := Interruption{Source: api.TurnCancellationSourceShutdown, Cause: context.Canceled}
+	wrapped := fmt.Errorf("admission stopped: %w", &shutdown)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want api.TurnCancellationSource
+	}{
+		{name: "wrapped typed stop", err: wrapped, want: api.TurnCancellationSourceShutdown},
+		{name: "user wins among interruptions", err: errors.Join(wrapped, user), want: api.TurnCancellationSourceUser},
+		{name: "wrapped join preserves independent failure", err: fmt.Errorf("turn ended: %w", errors.Join(user, errors.New("journal failed")))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CancellationSource(tc.err); got != tc.want {
+				t.Fatalf("cancellation source = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestStopAdmissionIsLinearizedPerSessionTree(t *testing.T) {
 	mgr := &State{}

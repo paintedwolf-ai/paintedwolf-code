@@ -67,7 +67,7 @@ func (e ExecutionRevisions) captureBytes(ctx context.Context, tctx tools.ToolCon
 	if content, document, release, ok, err := e.captureDocument(ctx, tctx, resolved, maxBytes); ok || err != nil {
 		return content, document, release, err
 	}
-	content, release, err := e.readCapturedBytes(ctx, resolved, maxBytes)
+	content, release, err := e.readCapturedBytes(ctx, tctx, resolved, maxBytes)
 	if err != nil {
 		return nil, revision, nil, err
 	}
@@ -185,6 +185,9 @@ func (e ExecutionRevisions) openWalkedStream(ctx context.Context, tctx tools.Too
 		}
 		return ExecutionStream{}, err
 	}
+	if err := e.admitOpenedRead(ctx, tctx, resolved, file); err != nil {
+		return ExecutionStream{}, err
+	}
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
@@ -199,6 +202,16 @@ func (e ExecutionRevisions) openWalkedStream(ctx context.Context, tctx tools.Too
 		return e.captureStream(ctx, tctx, resolved, maxBytes)
 	}
 	return e.openRegularStream(ctx, resolved, catalog, file, info, maxBytes)
+}
+
+func (e ExecutionRevisions) admitOpenedRead(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File) error {
+	if e.Boundary == nil || resolved.External {
+		return nil
+	}
+	if err := e.Boundary.AssertReachedReadScope(ctx, resolved.Root.Path, resolved.ScopeRel, file.Name(), tc.ProfileID()); err != nil {
+		return projectpaths.PathOperationError(resolved.DisplayPath, errors.Join(err, file.Close()))
+	}
+	return nil
 }
 
 // OpenReviewedNativeStream opens an exact protected entry through its retained

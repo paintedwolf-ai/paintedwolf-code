@@ -3,6 +3,8 @@ import type { TranscriptDisclosureKey } from "./transcript-disclosure-key.ts";
 
 export type TranscriptDisclosureStore = {
   isOpen: (key: TranscriptDisclosureKey) => boolean;
+  /** Lets imperative disclosure chrome react to changes in user intent or leases. */
+  revision: () => number;
   /** Open because a person opened it, not only revealed for Find or navigation. */
   isUserOpen: (key: TranscriptDisclosureKey) => boolean;
   setUserOpen: (key: TranscriptDisclosureKey, open: boolean) => void;
@@ -26,6 +28,7 @@ export function createTranscriptDisclosureStore(onUserChange?: () => void): Tran
   };
   const prune = (key: TranscriptDisclosureKey) => { const row=rows.get(key); if (row && !row.userOpen && !row.leases.size) rows.delete(key); };
   return {
+    revision: version,
     isOpen: key => { version(); const row=rows.get(key); return row?.userOpen===true || Boolean(row?.leases.size); },
     isUserOpen: key => { version(); return rows.get(key)?.userOpen===true; },
     setUserOpen: (key,open) => {
@@ -59,6 +62,6 @@ export function createTranscriptDisclosureStore(onUserChange?: () => void): Tran
     restoreUserOpenKeys: keys=>{ rows.clear(); for (const key of keys) rows.set(key,{ userOpen:true,leases:new Set() }); changed(); },
   };
 }
-const DisclosureContext = createContext<TranscriptDisclosureStore>();
-export const TranscriptDisclosureProvider = DisclosureContext.Provider;
-export const useTranscriptDisclosureStore = () => useContext(DisclosureContext);
+const DisclosureContext = createContext<TranscriptDisclosureStore | null>(null);
+export const TranscriptDisclosureProvider = DisclosureContext;
+export const useTranscriptDisclosureStore = () => useContext(DisclosureContext) ?? undefined;

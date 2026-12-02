@@ -37,6 +37,7 @@ import (
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -183,7 +184,7 @@ func TestMain(m *testing.M) {
 	gittestsetup.Enable()
 	guidancetestsetup.Install()
 	anchortestsetup.Install()
-	testutil.VerifyNoLeaks(m, func() {
+	resourceguard.VerifyNoLeaks(m, func() {
 		releaseWatchers()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()

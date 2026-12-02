@@ -2,7 +2,7 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
-import { createComputed, createRoot } from "solid-js";
+import { createMemo, createRoot, flush } from "solid-js";
 import { filesCommandContext } from "./files-command-context.ts";
 import { beginFilesEditorAttach, completeFilesEditorAttach, mountedFilesEditorView,
   notifyFilesEditorViewChanged, resetFilesEditorHostForTests, setFilesEditorPresented,
@@ -31,19 +31,24 @@ describe("editor command targets", () => {
   it("republishes selection facts when the anchor moves but the caret stays put", () => {
     const { view } = attach("orchard");
     view.dispatch({ selection: { anchor: 7 } });
-    createRoot((dispose) => {
-      let selected = false;
-      createComputed(() => {
+    const { selected, dispose } = createRoot((dispose) => ({
+      dispose,
+      selected: createMemo(() => {
         const mounted = mountedFilesEditorView("project", buffer.key);
-        selected = mounted ? filesCommandContext(buffer, mounted).facts.hasSelection : false;
-      });
-      expect(selected).toBe(false);
+        return mounted ? filesCommandContext(buffer, mounted).facts.hasSelection : false;
+      }),
+    }));
+    try {
+      expect(selected()).toBe(false);
       view.dispatch({ selection: { anchor: 0, head: 7 } });
-      expect(selected).toBe(true);
+      flush();
+      expect(selected()).toBe(true);
       view.dispatch({ selection: { anchor: 7 } });
-      expect(selected).toBe(false);
+      flush();
+      expect(selected()).toBe(false);
+    } finally {
       dispose();
-    });
+    }
   });
   it.each([{ anchor: 0, head: 4 }, { anchor: 4, head: 0 }])("keeps exclusive line boundaries for $anchor → $head", (selection) => {
     const { view } = attach("one\ntwo\nthree");

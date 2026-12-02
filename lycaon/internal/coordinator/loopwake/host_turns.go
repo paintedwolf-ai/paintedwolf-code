@@ -17,8 +17,9 @@ import (
 )
 
 type HostTurnsDeps struct {
+	DetachDispatch  func(context.Context) context.Context
 	HostTurnBlocked func(context.Context, string) bool
-	RunPrompt       func(ctx context.Context, sessionID string) (*promptresult.Result, error)
+	RunPrompt       func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
 }
 type HostTurns struct {
 	depsMu              sync.RWMutex
@@ -100,7 +101,12 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	loopLogRunPrompt(sessionID, wake)
 	deps := l.loopDeps()
 	if deps.RunPrompt != nil {
-		_, err := deps.RunPrompt(actionoutcome.WithTicket(ctx, pending.ticket), sessionID)
+		promptCtx, err := l.Subscriptions.withWaitPreemption(ctx, sessionID, pending)
+		if err != nil {
+			pending.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
+			return false
+		}
+		_, err = deps.RunPrompt(actionoutcome.WithTicket(promptCtx, pending.ticket), pending.actionableInput(sessionID))
 		pending.ticket.RefuseBeforeAdmission(preAdmissionReason(err))
 	} else {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonDefect, "", "")
@@ -132,6 +138,11 @@ func (l *HostTurns) spawnAsyncTurn(ctx context.Context, sessionID string, fn fun
 		return
 	}
 	defer finish()
+	// Dispatch ownership is goroutine-local. A synchronous drain may reenter
+	// the caller's lane, but a scheduled drain must acquire its own.
+	if detach := l.loopDeps().DetachDispatch; detach != nil {
+		ctx = detach(ctx)
+	}
 	timeout := l.Facts.sessionLimits(ctx, sessionID).CoordinatorHostTurnTimeout()
 	ctx, cancel := context.WithTimeout(actionoutcome.IndependentWork(context.WithoutCancel(ctx)), timeout)
 	work := l.registerAsyncTurn(sessionID, cancel)

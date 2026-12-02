@@ -38,9 +38,13 @@ type Provider struct {
 	httpRetry providerretry.ProviderHTTPRetry
 	modelcall.Catalog
 
-	clientMu   sync.Mutex
-	client     *bedrockruntime.Client
+	*runtimeClient
 	loadConfig func(context.Context, string) (aws.Config, error)
+}
+
+type runtimeClient struct {
+	clientMu sync.Mutex
+	client   *bedrockruntime.Client
 }
 
 // New constructs a provider from explicit or ambient credentials.
@@ -54,21 +58,23 @@ func New(id, region, apiKey string, models []modelinfo.Entry) *Provider {
 	profile.ToolCallID = providerprofile.ToolCallIDWireRoundTrip
 	profile.CompleteResponseHeaderTimeout = providerprofile.HostedCompleteResponseHeaderTimeout
 	return &Provider{
-		id:         id,
-		region:     strings.TrimSpace(region),
-		apiKey:     strings.TrimSpace(apiKey),
-		Catalog:    modelcall.NewCatalog("bedrock", models),
-		profile:    profile,
-		loadConfig: providerauth.LoadBedrockConfig,
+		runtimeClient: &runtimeClient{},
+		id:            id,
+		region:        strings.TrimSpace(region),
+		apiKey:        strings.TrimSpace(apiKey),
+		Catalog:       modelcall.NewCatalog("bedrock", models),
+		profile:       profile,
+		loadConfig:    providerauth.LoadBedrockConfig,
 	}
 }
 
 func (p *Provider) ID() string                       { return p.id }
 func (p *Provider) Profile() providerprofile.Profile { return p.profile }
 
-// WithEffectiveModels returns a fresh runtime instance.
+// WithEffectiveModels shares the runtime client across catalog snapshots.
 func (p *Provider) WithEffectiveModels(models []modelinfo.Entry) *Provider {
 	next := New(p.id, p.region, p.apiKey, models)
+	next.runtimeClient = p.runtimeClient
 	next.profile = p.profile
 	next.httpRetry = p.httpRetry.Clone()
 	next.loadConfig = p.loadConfig
@@ -459,3 +465,13 @@ func int32MaxTokens(v int) int32 {
 }
 
 var _ modelcall.Provider = (*Provider)(nil)
+
+func (p *Provider) CloseIdleConnections() {
+	p.clientMu.Lock()
+	defer p.clientMu.Unlock()
+	if p.client != nil {
+		if client, ok := p.client.Options().HTTPClient.(*http.Client); ok {
+			providerhttp.Retire(client)
+		}
+	}
+}

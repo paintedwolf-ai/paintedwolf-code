@@ -353,7 +353,7 @@ func (q *Queries) GetCompactionView(ctx context.Context, sessionID string) (GetC
 }
 
 const getMessageOrdAndTS = `-- name: GetMessageOrdAndTS :one
-SELECT ord, ts, worker_job_id, tool_result_json, author_person_id FROM messages WHERE session_id = ? AND id = ?
+SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?
 `
 
 type GetMessageOrdAndTSParams struct {
@@ -367,6 +367,7 @@ type GetMessageOrdAndTSRow struct {
 	WorkerJobID    sql.NullString `json:"worker_job_id"`
 	ToolResultJson sql.NullString `json:"tool_result_json"`
 	AuthorPersonID sql.NullString `json:"author_person_id"`
+	Seq            int64          `json:"seq"`
 }
 
 // GetMessageOrdAndTS also returns tool_result_json so an update can carry
@@ -380,6 +381,7 @@ func (q *Queries) GetMessageOrdAndTS(ctx context.Context, arg GetMessageOrdAndTS
 		&i.WorkerJobID,
 		&i.ToolResultJson,
 		&i.AuthorPersonID,
+		&i.Seq,
 	)
 	return i, err
 }

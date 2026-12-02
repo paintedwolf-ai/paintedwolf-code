@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SourceOperationStatus } from "../api/types.ts";
 import {
@@ -29,6 +30,7 @@ describe("source operation store", () => {
     applySourceOperationEvent({ project_id: "p1", operation: completed });
     applySourceOperationEvent({ project_id: "p1", operation: created });
     replaceSourceOperations("p1", [request("running"), request("snapshot-only")], revision);
+    flush();
     expect(sourceOperationsFor("p1")).toEqual([created, request("snapshot-only"), completed]);
   });
 
@@ -37,8 +39,10 @@ describe("source operation store", () => {
     const revision = sourceOperationsEventRevision();
     const updated = request("op", { entries_processed: 20 });
     replaceSourceOperations("p1", [updated], revision);
+    flush();
     expect(sourceOperationsFor("p1")).toEqual([updated]);
     replaceSourceOperations("p1", [], sourceOperationsEventRevision());
+    flush();
     expect(sourceOperationsFor("p1")).toEqual([]);
   });
   it("orders active work by submission, then results by completion, newest first, as the host lists them", () => {
@@ -48,6 +52,7 @@ describe("source operation store", () => {
       request("older", { created_at: "2026-09-17T00:00:01Z" }),
       request("newer", { created_at: "2026-09-17T00:00:05Z" }),
     ]);
+    flush();
     expect(sourceOperationsFor("p1").map((entry) => entry.operation_id)).toEqual(["newer", "older", "done-late", "done-early"]);
     expect(sourceOperationsFor("other")).toEqual([]);
   });
@@ -55,6 +60,7 @@ describe("source operation store", () => {
   it("holds a running request in place while its progress changes", () => {
     replaceSourceOperations("p1", [request("first", { created_at: "2026-09-17T00:00:01Z" }), request("second", { created_at: "2026-09-17T00:00:02Z" })]);
     applySourceOperationEvent({ project_id: "p1", operation: request("first", { created_at: "2026-09-17T00:00:01Z", entries_processed: 900 }) });
+    flush();
     expect(sourceOperationsFor("p1").map((entry) => entry.operation_id)).toEqual(["second", "first"]);
   });
 
@@ -62,8 +68,10 @@ describe("source operation store", () => {
     replaceSourceOperations("p1", [request("op", { entries_processed: 10 })]);
     applySourceOperationEvent({ project_id: "p1", operation: request("op", { entries_processed: 2_000 }) });
     applySourceOperationEvent({ project_id: "p1", operation: request("late", { created_at: "2026-09-17T00:00:03Z" }) });
+    flush();
     expect(sourceOperationsFor("p1").map((entry) => [entry.operation_id, entry.entries_processed])).toEqual([["late", 0], ["op", 2_000]]);
     applySourceOperationEvent({ project_id: "p1", operation: request("op", { state: "completed", complete: true, cancelable: false, completed_at: "2026-09-17T00:00:04Z" }) });
+    flush();
     expect(sourceOperationsFor("p1").map((entry) => entry.operation_id)).toEqual(["late", "op"]);
     expect(sourceOperationsFor("p1")[1]?.complete).toBe(true);
   });
@@ -73,6 +81,7 @@ describe("source operation store", () => {
     for (let n = 0; n < 120; n += 1) {
       applySourceOperationEvent({ project_id: "p1", operation: request(`op-${n}`, { created_at: `2026-09-17T00:${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}Z` }) });
     }
+    flush();
     expect(sourceOperationsFor("p1")).toHaveLength(100);
     expect(sourceOperationsFor("p1")[0]?.operation_id).toBe("op-119");
   });
@@ -80,6 +89,7 @@ describe("source operation store", () => {
   it("marks a resync for consumers that re-list", () => {
     const before = sourceOperationsResyncRevision();
     resyncSourceOperations();
+    flush();
     expect(sourceOperationsResyncRevision()).toBe(before + 1);
   });
 });

@@ -1,5 +1,5 @@
 import { Show, createSignal } from "solid-js";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { getBackendConnection } from "../../../platform/connection/backend.ts";
 import { saveDiagnosticsBundle } from "../../../settings/system/diagnostics-export.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";

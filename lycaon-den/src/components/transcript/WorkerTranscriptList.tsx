@@ -1,4 +1,4 @@
-import { createMemo, onCleanup, type Accessor } from "solid-js";
+import { Show, createMemo, onCleanup, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { Message, WorkerTask } from "../../api/types.ts";
@@ -7,6 +7,7 @@ import type { TranscriptSeam } from "../../chat/transcript/layout/transcript-spa
 import {
   createTranscriptDisclosureStore,
   TranscriptDisclosureProvider,
+  type TranscriptDisclosureStore,
 } from "../../chat/transcript/presentation/disclosure-state.tsx";
 import type { reviewTurnsByAssistant } from "../../chat/transcript/presentation/review-turns.ts";
 import type { DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
@@ -60,16 +61,22 @@ export function WorkerTranscriptList(props: WorkerTranscriptListProps) {
   });
 
   return (
-    <TranscriptDisclosureProvider value={workerDisclosures()}>
+    <Show when={workerDisclosures()} keyed>
+      {(disclosures) => <WorkerTranscriptListScope {...props} disclosures={disclosures} />}
+    </Show>
+  );
+}
+
+function WorkerTranscriptListScope(props: WorkerTranscriptListProps & { disclosures: TranscriptDisclosureStore }) {
+  onCleanup(() => props.workerListRef?.(undefined));
+  return (
+    <TranscriptDisclosureProvider value={props.disclosures}>
       <ArtifactDedupProvider placements={props.artifactPlacements}>
         <div
           role="list"
           class="den-worker-transcript"
           data-testid="message-stream"
-          ref={(element) => {
-            props.workerListRef?.(element);
-            onCleanup(() => props.workerListRef?.(undefined));
-          }}
+          ref={(element) => props.workerListRef?.(element)}
         >
           <VirtualCardList
             items={props.items}

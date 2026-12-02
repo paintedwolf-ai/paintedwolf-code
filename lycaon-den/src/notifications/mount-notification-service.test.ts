@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createStore } from "solid-js/store";
+import { createSignal, flush } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import type { AttentionRow } from "../api/types.ts";
-import type { AttentionStore } from "../store/attention-store.ts";
 import type { NotificationServiceDeps } from "./notification-service.ts";
 import { stubClient } from "../test/client-fixture.ts";
 
@@ -51,9 +50,10 @@ function row(sessionId: string, cls: AttentionRow["class"]): AttentionRow {
   return { session_id: sessionId, class: cls } as AttentionRow;
 }
 
-function attention(rows: AttentionRow[]) {
-  const [state, setState] = createStore({ rows, loaded: true });
-  return { store: { state } as unknown as AttentionStore, setState };
+function attention(initial: AttentionRow[]) {
+  const [rows, setRows] = createSignal(initial);
+  const state = { get rows() { return rows(); }, loaded: true };
+  return { store: { state }, setRows };
 }
 
 function deps(): NotificationServiceDeps {
@@ -75,11 +75,13 @@ describe("mountNotificationService", () => {
   });
 
   it("observes attention rows and badges the sessions that need the person", () => {
-    const { store, setState } = attention([row("a", "needs_you"), row("b", "finished")]);
+    const { store, setRows } = attention([row("a", "needs_you"), row("b", "finished")]);
     const dispose = mountNotificationService({ attention: store, getClient: () => null });
+    flush();
     expect(mocks.observe).toHaveBeenLastCalledWith(store.state.rows, true);
     expect(mocks.badge).toHaveBeenLastCalledWith(1);
-    setState("rows", [row("a", "needs_you"), row("c", "needs_you")]);
+    setRows([row("a", "needs_you"), row("c", "needs_you")]);
+    flush();
     expect(mocks.badge).toHaveBeenLastCalledWith(2);
     expect(mocks.observe).toHaveBeenCalledTimes(2);
     dispose();

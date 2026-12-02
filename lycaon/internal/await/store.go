@@ -102,7 +102,7 @@ func (s *Store) Arm(ctx context.Context, lease Lease) (Lease, error) {
 			return Lease{}, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE wait_leases SET status = 'canceled', updated_at = ?, resolved_at = ? WHERE session_id = ? AND status = 'armed'`, now, now, lease.SessionID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE wait_leases SET status = 'canceled', reason = reason || ' (replaced by new wait)', updated_at = ?, resolved_at = ? WHERE session_id = ? AND status = 'armed'`, now, now, lease.SessionID); err != nil {
 		return Lease{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO wait_leases
@@ -319,16 +319,24 @@ func (s *Store) MarkResumeDelivered(ctx context.Context, leaseID string) error {
 
 // InterruptSession retires armed waits and undelivered coordinator results.
 func (s *Store) InterruptSession(ctx context.Context, sessionID, status string) error {
+	return s.RetireSession(ctx, sessionID, status, "session interruption")
+}
+
+// RetireSession records the local lifecycle event alongside the original wait reason.
+func (s *Store) RetireSession(ctx context.Context, sessionID, status, cause string) error {
 	if s == nil || s.DB == nil {
 		return nil
+	}
+	if strings.TrimSpace(cause) == "" {
+		return errors.New("wait retirement requires a cause")
 	}
 	if status != "interrupted" && status != "canceled" {
 		return fmt.Errorf("invalid wait interruption status %q", status)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.DB.ExecContext(ctx, `UPDATE wait_leases SET status = ?, updated_at = ?, resolved_at = COALESCE(resolved_at, ?)
+	_, err := s.DB.ExecContext(ctx, `UPDATE wait_leases SET status = ?, reason = reason || ' (' || ? || ')', updated_at = ?, resolved_at = COALESCE(resolved_at, ?)
  WHERE session_id = ? AND (status = 'armed' OR (worker_job_id IS NULL AND status IN ('resolved', 'timed_out') AND resume_delivered_at IS NULL))`,
-		status, now, now, strings.TrimSpace(sessionID))
+		status, cause, now, now, strings.TrimSpace(sessionID))
 	return err
 }
 

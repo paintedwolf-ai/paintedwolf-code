@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { createRoot } from "solid-js";
-import { produce } from "solid-js/store";
 import { afterEach, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { ProjectSourceReadResponse, SourceChange } from "../../api/types.ts";
@@ -102,7 +101,7 @@ it.each(["success", "failure"] as const)("ignores a delayed source %s after repl
 
 it.each(["replacement", "disposal"] as const)("ignores document results after %s", async (retirement) => {
   const key = open();
-  setFilesStore(projectId, produce((state) => { state.byKey[key]!.documentId = "document"; }));
+  setFilesStore(projectId, (state) => { state.byKey[key]!.documentId = "document"; });
   const pending = deferred<ObservedDocument>();
   vi.mocked(observeEditorDocument).mockReturnValueOnce(pending.promise);
   const readOld = vi.fn();
@@ -119,7 +118,7 @@ it.each(["replacement", "disposal"] as const)("ignores document results after %s
 
 it("ignores a retired document failure and dirty-file reveal", async () => {
   const key = open();
-  setFilesStore(projectId, produce((state) => { state.byKey[key]!.documentId = "document"; }));
+  setFilesStore(projectId, (state) => { state.byKey[key]!.documentId = "document"; });
   const failed = deferred<ObservedDocument>();
   vi.mocked(observeEditorDocument).mockReturnValueOnce(failed.promise);
   const dispose = bind();

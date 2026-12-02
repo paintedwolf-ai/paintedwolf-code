@@ -41,7 +41,7 @@ func TestRoundNoticeRunsWhileWorkerInFlight(t *testing.T) {
 	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
 		return false, nil
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -84,7 +84,7 @@ func TestRoundNoticeKickCarriesMeasurementsWhileBusy(t *testing.T) {
 	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
 		return false, nil
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		return &promptresult.Result{}, nil
 	}
 	deps.QueueInform = func(_ context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
@@ -144,7 +144,7 @@ func TestDrainPendingSkipsNonActionable(t *testing.T) {
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}

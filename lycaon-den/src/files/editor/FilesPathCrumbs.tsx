@@ -1,12 +1,11 @@
 import {
   For,
   Show,
-  type JSX,
+  createEffect,
   createMemo,
   createSignal,
-  onCleanup,
-  onMount,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { observeCrumbClip } from "./files-editor-crumb-overflow.ts";
 
 export type PathCrumbSegment = { name: string; path: string; isDir: boolean };
@@ -42,16 +41,15 @@ export function FilesPathCrumbs(props: Props) {
   let sentinelEl: HTMLElement | undefined;
   const segments = createMemo(() => pathCrumbSegments(props.path));
 
-  onMount(() => {
+  createEffect(() => undefined, () => {
     if (!crumbEl || !sentinelEl) return;
-    onCleanup(observeCrumbClip(crumbEl, sentinelEl, setClipped));
+    return observeCrumbClip(crumbEl, sentinelEl, setClipped);
   });
 
   const segmentButton = (seg: PathCrumbSegment) => (
     <button
       type="button"
-      class="den-files-editor__crumb-seg"
-      classList={{ "den-files-editor__crumb-file": !seg.isDir }}
+      class={["den-files-editor__crumb-seg", { "den-files-editor__crumb-file": !seg.isDir }]}
       data-files-ctx="breadcrumb"
       data-root={props.rootId}
       data-path={seg.path}
@@ -105,8 +103,7 @@ export function FilesPathCrumbs(props: Props) {
         aria-hidden="true"
       />
       <span
-        class="den-files-editor__crumb-fade"
-        classList={{ "den-files-editor__crumb-fade--visible": clipped() }}
+        class={["den-files-editor__crumb-fade", { "den-files-editor__crumb-fade--visible": clipped() }]}
         aria-hidden="true"
       />
     </nav>

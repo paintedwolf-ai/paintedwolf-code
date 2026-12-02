@@ -33,7 +33,7 @@ type KeyboardPorts = {
 export function createFilesTreeKeyboard(ports: KeyboardPorts) {
   let focusNavigation: AbortController | undefined;
   onCleanup(() => focusNavigation?.abort());
-  createEffect(() => { if (!ports.surfaceLive()) focusNavigation?.abort(); });
+  createEffect(ports.surfaceLive, (live) => { if (!live) focusNavigation?.abort(); });
   const focusEntryByDisplayIndex = async (
     displayIndex: number,
     align: "nearest" | "start" = "nearest",

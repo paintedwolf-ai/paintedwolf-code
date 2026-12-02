@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -16,16 +17,21 @@ import (
 // finishSubmission persists terminal state despite caller cancellation.
 func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmission, resp *promptresult.Result, runErr error) error {
 	defer m.SubmissionState.Forget(row.ID)
+	if errors.Is(runErr, store.ErrSettlementPending) {
+		return nil
+	}
 	status := store.PromptSubmissionComplete
 	var failure store.PromptSubmissionFailure
 	if runErr != nil {
 		status = store.PromptSubmissionFailed
 		failure.Message = runErr.Error()
 		// Preserve the structured code before serializing the error.
-		if code, ok := noticeerr.CodeOf(runErr); ok {
+		if descriptors.Classify(runErr) != descriptors.NoLimit {
+			failure.Code = string(api.NoticeCodePromptFileLimit)
+		} else if code, ok := noticeerr.CodeOf(runErr); ok {
 			failure.Code = string(code)
 		}
-		if ctx.Err() != nil || errors.Is(runErr, lifecycle.ErrStopping) {
+		if lifecycle.CancellationSource(runErr) != "" {
 			status = store.PromptSubmissionInterrupted
 		}
 	}
@@ -39,7 +45,7 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 	}
 	hostCtx := context.WithoutCancel(ctx)
 	err := m.submissionStore.FinishPromptSubmission(hostCtx, row.ID, row.ClaimToken, status, resultJSON, failure)
-	if err != nil {
+	if errors.Is(err, store.ErrPromptSubmissionClaimLost) {
 		// Stop may settle the same claim before the provider unwinds.
 		current, readErr := m.submissionStore.GetPromptSubmission(hostCtx, row.ID)
 		if readErr == nil && current != nil && row.ClaimToken != "" &&

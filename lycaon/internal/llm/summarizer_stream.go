@@ -93,6 +93,7 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 	}
 	req = r.utilityRequest(ctx, req)
 	adm := r.newUtilityAdmission(p, r.utilityClass())
+	ctx = modelcall.WithoutResidentPreparation(ctx)
 	callCtx := ctx
 	var undecoratedRelease func()
 	if !isRegistryDecorated(p) {

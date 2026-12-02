@@ -1,5 +1,5 @@
 import { type ShellScope, type ShellProps } from "./shell-scope.ts";
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { isPendingSessionId } from "../../chat/session/session-scope.ts";
 import { contributionFrameReady } from "../../contributions/contribution-store.ts";
 import { type ProjectSummary } from "../../project/project-summary.ts";
@@ -81,41 +81,26 @@ export function createShellWorkspacePresentation({ shell, appStore, projects, re
     return projectId ? workspacePreparation(projectId).notice() : undefined;
   };
 
+  const activeProjectId = () => shell.state.activeProjectId;
+  const [paintProjectId, setPaintProjectId] = createSignal(untrack(activeProjectId));
   const workspaceReveal = useSurfaceReveal({
-    ready: workspaceOpen,
+    ready: () => paintProjectId() === activeProjectId() && workspaceOpen(),
     deferInitialReveal: true,
   });
-  const [revealedProjectId, setRevealedProjectId] =
-    createSignal<string | null>(null);
-  createEffect((previousProjectId: string | null | undefined) => {
-    const projectId = shell.state.activeProjectId;
-    if (previousProjectId !== undefined && previousProjectId !== projectId) {
-      workspaceReveal.reset();
-    }
-    if (!projectId) setRevealedProjectId(null);
-    return projectId;
-  });
-  createEffect(() => {
-    const projectId = shell.state.activeProjectId;
-    if (projectId && workspaceReveal.ready()) {
-      setRevealedProjectId(projectId);
-    }
+  createEffect(activeProjectId, (projectId, previousProjectId) => {
+    if (previousProjectId === undefined || projectId === previousProjectId) return;
+    workspaceReveal.reset();
+    setPaintProjectId(projectId);
   });
   const workspaceRevealed = () => {
-    const projectId = shell.state.activeProjectId;
-    return Boolean(
-      projectId &&
-      revealedProjectId() === projectId &&
-      workspaceReveal.ready(),
-    );
+    const projectId = activeProjectId();
+    return projectId !== null && paintProjectId() === projectId && workspaceReveal.ready();
   };
   // Navigation ends the current diagnostic recording.
-  createEffect(() => {
-    const key = workspaceVeilKey();
-    if (!key) return;
-    onCleanup(recordWorkspaceOpen(key, workspaceRevealed));
-    traceWorkspaceOpening(key, workspacePending, workspaceRevealed);
+  createEffect(workspaceVeilKey, (key) => {
+    if (key) return recordWorkspaceOpen(key, workspaceRevealed);
   });
+  traceWorkspaceOpening(workspaceVeilKey, workspacePending, workspaceRevealed);
   /** The rail's chat list paints on the workspace's frame. */
   const sidebarChatsPublished = () =>
     workspaceRevealed() &&

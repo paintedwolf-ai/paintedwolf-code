@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceComparisonDigest, SourceComparisonSelector } from "../../api/types.ts";
 
@@ -41,13 +41,13 @@ export function createDiffsDigests(args: {
   const controller = new AbortController();
   onCleanup(() => controller.abort());
 
-  const cacheKey = (request: DiffsDigestRequest) =>
-    JSON.stringify([args.projectId(), args.sessionId() ?? null, request.selector, request.fact]);
+  const cacheKey = (request: DiffsDigestRequest, projectId: string, sessionId: string | undefined) =>
+    JSON.stringify([projectId, sessionId ?? null, request.selector, request.fact]);
 
-  async function measure(client: LycaonClient, cache: Map<string, Held>, held: Reserved): Promise<void> {
+  async function measure(client: LycaonClient, cache: Map<string, Held>, held: Reserved, projectId: string, sessionId: string | undefined): Promise<void> {
     try {
-      const answer = await client.digestSourceComparisons(untrack(args.projectId), {
-        ...(untrack(args.sessionId) ? { session_id: untrack(args.sessionId) } : {}),
+      const answer = await client.digestSourceComparisons(projectId, {
+        ...(sessionId ? { session_id: sessionId } : {}),
         sources: held.batch.map((request) => request.selector),
       }, controller.signal);
       answer.digests.forEach((digest, index) => { const key = held.keys[index]; if (key) retain(cache, key, digest); });
@@ -63,22 +63,21 @@ export function createDiffsDigests(args: {
     for (const key of held.keys) if (cache.get(key) === held.pending) cache.delete(key);
   }
 
-  createEffect(() => {
-    const client = args.client();
-    const requests = args.requests();
-    if (!client || !requests.length) return;
-    untrack(() => {
+  createEffect(() => ({ client: args.client(), requests: args.requests(), projectId: args.projectId(), sessionId: args.sessionId() }),
+    ({ client, requests, projectId, sessionId }) => {
+      if (!client || !requests.length) return;
+      const keyFor = (request: DiffsDigestRequest) => cacheKey(request, projectId, sessionId);
       const cache = cacheFor(client);
       // Wait on in-flight requests.
-      const waiting = requests.map((request) => cache.get(cacheKey(request))).filter((value) => value instanceof Promise);
+      const waiting = requests.map((request) => cache.get(keyFor(request))).filter((value) => value instanceof Promise);
       if (waiting.length) void Promise.all(waiting).then(() => setRevision((value) => value + 1));
-      const missing = requests.filter((request) => !cache.has(cacheKey(request)));
+      const missing = requests.filter((request) => !cache.has(keyFor(request)));
       if (!missing.length) return;
       // Reserve entries to prevent duplicate requests.
       const batches: Reserved[] = [];
       for (let at = 0; at < missing.length; at += BATCH) {
         const batch = missing.slice(at, at + BATCH);
-        const keys = batch.map(cacheKey);
+        const keys = batch.map(keyFor);
         let settle!: () => void;
         const pending = new Promise<void>((resolve) => { settle = resolve; });
         for (const key of keys) retain(cache, key, pending);
@@ -89,7 +88,7 @@ export function createDiffsDigests(args: {
       const lane = async (): Promise<void> => {
         while (next < batches.length && !controller.signal.aborted) {
           const held = batches[next++]!;
-          await measure(client, cache, held);
+          await measure(client, cache, held, projectId, sessionId);
           finish(held);
         }
       };
@@ -106,17 +105,18 @@ export function createDiffsDigests(args: {
       const lanes = Math.min(CONCURRENT_BATCHES, batches.length);
       void Promise.all(Array.from({ length: lanes }, () => lane()))
         .finally(() => controller.signal.removeEventListener("abort", abandon));
-    });
-  });
+    },
+  );
 
   const byKey = createMemo(() => {
     void revision();
     const client = args.client();
+    const projectId = args.projectId(), sessionId = args.sessionId();
     const answers = new Map<string, SourceComparisonDigest>();
     if (!client) return answers;
     const cache = cacheFor(client);
     for (const request of args.requests()) {
-      const value = cache.get(cacheKey(request));
+      const value = cache.get(cacheKey(request, projectId, sessionId));
       if (value && !(value instanceof Promise)) answers.set(request.key, value);
     }
     return answers;

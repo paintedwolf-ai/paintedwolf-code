@@ -42,9 +42,9 @@ class HostedScheduleTests(unittest.TestCase):
 
     def test_selected_profile_only_requires_its_own_rows(self):
         shards = {f"{ADMISSION_TESTS} {index}/4": 400 for index in range(1, 5)}
-        rows = hosted_plan.matrix("fast", timings={"lanes": {ADMISSION: 300, LINT_ADMISSION: 200, DEN: 700, **shards}})["include"]
+        rows = hosted_plan.matrix("fast", timings={"lanes": {RUNNER: 350, ADMISSION: 300, LINT_ADMISSION: 200, DEN: 700, **shards}})["include"]
         self.assertEqual([(row["lane"], row["expected_seconds"], row["timing_basis"]) for row in rows],
-                         [(DEN, 700, "measured"), *[(ADMISSION_TESTS, 400, "measured")] * 4,
+                         [(RUNNER, 350, "measured"), (DEN, 700, "measured"), *[(ADMISSION_TESTS, 400, "measured")] * 4,
                           (ADMISSION, 300, "measured"), (LINT_ADMISSION, 200, "measured")])
 
     def test_invalid_measurements_use_catalog_budgets(self):

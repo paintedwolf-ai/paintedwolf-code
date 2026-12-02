@@ -6,6 +6,9 @@ import (
 	"log/slog"
 )
 
+// NativeGenerationAttempt is the bounded native runner measurement event.
+const NativeGenerationAttempt = "native generation attempt"
+
 // RedactingHandler screens log content at persistence, including bound attributes.
 type RedactingHandler struct {
 	inner    slog.Handler
@@ -53,7 +56,14 @@ func (h *RedactingHandler) screen(record slog.Record) (handler slog.Handler, saf
 		}
 	}
 	safe = slog.NewRecord(record.Time, record.Level, RedactCaptureText(record.Message), record.PC)
-	record.Attrs(func(a slog.Attr) bool { safe.AddAttrs(redactAttr(a)); return true })
+	record.Attrs(func(a slog.Attr) bool {
+		if record.Message == NativeGenerationAttempt && nativeTokenCount(a) {
+			safe.AddAttrs(a)
+		} else {
+			safe.AddAttrs(redactAttr(a))
+		}
+		return true
+	})
 	return handler, safe
 }
 
@@ -71,6 +81,19 @@ func (h *RedactingHandler) WithGroup(name string) slog.Handler {
 func (h *RedactingHandler) bind(binding logBinding) *RedactingHandler {
 	bindings := append([]logBinding(nil), h.bindings...)
 	return &RedactingHandler{inner: h.inner, bindings: append(bindings, binding)}
+}
+
+// Only primitive counters in the supported context range bypass name-based
+// credential screening. Strings, bound fields and nested attributes retain it.
+func nativeTokenCount(a slog.Attr) bool {
+	if a.Value.Kind() != slog.KindInt64 || a.Value.Int64() < 0 || a.Value.Int64() > 65536 {
+		return false
+	}
+	switch a.Key {
+	case "prompt_tokens", "processed_prompt_tokens", "reused_prefix_tokens", "generated_tokens":
+		return true
+	}
+	return false
 }
 
 func redactAttr(a slog.Attr) slog.Attr {

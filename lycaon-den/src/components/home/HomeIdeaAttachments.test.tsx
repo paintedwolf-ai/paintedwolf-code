@@ -12,7 +12,7 @@ import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
 
 type Submitted = FrozenComposition & { mode: SessionMode };
 import { loaded } from "../../store/load-state.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import type { ResidentPresence } from "../../ui/resident-surfaces.ts";
 
@@ -83,9 +83,11 @@ describe("Home idea drop intake", () => {
     const frame = screen.getByTestId("home-view");
 
     frame.dispatchEvent(dragEvent("dragenter", [webFile("notes.txt", 12)]));
+    flush();
     expect(screen.getByTestId("home-drop-overlay")).toBeTruthy();
 
     frame.dispatchEvent(dragEvent("drop", [webFile("notes.txt", 12)]));
+    flush();
     expect(screen.queryByTestId("home-drop-overlay")).toBeNull();
 
     const chip = await screen.findByTestId("home-idea-attachment-chip");
@@ -204,10 +206,13 @@ describe("Home idea drop intake", () => {
     const frame = screen.getByTestId("home-view");
 
     frame.dispatchEvent(dragEvent("dragenter", [webFile("notes.txt", 12)]));
+    flush();
     expect(screen.queryByTestId("home-drop-overlay")).toBeNull();
 
     setPresence("active");
+    flush();
     frame.dispatchEvent(dragEvent("dragenter", [webFile("notes.txt", 12)]));
+    flush();
     expect(screen.getByTestId("home-drop-overlay")).toBeTruthy();
   });
 });

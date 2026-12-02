@@ -1,6 +1,6 @@
 import { fireEvent, render } from "@solidjs/testing-library";
 import axe from "axe-core";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { ContextMenu } from "../../components/ContextMenu.tsx";
 import { seedStockFrame } from "../../contributions/stock-frame-test.ts";
@@ -151,6 +151,7 @@ describe("files editor context menu a11y", () => {
     const chosenEols: string[] = [];
     const anchorBtn = document.createElement("button");
     document.body.appendChild(anchorBtn);
+    let openMenus = () => {};
 
     const { unmount } = render(() => {
       const menus = createFilesEditorMenus({
@@ -167,14 +168,16 @@ describe("files editor context menu a11y", () => {
         definitionPickerOpen: () => picker() != null,
         onInnerLayerChange: () => {},
       });
-      const ic = menus.indentChip(true);
-      const ec = menus.eolChip(true);
-      ic?.ref(anchorBtn);
-      ec?.ref(anchorBtn);
-      ic?.onOpen();
-      ec?.onOpen();
-      menus.setToolbarMenu({ kind: "find", anchor: { x: 15, y: 15 } });
-      menus.setVersionComparisonMenu({ x: 20, y: 20 });
+      openMenus = () => {
+        const ic = menus.indentChip(true);
+        const ec = menus.eolChip(true);
+        ic?.ref(anchorBtn);
+        ec?.ref(anchorBtn);
+        ic?.onOpen();
+        ec?.onOpen();
+        menus.setToolbarMenu({ kind: "find", anchor: { x: 15, y: 15 } });
+        menus.setVersionComparisonMenu({ x: 20, y: 20 });
+      };
 
       return (
         <div>
@@ -210,12 +213,16 @@ describe("files editor context menu a11y", () => {
       );
     });
 
+    openMenus();
+    flush();
     const getPickerEl = () => document.querySelector<HTMLElement>('[data-testid="files-definition-picker"]')!;
     expect(getPickerEl()).toBeTruthy();
     expect(document.querySelector('[data-testid="files-definition-picker-truncated"]')).toBeTruthy();
     fireEvent.keyDown(getPickerEl(), { key: "ArrowDown" });
+    flush();
     expect(picker()?.selected).toBe(1);
     fireEvent.keyDown(getPickerEl(), { key: "ArrowUp" });
+    flush();
     expect(picker()?.selected).toBe(0);
     fireEvent.keyDown(getPickerEl(), { key: "Enter" });
     expect(jumped).toEqual(["src/a.ts"]);
@@ -223,6 +230,7 @@ describe("files editor context menu a11y", () => {
     rows[1]!.click();
     expect(jumped).toEqual(["src/a.ts", "src/b.ts"]);
     fireEvent.keyDown(getPickerEl(), { key: "Escape" });
+    flush();
     expect(picker()).toBeNull();
 
     const walkBtn = document.querySelector<HTMLButtonElement>(".den-git-review__button")!;

@@ -27,8 +27,7 @@ export function FilesScopeChangeMark(props: Props) {
 
   return (
     <span
-      class="den-files-scope-mark"
-      classList={markClassList()}
+      class={["den-files-scope-mark", markClassList()]}
       data-testid={testIdFor(props.surface)}
       data-kind={props.change.kind}
       data-tip={props.surface === "open-list" ? undefined : spec().label}

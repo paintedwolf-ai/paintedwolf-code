@@ -85,14 +85,23 @@ export function normalizeWindowChromeLayout(raw: unknown): WindowChromeLayout {
   };
 }
 
-const [layout, setLayout] = createSignal<WindowChromeLayout>(DEFAULT_WINDOW_CHROME_LAYOUT);
+let currentLayout = DEFAULT_WINDOW_CHROME_LAYOUT;
+const [layout, publishLayout] = createSignal<WindowChromeLayout>(DEFAULT_WINDOW_CHROME_LAYOUT);
+
+function setLayout(next: WindowChromeLayout): void {
+  currentLayout = next;
+  publishLayout(next);
+}
 
 /** The desktop's title bar layout; the default until the host answers. */
-export const windowChromeLayout = layout;
+export function windowChromeLayout(): WindowChromeLayout {
+  layout();
+  return currentLayout;
+}
 
 /** Controls the shell draws at one window side. */
 export function windowChromeControls(side: WindowChromeSide): readonly WindowChromeControl[] {
-  return side === "left" ? layout().left : layout().right;
+  return windowChromeLayout()[side];
 }
 
 /** Linux draws its own window buttons; other targets keep native ones. */

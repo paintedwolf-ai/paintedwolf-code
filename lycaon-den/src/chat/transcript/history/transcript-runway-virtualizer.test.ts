@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { batch, createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TRANSCRIPT_ORD_DENSITY_PX } from "./transcript-runway.ts";
+import { DEFAULT_TRANSCRIPT_ORD_DENSITY_PX, transcriptUnmountedSpace } from "./transcript-runway.ts";
 import {
   createTranscriptVirtualizer,
-  transcriptUnmountedSpace,
 } from "../layout/transcript-virtualizer.ts";
 import type { TranscriptItem } from "../projection/transcript-item-model.ts";
 
@@ -57,8 +56,9 @@ describe("createTranscriptVirtualizer session-scale runway", () => {
     );
     const [unloaded, setUnloaded] = createSignal({ before: 400, after: 0 });
 
-    const dispose = createRoot((d) => {
-      const virtualizer = createTranscriptVirtualizer({
+    const { dispose, virtualizer } = createRoot((dispose) => ({
+      dispose,
+      virtualizer: createTranscriptVirtualizer({
         items,
         scrollElement: () => scroller,
         revealOffset: (offset) => {
@@ -72,8 +72,10 @@ describe("createTranscriptVirtualizer session-scale runway", () => {
         rowSizeHint: () => 100,
         restoredRowEstimate: () => 100,
         unloadedOrds: unloaded,
-      });
+      }),
+    }));
 
+    try {
       // 100 resident rows at 100px = 10_000px; 400 unloaded before at 100px/ord = 40_000px.
       expect(virtualizer.runway().beforePx).toBe(40_000);
       expect(virtualizer.getTotalSize()).toBe(50_000);
@@ -91,17 +93,17 @@ describe("createTranscriptVirtualizer session-scale runway", () => {
       // so the anchored row's session coordinate (`start`) stays at 44_000px with zero net jump!
       setUnloaded({ before: 300, after: 0 });
       setItems(Array.from({ length: 200 }, (_, i) => row(301 + i)));
+      flush();
 
       expect(virtualizer.runway().beforePx).toBe(30_000);
       expect(virtualizer.getTotalSize()).toBe(50_000);
       expect(virtualizer.residentExtent()).toEqual({ startPx: 30_000, endPx: 50_000 });
-      return d;
-    });
-
-    await Promise.resolve();
-    expect(shifts).toEqual([]);
-    dispose();
-    scroller.remove();
+      await Promise.resolve();
+      expect(shifts).toEqual([]);
+    } finally {
+      dispose();
+      scroller.remove();
+    }
   });
 
   it("seeds runway density from restoredRowEstimate, ignores rowSizeHint estimates, and sums each measured row's real ordinal span", () => {
@@ -119,7 +121,10 @@ describe("createTranscriptVirtualizer session-scale runway", () => {
     const [unloaded, setUnloaded] = createSignal({ before: 254, after: 0 });
     const persisted = new Map<string, number>();
 
-    const dispose = createRoot((d) => {
+    // Seed persisted heights for the 5 activity spans (60px each across 3 messages = 20px/ord).
+    for (let i = 0; i < 5; i++) persisted.set(`span-${255 + i * 3}`, 60);
+
+    const { dispose, estimateOnly, virtualizer } = createRoot((dispose) => {
       // With only `rowSizeHint` estimates and no persisted or measured rows, density stays at 84px.
       const estimateOnly = createTranscriptVirtualizer({
         items,
@@ -129,11 +134,6 @@ describe("createTranscriptVirtualizer session-scale runway", () => {
         rowSizeHint: () => 200,
         unloadedOrds: unloaded,
       });
-      expect(estimateOnly.runway().densityPxPerOrd).toBe(DEFAULT_TRANSCRIPT_ORD_DENSITY_PX);
-
-      // Seed persisted heights for the 5 activity spans (60px each across 3 messages = 20px/ord).
-      for (let i = 0; i < 5; i++) persisted.set(`span-${255 + i * 3}`, 60);
-
       const virtualizer = createTranscriptVirtualizer({
         items,
         scrollElement: () => scroller,
@@ -143,7 +143,11 @@ describe("createTranscriptVirtualizer session-scale runway", () => {
         restoredRowEstimate: (item) => persisted.get(item.key),
         unloadedOrds: unloaded,
       });
+      return { dispose, estimateOnly, virtualizer };
+    });
 
+    try {
+      expect(estimateOnly.runway().densityPxPerOrd).toBe(DEFAULT_TRANSCRIPT_ORD_DENSITY_PX);
       // 5 persisted activity spans * 60px = 300px across 5 * 3 = 15 ordinals -> 20px/ord.
       // The 8 unmeasured prose rows with rowSizeHint=200 are excluded from density.
       expect(virtualizer.runway().densityPxPerOrd).toBe(20);
@@ -152,26 +156,24 @@ describe("createTranscriptVirtualizer session-scale runway", () => {
       // and 3 unmeasured activity spans (4 messages each).
       virtualizer.itemSizeCache.set("msg-241", 90);
       virtualizer.itemSizeCache.set("msg-242", 90);
-      batch(() => {
-        setUnloaded({ before: 240, after: 0 });
-        setItems([
-          row(241),
-          row(242),
-          activitySpanRow(243, 4),
-          activitySpanRow(247, 4),
-          activitySpanRow(251, 4),
-          ...initialRows,
-        ]);
-      });
+      setUnloaded({ before: 240, after: 0 });
+      setItems([
+        row(241),
+        row(242),
+        activitySpanRow(243, 4),
+        activitySpanRow(247, 4),
+        activitySpanRow(251, 4),
+        ...initialRows,
+      ]);
+      flush();
 
       // Measured height = 2 * 90 + 5 * 60 = 480px across 2 * 1 + 5 * 3 = 17 ordinals.
       const expectedDensity = 480 / 17;
       expect(virtualizer.runway().densityPxPerOrd).toBeCloseTo(expectedDensity, 5);
       expect(virtualizer.runway().beforePx).toBe(Math.round(240 * expectedDensity));
-      return d;
-    });
-
-    dispose();
-    scroller.remove();
+    } finally {
+      dispose();
+      scroller.remove();
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onMount, onCleanup } from "solid-js";
+import { For, Show, createMemo, createSignal, createEffect } from "solid-js";
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import { DenOverlay } from "../../overlay/DenOverlay.tsx";
 import {
@@ -60,7 +60,7 @@ export function DiffViewerDrawer(props: Props) {
   const absolutePath = (): string | undefined => request().absolutePath;
   const projectRoots = () => props.rootRefs.map((root) => root.path);
 
-  onMount(() => {
+  createEffect(() => undefined, () => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (toolbarMenu() != null) return;
@@ -68,10 +68,10 @@ export function DiffViewerDrawer(props: Props) {
       dismiss();
     };
     window.addEventListener("keydown", onKey);
-    onCleanup(() => {
+    return () => {
       window.removeEventListener("keydown", onKey);
       if (copiedTimer) clearTimeout(copiedTimer);
-    });
+    };
   });
 
   const comparesSides = () => readerComparesSides(request().change);
@@ -203,7 +203,7 @@ export function DiffViewerDrawer(props: Props) {
                 class="den-diff-viewer__path-file"
                 data-testid="diff-viewer-path"
                 data-file-change={wholeFileChange(request().change)}
-                draggable={addToChatRef() ? true : undefined}
+                draggable={addToChatRef() ? "true" : undefined}
                 onDragStart={(event) =>
                   startChatAttachmentDrag(event, addToChatRef())
                 }
@@ -236,10 +236,9 @@ export function DiffViewerDrawer(props: Props) {
               />
               <button
                 type="button"
-                class="den-diff-viewer__tool den-inset-icon-btn"
-                classList={{
+                class={["den-diff-viewer__tool den-inset-icon-btn", {
                   "den-diff-viewer__tool--ok": copiedPath(),
-                }}
+                }]}
                 data-testid="diff-viewer-copy"
                 aria-label="Copy path"
                 onClick={onCopy}
@@ -258,7 +257,7 @@ export function DiffViewerDrawer(props: Props) {
                   data-testid="diff-viewer-more"
                   aria-label="More actions"
                   aria-haspopup="menu"
-                  aria-expanded={toolbarMenu()?.kind === "more"}
+                  aria-expanded={toolbarMenu()?.kind === "more" ? "true" : "false"}
                   onClick={openMoreMenu}
                   onContextMenu={moreMenuBind.onContextMenu}
                   onKeyDown={moreMenuBind.onKeyDown}

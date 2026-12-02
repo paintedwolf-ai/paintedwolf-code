@@ -27,11 +27,11 @@ func TestProviderEvidenceWaitsForFileAdmission(t *testing.T) {
 	unavailable := errors.New("file capture unavailable")
 	admission := &fileEvidenceAdmission{err: unavailable}
 	runtime := &Runtime{CredentialFiles: admission}
-	if _, err := runtime.ModelScreeningValues(t.Context(), "project", "chat"); !errors.Is(err, unavailable) || admission.project != "project" {
+	if _, err := runtime.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "project", SessionID: "chat"}); !errors.Is(err, unavailable) || admission.project != "project" {
 		t.Fatalf("admission=%+v error=%v", admission, err)
 	}
 	admission.err = nil
-	if values, err := runtime.ModelScreeningValues(t.Context(), "project", "chat"); err != nil || len(values) != 0 {
+	if values, err := runtime.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "project", SessionID: "chat"}); err != nil || len(values) != 0 {
 		t.Fatalf("empty managed evidence=%v error=%v", values, err)
 	}
 }

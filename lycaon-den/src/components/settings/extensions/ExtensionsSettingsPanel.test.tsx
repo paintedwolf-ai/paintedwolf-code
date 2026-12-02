@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Show, createSignal } from "solid-js";
 import { at } from "../../../test/at.ts";
@@ -204,8 +205,10 @@ describe("ExtensionsSettingsPanel", () => {
       <ExtensionsSettingsPanel client={client as never} surface={surface} projectId="proj-1" />
     ));
     if (surface === "settings") fireEvent.click(getByTestId("extensions-tab-units"));
+    flush();
     await waitFor(() => getByTestId(unitTid(unit.id)));
     fireEvent.click(getByTestId(unitTid(unit.id)));
+    flush();
     await waitFor(() => getByTestId("extensions-unit-detail"));
     expect(Boolean(queryByTestId("extensions-unit-disable"))).toBe(control === "disable");
     expect(Boolean(queryByTestId("extensions-unit-reenable"))).toBe(control === "reenable");
@@ -305,6 +308,7 @@ describe("ExtensionsSettingsPanel", () => {
 
     await waitFor(() => getByTestId("extensions-tab-packs"));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => {
       expect(getByTestId("extensions-panel-packs").hidden).toBe(false);
     });
@@ -345,6 +349,7 @@ describe("ExtensionsSettingsPanel", () => {
 
     await waitFor(() => getByTestId("extensions-tab-packs"));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => {
       expect(getByTestId(packTid("painted-wolf/plan")).textContent).toContain(
         "Stock",
@@ -370,6 +375,7 @@ describe("ExtensionsSettingsPanel", () => {
 
     await waitFor(() => getByTestId("extensions-tab-packs"));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId("extensions-pack-list"));
     expect(queryByTestId("extensions-scope-project")).toBeNull();
     expect(getByTestId("extensions-device-banner")).toBeTruthy();
@@ -384,11 +390,14 @@ describe("ExtensionsSettingsPanel", () => {
 
     await waitFor(() => getByTestId("extensions-tab-packs"));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => {
       expect((getByTestId("extensions-add-git") as HTMLButtonElement).disabled).toBe(false);
     });
     fireEvent.click(getByTestId("extensions-add-git"));
+    flush();
     fireEvent.click(getByTestId("extensions-add-install"));
+    flush();
     await waitFor(() => {
       expect(getByTestId("extensions-add-error").textContent).toContain(
         EXTENSIONS_SETTINGS_COPY.addUrlRequired,
@@ -404,11 +413,16 @@ describe("ExtensionsSettingsPanel", () => {
     ));
     await waitFor(() => getByTestId("extensions-tab-packs"));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => expect((getByTestId("extensions-add-git") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(getByTestId("extensions-add-git"));
+    flush();
     fireEvent.input(getByTestId("extensions-add-url"), { target: { value: "https://example.com/acme.git" } });
+    flush();
     fireEvent.input(getByTestId("extensions-add-version"), { target: { value: "^2.0.0" } });
+    flush();
     fireEvent.click(getByTestId("extensions-add-install"));
+    flush();
     await waitFor(() => {
       expect(client.installExtensionPack).toHaveBeenCalledWith(
         {
@@ -425,10 +439,15 @@ describe("ExtensionsSettingsPanel", () => {
       expect((getByTestId("extensions-add-git") as HTMLButtonElement).disabled).toBe(false);
     });
     fireEvent.click(getByTestId("extensions-add-git"));
+    flush();
     fireEvent.input(getByTestId("extensions-add-url"), { target: { value: "https://example.com/acme.git" } });
+    flush();
     fireEvent.input(getByTestId("extensions-add-version"), { target: { value: "^2.0.0" } });
+    flush();
     fireEvent.input(getByTestId("extensions-add-ref"), { target: { value: "main" } });
+    flush();
     fireEvent.click(getByTestId("extensions-add-install"));
+    flush();
     await waitFor(() => {
       expect(getByTestId("extensions-add-error").textContent).toContain(
         EXTENSIONS_SETTINGS_COPY.versionOrRef,
@@ -453,12 +472,16 @@ describe("ExtensionsSettingsPanel", () => {
     ));
     await waitFor(() => getByTestId("extensions-tab-packs"));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => expect((getByTestId("extensions-add-git") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(getByTestId("extensions-add-git"));
+    flush();
     fireEvent.input(getByTestId("extensions-add-url"), {
       target: { value: "https://example.com/acme.git" },
     });
+    flush();
     fireEvent.click(getByTestId("extensions-add-install"));
+    flush();
 
     await waitFor(() => getByTestId("extensions-action-error-reload"));
     expect(getByTestId("extensions-action-error").getAttribute("data-code")).toBe(
@@ -467,6 +490,7 @@ describe("ExtensionsSettingsPanel", () => {
     expect(client.getExtensionsCatalog).toHaveBeenCalledTimes(1);
 
     fireEvent.click(getByTestId("extensions-action-error-reload"));
+    flush();
     await waitFor(() => expect(client.getExtensionsCatalog).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(queryByTestId("extensions-action-error")).toBeNull());
   });
@@ -530,12 +554,14 @@ describe("ExtensionsSettingsPanel", () => {
     );
 
     fireEvent.click(getByTestId("extensions-unit-pager-next"));
+    flush();
     await waitFor(() => getByTestId(unitTid("guidance/unit-050")));
     expect(queryByTestId(unitTid("guidance/unit-000"))).toBeNull();
 
     fireEvent.input(getByTestId("extensions-unit-search"), {
       target: { value: "Unit 000" },
     });
+    flush();
     await waitFor(() => getByTestId(unitTid("guidance/unit-000")));
     expect(queryByTestId("extensions-unit-pager")).toBeNull();
   });
@@ -548,8 +574,10 @@ describe("ExtensionsSettingsPanel", () => {
 
     await waitFor(() => getByTestId("extensions-tab-packs"));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId(packTid("painted-wolf/plan")));
     fireEvent.click(getByTestId(packTid("painted-wolf/plan")));
+    flush();
     await waitFor(() => getByTestId("extensions-pack-back"));
     await waitFor(() => getByTestId("extensions-remove-pack"));
     expect(
@@ -565,14 +593,17 @@ describe("ExtensionsSettingsPanel", () => {
 
     await waitFor(() => getByTestId("extensions-tab-packs"));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId("extensions-pack-chrome"));
     await waitFor(() => expect(getByTestId("extensions-pack-count").textContent).toContain("3 packs"));
     expect(getByTestId("extensions-add-git")).toBeTruthy();
     fireEvent.click(getByTestId(packTid("acme/extras")));
+    flush();
     await waitFor(() => getByTestId("extensions-pack-detail"));
     expect(queryByTestId("extensions-pack-chrome")).toBeNull();
     expect(getByTestId("extensions-pack-back")).toBeTruthy();
     fireEvent.click(getByTestId("extensions-pack-back"));
+    flush();
     await waitFor(() => getByTestId("extensions-pack-chrome"));
     expect(queryByTestId("extensions-pack-detail")).toBeNull();
   });
@@ -585,17 +616,21 @@ describe("ExtensionsSettingsPanel", () => {
 
     await waitFor(() => getByTestId("extensions-tab-packs"));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => {
       expect(
         (getByTestId("extensions-apply-profile") as HTMLButtonElement).disabled,
       ).toBe(false);
     });
     fireEvent.click(getByTestId("extensions-apply-profile"));
+    flush();
     await waitFor(() => getByTestId("extensions-profile-name"));
     fireEvent.input(getByTestId("extensions-profile-name"), {
       target: { value: "quieter" },
     });
+    flush();
     fireEvent.click(getByTestId("extensions-profile-apply"));
+    flush();
 
     await waitFor(() => {
       expect(client.applyExtensionPackProfile).toHaveBeenCalledWith(
@@ -604,7 +639,7 @@ describe("ExtensionsSettingsPanel", () => {
         { expected_revision: "rev-1" },
       );
     });
-    expect(getByTestId("extensions-action-status").textContent).toContain(
+    expect((await screen.findByTestId("extensions-action-status")).textContent).toContain(
       EXTENSIONS_SETTINGS_COPY.deviceBanner,
     );
   });
@@ -642,13 +677,16 @@ describe("ExtensionsSettingsPanel", () => {
     ));
 
     fireEvent.click(getByTestId("extensions-tab-units"));
+    flush();
     await waitFor(() => getByTestId(unitTid("workflows/plan")));
     fireEvent.click(getByTestId(unitTid("workflows/plan")));
+    flush();
     await waitFor(() => getByTestId("extensions-unit-detail"));
 
     fireEvent.click(
       getByTestId(`extensions-unit-own-${encodeURIComponent("acme/extras")}`),
     );
+    flush();
 
     await waitFor(() => {
       expect(getByTestId("extensions-unit-effective-body").textContent).toContain(
@@ -681,12 +719,14 @@ describe("ExtensionsSettingsPanel", () => {
       ));
 
       fireEvent.click(getByTestId("extensions-tab-packs"));
+      flush();
       await waitFor(() => getByTestId(packTid("painted-wolf/platform")));
 
       const box = getByTestId(
         `extensions-pack-enable-${encodeURIComponent("painted-wolf/platform")}`,
       ) as HTMLInputElement;
       fireEvent.click(box);
+      flush();
 
       await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
       await waitFor(() => expect(box.checked).toBe(true));
@@ -713,6 +753,7 @@ describe("ExtensionsSettingsPanel", () => {
     ));
 
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId(packTid("acme/extras")));
     expect(client.getExtensionsCatalog).toHaveBeenCalledTimes(1);
 
@@ -720,9 +761,10 @@ describe("ExtensionsSettingsPanel", () => {
       `extensions-pack-enable-${encodeURIComponent("acme/extras")}`,
     ) as HTMLInputElement;
     fireEvent.click(box);
+    flush();
 
     await waitFor(() => expect(client.updateExtensionPack).toHaveBeenCalled());
-    await waitFor(() => expect(box.checked).toBe(false));
+    await waitFor(() => expect(getByTestId(box.dataset.testid!)).toHaveProperty("checked", false));
     expect(client.getExtensionsCatalog).toHaveBeenCalledTimes(1);
     expect(getByTestId("extensions-panel-packs").hidden).toBe(false);
     await waitFor(() => expect(screen.queryByTestId("extensions-panel-model")?.closest("[data-resident]")?.getAttribute("data-resident")).not.toBe("active"));
@@ -735,6 +777,7 @@ describe("ExtensionsSettingsPanel", () => {
     ));
 
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId("extensions-meta-section-painted-wolf-stock"));
     const stockSection = getByTestId("extensions-meta-section-painted-wolf-stock");
     expect(stockSection.textContent).toContain("Painted Wolf stock");
@@ -758,10 +801,12 @@ describe("ExtensionsSettingsPanel", () => {
     ));
 
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() =>
       getByTestId("extensions-meta-enable-painted-wolf-stock"),
     );
     fireEvent.click(getByTestId("extensions-meta-enable-painted-wolf-stock"));
+    flush();
     await waitFor(() => {
       expect(client.applyExtensionMetaPack).toHaveBeenCalledWith(
         "painted-wolf/stock",
@@ -796,14 +841,17 @@ describe("ExtensionsSettingsPanel", () => {
       ));
 
       fireEvent.click(getByTestId("extensions-tab-packs"));
+      flush();
       await waitFor(() => getByTestId("extensions-meta-remove-acme-toolkit"));
       fireEvent.click(getByTestId("extensions-meta-remove-acme-toolkit"));
+      flush();
 
       await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
       expect(client.deleteExtensionMetaPack).not.toHaveBeenCalled();
 
       confirmSpy.mockReturnValue(true);
       fireEvent.click(getByTestId("extensions-meta-remove-acme-toolkit"));
+      flush();
       await waitFor(() => {
         expect(client.deleteExtensionMetaPack).toHaveBeenCalledWith(
           "acme/toolkit",
@@ -847,6 +895,7 @@ describe("ExtensionsSettingsPanel", () => {
     ));
 
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId("extensions-meta-section-painted-wolf-stock"));
     const section = getByTestId("extensions-meta-section-painted-wolf-stock");
     expect(section.textContent).toContain(
@@ -883,6 +932,7 @@ describe("ExtensionsSettingsPanel", () => {
     ));
 
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId("extensions-add-folder"));
     const addFolder = getByTestId(
       "extensions-add-folder",
@@ -922,12 +972,14 @@ describe("ExtensionsSettingsPanel", () => {
     ));
 
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId(packTid("acme/extras")));
 
     const box = getByTestId(
       `extensions-pack-enable-${encodeURIComponent("acme/extras")}`,
     ) as HTMLInputElement;
     fireEvent.click(box);
+    flush();
     await waitFor(() => expect(client.updateExtensionPack).toHaveBeenCalled());
 
     // A background reload starts while the mutation above is still pending.
@@ -940,8 +992,13 @@ describe("ExtensionsSettingsPanel", () => {
     expect(addFolder.disabled).toBe(true);
 
     // The committed mutation invalidates the pending reload.
-    resolveMutation({ view: catalogView({ revision: "rev-2" }) });
-    await waitFor(() => expect(box.checked).toBe(false));
+    resolveMutation({
+      view: catalogView({
+        revision: "rev-2",
+        packs: packs.map((pack) => pack.id === "acme/extras" ? { ...pack, enabled: false } : pack),
+      }),
+    });
+    await waitFor(() => expect(getByTestId(box.dataset.testid!)).toHaveProperty("checked", false));
 
     // A superseded read settles without replacing the mutation result.
     resolveReload(catalogView({ revision: "rev-3" }));
@@ -965,16 +1022,20 @@ describe("ExtensionsSettingsPanel", () => {
       <ExtensionsSettingsPanel client={client as never} surface="settings" />
     ));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId(packTid("acme/extras")));
     fireEvent.click(getByTestId(packTid("acme/extras")));
+    flush();
     await waitFor(() => getByTestId("extensions-update-pack"));
     expect((getByTestId("extensions-update-pack") as HTMLButtonElement).disabled).toBe(
       false,
     );
     fireEvent.click(getByTestId("extensions-update-pack"));
+    flush();
     await waitFor(() => getByTestId("extensions-update-plan"));
     expect(getByTestId("extensions-update-plan").textContent).toContain("acme/dependency");
     fireEvent.click(getByTestId("extensions-update-confirm"));
+    flush();
     await waitFor(() => {
       expect(client.updateExtensionPack).toHaveBeenCalledWith(
         "acme/extras",
@@ -1141,6 +1202,7 @@ describe("ExtensionsSettingsPanel", () => {
     ));
 
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId(packTid("acme/extras")));
 
     // Pack diagnostics stay off the global banner.
@@ -1150,6 +1212,7 @@ describe("ExtensionsSettingsPanel", () => {
 
     // The detail view carries the full diagnostic.
     fireEvent.click(getByTestId(packTid("acme/extras")));
+    flush();
     await waitFor(() => getByTestId("extensions-pack-diagnostics"));
     const diagText = getByTestId("extensions-pack-diagnostics").textContent ?? "";
     expect(diagText).toContain("Error");
@@ -1202,6 +1265,7 @@ describe("ExtensionsSettingsPanel", () => {
     ));
     await waitFor(() => getByTestId(unitTid("skills/house-style")));
     fireEvent.click(getByTestId(unitTid("skills/house-style")));
+    flush();
     await waitFor(() => getByTestId("extensions-unit-detail"));
     expect(queryByTestId("extensions-unit-effective-body")).toBeNull();
     expect(queryByTestId("extensions-unit-contributions-body")).toBeNull();
@@ -1233,10 +1297,13 @@ describe("ExtensionsSettingsPanel", () => {
       <ExtensionsSettingsPanel client={client as never} surface="settings" />
     ));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId(packTid("acme/linked")));
     fireEvent.click(getByTestId(packTid("acme/linked")));
+    flush();
     await waitFor(() => getByTestId("extensions-reload-pack"));
     fireEvent.click(getByTestId("extensions-reload-pack"));
+    flush();
     await waitFor(() => {
       expect(client.reloadExtensionPack).toHaveBeenCalledWith(
         "acme/linked",
@@ -1334,6 +1401,7 @@ describe("ExtensionsSettingsPanel", () => {
       <ExtensionsSettingsPanel client={client as never} surface="settings" />
     ));
     fireEvent.click(getByTestId("extensions-tab-packs"));
+    flush();
     await waitFor(() => getByTestId("extensions-diagnostics"));
     expect(queryByTestId("extensions-project-refusals")).toBeNull();
     expect(getByTestId("extensions-diagnostics").textContent).toContain(

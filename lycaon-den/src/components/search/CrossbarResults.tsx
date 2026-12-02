@@ -24,10 +24,9 @@ export function CrossbarActionRow(props: {
   command: ContributionCommand; active: boolean; onHover: () => void; onActivate: () => void;
 }) {
   return <li>
-    <button type="button" class="den-crossbar__row"
-      classList={{ "den-crossbar__row--active": props.active }}
+    <button type="button" class={["den-crossbar__row", { "den-crossbar__row--active": props.active }]}
       data-testid={`crossbar-action-${props.command.id}`}
-      aria-disabled={!contributionCommandEnabled(props.command)}
+      aria-disabled={!contributionCommandEnabled(props.command) ? "true" : "false"}
       onMouseEnter={props.onHover} onClick={props.onActivate}>
       <span class="den-crossbar__glyph" aria-hidden="true"><ActionCommandIcon icon={props.command.icon} /></span>
       <span class="den-crossbar__primary">{props.command.title}</span>
@@ -96,8 +95,7 @@ export function ContributionSearchLane(props: {
       <For each={props.results}>{(result, index) => <li>
         <button
           type="button"
-          class="den-crossbar__row"
-          classList={{ "den-crossbar__row--active": index() === props.activeIndex }}
+          class={["den-crossbar__row", { "den-crossbar__row--active": index() === props.activeIndex }]}
           data-testid="contribution-search-result"
           onMouseEnter={() => props.onHover(index())}
           onClick={() => props.onActivate(result)}

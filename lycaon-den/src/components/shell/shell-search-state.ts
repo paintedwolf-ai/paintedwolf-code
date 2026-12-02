@@ -31,8 +31,26 @@ export type ShellSearchState = ReturnType<typeof createShellSearchState>;
 
 export function createShellSearchState({ nav, showProjects, showSearch,
   closeLauncher, routeToSearch, searchIsSplitCompanion }: SearchStateDependencies) {
-  const [searchArgs, setSearchArgs] = createSignal<SearchArgs | null>(null);
-  const [crossbarArgs, setCrossbarArgs] = createSignal<CrossbarArgs | null>(null);
+  let currentSearch: SearchArgs | null = null;
+  let currentCrossbar: CrossbarArgs | null = null;
+  const [publishedSearch, publishSearch] = createSignal<SearchArgs | null>(null);
+  const [publishedCrossbar, publishCrossbar] = createSignal<CrossbarArgs | null>(null);
+  const searchArgs = () => {
+    publishedSearch();
+    return currentSearch;
+  };
+  const crossbarArgs = () => {
+    publishedCrossbar();
+    return currentCrossbar;
+  };
+  const setSearchArgs = (next: SearchArgs | null) => {
+    currentSearch = next;
+    publishSearch(next);
+  };
+  const setCrossbarArgs = (next: CrossbarArgs | null) => {
+    currentCrossbar = next;
+    publishCrossbar(next);
+  };
   let searchArgsSerial = 0;
   const searchOpen = () => nav() === "search";
   const crossbarOpen = () => crossbarArgs() != null;

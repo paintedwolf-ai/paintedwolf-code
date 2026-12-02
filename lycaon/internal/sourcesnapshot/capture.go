@@ -164,6 +164,9 @@ func (s *Store) candidate(ctx context.Context, req Request, root Root, plan delt
 		return s.survey(ctx, req, root, SurveyPhaseInitial, reason)
 	}
 	scope := s.scopeFor(ctx, req, root)
+	if err := scope.Err(); err != nil {
+		return nil, err
+	}
 	if scope.Identity() != plan.scopeID {
 		return s.survey(ctx, req, root, SurveyPhaseInitial, SurveyScopeMismatch)
 	}

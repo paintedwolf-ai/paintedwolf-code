@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, untrack } from "solid-js";
 import type { SourceSymbol } from "../../api/types.ts";
 import { revealElementInScrollport } from "../../platform/scrolling/scrollport-motion.ts";
 import { setOverviewSymbolMarks } from "../../components/source/annotations/overview-ruler.ts";
@@ -74,43 +74,40 @@ export function createEditorSymbolNavigation({ projectId, sessionId, client, buf
   };
 
   const observeSource = () => {
-  // Outline results apply only to the displayed revision.
-  createEffect(() => {
-    if (!live()) return;
-    const c = client();
-    if (!chromeReady() || !c || buffer().jobId) {
-      setSymbols([]);
-      setSymbolsStatus(!chromeReady() ? "loading" : "unavailable");
-      markSymbols([]);
-      return;
-    }
-    const sha = buffer().baseSha256;
-    setSymbolsStatus("loading");
-    const controller = new AbortController();
-    void fetchCachedSourceSymbols({
-      client: c,
-      projectId: projectId(),
-      sessionId: sessionId(),
-      rootId: buffer().rootId,
-      path: buffer().path,
-      sha256: sha,
-      signal: controller.signal,
-    }).then((rows) => {
-      if (controller.signal.aborted) return;
-      setSymbols(rows);
-      setSymbolsStatus("ready");
-      markSymbols(rows);
-    }).catch(() => {
-      if (controller.signal.aborted) return;
-      setSymbols([]);
-      setSymbolsStatus("unavailable");
-      markSymbols([]);
+    // Outline results apply only to the displayed revision.
+    createEffect(() => {
+      if (!live()) return;
+      const c = client();
+      const ready = chromeReady();
+      const file = buffer();
+      const request = ready && c && !file.jobId ? {
+        client: c, projectId: projectId(), sessionId: sessionId(),
+        rootId: file.rootId, path: file.path, sha256: file.baseSha256,
+      } : undefined;
+      return { ready, request };
+    }, (scope) => {
+      if (!scope) return;
+      if (!scope.request) {
+        setSymbols([]);
+        setSymbolsStatus(!scope.ready ? "loading" : "unavailable");
+        markSymbols([]);
+        return;
+      }
+      setSymbolsStatus("loading");
+      const controller = new AbortController();
+      void fetchCachedSourceSymbols({ ...scope.request, signal: controller.signal }).then((rows) => {
+        if (controller.signal.aborted) return;
+        setSymbols(rows);
+        setSymbolsStatus("ready");
+        markSymbols(rows);
+      }).catch(() => {
+        if (controller.signal.aborted) return;
+        setSymbols([]);
+        setSymbolsStatus("unavailable");
+        markSymbols([]);
+      });
+      return () => controller.abort();
     });
-    onCleanup(() => {
-      controller.abort();
-    });
-  });
-
   };
   return { symbolMenuOpen, symbolFilter, setSymbolFilter, symbolActive, setSymbolActive, symbolListId,
     symbols, symbolsStatus, filteredSymbols, closeSymbolMenu, toggleSymbolMenu, selectSymbol, moveSymbolActive,
@@ -208,13 +205,12 @@ export function FilesSymbolMenu(props: { symbols: ReturnType<typeof createEditor
                     <button
                       type="button"
                       id={`${props.symbols.symbolListId}-${i()}`}
-                      class="den-files-editor__symbol-row"
-                      classList={{
+                      class={["den-files-editor__symbol-row", {
                         "den-files-editor__symbol-row--active":
                           i() === props.symbols.symbolActive(),
-                      }}
+                      }]}
                       role="option"
-                      aria-selected={i() === props.symbols.symbolActive()}
+                      aria-selected={i() === props.symbols.symbolActive() ? "true" : "false"}
                       data-symbol-index={i()}
                       onClick={() => props.symbols.selectSymbol(sym.line)}
                     >

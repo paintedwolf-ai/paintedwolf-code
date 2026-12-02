@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 
 import { applyWebEngineFact } from "../../platform/desktop/webkit-atspi-workaround.ts";
 import { loadFailed, loaded } from "../../store/load-state.ts";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { ALL_PROJECTS_PAGE_SIZE } from "../../home/home-model.ts";
 import type { ProjectSummary } from "../../project/project-summary.ts";
 import { syncChatPrefsFromSnapshot } from "../../settings/chat/chat-prefs.ts";
@@ -30,8 +30,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function reflectStartedMode(mode: SessionMode) {
-  setAppStateSnapshot({ ...getAppStateSnapshot(), chat: { lastStartedMode: mode } });
+function setDefaultMode(mode: SessionMode) {
+  setAppStateSnapshot({ ...getAppStateSnapshot(), chat: { defaultSessionMode: mode } });
   syncChatPrefsFromSnapshot();
 }
 
@@ -109,10 +109,8 @@ describe("HomeView missing provider config", () => {
 });
 
 describe("HomeView idea submission", () => {
-  it("submits and keeps Ask, and an untouched Home uses it on its next show", async () => {
-    const onSubmitIdea = vi.fn((draft: Submitted) => {
-      reflectStartedMode(draft.mode);
-    });
+  it("resets Home to the configured mode after sending an idea", async () => {
+    const onSubmitIdea = vi.fn((_draft: Submitted) => undefined);
     const [presence, setPresence] = createSignal<ResidentPresence>("active");
     render(() => <ResidentPresenceProvider presence={presence()}>
       <HomeView summaries={[]} section="recents" registry={loaded(null)} {...homeHandlers} onSubmitIdea={onSubmitIdea} />
@@ -121,22 +119,25 @@ describe("HomeView idea submission", () => {
     const ask = screen.getByRole("radio", { name: "Ask" });
     fireEvent.click(ask);
     fireEvent.input(input, { target: { value: "First question" } });
+    flush();
     fireEvent.click(screen.getByTestId("home-idea-send"));
     await vi.waitFor(() => expect(input.value).toBe(""));
-    expect(ask.getAttribute("aria-checked")).toBe("true");
+    expect(ask.getAttribute("aria-checked")).toBe("false");
     fireEvent.input(input, { target: { value: "Second question" } });
+    flush();
     fireEvent.click(screen.getByTestId("home-idea-send"));
     await vi.waitFor(() => expect(input.value).toBe(""));
-    expect(onSubmitIdea.mock.calls.map(([draft]) => draft.mode)).toEqual(["ask", "ask"]);
+    expect(onSubmitIdea.mock.calls.map(([draft]) => draft.mode)).toEqual(["ask", "agent"]);
 
     setPresence("idle");
-    reflectStartedMode("agent");
+    setDefaultMode("ask");
     setPresence("active");
-    expect(screen.getByRole("radio", { name: "Agent" }).getAttribute("aria-checked")).toBe("true");
+    flush();
+    expect(screen.getByRole("radio", { name: "Ask" }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("keeps a typed draft's mode across preference changes until it is sent", () => {
-    reflectStartedMode("ask");
+    setDefaultMode("ask");
     const [presence, setPresence] = createSignal<ResidentPresence>("active");
     const onSubmitIdea = vi.fn((_draft: Submitted) => undefined);
     render(() => <ResidentPresenceProvider presence={presence()}>
@@ -146,12 +147,38 @@ describe("HomeView idea submission", () => {
     const ask = screen.getByRole("radio", { name: "Ask" });
     fireEvent.input(input, { target: { value: "Keep this draft" } });
     setPresence("idle");
-    reflectStartedMode("agent");
+    setDefaultMode("agent");
     setPresence("active");
+    flush();
     expect(ask.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByTestId("home-idea-send"));
     expect(onSubmitIdea).toHaveBeenCalledOnce();
     expect(onSubmitIdea.mock.calls[0]?.[0]).toMatchObject({ text: "Keep this draft", mode: "ask", attachments: [] });
+    expect(input.value).toBe("");
+    expect(screen.getByRole("radio", { name: "Agent" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("restores a saved idea's mode before handing it to a chat", async () => {
+    const onSubmitIdea = vi.fn((_draft: Submitted) => undefined);
+    render(() => (
+      <HomeView
+        summaries={[]}
+        section="recents"
+        registry={loaded(null)}
+        {...homeHandlers}
+        restoredComposition={() => ({
+          id: "saved-idea", revision: 1, text: "Saved question", mode: "ask", chips: [], updatedAt: 1,
+        })}
+        onSubmitIdea={onSubmitIdea}
+      />
+    ));
+
+    const input = screen.getByTestId("home-idea-input") as HTMLTextAreaElement;
+    await vi.waitFor(() => expect(input.value).toBe("Saved question"));
+    expect(screen.getByRole("radio", { name: "Ask" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByTestId("home-idea-send"));
+    expect(onSubmitIdea.mock.calls[0]?.[0]).toMatchObject({ compositionId: "saved-idea", text: "Saved question", mode: "ask" });
+    expect(screen.getByRole("radio", { name: "Agent" }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("keeps pointer focus and the input node while fading the empty hint", () => {
@@ -170,6 +197,7 @@ describe("HomeView idea submission", () => {
       segment.dispatchEvent(event);
       expect(event.defaultPrevented).toBe(true);
       fireEvent.click(segment);
+      flush();
     };
 
     input.focus();
@@ -181,6 +209,7 @@ describe("HomeView idea submission", () => {
     expect(input.placeholder).toBe("Describe your idea…");
     expect(input.hasAttribute("data-hint-out")).toBe(true);
     vi.advanceTimersByTime(120);
+    flush();
     expect(input.placeholder).toBe("Ask a question…");
     expect(input.hasAttribute("data-hint-out")).toBe(false);
 
@@ -188,11 +217,13 @@ describe("HomeView idea submission", () => {
     press(agent);
     expect(document.activeElement).toBe(document.body);
     fireEvent.input(input, { target: { value: "Keep the text" } });
+    flush();
     expect(input.placeholder).toBe("Describe your idea…");
     expect(input.value).toBe("Keep the text");
 
     agent.focus();
     fireEvent.keyDown(agent, { key: "ArrowRight" });
+    flush();
     expect(document.activeElement).toBe(ask);
     expect(input.placeholder).toBe("Ask a question…");
   });
@@ -203,6 +234,7 @@ describe("HomeView idea submission", () => {
     onTestFinished(() => applyWebEngineFact(null));
     render(() => <HomeView summaries={[]} section="recents" registry={loaded(null)} {...homeHandlers} />);
     fireEvent.click(screen.getByRole("radio", { name: "Ask" }));
+    flush();
     const hint = document.querySelector(".home-view__idea-hint");
     expect(hint?.textContent).toBe("Ask a question…");
     expect(hint?.hasAttribute("data-hint-out")).toBe(false);
@@ -225,6 +257,7 @@ describe("HomeView idea submission", () => {
     expect(input.getAttribute("aria-label")).toBe("Describe your idea");
     expect(document.querySelector(".home-view__idea-hint")?.textContent).toBe("Describe your idea…");
     fireEvent.input(input, { target: { value: "An orchard notebook" } });
+    flush();
     expect(document.querySelector(".home-view__idea-hint")).toBeNull();
   });
 
@@ -237,7 +270,7 @@ describe("HomeView idea submission", () => {
     const input = screen.getByTestId("home-idea-input") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "  Build a tic tac game with AI I can beat  " } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(seen?.text).toBe("Build a tic tac game with AI I can beat");
+    expect(seen).toEqual({ text: "Build a tic tac game with AI I can beat", value: "" });
     expect(input.value).toBe("");
     expect(input.disabled).toBe(false);
   });
@@ -290,6 +323,7 @@ describe("HomeView all projects list", () => {
     expect(queryByTestId(`project-list-row-p${ALL_PROJECTS_PAGE_SIZE}`)).toBeNull();
     expect(getByTestId("home-list-pager")).toBeTruthy();
     fireEvent.click(getByTestId("home-list-pager-next"));
+    flush();
     expect(getByTestId(`project-list-row-p${ALL_PROJECTS_PAGE_SIZE}`)).toBeTruthy();
     expect(queryByTestId("project-list-row-p0")).toBeNull();
   });
@@ -316,9 +350,11 @@ describe("HomeView all projects list", () => {
     fireEvent.click(screen.getByText("Draft Idea"));
     expect(onOpenProject).toHaveBeenCalledWith("d1");
     fireEvent.click(getByTestId("project-list-menu-d1"));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("project-list-promote-d1"), "menuitem"));
     expect(onPromote).toHaveBeenCalledWith("d1");
     fireEvent.click(getByTestId("project-list-menu-d1"));
+    flush();
     const discardBtn = assertNamedControl(screen.getByTestId("project-list-delete-d1"), "menuitem");
     expect(discardBtn.textContent).toBe("Discard draft");
     fireEvent.click(discardBtn);
@@ -372,6 +408,7 @@ describe("HomeView all projects list", () => {
       />
     ));
     fireEvent.click(getByTestId("project-card-menu-p0"));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("project-card-delete-p0"), "menuitem"));
     expect(onDelete).toHaveBeenCalledWith("p0");
     expect(confirmSpy).not.toHaveBeenCalled();
@@ -388,6 +425,7 @@ describe("HomeView all projects list", () => {
       <HomeView summaries={summaries} section="all" registry={loaded(null)} {...homeHandlers} />
     ));
     fireEvent.click(getByTestId("home-list-sort-name"));
+    flush();
     let ids = getAllByTestId(/project-list-row-/).map((el) => el.getAttribute("data-testid"));
     expect(ids).toEqual([
       "project-list-row-alpha",
@@ -395,6 +433,7 @@ describe("HomeView all projects list", () => {
       "project-list-row-zulu",
     ]);
     fireEvent.click(getByTestId("home-list-sort-name"));
+    flush();
     ids = getAllByTestId(/project-list-row-/).map((el) => el.getAttribute("data-testid"));
     expect(ids).toEqual([
       "project-list-row-zulu",
@@ -460,12 +499,16 @@ describe("HomeView project identity", () => {
     const [summaries, setSummaries] = createSignal([stubSummary(1), stubSummary(2)]);
     render(() => <HomeView summaries={summaries()} section={section} registry={loaded(null)} {...homeHandlers} />);
     fireEvent.click(projectMenuTrigger(section));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("rename"), "menuitem"));
+    flush();
     fireEvent.input(renameField(section), { target: { value: "Unsubmitted name" } });
     setSummaries([stubSummary(2)]);
+    flush();
     expect(screen.queryByTestId(renameTestId(section))).toBeNull();
     expect(screen.queryByText("Project 1")).toBeNull();
     setSummaries([{ ...stubSummary(1), displayName: "Recreated project" }, stubSummary(2)]);
+    flush();
     expect(screen.getByText("Recreated project")).toBeTruthy();
     expect(screen.queryByTestId(renameTestId(section))).toBeNull();
   });
@@ -475,10 +518,13 @@ describe("HomeView project identity", () => {
     const onRename = vi.fn();
     render(() => <HomeView summaries={summaries()} section={section} registry={loaded(null)} {...homeHandlers} onRename={onRename} />);
     fireEvent.click(projectMenuTrigger(section));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("rename"), "menuitem"));
+    flush();
     const input = renameField(section) as HTMLInputElement;
     fireEvent.input(input, { target: { value: "Unsaved café rename" } });
     setSummaries([{ ...stubSummary(2), lastActivityAtMs: 999 }, { ...stubSummary(1), displayName: "Host updated name" }]);
+    flush();
     expect(renameField(section)).toBe(input);
     expect(input.value).toBe("Unsaved café rename");
     expect(onRename).not.toHaveBeenCalled();

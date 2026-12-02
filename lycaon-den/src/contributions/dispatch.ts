@@ -1,7 +1,7 @@
 import type { LycaonClient } from "../api/client.ts";
 import { confirmAndOpenExternalLink } from "../platform/desktop/external-link.ts";
-import { noticeReporterFor } from "../platform/connection/app-connection.ts";
 import { APP_SCOPE, projectScope } from "../notices/notice-scope.ts";
+import { publishNotice } from "../notices/notice-store.ts";
 import { contributionFrame, contributionFrameHydrating, contributionFrameState } from "./contribution-store.ts";
 import type {
   CommandInvokeContext,
@@ -71,11 +71,11 @@ export function reportDispatchFailure(
 ): void {
   const message = dispatchFailureMessage(result);
   if (!message) return;
-  noticeReporterFor(projectId ? projectScope(projectId) : APP_SCOPE).publish({
+  publishNotice({
     severity: "warning",
     title,
     message,
-  });
+  }, projectId ? projectScope(projectId) : APP_SCOPE);
 }
 
 /** User-facing copy for a failed dispatch; Crossbar and menus share it. */

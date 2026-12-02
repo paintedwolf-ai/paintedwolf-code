@@ -1,5 +1,5 @@
 import { assertNamedControl } from "../test/controls.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { ResidentPresenceProvider } from "../ui/resident-presence-context.tsx";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
@@ -19,6 +19,7 @@ describe("ContextMenu", () => {
     </ResidentPresenceProvider>);
     await Promise.resolve();
     setPresence("idle");
+    flush();
     fireEvent.keyDown(document, { key: "Enter" });
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onSelect).not.toHaveBeenCalled();
@@ -232,6 +233,7 @@ describe("ContextMenu", () => {
     ));
 
     fireEvent.mouseEnter(screen.getByTestId("copy-menu"));
+    flush();
     expect(assertNamedControl(screen.getByTestId("context-menu-submenu"), "menu")).toBeTruthy();
     fireEvent.click(screen.getByTestId("copy-path"));
     expect(onSelect).toHaveBeenCalledOnce();
@@ -336,6 +338,7 @@ describe("ContextMenu", () => {
 
     // Arrow keys drive the highlight from the document, not from menu focus.
     fireEvent.keyDown(document, { key: "ArrowDown" });
+    flush();
     expect(document.activeElement).toBe(field);
     expect(screen.getByTestId("item-cut").classList).toContain(
       "den-context-menu__item--virtual-focus",
@@ -381,6 +384,7 @@ describe("ContextMenu", () => {
     );
 
     fireEvent.keyDown(document, { key: "ArrowDown" });
+    flush();
     expect(screen.getByTestId("item-add").classList).toContain(
       "den-context-menu__item--virtual-focus",
     );

@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import "../../test/document-outbox-fixture.ts";
 import { required } from "../../test/at.ts";
 import { assertNamedControl } from "../../test/controls.ts";
@@ -275,6 +276,7 @@ describe("Review files use the current editor", () => {
       expect(screen.getByTestId("files-review-scroll").hidden).toBe(false),
     );
     fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    flush();
     fireEvent.click(screen.getByTestId("sidebar-scope-opt-new"));
     await waitFor(() => expect(isWalking(PROJECT)).toBe(false));
     fireEvent.click(await screen.findByTestId("changes-row-file"));

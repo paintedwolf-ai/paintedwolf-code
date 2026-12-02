@@ -147,7 +147,6 @@ var doorExemptions = []invariants.Exemption{
 	{Key: "internal/browserengine/provision.go", Reason: "copies a downloaded browser tree into a fresh provisioning directory, then publishes a completion marker"},
 	{Key: "internal/decide/bialy/provision.go", Reason: "renames each digest-verified checkpoint file into its model directory, then publishes a completion marker"},
 	{Key: "internal/hostlock/hostlock.go", Reason: "advisory pid stamp written under the lock it names; best-effort by design"},
-	{Key: "internal/preflight/probes.go", Reason: "writability probe: written to prove the mount accepts a write, then removed"},
 	{Key: "cmd/lycaon-perf/fixtures.go", Reason: "generated disposable benchmark tree under a fresh scratch root; no durable or prior content exists"},
 	{Key: "internal/testdbfixture/open.go", Reason: "clones cached database template into disposable test fixture path"},
 

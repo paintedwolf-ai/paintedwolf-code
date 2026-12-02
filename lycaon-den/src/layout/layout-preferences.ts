@@ -1,4 +1,4 @@
-import { batch, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import type { DenLayoutPrefs } from "../../shared/app-state-types.ts";
 import { windowSubject } from "../platform/windows/window-subject.ts";
 import { getAppStateSnapshot } from "../store/app-state-snapshot.ts";
@@ -9,11 +9,17 @@ import { DEFAULT_PLACEMENT, DEFAULT_WORKSPACE_ORIENTATION } from "../shell/stage
 type LayoutScope = "persistent-main" | "ephemeral-peer";
 const scope: LayoutScope =
   windowSubject() == null ? "persistent-main" : "ephemeral-peer";
-const [preferences, setPreferences] = createSignal<DenLayoutPrefs>({});
+let current: DenLayoutPrefs = {};
+const [preferences, publishPreferences] = createSignal(current);
+const setPreferences = (next: DenLayoutPrefs) => {
+  current = next;
+  publishPreferences(next);
+};
 let peerInitialized = false;
 
 export function currentPreferences(): DenLayoutPrefs {
-  return preferences();
+  preferences();
+  return current;
 }
 
 export async function commitPreferences(
@@ -25,10 +31,8 @@ export async function commitPreferences(
 ): Promise<void> {
   if (options?.settleLayout) beginShellLayoutBusy();
   try {
-    batch(() => {
-      setPreferences(next);
-      options?.applyRelatedState?.();
-    });
+    setPreferences(next);
+    options?.applyRelatedState?.();
   } finally {
     if (options?.settleLayout) endShellLayoutBusy();
   }

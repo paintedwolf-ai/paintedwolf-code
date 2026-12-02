@@ -160,6 +160,31 @@ class PackagePlacement(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "/usr/libexec/painted-wolf-code"):
                 assemble.rpm_file_list(tree)
 
+    def test_the_rpm_file_list_recurses_only_over_the_portable_python_payload(self):
+        assemble = load("linux-package-assemble")
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = Path(temporary)
+            python = tree / "opt/painted-wolf-code/engine-root/portable-python"
+            template = python / "image/packages/docx/templates/default-docx-template"
+            template.mkdir(parents=True)
+            (template / "[Content_Types].xml").write_bytes(b"fixture")
+            (python / "empty").mkdir()
+            (python / "templates").symlink_to(template.relative_to(python), target_is_directory=True)
+            (tree / "usr/libexec/painted-wolf-code").mkdir(parents=True)
+            sibling = python.with_name("portable-python-extra")
+            sibling.mkdir()
+            (sibling / "marker").write_bytes(b"fixture")
+
+            entries = assemble.rpm_file_list(tree)
+            root = "/" + python.relative_to(tree).as_posix()
+            self.assertEqual([entry for entry in entries if f'{root}"' in entry or f"{root}/" in entry], [f'"{root}"'])
+            self.assertIn(f'%dir "{root}-extra"', entries)
+            self.assertIn(f'"{root}-extra/marker"', entries)
+
+            (sibling / "[Content_Types].xml").write_bytes(b"fixture")
+            with self.assertRaisesRegex(ValueError, "cannot be named in an rpm file list"):
+                assemble.rpm_file_list(tree)
+
 
 class MaintainerScripts(unittest.TestCase):
     """The real scripts run with their fixed system paths moved under a scratch root."""

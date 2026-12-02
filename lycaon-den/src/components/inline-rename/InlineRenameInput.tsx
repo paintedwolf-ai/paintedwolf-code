@@ -1,4 +1,4 @@
-import { createSignal, onMount } from "solid-js";
+import { createSignal, onSettled, untrack } from "solid-js";
 import { isImeComposition } from "../../platform/interaction/ime-composition.ts";
 
 export type InlineRenameInputProps = {
@@ -23,18 +23,20 @@ export type InlineRenameInputProps = {
  * Empty or unchanged drafts cancel without calling onCommit.
  */
 export function InlineRenameInput(props: InlineRenameInputProps) {
-  const [draft, setDraft] = createSignal(props.initialValue);
+  const initialValue = untrack(() => props.initialValue);
+  let currentDraft = initialValue;
+  const [draft, setDraft] = createSignal(initialValue);
   // The value the draft was seeded from. The name can change under the open editor
   // (an auto-title over SSE); an untouched draft must not commit over it.
-  const seeded = props.initialValue.trim();
+  const seeded = initialValue.trim();
   let settled = false;
   let field!: HTMLInputElement;
 
   // `autofocus` applies only to markup present at page load, so a field mounted
   // later focuses itself. Selecting the text makes replacing the name one keystroke.
-  onMount(() => {
+  onSettled(() => {
     field.focus();
-    const range = props.selectionRange?.(props.initialValue);
+    const range = untrack(() => props.selectionRange?.(initialValue));
     if (range) {
       field.setSelectionRange(range.start, range.end);
     } else {
@@ -49,7 +51,7 @@ export function InlineRenameInput(props: InlineRenameInputProps) {
       props.onCancel();
       return;
     }
-    const next = draft().trim();
+    const next = currentDraft.trim();
     if (!next || next === seeded || next === props.initialValue.trim()) {
       props.onCancel();
       return;
@@ -69,9 +71,12 @@ export function InlineRenameInput(props: InlineRenameInputProps) {
       disabled={props.disabled}
       spellcheck={props.spellcheck}
       autocomplete={props.autocomplete}
-      onInput={(e) => setDraft(e.currentTarget.value)}
+      onInput={(e) => {
+        currentDraft = e.currentTarget.value;
+        setDraft(currentDraft);
+      }}
       onBlur={() =>
-        finish(props.shouldCommitOnBlur?.(draft()) === false ? "cancel" : "commit")
+        finish(props.shouldCommitOnBlur?.(currentDraft) === false ? "cancel" : "commit")
       }
       onKeyDown={(e) => {
         if (isImeComposition(e)) return;

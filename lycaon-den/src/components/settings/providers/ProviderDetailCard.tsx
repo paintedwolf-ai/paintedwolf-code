@@ -1,4 +1,5 @@
-import { For, Show, type Accessor, type JSX } from "solid-js";
+import { For, Show, type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { ProviderKindTemplate, ProviderMeta } from "../../../api/types.ts";
 import { providerEndpointError } from "../../../settings/providers/cloudflare-endpoint.ts";
 import {
@@ -21,6 +22,7 @@ import { InlineRenameInput } from "../../inline-rename/InlineRenameInput.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenField } from "../../primitives/DenField.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
+import { DenNumberInput } from "../../primitives/DenNumberInput.tsx";
 import { DenRadio } from "../../primitives/DenRadio.tsx";
 import { ProviderSecretTrust } from "./ProviderSecretTrust.tsx";
 import { CloudflareAccountField } from "./CloudflareAccountField.tsx";
@@ -43,6 +45,7 @@ export type ProviderDetailCardProps = {
   patchCard: (id: string, patch: Partial<ProviderCardDraft>) => void;
   onRenameLabel: (provider: ProviderMeta, next: string) => void;
   onRemoveProvider: (provider: ProviderMeta) => void;
+  onSaveConcurrency: (provider: ProviderMeta, limit: number | null) => void;
   onSaveEndpoint: (provider: ProviderMeta) => void;
   onSaveModels: (provider: ProviderMeta) => void;
   onSetCredentialMode: (provider: ProviderMeta, requireApiKey: boolean) => void;
@@ -108,7 +111,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         </div>
         <span
           class="den-settings-provider-status"
-          data-configured={providerIsReady(provider())}
+          data-configured={String(providerIsReady(provider()))}
         >
           {providerStatusLabel(provider())}
         </span>
@@ -154,22 +157,33 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
       </Show>
 
       <Show when={providerDiscoveryFailure(provider())} keyed>
-        {(failure) => props.renderDiscoveryFailure(provider().id, failure)}
+        {(failure) => <>{props.renderDiscoveryFailure(provider().id, failure)}</>}
       </Show>
 
       <Show when={providerToolCallSupport(provider()) !== "supported"}>
         <p
-          class="den-settings-hint"
-          classList={{
+          class={["den-settings-hint", {
             "den-settings-warn":
               providerToolCallSupport(provider()) === "unsupported",
-          }}
+          }]}
           data-testid={`provider-tool-calls-${provider().id}`}
           data-tool-calls={providerToolCallSupport(provider())}
         >
           {toolCallStateCopy(provider())}
         </p>
       </Show>
+
+      <form class="den-settings-actions" onSubmit={(event) => {
+        event.preventDefault();
+        const value = new FormData(event.currentTarget).get("concurrency");
+        props.onSaveConcurrency(provider(), value === "" ? null : Number(value));
+      }}>
+        <label>Concurrent model requests
+          <DenNumberInput name="concurrency" min="1" step="1"
+            value={provider().max_concurrent_requests ?? ""} placeholder="Provider default" />
+        </label>
+        <button type="submit" disabled={props.card(provider().id).savingConcurrency}>Save</button>
+      </form>
 
       <Show when={providerContextWindowState(provider()) === "unknown"}>
         <p class="den-settings-hint" data-testid={`provider-context-window-${provider().id}`} data-context-window="unknown">{contextWindowStateCopy(provider())}</p>
@@ -206,7 +220,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
           />
         </DenField>
         <Show when={providerEndpointError(provider().kind, props.card(provider().id).baseUrl)}>
-          {(error) => props.renderEndpointError(provider().id, error())}
+          {(error) => <>{props.renderEndpointError(provider().id, error())}</>}
         </Show>
         <div class="den-settings-provider-actions">
           <DenButton
@@ -297,9 +311,9 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
           <p
             class="den-settings-hint"
             data-testid={`provider-ambient-hint-${provider().id}`}
-            data-ambient-resolved={
+            data-ambient-resolved={String(
               providerCredentialSource(provider()) === "ambient"
-            }
+            )}
           >
             {copy().detail}{" "}
             {providerCredentialSource(provider()) === "ambient"
@@ -315,15 +329,14 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             <span class="den-settings-provider-key-label">
               <span>{MODELS_SETTINGS_COPY.providerApiKeyLabel}</span>
               <span
-                class="den-settings-provider-status"
-                classList={{
+                class={["den-settings-provider-status", {
                   "den-settings-warn":
                     providerCredentialSource(provider()) === "none" &&
                     provider().requires_api_key,
-                }}
-                data-configured={
+                }]}
+                data-configured={String(
                   providerCredentialSource(provider()) !== "none"
-                }
+                )}
                 data-source={providerCredentialSource(provider())}
                 data-testid={`provider-key-status-${provider().id}`}
               >
@@ -443,7 +456,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         </Show>
         {/* Keep refresh errors below the retained model list. */}
         <Show when={props.card(provider().id).refreshFailure} keyed>
-          {(failure) => props.renderRefreshFailure(provider(), failure)}
+          {(failure) => <>{props.renderRefreshFailure(provider(), failure)}</>}
         </Show>
       </Show>
     </article>

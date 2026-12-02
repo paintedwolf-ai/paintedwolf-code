@@ -30,7 +30,7 @@ import {
   waitFor,
 } from "@solidjs/testing-library";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 
 import { FilesEditor } from "./FilesEditor.tsx";
 import { FilesInfoCard } from "../components/FilesInfoCard.tsx";
@@ -121,6 +121,7 @@ describe("FilesEditor", () => {
       "/checkouts/chat/big.bin",
     );
     fireEvent.click(screen.getByTestId("open-in-button"));
+    flush();
     fireEvent.click(screen.getByTestId("open-in-editor"));
     expect(openInExternalEditor).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -129,6 +130,7 @@ describe("FilesEditor", () => {
       }),
     );
     fireEvent.click(screen.getByTestId("open-in-button"));
+    flush();
     fireEvent.click(screen.getByTestId("open-in-file-manager"));
     expect(revealInFileManager).toHaveBeenCalledWith(
       "/checkouts/chat/big.bin",
@@ -314,6 +316,7 @@ describe("FilesEditor", () => {
       const props = await openSymbolMenu();
       const menu = screen.getByTestId("files-crumb-symbol-menu");
       fireEvent.keyDown(menu, { key: "ArrowDown" });
+      flush();
       fireEvent.keyDown(menu, { key: "Enter" });
       expect(props.onSymbolJump).toHaveBeenCalledWith(3);
       await waitFor(() => {

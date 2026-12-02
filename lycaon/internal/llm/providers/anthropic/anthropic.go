@@ -23,12 +23,13 @@ import (
 )
 
 type Provider struct {
-	id        string
-	baseURL   string
-	apiKey    string
-	profile   providerprofile.Profile
-	client    *http.Client
-	httpRetry providerretry.ProviderHTTPRetry
+	id                          string
+	baseURL                     string
+	apiKey                      string
+	profile                     providerprofile.Profile
+	client                      *http.Client
+	adaptiveOrchestrationEffort string
+	httpRetry                   providerretry.ProviderHTTPRetry
 	modelcall.Catalog
 }
 
@@ -53,6 +54,12 @@ func (p *Provider) WithEffectiveModels(models []modelinfo.Entry) *Provider {
 // WithHTTPRetry sets the per-provider chat HTTP retry policy.
 func (p *Provider) WithHTTPRetry(policy providerretry.ProviderHTTPRetry) *Provider {
 	p.httpRetry = policy.Clone()
+	return p
+}
+
+// WithAdaptiveOrchestrationEffort sets the default effort for tool-driven conversation turns.
+func (p *Provider) WithAdaptiveOrchestrationEffort(effort string) *Provider {
+	p.adaptiveOrchestrationEffort = effort
 	return p
 }
 
@@ -366,3 +373,8 @@ func anthropicHTTPError(status int, body []byte) error {
 }
 
 var _ modelcall.Provider = (*Provider)(nil)
+
+// CloseIdleConnections releases cached connections without interrupting active requests.
+func (p *Provider) CloseIdleConnections() {
+	providerhttp.Retire(p.client)
+}

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal, For } from "solid-js";
+import { createSignal, flush, For } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BoardView, Message, WorkerTask } from "../../api/types.ts";
 import { sessionWorkers } from "../../chat/actions/chat-actions.ts";
@@ -297,7 +297,7 @@ describe("persistent worker collaboration UI", () => {
     const noticeBtn = screen.getByTestId("origin-notice");
     noticeBtn.focus();
 
-    fireEvent.click(noticeBtn);
+    flush(() => fireEvent.click(noticeBtn));
     expect(drawer.workersOpen()).toBe(true);
     expect(drawer.selectedWorkerId()).toBe("job-r2");
     expect(drawer.workerDrawerFocus()).toEqual({

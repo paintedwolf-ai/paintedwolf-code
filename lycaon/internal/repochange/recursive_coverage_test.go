@@ -8,15 +8,15 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/watchfd"
 )
 
 // skipUnlessRecursive skips a test whose claim only holds where one root
 // registration observes the whole tree.
 func skipUnlessRecursive(t *testing.T) {
 	t.Helper()
-	if !watchfd.Recursive {
+	if !descriptors.RecursiveWatch {
 		t.Skip("this backend registers one directory at a time")
 	}
 }
@@ -31,7 +31,7 @@ func TestRecursiveWatchIsCompleteBeyondTheDirectoryCap(t *testing.T) {
 	reg := &watcherRegistry{
 		byDir:   map[string]*worktreeWatcher{},
 		maxDirs: 2,
-		budget:  watchfd.NewBudget(0),
+		budget:  descriptors.NewWatchRegistrations(0),
 	}
 	t.Cleanup(reg.CloseAll)
 	reg.Ensure(t.Context(), root)

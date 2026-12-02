@@ -1,5 +1,5 @@
 import { APP_SCOPE, sessionScope } from "../notices/notice-scope.ts";
-import { render, screen } from "@solidjs/testing-library";
+import { cleanup, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { assertNamedControl } from "../test/controls.ts";
 import {
@@ -8,7 +8,10 @@ import {
 } from "../notices/notice-actions.ts";
 import { NoticeRail } from "./NoticeRail.tsx";
 
-afterEach(() => resetNoticeActionSinksForTest());
+afterEach(() => {
+  cleanup();
+  resetNoticeActionSinksForTest();
+});
 
 describe("NoticeRail", () => {
   it("keeps acknowledgement notices past informational expiry", () => {

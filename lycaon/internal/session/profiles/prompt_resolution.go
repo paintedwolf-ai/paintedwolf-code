@@ -27,7 +27,21 @@ func (m *Service) PromptToolProfile(ctx context.Context, sess *api.Session) (str
 	}
 	agents := m.Agents
 	if view := m.catalog.ViewForSession(ctx, sess); view != nil {
+		if view.Unavailable != nil {
+			return "", view.Unavailable
+		}
 		agents = view
 	}
 	return ResolveToolProfile(sess, agents, coordinatorProfile), nil
+}
+
+// CheckProjectCatalog verifies the policy for a live tool invocation.
+func (m *Service) CheckProjectCatalog(ctx context.Context, sess *api.Session) error {
+	if m == nil || m.catalog == nil || sess == nil {
+		return nil
+	}
+	if view := m.catalog.ViewForSession(ctx, sess); view != nil {
+		return view.Unavailable
+	}
+	return nil
 }

@@ -17,6 +17,7 @@ import (
 )
 
 func TestNewProviderForEntryDispatch(t *testing.T) {
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "fixture-project")
 	cases := []struct {
 		name      string
 		kind      string
@@ -53,7 +54,7 @@ func TestNewProviderForEntryDispatch(t *testing.T) {
 			if tc.kind == "cloudflare-workers-ai" {
 				entry.BaseURL = "https://api.cloudflare.com/client/v4/accounts/acct-test/ai/v1"
 			}
-			reg, err := NewRegistry(t.Context(),
+			reg, err := fixtureRegistry(t,
 				mustTestProviderCatalog(t, entry),
 				credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age")), nil,
 			)

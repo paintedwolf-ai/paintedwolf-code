@@ -1,3 +1,4 @@
+import { createEffect, createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SIDEBAR_CHATS_FETCH_LIMIT,
@@ -63,6 +64,49 @@ describe("sidebar inventory", () => {
       }),
     );
     expect(store.state.sort).toBe("activity");
+  });
+
+  it("retains keyed rows and observes their fields while a refresh reorders the inventory", async () => {
+    let inventory = [row("first"), row("second")];
+    const store = await loadedStore(hostClient(() => inventory));
+    const first = store.state.rows[0]!;
+    const second = store.state.rows[1]!;
+    const titles = vi.fn();
+    const dispose = createRoot((dispose) => {
+      createEffect(
+        () => first.title,
+        (title) => {
+          titles(title);
+        },
+      );
+      return dispose;
+    });
+    try {
+      flush();
+      expect(titles).toHaveBeenCalledExactlyOnceWith("first");
+      titles.mockClear();
+
+      inventory = [row("second", 1), { ...row("first"), title: "updated" }, row("new")];
+      await store.refresh();
+      expect(store.state.rows[0]).toBe(second);
+      expect(store.state.rows[1]).toBe(first);
+      expect(second.pin_rank).toBe(1);
+      expect(first.title).toBe("updated");
+      flush();
+      expect(titles).toHaveBeenCalledExactlyOnceWith("updated");
+
+      const reordered = store.state.rows;
+      await store.refresh();
+      expect(store.state.rows).toBe(reordered);
+
+      inventory = [row("second"), row("new")];
+      await store.refresh();
+      expect(store.state.rows[0]).toBe(second);
+      expect(second.pin_rank).toBeUndefined();
+      expect("pin_rank" in second).toBe(false);
+    } finally {
+      dispose();
+    }
   });
 
   it("shows a created session at once and keeps it over the next reload", async () => {

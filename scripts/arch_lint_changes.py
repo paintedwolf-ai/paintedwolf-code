@@ -15,6 +15,7 @@ Policy, including the test-support package rule, is scripts/arch-lint-policy.jso
 """
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -50,27 +51,35 @@ def build(root, out_dir):
 def knip(tree, policy):
     """Den's unused files, exports and types under knip's production mode."""
     den = policy["den"]
+    head_den = ROOT / den["dir"]
     den_dir = tree / den["dir"]
     modules = den_dir / "node_modules"
     if tree != ROOT:
-        # The base tree is judged with the working tree's dependencies and knip policy.
+        # Knip loads build configs, so each tree needs the dependencies its configs import.
         if not modules.exists():
-            modules.symlink_to(ROOT / den["dir"] / "node_modules", target_is_directory=True)
-        config = ROOT / den["dir"] / "knip.json"
+            if (den_dir / "bun.lock").read_bytes() == (head_den / "bun.lock").read_bytes():
+                modules.symlink_to(head_den / "node_modules", target_is_directory=True)
+            else:
+                run(["bun", "install", "--frozen-lockfile"], cwd=den_dir)
+        config = head_den / "knip.json"
         if config.exists():
             shutil.copyfile(config, den_dir / "knip.json")
+    # Keep the analyzer and its policy identical across the comparison.
+    launcher, program, *options = den["command"]
+    command = [launcher, str(head_den / program), *options]
     # Node can cut piped output short when it exits; a file receives all of it.
     with tempfile.TemporaryFile(mode="w+") as out:
-        result = subprocess.run(den["command"], cwd=den_dir, stdout=out, stderr=subprocess.PIPE, text=True)
+        result = subprocess.run(command, cwd=den_dir, stdout=out, stderr=subprocess.PIPE, text=True)
         if result.returncode != 0:
             raise RuntimeError(f"knip: {result.stderr.strip()}")
         out.seek(0)
         report = json.loads(out.read() or "{}")
     found = {}
-    for path in report.get("files") or []:
-        found[("unused-file", path)] = {"kind": "unused-file", "key": path, "pos": f"{den['dir']}/{path}",
-                                        "message": f"{path} is not imported by Den production code"}
     for issue in report.get("issues") or []:
+        if issue.get("files"):
+            path = issue["file"]
+            found[("unused-file", path)] = {"kind": "unused-file", "key": path, "pos": f"{den['dir']}/{path}",
+                                            "message": f"{path} is not imported by Den production code"}
         for kind in ("exports", "types"):
             for item in issue.get(kind) or []:
                 key = f"{issue['file']}:{item['name']}"
@@ -136,14 +145,43 @@ def checks(binary, tree, policy, go=True, den=False, refs=True):
     return found
 
 
-def base_checks(root, base, binary, policy, work, go=True, den=False, refs=True):
-    """Findings at the change base, judged by the same binary and policy in a private worktree."""
+@contextmanager
+def comparison_tree(root, base, work):
     tree = work / "base"
     run(["git", "-C", str(root), "worktree", "add", "-q", "--force", "--detach", str(tree), base])
     try:
-        return checks(binary, tree, policy, go, den, refs)
+        yield tree
     finally:
         run(["git", "-C", str(root), "worktree", "remove", "--force", str(tree)])
+
+
+def base_checks(root, base, binary, policy, work, go=True, den=False, refs=True):
+    """Findings at the change base, judged by the same binary and policy in a private worktree."""
+    with comparison_tree(root, base, work) as tree:
+        return checks(binary, tree, policy, go, den, refs)
+
+
+def prepare_den_dependencies(root, policy, work):
+    """Warm Bun's cache for the exact Den comparison before the lane goes offline."""
+    scope = None
+    if os.environ.get("PW_CI_AFFECTED") == "1":
+        from ci_policy.impact import change
+
+        affected = change()
+        if affected["base"]:
+            scope = change_report.Scope(affected["base"], "hosted change base", affected["paths"])
+    scope = scope or change_report.resolve(root)
+    if scope is None:
+        raise RuntimeError("no main branch to measure the change against; set PW_CHANGE_BASE")
+    directory = policy["den"]["dir"]
+    if not scope.touches([directory]):
+        return
+    with comparison_tree(root, scope.base, work) as tree:
+        den_dir = tree / directory
+        if (den_dir / "bun.lock").read_bytes() == (root / directory / "bun.lock").read_bytes():
+            return
+        run(["bun", "install", "--frozen-lockfile", "--ignore-scripts"], cwd=den_dir)
+        print(f"Cached Den dependencies for comparison {scope.base}")
 
 
 def golangci_lint(root):
@@ -234,11 +272,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--all", action="store_true", help="list every finding at the working tree")
     parser.add_argument("--den", action="store_true", help="judge only the knip findings a Den change adds")
+    parser.add_argument("--prepare-den-base", action="store_true", help="cache the comparison lockfile before offline Den verification")
     args = parser.parse_args(argv)
     policy = json.loads(POLICY.read_text())
     # Each run builds its binary and judges its base in its own directory.
     with tempfile.TemporaryDirectory(prefix="arch-lint-") as directory:
         work = Path(directory)
+        if args.prepare_den_base:
+            prepare_den_dependencies(ROOT, policy, work)
+            return 0
         if args.all:
             header, findings, failed = everything(ROOT, policy, build(ROOT, work))
         else:

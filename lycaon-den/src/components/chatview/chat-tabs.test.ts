@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createChatTabsState } from "./chat-tabs.ts";
 import type { ChatTabChromeValue } from "../../chat/composer/chat-tab-chrome.tsx";
@@ -58,6 +58,7 @@ describe("createChatTabsState", () => {
       return dispose;
     });
     const completeRefresh = async (count: number) => {
+      flush();
       expect(getActiveWorkflowRun).toHaveBeenCalledTimes(count);
       const epoch = store.state.workflowEventEpoch;
       pending.shift()!(undefined);
@@ -74,10 +75,12 @@ describe("createChatTabsState", () => {
       setOpen(null);
       setOffline(true);
       setOpen("workflows");
+      flush();
       expect(getActiveWorkflowRun).toHaveBeenCalledTimes(1);
       setOffline(false);
       await completeRefresh(2);
       setOpen(null);
+      flush();
       setOpen("workflows");
       await completeRefresh(3);
       setProjectDir("/another-repo");

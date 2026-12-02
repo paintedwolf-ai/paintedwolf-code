@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import type { AgentSessionPresence } from "../../api/types.ts";
 import { resetEditorPrefsForTests } from "../../settings/editor/editor-prefs.ts";
 import { AGENT_LINGER_MS } from "./agent-presence.ts";
@@ -15,6 +15,7 @@ function publish(project: string, presence: Partial<AgentSessionPresence>): void
     revision: ++revision,
     presence: { session_id: "s1", title: "Fix login", turn: 1, activities: [], reads: [], intents: [], worker_drafts: [], ...presence },
   });
+  flush();
 }
 
 const editing = { tool_call_id: "c1", tool: "edit", root_id: "r1", path: "a.ts", kind: "editing" as const };
@@ -67,6 +68,7 @@ describe("files agent presence", () => {
     vi.advanceTimersByTime(AGENT_LINGER_MS - 1);
     expect(view.file()?.chip?.phase).toBe("past");
     vi.advanceTimersByTime(1);
+    flush();
     expect(view.file()).toBeNull();
     view.dispose();
   });
@@ -113,6 +115,7 @@ describe("files agent presence", () => {
     expect(view.file()?.chip?.phase).toBe("past");
 
     resetEditorPrefsForTests({ agentActivityKinds: { fileNames: false } });
+    flush();
     expect(view.file()).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
     view.dispose();
@@ -123,6 +126,7 @@ describe("files agent presence", () => {
     publish("p1", { activities: [editing] });
 
     resetEditorPrefsForTests({ agentActivityKinds: { reads: false } });
+    flush();
     expect(view.file()?.chip).toMatchObject({ state: "editing", phase: "live" });
     view.dispose();
   });
@@ -133,6 +137,7 @@ describe("files agent presence", () => {
     publish("p1", {});
 
     view.setProject("p2");
+    flush();
     expect(view.file()).toBeNull();
     view.dispose();
   });

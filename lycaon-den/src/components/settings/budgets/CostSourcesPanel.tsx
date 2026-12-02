@@ -1,6 +1,5 @@
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
-import { For, Show, createSignal } from "solid-js";
-import { unwrap } from "solid-js/store";
+import { For, Show, createSignal, snapshot } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
   PricingSourceMeta,
@@ -63,7 +62,7 @@ export function CostSourcesPanel(props: Props) {
     const cur = pricing();
     if (!cur) return;
     // The store reconciles in place, so a snapshot must not alias its objects.
-    if (pendingSaves === 0) confirmed = structuredClone(unwrap(cur));
+    if (pendingSaves === 0) confirmed = snapshot(cur);
     pendingSaves++;
     const mine = ++latestSave;
     setNeedsSource(false);
@@ -192,8 +191,7 @@ export function CostSourcesPanel(props: Props) {
               <p class="den-settings-hint">{C.sourcesHint}</p>
 
               <div
-                class="den-settings-pref-list"
-                classList={{ "den-cost-sources--idle": !trackingOn() }}
+                class={["den-settings-pref-list", { "den-cost-sources--idle": !trackingOn() }]}
                 role="radiogroup"
                 aria-labelledby="cost-sources-heading"
                 data-testid="cost-sources-list"
@@ -213,10 +211,9 @@ export function CostSourcesPanel(props: Props) {
                         : (C.statusHint[badge().tone] ?? C.statusHint.offline);
                     return (
                       <div
-                        class="den-settings-pref-row den-cost-source-card"
-                        classList={{
+                        class={["den-settings-pref-row den-cost-source-card", {
                           "den-cost-source-card--idle": !trackingOn(),
-                        }}
+                        }]}
                         data-testid={`cost-source-card-${id}`}
                       >
                         <div class="den-settings-pref-copy">

@@ -4,7 +4,6 @@ import (
 	"container/list"
 	"context"
 	"io"
-	"os"
 	"sync"
 )
 
@@ -31,7 +30,7 @@ type structuralSpillBlockCache struct {
 
 var structuralSpillBlocks = structuralSpillBlockCache{entries: make(map[structuralSpillBlockKey]*structuralSpillBlockEntry), limit: structuralSpillBlockCacheBytes}
 
-func readStructuralSpillBlockCached(ctx context.Context, file *os.File, spill uint64, dst []byte, offset, end int64) error {
+func readStructuralSpillBlockCached(ctx context.Context, file io.ReaderAt, spill uint64, dst []byte, offset, end int64) error {
 	for len(dst) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -65,7 +64,7 @@ func readStructuralSpillBlockCached(ctx context.Context, file *os.File, spill ui
 	return nil
 }
 
-func (c *structuralSpillBlockCache) read(ctx context.Context, file *os.File, spill uint64, offset, end int64) ([]byte, error) {
+func (c *structuralSpillBlockCache) read(ctx context.Context, file io.ReaderAt, spill uint64, offset, end int64) ([]byte, error) {
 	key := structuralSpillBlockKey{spill: spill, offset: offset}
 	c.mu.Lock()
 	if entry := c.entries[key]; entry != nil {

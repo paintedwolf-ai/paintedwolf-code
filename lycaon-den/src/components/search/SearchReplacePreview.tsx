@@ -260,7 +260,7 @@ export function SearchReplacePreview(props: Props) {
                       <button
                         type="button"
                         class="den-search-replace__chevron"
-                        aria-expanded={!file.collapsed}
+                        aria-expanded={!file.collapsed ? "true" : "false"}
                         aria-label={
                           file.collapsed ? "Expand file" : "Collapse file"
                         }

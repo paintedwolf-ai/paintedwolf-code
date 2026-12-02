@@ -21,14 +21,18 @@ func TestHostDataDirLayout(t *testing.T) {
 	}
 }
 
-func TestEnsureAndRemoveHostDataDir(t *testing.T) {
+func TestEnsureAndReconcileHostDataDir(t *testing.T) {
 	base := t.TempDir()
 	dir, err := project.EnsureHostDataDir(base, "proj-wipe")
 	testutil.FailErr(t, "ensure", err)
 	marker := filepath.Join(dir, "tool-output", "a.txt")
 	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(marker), 0o700))
 	testutil.FailErr(t, "write", os.WriteFile(marker, []byte("x"), 0o600))
-	testutil.FailErr(t, "remove", project.RemoveHostDataDir(base, "proj-wipe"))
+	removed, err := project.ReconcileHostStorage(base, nil)
+	testutil.FailErr(t, "reconcile retired host data", err)
+	if removed != 1 {
+		t.Fatalf("removed %d host trees, want 1", removed)
+	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("host data dir still present: %v", err)
 	}

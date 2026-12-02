@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { createSignal, Show } from "solid-js";
 import { SurfaceDeck } from "../../primitives/SurfaceDeck.tsx";
 import { stubClient } from "../../../test/client-fixture.ts";
@@ -139,11 +140,14 @@ describe("ExtensionsConfigurationPanel", () => {
       "extensions-configuration-input-acme/a:one",
     )) as HTMLInputElement;
     first.click();
+    flush();
     const second = screen.getByTestId(
       "extensions-configuration-input-other/b:two",
     ) as HTMLInputElement;
     second.click();
+    flush();
     screen.getByTestId("extensions-configuration-save").click();
+    flush();
 
     await waitFor(() => expect(onCommitted).toHaveBeenCalled());
     expect(setConfiguration).toHaveBeenCalledTimes(1);
@@ -165,12 +169,16 @@ describe("ExtensionsConfigurationPanel", () => {
     mount(client);
     const input = await screen.findByTestId("extensions-configuration-input-acme/a:one") as HTMLInputElement;
     input.click();
+    flush();
     screen.getByTestId("extensions-configuration-save").click();
+    flush();
     input.click();
+    flush();
     finish({ revision: "rev-next" });
     await waitFor(() => expect((screen.getByTestId("extensions-configuration-save") as HTMLButtonElement).disabled).toBe(false));
     expect((screen.getByTestId("extensions-configuration-input-acme/a:one") as HTMLInputElement).checked).toBe(false);
     screen.getByTestId("extensions-configuration-save").click();
+    flush();
     expect(setConfiguration).toHaveBeenLastCalledWith({ expected_revision: "rev-token", packs: { "acme/a": { one: false } } });
     finish({ revision: "rev-final" });
   });
@@ -188,7 +196,9 @@ describe("ExtensionsConfigurationPanel", () => {
       "extensions-configuration-input-acme/a:one",
     )) as HTMLInputElement;
     input.click();
+    flush();
     screen.getByTestId("extensions-configuration-discard").click();
+    flush();
     await waitFor(() =>
       expect(
         screen.queryByTestId("extensions-configuration-actions"),

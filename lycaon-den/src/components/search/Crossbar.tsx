@@ -1,5 +1,5 @@
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
-import { For, Show, batch, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type {
   ContributionCommand,
   ContributionSearchResult,
@@ -87,12 +87,15 @@ export type CrossbarProps = {
 };
 
 export function Crossbar(props: CrossbarProps) {
-  const [query, setQuery] = createSignal("");
-  const [mode, setMode] = createSignal<CrossbarMode>("everything");
+  const initial = untrack(() => props.open
+    ? { query: props.seed?.trim() ?? "", mode: props.initialMode ?? "everything" }
+    : { query: "", mode: "everything" as const }, false);
+  const [query, setQuery] = createSignal(initial.query);
+  const [mode, setMode] = createSignal<CrossbarMode>(initial.mode);
   const [activeIndex, setActiveIndex] = createSignal(0);
   const [recentQueries, setRecentQueries] = createSignal<string[]>([]);
   const [recentActionIds, setRecentActionIds] = createSignal<string[]>([]);
-  const [dialogEl, setDialogEl] = createSignal<HTMLDivElement | undefined>();
+  const [dialogEl, setDialogEl] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
   const [matchPrefs, setMatchPrefs] = createSignal<SearchMatchPrefs>(loadSearchMatchPrefs());
   const [flowCommand, setFlowCommand] = createSignal<ContributionCommand | null>(null);
   const [flowInitialAnswers, setFlowInitialAnswers] = createSignal<Record<string, unknown> | undefined>();
@@ -155,10 +158,8 @@ export function Crossbar(props: CrossbarProps) {
     const nextQuery = activeSource() ? activeSourceQuery() : prefixed ? arm.text : query();
     cancelAwaitingActivation();
     resetActiveSelection();
-    batch(() => {
-      setMode(next);
-      setQuery(nextQuery);
-    });
+    setMode(next);
+    setQuery(nextQuery);
     scheduleSearch(nextQuery);
   };
 
@@ -172,8 +173,8 @@ export function Crossbar(props: CrossbarProps) {
 
   createTablistKeyboard(() => modesEl);
 
-  createEffect(() => {
-    if (props.open) restoreFocusOnClose = true;
+  createEffect(() => props.open, (open) => {
+    if (open) restoreFocusOnClose = true;
   });
 
   createOverlayScopeFocusTrap(
@@ -185,38 +186,48 @@ export function Crossbar(props: CrossbarProps) {
     },
   );
 
-  createEffect(() => {
-    if (!props.open) {
-      seededForOpen = false;
-      cancelWhenClosed();
-      setFlowCommand(null);
-      setFlowInitialAnswers(undefined);
-      setFlowAutoSubmit(false);
-      setAwaitingActivation(false);
-      setSearching(false);
-      return;
-    }
-    // A new serial reseeds an open surface.
-    if (!seededForOpen || seededSerial !== props.seedSerial) {
+  createEffect(
+    () => ({ open: props.open, serial: props.seedSerial }),
+    ({ open, serial }) => {
+      if (!open) {
+        seededForOpen = false;
+        cancelWhenClosed();
+        setFlowCommand(null);
+        setFlowInitialAnswers(undefined);
+        setFlowAutoSubmit(false);
+        setAwaitingActivation(false);
+        setSearching(false);
+        return;
+      }
+      // A new serial reseeds an open surface.
+      if (seededForOpen && seededSerial === serial) return;
       seededForOpen = true;
-      seededSerial = props.seedSerial;
+      seededSerial = serial;
       setFlowCommand(null);
       setFlowInitialAnswers(undefined);
       setFlowAutoSubmit(false);
       setAwaitingActivation(false);
       resetActiveSelection();
-      setQuery(props.seed?.trim() ?? "");
-      setMode(props.initialMode ?? "everything");
+      const { seed, initialMode, command } = untrack(() => ({
+        seed: props.seed?.trim() ?? "",
+        initialMode: props.initialMode ?? "everything",
+        command: props.initialCommandId
+          ? contributionFrame()?.commands.find((row) => row.id === props.initialCommandId)
+          : undefined,
+      }), false);
+      setQuery(seed);
+      setMode(initialMode);
       resetSearchState();
       setMatchPrefs(loadSearchMatchPrefs());
       setRecentQueries(listRecentQueries().map((r) => r.query));
       setRecentActionIds(listRecentActionIds());
-      if (props.initialCommandId) {
-        const command = contributionFrame()?.commands.find((row) => row.id === props.initialCommandId);
-        if (command) setFlowCommand(command);
-      }
-      if (props.seed?.trim()) scheduleSearch(props.seed.trim());
-    }
+      if (command) setFlowCommand(command);
+      if (seed) scheduleSearch(seed);
+    },
+  );
+
+  createEffect(() => props.open, (open) => {
+    if (!open) return;
     const detachUp = registerCommandHandler("list.up", () => {
       if (flowCommand()) return;
       moveActive(-1);
@@ -239,14 +250,14 @@ export function Crossbar(props: CrossbarProps) {
       activateActive();
     });
     const detachListener = attachDispatcher();
-    onCleanup(() => {
+    return () => {
       detachUp();
       detachDown();
       detachFirst();
       detachLast();
       detachConfirm();
       detachListener();
-    });
+    };
   });
 
   const rows = createMemo(() =>
@@ -291,13 +302,14 @@ export function Crossbar(props: CrossbarProps) {
   };
 
   createEffect(() => {
-    if (activeSource()) {
+    const source = activeSource();
+    return source ? { source, results: sourceResults() } : { list: selectable(), index: activeIndex() };
+  }, ({ list, index }) => {
+    if (!list) {
       // Lane results replace wholesale; reset with each result set.
-      sourceResults();
       resetActiveSelection();
       return;
     }
-    const list = selectable();
     if (list.length === 0) {
       resetActiveSelection();
       return;
@@ -306,12 +318,12 @@ export function Crossbar(props: CrossbarProps) {
     if (lastActiveRowId) {
       const at = list.findIndex((row) => row.id === lastActiveRowId);
       if (at >= 0) {
-        if (at !== activeIndex()) setActiveIndex(at);
+        if (at !== index) setActiveIndex(at);
         return;
       }
       lastActiveRowId = undefined;
     }
-    if (activeIndex() >= list.length) setActiveIndex(list.length - 1);
+    if (index >= list.length) setActiveIndex(list.length - 1);
   });
 
   const escalateTo = (target: CrossbarMode) => {
@@ -488,10 +500,10 @@ export function Crossbar(props: CrossbarProps) {
     if (row) activateRow(row);
   };
 
-  createEffect(() => {
-    if (!awaitingActivation() || searchBusy()) return;
+  createEffect(() => awaitingActivation() && !searchBusy(), (ready) => {
+    if (!ready) return;
     setAwaitingActivation(false);
-    activateActive();
+    untrack(activateActive, false);
   });
 
   const onQueryInput = (value: string) => {
@@ -582,7 +594,7 @@ export function Crossbar(props: CrossbarProps) {
                   data-tip={tipWithShortcut("Match case", "search.toggleMatchCase")}
                   aria-label="Match case"
                   aria-keyshortcuts={ariaKeyShortcutsForHandler("search.toggleMatchCase")}
-                  aria-pressed={matchPrefs().caseSensitive}
+                  aria-pressed={matchPrefs().caseSensitive ? "true" : "false"}
                   data-testid="crossbar-toggle-case"
                   onClick={() =>
                     patchMatchPrefs({
@@ -598,7 +610,7 @@ export function Crossbar(props: CrossbarProps) {
                   data-tip={tipWithShortcut("Whole word", "search.toggleWholeWord")}
                   aria-label="Whole word"
                   aria-keyshortcuts={ariaKeyShortcutsForHandler("search.toggleWholeWord")}
-                  aria-pressed={matchPrefs().wholeWord}
+                  aria-pressed={matchPrefs().wholeWord ? "true" : "false"}
                   data-testid="crossbar-toggle-word"
                   onClick={() => patchMatchPrefs({ wholeWord: !matchPrefs().wholeWord })}
                 >
@@ -610,7 +622,7 @@ export function Crossbar(props: CrossbarProps) {
                   data-tip={tipWithShortcut("Regular expression", "search.toggleRegex")}
                   aria-label="Regular expression"
                   aria-keyshortcuts={ariaKeyShortcutsForHandler("search.toggleRegex")}
-                  aria-pressed={matchPrefs().regex}
+                  aria-pressed={matchPrefs().regex ? "true" : "false"}
                   data-testid="crossbar-toggle-regex"
                   onClick={() => patchMatchPrefs({ regex: !matchPrefs().regex })}
                 >
@@ -651,9 +663,8 @@ export function Crossbar(props: CrossbarProps) {
                   <button
                     type="button"
                     role="tab"
-                    class="den-crossbar__mode"
-                    classList={{ "den-crossbar__mode--active": !activeSource() && activeMode() === m }}
-                    aria-selected={!activeSource() && activeMode() === m}
+                    class={["den-crossbar__mode", { "den-crossbar__mode--active": !activeSource() && activeMode() === m }]}
+                    aria-selected={!activeSource() && activeMode() === m ? "true" : "false"}
                     data-tip={modeTooltip(m)}
                     data-testid={`crossbar-mode-${m}`}
                     onClick={() => selectMode(m)}
@@ -672,9 +683,8 @@ export function Crossbar(props: CrossbarProps) {
                   <button
                     type="button"
                     role="tab"
-                    class="den-crossbar__mode"
-                    classList={{ "den-crossbar__mode--active": activeSource()?.id === source.id }}
-                    aria-selected={activeSource()?.id === source.id}
+                    class={["den-crossbar__mode", { "den-crossbar__mode--active": activeSource()?.id === source.id }]}
+                    aria-selected={activeSource()?.id === source.id ? "true" : "false"}
                     data-tip={source.ready ? undefined : sourceDisabledLabel(source)}
                     onClick={() =>
                       onQueryInput(`${source.prefix}: ${activeSource() ? activeSourceQuery() : query()}`)

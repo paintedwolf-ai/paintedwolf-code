@@ -27,15 +27,11 @@ const NUDGE_CLEAR_MS = 160;
 export function SplitFitRestoreButton(props: SplitFitRestoreProps) {
   const marked = () => paneAttentionMark(props.attention);
   const [nudging, setNudging] = createSignal(false);
-  let seen = 0;
   let clearNudge: ReturnType<typeof setTimeout> | undefined;
 
   // Every refusal gets its own nudge, including a repeat attempt.
-  createEffect(() => {
-    const count = props.refusals();
-    const refused = count > seen;
-    seen = count;
-    if (!refused) return;
+  createEffect(() => props.refusals(), (count, previous) => {
+    if (count <= (previous ?? 0)) return;
     setNudging(true);
     clearTimeout(clearNudge);
     clearNudge = setTimeout(() => setNudging(false), NUDGE_CLEAR_MS);
@@ -52,8 +48,7 @@ export function SplitFitRestoreButton(props: SplitFitRestoreProps) {
   return (
     <button
       type="button"
-      class="den-inset-icon-btn den-pane-toggle den-split-fit-restore"
-      classList={{ "den-pane-toggle--labelled": props.labelled }}
+      class={["den-inset-icon-btn den-pane-toggle den-split-fit-restore", { "den-pane-toggle--labelled": props.labelled }]}
       data-testid={`split-fit-restore-${props.pane}`}
       data-refused={nudging() ? props.side : undefined}
       aria-label={label()}

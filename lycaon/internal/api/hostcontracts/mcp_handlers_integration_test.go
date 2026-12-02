@@ -137,13 +137,13 @@ func TestHandlePatchMCPProviderProjectCannotEnableStdio(t *testing.T) {
 	req := contractfixture.NewAuthedRequest(http.MethodPatch, "/v1/mcp/providers/svca?project_id="+proj.ID, bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
+	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
 	}
-	var row wire.McpProvider
-	testutil.FailErr(t, "decode", json.Unmarshal(w.Body.Bytes(), &row))
-	if row.Enabled {
-		t.Fatalf("project overlay enabled a stdio server: %+v", row)
+	var refusal wire.ErrorResponse
+	testutil.FailErr(t, "decode refused override", json.Unmarshal(w.Body.Bytes(), &refusal))
+	if refusal.Code != wire.ApiErrorCodeProjectEnableForbidden {
+		t.Fatalf("project stdio override refusal = %+v", refusal)
 	}
 	if reg.Catalog.ProviderEnabled("svca") {
 		t.Fatal("device catalog reports the stdio server enabled")

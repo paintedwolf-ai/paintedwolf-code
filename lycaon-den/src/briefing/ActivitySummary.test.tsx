@@ -1,5 +1,5 @@
 import { fireEvent, render } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActivitySummary, type ActivitySummaryState } from "./ActivitySummary.tsx";
 import { briefingCopy } from "./briefing-copy.ts";
@@ -29,6 +29,7 @@ describe("ActivitySummary", () => {
     expect(region(view.container).querySelector('[data-section="intent"]')?.hasAttribute("data-held")).toBe(true);
     expect(region(view.container).textContent).toContain(briefingCopy.waiting);
     setState({ kind: "ready", purpose: generated("Checks the `greet` test."), change: generated("All passed."), recordId: "r1" });
+    flush();
     const box = region(view.container);
     expect(box.querySelector('[data-section="intent"]')?.hasAttribute("data-held")).toBe(true);
     expect(box.querySelector('[data-section="intent"]')?.textContent).toContain("Intent: Checks the greet test.");
@@ -49,6 +50,7 @@ describe("ActivitySummary", () => {
     expect(box.textContent).toContain("Starts the dev server.");
     expect(box.textContent).toContain(briefingCopy.notArrived);
     fireEvent.click(view.getByTestId("activity-summary-retry"));
+    flush();
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
@@ -85,6 +87,7 @@ describe("ActivitySummary", () => {
     expect(intent().textContent).toContain(`Intent: ${briefingCopy.waiting}`);
     expect(outcome().textContent).toContain(`Outcome: ${briefingCopy.waiting}`);
     setState({ kind: "ready", purpose: generated("Finds the entry point."), change: generated("Found `main.go`."), recordId: "partial" });
+    flush();
     expect(intent().textContent).toContain("Intent: Finds the entry point.");
     const fade = region(view.container).querySelector(`.${SUMMARY_FADE_CLASS}`)!;
     expect(fade.contains(intent())).toBe(true);
@@ -98,6 +101,7 @@ describe("ActivitySummary", () => {
     expect(view.getByRole("button", { name: "Retry intent summary" })).toBeTruthy();
     expect(region(view.container).textContent).toContain("Outcome: The command failed.");
     fireEvent.click(view.getByRole("button", { name: "Retry intent summary" }));
+    flush();
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
@@ -116,6 +120,7 @@ describe("ActivitySummary", () => {
     const view = render(() => <ActivitySummary state={{ kind: "ready", purpose: generated("Reads source."), change: generated("A long outcome."), recordId: "long" }} running={false} onRetry={() => {}} />);
     expect(view.queryByRole("button", { name: "Show all intent" })).toBeNull();
     fireEvent.click(view.getByRole("button", { name: "Show all outcome" }));
+    flush();
     expect(region(view.container).querySelector('[data-section="outcome"] .den-activity-summary__text')?.hasAttribute("data-expanded")).toBe(true);
     expect(region(view.container).querySelector('[data-section="intent"] .den-activity-summary__text')?.hasAttribute("data-expanded")).toBe(false);
     view.unmount();
@@ -134,8 +139,10 @@ describe("ActivitySummary", () => {
     const view = render(() => <ActivitySummary state={state()} running={false} onRetry={() => {}} />);
     expect(observe).not.toHaveBeenCalled();
     setState({ kind: "ready", purpose: generated("Reads source."), change: generated("Found the entry point."), recordId: "measure" });
+    flush();
     expect(observe).toHaveBeenCalledTimes(2);
     setState({ kind: "pending" });
+    flush();
     expect(disconnect).toHaveBeenCalledTimes(2);
     view.unmount();
   });

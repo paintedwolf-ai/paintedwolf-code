@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import {
   registerFocusRegion,
   releaseFocusRegion,
@@ -12,29 +12,35 @@ import {
 } from "./goto-line-controller.ts";
 
 export function GotoLineBar() {
-  const [inputEl, setInputEl] = createSignal<HTMLInputElement>();
+  const [barEl, setBarEl] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
+  const [inputEl, setInputEl] = createSignal<HTMLInputElement | undefined>(undefined, { ownedWrite: true });
   const [value, setValue] = createSignal("");
   const [invalid, setInvalid] = createSignal(false);
   const focusClaim = {};
 
-  createEffect(() => {
-    const active = gotoLineController.state();
-    const input = inputEl();
-    if (!active || !input) return;
-    setValue(
-      String(
-        active.target.currentLine,
-      ),
-    );
-    setInvalid(false);
-    queueMicrotask(() => {
-      input.focus({ preventScroll: true });
-      input.select();
-    });
+  createEffect(() => gotoLineController.state() ? barEl() : undefined, bar => {
+    if (!bar) return;
+    registerFocusRegion("find", bar, focusClaim);
+    return () => releaseFocusRegion("find", focusClaim);
   });
+  createEffect(
+    () => ({ active: gotoLineController.state(), input: inputEl() }),
+    ({ active, input }) => {
+      if (!active || !input) return;
+      setValue(String(active.target.currentLine));
+      setInvalid(false);
+      let current = true;
+      queueMicrotask(() => {
+        if (!current || !input.isConnected) return;
+        input.focus({ preventScroll: true });
+        input.select();
+      });
+      return () => { current = false; };
+    },
+  );
 
   const submit = () => {
-    if (submitGotoLine(value())) return;
+    if (submitGotoLine(inputEl()?.value ?? value())) return;
     setInvalid(true);
     queueMicrotask(() => inputEl()?.focus({ preventScroll: true }));
   };
@@ -49,10 +55,7 @@ export function GotoLineBar() {
           aria-label="Go to line"
           data-testid="goto-line-bar"
           {...chromeProps()}
-          ref={(element) => {
-            registerFocusRegion("find", element, focusClaim);
-            onCleanup(() => releaseFocusRegion("find", focusClaim));
-          }}
+          ref={setBarEl}
         >
           <label class="den-editor-command-bar__label" for="den-goto-line-input">
             Go to line
@@ -65,7 +68,7 @@ export function GotoLineBar() {
             autocomplete="off"
             spellcheck={false}
             value={value()}
-            aria-invalid={invalid()}
+            aria-invalid={invalid() ? "true" : "false"}
             aria-describedby={invalid() ? "den-goto-line-error" : undefined}
             data-testid="goto-line-input"
             onInput={(event) => {

@@ -38,7 +38,7 @@ Mistral's `/v1/models` discovery reads `max_context_length` and the structured `
 
 ### Native output contract
 
-The bundled native engine and Go adapter use co-versioned private protocol 2. Each generation request includes the exact callable tool names in `output_contract.allowed_tools`; structured output and prose-only requests carry an empty array. The sampler constrains control-token order and callable headers. The Go decoder independently validates envelopes and arguments; ordinary prose never becomes a tool call.
+The bundled native engine and Go adapter use co-versioned private protocol 3. The native renderer disables thinking and sends `output_contract.allow_thought=false` on every request. Each generation request includes the exact callable tool names in `output_contract.allowed_tools`; structured output and prose-only requests carry an empty array. The sampler constrains control-token order and callable headers. The Go decoder independently validates envelopes and arguments; ordinary prose never becomes a tool call.
 
 The native E4B profile does not advertise thinking or reasoning replay. Paired spontaneous thought channels are decoded separately, but captured reasoning is omitted from subsequent requests, including tool-call chains. Supporting a trained artifact that requires reasoning continuation needs an explicit capability and artifact qualification.
 
@@ -333,6 +333,8 @@ Families disagree about what omitting the control means, so two flags carry that
 `always_on` wins when both are set. Named-effort models receive their lowest level even for structured utilities, because omitting it can select the provider's highest default.
 
 #### Named effort mapping
+
+Anthropic provider instances inherit `adaptive_orchestration_effort: low` for coordinator turns with callable tools on orchestration surfaces. Set this field on the provider entry in `providers.local.yaml` to `low`, `medium`, or `high`. It applies to adaptive thinking on the first request. Explicit thinking selections and model-specific effort take precedence. The output-token ceiling is calculated independently of this provider default.
 
 `providers.local.yaml` can map the host's low, medium, and high intent to a provider's named protocol values. Family rules use `effort_levels`; a specific provider's model uses `reasoning_effort_levels` to override the family mapping. All three values are required. An optional `off` value declares the endpoint’s explicit disable token, for example `off: none` for llama.cpp. This permits a fixed `enabled: false` policy when the model also declares `thinking: {state: supported, can_disable: true}`. Omit `off` when the endpoint does not support disabling reasoning. Values are protocol tokens of lowercase letters, digits, underscores, or hyphens, up to 32 characters.
 

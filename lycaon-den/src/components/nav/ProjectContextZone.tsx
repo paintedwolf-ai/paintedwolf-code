@@ -1,16 +1,7 @@
 import { windowMenuItems } from "../window-menu-items.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
-import {
-  DragDropProvider,
-  DragDropSensors,
-  SortableProvider,
-  closestCenter,
-  createSortable,
-  maybeTransformStyle,
-  useDragDropContext,
-  type Id,
-} from "@thisbeyond/solid-dnd";
-import { For, Show, createMemo, createSignal, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js";
+import { createContextReorder } from "./context-reorder.ts";
 import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import {
   contextNavVisiblePref,
@@ -27,7 +18,6 @@ import {
   type ContextMenuItem,
 } from "../ContextMenu.tsx";
 import { STAGE_REGISTRY, stageDefinition } from "../stage/stage-registry.tsx";
-import { isContextNavItemId } from "../../settings/editor/context-nav-prefs.ts";
 import { NavSelectionDot, navRow } from "./NavSelectionDot.tsx";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
 import { standingWatchNeedsAttentionFor } from "../../watches/watches-store.ts";
@@ -58,10 +48,6 @@ type Props = {
   isStageAvailable: (stageId: ContextNavItemId) => boolean;
 };
 
-function isContextNavId(id: Id): id is ContextNavItemId {
-  return typeof id === "string" && isContextNavItemId(id);
-}
-
 type RowSharedProps = {
   id: ContextNavItemId;
   customizing: boolean;
@@ -73,26 +59,68 @@ type RowSharedProps = {
   onContextMenu: (e: MouseEvent) => void;
 };
 
-/** Pointer-driven sortable row. */
-function ContextSortableRow(props: RowSharedProps) {
-  const sortable = createSortable(props.id);
-  const dnd = useDragDropContext();
+function ContextSortableList(props: {
+  ids: readonly ContextNavItemId[];
+  rowProps: (id: ContextNavItemId) => RowSharedProps;
+  commit: (source: ContextNavItemId, target: ContextNavItemId) => void;
+}) {
+  const reorder = createContextReorder(() => props.ids, props.commit);
+  return (
+    <ul class="project-context-zone__list" data-testid="project-context-visible">
+      <For each={props.ids}>
+        {(id, index) => (
+          <ContextSortableRow {...props.rowProps(id)} index={index} reorder={reorder} />
+        )}
+      </For>
+    </ul>
+  );
+}
+
+function ContextSortableRow(props: RowSharedProps & {
+  index: Accessor<number>;
+  reorder: ReturnType<typeof createContextReorder>;
+}) {
+  const [row, setRow] = createSignal<HTMLLIElement>();
+  const [body, setBody] = createSignal<HTMLDivElement>();
+  const [grip, setGrip] = createSignal<HTMLButtonElement>();
+  let registration: ReturnType<typeof props.reorder.register> | undefined;
+  createEffect(
+    () => ({ id: props.id, reorder: props.reorder, row: row(), body: body(), grip: grip() }),
+    ({ id, reorder, row, body, grip }) => {
+      if (!row || !body || !grip) return;
+      const current = reorder.register(id, untrack(() => props.index()), row, body, grip);
+      registration = current;
+      return () => {
+        if (registration === current) registration = undefined;
+        current.dispose();
+      };
+    },
+  );
+  createEffect(() => props.index(), (index) => registration?.setIndex(index));
+
+  const dragStyle = () => {
+    const height = props.reorder.blockSizeFor(props.id);
+    return {
+      // The dragged body leaves the layout while its row remains a drop target.
+      "min-block-size": height === undefined ? undefined : `${height}px`,
+      "--context-reorder-offset": `${props.reorder.offsetFor(props.id) ?? 0}px`,
+    };
+  };
 
   return (
     <li
-      ref={sortable.ref}
-      class="project-context-zone__row"
-      classList={{
-        "project-context-zone__row--dragging": sortable.isActiveDraggable,
-        "project-context-zone__row--sorting":
-          dnd?.[0].active.draggableId != null,
-      }}
-      style={maybeTransformStyle(sortable.transform)}
+      ref={setRow}
+      class={["project-context-zone__row", {
+        "project-context-zone__row--dragging": props.reorder.source() === props.id,
+        "project-context-zone__row--sorting": props.reorder.source() != null,
+      }]}
+      style={dragStyle()}
       data-testid={`project-context-row-${props.id}`}
     >
       <ContextNavRowBody
         {...props}
-        gripActivators={sortable.dragActivators as JSX.HTMLAttributes<HTMLButtonElement>}
+        bodyRef={setBody}
+        gripRef={setGrip}
       />
     </li>
   );
@@ -112,7 +140,8 @@ function ContextStaticRow(props: RowSharedProps & { rowIndex: number }) {
 
 function ContextNavRowBody(
   props: RowSharedProps & {
-    gripActivators?: JSX.HTMLAttributes<HTMLButtonElement>;
+    bodyRef?: (element: HTMLDivElement) => void;
+    gripRef?: (element: HTMLButtonElement) => void;
   },
 ) {
   const meta = () => stageDefinition(props.id);
@@ -121,51 +150,35 @@ function ContextNavRowBody(
       ? `${meta().label} — open in its own window, bring to front`
       : meta().label;
 
-  // Ignore non-primary buttons during reorder.
-  const gripProps = (): JSX.HTMLAttributes<HTMLButtonElement> => {
-    const base = props.gripActivators ?? {};
-    const prior = base.onPointerDown;
-    return {
-      ...base,
-      onPointerDown: (e) => {
-        if (e.button !== 0) {
-          e.stopPropagation();
-          return;
-        }
-        if (typeof prior === "function") {
-          (prior as (ev: PointerEvent) => void)(e);
-        }
-      },
-    };
-  };
-
-  onMount(() => {
-    if (props.id === "files") requestFirstTimeTip("files-ai-editor");
+  createEffect(() => props.id, (id) => {
+    if (id === "files") requestFirstTimeTip("files-ai-editor");
   });
 
   return (
     <>
-      <div class="project-context-zone__row-main">
+      <div class="project-context-zone__row-main" ref={(element) => props.bodyRef?.(element)}>
         <Show when={props.customizing}>
           <button
             type="button"
             class="project-context-zone__grip"
             data-testid={`project-context-grip-${props.id}`}
             aria-label={`Reorder ${meta().label}`}
-            {...gripProps()}
+            ref={(element) => props.gripRef?.(element)}
+            onPointerDown={(event) => {
+              if (event.button !== 0) event.stopPropagation();
+            }}
           >
             <GripIcon />
           </button>
         </Show>
         <button
           type="button"
-          class="project-context-zone__entry"
-          classList={{
+          class={["project-context-zone__entry", {
             "project-context-zone__entry--active":
               !props.customizing && props.entryActive && !props.detached,
             "project-context-zone__entry--detached":
               !props.customizing && props.detached,
-          }}
+          }]}
           data-testid={meta().navTestId}
           data-first-time-tip-anchor={
             props.id === "files" ? "files-ai-editor" : undefined
@@ -345,8 +358,7 @@ export function ProjectContextZone(props: Props) {
 
   return (
     <section
-      class="project-context-zone"
-      classList={{ "project-context-zone--customizing": customizing() }}
+      class={["project-context-zone", { "project-context-zone--customizing": customizing() }]}
       data-testid="project-context-zone"
       aria-label="Project context"
     >
@@ -364,7 +376,7 @@ export function ProjectContextZone(props: Props) {
             data-testid="project-context-views"
             aria-label={`${props.projectViews?.length} open views`}
             aria-haspopup="menu"
-            aria-expanded={projectViewsMenu() != null}
+            aria-expanded={projectViewsMenu() != null ? "true" : "false"}
             onClick={(event) =>
               setProjectViewsMenu({ x: event.clientX, y: event.clientY })
             }
@@ -409,30 +421,11 @@ export function ProjectContextZone(props: Props) {
           </ul>
         }
       >
-        <DragDropProvider
-          collisionDetector={closestCenter}
-          onDragEnd={({ draggable, droppable }) => {
-            if (!draggable || !droppable) return;
-            if (!isContextNavId(draggable.id) || !isContextNavId(droppable.id)) {
-              return;
-            }
-            if (draggable.id === droppable.id) return;
-            void commitReorder(draggable.id, droppable.id);
-          }}
-        >
-          <DragDropSensors>
-            <SortableProvider ids={pinnedVisible()}>
-              <ul
-                class="project-context-zone__list"
-                data-testid="project-context-visible"
-              >
-                <For each={pinnedVisible()}>
-                  {(id) => <ContextSortableRow {...rowProps(id)} />}
-                </For>
-              </ul>
-            </SortableProvider>
-          </DragDropSensors>
-        </DragDropProvider>
+        <ContextSortableList
+          ids={pinnedVisible()}
+          rowProps={rowProps}
+          commit={(from, to) => void commitReorder(from, to)}
+        />
       </Show>
 
       <Show when={customizing()}>

@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wait_watch/suite_ww03.py",
+  "cap": 1135,
+  "reason": "The process-wait slots share launch readiness, cold restart, process cleanup and receipt collection. The Git and SSH readiness variant uses that same lifecycle."
+}

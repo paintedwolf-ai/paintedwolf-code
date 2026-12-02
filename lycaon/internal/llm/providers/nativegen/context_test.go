@@ -25,7 +25,7 @@ func TestWarmAdmitsAndPublishesContextWithinSharedBudgets(t *testing.T) {
 		t.Fatalf("warm: %v", err)
 	}
 	entry, _ := provider.ModelEntry(DefaultModelID)
-	if entry.ContextLength != 8192 || runtime.ContextWindow() != 8192 || runtime.config.ContextLimit != 32768 {
+	if entry.ContextLength != 32768 || runtime.ContextWindow() != 8192 || runtime.config.ContextLimit != 32768 {
 		t.Fatalf("admitted window: %+v, %d", entry, runtime.ContextWindow())
 	}
 	if runtime.config.DeviceMemory.Snapshot().ReservedBytes != 384<<20 {
@@ -69,7 +69,7 @@ func TestContextAdmissionUsesAvailableCacheBlocks(t *testing.T) {
 				t.Fatalf("warm: %v", err)
 			}
 			entry, _ := provider.ModelEntry(DefaultModelID)
-			if want := min(limit, availableTokens); entry.ContextLength != want {
+			if want := min(limit, availableTokens); entry.ContextLength != limit || runtime.ContextWindow() != want {
 				t.Fatalf("context=%d, want %d", entry.ContextLength, want)
 			}
 			if err := runtime.Close(); err != nil {
@@ -126,7 +126,7 @@ func TestLiveUnifiedMemoryRefusesBeforeSendingLoad(t *testing.T) {
 		memory   inference.LiveMemory
 		probeErr error
 	}{
-		{name: "pressure", memory: inference.LiveMemory{AvailableBytes: 8 << 30, UnderPressure: true}},
+		{name: "pressure", memory: inference.LiveMemory{AvailableBytes: 8 << 30, Pressure: inference.PressureCritical}},
 		{name: "headroom", memory: inference.LiveMemory{AvailableBytes: (2 << 30) - 1}},
 		{name: "unavailable", probeErr: errors.ErrUnsupported},
 		{name: "invalid", memory: inference.LiveMemory{AvailableBytes: 17 << 30}},
@@ -151,7 +151,14 @@ func TestLiveUnifiedMemoryRefusesBeforeSendingLoad(t *testing.T) {
 				t.Fatalf("warm error: got %v, want capacity refusal before load", err)
 			}
 			runtime.ReportSelectionError(fmt.Errorf("model activation: %w", err))
-			if got := runtime.Readiness(); got.State != "insufficient_memory" || got.Action != "retry" {
+			want := ReadinessState("insufficient_memory")
+			if tc.probeErr != nil || tc.memory.AvailableBytes > runtime.config.PhysicalBytes {
+				want = "unavailable"
+				if !errors.Is(err, ErrMemoryProbe) {
+					t.Fatalf("missing probe failure: %v", err)
+				}
+			}
+			if got := runtime.Readiness(); got.State != want || got.Action != "retry" {
 				t.Fatalf("deferred activation readiness: %+v", got)
 			}
 			if runtime.loaded != nil || runtime.config.DeviceMemory.Snapshot().ReservedBytes != 0 || runtime.config.HostMemory.Snapshot().ReservedBytes != 0 {

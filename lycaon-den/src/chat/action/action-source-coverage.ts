@@ -1,12 +1,35 @@
-import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode } from "../../api/http.ts";
-import type { ActionFact } from "../../api/types.ts";
+import type { ActionFact, CommandObservationStatus } from "../../api/types.ts";
 import { subscribeSourceInvalidation } from "../../files/source/source-invalidation.ts";
 import { BOUNDARY_REASONS, GAP_REASONS } from "../../files/source/source-command-window.ts";
 import { withSourceObservation, type CardAction } from "./action-merge.ts";
 
 type FolderCoverage = NonNullable<ActionFact["source_coverage"]>[number];
+
+// A lookup belongs to the chat and connection, across every mounted card.
+type Observation = CommandObservationStatus | null;
+const observations = new WeakMap<LycaonClient, Map<string, Promise<Observation>>>();
+
+function readObservation(client: LycaonClient, project: string, chat: string, window: string): Promise<Observation> {
+  const cache = observations.get(client) ?? new Map<string, Promise<Observation>>();
+  observations.set(client, cache);
+  const key = JSON.stringify([project, chat, window]);
+  const existing = cache.get(key);
+  if (existing) return existing;
+  const request = client.getProjectSourceCommandObservation(project, chat, window, AbortSignal.timeout(30_000))
+    .then((state) => {
+      if (state.settling) cache.delete(key);
+      return state;
+    }, (error) => {
+      if (isApiErrorCode(error, ["not_found", "session_not_found", "source_history_not_found"])) return null;
+      cache.delete(key);
+      throw error;
+    });
+  cache.set(key, request);
+  return request;
+}
 
 export function useActionCoverage(
   action: Accessor<CardAction>,
@@ -19,12 +42,12 @@ export function useActionCoverage(
     const ids = windows();
     return client && projectId && sessionId && ids ? { client, projectId, sessionId, ids } : null;
   });
-  const [loaded, setLoaded] = createSignal<{ address: ReturnType<typeof address>; coverage: FolderCoverage[] }>();
-  createEffect(() => {
-    const requested = address();
+  const [loaded, setLoaded] = createSignal<{ address: ReturnType<typeof address>; coverage: FolderCoverage[]; unavailable: boolean }>();
+  createEffect(address, (requested) => {
     if (!requested) return;
     const { client, projectId, sessionId, ids } = requested;
-    const controller = new AbortController();
+    let disposed = false;
+    let unavailable = false;
     const pending = new Set(ids.split(","));
     const coverage = new Map<string, FolderCoverage[]>();
     let refreshing = false;
@@ -39,27 +62,27 @@ export function useActionCoverage(
         again = false;
         await Promise.all([...pending].map(async (id) => {
           try {
-            const state = await client.getProjectSourceCommandObservation(projectId, sessionId, id, controller.signal);
-            coverage.set(id, state.coverage);
-            if (!state.settling) pending.delete(id);
-          } catch (error) {
-            // Settled windows with no history or gaps are pruned.
-            if (isApiErrorCode(error, ["not_found", "session_not_found", "source_history_not_found"])) pending.delete(id);
+            const state = await readObservation(client, projectId, sessionId, id);
+            if (state) coverage.set(id, state.coverage);
+            else unavailable = true;
+            if (!state?.settling) pending.delete(id);
+          } catch {
+            // A later source invalidation retries transient failures.
           }
         }));
-        if (controller.signal.aborted) return;
-        setLoaded({ address: requested, coverage: [...coverage.values()].flat() });
+        if (disposed) return;
+        setLoaded({ address: requested, coverage: [...coverage.values()].flat(), unavailable });
       } while (again && pending.size);
       refreshing = false;
     };
     const unsubscribe = subscribeSourceInvalidation((event) => {
       if (event.projectId === projectId && pending.size) void refresh();
     });
-    onCleanup(() => {
-      unsubscribe();
-      controller.abort();
-    });
     void refresh();
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
   });
   return createMemo(() => {
     const current = action();
@@ -67,7 +90,11 @@ export function useActionCoverage(
     if (!fact?.source_windows?.length) return current;
     const resolved = loaded();
     const coverage = [...(fact.source_coverage ?? []), ...(resolved && resolved.address === address() ? resolved.coverage : [])];
-    return withSourceObservation(current, coverage.length ? { ...fact, source_coverage: coverage } : undefined);
+    const unavailable = resolved?.address === address() && resolved?.unavailable;
+    return withSourceObservation(current, coverage.length || unavailable ? {
+      ...fact, source_coverage: coverage,
+      caption: unavailable ? "File observation unavailable for a recorded command." : undefined,
+    } : undefined);
   });
 }
 

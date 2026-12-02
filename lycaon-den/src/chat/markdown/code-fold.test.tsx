@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, flush } from "solid-js";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -145,7 +145,7 @@ describe("code-fold", () => {
     let measuredFoldState: string | undefined;
     const proseView = render(() => {
       let row: HTMLDivElement | undefined;
-      createEffect(() => {
+      createEffect(() => undefined, () => {
         measuredFoldState = row?.querySelector<HTMLElement>(".markdown-code-scroll")?.dataset.codeFold;
       });
       return (
@@ -344,6 +344,7 @@ describe("code-fold", () => {
 
     // Restoring keys on the store updates mounted fences reactively.
     store.restoreUserOpenKeys([transcriptDisclosureKey.codeFence("msg-virtual-1:1")]);
+    flush();
     expect(remountedFrames[0]!.dataset.codeFold).toBe("folded");
     expect(remountedFrames[1]!.dataset.codeFold).toBe("open");
     remounted.unmount();

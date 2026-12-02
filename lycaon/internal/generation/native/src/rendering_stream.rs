@@ -12,7 +12,7 @@ pub struct StreamingText {
 
 impl StreamingText {
     pub fn step(&mut self, tokenizer: &Tokenizer, token: u32) -> Result<String> {
-        if self.tokens.len() >= 4096 || token >= 262144 {
+        if self.tokens.len() >= crate::execution::MAX_OUTPUT_TOKENS || token >= 262144 {
             return Err(Error::Capacity("decoded output exceeds its bounds".into()));
         }
         self.tokens.push(token);
@@ -69,6 +69,18 @@ mod tests {
         let mut tokenizer = Tokenizer::new(model);
         tokenizer.with_decoder(Some(ByteFallback::default()));
         tokenizer
+    }
+
+    #[test]
+    fn long_completion_decodes_through_the_full_allowance() {
+        let tokenizer = tokenizer();
+        let mut stream = StreamingText::default();
+        let limit = crate::execution::MAX_OUTPUT_TOKENS;
+        for _ in 0..limit {
+            assert_eq!(stream.step(&tokenizer, 2).unwrap(), "!");
+        }
+        assert!(stream.step(&tokenizer, 2).is_err());
+        assert_eq!(stream.finish(&tokenizer).unwrap(), "");
     }
 
     #[test]

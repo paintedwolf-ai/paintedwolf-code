@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createSeenMarker } from "./seen-marker.ts";
 
@@ -23,6 +23,7 @@ function harness(
     revision,
     mark,
   });
+  flush();
   return { setReadable, setRevision, mark, dispose };
 }
 
@@ -36,6 +37,7 @@ describe("createSeenMarker", () => {
   it("does not re-mark while nothing has changed", () => {
     const h = harness();
     h.setRevision("idle:1");
+    flush();
     expect(h.mark).toHaveBeenCalledOnce();
     h.dispose();
   });
@@ -45,6 +47,7 @@ describe("createSeenMarker", () => {
     await settle();
     // A finish observed on screen is marked read immediately.
     h.setRevision("idle:2");
+    flush();
     expect(h.mark).toHaveBeenCalledTimes(2);
     h.dispose();
   });
@@ -53,6 +56,7 @@ describe("createSeenMarker", () => {
     const h = harness(null);
     expect(h.mark).not.toHaveBeenCalled();
     h.setRevision("idle:2");
+    flush();
     expect(h.mark).not.toHaveBeenCalled();
     h.dispose();
   });
@@ -61,6 +65,7 @@ describe("createSeenMarker", () => {
     const h = harness();
     h.setReadable(null);
     h.setRevision("idle:2");
+    flush();
     expect(h.mark).toHaveBeenCalledOnce();
     h.dispose();
   });
@@ -68,6 +73,7 @@ describe("createSeenMarker", () => {
   it("marks the new session after a switch", () => {
     const h = harness();
     h.setReadable("s2");
+    flush();
     expect(h.mark).toHaveBeenLastCalledWith("s2");
     h.dispose();
   });
@@ -77,8 +83,10 @@ describe("createSeenMarker", () => {
     const [revision, setRevision] = createSignal("idle:1");
     const mark = vi.fn(() => Promise.reject(new Error("offline")));
     const dispose = createSeenMarker({ readable, revision, mark });
+    flush();
     await settle();
     setRevision("idle:2");
+    flush();
     expect(mark).toHaveBeenCalledTimes(2);
     dispose();
   });
@@ -96,10 +104,14 @@ describe("createSeenMarker", () => {
       },
       onReadable: (id) => calls.push(`readable:${id}`),
     });
+    flush();
     setReadable(null);
+    flush();
     // Back to the same chat without new rows: no fresh stamp, but a fresh look.
     setReadable("s1");
+    flush();
     setReadable("s2");
+    flush();
     expect(calls).toEqual(["readable:s1", "mark:s1", "readable:s1", "readable:s2", "mark:s2"]);
     dispose();
   });
@@ -110,7 +122,9 @@ describe("createSeenMarker", () => {
     const posts: Array<() => void> = [];
     const mark = vi.fn(() => new Promise<void>((resolve) => posts.push(resolve)));
     const dispose = createSeenMarker({ readable, revision, mark });
+    flush();
     for (let n = 2; n <= 20; n++) setRevision(`busy:${n}`);
+    flush();
     expect(mark).toHaveBeenCalledOnce();
     posts.shift()?.();
     await settle();
@@ -127,8 +141,11 @@ describe("createSeenMarker", () => {
     let finish = () => {};
     const mark = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
     const dispose = createSeenMarker({ readable, revision, mark });
+    flush();
     setRevision("busy:2");
+    flush();
     setReadable(null);
+    flush();
     finish();
     await settle();
     expect(mark).toHaveBeenCalledOnce();
@@ -140,7 +157,9 @@ describe("createSeenMarker", () => {
     const [revision] = createSignal("idle:1");
     const mark = vi.fn(() => new Promise<void>(() => {}));
     const dispose = createSeenMarker({ readable, revision, mark });
+    flush();
     setReadable("s2");
+    flush();
     expect(mark.mock.calls).toEqual([["s1"], ["s2"]]);
     dispose();
   });
@@ -149,6 +168,7 @@ describe("createSeenMarker", () => {
     const h = harness();
     h.dispose();
     h.setRevision("idle:2");
+    flush();
     expect(h.mark).toHaveBeenCalledOnce();
   });
 
@@ -159,8 +179,10 @@ describe("createSeenMarker", () => {
       throw new Error("gone");
     });
     const dispose = createSeenMarker({ readable, revision, mark });
+    flush();
     await settle();
     setRevision("idle:2");
+    flush();
     expect(mark).toHaveBeenCalledTimes(2);
     dispose();
   });

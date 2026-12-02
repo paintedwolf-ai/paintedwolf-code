@@ -83,10 +83,18 @@ const PHASE_LABELS: Record<EngineStartupPhase, string> = {
 };
 
 const phaseSet = new Set<string>(ENGINE_STARTUP_PHASES);
-const [engineStartupState, setEngineStartupState] =
-  createSignal<EngineStartupState>({ status: "idle" });
+let currentProgress: EngineStartupState = { status: "idle" };
+const [publishedProgress, publishProgress] = createSignal<EngineStartupState>(currentProgress);
 
-export { engineStartupState };
+export function engineStartupState(): EngineStartupState {
+  publishedProgress();
+  return currentProgress;
+}
+
+function setEngineStartupState(next: EngineStartupState): void {
+  currentProgress = next;
+  publishProgress(next);
+}
 
 export function engineStartupPhaseLabel(phase: EngineStartupPhase): string {
   return PHASE_LABELS[phase];
@@ -122,7 +130,7 @@ function validProgress(value: unknown): value is EngineStartupProgress {
 /** Apply one host-validated progress event, ignoring stale attempts and records. */
 export function noteEngineStartupProgress(value: unknown): void {
   if (!validProgress(value)) return;
-  const current = engineStartupState();
+  const current = currentProgress;
   if (current.status !== "idle") {
     if (current.pid !== value.pid || value.sequence < current.sequence) return;
     if (value.sequence === current.sequence && value.phase !== current.phase) return;

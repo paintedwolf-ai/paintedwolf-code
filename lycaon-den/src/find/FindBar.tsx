@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import { invokeCommand } from "../shortcuts/dispatcher.ts";
 import { tipWithShortcut } from "../shortcuts/display-binding-for.ts";
 import {
@@ -32,27 +32,28 @@ import {
 } from "./find-controller.ts";
 
 export function FindBar() {
-  const [inputEl, setInputEl] = createSignal<HTMLInputElement | undefined>();
-  const [replacementEl, setReplacementEl] = createSignal<
-    HTMLInputElement | undefined
-  >();
+  const [barEl, setBarEl] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
+  const [inputEl, setInputEl] = createSignal<HTMLInputElement | undefined>(undefined, { ownedWrite: true });
+  const [replacementEl, setReplacementEl] = createSignal<HTMLInputElement | undefined>(undefined, { ownedWrite: true });
   const findFocusClaim = {};
 
-  createEffect(() => {
-    if (!findController.isOpen()) return;
-    const el = inputEl();
+  createEffect(() => findController.isOpen() ? barEl() : undefined, el => {
     if (!el) return;
-    // Avoid scrolling the active view.
-    queueMicrotask(() => el.focus({ preventScroll: true }));
+    registerFocusRegion("find", el, findFocusClaim);
+    return () => releaseFocusRegion("find", findFocusClaim);
   });
 
-  // Expanding the replace lane hands it the caret.
-  createEffect(() => {
-    if (!findController.replaceOpen()) return;
-    const el = replacementEl();
+  // Wait for the requested input without scrolling or focusing a replaced bar.
+  const focusInput = (el: HTMLInputElement | undefined) => {
     if (!el) return;
-    queueMicrotask(() => el.focus({ preventScroll: true }));
-  });
+    let current = true;
+    queueMicrotask(() => {
+      if (current && el.isConnected) el.focus({ preventScroll: true });
+    });
+    return () => { current = false; };
+  };
+  createEffect(() => findController.isOpen() ? inputEl() : undefined, focusInput);
+  createEffect(() => findController.replaceOpen() ? replacementEl() : undefined, focusInput);
 
   const countLabel = createMemo(() => {
     const q = findController.query();
@@ -104,10 +105,7 @@ export function FindBar() {
         aria-label="Find in view"
         data-testid="find-bar"
         {...chromeProps()}
-        ref={(el) => {
-          registerFocusRegion("find", el, findFocusClaim);
-          onCleanup(() => releaseFocusRegion("find", findFocusClaim));
-        }}
+        ref={setBarEl}
       >
         <div class="den-find-bar__lane den-find-bar__lane--query">
           <Show when={showReplace()}>
@@ -117,7 +115,7 @@ export function FindBar() {
               aria-label={
                 findController.replaceOpen() ? "Hide replace" : "Show replace"
               }
-              aria-expanded={findController.replaceOpen()}
+              aria-expanded={findController.replaceOpen() ? "true" : "false"}
               aria-controls={
                 findController.replaceOpen() ? "den-find-replace-lane" : undefined
               }

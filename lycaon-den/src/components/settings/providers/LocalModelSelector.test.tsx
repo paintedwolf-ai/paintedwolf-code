@@ -178,7 +178,9 @@ describe("Local model selection", () => {
     const { client } = mount();
     fireEvent.click(screen.getByText("Import offline bundle"));
     fireEvent.input(screen.getByLabelText("Bundle file or folder"), {target: {value: "/models/medium"}});
-    fireEvent.click(screen.getByRole("button", {name: "Import bundle"}));
+    const button = screen.getByRole<HTMLButtonElement>("button", {name: "Import bundle"});
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
     await waitFor(() => expect(client.selectLocalModel).toHaveBeenCalledWith("nativegen", { model: "medium", bundle_path: "/models/medium" }));
   });
 
@@ -202,7 +204,7 @@ describe("Local model selection", () => {
   it("offers opt-out without downloading and keeps errors actionable", async () => {
     const { client, done, refresh } = mount(installed);
     fireEvent.click(screen.getByRole("radio", { name: "Use no local model" }));
-    const remove = screen.getByRole("button", { name: "Remove local model" });
+    const remove = await screen.findByRole("button", { name: "Remove local model" });
     client.deleteLocalModel.mockRejectedValueOnce(new Error("Device busy"));
     fireEvent.click(remove);
     expect((await screen.findByRole("alert")).textContent).toBe("Device busy");

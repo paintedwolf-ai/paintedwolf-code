@@ -1,7 +1,7 @@
 import { assertNamedControl } from "../test/controls.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import axe from "axe-core";
 import { GitStrip } from "./GitStrip.tsx";
 import { loadFailed, loaded } from "../store/load-state.ts";
@@ -11,6 +11,17 @@ import type {
   GitWorktreeView,
 } from "../api/types.ts";
 import type { GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
+
+// Complete the DOM publication between separate user actions.
+function click(element: HTMLElement) {
+  fireEvent.click(element);
+  flush();
+}
+
+function inputEvent(element: HTMLElement, init: Parameters<typeof fireEvent.input>[1]) {
+  fireEvent.input(element, init);
+  flush();
+}
 
 const axeRunOnly = {
   type: "tag" as const,
@@ -165,12 +176,12 @@ describe("GitStrip checkout flow", () => {
     await waitFor(() =>
       expect(button.getAttribute("aria-disabled")).toBeNull(),
     );
-    fireEvent.click(button);
+    click(button);
     await waitFor(() => screen.getByTestId("git-branches"));
   }
   async function openWorktreeForm() {
     await openBranchMenu();
-    fireEvent.click(screen.getByTestId("git-worktree-bind-open"));
+    click(screen.getByTestId("git-worktree-bind-open"));
     await waitFor(() =>
       assertNamedControl(screen.getByTestId("git-checkout-create-modal"), "dialog"),
     );
@@ -211,10 +222,10 @@ describe("GitStrip checkout flow", () => {
         screen.getByTestId("git-worktree-branch"),
       ),
     );
-    fireEvent.input(screen.getByTestId("git-worktree-branch"), {
+    inputEvent(screen.getByTestId("git-worktree-branch"), {
       target: { value: "feature/hello" },
     });
-    fireEvent.click(screen.getByTestId("git-checkout-cancel"));
+    click(screen.getByTestId("git-checkout-cancel"));
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByTestId("git-branch")),
@@ -226,6 +237,7 @@ describe("GitStrip checkout flow", () => {
     fireEvent.keyDown(screen.getByTestId("git-worktree-branch"), {
       key: "Escape",
     });
+    flush();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(bind).not.toHaveBeenCalled();
   });
@@ -246,14 +258,16 @@ describe("GitStrip checkout flow", () => {
     fireEvent.keyDown(screen.getByTestId("git-worktree-branch"), {
       key: "Escape",
     });
+    flush();
     expect(screen.queryByRole("dialog")).toBeNull();
     const trigger = screen.getByTestId("git-branch");
     expect(trigger.getAttribute("aria-disabled")).toBe("true");
     await waitFor(() => expect(document.activeElement).toBe(trigger));
-    fireEvent.click(trigger);
+    click(trigger);
     expect(screen.queryByTestId("git-branches")).toBeNull();
     expect(onListBranches).toHaveBeenCalledOnce();
     setBusy(false);
+    flush();
     expect(trigger.getAttribute("aria-disabled")).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
@@ -275,7 +289,7 @@ describe("GitStrip checkout flow", () => {
       />
     ));
     await openWorktreeForm();
-    fireEvent.input(screen.getByTestId("git-worktree-branch"), {
+    inputEvent(screen.getByTestId("git-worktree-branch"), {
       target: { value: " feature/login " },
     });
     fireEvent.submit(
@@ -289,7 +303,7 @@ describe("GitStrip checkout flow", () => {
     expect(
       (screen.getByTestId("git-worktree-branch") as HTMLInputElement).value,
     ).toBe(" feature/login ");
-    fireEvent.input(screen.getByTestId("git-worktree-branch"), {
+    inputEvent(screen.getByTestId("git-worktree-branch"), {
       target: { value: "feature/login-2" },
     });
     fireEvent.submit(
@@ -311,8 +325,8 @@ describe("GitStrip checkout flow", () => {
       <GitStrip {...base} status={loaded(dirty)} onCheckout={checkout} />
     ));
     await openBranchMenu();
-    fireEvent.click(screen.getByTestId("git-new-branch-open"));
-    fireEvent.input(screen.getByTestId("git-new-branch"), {
+    click(screen.getByTestId("git-new-branch-open"));
+    inputEvent(screen.getByTestId("git-new-branch"), {
       target: { value: "bad..name" },
     });
     fireEvent.submit(
@@ -349,15 +363,15 @@ describe("GitStrip checkout flow", () => {
       ),
     );
     expect(screen.getByTestId("git-worktree-bind-open")).toBeTruthy();
-    fireEvent.click(assertNamedControl(screen.getByTestId("retry-branches"), "button"));
+    click(assertNamedControl(screen.getByTestId("retry-branches"), "button"));
     await waitFor(() =>
       expect(screen.getAllByTestId("git-branch-item")).toHaveLength(2),
     );
-    fireEvent.input(screen.getByTestId("git-branch-search"), {
+    inputEvent(screen.getByTestId("git-branch-search"), {
       target: { value: "LOGIN" },
     });
     expect(screen.getAllByTestId("git-branch-item")).toHaveLength(1);
-    fireEvent.input(screen.getByTestId("git-branch-search"), {
+    inputEvent(screen.getByTestId("git-branch-search"), {
       target: { value: "missing" },
     });
   });
@@ -374,8 +388,8 @@ describe("GitStrip checkout flow", () => {
       <GitStrip {...base} status={loaded(dirty)} onCheckout={checkout} />
     ));
     await openBranchMenu();
-    fireEvent.click(screen.getByTestId("git-new-branch-open"));
-    fireEvent.input(screen.getByTestId("git-new-branch"), {
+    click(screen.getByTestId("git-new-branch-open"));
+    inputEvent(screen.getByTestId("git-new-branch"), {
       target: { value: "feature/new" },
     });
     const form = screen.getByTestId("git-new-branch").closest("form")!;
@@ -423,7 +437,7 @@ describe("GitStrip checkout flow", () => {
   it("closes drafts when the chat changes and ignores callback identity changes", async () => {
     const first = vi.fn(async () => unboundWorktree);
     const second = vi.fn(async () => unboundWorktree);
-    const [callback, setCallback] = createSignal(first);
+    const [callback, setCallback] = createSignal(() => first);
     const [session, setSession] = createSignal(unboundWorktree.session_id);
     render(() => (
       <GitStrip
@@ -435,6 +449,7 @@ describe("GitStrip checkout flow", () => {
     ));
     await openWorktreeForm();
     setCallback(() => second);
+    flush();
     await Promise.resolve();
     expect(second).not.toHaveBeenCalled();
     setSession("another-chat");
@@ -446,7 +461,7 @@ describe("GitStrip checkout flow", () => {
     const [status, setStatus] = createSignal(dirty);
     render(() => <GitStrip {...worktreeBase()} status={loaded(status())} />);
     await openWorktreeForm();
-    fireEvent.input(screen.getByTestId("git-worktree-branch"), {
+    inputEvent(screen.getByTestId("git-worktree-branch"), {
       target: { value: "feature/in-progress" },
     });
     setStatus({ ...dirty, changed_count: 3 });
@@ -502,9 +517,9 @@ describe("GitStrip checkout flow", () => {
       />
     ));
     await waitFor(() => screen.getByTestId("git-worktree-land"));
-    fireEvent.click(screen.getByTestId("git-worktree-land"));
+    click(screen.getByTestId("git-worktree-land"));
     expect(screen.getByTestId("git-worktree-land-description")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("git-worktree-land-confirm"));
+    click(screen.getByTestId("git-worktree-land-confirm"));
     await waitFor(() => screen.getByTestId("git-worktree-result"));
     expect(screen.getByTestId("git-worktree-result").textContent).toContain(
       "pkg/a.go",
@@ -527,10 +542,10 @@ describe("GitStrip checkout flow", () => {
       />
     ));
     await waitFor(() => screen.getByTestId("git-worktree-unbind"));
-    fireEvent.click(screen.getByTestId("git-worktree-unbind"));
+    click(screen.getByTestId("git-worktree-unbind"));
     expect(remove).not.toHaveBeenCalled();
     expect(screen.getByTestId("git-worktree-unbind-notice")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("git-worktree-unbind-confirm"));
+    click(screen.getByTestId("git-worktree-unbind-confirm"));
     await waitFor(() =>
       expect(screen.getByTestId("git-checkout-mode-project")).toBeTruthy(),
     );
@@ -591,7 +606,7 @@ describe("GitStrip checkout flow", () => {
       ),
     );
     expect(screen.queryByTestId("git-checkout-mode-project")).toBeNull();
-    fireEvent.click(screen.getByTestId("git-worktree-retry"));
+    click(screen.getByTestId("git-worktree-retry"));
     await waitFor(() =>
       expect(screen.getByTestId("git-checkout-mode-project")).toBeTruthy(),
     );

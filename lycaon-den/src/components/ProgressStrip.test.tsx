@@ -1,10 +1,38 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { ProgressStrip } from "./ProgressStrip.tsx";
 import type { ProgressStep } from "../api/types.ts";
 
 describe("ProgressStrip", () => {
+  it("replaces verification status and its receipt tip on updates", () => {
+    const [steps, setSteps] = createSignal<ProgressStep[]>([
+      { state: "pending", label: "Build app", verification: { status: "Pending", subject: "Den" } },
+    ]);
+    render(() => <ProgressStrip steps={steps()} />);
+    const status = screen.getByText("Pending");
+    expect(status.getAttribute("data-tip")).toBe("Den");
+    expect(status.hasAttribute("title")).toBe(false);
+
+    flush(() => setSteps([{
+      state: "done", label: "Build app",
+      verification: { status: "Passed", subject: "Den", version: "2.0.4", receipt_id: "receipt-1" },
+    }]));
+    expect(screen.getByText("Passed").getAttribute("data-tip")).toBe("Den · 2.0.4 · receipt-1");
+    expect(screen.queryByText("Pending")).toBeNull();
+    expect(screen.getByTestId("progress-strip-item").getAttribute("data-state")).toBe("done");
+
+    flush(() => setSteps([{
+      state: "done", label: "Build app",
+      verification: { status: "Superseded", subject: "Den", version: "2.0.4", receipt_id: "receipt-1" },
+    }]));
+    expect(screen.getByText("Superseded")).toBeTruthy();
+    expect(screen.queryByText("Passed")).toBeNull();
+
+    flush(() => setSteps([{ state: "done", label: "Build app" }]));
+    expect(screen.queryByText("Superseded")).toBeNull();
+  });
+
   it("renders block-looking labels with inline formatting at row size", () => {
     const { container } = render(() => <ProgressStrip steps={[
       { state: "pending", label: "## **Synthesis**" },
@@ -63,7 +91,7 @@ describe("ProgressStrip", () => {
     ).toHaveLength(1);
   });
 
-  it("subscribes to the shared clock only while the turn clock runs", async () => {
+  it("subscribes to the shared clock only while the turn clock runs", () => {
     const interval = vi.spyOn(globalThis, "setInterval");
     const clear = vi.spyOn(globalThis, "clearInterval");
     const [running, setRunning] = createSignal(true);
@@ -75,10 +103,12 @@ describe("ProgressStrip", () => {
       />
     ));
 
-    expect(interval).toHaveBeenCalledTimes(1);
-    setRunning(false);
-    await Promise.resolve();
-    expect(clear).toHaveBeenCalledTimes(1);
+    const elapsedTimers = interval.mock.calls.flatMap(([, delay], index) =>
+      delay === 1000 ? [interval.mock.results[index]?.value] : [],
+    );
+    expect(elapsedTimers).toHaveLength(1);
+    flush(() => setRunning(false));
+    expect(clear).toHaveBeenCalledWith(elapsedTimers[0]);
 
     unmount();
     interval.mockRestore();
@@ -126,11 +156,11 @@ describe("ProgressStrip", () => {
     const before = screen.getByText("Build the lexer");
 
     // Identical updates retain the row node.
-    setItems([{ state: "pending", label: "Build the lexer" }]);
+    flush(() => setItems([{ state: "pending", label: "Build the lexer" }]));
     expect(screen.getByText("Build the lexer")).toBe(before);
 
     // Rendered state changes replace the node.
-    setItems([{ state: "done", label: "Build the lexer" }]);
+    flush(() => setItems([{ state: "done", label: "Build the lexer" }]));
     expect(screen.getByText("Build the lexer")).not.toBe(before);
   });
 
@@ -176,11 +206,11 @@ describe("ProgressStrip", () => {
     const toggle = screen.getByTestId("progress-strip-toggle");
     expect(screen.getAllByTestId("progress-strip-item")).toHaveLength(1);
 
-    fireEvent.click(toggle);
+    flush(() => fireEvent.click(toggle));
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryAllByTestId("progress-strip-item")).toHaveLength(0);
 
-    fireEvent.click(toggle);
+    flush(() => fireEvent.click(toggle));
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getAllByTestId("progress-strip-item")).toHaveLength(1);
   });
@@ -300,7 +330,7 @@ describe("ProgressStrip", () => {
       { state: "pending", label: "Ship auth" },
     ]);
     render(() => <ProgressStrip steps={items()} embedded />);
-    setItems([{ state: "done", label: "Ship auth" }]);
+    flush(() => setItems([{ state: "done", label: "Ship auth" }]));
     expect(screen.getByTestId("progress-strip-item")).toBeTruthy();
     expect(screen.getByTestId("progress-strip-item").getAttribute("data-state")).toBe(
       "done",
@@ -320,7 +350,7 @@ describe("ProgressStrip", () => {
       />
     ));
     expect(screen.getByTestId("progress-strip-item")).toBeTruthy();
-    setArchived(true);
+    flush(() => setArchived(true));
     expect(screen.queryByTestId("progress-strip-item")).toBeNull();
   });
 
@@ -339,7 +369,7 @@ describe("ProgressStrip", () => {
     const row = () => screen.getByTestId("progress-strip-item");
     expect(row().classList.contains("progress-strip__item--leaving")).toBe(false);
 
-    setArchived(true);
+    flush(() => setArchived(true));
     expect(row().classList.contains("progress-strip__item--done")).toBe(true);
     expect(row().classList.contains("progress-strip__item--leaving")).toBe(true);
 

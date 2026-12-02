@@ -22,6 +22,9 @@ func (m *Service) ForSession(ctx context.Context, sess *api.Session) []sandbox.T
 	var profiles []sandbox.ToolProfile
 	if m != nil && m.catalog != nil {
 		if view := m.catalog.ViewForSession(ctx, sess); view != nil {
+			if view.Unavailable != nil {
+				return nil
+			}
 			profiles = view.ToolProfiles
 		}
 	}

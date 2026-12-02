@@ -303,7 +303,7 @@ func TestRefusalWatchGivesUpWhenTheStreamNeverGoesLive(t *testing.T) {
 }
 
 func TestRefusalFeedBoundsDistinctRefusals(t *testing.T) {
-	feed := &refusalFeed{witness: WitnessKernel, keys: map[string]int{}}
+	feed := &refusalFeed{witness: WitnessKernel, keys: map[refusalIdentity]int{}}
 	for i := range maxActionRefusals + 5 {
 		feed.record(kernelRefusal{Operation: "file-write-create", Target: "/tmp/f" + strconv.Itoa(i), Count: 1})
 	}
@@ -315,7 +315,7 @@ func TestRefusalFeedBoundsDistinctRefusals(t *testing.T) {
 }
 
 func TestRefusalFeedSuppressesBenignSocketProbes(t *testing.T) {
-	feed := &refusalFeed{witness: WitnessKernel, keys: map[string]int{}}
+	feed := &refusalFeed{witness: WitnessKernel, keys: map[refusalIdentity]int{}}
 	heard := atomic.Int32{}
 	feed.listen(func() { heard.Add(1) })
 

@@ -209,17 +209,23 @@ while :; do
 done
 
 TOOL_RESULT_ID=""
+prompt_settled=false
 poll_deadline=$((SECONDS + 300))
 while (( SECONDS < poll_deadline )); do
   MSGS="$(curl -sf "${AUTH_HDR[@]}" "${BASE}/v1/sessions/${SESSION_ID}/messages")"
   TOOL_RESULT_ID="$(jq -r '.messages[]? | select(.role=="tool") | .id' <<<"${MSGS}" | head -n1)"
-  if [[ -n "${TOOL_RESULT_ID}" && "${TOOL_RESULT_ID}" != "null" ]]; then
-    break
+  if [[ -n "${TOOL_RESULT_ID}" && "${TOOL_RESULT_ID}" != "null" ]] &&
+     jq -e '.messages | any(.role == "assistant" and .content == "Corpus seed turn complete.")' <<<"${MSGS}" >/dev/null; then
+    SESSION_STATE="$(curl -fsS "${AUTH_HDR[@]}" "${BASE}/v1/sessions/${SESSION_ID}")"
+    if jq -e '.status == "idle"' <<<"${SESSION_STATE}" >/dev/null; then
+      prompt_settled=true
+      break
+    fi
   fi
   sleep 0.5
 done
-if [[ -z "${TOOL_RESULT_ID}" || "${TOOL_RESULT_ID}" == "null" ]]; then
-  echo "error: no tool-role result within 120s — seed recipe incomplete" >&2
+if [[ "${prompt_settled}" != true ]]; then
+  echo "error: seed prompt did not settle with its tool result and scripted final reply" >&2
   echo "last messages: ${MSGS:-}" >&2
   exit 1
 fi

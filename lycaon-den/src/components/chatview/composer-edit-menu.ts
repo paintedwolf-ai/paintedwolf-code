@@ -27,6 +27,9 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
   const [markSecretTarget, setMarkSecretTarget] = createSignal<MarkSecretTarget | null>(null);
   let secretSelection: { start: number; end: number; value: string } | null = null;
   let editMenuSnapshot: EditableSnapshot | null = null;
+  let nativeEdit: { sessionId: string; before: string; after: string } | undefined;
+  const deferMarkedDraftMirror = (id: string, draft: string) =>
+    nativeEdit?.sessionId === id && nativeEdit.after === draft && input.current?.value === nativeEdit.before;
   const selectedDraftText = () => {
     const el = input.current;
     if (!el || el.selectionStart === el.selectionEnd) return null;
@@ -109,6 +112,8 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
           },
         );
         const nextDraft = originalDraft.slice(0, captured.start) + originalDraft.slice(captured.end);
+        const edit = { sessionId: target.sessionId, before: originalDraft, after: nextDraft };
+        nativeEdit = edit;
         try {
           await protectComposerSelection(target, { draft: originalDraft, sharedDraft }, nextDraft, {
             id: crypto.randomUUID(),
@@ -124,13 +129,13 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
           // Marking failure revokes the capability.
           await revokeComposerSecret(client, target.projectId, metadata.reference);
           throw error;
+        } finally {
+          if (nativeEdit === edit) nativeEdit = undefined;
         }
-        if (sessionId() !== target.sessionId || (text() !== originalDraft && text() !== nextDraft)) {
-          return metadata.name;
-        }
+        if (sessionId() !== target.sessionId || input.current?.value !== originalDraft) return metadata.name;
         removeMarkedDraftRange(captured.start, captured.end, nextDraft);
         queueMicrotask(() => {
-          if (!input.current || sessionId() !== target.sessionId || text() !== nextDraft) return;
+          if (!input.current || sessionId() !== target.sessionId || input.current.value !== nextDraft) return;
           input.current.setSelectionRange(captured.start, captured.start);
           growDraft();
         });
@@ -173,5 +178,6 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
     editContextMenuItems,
     openEditContextMenu,
     clearSecretSelection,
+    deferMarkedDraftMirror,
   };
 }

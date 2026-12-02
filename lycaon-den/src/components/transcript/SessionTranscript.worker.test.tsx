@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fileEditPreviewFixture } from "../../test/file-edit-fixture.ts";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
@@ -207,9 +208,9 @@ describe("SessionTranscript worker layout", () => {
       />
     ));
     expect(container.textContent).not.toContain("Coordinator working");
-    container
+    flush(() => container
       .querySelectorAll<HTMLElement>(".den-activity-span > .den-transcript-disclosure-header")
-      .forEach((toggle) => toggle.click());
+      .forEach((toggle) => toggle.click()));
     expect(
       container.querySelectorAll('.den-tool-part[data-layout="worker"]').length,
     ).toBe(2);
@@ -245,9 +246,9 @@ describe("SessionTranscript worker layout", () => {
         ]}
       />
     ));
-    container
+    flush(() => container
       .querySelector<HTMLElement>(".den-activity-span > .den-transcript-disclosure-header")
-      ?.click();
+      ?.click());
     const readCard = container.querySelector(
       '.den-tool-part[data-layout="worker"][data-tool="read"]',
     );
@@ -346,9 +347,9 @@ describe("SessionTranscript worker layout", () => {
         ]}
       />
     ));
-    container
+    flush(() => container
       .querySelector<HTMLElement>(".den-activity-span > .den-transcript-disclosure-header")
-      ?.click();
+      ?.click());
     const writeCard = container.querySelector(
       '.den-tool-part[data-layout="worker"][data-tool="write"]',
     );
@@ -358,9 +359,10 @@ describe("SessionTranscript worker layout", () => {
         "data-files",
       ),
     ).toBe("1");
-    container
-      .querySelector<HTMLElement>('[data-testid="diff-group"] > .den-transcript-disclosure-header')
-      ?.click();
+    const groupSummary = container.querySelector<HTMLElement>(
+      '[data-testid="diff-group"] > .den-transcript-disclosure-header',
+    );
+    flush(() => groupSummary?.click());
     expect(container.querySelector('[data-testid="file-edit-diff"]')).toBeTruthy();
   });
 });

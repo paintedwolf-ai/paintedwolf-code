@@ -303,7 +303,7 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 		// Observation facts only — rule when defines thresholds / fire decision.
 		ApplyFindings(gc, findings)
 	}
-	ok, err := evalRuleWhen(holder, r, gc)
+	ok, err := evalRuleWhen(ctx, holder, r, gc)
 	if err != nil {
 		return TraceErrored, err
 	}

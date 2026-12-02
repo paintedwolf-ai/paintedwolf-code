@@ -3,6 +3,7 @@ package preflight
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/observability"
@@ -111,6 +112,7 @@ type Probe interface {
 
 // Env provides probe dependencies.
 type Env struct {
+	descriptors *descriptors.Controller
 	// ConfigDir is the device configuration directory.
 	ConfigDir       string
 	UserPathSource  userpath.Source

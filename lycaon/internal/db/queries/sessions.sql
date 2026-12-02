@@ -351,7 +351,7 @@ WHERE session_id = ? AND id = ?;
 -- GetMessageOrdAndTS also returns tool_result_json so an update can carry
 -- forward a settled checkpoint decision the updating producer never saw.
 -- name: GetMessageOrdAndTS :one
-SELECT ord, ts, worker_job_id, tool_result_json, author_person_id FROM messages WHERE session_id = ? AND id = ?;
+SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?;
 
 -- name: GetToolResultMessageID :one
 SELECT id FROM messages

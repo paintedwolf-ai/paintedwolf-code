@@ -1,5 +1,5 @@
 import { Composer, pressComposerKey } from "../../test/composer-view-fixture.tsx";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { render, fireEvent, waitFor } from "@solidjs/testing-library";
 import { composerDraftForSession, setComposerDraft } from "../../chat/composer/composer-drafts.ts";
@@ -16,6 +16,7 @@ describe("Composer", () => {
     ));
     const input = getByTestId("chat-composer") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "Stop and explain" } });
+    flush();
     fireEvent.click(getByTestId("composer-send"));
 
     expect(input.value).toBe("Stop and explain");
@@ -38,10 +39,12 @@ describe("Composer", () => {
     ));
     const input = getByTestId("chat-composer") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "Stop and explain" } });
+    flush();
     fireEvent.click(getByTestId("composer-send"));
     fireEvent.click(getByTestId("composer-send"));
 
     expect(onSend).toHaveBeenCalledTimes(1);
+    flush();
     expect((getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(true);
     settle?.(false);
     await waitFor(() => {
@@ -69,13 +72,16 @@ describe("Composer", () => {
     ));
     const input = getByTestId("chat-composer") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "from first" } });
+    flush();
     fireEvent.click(getByTestId("composer-send"));
     // A pending submission retains its draft.
     fireEvent.click(getByTestId("composer-send"));
     expect(onSend).toHaveBeenCalledTimes(1);
 
     setSessionId("sess-second");
+    flush();
     fireEvent.input(input, { target: { value: "from second" } });
+    flush();
     expect((getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(getByTestId("composer-send"));
     expect(onSend).toHaveBeenCalledTimes(2);
@@ -93,6 +99,7 @@ describe("Composer", () => {
     ));
     const input = getByTestId("chat-composer") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "Stop and explain" } });
+    flush();
     fireEvent.click(getByTestId("composer-send"));
     fireEvent.input(input, { target: { value: "A newer instruction" } });
     settle?.(undefined);
@@ -110,6 +117,7 @@ describe("Composer", () => {
     ));
     const input = getByTestId("chat-composer") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "keep this" } });
+    flush();
     fireEvent.click(getByTestId("composer-send"));
 
     expect((await findByTestId("composer-attach-error")).textContent).toBe(
@@ -136,6 +144,7 @@ describe("Composer", () => {
     ));
     const input = getByTestId("chat-composer") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "ship it" } });
+    flush();
     fireEvent.click(getByTestId("composer-send"));
 
     expect(input.value).toBe("");
@@ -144,6 +153,7 @@ describe("Composer", () => {
     const activity = getByTestId("thinking-indicator");
     setStreaming(true);
     setPending(false);
+    flush();
     expect(getByTestId("thinking-indicator")).toBe(activity);
     expect(activity.textContent).toBe("Reading files");
     settle?.(undefined);
@@ -160,6 +170,7 @@ describe("Composer", () => {
     ));
     const input = getByTestId("chat-composer") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "bring me back" } });
+    flush();
     fireEvent.click(getByTestId("composer-send"));
     expect(input.value).toBe("");
 
@@ -183,6 +194,7 @@ describe("Composer", () => {
     ));
     const input = getByTestId("chat-composer") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "first ask" } });
+    flush();
     fireEvent.click(getByTestId("composer-send"));
     expect(input.value).toBe("");
     fireEvent.input(input, { target: { value: "a newer thought" } });
@@ -299,6 +311,7 @@ describe("Composer", () => {
       "from a",
     );
     setSessionId("sess-b");
+    flush();
     expect((getByTestId("chat-composer") as HTMLTextAreaElement).value).toBe(
       "from b",
     );

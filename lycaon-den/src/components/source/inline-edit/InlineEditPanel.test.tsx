@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { stockBindingId } from "../../../contributions/stock-frame-test.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,20 +60,20 @@ afterEach(() => {
 
 describe("InlineEditPanel shortcut projection", () => {
   it("keeps repeated rename opens for the same target idempotent", () => {
-    openRename();
+    flush(openRename);
     const original = inlineEditOpen();
-    setInlineEditInstruction("newName");
-    setInlineEditRenameCounts({
+    flush(() => setInlineEditInstruction("newName"));
+    flush(() => setInlineEditRenameCounts({
       inFile: 4,
       project: { matches: 9, files: 3, truncated: false },
       pending: false,
-    });
+    }));
 
     expect(
-      openInlineEdit({
+      flush(() => openInlineEdit({
         ...original!,
         anchor: { top: 120, left: 40, width: 420 },
-      }),
+      })),
     ).toBe(false);
     expect(inlineEditOpen()).toBe(original);
     expect(inlineEditInstruction()).toBe("newName");
@@ -85,12 +86,12 @@ describe("InlineEditPanel shortcut projection", () => {
   });
 
   it("retargets rename when F2 resolves a different symbol scope", () => {
-    openRename();
+    flush(openRename);
     const original = inlineEditOpen()!;
-    setInlineEditInstruction("newName");
+    flush(() => setInlineEditInstruction("newName"));
 
     expect(
-      openInlineEdit({
+      flush(() => openInlineEdit({
         ...original,
         scope: {
           startLine: 8,
@@ -99,7 +100,7 @@ describe("InlineEditPanel shortcut projection", () => {
           symbolName: "otherName",
         },
         mode: { kind: "rename", symbolName: "otherName" },
-      }),
+      })),
     ).toBe(true);
     expect(inlineEditOpen()?.mode).toEqual({
       kind: "rename",
@@ -109,24 +110,24 @@ describe("InlineEditPanel shortcut projection", () => {
   });
 
   it("shows Option glyphs on macOS and uses directional scope bindings", () => {
-    openRename();
+    flush(openRename);
     const { mount } = renderPanel();
 
     expect(screen.getByTestId("inline-edit-panel").textContent).toContain(
       "⌥← / ⌥→ scope",
     );
     const input = screen.getByTestId("inline-edit-input");
-    fireEvent.keyDown(input, {
+    flush(() => fireEvent.keyDown(input, {
       key: "ArrowRight",
       code: "ArrowRight",
       altKey: true,
-    });
+    }));
     expect(inlineEditRenameScope()).toBe("everywhere");
-    fireEvent.keyDown(input, {
+    flush(() => fireEvent.keyDown(input, {
       key: "ArrowLeft",
       code: "ArrowLeft",
       altKey: true,
-    });
+    }));
     expect(inlineEditRenameScope()).toBe("file");
     mount.remove();
   });
@@ -137,18 +138,18 @@ describe("InlineEditPanel shortcut projection", () => {
       stockBindingId("editor-rename-scope-everywhere"),
       "Mod+E",
     );
-    openRename();
+    flush(openRename);
     const { mount } = renderPanel();
 
     const panel = screen.getByTestId("inline-edit-panel");
     expect(panel.textContent).toContain("⌘R");
     expect(panel.textContent).toContain("⌘E scope");
 
-    fireEvent.keyDown(screen.getByTestId("inline-edit-input"), {
+    flush(() => fireEvent.keyDown(screen.getByTestId("inline-edit-input"), {
       key: "e",
       code: "KeyE",
       metaKey: true,
-    });
+    }));
     expect(inlineEditRenameScope()).toBe("everywhere");
     mount.remove();
   });

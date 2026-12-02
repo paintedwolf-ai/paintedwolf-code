@@ -246,6 +246,7 @@ var (
 	operationListWorkers                        = generatedOperation{ID: "listWorkers", Method: "GET", Path: "/v1/workers"}
 	operationListWorkflowTemplates              = generatedOperation{ID: "listWorkflowTemplates", Method: "GET", Path: "/v1/workflow-templates"}
 	operationListWorkflows                      = generatedOperation{ID: "listWorkflows", Method: "GET", Path: "/v1/workflows"}
+	operationLoadLocalGeneration                = generatedOperation{ID: "loadLocalGeneration", Method: "POST", Path: "/v1/providers/{provider_id}/local-model/load", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationLocateSourceView                   = generatedOperation{ID: "locateSourceView", Method: "GET", Path: "/v1/projects/{id}/source/views/{view_id}/presentations/{presentation_id}/locate", Params: []string{"id", "view_id", "presentation_id"}}
 	operationLockChatVault                      = generatedOperation{ID: "lockChatVault", Method: "POST", Path: "/v1/sessions/{id}/vault/lock", Params: []string{"id"}, RecordsPersonAction: true}
 	operationLockVault                          = generatedOperation{ID: "lockVault", Method: "POST", Path: "/v1/vault/lock"}
@@ -616,6 +617,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationListWorkers,
 	operationListWorkflowTemplates,
 	operationListWorkflows,
+	operationLoadLocalGeneration,
 	operationLocateSourceView,
 	operationLockChatVault,
 	operationLockVault,

@@ -1,5 +1,6 @@
 import { useResidentInteractive } from "../../ui/resident-presence-context.tsx";
-import { onCleanup, createEffect, on, type JSX } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ResidentPortal } from "./ResidentPortal.tsx";
 import { focusRetainingSelection } from "../../platform/interaction/selection-lease.ts";
 import { isPresented } from "../../ui/presented.ts";
@@ -272,7 +273,7 @@ function yieldsEscapeToFocusedOverlay(
 export function AnchoredSurface(props: Props) {
   const interactive = useResidentInteractive();
   const surfaceId = `den-anchored-${++nextSurfaceId}`;
-  let surfaceEl: HTMLDivElement | undefined;
+  const [surfaceEl, setSurfaceEl] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
   let frame = 0;
   let resizeObserver: ResizeObserver | undefined;
   let contentObserver: MutationObserver | undefined;
@@ -288,7 +289,7 @@ export function AnchoredSurface(props: Props) {
 
   const update = () => {
     if (!interactive()) return;
-    const element = surfaceEl;
+    const element = surfaceEl();
     const target = props.anchor();
     if (!element || !target) return;
     if (anchorLost(target)) {
@@ -367,9 +368,7 @@ export function AnchoredSurface(props: Props) {
     frame = requestAnimationFrame(update);
   };
 
-  createEffect(on(() => interactive(), (active) => {
-    if (!active) return;
-    const element = surfaceEl;
+  createEffect(() => interactive() ? surfaceEl() : undefined, (element) => untrack(() => {
     if (!element) return;
     const target = props.anchor();
     if (target instanceof Element) {
@@ -517,7 +516,7 @@ export function AnchoredSurface(props: Props) {
         });
       }
     }
-    onCleanup(() => {
+    return () => {
       cancelAnimationFrame(frame);
       resizeObserver?.disconnect();
       contentObserver?.disconnect();
@@ -529,14 +528,14 @@ export function AnchoredSurface(props: Props) {
       document.removeEventListener("mousedown", dismissOutside, true);
       document.removeEventListener("keydown", onKeyDown);
       element.removeEventListener("keydown", onMenuKeyDown);
-    });
-  }));
+    };
+  }), { schedule: true });
 
   return (
     <ResidentPortal mount={document.body}>
       <div
         ref={(element) => {
-          surfaceEl = element;
+          setSurfaceEl(element);
           props.ref?.(element);
         }}
         id={props.id}

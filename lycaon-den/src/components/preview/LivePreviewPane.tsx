@@ -3,9 +3,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  on,
-  onCleanup,
-  onMount,
   type Accessor,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
@@ -28,21 +25,17 @@ type Props = {
 export function LivePreviewPane(props: Props) {
   const [tick, setTick] = createSignal(0);
   const [paneVisible, setPaneVisible] = createSignal(true);
-  let rootEl: HTMLElement | undefined;
-
-  onMount(() => {
-    const unsub = subscribeLivePreviewStore(() => setTick((n) => n + 1));
-    onCleanup(unsub);
-    if (typeof IntersectionObserver === "undefined" || !rootEl) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        const hit = entries.some((e) => e.isIntersecting);
-        setPaneVisible(hit);
-      },
+  const [root, setRoot] = createSignal<HTMLElement>();
+  createEffect(root, (element) => {
+    if (!element) return;
+    const unsubscribe = subscribeLivePreviewStore(() => setTick((n) => n + 1));
+    if (typeof IntersectionObserver === "undefined") return unsubscribe;
+    const observer = new IntersectionObserver(
+      (entries) => setPaneVisible(entries.some(entry => entry.isIntersecting)),
       { threshold: 0.05 },
     );
-    io.observe(rootEl);
-    onCleanup(() => io.disconnect());
+    observer.observe(element);
+    return () => { observer.disconnect(); unsubscribe(); };
   });
 
   const snap = createMemo((): LivePreviewSnapshot | undefined => {
@@ -61,15 +54,11 @@ export function LivePreviewPane(props: Props) {
     if (!sid || !pageId || !paneVisible() || !live()) return "";
     return `${sid}\u0000${pageId}`;
   });
-  createEffect(
-    on(watchKey, (key) => {
-      if (!key) return;
-      const sep = key.indexOf("\u0000");
-      const sid = key.slice(0, sep);
-      const pageId = key.slice(sep + 1);
-      onCleanup(acquirePreviewWatch(props.client, sid, pageId));
-    }),
-  );
+  createEffect(() => ({ key: watchKey(), client: props.client }), ({ key, client }) => {
+    if (!key) return;
+    const sep = key.indexOf("\u0000");
+    return acquirePreviewWatch(client, key.slice(0, sep), key.slice(sep + 1));
+  });
 
   const paintSrc = src;
   const status = () => {
@@ -82,15 +71,12 @@ export function LivePreviewPane(props: Props) {
 
   return (
     <section
-      ref={(el) => {
-        rootEl = el;
-      }}
-      class="den-live-preview"
-      classList={{
+      ref={element => { setRoot(element); }}
+      class={["den-live-preview", {
         "den-live-preview--compact": !!props.compact,
         "den-live-preview--live": live(),
         "den-live-preview--ended": status() === "ended",
-      }}
+      }]}
       data-testid="live-preview-pane"
       data-status={status()}
       data-page-id={snap()?.pageId || undefined}
@@ -142,7 +128,7 @@ export function LivePreviewPane(props: Props) {
                 src={url()}
                 alt={snap()?.title || "Page preview"}
                 class="den-live-preview__img"
-                draggable={false}
+                draggable="false"
               />
               <Show when={live() && action()}>
                 {(act) => (

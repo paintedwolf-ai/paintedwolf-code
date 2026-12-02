@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wea/tb03_tb04_sidecar_runner.py",
+  "cap": 2088,
+  "reason": "Worker decisions, overlapping reservations, cancellation and restart share live round fixtures and durable witnesses. Keep slot dispatch with the runner so selected cases and full batches use the same authority checks."
+}

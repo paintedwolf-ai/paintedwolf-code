@@ -55,31 +55,58 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	if _, ok := p.ModelEntry(model); !ok {
 		return nil, errors.New("native generation: model is not configured")
 	}
-	ctx, release, err := p.runtime.acquire(ctx)
+	timing := attemptTiming{started: time.Now()}
+	maximum := outputLimit(req)
+	priority := requestPriority(req)
+	begin := func(work context.Context, measured measuredResult) (*progressCursor, error) {
+		return p.runtime.prepare(work, measured, schema, maximum, req.Composition, priority, contract)
+	}
+	admission := requestAdmission{maximum: maximum}
+	start := func() (context.Context, func(), *progressCursor, error) {
+		return p.runtime.acquireGeneration(ctx, model, render, maximum, priority, &timing, &admission, begin)
+	}
+	work, release, cursor, err := start()
 	if err != nil {
 		return nil, err
-	}
-	if err := p.runtime.ensureLoaded(ctx, model); err != nil {
-		release()
-		return nil, err
-	}
-	maximum := outputLimit(req)
-	if maximum <= 0 || maximum >= p.runtime.ContextWindow() {
-		release()
-		return nil, ErrContextCapacityExceeded
 	}
 	req.RecordBudget(maximum, nil, nil)
-	cursor, err := p.runtime.prepare(ctx, render, schema, maximum, req.Composition, requestPriority(req), contract)
-	if err != nil {
-		release()
-		return nil, err
-	}
+	timing.begun = time.Now()
 	out := make(chan modelcall.StreamChunk, 8)
 	go func() {
 		defer close(out)
-		defer release()
-		defer p.runtime.finishRequest(ctx, cursor)
-		p.generate(ctx, req, model, cursor, out)
+		for retried := false; ; retried = true {
+			settlement := p.generate(work, req, contract, model, cursor, out, &timing)
+			p.runtime.finishRequest(work, cursor)
+			timing.log(work, req.Debug.CallID, cursor, settlement)
+			if settlement.memory == nil {
+				release()
+				return
+			}
+			p.runtime.unload(work)
+			err := error(settlement.memory)
+			if retried || cursor.generated > 0 || priority != inference.Foreground {
+				p.runtime.settleReadiness(err)
+				release()
+			} else {
+				minimum := admission.prepared.measurement.InputTokens + maximum
+				warning := p.runtime.warningFor(admission.prepared.artifact, minimum)
+				err = admission.wait(ctx, p.runtime, release, err, settlement.memory, warning)
+				if err == nil {
+					var next *progressCursor
+					work, release, next, err = start()
+					if err == nil {
+						cursor = next
+						timing.begun = time.Now()
+						continue
+					}
+				}
+			}
+			chunk := modelcall.StreamChunk{ProviderID: p.id, Model: model, Done: true,
+				Err: failure.InterruptedResponse(ctx, p.id, model, err), Usage: modelcall.TokenUsage{
+					Present: true, PromptTokens: cursor.processed, CompletionTokens: cursor.generated, CacheReadInputTokens: cursor.reused}}
+			sendGenerationChunk(ctx, out, chunk)
+			return
+		}
 	}()
 	return out, nil
 }
@@ -92,12 +119,8 @@ func requestPriority(req modelcall.CompletionRequest) inference.Priority {
 	return inference.Foreground
 }
 
-func (p *Runtime) prepare(ctx context.Context, render renderRequest, schema json.RawMessage, maximum int, composition modelcall.RequestComposition, priority inference.Priority, contract outputContract) (*progressCursor, error) {
+func (p *Runtime) prepare(ctx context.Context, measured measuredResult, schema json.RawMessage, maximum int, composition modelcall.RequestComposition, priority inference.Priority, contract outputContract) (*progressCursor, error) {
 	child := p.loaded.process
-	measured, err := p.measure(ctx, render)
-	if err != nil {
-		return nil, err
-	}
 	if measured.InputTokens+maximum > p.ContextWindow() {
 		return nil, ErrContextCapacityExceeded
 	}
@@ -137,47 +160,85 @@ func (p *Runtime) finishRequest(ctx context.Context, cursor *progressCursor) {
 	}
 }
 
-func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest, model string, cursor *progressCursor, out chan modelcall.StreamChunk) {
+func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest, contract outputContract, model string, cursor *progressCursor, out chan modelcall.StreamChunk, timing *attemptTiming) attemptSettlement {
 	decoder := newOutputDecoder(req)
 	decoder.provider, decoder.model = p.id, model
+	decoder.allowThought = contract.AllowThought
 	sawOutput := false
 	send := func(chunk modelcall.StreamChunk) bool {
 		chunk.ProviderID, chunk.Model = p.id, model
 		return sendGenerationChunk(ctx, out, chunk)
 	}
 	priority := requestPriority(req)
+	var settlement attemptSettlement
 	for {
 		result := progressResult{expected: cursor}
 		err := p.runtime.loaded.process.call(ctx, command{Method: "advance", RequestID: cursor.requestID}, "progress", priority, true, &result)
+		if cursor.generated == 1 && timing.firstSample.IsZero() {
+			timing.firstSample = time.Now()
+		}
+		if cursor.terminal {
+			settlement.stopReason = *result.Progress.StopReason
+		}
 		usage := modelcall.TokenUsage{Present: true, PromptTokens: cursor.processed, CompletionTokens: cursor.generated, CacheReadInputTokens: cursor.reused}
 		if err != nil {
+			if errors.As(err, &settlement.memory) {
+				settlement.outcome = "memory_pressure"
+				return settlement
+			}
 			send(modelcall.StreamChunk{Err: failure.InterruptedResponse(ctx, p.id, model, err), Done: true, Usage: usage})
-			return
+			settlement.outcome = "interrupted"
+			if ctx.Err() != nil {
+				settlement.outcome = "canceled"
+			}
+			return settlement
+		}
+		if token := result.Progress.Token; token != nil && *token == 100 {
+			timing.thoughtOpeners++
 		}
 		text, err := decoder.step(result.Progress.Token, result.Text)
 		if err != nil {
-			send(modelcall.StreamChunk{Err: err, Done: true, Usage: usage})
-			return
+			reason := settlement.stopReason
+			if reason == "" {
+				reason = "invalid_output"
+			}
+			send(modelcall.StreamChunk{Err: err, Done: true, FinishReason: reason, Usage: usage})
+			settlement.outcome = "invalid_output"
+			return settlement
 		}
 		sawOutput = sawOutput || text != ""
 		chunk := modelcall.StreamChunk{Content: text, Reasoning: decoder.reasoning, Usage: usage, Done: cursor.terminal}
 		decoder.reasoning = ""
 		if cursor.terminal {
-			capped := result.Progress.StopReason != nil && *result.Progress.StopReason == "max_tokens"
-			chunk.ToolCalls, chunk.Err = decoder.finish(capped)
-			if chunk.Err == nil && !capped && !sawOutput && len(chunk.ToolCalls) == 0 {
-				chunk.Err = &failure.ProviderEmptyCompletionError{ProviderID: p.id, Model: model, Reason: "native_eos_without_output", Retryable: true}
+			chunk.FinishReason = settlement.stopReason
+			capped := settlement.stopReason == "max_tokens"
+			incomplete := decoder.channel || decoder.inCall
+			var truncation *failure.ProviderOutputTruncatedError
+			if capped {
+				truncation = &failure.ProviderOutputTruncatedError{ProviderID: p.id, Model: model, FinishReason: settlement.stopReason, MaxTokens: cursor.maximum, PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens}
+				settlement.truncatedToolState = decoder.describeTruncatedTool(truncation)
 			}
-			if chunk.Err == nil && capped {
-				chunk.Err = modelcall.OutputTruncation(req, p.id, model, "length", usage, len(chunk.ToolCalls) > 0)
-				if decoder.channel || decoder.inCall {
-					chunk.ToolCalls = nil
-					chunk.Err = &failure.ProviderOutputTruncatedError{ProviderID: p.id, Model: model, FinishReason: "length", PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens}
-				}
+			chunk.ToolCalls, chunk.Err = decoder.finish(capped)
+			if chunk.Err == nil && capped && (incomplete || len(chunk.ToolCalls) == 0) {
+				chunk.ToolCalls = nil
+				chunk.Err = truncation
+			}
+			if chunk.Err == nil && !capped && !sawOutput && len(chunk.ToolCalls) == 0 {
+				chunk.Err = &failure.ProviderEmptyCompletionError{ProviderID: p.id, Model: model, Reason: "native_eos_without_output", Retryable: false}
 			}
 		}
-		if !send(chunk) || chunk.Done {
-			return
+		if !send(chunk) {
+			settlement.outcome = "canceled"
+			return settlement
+		}
+		timing.visibleBytes += len(chunk.Content)
+		if chunk.Content != "" && timing.firstVisible.IsZero() {
+			timing.firstVisible = time.Now()
+		}
+		timing.toolCalls += len(chunk.ToolCalls)
+		if chunk.Done {
+			settlement.outcome = terminalOutputOutcome(chunk.Err)
+			return settlement
 		}
 	}
 }

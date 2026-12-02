@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
@@ -16,7 +17,7 @@ const assessment: ProjectRemovalAssessment = {
 function setup(value: ProjectRemovalAssessment | null) {
   let review!: ReturnType<typeof createProjectRemovalReview>;
   const view=render(()=>{review=createProjectRemovalReview();return <ProjectRemovalDialog review={review}/>;});
-  const result=review.show(value);
+  const result=flush(() => review.show(value));
   return {...view,review,result};
 }
 describe("project removal review",()=>{
@@ -26,7 +27,7 @@ describe("project removal review",()=>{
     expect(available.checked).toBe(false);
     expect((screen.getByRole("checkbox",{name:"acme/unknown"}) as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByRole("checkbox",{name:"acme/shared"}) as HTMLInputElement).disabled).toBe(true);
-    fireEvent.click(available);
+    flush(() => fireEvent.click(available));
     fireEvent.click(assertNamedControl(screen.getByTestId("project-removal-confirm"), "button"));
     await expect(f.result).resolves.toEqual(["acme/eligible"]);
   });
@@ -48,6 +49,27 @@ describe("project removal review",()=>{
   it("settles pending review on disposal",async()=>{
     const f=setup(assessment);const next=f.review.show(null);f.unmount();await expect(f.result).resolves.toBeNull();await expect(next).resolves.toBeNull();
   });
+  it("settles two reviews requested in the same turn in order", async () => {
+    let review!: ReturnType<typeof createProjectRemovalReview>;
+    render(() => {
+      review = createProjectRemovalReview();
+      return <ProjectRemovalDialog review={review} />;
+    });
+    const [first, second] = flush(() => [
+      review.show(assessment, "First project"),
+      review.show(assessment, "Second project"),
+    ]);
+    expect(screen.getByRole("dialog").textContent).toContain("First project");
+    const eligible = screen.getByRole("checkbox", { name: "acme/eligible" });
+    flush(() => fireEvent.click(eligible));
+    flush(() => fireEvent.click(screen.getByTestId("project-removal-confirm")));
+    await expect(first).resolves.toEqual(["acme/eligible"]);
+    expect(screen.getByRole("dialog").textContent).toContain("Second project");
+    expect((screen.getByRole("checkbox", { name: "acme/eligible" }) as HTMLInputElement).checked).toBe(false);
+    flush(() => fireEvent.click(screen.getByTestId("project-removal-confirm")));
+    await expect(second).resolves.toEqual([]);
+  });
+
   it("lists every running background command in the project and offers Open Running", async () => {
     let openedRunning = 0;
     let review!: ReturnType<typeof createProjectRemovalReview>;
@@ -55,7 +77,7 @@ describe("project removal review",()=>{
       review = createProjectRemovalReview();
       return <ProjectRemovalDialog review={review} />;
     });
-    const result = review.show(
+    const result = flush(() => review.show(
       {
         ...assessment,
         extensions: [],
@@ -90,7 +112,7 @@ describe("project removal review",()=>{
       () => {
         openedRunning += 1;
       },
-    );
+    ));
     const section = screen.getByTestId("project-removal-background-processes");
     expect(section.querySelectorAll("li")).toHaveLength(2);
     expect(section.textContent).toContain("python3 -m http.server 8000 (127.0.0.1:8000) — Dev server");

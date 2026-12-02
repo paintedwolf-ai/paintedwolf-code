@@ -1,6 +1,6 @@
 import { WalkPageLede, useWalkStepBriefing } from "./walk-briefing.tsx";
 import { CommandCoverageNotices } from "../source/CommandCoverageNotices.tsx";
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { WalkGitReview, type OpenGitReviewFile } from "./WalkGitReview.tsx";
 import type { SourceWalkEffect } from "../../api/types.ts";
@@ -166,7 +166,7 @@ export function WalkStepPage(props: Props) {
             const current = command();
             return current ? commandWindowStateNote(current) : null;
           };
-          return latest().kind === "git" ? (
+          return untrack(() => latest().kind, false) === "git" ? (
           <WalkGitReview projectId={props.projectId} client={props.client} sessionId={props.sessionId} rootLabel={props.rootLabelFor?.(git().change.root_id)}
             selection={props.buffer.walkGitSelection}
             onSelectionChange={(selection) => setWalkGitSelection(props.projectId, props.buffer.key, selection)}
@@ -185,8 +185,7 @@ export function WalkStepPage(props: Props) {
                   <Show when={pageSubtitle(step())}>
                     {(subtitle) => (
                       <p
-                        class="den-walk-page__subtitle"
-                        classList={{ "den-walk-page__subtitle--mono": step().kind === "command" }}
+                        class={["den-walk-page__subtitle", { "den-walk-page__subtitle--mono": step().kind === "command" }]}
                         data-testid="walk-page-subtitle"
                       >
                         {subtitle()}
@@ -287,7 +286,7 @@ export function WalkStepPage(props: Props) {
                             class="den-walk-page__file"
                             data-testid="walk-page-file"
                             data-path={effect.path}
-                            aria-busy={opening() === effect.id}
+                            aria-busy={opening() === effect.id ? "true" : "false"}
                             onClick={() => openFile(step(), effect)}
                           >
                             <span class="den-walk-page__op" aria-hidden="true">

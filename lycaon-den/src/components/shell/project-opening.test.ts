@@ -263,10 +263,12 @@ describe("project opening lifecycle", () => {
     expect(observed).toEqual([true]);
     expect(opening.shell.state.opening).not.toBeNull();
     expect(opening.cloneBusy()).toBe(true);
+    const duplicate = opening.submitClone({ url: "https://example.com/repo.git", parentDir: "/projects" });
+    expect(cloneProject).toHaveBeenCalledOnce();
     expect(opening.startSession).not.toHaveBeenCalled();
 
     pending.resolve(wireProject("/repo", "p1"));
-    await request;
+    await Promise.all([request, duplicate]);
     expect(opening.cloneBusy()).toBe(false);
     expect(opening.startSession).toHaveBeenCalledTimes(1);
   });

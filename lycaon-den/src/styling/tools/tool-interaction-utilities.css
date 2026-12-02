@@ -82,7 +82,7 @@
 
 .den-worker-group-item .den-task-card {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: fit-content(50%) minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 9px;
   row-gap: 0;
@@ -104,6 +104,9 @@
   grid-column: 1;
   grid-row: 1;
   align-self: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-den-label);
 }

@@ -61,6 +61,8 @@ type HostRootConfig struct {
 	ReadOnly bool
 	// AdmitPath checks live source authority before reading or publishing data.
 	AdmitPath func(ctx context.Context, rel string, write, directory bool) error
+	// AdmitListLink checks the link's own name before directory enumeration.
+	AdmitListLink func(rel string) error
 }
 
 // HostDocumentStore is the production DocumentStore backed by real workspace
@@ -268,7 +270,11 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 	}
 	out := make([]pythonruntime.DirEntry, 0, len(entries))
 	for _, e := range entries {
-		if root.AdmitPath != nil && root.AdmitPath(ctx, path.Join(rel, e.Name()), false, e.IsDir()) != nil {
+		child := path.Join(rel, e.Name())
+		if e.Type()&os.ModeSymlink != 0 && root.AdmitListLink != nil && root.AdmitListLink(child) != nil {
+			continue
+		}
+		if root.AdmitPath != nil && root.AdmitPath(ctx, child, false, e.IsDir()) != nil {
 			continue
 		}
 		info, ierr := e.Info()

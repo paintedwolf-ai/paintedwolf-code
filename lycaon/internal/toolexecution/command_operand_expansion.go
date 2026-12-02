@@ -119,7 +119,7 @@ func sessionOperandReject(err error) *toolrejection.ToolReject {
 
 // globReadable is the read verdict of the boundary the command launches under.
 func globReadable(confReq confine.Request) func(string) bool {
-	confinement, _ := confine.DefaultConfinement(confReq)
+	confinement, _ := confine.ConfinementFor(confReq, "operand_expansion")
 	rules := confine.BoundaryOf(confinement).Filesystem
 	return func(abs string) bool {
 		return !confine.ControlPlanePathDenied(abs, false, confReq.SessionScratchRoot, confReq.SessionOutputRoot) &&

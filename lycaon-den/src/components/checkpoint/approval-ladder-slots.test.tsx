@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
@@ -86,12 +87,14 @@ describe("approval ladder slots", () => {
     expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(trigger);
+    flush();
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("keeps an unreachable rung in its slot, disabled, with the host note", () => {
     const { view } = mount(tunnelCard());
     fireEvent.click(view.getByTestId("approval-grant-face"));
+    flush();
     const menu = screen.getByTestId("approval-grant-menu");
     const rows = [...menu.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
     // Each row shows the digit that picks it: the face (chat, slot 3) is not

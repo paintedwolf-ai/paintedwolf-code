@@ -92,6 +92,16 @@ fn environment(template: String) -> Result<Environment<'static>> {
 }
 
 impl Renderer {
+    /// Load renderer assets for a host-verified manifest without materializing model weights.
+    pub fn load_for_artifact(directory: &Path, artifact_id: &str) -> Result<Self> {
+        if artifact_id.len() != 64 || !artifact_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::Protocol("invalid renderer artifact identity".into()));
+        }
+        let mut renderer = Self::load(directory)?;
+        renderer.conversation = renderer.conversation.bind_artifact(artifact_id);
+        Ok(renderer)
+    }
+
     pub fn load(directory: &Path) -> Result<Self> {
         let config: Value = serde_json::from_slice(&read_bounded(
             &directory.join("tokenizer_config.json"),
@@ -210,6 +220,13 @@ impl Renderer {
             .map_err(tokenizer_error)?
             .render_captured_to(context, &mut output)
             .map_err(|error| Error::Protocol(error.to_string()))?;
+        if matches!(self.conversation, ConversationFormat::Stock12B)
+            && generation_prompt
+            && request.messages.last().is_some_and(|m| m["role"] == "tool")
+            && output.0.ends_with(b"<tool_response|>")
+        {
+            output.write_all(b"<|channel>thought\n<channel|>")?;
+        }
         String::from_utf8(output.0).map_err(tokenizer_error)
     }
 

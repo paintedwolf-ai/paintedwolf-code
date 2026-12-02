@@ -15,11 +15,12 @@ import (
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 )
 
 func TestMain(m *testing.M) {
 	gittestsetup.Enable()
-	testutil.VerifyNoLeaks(m, nil)
+	resourceguard.VerifyNoLeaks(m, nil)
 }
 
 func runGitTestCmd(t *testing.T, dir string, args ...string) string {

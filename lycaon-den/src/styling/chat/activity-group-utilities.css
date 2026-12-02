@@ -336,14 +336,3 @@
 .den-activity-group-section .den-checkpoint-decision-chicklet--row[data-expanded="true"] > .den-transcript-disclosure-header .den-row-mark::after {
   transform: scaleY(0);
 }
-
-/* A finished row's dot carries its status; the text stays for assistive technology. */
-.den-activity-group-section .den-tool-part[data-accordion-row][data-status="done"]:not([data-expanded="true"]) .den-tool-part-outcome {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}

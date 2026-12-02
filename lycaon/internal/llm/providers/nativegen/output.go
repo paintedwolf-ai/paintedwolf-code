@@ -4,27 +4,30 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type outputDecoder struct {
-	allowed   map[string]bool
-	calls     []api.ToolCall
-	body      strings.Builder
-	literal   strings.Builder
-	inCall    bool
-	quoted    bool
-	bytes     int
-	channel   bool
-	header    string
-	reasoning string
-	position  int
-	controls  []OutputControl
-	provider  string
-	model     string
-	schema    bool
+	allowed        map[string]bool
+	calls          []api.ToolCall
+	body           strings.Builder
+	literal        strings.Builder
+	inCall         bool
+	quoted         bool
+	bytes          int
+	callStartBytes int
+	allowThought   bool
+	channel        bool
+	header         string
+	reasoning      string
+	position       int
+	controls       []OutputControl
+	provider       string
+	model          string
+	schema         bool
 }
 
 func newOutputDecoder(req modelcall.CompletionRequest) *outputDecoder {
@@ -93,6 +96,7 @@ func (d *outputDecoder) step(token *uint32, text string) (string, error) {
 			return "", d.protocolError("tool_boundary")
 		}
 		d.inCall = true
+		d.callStartBytes = d.bytes
 		d.body.Reset()
 	case 49:
 		if !d.inCall || d.quoted {
@@ -142,6 +146,27 @@ func (d *outputDecoder) finishCall(truncated bool) error {
 	d.inCall = false
 	d.body.Reset()
 	return nil
+}
+
+// describeTruncatedTool records only a registered name and lengths. Argument
+// content stays inside the decoder and the unfinished batch cannot execute.
+func (d *outputDecoder) describeTruncatedTool(err *failure.ProviderOutputTruncatedError) string {
+	if !d.inCall {
+		return ""
+	}
+	err.ToolCallTruncated = true
+	err.NoAutomaticRetry = true
+	header, _, complete := strings.Cut(d.body.String(), "{")
+	name, ok := strings.CutPrefix(header, "call:")
+	if !complete || !ok || !d.allowed[name] {
+		return "header"
+	}
+	err.ToolName = name
+	err.ToolArgsBytes = d.bytes - d.callStartBytes - len(header)
+	if d.quoted {
+		return "quoted_argument"
+	}
+	return "arguments"
 }
 
 func (d *outputDecoder) finish(lengthCapped bool) ([]api.ToolCall, error) {

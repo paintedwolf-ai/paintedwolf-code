@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import type { WorkflowExplainMeta } from "../../api/types.ts";
 import { useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import {
@@ -76,15 +76,12 @@ export function WorkflowExplainChicklet(props: Props) {
     SCANS_LIVE_REFRESH_MAX_MS,
   );
   onCleanup(() => poller.cancel());
-  createEffect(() => poller.setEnabled(live() && residentLive()));
+  createEffect(() => live() && residentLive(), poller.setEnabled);
   createEffect(
-    on(
-      () => props.appStore?.state.latestCodeScan,
-      (event) => {
-        if (event && live() && residentLive()) void security.refresh();
-      },
-      { defer: true },
-    ),
+    () => props.appStore?.subscribeCodeScans,
+    (subscribe) => subscribe?.(() => {
+      if (live() && residentLive()) void security.refresh();
+    }),
   );
 
   bindFindRevealHost({
@@ -111,12 +108,11 @@ export function WorkflowExplainChicklet(props: Props) {
       <TranscriptChickletSummary
         disclosure={disclosure}
         ref={setSummaryEl}
-        label={[WORKFLOW_EXPLAIN_NAME, props.meta.summary, progressState()].filter(Boolean).join(", ")}
+        label={[WORKFLOW_EXPLAIN_NAME, props.meta.summary, progressState() || (status() === "running" ? "Running" : undefined)].filter(Boolean).join(", ")}
       >
-        <span class="den-tool-part-status-dot" data-status={status()} aria-hidden="true" />
         <span class="den-tool-part-name">{WORKFLOW_EXPLAIN_NAME}</span>
         <span class="den-workflow-explain-summary">{props.meta.summary}</span>
-        <Show when={progressState()}>
+        <Show when={progressState() || (status() === "running" ? "Running" : undefined)}>
           {(state) => (
             <span class="den-workflow-explain-state den-tool-part-progress-state" data-testid="workflow-explain-state">
               {state()}

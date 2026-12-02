@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { FindingsDigest, Message, WorkerSummaryMeta, WorkerTask } from "../../api/types.ts";
 import { citationGroundingPresent } from "../../chat/grounding/citation-grounding-model.ts";
 import {
@@ -90,9 +90,8 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
   const activityRows = () => (loadingEdge() === "start" ? [] : props.displayMessages());
   // Across a tail gap the rows end before the live tail, so nothing below them is current.
   const showsLiveEnd = () => !resident()?.hasTailGap;
-  createEffect(() => {
-    const body = activityBody();
-    const pane = paneRoot();
+  const [requestPagingCheck, setRequestPagingCheck] = createSignal<() => void>();
+  createEffect(() => ({ body: activityBody(), pane: paneRoot() }), ({ body, pane }) => {
     const viewport = pane ? scrollportMotionContaining(pane)?.viewport : undefined;
     if (!body || !pane || !viewport) return;
     const watcher = watchWorkerTranscriptLoadMore({
@@ -107,13 +106,21 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
       },
       onLoading: setLoadingEdge,
     });
-    onCleanup(watcher.stop);
     // The last section sizes itself to the reading area so it can scroll into its slot.
-    onCleanup(observeSharedContentBox(viewport, () => {
+    const stopSizing = observeSharedContentBox(viewport, () => {
       pane.style.setProperty("--worker-reading-h", `${viewport.clientHeight}px`);
-    }));
-    // New rows can bring an edge into reach without a scroll.
-    createEffect(on(resident, () => scheduleScrollportFrame(viewport, "observe", watcher.check)));
+    });
+    const requestCheck = () => scheduleScrollportFrame(viewport, "observe", watcher.check);
+    setRequestPagingCheck(() => requestCheck);
+    return () => {
+      setRequestPagingCheck(undefined);
+      stopSizing();
+      watcher.stop();
+    };
+  }, { schedule: true });
+  // New rows can bring an edge into reach without a scroll.
+  createEffect(() => [requestPagingCheck(), resident()] as const, ([check]) => {
+    check?.();
   });
   return (
     <div
@@ -227,7 +234,13 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
 
 /** Renders cached rows; the drawer hydrates them. */
 export function WorkerTranscript(props: Props) {
-  const [evidenceHighlight, setEvidenceHighlight] = createSignal(false);
+  const [highlightedWorkerId, setHighlightedWorkerId] = createSignal<string>();
+  const evidenceHighlight = () => {
+    const id = highlightedWorkerId();
+    return id !== undefined && id === props.workerId?.trim();
+  };
+  let evidenceHighlightTimer: number | undefined;
+  onCleanup(() => window.clearTimeout(evidenceHighlightTimer));
   let paneEl: HTMLDivElement | undefined;
 
   const worker = createMemo(() => {
@@ -324,45 +337,48 @@ export function WorkerTranscript(props: Props) {
     });
   };
 
-  createEffect(() => {
-    const id = props.workerId?.trim();
-    if (!id || props.scrollToFocus !== "evidence") return;
-
+  createEffect(() => props.scrollToFocus === "evidence" ? props.workerId?.trim() : undefined, (id) => {
+    if (!id) return;
+    let pendingFrame: number | undefined;
+    let disposed = false;
     const scrollToEvidence = (attemptsLeft: number) => {
+      if (disposed) return;
       const el = document.getElementById(workerEvidenceSectionId(id));
       if (el) {
         scrollportMotionContaining(el)?.revealElement(el, {
           glide: true,
           block: "start",
         });
-        setEvidenceHighlight(true);
-        window.setTimeout(() => setEvidenceHighlight(false), 1200);
+        setHighlightedWorkerId(id);
+        window.clearTimeout(evidenceHighlightTimer);
+        evidenceHighlightTimer = window.setTimeout(() => setHighlightedWorkerId(undefined), 1200);
         props.onScrollToFocusHandled?.();
         return;
       }
       if (attemptsLeft > 0) {
-        requestAnimationFrame(() => scrollToEvidence(attemptsLeft - 1));
+        pendingFrame = requestAnimationFrame(() => scrollToEvidence(attemptsLeft - 1));
         return;
       }
       props.onScrollToFocusHandled?.();
     };
     queueMicrotask(() => scrollToEvidence(8));
-  });
+    return () => {
+      disposed = true;
+      if (pendingFrame !== undefined) cancelAnimationFrame(pendingFrame);
+    };
+  }, { schedule: true });
 
-  createEffect(
-    on(
-      () => props.workerId?.trim(),
-      (id, prevId) => {
-        if (!id || id === prevId || props.scrollToFocus != null) return;
-        queueMicrotask(() => {
-          if (!paneEl) return;
-          const motion = scrollportMotionContaining(paneEl);
-          motion?.cancelApplicationMotion();
-          motion?.commit(0, "jump");
-        });
-      },
-    ),
-  );
+  createEffect(() => props.workerId?.trim(), (id) => {
+    if (!id || untrack(() => props.scrollToFocus) != null) return;
+    let disposed = false;
+    queueMicrotask(() => {
+      if (disposed || !paneEl?.isConnected) return;
+      const motion = scrollportMotionContaining(paneEl);
+      motion?.cancelApplicationMotion();
+      motion?.commit(0, "jump");
+    });
+    return () => { disposed = true; };
+  }, { schedule: true });
 
   return (
     <Show

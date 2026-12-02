@@ -1,4 +1,3 @@
-import { batch } from "solid-js";
 import type { WorkflowSummary } from "../../api/types.ts";
 import { prepareProjectScope } from "../../chat/session/prepare-project.ts";
 import {
@@ -132,15 +131,13 @@ export function createSessionCreation(options: {
         if (!creationIsCurrent()) return;
         projectId = project.id;
         // Publish the project and navigation target in one reactive update.
-        batch(() => {
-          options.projects.upsert(project);
-          if (openingToken != null) {
-            options.shell.beginStageSwitch({
-              projectId: project.id,
-              kind: "cross-project",
-            });
-          }
-        });
+        options.projects.upsert(project);
+        if (openingToken != null) {
+          options.shell.beginStageSwitch({
+            projectId: project.id,
+            kind: "cross-project",
+          });
+        }
       }
 
       if (!options.conversationInLayout()) options.showProjects();

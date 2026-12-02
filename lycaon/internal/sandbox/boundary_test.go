@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,30 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func TestReadScopeRequiresRequestedAndReachedNames(t *testing.T) {
+	root := t.TempDir()
+	boundary := NewBoundary(Config{ProjectRootRequired: true}, []ToolProfile{{
+		ID:        "reader",
+		ReadGlobs: []string{"allowed.txt", "allowed-alias.txt", "scoped-alias.txt"},
+	}})
+	for _, name := range []string{"allowed.txt", "scoped.txt"} {
+		testutil.FailErr(t, "write synthetic source", os.WriteFile(filepath.Join(root, name), []byte(name), 0o600))
+	}
+	if err := os.Symlink("allowed.txt", filepath.Join(root, "allowed-alias.txt")); err != nil {
+		t.Skip("symlinks not supported")
+	}
+	testutil.FailErr(t, "create scoped target alias", os.Symlink("scoped.txt", filepath.Join(root, "scoped-alias.txt")))
+	testutil.FailErr(t, "create unlisted alias", os.Symlink("allowed.txt", filepath.Join(root, "unlisted-alias.txt")))
+
+	testutil.FailErr(t, "admit allowed alias", boundary.AssertReadScope(t.Context(), root, "allowed-alias.txt", "reader"))
+	for _, name := range []string{"scoped-alias.txt", "unlisted-alias.txt"} {
+		var denied *ScopeError
+		if err := boundary.AssertReadScope(t.Context(), root, name, "reader"); !errors.As(err, &denied) {
+			t.Fatalf("read scope for %s = %v, want typed refusal", name, err)
+		}
+	}
+}
 
 func testBoundary(t *testing.T) *Boundary {
 	t.Helper()

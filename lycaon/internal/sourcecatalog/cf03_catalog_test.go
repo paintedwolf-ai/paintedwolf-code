@@ -360,7 +360,7 @@ func assertCF03DegradedCoverage(t *testing.T, c *Catalog, root Root, idx int, st
 		if _, err := openIndexReader(t, s); err == nil {
 			t.Fatalf("K02[%d] cold: seeding published a complete-looking empty generation", idx)
 		}
-		w.discard()
+		closeIndexWalkFixture(t, w)
 		gapCounts["catalog_warming"]++
 
 	case "partly_discovered":
@@ -382,7 +382,7 @@ func assertCF03DegradedCoverage(t *testing.T, c *Catalog, root Root, idx int, st
 			t.Fatalf("K02[%d] partly_discovered: count %d exceeds truth 2", idx, cnt)
 		}
 		testutil.FailErr(t, "close partial", r.Close())
-		w.discard()
+		closeIndexWalkFixture(t, w)
 		gapCounts["catalog_incomplete"]++
 
 	case "over_budget":
@@ -419,7 +419,7 @@ func assertCF03DegradedCoverage(t *testing.T, c *Catalog, root Root, idx int, st
 			t.Fatalf("K02[%d] unreadable_dir: expected FailedDirectories>=1, got %+v", idx, cov)
 		}
 		testutil.FailErr(t, "close fault", r.Close())
-		w.discard()
+		closeIndexWalkFixture(t, w)
 		gapCounts["catalog_failed"]++
 
 	case "failed_refresh":
@@ -473,7 +473,7 @@ func TestCF03_K02_INC03_ColdWalkCoverage(t *testing.T) {
 		writeIndexFile(t, root.Path, fmt.Sprintf("pkg_%02d/file_%04d.go", i%20, i), "package p\n")
 	}
 	s, w := indexWalkFixture(t, c, root)
-	defer w.discard()
+	defer closeIndexWalkFixture(t, w)
 
 	// Before any directory is published (completed_generation=0), no complete-looking empty answer.
 	if _, err := openIndexReader(t, s); err == nil {
@@ -618,7 +618,7 @@ func TestCF03_K03_GenerationsAndRestart(t *testing.T) {
 					visitedBefore[d]++
 				}
 			}
-			w1.discard()
+			closeIndexWalkFixture(t, w1)
 			dbPath := s1.file
 			testutil.FailErr(t, "drain before restart", c.Drain(context.Background()))
 
@@ -750,7 +750,7 @@ func TestCF03_K04_TraversalSafetyAndNames(t *testing.T) {
 					break
 				}
 			}
-			w.discard()
+			closeIndexWalkFixture(t, w)
 			r, err := openIndexReader(t, s)
 			testutil.FailErr(t, "open swapped reader", err)
 			paths := cf03AllIndexedPaths(t, r, FileScope{Audience: HumanAudience, IncludeHidden: true})
@@ -778,7 +778,7 @@ func TestCF03_K04_TraversalSafetyAndNames(t *testing.T) {
 					break
 				}
 			}
-			w.discard()
+			closeIndexWalkFixture(t, w)
 			if !isRoot {
 				testutil.FailErr(t, "restore flip chmod", os.Chmod(flipPath, 0o755))
 				r, err := openIndexReader(t, s)

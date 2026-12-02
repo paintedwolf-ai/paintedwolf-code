@@ -296,7 +296,7 @@ describe("SettingsView setting reveal", () => {
     expect(screen.getByTestId("general-tab-editor").getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(screen.getByTestId("editor-font-size-dec"));
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
-    expect(pendingSettingReveal()).toBeNull();
+    await waitFor(() => expect(pendingSettingReveal()).toBeNull());
   });
 
   it("lands on a row when Settings opens after the request", async () => {
@@ -309,9 +309,8 @@ describe("SettingsView setting reveal", () => {
           true,
         ),
     );
-    expect(screen.getByTestId("advanced-tab-approvals").getAttribute("aria-selected")).toBe(
-      "true",
-    );
+    const selectedApprovalsTab = screen.getByRole("tab", { name: "Approvals", selected: true });
+    expect(selectedApprovalsTab.dataset.testid).toBe("advanced-tab-approvals");
     expect(document.activeElement).toBe(screen.getByTestId("approvals-off-start"));
   });
 

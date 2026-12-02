@@ -194,6 +194,11 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	}
 	if code != "" {
 		gc.PutRejectData(code, tr.Data)
+		if gc.Invocation.Tool == "command" && stringFromMap(gc.ObservationData, "command") == "" {
+			if stage := stringFromMap(tr.Data, "stopped_operation"); stage != "" {
+				gc.ObservationData["command"] = stage
+			}
+		}
 		if code == "TOOL_COMMAND_OPERATION" {
 			gc.ObserveCommandOperationReach()
 		}

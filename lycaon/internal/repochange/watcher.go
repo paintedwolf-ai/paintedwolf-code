@@ -11,15 +11,15 @@ import (
 	"syscall"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourcescope"
-	"github.com/lycaon/lycaon/internal/watchfd"
 )
 
 type worktreeWatcher struct {
 	root    string
 	watcher platformWatcher
-	budget  *watchfd.Budget
+	budget  *descriptors.WatchRegistrations
 	maxDirs int
 	// Recursive coverage comes from the root registration.
 	recursive bool
@@ -61,7 +61,7 @@ type worktreeWatcher struct {
 	syncCh       chan chan SettleStatus
 }
 
-func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *watchfd.Budget) (*worktreeWatcher, error) {
+func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegistrations) (*worktreeWatcher, error) {
 	cfg, err := sourcescope.DefaultConfig()
 	if err != nil {
 		return nil, err
@@ -81,7 +81,7 @@ func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *w
 		watcher:   fw,
 		budget:    budget,
 		maxDirs:   maxDirs,
-		recursive: watchfd.Recursive,
+		recursive: descriptors.RecursiveWatch,
 		done:      make(chan struct{}),
 		watched:   map[string]int{},
 		rootInfo:  rootInfo,
@@ -98,15 +98,15 @@ func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *w
 
 // Live entry counts bound descriptor cost before a catalog is available.
 func (w *worktreeWatcher) addMeasuredDir(path string) addOutcome {
-	if !watchfd.EntryDescriptors {
-		return w.addDir(path, watchfd.Cost(0))
+	if !descriptors.WatchEntryDescriptors {
+		return w.addDir(path, descriptors.DirectoryCost(0))
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return addFailed
 	}
-	cost := watchfd.Cost(len(entries))
-	if cost > watchfd.DirCeiling() {
+	cost := descriptors.DirectoryCost(len(entries))
+	if cost > descriptors.DirectoryCostCeiling() {
 		return addExhausted
 	}
 	return w.addDir(path, cost)
@@ -161,8 +161,7 @@ func (w *worktreeWatcher) noteRegistrationFailureLocked(path string, err error) 
 		return
 	}
 	w.limitReported = true
-	slog.Warn("worktree watch registration refused: the per-user watch limit is reached; outside edits in unwatched directories surface on the next inventory pass",
-		"root", w.root, "directory", path, "watched_dirs", len(w.watched), "recovery", "raise fs.inotify.max_user_watches")
+	slog.Debug("watch coverage will refresh on the next inventory pass", "watched_dirs", len(w.watched))
 }
 
 // repriceDir keeps the budget aligned with kqueue as entries appear and
@@ -181,7 +180,7 @@ func (w *worktreeWatcher) repriceDir(path string, cost int) bool {
 		return false
 	}
 	delta := cost - previous
-	if cost > watchfd.DirCeiling() || (delta > 0 && !w.budget.Take(delta)) {
+	if cost > descriptors.DirectoryCostCeiling() || (delta > 0 && !w.budget.Take(delta)) {
 		_ = w.watcher.Remove(path)
 		delete(w.watched, path)
 		w.refs.forget(path)
@@ -499,10 +498,10 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 		}
 	}
 	parent := filepath.Dir(ev.Name)
-	if watchfd.EntryDescriptors && ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 && w.watchesDir(parent) {
+	if descriptors.WatchEntryDescriptors && ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 && w.watchesDir(parent) {
 		entries, err := os.ReadDir(parent)
 		if err == nil {
-			if !w.repriceDir(parent, watchfd.Cost(len(entries))) {
+			if !w.repriceDir(parent, descriptors.DirectoryCost(len(entries))) {
 				w.noteUnwatchedDir()
 			}
 		}

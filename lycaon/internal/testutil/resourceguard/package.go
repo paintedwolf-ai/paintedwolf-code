@@ -7,6 +7,7 @@ package resourceguard
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"os"
 	"runtime"
 	"runtime/pprof"
@@ -15,7 +16,8 @@ import (
 
 // Budget bounds goroutines still running after test cleanup.
 type Budget struct {
-	Goroutines int
+	Goroutines    int
+	NativeHandles *int
 	// Settle is how long cleanup may keep stopping goroutines before the
 	// remainder counts as leaked; zero means one minute.
 	Settle time.Duration
@@ -23,6 +25,11 @@ type Budget struct {
 
 // Run preserves assertion failures and checks successful suites after cleanup settles.
 func Run(m interface{ Run() int }, budget Budget) int {
+	handles := CaptureHandles()
+	var before descriptors.Observation
+	if budget.NativeHandles != nil {
+		before = descriptors.ObserveNative()
+	}
 	goroutines := runtime.NumGoroutine()
 	code := m.Run()
 	if code != 0 {
@@ -35,10 +42,24 @@ func Run(m interface{ Run() int }, budget Budget) int {
 	deadline := time.Now().Add(settle)
 	for {
 		growth := runtime.NumGoroutine() - goroutines
-		if growth <= budget.Goroutines {
+		var handleErr error
+		if budget.NativeHandles != nil {
+			handleErr = handles.Check()
+			if actual := descriptors.ObserveNative(); handleErr == nil {
+				if !actual.Available || !before.Available {
+					handleErr = fmt.Errorf("native handle census unavailable")
+				} else if delta := actual.Count - before.Count; delta > *budget.NativeHandles {
+					handleErr = fmt.Errorf("native handle growth %d exceeds %d (before %d, after %d)", delta, *budget.NativeHandles, before.Count, actual.Count)
+				}
+			}
+		}
+		if growth <= budget.Goroutines && handleErr == nil {
 			return 0
 		}
 		if time.Now().After(deadline) {
+			if handleErr != nil {
+				fmt.Fprintln(os.Stderr, handleErr)
+			}
 			fmt.Fprintf(os.Stderr, "package resource budget exceeded: goroutines %d/%d\n", growth, budget.Goroutines)
 			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
 			return 1

@@ -3,7 +3,6 @@ package execution
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -89,7 +88,7 @@ func (m *Journal) Finish(
 	if runErr != nil {
 		status = store.TurnStatusFailed
 		failure = runErr.Error()
-		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, lifecycle.ErrStopping) {
+		if lifecycle.CancellationSource(runErr) != "" {
 			status = store.TurnStatusInterrupted
 		}
 	}
@@ -101,12 +100,12 @@ func (m *Journal) Finish(
 		}
 		resultJSON = string(raw)
 	}
-	_, err := m.store.FinishTurn(
+	err := m.store.SettleTurn(
 		ctx, execution.Turn.ID, execution.Attempt.ID, status,
 		strings.TrimSpace(finalOutputID), resultJSON, failure,
 	)
 	if err != nil {
-		return fmt.Errorf("finish durable turn: %w", err)
+		return fmt.Errorf("%w: %w", store.ErrSettlementPending, err)
 	}
 	return nil
 }

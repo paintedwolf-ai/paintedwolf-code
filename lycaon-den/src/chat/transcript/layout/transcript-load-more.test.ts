@@ -1,6 +1,6 @@
 import * as entry from "../presentation/transcript-entry.ts";
 // @vitest-environment jsdom
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -967,7 +967,9 @@ describe("createTranscriptPaging", () => {
       hasMoreBefore: true,
       bounds: { firstOrd: 1, lastOrd: 20 },
     });
+    flush();
     const items = msgs.map((m) => ({ kind: "user" as const, key: m.id, text: m.content }));
+    const fallbackMessages = vi.fn(() => msgs);
     const prepareLanding = vi.fn();
     const fakeVirtualizer = {
       residentExtent: () => ({ startPx: 1_000, endPx: 2_000 }),
@@ -977,7 +979,7 @@ describe("createTranscriptPaging", () => {
     createRoot((dispose) => {
       const withStore = createTranscriptHistoryView({
         enabled: () => true,
-        messages: () => msgs,
+        messages: fallbackMessages,
         items: () => items,
         appStore: () => appStore,
       });
@@ -991,6 +993,16 @@ describe("createTranscriptPaging", () => {
       });
       geo?.prepareLanding(300);
       expect(prepareLanding).toHaveBeenCalledWith(300);
+      expect(fallbackMessages).not.toHaveBeenCalled();
+
+      const fallback = createTranscriptHistoryView({
+        enabled: () => true,
+        messages: fallbackMessages,
+        items: () => items,
+        appStore: () => undefined,
+      });
+      expect(fallback.geometry(fakeVirtualizer)?.residentSpan).toEqual({ firstOrd: 11, lastOrd: 20 });
+      expect(fallback.unloadedOrds()).toEqual({ before: 0, after: 0 });
 
       const withoutStore = createTranscriptHistoryView({
         enabled: () => false,

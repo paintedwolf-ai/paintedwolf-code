@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { HomeSection } from "../../home/home-model.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 
@@ -23,8 +23,7 @@ export function HomeNav(props: Props) {
     <nav class="home-nav" aria-label="Main" data-testid="home-nav">
       <button
         type="button"
-        class="home-nav__item home-nav__search"
-        classList={{ "home-nav__item--active": props.searchActive }}
+        class={["home-nav__item home-nav__search", { "home-nav__item--active": props.searchActive }]}
         data-testid="home-nav-search"
         aria-current={props.searchActive ? "page" : undefined}
         onClick={() => props.onOpenSearch()}
@@ -41,11 +40,10 @@ export function HomeNav(props: Props) {
             <li>
               <button
                 type="button"
-                class="home-nav__item"
-                classList={{
+                class={["home-nav__item", {
                   "home-nav__item--active":
                     !props.searchActive && props.section === item.id,
-                }}
+                }]}
                 data-testid={`home-nav-${item.id}`}
                 aria-current={
                   !props.searchActive && props.section === item.id

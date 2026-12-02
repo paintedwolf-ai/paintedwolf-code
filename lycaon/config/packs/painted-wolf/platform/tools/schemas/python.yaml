@@ -1,7 +1,6 @@
 tags: [process]
 description: >-
-  Run helper scripts here with the standard library and fixed packages. Run
-  project code and tests in the project environment.
+  Run scripts and process data with bundled Python. Includes the standard library and fixed packages. No subprocesses.
 schema:
   type: object
   properties:

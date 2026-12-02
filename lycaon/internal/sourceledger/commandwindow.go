@@ -84,6 +84,11 @@ type openCommandWindow struct {
 	// retained is what the window's before-images hold across all its folders.
 	retained *retainedSet
 
+	// receiptMu orders publication of an unresolved ID against terminal pruning.
+	receiptMu        sync.Mutex
+	receiptRequested bool
+	receiptPruned    bool
+
 	mu            sync.Mutex
 	startChecked  bool
 	startMissing  bool
@@ -299,6 +304,22 @@ func (o *OpenCommandWindow) IsSettled() bool {
 	o.store.windowsMu.Lock()
 	defer o.store.windowsMu.Unlock()
 	return !o.window.incomplete
+}
+
+// PrepareReceipt reports whether the terminal coverage can be embedded directly.
+// An unresolved ID is kept through settlement until recovery checks the transcript.
+func (o *OpenCommandWindow) PrepareReceipt() bool {
+	if o == nil || o.window == nil {
+		return true
+	}
+	w := o.window
+	w.receiptMu.Lock()
+	defer w.receiptMu.Unlock()
+	if w.receiptPruned || o.IsSettled() {
+		return true
+	}
+	w.receiptRequested = true
+	return false
 }
 
 // SessionWindow is one of a session's windows that has not settled.

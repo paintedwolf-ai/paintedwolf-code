@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -28,12 +29,16 @@ func TestReceivedDescriptorsHaveAggregateCustodyAndReleaseRejectedRights(t *test
 	defer reader.Close()
 	defer writer.Close()
 	budget := descriptorCustody{limit: 4}
+	before := descriptors.Process().Snapshot().ByClass[descriptors.Transient]
 	var data [1]byte
 	control := make([]byte, unix.CmsgSpace(5*4))
 	testutil.FailErr(t, "send admitted descriptor set", writeUnixMessage(client, []byte("a"), unix.UnixRights(int(writer.Fd()), int(writer.Fd()), int(writer.Fd()))))
 	_, _, held, _, err := budget.read(service, data[:], control)
 	testutil.FailErr(t, "retain admitted descriptor set", err)
 	defer func() { budget.release(held) }()
+	if got := descriptors.Process().Snapshot().ByClass[descriptors.Transient]; got != before+len(held) {
+		t.Fatalf("received files outlived admission: %d want %d", got, before+len(held))
+	}
 	if len(held) != 3 || budget.retained != 3 {
 		t.Fatalf("descriptor custody=%d, retained=%d", len(held), budget.retained)
 	}
@@ -45,6 +50,9 @@ func TestReceivedDescriptorsHaveAggregateCustodyAndReleaseRejectedRights(t *test
 	_, err = unix.Write(held[0], []byte("retained"))
 	testutil.FailErr(t, "use admitted descriptor after rejecting excess", err)
 	budget.release(held)
+	if got := descriptors.Process().Snapshot().ByClass[descriptors.Transient]; got != before {
+		t.Fatalf("closed files still hold admission: %d want %d", got, before)
+	}
 	held = nil
 	testutil.FailErr(t, "release original descriptor witness", writer.Close())
 	testutil.FailErr(t, "bound descriptor leak observation", reader.SetReadDeadline(time.Now().Add(5*time.Second)))

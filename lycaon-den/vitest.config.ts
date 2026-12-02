@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
-import solid from "vite-plugin-solid";
+import solid from "@solidjs/vite-plugin";
 import {
   VITEST_DEFAULT_TIMEOUT_MS,
   VITEST_HOOK_TIMEOUT_MS,
@@ -39,7 +39,8 @@ export default defineConfig({
         extends: true,
         test: {
           name: "model",
-          environment: "node",
+          // Vitest defaults to Node. An explicit setting opts this project into
+          // Solid's server runtime, where client state and effects do not run.
           include: ["src/**/*.test.ts"],
         },
       },

@@ -49,6 +49,8 @@ export function WorkerHistorySection(props: {
   const [expandedSummaries, setExpandedSummaries] = createSignal<Record<number, boolean>>({});
   const [highlightedKey, setHighlightedKey] = createSignal<string | null>(null);
   let sectionBodyEl: HTMLElement | undefined;
+  let highlightTimer: number | undefined;
+  onCleanup(() => window.clearTimeout(highlightTimer));
 
   const projectId = () => props.worker().project_id?.trim() || "";
   const sessionId = () => props.worker().parent_session_id?.trim() || "";
@@ -80,7 +82,10 @@ export function WorkerHistorySection(props: {
     const sid = sessionId();
     const target = workerTarget();
     const client = getLycaonClient();
-    if (!pid || !sid || !target || !client) return;
+    if (pid && sid && target && client) return { pid, sid, target, client };
+  }, (request) => {
+    if (!request) return;
+    const { pid, sid, target, client } = request;
     const switchedWorker = `${pid}|${sid}|${target}` !== previousTarget;
     previousTarget = `${pid}|${sid}|${target}`;
     if (switchedWorker) {
@@ -91,7 +96,6 @@ export function WorkerHistorySection(props: {
       setExpandedSummaries({});
     }
     const controller = new AbortController();
-    onCleanup(() => controller.abort());
     setLoading(true);
     void client
       .getWorkerHistory(
@@ -119,6 +123,7 @@ export function WorkerHistorySection(props: {
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
+    return () => controller.abort();
   });
 
   const hasMoreEarlier = () => (before() ?? 0) > 0 || (beforeRound() ?? 0) > 0;
@@ -152,10 +157,15 @@ export function WorkerHistorySection(props: {
 
   createEffect(() => {
     const target = props.focusTarget?.();
-    if (!target || loading()) return;
+    if (target && !loading()) return { target, workerId: props.worker().id };
+  }, (request) => {
+    if (!request) return;
+    const { target, workerId } = request;
+    let disposed = false;
     queueMicrotask(() => {
+      if (disposed) return;
       const { element: matchEl, key } = resolveHistoryFocusElement(sectionBodyEl, target);
-      const revealEl = matchEl ?? document.getElementById(workerHistorySectionId(props.worker().id));
+      const revealEl = matchEl ?? document.getElementById(workerHistorySectionId(workerId));
       if (revealEl) {
         const motion = scrollportMotionContaining(revealEl);
         if (motion) motion.revealElement(revealEl, { glide: true, block: "start" });
@@ -163,11 +173,13 @@ export function WorkerHistorySection(props: {
       }
       if (key) {
         setHighlightedKey(key);
-        window.setTimeout(() => setHighlightedKey(null), 1400);
+        window.clearTimeout(highlightTimer);
+        highlightTimer = window.setTimeout(() => setHighlightedKey(null), 1400);
       }
       props.onFocusHandled?.();
     });
-  });
+    return () => { disposed = true; };
+  }, { schedule: true });
 
   const isEmpty = () => rounds().length === 0 && messages().length === 0 && !loading();
   const visible = () => loading() || !isEmpty() || Boolean(props.focusTarget?.());
@@ -209,8 +221,7 @@ export function WorkerHistorySection(props: {
               <For each={messages()}>
                 {(msg) => (
                   <li
-                    class="den-worker-history-item"
-                    classList={{ "den-worker-history-item--highlight": highlightedKey() === `msg:${msg.seq}` }}
+                    class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `msg:${msg.seq}` }]}
                     data-testid="worker-history-message"
                     data-message-seq={msg.seq}
                     data-sender-role={msg.sender_role}
@@ -256,8 +267,7 @@ export function WorkerHistorySection(props: {
                     round.result?.summary?.trim() || round.failure?.message?.trim() || "";
                   return (
                     <li
-                      class="den-worker-history-item"
-                      classList={{ "den-worker-history-item--highlight": highlightedKey() === `round:${round.ordinal}` }}
+                      class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `round:${round.ordinal}` }]}
                       data-testid="worker-history-round"
                       data-round-ordinal={round.ordinal}
                     >
@@ -282,7 +292,7 @@ export function WorkerHistorySection(props: {
                             type="button"
                             class="den-worker-history-action"
                             data-testid={`worker-round-summary-toggle-${round.ordinal}`}
-                            aria-expanded={Boolean(expandedSummaries()[round.ordinal])}
+                            aria-expanded={Boolean(expandedSummaries()[round.ordinal]) ? "true" : "false"}
                             onClick={() => toggleSummary(round.ordinal)}
                           >
                             {expandedSummaries()[round.ordinal] ? "Hide summary" : "Show summary"}

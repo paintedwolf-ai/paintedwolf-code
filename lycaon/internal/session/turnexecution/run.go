@@ -14,8 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -47,28 +49,21 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		ctx = llm.WithThinkingPolicy(ctx, policy)
 	}
 
-	if m.grounding != nil && m.grounding.IsEscalated(id) {
-		return nil, guidance.ErrGroundingEscalated
-	}
-
-	if err := m.Spend.Check(ctx, id, sess); err != nil {
-		if errors.Is(err, spendguard.ErrCeiling) {
-			return nil, errors.Join(err, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
-		}
-		slog.WarnContext(ctx, "check spend ceiling", "session_id", id, "error", err)
+	if err := m.checkTurnAdmission(ctx, id, sess, in); err != nil {
+		return nil, err
 	}
 
 	text := in.UserInstruction()
 	hostTurn := in.HostSignal != nil
 	if !hostTurn && in.Recovery == nil && m.slash != nil {
 		if resp, handled, err := m.slash.TrySlashPrompt(ctx, id, text, in.SubmissionID); handled {
-			return resp, mapPromptRunError(err)
+			return resp, err
 		}
 	}
 	if !hostTurn && in.Recovery == nil && m.requests != nil {
 		prepared, workflowResp, handled, err := m.requests.PrepareUserRequest(ctx, id, text)
 		if err != nil {
-			return nil, mapPromptRunError(err)
+			return nil, err
 		}
 		if handled {
 			if len(in.ContentParts) > 0 || len(in.ArtifactIDs) > 0 {
@@ -105,6 +100,11 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		resp, runErr = m.finishTurn(ctx, turnExecution, finalOutputID, resp, runErr, outcome)
 	}()
 
+	if hostTurn {
+		if err := m.Coordinator.CoordinatorLoop().Subscriptions.AdmitWakeTurn(ctx, id, turnExecution.Turn.ID); err != nil {
+			return nil, err
+		}
+	}
 	if err := m.Chats.UnarchiveOnPrompt(ctx, sess); err != nil {
 		return nil, err
 	}
@@ -191,20 +191,38 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	return execution.Response, nil
 }
 
+func (m *Service) checkTurnAdmission(ctx context.Context, id string, sess *api.Session, in promptinput.Input) error {
+	if m.grounding != nil && m.grounding.IsEscalated(id) {
+		return guidance.ErrGroundingEscalated
+	}
+
+	if err := m.Spend.Check(ctx, id, sess); err != nil {
+		if errors.Is(err, spendguard.ErrCeiling) {
+			return errors.Join(err, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
+		}
+		slog.WarnContext(ctx, "check spend ceiling", "session_id", id, "error", err)
+	}
+	return nil
+}
+
 func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution, outputID string, resp *promptresult.Result, runErr error, outcome *actionoutcome.Turn) (*promptresult.Result, error) {
+	source := lifecycle.CancellationSource(runErr)
+	if source != "" {
+		if errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
+			source = api.TurnCancellationSourceUser
+		} else if m.Settlement.Disposition(true) == api.SessionIdleDispositionInterrupted {
+			source = api.TurnCancellationSourceShutdown
+		}
+		runErr = lifecycle.Interruption{Source: source, Cause: runErr}
+	}
 	outcomeErr := runErr
 	if err := m.Turns.Finish(context.WithoutCancel(ctx), execution, outputID, resp, runErr); err != nil {
+		source = ""
 		outcomeErr = err
 		resp = nil
 		runErr = errors.Join(runErr, err)
 	}
-	canceledBy := api.TurnCancellationSourceHost
-	if errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
-		canceledBy = api.TurnCancellationSourceUser
-	} else if m.Settlement.Disposition(true) == api.SessionIdleDispositionInterrupted {
-		canceledBy = api.TurnCancellationSourceShutdown
-	}
-	outcome.Finish(resp, outcomeErr, canceledBy)
+	outcome.Finish(resp, outcomeErr, source)
 	return resp, runErr
 }
 
@@ -226,6 +244,10 @@ func (m *Service) executePromptRun(
 	finishPreparing func(),
 ) (promptRunExecution, error) {
 	var execution promptRunExecution
+	if m.llmSvc != nil {
+		ctx = m.llmSvc.WithCoordinatorPreparation(ctx, sess, m.Workspace.SettingsRoots(ctx, sess))
+	}
+	defer modelcall.ReleaseResidentPreparation(ctx)
 	if m.ToolResults != nil {
 		if err := m.ToolResults.ReconcileToolResults(ctx, sessionID); err != nil {
 			return execution, err
@@ -242,6 +264,14 @@ func (m *Service) executePromptRun(
 	}
 	finishPreparing()
 
+	if !hostTurn && in.Recovery == nil && openingMessageID != "" && userPrompt != "" {
+		ctx = llm.WithOpeningUserScreen(ctx, sessionID, sess.ProjectID, api.Message{
+			ID: openingMessageID, Content: strings.TrimSpace(in.Text), ContentParts: in.ContentParts,
+		}, func(ctx context.Context, before, tracked api.Message) error {
+			return m.Transcript.ApplyTrackedUserMessage(ctx, sessionID, before, tracked)
+		})
+	}
+
 	result, err := m.Coordinator.RunPrompt(ctx, promptloop.PromptRunInput{
 		SessionID:    sessionID,
 		TurnID:       turn.Turn.ID,
@@ -257,7 +287,7 @@ func (m *Service) executePromptRun(
 		Machine:      assembly.Machine,
 	})
 	if err != nil {
-		return execution, mapPromptRunError(err)
+		return execution, err
 	}
 	execution.FinalOutputID = result.LastOutputID
 	if hostTurn {

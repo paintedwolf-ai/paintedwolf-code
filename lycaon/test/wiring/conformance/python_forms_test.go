@@ -18,14 +18,6 @@ type pythonForm struct {
 }
 
 var pythonConformanceForms = []pythonForm{
-	{command: "python", argv: []string{"python", "-c", "print(1)"}, key: "-c", value: []string{"print(1)"}},
-	{command: "python", argv: []string{"python3", "-m", "json.tool"}, key: "-m", value: []string{"json.tool"}},
-	{command: "python", argv: []string{"python3", "-u"}, key: "-u"},
-	{command: "python", argv: []string{"python3", "-B"}, key: "-B"},
-	{command: "python", argv: []string{"python3", "-W", "ignore"}, key: "-W", value: []string{"ignore"}},
-	{command: "python", argv: []string{"python3", "-X", "utf8"}, key: "-X", value: []string{"utf8"}},
-	{command: "python", argv: []string{"python3", "--version"}, key: "-V"},
-	{command: "python", argv: []string{"python3", "--help"}, key: "-h"},
 	{command: "pytest", argv: []string{"pytest", "-q"}, key: "-q"},
 	{command: "pytest", argv: []string{"pytest", "-v"}, key: "-v"},
 	{command: "pytest", argv: []string{"pytest", "-x"}, key: "-x"},

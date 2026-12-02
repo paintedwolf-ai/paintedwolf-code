@@ -1,5 +1,6 @@
 import { render } from "@solidjs/testing-library";
-import { createEffect, type ComponentProps } from "solid-js";
+import { createEffect, flush } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceStage } from "./WorkspaceStage.tsx";
 import { createShellStore } from "../../store/shell-store.ts";
@@ -21,12 +22,12 @@ const seams = vi.hoisted(() => ({
   archived: vi.fn(async () => undefined), pinned: vi.fn(async () => undefined), deleted: vi.fn(async () => undefined),
   record: vi.fn(async () => undefined),
 }));
-vi.mock("../home/HomeView.tsx", () => ({ HomeView: (p: typeof seams.home) => { createEffect(() => { seams.home = { ...p }; }); return null; } }));
-vi.mock("../home/LaunchConversation.tsx", () => ({ LaunchConversation: (p: typeof seams.launch) => { createEffect(() => { seams.launch = { ...p }; }); return null; } }));
-vi.mock("../settings/SettingsView.tsx", () => ({ SettingsView: (p: typeof seams.settings) => { createEffect(() => { seams.settings = { ...p }; }); return null; } }));
-vi.mock("../project/ProjectChatsView.tsx", () => ({ ProjectChatsView: (p: typeof seams.chats) => { createEffect(() => { seams.chats = { ...p }; }); return null; } }));
-vi.mock("../project/ProjectContextView.tsx", () => ({ ProjectContextView: (p: typeof seams.context) => { createEffect(() => { seams.context = { ...p }; }); return null; } }));
-vi.mock("../stage/stage-registry.tsx", () => ({ stageDefinition: () => ({ render: (p: typeof seams.stage) => { createEffect(() => { seams.stage = { ...p }; }); return null; } }) }));
+vi.mock("../home/HomeView.tsx", () => ({ HomeView: (p: typeof seams.home) => { createEffect(() => ({ ...p }), (next) => { seams.home = next; }); return null; } }));
+vi.mock("../home/LaunchConversation.tsx", () => ({ LaunchConversation: (p: typeof seams.launch) => { createEffect(() => ({ ...p }), (next) => { seams.launch = next; }); return null; } }));
+vi.mock("../settings/SettingsView.tsx", () => ({ SettingsView: (p: typeof seams.settings) => { createEffect(() => ({ ...p }), (next) => { seams.settings = next; }); return null; } }));
+vi.mock("../project/ProjectChatsView.tsx", () => ({ ProjectChatsView: (p: typeof seams.chats) => { createEffect(() => ({ ...p }), (next) => { seams.chats = next; }); return null; } }));
+vi.mock("../project/ProjectContextView.tsx", () => ({ ProjectContextView: (p: typeof seams.context) => { createEffect(() => ({ ...p }), (next) => { seams.context = next; }); return null; } }));
+vi.mock("../stage/stage-registry.tsx", () => ({ stageDefinition: () => ({ render: (p: typeof seams.stage) => { createEffect(() => ({ ...p }), (next) => { seams.stage = next; }); return null; } }) }));
 vi.mock("../../chat/session/session-retirement.ts", () => ({ setSessionArchived: seams.archived, setSessionPinned: seams.pinned, deleteSession: seams.deleted }));
 vi.mock("../../chat/session/session-lifecycle.ts", () => ({ recordCreatedSessionInRecents: seams.record }));
 const platform = vi.hoisted(() => ({ name: "macos" as "macos" | "linux" }));
@@ -146,6 +147,14 @@ describe("workspace resident stage routing", () => {
     mountStage(stageSurfaceKey("project", "search"));
     expect(seams.stage.search?.seed).toBe("needle"); expect(seams.stage.search?.serial).toBe(7);
     expect(seams.stage.callbacks.onOpenInNewWindow).toBeUndefined();
+  });
+
+  it("keeps a retained Files stage bound to its own project during a new project handoff", () => {
+    const { shell } = mountStage(stageSurfaceKey("project", "files"));
+    expect(seams.stage.projectId).toBe("project");
+    flush(() => shell.beginStageSwitch({ projectId: "next-project", kind: "cross-project" }));
+    expect(shell.state.activeProjectId).toBe("next-project");
+    expect(seams.stage.projectId).toBe("project");
   });
 
   it("carries Files tabs with native transfers only on Linux", () => {

@@ -3,6 +3,7 @@ package progress
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -33,7 +34,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	if s == nil || s.transcript == nil {
 		return result, fmt.Errorf("progress transactions not configured")
 	}
-	if err := ValidateMutation(mutation); err != nil {
+	if err := ValidateMutation(mutation); err != nil && !(mutation.IsEmpty() && opts.Observation != nil) {
 		return result, err
 	}
 
@@ -77,6 +78,9 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		if txErr != nil {
 			return nil, txErr
 		}
+		if txErr := applyVerificationEdits(key, mutation, opts, &edited); txErr != nil {
+			return nil, txErr
+		}
 		after, txErr = writeRowsTransition(ctx, q, key, before, edited.rows, edited.nextSeq, opts.RunID)
 		if txErr != nil {
 			return nil, txErr
@@ -115,7 +119,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		after.Reconciliation = opts.Reconciler.Reconciliation(key)
 	}
 	result.Snapshot = after
-	result.Updated = !slices.Equal(before.Rows, after.Rows)
+	result.Updated = !equalRows(before.Rows, after.Rows)
 	transitions := ClassifyTransitions(before, after)
 	result.CompletedItemIDs = transitions.CompletedItemIDs
 	result.StateChanged = transitions.Changed
@@ -273,7 +277,7 @@ func writeRowsTransition(ctx context.Context, q *db.Queries, key string, before 
 	if runID == "" {
 		runID = before.RunID
 	}
-	if slices.Equal(rows, before.Rows) && nextSeq == before.NextItemSeq() && runID == before.RunID {
+	if equalRows(rows, before.Rows) && nextSeq == before.NextItemSeq() && runID == before.RunID {
 		return before, nil
 	}
 	if runID == "" {
@@ -307,12 +311,20 @@ func writeRowsTransition(ctx context.Context, q *db.Queries, key string, before 
 		return Snapshot{}, err
 	}
 	for i, r := range rows {
+		var verification string
+		if r.Verification != nil {
+			raw, err := json.Marshal(r.Verification)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			verification = string(raw)
+		}
 		if err := q.InsertSessionProgressItem(ctx, db.InsertSessionProgressItemParams{
-			SessionID: key,
-			ItemID:    r.ID,
-			Ord:       int64(i),
-			State:     r.State,
-			Label:     r.Label,
+			VerificationJson: verification, SessionID: key,
+			ItemID: r.ID,
+			Ord:    int64(i),
+			State:  r.State,
+			Label:  r.Label,
 		}); err != nil {
 			return Snapshot{}, err
 		}

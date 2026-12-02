@@ -7,7 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,6 +116,8 @@ pub enum Response {
     Ok {
         id: u64,
         result: Output,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        memory: Option<crate::resources::Observation>,
     },
     Error {
         id: u64,
@@ -127,6 +129,7 @@ pub enum Response {
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Code {
+    Allocation,
     InvalidRequest,
     Capacity,
     Artifact,

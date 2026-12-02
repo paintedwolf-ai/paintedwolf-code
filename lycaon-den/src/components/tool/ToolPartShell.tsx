@@ -1,5 +1,6 @@
 import { bindVirtualListFind } from "../../find/virtual-list-find.ts";
-import { Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { createChatContentAccess } from "../../chat/transcript/content/chat-content-reader.ts";
@@ -64,8 +65,8 @@ function formatToolLabel(name: string): string {
   return TOOL_LABELS[name.toLowerCase()] ?? formatSentenceCase(name);
 }
 
-/** Also the spoken word in the row's aria-label. */
-function statusDot(status: ToolPartStatus): "done" | "error" | "running" {
+/** The status used by the row and its accessible label. */
+function displayStatus(status: ToolPartStatus): "done" | "error" | "running" {
   return status === "completed" ? "done" : status;
 }
 
@@ -77,11 +78,18 @@ export function ToolPartShell(props: Props) {
   }));
   const disclosure = useTranscriptDisclosure(() => transcriptDisclosureKey.tool(props.part.id));
   const { open, onToggleClick, applyOpen, revealTemporarily } = disclosure;
-  createEffect(() => {
-    if (!open()) return;
-    const client = props.client ?? getLycaonClient(); const sessionId = props.sessionId; const handle = props.part.process?.handle;
-    if (client && sessionId && handle) void prepareBackgroundProcessOutput(client, sessionId, handle).catch(() => {});
-  });
+  createEffect(
+    () => {
+      if (!open()) return;
+      const client = props.client ?? getLycaonClient();
+      const sessionId = props.sessionId;
+      const handle = props.part.process?.handle;
+      return client && sessionId && handle ? { client, sessionId, handle } : undefined;
+    },
+    (request) => {
+      if (request) void prepareBackgroundProcessOutput(request.client, request.sessionId, request.handle).catch(() => {});
+    },
+  );
   // Process-exit SSE updates the mirror without rewriting the tool_result row.
   const [processRevision, setProcessRevision] = createSignal(0);
   onCleanup(
@@ -102,7 +110,8 @@ export function ToolPartShell(props: Props) {
   const accessibleSummary = () => {
     const title = summary().title;
     const target = title !== toolName() && title !== toolLabel() ? title : "";
-    return [toolLabel(), target, completion(), statusDot(summary().status)].filter(Boolean).join(", ");
+    const status = displayStatus(summary().status);
+    return [toolLabel(), target, completion(), status === "error" ? "did not complete" : status].filter(Boolean).join(", ");
   };
   const completion = () => { processRevision(); return props.outcome ?? toolCompletionLabel(props.part, props.sessionId); };
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
@@ -115,10 +124,11 @@ export function ToolPartShell(props: Props) {
   // Activity-span membership stays fixed for this mount.
   const accordion = useActivitySpanAccordion();
   if (accordion) {
-    onCleanup(
-      accordion.register({
-        key: props.part.id,
-        disclosureKey: transcriptDisclosureKey.tool(props.part.id),
+    createEffect(
+      () => props.part.id,
+      (key) => accordion.register({
+        key,
+        disclosureKey: transcriptDisclosureKey.tool(key),
         shell: hostEl,
         header: summaryEl,
         applyOpen,
@@ -130,14 +140,19 @@ export function ToolPartShell(props: Props) {
   const [revealedCallId, setRevealedCallId] = createSignal<string>();
   const [argsOffset, setArgsOffset] = createSignal<number>();
   let restoreContentFind: (() => void) | undefined;
-  createEffect(() => {
-    void findController.query(); void findController.isOpen();
-    restoreContentFind?.(); restoreContentFind = undefined;
-    setOutputOffset(undefined); setArgsOffset(undefined); setRevealedCallId(undefined);
-  });
+  createEffect(
+    () => [findController.query(), findController.isOpen()] as const,
+    () => {
+      restoreContentFind?.();
+      restoreContentFind = undefined;
+      setOutputOffset(undefined);
+      setArgsOffset(undefined);
+      setRevealedCallId(undefined);
+    },
+  );
   onCleanup(() => restoreContentFind?.());
-  createEffect(() => {
-    const host = hostEl(); if (!host) return;
+  createEffect(hostEl, (host) => {
+    if (!host) return;
     const reveal = (event: Event) => {
       const match = (event as CustomEvent<{ field?: string; from: number; toolCallId?: string }>).detail;
       restoreContentFind?.(); restoreContentFind = revealTemporarily();
@@ -146,7 +161,7 @@ export function ToolPartShell(props: Props) {
       if (match.field === "tool_args") setArgsOffset(match.from);
     };
     host.addEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal);
-    onCleanup(() => host.removeEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal));
+    return () => host.removeEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal);
   });
   const contentAccess = (field: "output" | "args") => createMemo(() => {
     if (props.part.commandActivity) return undefined;
@@ -165,7 +180,7 @@ export function ToolPartShell(props: Props) {
 
   // Small unmounted bodies use the data corpus; retained bodies use host search.
   bindFindableView({
-    id: findId(),
+    id: findId,
     root: hostEl,
     enabled: () => !props.part.commandActivity,
     scrollMatchIntoView: (match) => {
@@ -175,7 +190,7 @@ export function ToolPartShell(props: Props) {
     },
   });
   bindFindRevealHost({
-    id: revealId(),
+    id: revealId,
     hostEl,
     isCollapsed: () => !open(),
     revealForFind: revealTemporarily,
@@ -217,7 +232,7 @@ export function ToolPartShell(props: Props) {
       data-invocation-lifecycle={props.part.invocation?.lifecycle}
       data-invocation-status={props.part.invocation?.status}
       data-layout={props.layout}
-      data-status={statusDot(summary().status)}
+      data-status={displayStatus(summary().status)}
       data-accordion-row={accordion ? "" : undefined}
     >
       <TranscriptChickletSummary
@@ -227,13 +242,8 @@ export function ToolPartShell(props: Props) {
         label={accessibleSummary()}
         accordion={!!accordion}
       >
-        <span
-          class="den-tool-part-status-dot"
-          data-status={statusDot(summary().status)}
-          aria-hidden="true"
-        />
         <span class="den-tool-part-name">{toolLabel()}</span>
-        <Show when={completion()}>
+        <Show when={completion() || (summary().status === "running" ? "Running" : undefined)}>
           {(label) => <span data-testid="tool-part-completion" data-tip={label()} data-tip-when-clipped="" class="den-tool-part-outcome">{label()}</span>}
         </Show>
       </TranscriptChickletSummary>

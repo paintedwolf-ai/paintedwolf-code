@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 )
 
@@ -58,10 +59,7 @@ func TestCapacityGateNilIsNoop(t *testing.T) {
 	g.Reset()
 }
 
-// A slot that cannot serve holds the turn, whichever way it failed to serve.
-// A 429 is the provider answering — the request was wrong for right now, not
-// the slot being down — so it stays out.
-func TestCapacityGateHoldsEverySlotThatCannotServe(t *testing.T) {
+func TestCapacityGateRespectsTransportDelivery(t *testing.T) {
 	g := NewCapacityGate(testCapacityPolicy())
 	for _, tc := range []struct {
 		name string
@@ -70,7 +68,7 @@ func TestCapacityGateHoldsEverySlotThatCannotServe(t *testing.T) {
 	}{
 		{"rate limited", &failure.ProviderRateLimitedError{Status: 429}, false},
 		{"overloaded", &failure.ProviderOverloadedError{Status: 503}, true},
-		{"silent", &failure.ProviderSilentError{ProviderID: "p", Silence: time.Minute}, true},
+		{"silent", &failure.ProviderSilentError{ProviderID: "p", Silence: time.Minute}, false},
 		{"unreachable", &failure.ProviderUnreachableError{ProviderID: "p"}, true},
 		{"empty completion", &failure.ProviderEmptyCompletionError{ProviderID: "p"}, false},
 	} {
@@ -163,8 +161,12 @@ func TestCapacityGateCooldown(t *testing.T) {
 		t.Fatalf("429 must not open a cooldown: %v", err)
 	}
 
+	preparing := modelcall.WithResidentPreparation(t.Context(), func() {})
 	var seen []providerretry.RetryAttempt
-	ctx := providerretry.WithRetryObserver(context.Background(), func(a providerretry.RetryAttempt) {
+	ctx := providerretry.WithRetryObserver(preparing, func(a providerretry.RetryAttempt) {
+		if modelcall.HasResidentPreparation(preparing) {
+			t.Fatal("held resident during capacity wait")
+		}
 		seen = append(seen, a)
 	})
 	g.NoteFailure("together", "gpt-oss", &failure.ProviderOverloadedError{Status: 503})

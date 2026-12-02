@@ -1,7 +1,5 @@
 /** The search stage consumes pending replacement intent once on mount. */
 
-import { createSignal } from "solid-js";
-
 export type ReplaceArmRequest = {
   originProjectId: string | null;
   query: string;
@@ -14,23 +12,23 @@ export type ReplaceArmRequest = {
   renameFrom?: string;
 };
 
-const [pending, setPending] = createSignal<ReplaceArmRequest | null>(null);
+let pending: ReplaceArmRequest | null = null;
 
 export function armReplace(req: ReplaceArmRequest): void {
-  setPending(req);
+  pending = req;
 }
 
 /** Shell routing reads pending intent without consuming it. */
 export function pendingReplaceArm(): ReplaceArmRequest | null {
-  return pending();
+  return pending;
 }
 
 export function consumeReplaceArm(): ReplaceArmRequest | null {
-  const v = pending();
-  setPending(null);
+  const v = pending;
+  pending = null;
   return v;
 }
 
 export function resetReplaceArmForTests(): void {
-  setPending(null);
+  pending = null;
 }

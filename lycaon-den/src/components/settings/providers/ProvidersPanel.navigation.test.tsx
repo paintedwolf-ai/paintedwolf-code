@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { ProvidersPanel } from "./ProvidersPanel.tsx";
@@ -209,7 +209,7 @@ describe("ProvidersPanel display label rename", () => {
     );
 
     fireEvent.click(getByTestId("provider-rename-trigger"));
-    const input = getByTestId("provider-rename-input") as HTMLInputElement;
+    const input = await screen.findByTestId<HTMLInputElement>("provider-rename-input");
     fireEvent.input(input, { target: { value: "Personal" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
@@ -251,7 +251,7 @@ describe("ProvidersPanel display label rename", () => {
       expect(getByTestId("provider-rename-trigger")).toBeTruthy();
     });
     fireEvent.click(getByTestId("provider-rename-trigger"));
-    fireEvent.keyDown(getByTestId("provider-rename-input"), { key: "Escape" });
+    fireEvent.keyDown(await screen.findByTestId("provider-rename-input"), { key: "Escape" });
     await waitFor(() => {
       expect(queryByTestId("provider-rename-input")).toBeNull();
     });
@@ -292,7 +292,7 @@ describe("ProvidersPanel display label rename", () => {
       expect(getByTestId("provider-rename-trigger")).toBeTruthy();
     });
     fireEvent.click(getByTestId("provider-rename-trigger"));
-    const input = getByTestId("provider-rename-input") as HTMLInputElement;
+    const input = await screen.findByTestId<HTMLInputElement>("provider-rename-input");
     fireEvent.input(input, { target: { value: "   " } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {

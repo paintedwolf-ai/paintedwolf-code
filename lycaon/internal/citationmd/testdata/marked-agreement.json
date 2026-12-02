@@ -334,6 +334,43 @@
   {
     "name": "escaped-looking www",
     "source": "\\www.x.test\n",
+    "links": [],
+    "host_links": ["http://www.x.test"],
+    "code": []
+  },
+  {
+    "name": "escaped backslash before www",
+    "source": "\\\\www.x.test\n",
+    "links": [
+      "http://www.x.test"
+    ],
+    "code": []
+  },
+  {
+    "name": "www inside a word",
+    "source": "txtwww.x.test\n",
+    "links": [],
+    "host_links": ["http://www.x.test"],
+    "code": []
+  },
+  {
+    "name": "www after comma without spacing",
+    "source": "txt,www.x.test\n",
+    "links": [],
+    "host_links": ["http://www.x.test"],
+    "code": []
+  },
+  {
+    "name": "www after opening parenthesis",
+    "source": "(www.x.test)\n",
+    "links": [
+      "http://www.x.test"
+    ],
+    "code": []
+  },
+  {
+    "name": "www after inline HTML token",
+    "source": "<b>www.x.test</b>\n",
     "links": [
       "http://www.x.test"
     ],

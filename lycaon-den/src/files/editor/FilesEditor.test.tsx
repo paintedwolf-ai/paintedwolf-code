@@ -39,6 +39,7 @@ import { undo } from "@codemirror/commands";
 import {
   Show,
   createSignal,
+  flush,
 } from "solid-js";
 
 import { FilesEditor } from "./FilesEditor.tsx";
@@ -72,15 +73,17 @@ describe("FilesEditor", () => {
       const view = render(() => <FilesEditor {...editorProps(buf)} />);
       const host = screen.getByTestId("files-editor-host").parentElement!;
       fireEvent.click(screen.getByTestId("files-editor-md-preview"));
+      flush();
       expect(host.hidden).toBe(false);
-      expect(host.inert).toBe(true);
+      expect(host.hasAttribute("inert")).toBe(true);
       expect(await screen.findByTestId("files-editor-preview-wait")).toBeTruthy();
       expect(host.dataset.retained).toBe("true");
       expect(screen.getByTestId("files-editor-preview").classList.contains("den-files-editor__preview--preparing")).toBe(true);
       await waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
       fireEvent.click(screen.getByTestId("files-editor-md-code"));
+      flush();
       expect(host.hidden).toBe(false);
-      expect(host.inert).not.toBe(true);
+      expect(host.hasAttribute("inert")).toBe(false);
       expect(host.dataset.retained).toBe("false");
       expect(screen.queryByTestId("files-editor-preview-wait")).toBeNull();
       expect(terminate).toHaveBeenCalledOnce();
@@ -175,21 +178,25 @@ describe("FilesEditor", () => {
     });
     fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
     fireEvent.click(await screen.findByTestId("files-editor-copy-relative-path"));
+    flush();
     expect(copyTextToClipboard).toHaveBeenCalledWith("src/main.ts");
 
     fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
     fireEvent.click(await screen.findByTestId("files-editor-copy-file-name"));
+    flush();
     expect(copyTextToClipboard).toHaveBeenCalledWith("main.ts");
 
     fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
     fireEvent.click(await screen.findByTestId("files-editor-copy-contents"));
+    flush();
     expect(copyTextToClipboard).toHaveBeenCalledWith(
       "line1\nline2\nline3 target\nline4\n",
     );
   });
 
   it("exposes find and go to line as command bar disclosures and copy path as a plain button", async () => {
-    render(() => <FilesEditor {...editorProps(loadedBuffer())} />);
+    const buffer = loadedBuffer();
+    render(() => <FilesEditor {...editorProps(buffer)} />);
     await waitFor(() => expect(screen.getByTestId("files-editor-host").textContent).toContain("line3 target"));
     const find = assertNamedControl(screen.getByTestId("files-editor-find"), "button");
     const goto = assertNamedControl(screen.getByTestId("files-editor-goto"), "button");
@@ -200,6 +207,7 @@ describe("FilesEditor", () => {
     expect(find.hasAttribute("aria-controls")).toBe(false);
     try {
       fireEvent.click(goto);
+      flush();
       expect(goto.getAttribute("aria-expanded")).toBe("true");
       expect(goto.getAttribute("aria-controls")).toBe(GOTO_LINE_BAR_ID);
       expect(find.getAttribute("aria-expanded")).toBe("false");
@@ -216,6 +224,7 @@ describe("FilesEditor", () => {
     render(() => <FilesEditor {...editorProps(buf)} />);
     expect(screen.getByTestId("files-editor-md-toggle")).toBeTruthy();
     fireEvent.click(screen.getByTestId("files-editor-md-preview"));
+    flush();
     await waitFor(() => {
       expect(screen.getByTestId("files-editor-preview")).toBeTruthy();
     });
@@ -226,6 +235,7 @@ describe("FilesEditor", () => {
     expect(preview.querySelector("script")).toBeNull();
     expect(preview.textContent).toContain("Title");
     fireEvent.click(screen.getByTestId("files-editor-md-code"));
+    flush();
     expect(screen.queryByTestId("files-editor-preview")).toBeNull();
     expect(
       screen.getByTestId("files-editor-host").parentElement?.hidden,
@@ -284,7 +294,9 @@ describe("FilesEditor", () => {
     const caretAfterType = view.state.selection.main.head;
 
     setMounted(false);
+    flush();
     setMounted(true);
+    flush();
     const reopened = screen.getByTestId("files-editor-host");
     await waitFor(() => {
       expect(reopened.querySelector(".cm-content")).toBeTruthy();
@@ -481,7 +493,9 @@ describe("FilesEditor", () => {
     });
 
     setMounted(false);
+    flush();
     setMounted(true);
+    flush();
     const reopened = screen.getByTestId("files-editor-host");
     await waitFor(() => {
       expect(reopened.querySelector(".cm-content")).toBeTruthy();
@@ -492,8 +506,10 @@ describe("FilesEditor", () => {
     expect(view.state.doc.toString().startsWith("line1")).toBe(true);
 
     setMounted(false);
+    flush();
     destroyFilesEditor(PROJECT, buf.key, { preserveViewState: false, dropHandlers: true });
     setMounted(true);
+    flush();
     await waitFor(() => {
       expect(
         screen.getByTestId("files-editor-host").querySelector(".cm-content"),
@@ -526,6 +542,7 @@ describe("FilesEditor", () => {
 
     markFilesBufferLoading(PROJECT, buf.key);
     setMounted(false);
+    flush();
     applyFilesBufferLoad(PROJECT, buf.key, {
       ...PROJECT_SOURCE_IDENTITY,
       file_id: "",
@@ -539,6 +556,7 @@ describe("FilesEditor", () => {
       sha256: "base-sha",
     });
     setMounted(true);
+    flush();
     await waitFor(() => {
       expect(
         screen.getByTestId("files-editor-host").querySelector(".cm-content"),

@@ -14,7 +14,8 @@ export type WebEngineFact = { engine: string; version: string | null };
 /** Root attribute the stylesheet alternatives key on. */
 export const WEBKIT_ATSPI_WORKAROUND_ATTRIBUTE = "data-den-webkit-atspi-workaround";
 
-const [engineFact, setEngineFact] = createSignal<WebEngineFact | null>(null);
+let workaroundActive = false;
+const [active, setActive] = createSignal(false);
 
 /**
  * Active on WebKitGTK releases without the upstream AT-SPI fix. No release
@@ -26,15 +27,17 @@ function appliesTo(fact: WebEngineFact | null): boolean {
 }
 
 export function webkitAtspiWorkaroundActive(): boolean {
-  return appliesTo(engineFact());
+  active();
+  return workaroundActive;
 }
 
 /** Records the shell's engine fact and stamps the root for the stylesheet. */
 export function applyWebEngineFact(fact: WebEngineFact | null): void {
-  setEngineFact(fact);
+  workaroundActive = appliesTo(fact);
+  setActive(workaroundActive);
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  if (appliesTo(fact)) root.setAttribute(WEBKIT_ATSPI_WORKAROUND_ATTRIBUTE, "");
+  if (workaroundActive) root.setAttribute(WEBKIT_ATSPI_WORKAROUND_ATTRIBUTE, "");
   else root.removeAttribute(WEBKIT_ATSPI_WORKAROUND_ATTRIBUTE);
 }
 

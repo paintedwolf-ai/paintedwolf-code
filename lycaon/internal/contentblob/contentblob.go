@@ -24,9 +24,11 @@ const Dir = "model-content"
 
 const shaHexLen = sha256.Size * 2
 
-// ErrMissing reports a digest whose object file is gone. A damaged file is a
-// different error.
+// ErrMissing reports a digest whose object file is gone.
 var ErrMissing = errors.New("content blob file is missing")
+
+// ErrDamaged identifies stored bytes that cannot be decompressed.
+var ErrDamaged = errors.New("content blob cannot be decoded")
 
 // StoreFor resolves content storage under the project's host data directory.
 func StoreFor(dataDir, projectID string) blobstore.Store {
@@ -100,5 +102,9 @@ func Read(store blobstore.Store, sha string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return zstdcodec.Decompress(raw)
+	plain, err := zstdcodec.Decompress(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrDamaged, err)
+	}
+	return plain, nil
 }

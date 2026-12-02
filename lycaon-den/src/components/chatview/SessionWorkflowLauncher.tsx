@@ -3,7 +3,8 @@ import {
   ICON_SLOTS,
   type IconSlot,
 } from "../../contributions/theme-vocabulary.generated.ts";
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { WorkflowSummary } from "../../api/types.ts";
 import type { LauncherTile } from "../../workflow/session-launcher-model.ts";
 import { chromeProps } from "../../styling/ui-chrome.ts";
@@ -46,12 +47,11 @@ export function SessionWorkflowLauncher(props: Props) {
             return (
               <button
                 type="button"
-                class="den-session-launcher__tile"
-                classList={{
+                class={["den-session-launcher__tile", {
                   "den-session-launcher__tile--disabled": disabled(),
                   "den-session-launcher__tile--armed":
                     props.armedWorkflowId === tile.workflow.id,
-                }}
+                }]}
                 disabled={disabled() || props.busy}
                 aria-label={needsAgent() ? `${tile.title} — ${WORKFLOW_NEEDS_AGENT}` : tile.title}
                 data-tip={needsAgent() ? `${tile.title} ${WORKFLOW_NEEDS_AGENT}.` : undefined}

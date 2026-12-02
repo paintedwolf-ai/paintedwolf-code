@@ -19,6 +19,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
@@ -569,13 +570,17 @@ func probePortReady(ctx context.Context, grp *probeGroup) probeOutcome {
 		return probeOutcome{Known: false}
 	}
 	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
+	dial := descriptors.Process().Dial(dialer.DialContext)
 	sawLoopback := false
 	for _, addr := range addrs {
 		if !addr.IsLoopback() {
 			return probeOutcome{Denied: true, Code: "NON_LOOPBACK_TARGET"}
 		}
 		sawLoopback = true
-		conn, dialErr := dialer.DialContext(ctx, "tcp", net.JoinHostPort(addr.String(), strconv.Itoa(int(cond.Port))))
+		conn, dialErr := dial(ctx, "tcp", net.JoinHostPort(addr.String(), strconv.Itoa(int(cond.Port))))
+		if errors.Is(dialErr, descriptors.ErrCapacity) || descriptors.Classify(dialErr) != descriptors.NoLimit {
+			return probeOutcome{Known: false}
+		}
 		if dialErr == nil {
 			_ = conn.Close()
 			return probeOutcome{Known: true, Satisfied: true}

@@ -130,27 +130,53 @@ func (b *Boundary) AssertNamedWriteScope(ctx context.Context, projectDir, relPat
 
 // AssertPathAllowed validates a relative path for read/write/edit within projectDir.
 func (b *Boundary) AssertPathAllowed(_ context.Context, projectDir, relPath string, _ PathOp) error {
+	_, err := b.allowedPath(projectDir, relPath)
+	return err
+}
+
+func (b *Boundary) allowedPath(projectDir, relPath string) (string, error) {
 	if strings.TrimSpace(projectDir) == "" && b.cfg.ProjectRootRequired {
-		return fmt.Errorf("project root is required")
+		return "", fmt.Errorf("project root is required")
 	}
 	if strings.ContainsRune(relPath, 0) {
-		return fmt.Errorf("path contains NUL byte")
+		return "", fmt.Errorf("path contains NUL byte")
 	}
 	if settingsoverlay.IsRecoveryRelPath(relPath) || settingsoverlay.HasRecoverySegment(relPath) {
-		return fmt.Errorf("%w: %q", ErrPathEscape, relPath)
+		return "", fmt.Errorf("%w: %q", ErrPathEscape, relPath)
 	}
-	if _, err := b.resolveAbs(projectDir, relPath, true); err != nil {
-		return err
-	}
-	return nil
+	return b.resolveAbs(projectDir, relPath, true)
 }
 
 // AssertReadScope enforces profile read scope when configured.
 func (b *Boundary) AssertReadScope(ctx context.Context, projectDir, relPath, profileID string) error {
-	if err := b.AssertPathAllowed(ctx, projectDir, relPath, PathOpRead); err != nil {
+	reached, err := b.allowedPath(projectDir, relPath)
+	if err != nil {
 		return err
 	}
-	return b.AssertReadGlobs(ctx, relPath, profileID)
+	if err := b.AssertReadGlobs(ctx, relPath, profileID); err != nil {
+		return err
+	}
+	return b.AssertReachedReadScope(ctx, projectDir, relPath, reached, profileID)
+}
+
+// AssertReachedReadScope checks the resolved name after admitting the requested spelling.
+// Descriptor-based readers use the name of the open object.
+func (b *Boundary) AssertReachedReadScope(ctx context.Context, projectDir, relPath, reached, profileID string) error {
+	root, err := filepath.Abs(projectDir)
+	if err != nil {
+		return err
+	}
+	if filepath.Join(root, relPath) == reached {
+		return nil
+	}
+	actual, err := filepath.Rel(filepath.FromSlash(fspath.CanonicalPath(root)), reached)
+	if err != nil || !filepath.IsLocal(actual) {
+		return fmt.Errorf("%w: %q", ErrPathEscape, relPath)
+	}
+	if actual == filepath.Clean(relPath) {
+		return nil
+	}
+	return b.AssertReadGlobs(ctx, filepath.ToSlash(actual), profileID)
 }
 
 // AssertReadGlobs enforces the profile's read globs alone, for a path whose

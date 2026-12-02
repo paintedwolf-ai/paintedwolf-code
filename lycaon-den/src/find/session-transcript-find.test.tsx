@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import type { Message } from "../api/types.ts";
 import { ChatSpanBlocks } from "../components/transcript/transcript-viewport-test-harness.tsx";
@@ -64,6 +65,7 @@ describe("session transcript findable adapter", () => {
 
     expect(await screen.findByTestId("message-stream")).toBeTruthy();
     openFind();
+    flush();
     setFindQuery("UNIQUE_NEEDLE_ALPHA");
     expect(findController.matches().length).toBeGreaterThanOrEqual(2);
     expect(findController.activeIndex()).toBe(0);
@@ -73,9 +75,11 @@ describe("session transcript findable adapter", () => {
 
     const before = findController.activeIndex();
     findNext();
+    flush();
     expect(findController.activeIndex()).not.toBe(before);
 
     fireEvent.click(screen.getByTestId("find-bar-close"));
+    flush();
     expect(document.querySelectorAll(`span[${FIND_MARK_ATTR}="1"]`)).toHaveLength(0);
   });
 
@@ -183,20 +187,24 @@ describe("session transcript findable adapter", () => {
     expect(diffToggle?.getAttribute("aria-expanded")).toBe("false");
 
     openFind();
+    flush();
     setFindQuery("APPROVAL_ONLY_OMEGA");
     expect(findController.matches().length).toBeGreaterThanOrEqual(1);
     expect(approvalsToggle?.getAttribute("aria-expanded")).toBe("false");
     findNext();
+    flush();
     expect(approvalsToggle?.getAttribute("aria-expanded")).toBe("true");
     expect(diffToggle?.getAttribute("aria-expanded")).toBe("false");
 
     setFindQuery("DIFF_ONLY_OMEGA");
     expect(findController.matches().length).toBe(1);
     findNext();
+    flush();
     expect(diffToggle?.getAttribute("aria-expanded")).toBe("true");
     expect(approvalsToggle?.getAttribute("aria-expanded")).toBe("false");
 
     fireEvent.click(screen.getByTestId("find-bar-close"));
+    flush();
     expect(document.querySelectorAll(`span[${FIND_MARK_ATTR}="1"]`)).toHaveLength(0);
     expect(approvalsToggle?.getAttribute("aria-expanded")).toBe("false");
     expect(diffToggle?.getAttribute("aria-expanded")).toBe("false");

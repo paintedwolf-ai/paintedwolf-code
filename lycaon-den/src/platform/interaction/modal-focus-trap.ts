@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, type Accessor } from "solid-js";
+import { createEffect, untrack, type Accessor } from "solid-js";
 import { useResidentInteractive } from "../../ui/resident-presence-context.tsx";
 import {
   activateFocusTrap,
@@ -31,7 +31,11 @@ function createFocusTrap(
   const interactive = useResidentInteractive();
   createEffect(() => {
     if (!open() || !interactive()) return;
-    const element = container();
+    return { element: container(), inertTarget: options.inertTarget?.() ?? null };
+  }, (target) => {
+    if (!target) return;
+    // A plain JSX ref may be assigned between the compute and the DOM commit.
+    const element = target.element ?? untrack(container);
     if (!element) return;
     const handle = activateFocusTrap(element, {
       onEscape: options.onEscape,
@@ -39,22 +43,22 @@ function createFocusTrap(
       fallbackFocus: options.fallbackFocus,
       initialFocus: options.initialFocus,
       autoFocus: options.autoFocus,
-      inertTarget: options.inertTarget?.() ?? null,
+      inertTarget: target.element ? target.inertTarget : untrack(() => options.inertTarget?.() ?? null),
     });
-    onCleanup(() => handle.deactivate({
-      restoreFocus: interactive() && (options.restoreFocus?.() ?? true),
-    }));
-  });
+    return () => handle.deactivate({
+      restoreFocus: untrack(() => interactive() && (options.restoreFocus?.() ?? true)),
+    });
+  }, { schedule: true });
 }
 
 /** Publishes overlay shortcut scope while a surface is open. */
 export function createOverlayShortcutScope(open: Accessor<boolean>): void {
   const interactive = useResidentInteractive();
-  createEffect(() => {
-    if (!open() || !interactive()) return;
-    const release = claimOverlayScope();
-    onCleanup(release);
-  });
+  createEffect(
+    () => open() && interactive(),
+    (isOpen) => isOpen ? claimOverlayScope() : undefined,
+    { schedule: true },
+  );
 }
 
 /** Controls overlay shortcut scope and focus. */
@@ -76,9 +80,12 @@ export function createAnchoredPopoverFocus(
   const interactive = useResidentInteractive();
   createEffect(() => {
     if (!open() || !interactive()) return;
-    const element = container();
+    return { element: container(), trigger: options.trigger() };
+  }, (target) => {
+    if (!target) return;
+    const element = target.element ?? untrack(container);
     if (!element) return;
-    const trigger = options.trigger();
+    const trigger = target.trigger ?? untrack(options.trigger);
     let active = true;
     const focusInitial = () => {
       if (!active) return;
@@ -105,12 +112,12 @@ export function createAnchoredPopoverFocus(
 
     queueMicrotask(focusInitial);
     document.addEventListener("keydown", onKeyDown, true);
-    onCleanup(() => {
+    return () => {
       active = false;
       document.removeEventListener("keydown", onKeyDown, true);
-      if (interactive() && trigger?.isConnected) trigger.focus({ preventScroll: true });
-    });
-  });
+      if (untrack(interactive) && trigger?.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, { schedule: true });
 }
 
 /** A standalone modal controls focus, background inertness, and app shortcuts. */
@@ -128,11 +135,11 @@ export function createModalFocusTrap(
       return appRoot && modal && !appRoot.contains(modal) ? appRoot : null;
     });
   createFocusTrap(open, container, { ...options, inertTarget });
-  createEffect(() => {
-    if (!open() || !interactive() || !container()) return;
-    const release = claimShortcutBoundary();
-    onCleanup(release);
-  });
+  createEffect(
+    () => open() && interactive() ? { element: container() } : undefined,
+    (target) => target && (target.element ?? untrack(container)) ? claimShortcutBoundary() : undefined,
+    { schedule: true },
+  );
 }
 
 export function shellChromeInertTargets(): HTMLElement[] {

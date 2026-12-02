@@ -1,4 +1,5 @@
-import { Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
+import { Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { activitySpanEnterFadeKey, useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import {
   TranscriptDisclosurePanel,
@@ -69,12 +70,13 @@ function ActivitySpanWarmingEntryRow(props: {
     }
     return entry;
   };
+  const entryKey = untrack(() => warming().key, false);
   return (
     <IndexWarmingChicklet
       meta={warming().meta}
       layout={props.layout}
       sessionId={props.sessionId}
-      entryKey={warming().key}
+      entryKey={entryKey}
     />
   );
 }
@@ -154,10 +156,10 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
     return findMatchingActivityToolEntry(entries(), pinned.toolCallId, pinned.path)?.part.id;
   });
 
-  createEffect(() => {
-    const key = pinnedEntryKey();
-    if (key && open()) revealRow?.(key);
-  });
+  createEffect(
+    () => open() ? pinnedEntryKey() : undefined,
+    (key) => { if (key) untrack(() => revealRow?.(key), false); },
+  );
 
   const revealTool = (toolCallId: string, match: VirtualListMatch) => {
     const entry = findMatchingActivityToolEntry(entries(), toolCallId);
@@ -175,29 +177,29 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
     );
   };
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
-  createEffect(() => {
-    void findController.query();
-    void findController.isOpen();
-    restoreFind?.();
-    restoreFind = undefined;
-    setFindToolKey(undefined);
-  });
+  createEffect(
+    () => [findController.query(), findController.isOpen()] as const,
+    () => {
+      restoreFind?.();
+      restoreFind = undefined;
+      setFindToolKey(undefined);
+    },
+  );
   onCleanup(() => restoreFind?.());
-  createEffect(() => {
-    const host = hostEl();
+  createEffect(hostEl, (host) => {
     if (!host) return;
     const reveal = (event: Event) => {
       const match = (event as CustomEvent<VirtualListMatch>).detail;
       if (match.toolCallId) revealTool(match.toolCallId, match);
     };
     host.addEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal);
-    onCleanup(() => host.removeEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal));
+    return () => host.removeEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal);
   });
   const revealId = () => `activity-span-reveal:${disclosure.key ?? props.label}`;
   const collapsedToolCorpus = () =>
     entries().flatMap((entry) => (entry.kind === "tool" ? [toolPartFindCorpus(entry.part)] : [])).join("\n");
   bindFindRevealHost({
-    id: revealId(),
+    id: revealId,
     hostEl,
     isCollapsed: () => !open(),
     revealForFind: revealTemporarily,
@@ -276,20 +278,19 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
         disclosure={disclosure}
         onClick={handleSummaryClick}
         aria-label={[
-          label(), summary().status, announcedCount(),
-          summary().failureCount > 0 ? `${summary().failureCount} failed` : null,
+          label(), summary().status === "error" ? "did not complete" : summary().status, announcedCount(),
+          summary().failureCount > 0 ? `${summary().failureCount} did not complete` : null,
         ].filter(Boolean).join(", ")}
       >
         <span class={asSection() ? "den-activity-span-chicklet--section" : "den-activity-span-chicklet"}>
           <span class="den-activity-span-chip">
-            <span class="den-tool-part-status-dot" data-status={summary().status} aria-hidden="true" />
             <span class="den-activity-span-name">{label()}</span>
             <Show when={countChip()}>
               {(chip) => <span class="den-activity-span-count" data-testid="activity-span-count">{chip()}</span>}
             </Show>
             <Show when={summary().failureCount > 0}>
               <span class="den-activity-span-failed" data-testid="activity-span-failed">
-                {summary().failureCount} failed
+                {summary().failureCount} did not complete
               </span>
             </Show>
           </span>
@@ -297,6 +298,9 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
             <span class="den-activity-span-hint den-activity-span-hint--inline" data-tip={props.sequence || undefined} data-tip-when-clipped="">
               {props.sequence}
             </span>
+          </Show>
+          <Show when={summary().status === "running"}>
+            <span class="den-activity-span-running">Running</span>
           </Show>
           <span class={asSection() ? "den-disclosure-chevron" : "den-tool-chicklet-caret"} aria-hidden="true" />
           <Show when={!asSection() && props.sequence !== undefined}>

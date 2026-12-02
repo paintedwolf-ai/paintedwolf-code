@@ -100,17 +100,16 @@ export function WorkersTab(props: Props) {
               const unread = () => workerUnreadPresentation(bw());
               return (
                 <li
-                  class="den-workers-tab-row"
-                  classList={{
+                  class={["den-workers-tab-row", {
                     "den-workers-tab-row--ack": ackId() === worker.id,
                     "den-workers-tab-row--approval": pendingApprovals().has(worker.id),
-                  }}
+                  }]}
                   data-testid="workers-tab-row"
                 >
                   <button
                     type="button"
                     class="den-workers-tab-select"
-                    aria-pressed={resolvedSelectedId() === worker.id}
+                    aria-pressed={resolvedSelectedId() === worker.id ? "true" : "false"}
                     onClick={() => selectWorker(worker.id)}
                   >
                     <span class="den-workers-tab-agent">
@@ -171,10 +170,9 @@ export function WorkersTab(props: Props) {
                   <Show when={canCancelWorker(worker)}>
                     <button
                       type="button"
-                      class="den-workers-tab-cancel"
-                      classList={{
+                      class={["den-workers-tab-cancel", {
                         "den-workers-tab-cancel--busy": busyWorkerId() === worker.id,
-                      }}
+                      }]}
                       disabled={busyWorkerId() === worker.id}
                       aria-label={`Cancel ${workerAgentLabel(worker)} worker`}
                       data-testid={`workers-tab-cancel-${worker.id}`}

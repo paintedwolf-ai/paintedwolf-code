@@ -1,4 +1,4 @@
-import { createEffect, createRoot } from "solid-js";
+import { createEffect, createRoot, untrack } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import { CLIENT_NOTICES } from "../notices/client-notices.generated.ts";
 import { projectScope } from "../notices/notice-scope.ts";
@@ -19,16 +19,14 @@ export function mountStandingWatchNotices(options: {
     const publishedPaused = new Map<string, string>();
     const publishedDisabled = new Map<string, string>();
 
-    createEffect(() => {
-      const pid = options.activeProjectId?.()?.trim();
-      const client = options.getClient?.() ?? null;
-      if (pid && client) {
-        ensureProjectWatchesHydrated(client, pid);
-      }
+    createEffect(() => ({
+      pid: options.activeProjectId?.()?.trim(),
+      client: options.getClient?.() ?? null,
+    }), ({ pid, client }) => {
+      if (pid && client) untrack(() => ensureProjectWatchesHydrated(client, pid));
     });
 
-    createEffect(() => {
-      const views = allPublishedProjectWatches();
+    createEffect(allPublishedProjectWatches, (views) => untrack(() => {
       const seenProjects = new Set<string>();
 
       for (const [projectId, view] of views.entries()) {
@@ -133,7 +131,7 @@ export function mountStandingWatchNotices(options: {
           );
         }
       }
-    });
+    }));
 
     return dispose;
   });

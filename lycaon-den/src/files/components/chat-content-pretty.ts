@@ -1,7 +1,7 @@
 import { RuneOffsets } from "../../chat/transcript/content/rune-offsets.ts";
 import { Decoration, EditorView } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
-import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createSignal, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { FormatTool, HostSecretRedactionMeta, RedactedSpan } from "../../api/types.ts";
 import type { ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
@@ -45,26 +45,24 @@ export function useChatContentLineWidth(
 ): Accessor<number | undefined> {
   const [lineWidth, setLineWidth] = createSignal<number | undefined>(undefined);
   createEffect(() => {
-    const apiClient = client();
-    const pid = projectId().trim();
     const current = doc();
-    const path = current.path?.trim() || "";
-    const rootId = current.rootId?.trim() || "";
-    const tools = formatters();
+    return {
+      apiClient: client(), pid: projectId().trim(), path: current.path?.trim() || "", rootId: current.rootId?.trim() || "",
+      sessionId: current.sessionId, tools: formatters(),
+    };
+  }, ({ apiClient, pid, path, rootId, sessionId, tools }) => {
     setLineWidth(undefined);
     if (!apiClient || !pid || !path || !rootId) {
       return;
     }
     let cancelled = false;
-    onCleanup(() => {
-      cancelled = true;
-    });
     void apiClient
-      .getProjectSourceFormatSettings(pid, path, rootId, current.sessionId)
+      .getProjectSourceFormatSettings(pid, path, rootId, sessionId)
       .then((resolved) => {
         if (!cancelled) setLineWidth(declaredLineWidth(resolved.sources, tools));
       })
       .catch(() => undefined);
+    return () => { cancelled = true; };
   });
   return lineWidth;
 }

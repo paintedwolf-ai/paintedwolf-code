@@ -20,7 +20,7 @@ func TestFixedNativeEffortWinsEveryRequestControl(t *testing.T) {
 	model := "@cf/zai-org/glm-5.3-flash"
 	o := modelcall.ThinkingOverride{ProviderID: "p", Model: model, Mode: "fixed", Effort: "high"}
 	for _, profile := range []providerprofile.Profile{providerprofile.CloudflareWorkersAI(), providerprofile.Together(), providerprofile.Openrouter()} {
-		p := New("p", "https://example.invalid", "", nil).WithProfile(profile)
+		p := newFixtureProvider(t, "p", "https://example.invalid", "", nil).WithProfile(profile)
 		for _, req := range []modelcall.CompletionRequest{
 			{Think: modelcall.ThinkHigh},
 			{Think: modelcall.ThinkOff, Composition: modelcall.CompositionHostUtility},
@@ -40,8 +40,10 @@ func TestFixedNativeEffortWinsEveryRequestControl(t *testing.T) {
 		}
 	}
 	local := ollama.New("p", "http://localhost:11434", "", []modelinfo.Entry{{ID: model, ContextLength: 8192}})
-	prepared, _, err := local.Prepare(t.Context(), modelcall.CompletionRequest{Model: model, ThinkingOverride: &o, Think: modelcall.ThinkOff}, false)
-	testutil.FailErr(t, "prepare Ollama thinking override", err)
+	raw, err := local.RenderRequest(t.Context(), modelcall.CompletionRequest{Model: model, ThinkingOverride: &o, Think: modelcall.ThinkOff})
+	testutil.FailErr(t, "render Ollama thinking override", err)
+	var prepared ollama.Request
+	testutil.FailErr(t, "decode Ollama request", json.Unmarshal(raw, &prepared))
 	if got := prepared.Think; got != "high" {
 		t.Fatalf("Ollama override lost: %v", got)
 	}
@@ -62,7 +64,7 @@ func TestFixedEffortDoesNotRetryWithWeakerControl(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: reasoning_effort","type":"invalid_request_error","param":"reasoning_effort","code":"unsupported_parameter"}}`))
 	}))
 	defer server.Close()
-	p := New("p", server.URL, "fixture", []modelinfo.Entry{{ID: "model", ThinkStyle: "effort_levels"}})
+	p := newFixtureProvider(t, "p", server.URL, "fixture", []modelinfo.Entry{{ID: "model", ThinkStyle: "effort_levels"}})
 	req := modelcall.CompletionRequest{Model: "model", Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}}, ThinkingOverride: &modelcall.ThinkingOverride{Mode: "fixed", Effort: "high"}}
 	for _, stream := range []bool{false, true} {
 		requests.Store(0)
@@ -86,7 +88,7 @@ func TestModelDisableTokenKeepsFixedThinkingOff(t *testing.T) {
 	if !modelcall.ResolveThinkingCapabilities(profile, entry, entry.ID).CanDisable {
 		t.Fatal("explicit model disable token unavailable")
 	}
-	p := New("p", "https://example.invalid", "", []modelinfo.Entry{entry}).WithProfile(profile)
+	p := newFixtureProvider(t, "p", "https://example.invalid", "", []modelinfo.Entry{entry}).WithProfile(profile)
 	off := false
 	for _, req := range []modelcall.CompletionRequest{
 		{Think: modelcall.ThinkHigh},

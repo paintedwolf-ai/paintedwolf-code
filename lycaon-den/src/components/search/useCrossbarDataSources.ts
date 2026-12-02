@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type {
   ContributionSearchResult,
   ContributionSearchSource,
@@ -118,31 +118,28 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     },
   );
 
-  createEffect(
-    on(
-      projectId,
-      () => {
-        if (options.open()) {
-          setHits([]);
-          setSearchCoverage(null);
-          scheduleSearch(options.query());
-        }
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(projectId, () => {
+    const query = untrack(() => options.open() ? options.query() : undefined, false);
+    if (query === undefined) return;
+    setHits([]);
+    setSearchCoverage(null);
+    scheduleSearch(query);
+  }, { defer: true });
 
   createEffect(() => {
+    if (!options.open()) return;
     const source = activeSource();
-    const sourceQuery = activeSourceQuery();
-    const pid = projectId();
-    const client = getLycaonClient();
-    if (!options.open() || !source) {
+    if (source) {
+      return { source, sourceQuery: activeSourceQuery(), pid: projectId(), client: getLycaonClient() };
+    }
+  }, (request) => {
+    if (!request) {
       setSourceResults([]);
       setSourceError("");
-      if (!options.open() || !activeSource()) setSearching(false);
+      setSearching(false);
       return;
     }
+    const { source, sourceQuery, pid, client } = request;
     if (!source.ready) {
       setSourceResults([]);
       setSourceError(sourceDisabledLabel(source));
@@ -182,10 +179,10 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
           if (!controller.signal.aborted) setSearching(false);
         });
     }, SEARCH_DEBOUNCE_MS);
-    onCleanup(() => {
+    return () => {
       clearTimeout(timer);
       controller.abort();
-    });
+    };
   });
 
   // The host ranks typed queries; only the idle list orders by local recency.
@@ -223,15 +220,22 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
   };
 
   createEffect(() => {
-    if (
-      !options.open() ||
-      activeSource() ||
-      (options.activeMode() !== "everything" && options.activeMode() !== "files")
-    ) {
-      return;
-    }
+    if (!options.open() || activeSource()) return;
+    const mode = options.activeMode();
+    if (mode !== "everything" && mode !== "files") return;
     const pid = projectId();
-    if (!pid) {
+    if (!pid) return null;
+    indexRevision();
+    return {
+      pid,
+      sourceQuery: options.query().trim(),
+      sid: sessionId(),
+      worktrees: activeProjectWorktreeIds(pid),
+      client: getLycaonClient(),
+    };
+  }, (request) => {
+    if (request === undefined) return;
+    if (!request) {
       inventoryQueryKey = "";
       inventoryScopeKey = "";
       inventoryHasResponse = false;
@@ -240,9 +244,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
       setIndexCoverage([]);
       return;
     }
-    const sourceQuery = options.query().trim();
-    const sid = sessionId();
-    const worktrees = activeProjectWorktreeIds(pid);
+    const { pid, sourceQuery, sid, worktrees, client } = request;
     const scopeKey = JSON.stringify([pid, sid, worktrees]);
     if (scopeKey !== inventoryScopeKey) {
       inventoryScopeKey = scopeKey;
@@ -255,12 +257,10 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
       inventoryHasResponse = false;
       setIndexPage(EMPTY_INDEX_PAGE);
     }
-    indexRevision();
     if (crossbarArm(sourceQuery).kind !== "search") {
       setIndexPage(EMPTY_INDEX_PAGE);
       return;
     }
-    const client = getLycaonClient();
     if (!client) return;
     const controller = new AbortController();
     setIndexing(false);
@@ -273,17 +273,15 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
         (entries, page) => {
           if (controller.signal.aborted) return;
           inventoryHasResponse = true;
-          batch(() => {
-            setIndexPage({
-              query: sourceQuery,
-              files: [...entries],
-              location: page.location,
-              outside: page.outside,
-            });
-            setIndexCoverage(page.coverage);
-            setIndexError(page.state === "failed" ? "The file index could not be loaded. Try again." : "");
-            setIndexing(false);
+          setIndexPage({
+            query: sourceQuery,
+            files: [...entries],
+            location: page.location,
+            outside: page.outside,
           });
+          setIndexCoverage(page.coverage);
+          setIndexError(page.state === "failed" ? "The file index could not be loaded. Try again." : "");
+          setIndexing(false);
         },
         { sessionId: sid, ...(worktrees ? { worktreeId: worktrees } : {}), signal: controller.signal },
       )
@@ -296,46 +294,41 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
           if (!controller.signal.aborted) setIndexing(false);
         });
     }, SEARCH_DEBOUNCE_MS);
-    onCleanup(() => {
+    return () => {
       controller.abort();
       clearTimeout(timer);
       setIndexing(false);
-    });
+    };
   });
 
   createEffect(() => {
-    if (crossbarArm(options.query()).kind !== "file-symbols") {
-      setSymbolRows([]);
-      return;
-    }
+    if (!options.open() || crossbarArm(options.query()).kind !== "file-symbols") return;
     const pid = projectId();
-    if (!pid) {
-      setSymbolRows([]);
-      return;
-    }
+    if (!pid) return;
     const files = projectFilesState(pid);
     const key = files.activeKey;
     const buf = key ? files.byKey[key] : null;
-    if (!buf || buf.jobId) {
-      setSymbolRows([]);
-      return;
-    }
     const client = getLycaonClient();
-    if (!client) {
+    if (!buf || buf.jobId || !client) return;
+    const worktreeId = bufferCheckoutWorktreeId(pid, buf, activeProjectWorktreeIds(pid));
+    return { client, pid, sessionId: sessionId(), worktreeId, rootId: buf.rootId,
+      path: buf.path, sha256: buf.baseSha256, bufferKey: buf.key };
+  }, (request) => {
+    if (!request) {
       setSymbolRows([]);
       return;
     }
+    const { client, pid, sessionId, worktreeId, rootId, path, sha256, bufferKey } = request;
     let cancelled = false;
     const timer = setTimeout(() => {
-      const wt = bufferCheckoutWorktreeId(pid, buf, activeProjectWorktreeIds(pid));
       void fetchCachedSourceSymbols({
         client,
         projectId: pid,
-        sessionId: sessionId(),
-        ...(wt ? { worktreeId: wt } : {}),
-        rootId: buf.rootId,
-        path: buf.path,
-        sha256: buf.baseSha256,
+        sessionId,
+        ...(worktreeId ? { worktreeId } : {}),
+        rootId,
+        path,
+        sha256,
       }).then((symbols) => {
         if (cancelled) return;
         setSymbolRows(
@@ -343,17 +336,17 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
             name: s.name,
             kind: s.kind,
             line: s.line,
-            rootId: buf.rootId,
-            path: buf.path,
-            bufferKey: buf.key,
+            rootId,
+            path,
+            bufferKey,
           })),
         );
       });
     }, SEARCH_DEBOUNCE_MS);
-    onCleanup(() => {
+    return () => {
       cancelled = true;
       clearTimeout(timer);
-    });
+    };
   });
 
   // `:42` jumps within the file the editor shows.
@@ -384,7 +377,10 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     ) {
       return;
     }
-    const sid = sessionId();
+    return { q, pid, client, sid: sessionId() };
+  }, (request) => {
+    if (!request) return;
+    const { q, pid, client, sid } = request;
     const controller = new AbortController();
     const timer = setTimeout(
       () =>
@@ -402,10 +398,10 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
         })(),
       SEARCH_DEBOUNCE_MS,
     );
-    onCleanup(() => {
+    return () => {
       clearTimeout(timer);
       controller.abort();
-    });
+    };
   });
 
   const resetSearchState = () => {

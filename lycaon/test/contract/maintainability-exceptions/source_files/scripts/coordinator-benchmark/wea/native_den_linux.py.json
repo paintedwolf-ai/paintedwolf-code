@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wea/native_den_linux.py",
+  "cap": 1272,
+  "reason": "The page and Tauri probes share Linux desktop startup, owned-window identification, accessibility matching and input evidence. Keeping these checks together preserves the process and window attribution."
+}

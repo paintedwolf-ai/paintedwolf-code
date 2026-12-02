@@ -21,11 +21,15 @@ func HasEgressResolver() bool {
 }
 
 // SetEgressResolver installs the approval hook and returns its owner's drain.
+// A nil hook clears the current resolver.
 func SetEgressResolver(fn EgressResolver) func(context.Context) error {
 	registration := &egressResolverRegistration{fn: fn}
 	egressBroker.mu.Lock()
 	egressBroker.resolverOwner = registration
-	egressBroker.resolver = registration.resolve
+	egressBroker.resolver = nil
+	if fn != nil {
+		egressBroker.resolver = registration.resolve
+	}
 	egressBroker.mu.Unlock()
 	return func(ctx context.Context) error {
 		egressBroker.mu.Lock()

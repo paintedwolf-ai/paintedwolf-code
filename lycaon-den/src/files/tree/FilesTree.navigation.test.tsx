@@ -1,5 +1,5 @@
-import { batch, createSignal } from "solid-js";
-import { afterEach, expect, it, vi } from "vitest";
+import { createSignal, flush } from "solid-js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { FilesTree } from "./FilesTree.tsx";
 import type { FilesTreeEntrySelection } from "./files-tree-context.ts";
@@ -11,6 +11,18 @@ import { flushScrollportFrameForTests } from "../../platform/scrolling/scrollpor
 import { hostLatency, useElapsableClock } from "../../test/elapse.ts";
 
 const elapse = useElapsableClock();
+const writtenTransforms = new WeakMap<CSSStyleDeclaration, string>();
+
+beforeEach(() => {
+  // JSDOM rounds large transforms during serialization. Capture the actual CSS input.
+  const setProperty = CSSStyleDeclaration.prototype.setProperty;
+  vi.spyOn(CSSStyleDeclaration.prototype, "setProperty").mockImplementation(function (
+    this: CSSStyleDeclaration, name, value, priority,
+  ) {
+    if (name === "transform") writtenTransforms.set(this, value ?? "");
+    setProperty.call(this, name, value, priority);
+  });
+});
 
 afterEach(() => { cleanup(); resetFilesTreeViewStateForTests(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -44,10 +56,12 @@ async function mount(count = 200001) {
   await waitFor(() => expect(scroll.querySelector('[data-path="file-1.ts"]')).not.toBeNull());
   const navigate = (mode: Mode, row: number) => {
     if (mode === "explicit") reveal("r1", `file-${row}.ts`, false);
-    else batch(() => {
+    else {
       const next = revision() + 1;
-      setRevision(next); setActive({ rootId: "r1", path: `file-${row}.ts`, revision: next });
-    });
+      setRevision(next);
+      setActive({ rootId: "r1", path: `file-${row}.ts`, revision: next });
+      flush();
+    }
   };
   return { ...mounted, fixture, scroll, navigate, selection, setVisible, setRevision, setActive };
 }
@@ -55,9 +69,11 @@ async function mount(count = 200001) {
 function paintedRows(scroll: HTMLElement) {
   flushScrollportFrameForTests(scroll);
   const inner = scroll.querySelector<HTMLElement>(".den-files-tree-virtual__inner")!;
-  const shift = Number.parseFloat(inner.style.transform.slice("translateY(".length)) || 0;
+  const transform = inner.style.transform && (writtenTransforms.get(inner.style) ?? inner.style.transform);
+  const shift = Number.parseFloat(transform.slice("translateY(".length)) || 0;
   return [...scroll.querySelectorAll<HTMLElement>(".den-files-tree-virtual__row")].flatMap(row => {
-    const top = shift + Number.parseFloat(row.style.transform.slice("translateY(".length)) - scroll.scrollTop;
+    const offset = Number.parseFloat(row.style.getPropertyValue("--den-files-row-offset"));
+    const top = shift + offset - scroll.scrollTop;
     const path = row.querySelector<HTMLElement>("[data-path]")?.dataset.path;
     return path && top + 26 > 0 && top < 300 ? [{ index: rank(path), top }] : [];
   }).sort((a, b) => a.top - b.top);
@@ -183,6 +199,7 @@ it("re-reveals the same active file after reader input interrupted its first att
 it("keeps keyboard navigation when an earlier editor target arrives late", async () => {
   const view = await mount();
   view.setRevision(1);
+  flush();
   const first = view.scroll.querySelector<HTMLButtonElement>('button[data-path="file-1.ts"]')!;
   first.focus();
   expect(document.activeElement).toBe(first);

@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../test/controls.ts";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,9 +15,11 @@ describe("host folder entry", () => {
     const submit = assertNamedControl(screen.getByTestId("choose-folder"), "button");
     expect(submit.hasAttribute("disabled")).toBe(true);
     fireEvent.input(assertNamedControl(screen.getByTestId("host-folder-path-input"), "textbox"), { target: { value: "  /host/café notes  " } });
+    flush();
     expect(submit.hasAttribute("disabled")).toBe(false);
     fireEvent.submit(dialog);
     await expect(pending).resolves.toBe("/host/café notes");
+    flush();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -45,12 +48,14 @@ describe("host folder entry", () => {
     fireEvent.input(pathInput(), { target: { value: "/first" } });
     fireEvent.submit(dialog);
     await expect(first).resolves.toBe("/first");
+    flush();
     expect(pathInput().value).toBe("");
     fireEvent.click(assertNamedControl(screen.getByTestId("cancel"), "button"));
     await expect(second).resolves.toBeNull();
     fireEvent.input(pathInput(), { target: { value: "/third" } });
     fireEvent.submit(dialog);
     await expect(third).resolves.toBe("/third");
+    flush();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

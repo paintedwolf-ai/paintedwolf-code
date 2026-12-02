@@ -83,7 +83,7 @@ impl<B: Backend, F: FnMut(&Path, usize, usize, u64) -> Result<B>> Runner<B, F> {
                     ));
                 }
                 let settings = settings::Settings::load(&self.directory)?;
-                let renderer = Renderer::load(&self.directory)?;
+                let renderer = Renderer::load_for_artifact(&self.directory, &self.identity.artifact_id)?;
                 let backend = (self.factory)(
                     &self.directory,
                     context_tokens,
@@ -236,11 +236,20 @@ impl<B: Backend, F: FnMut(&Path, usize, usize, u64) -> Result<B>> Runner<B, F> {
             previous = envelope.id;
             let shutdown = matches!(envelope.command, Command::Shutdown {});
             let result = self.handle(envelope.command);
+            if matches!(&result, Err(Error::Allocation(_))) {
+                self.unload()?;
+            }
             let fatal = matches!(&result, Err(Error::Device(_) | Error::Mlx(_)));
             let response = match result {
                 Ok(result) => Response::Ok {
                     id: previous,
                     result,
+                    memory: self
+                        .loaded
+                        .as_ref()
+                        .map(|l| l.executor.backend().memory_observation())
+                        .transpose()?
+                        .flatten(),
                 },
                 Err(error) => Response::Error {
                     id: previous,
@@ -267,6 +276,7 @@ mod tests;
 fn code(error: &Error) -> Code {
     match error {
         Error::Capacity(_) => Code::Capacity,
+        Error::Allocation(_) => Code::Allocation,
         Error::Device(_) | Error::Mlx(_) => Code::Device,
         Error::Checkpoint(_) | Error::Tokenizer(_) | Error::Io(_) => Code::Artifact,
         Error::Protocol(_) => Code::InvalidRequest,

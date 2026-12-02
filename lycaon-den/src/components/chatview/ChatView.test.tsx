@@ -1,5 +1,7 @@
+import { FILMSTRIP_MIME } from "../../chat/visual/filmstrip-zip.ts";
+import { createLycaonClient } from "../../api/client-impl.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { sendDraft, typeDraft } from "../../test/composer-view-fixture.tsx";
 import { ChatView } from "./ChatView.tsx";
@@ -96,17 +98,20 @@ function mountChat(options: { client?: ClientStubs; session?: Partial<Session>; 
     updated_at: "t",
     ...options.session,
   });
+  // Session data publishes before mounting its composer.
+  flush();
   const onSend = vi.fn(async () => true);
   const [surfaceActive, setSurfaceActive] = createSignal(true);
-  render(() => (
-    <ChatTabChromeProvider sessionKey={SESSION}>
+  const [destination, setDestination] = createSignal({session: SESSION, project: PROJECT});
+  const mounted = render(() => (
+    <ChatTabChromeProvider sessionKey={destination().session}>
       <ChatView
         appStore={appStore}
         recents={createRecentsStore()}
         projects={mockProjectsStore([wireProject("/tmp/p", PROJECT)])}
-        projectId={PROJECT}
+        projectId={destination().project}
         projectDir="/tmp/p"
-        sessionId={SESSION}
+        sessionId={destination().session}
         hasInitialPrompt={false}
         surfaceActive={surfaceActive()}
         servesSessionTabs={options.servesSessionTabs}
@@ -118,20 +123,23 @@ function mountChat(options: { client?: ClientStubs; session?: Partial<Session>; 
     </ChatTabChromeProvider>
   ));
   const composer = () => screen.getByTestId("chat-composer") as HTMLTextAreaElement;
-  const setWorkflows = (input: { catalog?: WorkflowSummary[]; active?: WorkflowRun }) =>
+  const setWorkflows = (input: { catalog?: WorkflowSummary[]; active?: WorkflowRun }) => {
     appStore.actions.setWorkflowState(SESSION, appStore.state.sessionViewEpoch, {
       activeWorkflowRun: input.active,
       workflowRuns: input.active ? [input.active] : [],
       workflowCatalog: input.catalog ?? [],
       blueprints: [],
     });
-  return { appStore, onSend, composer, setSurfaceActive, setWorkflows };
+    flush();
+  };
+  return { appStore, onSend, composer, setSurfaceActive, setWorkflows, setDestination, unmount: mounted.unmount };
 }
 
 function seedTranscript(appStore: ReturnType<typeof createAppStore>, options: { reply?: boolean; runId?: string } = {}) {
   const ask = message("ask-1", "user", "Summarize the release notes", 1, options.runId);
   const rows = options.reply === false ? [ask] : [ask, message("reply-1", "assistant", "Working on it", 2, options.runId)];
   appStore.actions.installTranscriptBaseline(SESSION, rows, rows.length);
+  flush();
 }
 
 function dragData(types: string[], extra: Record<string, unknown> = {}) {
@@ -162,17 +170,21 @@ describe("ChatView composer", () => {
     expect(group.compareDocumentPosition(attach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("session-launcher-tile-plan"));
+    flush();
     fireEvent.click(screen.getByRole("radio", { name: "Ask" }));
+    flush();
     expect(updateSession).not.toHaveBeenCalled();
     expect(screen.getByTestId("workflow-arm-chip").textContent).toContain("needs Agent");
     typeDraft(composer(), "Plan this change");
     const send = screen.getByTestId("composer-send");
     expect(send).toHaveProperty("disabled", true);
     fireEvent.click(send);
+    flush();
     fireEvent.keyDown(composer(), { key: "Enter" });
     expect(onSend).not.toHaveBeenCalled();
     expect(composer().value).toBe("Plan this change");
     fireEvent.click(screen.getByTestId("workflow-arm-chip-clear"));
+    flush();
     expect(composer().placeholder).toBe("Ask a question…");
   });
 
@@ -192,10 +204,12 @@ describe("ChatView composer", () => {
     } });
     const input = composer();
     input.blur();
+    flush();
     const send = screen.getByTestId("composer-send");
     expect(send).toHaveProperty("disabled", false);
 
     fireEvent.click(screen.getByRole("radio", { name: "Ask" }));
+    flush();
     expect(composer()).toBe(input);
     expect(input.placeholder).toBe("What would you like to work on?");
     expect(input.hasAttribute("data-hint-out")).toBe(true);
@@ -216,6 +230,7 @@ describe("ChatView composer", () => {
     const agent = screen.getByRole("radio", { name: "Agent" });
     agent.focus();
     fireEvent.click(agent);
+    flush();
     expect(agent.getAttribute("aria-checked")).toBe("true");
     await vi.advanceTimersByTimeAsync(0);
     expect(upgrade).toHaveBeenCalledWith(SESSION, { mode: "agent" });
@@ -244,6 +259,7 @@ describe("ChatView composer", () => {
     // Enter would accept the slash suggestion; the send button submits the line as typed.
     typeDraft(composer(), "/plan");
     fireEvent.click(screen.getByTestId("composer-send"));
+    flush();
     await waitFor(() => expect(screen.getByTestId("workflow-arm-chip").textContent).toContain("Plan"));
     expect(onSend).not.toHaveBeenCalled();
 
@@ -256,8 +272,10 @@ describe("ChatView composer", () => {
     const { setWorkflows } = mountChat();
     setWorkflows({ catalog: [planWorkflow] });
     fireEvent.click(screen.getByTestId("session-launcher-tile-plan"));
+    flush();
     expect(screen.getByTestId("workflow-arm-chip")).toBeTruthy();
     fireEvent.click(screen.getByTestId("workflow-arm-chip-clear"));
+    flush();
     expect(screen.queryByTestId("workflow-arm-chip")).toBeNull();
   });
 
@@ -299,6 +317,7 @@ describe("ChatView composer", () => {
     const no = await screen.findByTestId("approval-no");
     no.focus();
     fireEvent.click(no);
+    flush();
     await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalled());
     setPending([]);
     await waitFor(() => expect(document.activeElement).toBe(composer()));
@@ -324,8 +343,10 @@ describe("ChatView composer", () => {
       sending: false,
       revision: 1,
     });
+    flush();
     expect(screen.getByTestId("queue-popover-card").textContent).toContain("Then run the tests");
     fireEvent.click(screen.getByTestId("queue-send"));
+    flush();
     await waitFor(() => expect(updateSessionQueue).toHaveBeenCalledWith(SESSION, expect.objectContaining({ op: "send" })));
   });
 });
@@ -337,6 +358,7 @@ describe("ChatView transcript", () => {
     applyTurnOutcome({ id: SESSION, status: "idle", idle_disposition: "interrupted" });
 
     fireEvent.click(await screen.findByTestId("turn-interrupted-retry"));
+    flush();
     await waitFor(() => expect(onSend).toHaveBeenCalledWith(expect.objectContaining({
       text: "Summarize the release notes",
       recovery: { action: "retry", after_message_id: "ask-1" },
@@ -350,11 +372,13 @@ describe("ChatView transcript", () => {
     applyTurnOutcome({ id: SESSION, status: "idle", idle_disposition: "interrupted" });
 
     fireEvent.click(await screen.findByTestId("turn-interrupted-keep-going"));
+    flush();
     await waitFor(() => expect(onSend).toHaveBeenCalledWith(expect.objectContaining({
       text: "Keep going",
       recovery: { action: "continue", after_message_id: "reply-1" },
     })));
     fireEvent.click(screen.getByTestId("turn-interrupted-rewind-and-retry"));
+    flush();
     await waitFor(() => expect(runRewind).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: SESSION }),
       expect.objectContaining({ action: "rewind", messageId: "ask-1" }),
@@ -367,6 +391,7 @@ describe("ChatView transcript", () => {
     mountChat({ session: { ui: { pending_workflow_start: { workflow_id: "plan", workflow_version: "1.0.0", label: "Plan" } } } });
     expect(screen.getByTestId("workflow-start-proposal-card")).toBeTruthy();
     fireEvent.click(screen.getByTestId("workflow-start-proposal-dismiss"));
+    flush();
     expect(screen.queryByTestId("workflow-start-proposal-card")).toBeNull();
   });
 
@@ -411,6 +436,7 @@ describe("ChatView recovery", () => {
     const confirm = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
     await waitFor(() => expect(confirm.disabled).toBe(false));
     fireEvent.click(confirm);
+    flush();
     await waitFor(() => expect(screen.queryByTestId("session-recover-dialog")).toBeNull());
     expect(runRewind).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: SESSION, projectId: PROJECT }),
@@ -431,8 +457,10 @@ describe("ChatView recovery", () => {
     const confirm = await screen.findByTestId("session-recover-confirm") as HTMLButtonElement;
     await waitFor(() => expect(confirm.disabled).toBe(false));
     fireEvent.click(confirm);
+    flush();
     expect((await screen.findByTestId("session-recover-error")).textContent).toBe("The session moved on.");
     fireEvent.click(screen.getByTestId("session-recover-cancel"));
+    flush();
     expect(screen.queryByTestId("session-recover-dialog")).toBeNull();
   });
 });
@@ -447,6 +475,7 @@ describe("ChatView surface", () => {
     expect(cancelWorker).toHaveBeenCalledWith("worker-1");
     expect(bindings?.cancellingWorkerId()).toBe("worker-1");
     setSurfaceActive(false);
+    flush();
     expect(chatTabRailBindings()).toBeNull();
   });
 
@@ -454,6 +483,7 @@ describe("ChatView surface", () => {
     const cancelWorker = vi.fn(async () => undefined);
     const { setSurfaceActive } = mountChat({ client: { cancelWorker }, servesSessionTabs: true });
     setSurfaceActive(false);
+    flush();
     expect(chatTabRailSessionId()).toBe(SESSION);
     chatTabRailBindings()?.onCancelWorker("worker-1");
     expect(cancelWorker).toHaveBeenCalledWith("worker-1");
@@ -474,16 +504,20 @@ describe("ChatView surface", () => {
     }));
     const chat = screen.getByTestId("chat-view");
     fireEvent.dragEnter(chat, dragData(["Files"]));
+    flush();
     expect(screen.getByTestId("chat-drop-overlay").textContent).toContain("Drop to add to chat");
     fireEvent.drop(chat, dragData(["Files"], { files: [new File(["hello"], "notes.txt", { type: "text/plain" })] }));
+    flush();
     expect(screen.queryByTestId("chat-drop-overlay")).toBeNull();
     await waitFor(() => expect(screen.getAllByTestId("composer-attachment-chip")).toHaveLength(1));
 
     const ref = { kind: "path-file", projectId: PROJECT, rootId: `${PROJECT}-root`, path: "src/main.ts", name: "main.ts" };
     const attachment = dragData([CHAT_ATTACHMENT_DRAG_TYPE], { getData: () => JSON.stringify(ref) });
     fireEvent.dragEnter(chat, attachment);
+    flush();
     expect(screen.getByTestId("chat-drop-overlay")).toBeTruthy();
     fireEvent.drop(chat, attachment);
+    flush();
     await waitFor(() => expect(screen.getAllByTestId("composer-attachment-chip")).toHaveLength(2));
     expect(uploadAttachment).toHaveBeenCalledTimes(1);
   });
@@ -492,13 +526,69 @@ describe("ChatView surface", () => {
     const uploadAttachment = vi.fn();
     const { appStore } = mountChat({ client: { uploadAttachment } });
     appStore.actions.setSidecarStatus("disconnected");
+    flush();
     const chat = screen.getByTestId("chat-view");
     fireEvent.dragEnter(chat, dragData(["Files"]));
+    flush();
     const reason = screen.getByTestId("chat-drop-overlay").textContent ?? "";
     expect(reason).not.toContain("Drop to add to chat");
     expect(reason.trim()).not.toBe("");
     fireEvent.drop(chat, dragData(["Files"], { files: [new File(["hello"], "notes.txt")] }));
+    flush();
     expect(screen.queryByTestId("chat-drop-overlay")).toBeNull();
     expect(uploadAttachment).not.toHaveBeenCalled();
   });
+});
+
+it("remounting a deleted chat cannot rehydrate its session chrome", async () => {
+ const client = createLycaonClient({baseUrl:"http://localhost:2345",apiToken:"synthetic"});
+ const calls:string[]=[];
+ vi.stubGlobal("fetch", vi.fn(async(url:string, init: RequestInit)=>{
+   if(init.method==="DELETE")return new Response(null,{status:204});
+   calls.push(new URL(url).pathname);
+   return new Promise<Response>((_, reject)=>init.signal?.addEventListener("abort",()=>reject(init.signal?.reason instanceof Error ? init.signal.reason : new DOMException("Request aborted", "AbortError")),{once:true}));
+ }));
+ const reads = {
+   getSessionProgress:client.getSessionProgress, getSessionFindings:client.getSessionFindings,
+   getSessionQueue:client.getSessionQueue, getCoordinatorContext:client.getCoordinatorContext,
+   listSessionBackgroundProcesses:client.listSessionBackgroundProcesses, listSessionPreviews:client.listSessionPreviews,
+ };
+ try {
+   const first=mountChat({client:reads});
+   await waitFor(()=>expect(calls.length).toBe(6));
+   await client.deleteSession(SESSION);
+   first.unmount();
+   const stale=mountChat({client:reads});
+   stale.setSurfaceActive(false);stale.setSurfaceActive(true);
+   await Promise.resolve();
+   expect(calls).toHaveLength(6);
+ } finally {vi.unstubAllGlobals()}
+});
+
+
+it("keeps filmstrip and still requests with the owning chat during a delayed destination bootstrap", async () => {
+  const getSessionArtifact = vi.fn((_session:string,_id:string) => new Promise<Blob>(() => {}));
+  const { appStore, setDestination } = mountChat({ client: { getSessionArtifact } });
+  const source = appStore.state.currentSession!;
+  function rows(owner:string, ids:string[]):Message[] {
+    return [message(owner+"-user","user","Show the captures",1),
+      ...ids.map((id,index):Message=>({
+        ...message(owner+"-tool"+index,"assistant","captured",index+2),role:"tool",origin:"tool",trust_tier:"untrusted",
+        tool_result:{content:"captured",tool:"capture",visual:{id,mime:id.endsWith("strip") ? FILMSTRIP_MIME : "image/png",source:"capture"}},
+      })),
+      {...message(owner+"-reply","assistant","Here are the captures",ids.length+2),artifact_ids:ids},
+    ];
+  }
+  appStore.actions.installTranscriptBaseline(SESSION,rows(SESSION,["old-strip","old-still"]),4);
+  await waitFor(()=>expect(getSessionArtifact).toHaveBeenCalledWith(SESSION,"old-still"));
+  setDestination({session:"next", project:"project-next"});
+  await Promise.resolve();
+  await Promise.resolve();
+  const foreignBeforeLoad=getSessionArtifact.mock.calls.filter(call=>call[0]==="next"&&String(call[1]).startsWith("old-"));
+  expect(foreignBeforeLoad).toEqual([]);
+  appStore.actions.setCurrentSession({...source,id:"next",root_session_id:"next",project_id:"project-next"});
+  appStore.actions.installTranscriptBaseline("next",rows("next",["new-still"]),3);
+  await waitFor(()=>expect(getSessionArtifact).toHaveBeenCalledWith("next","new-still"));
+  expect(getSessionArtifact).toHaveBeenCalledWith(SESSION,"old-strip");
+  expect(getSessionArtifact.mock.calls.every(call=>call[0]===(String(call[1]).startsWith("old-")?SESSION:"next"))).toBe(true);
 });

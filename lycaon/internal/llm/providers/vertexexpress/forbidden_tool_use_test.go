@@ -9,7 +9,7 @@ import (
 )
 
 func TestForbiddenToolUseKeepsDeclarationsAndDisablesCalling(t *testing.T) {
-	p := vertexExpressTestProvider()
+	p := vertexExpressTestProvider(t)
 	req := modelcall.CompletionRequest{
 		Model:    "gemini-2.5-flash",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},

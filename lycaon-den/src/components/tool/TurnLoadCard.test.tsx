@@ -1,6 +1,7 @@
+import { clickAndCommit } from "../../test/tool-surface-fixture.ts";
 import { disclosureToggle, rowSpokenLabel, rowVisibleText } from "../../test/transcript-disclosure-fixture.ts";
 import { describe, expect, it } from "vitest";
-import { fireEvent, render } from "@solidjs/testing-library";
+import { render } from "@solidjs/testing-library";
 import type { TurnLoad } from "../../api/types.ts";
 import type { TurnLoadRow } from "../../chat/turnload/turn-load-rows.ts";
 import { TurnLoadCard, turnLoadToolPart } from "./TurnLoadCard.tsx";
@@ -29,7 +30,7 @@ describe("TurnLoadCard", () => {
     expect(card.dataset.tool).toBe("Bialy");
     expect(rowSpokenLabel(card)).toContain("git_commit, git_status");
     expect(rowVisibleText(card)).toContain("offered · 438 ms");
-    fireEvent.click(disclosureToggle(card));
+    clickAndCommit(disclosureToggle(card));
     expect(card.querySelector('[data-testid="activity-target"]')).toBeNull();
     expect(getByTestId("turn-load-kind").textContent).toBe("change · .86");
     expect(getByTestId("turn-load-tools").textContent).toContain("git_commit .88");
@@ -48,7 +49,7 @@ describe("TurnLoadCard", () => {
     };
     const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: warm }} layout="chat" />);
     const card = getByTestId("turn-load-card") as HTMLElement;
-    fireEvent.click(disclosureToggle(card));
+    clickAndCommit(disclosureToggle(card));
     expect(getByTestId("turn-load-tools").textContent).toBe("None");
     expect(getByTestId("turn-load-kept-tools").textContent).toBe("edit, web_search");
     expect(getByTestId("turn-load-kept-tools").textContent).not.toContain(".71");
@@ -62,7 +63,7 @@ describe("TurnLoadCard", () => {
     };
     const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: mixed }} layout="chat" />);
     const card = getByTestId("turn-load-card") as HTMLElement;
-    fireEvent.click(disclosureToggle(card));
+    clickAndCommit(disclosureToggle(card));
     expect(getByTestId("turn-load-tools").textContent).toBe("git_commit .88, git_status .91");
     expect(getByTestId("turn-load-kept-tools").textContent).toBe("page_open");
   });
@@ -71,7 +72,7 @@ describe("TurnLoadCard", () => {
     const cold: TurnLoad = { ...load, boundary: { cache: "cold", reason: "idle", idle_ms: 900_000, cold_after_ms: 360_000 } };
     const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: cold }} layout="chat" />);
     const card = getByTestId("turn-load-card") as HTMLElement;
-    fireEvent.click(disclosureToggle(card));
+    clickAndCommit(disclosureToggle(card));
     expect(getByTestId("turn-load-boundary").textContent).toBe("Cold · idle 15m 0s, past the 6m 0s the cache keeps · tools chosen again");
   });
 
@@ -81,7 +82,7 @@ it("shows the automatically preloaded skill separately from tools", () => {
   const withSkill: TurnLoad = { ...load, preloaded_skill: { name: "work-with-containers", score: 3.6 } };
   const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: withSkill }} layout="chat" />);
   const card = getByTestId("turn-load-card") as HTMLElement;
-  fireEvent.click(disclosureToggle(card));
+  clickAndCommit(disclosureToggle(card));
   expect(getByTestId("turn-load-preloaded-skill").textContent).toBe("work-with-containers · 3.60");
   expect(getByTestId("turn-load-tools").textContent).not.toContain("work-with-containers");
 });

@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 
@@ -79,6 +80,7 @@ describe("WindowControls", () => {
     const control = screen.getByTestId("window-maximize");
     expect(control.getAttribute("aria-label")).toBe("Maximize window");
     setWindowMaximizedForTests(true);
+    flush();
     expect(control.hasAttribute("data-maximized")).toBe(true);
   });
 

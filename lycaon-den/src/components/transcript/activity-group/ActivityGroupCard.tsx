@@ -1,5 +1,5 @@
 import { sessionActivityFor } from "../../../chat/session/session-activity.ts";
-import { For, Match, Switch, createEffect, onCleanup } from "solid-js";
+import { For, Match, Switch, createEffect, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ResolveProjectRoot } from "../../../api/project-path.ts";
 import type { Message, WorkerTask } from "../../../api/types.ts";
@@ -47,12 +47,12 @@ export function ActivityGroupCard(props: Props) {
     entryKey: activitySpanEnterFadeKey(props.item.key),
   }));
 
-  let cardEl: HTMLElement | undefined;
+  const [cardEl, setCardEl] = createSignal<HTMLElement>();
   const sectionEls = new Map<ActivityGroupSection, HTMLElement>();
   let prevOffsets = new Map<ActivityGroupSection, number>();
 
   const reconcileSectionOffsets = () => {
-    const root = cardEl;
+    const root = cardEl();
     if (!root) return;
     const order = props.item.sectionOrder;
     const nextOffsets = new Map<ActivityGroupSection, number>();
@@ -89,29 +89,38 @@ export function ActivityGroupCard(props: Props) {
     prevOffsets = nextOffsets;
   };
 
-  createEffect(() => {
-    const order = props.item.sectionOrder;
-    const cleanups: (() => void)[] = [];
-    const root = cardEl;
-    if (root) {
+  createEffect(
+    () => ({
+      root: cardEl(),
+      order: props.item.sectionOrder,
+      stream: viewport?.stream(),
+      following: viewport?.following(),
+    }),
+    ({ root, order }) => {
+      if (!root) return;
+      sectionEls.clear();
+      for (const element of root.children) {
+        if (!(element instanceof HTMLElement)) continue;
+        const section = order.find((name) => element.dataset.activityGroupSection === name);
+        if (section) sectionEls.set(section, element);
+      }
       root.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, reconcileSectionOffsets);
-      cleanups.push(() => root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, reconcileSectionOffsets));
-    }
-    for (const section of order) {
-      const el = sectionEls.get(section);
-      if (el) cleanups.push(observeSharedContentBox(el, reconcileSectionOffsets));
-    }
-    reconcileSectionOffsets();
-    onCleanup(() => {
-      for (const stop of cleanups) stop();
-    });
-  });
+      const cleanups = [...sectionEls.values()].map((element) =>
+        observeSharedContentBox(element, reconcileSectionOffsets),
+      );
+      untrack(reconcileSectionOffsets, false);
+      return () => {
+        root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, reconcileSectionOffsets);
+        for (const stop of cleanups) stop();
+      };
+    },
+  );
 
   const showActivity = (toolCallId: string, path?: string) => {
     const sid = props.sessionId?.trim();
     if (!sid || !toolCallId.trim()) return;
     void revealChicklet(
-      () => cardEl?.closest<HTMLElement>(".den-chat-stream") ?? null,
+      () => cardEl()?.closest<HTMLElement>(".den-chat-stream") ?? null,
       {
         sessionId: sid,
         anchor: {
@@ -127,7 +136,7 @@ export function ActivityGroupCard(props: Props) {
   return (
     <section
       ref={(el) => {
-        cardEl = el;
+        setCardEl(el);
         bindTranscriptEntry(el);
       }}
       class="den-activity-group den-transcript-card"
@@ -137,12 +146,6 @@ export function ActivityGroupCard(props: Props) {
       <For each={props.item.sectionOrder}>
         {(section) => (
           <div
-            ref={(el) => {
-              sectionEls.set(section, el);
-              onCleanup(() => {
-                if (sectionEls.get(section) === el) sectionEls.delete(section);
-              });
-            }}
             class="den-activity-group-section"
             data-activity-group-section={section}
           >

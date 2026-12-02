@@ -133,7 +133,7 @@ func RegisterViewVideoTool(reg *tools.DefaultRegistry, deps page.ViewVideoDeps) 
 }
 
 // RegisterPageSessionTools registers page_open / page_act / page_snapshot / page_close.
-func RegisterPageSessionTools(reg *tools.DefaultRegistry, pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.Registry, live page.LivePreview) error {
+func RegisterPageSessionTools(reg *tools.DefaultRegistry, pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.Registry, live page.LivePreview, objectives ...progress.Store) error {
 	if reg == nil {
 		return fmt.Errorf("registry required")
 	}
@@ -146,7 +146,7 @@ func RegisterPageSessionTools(reg *tools.DefaultRegistry, pool *browser.Pool, pa
 	if err := reg.Register(page.OpenToolName, page.OpenHandler(pool, pages, bg, live)); err != nil {
 		return err
 	}
-	if err := reg.Register(page.ActToolName, page.ActHandler(pages, live)); err != nil {
+	if err := reg.Register(page.ActToolName, page.ActHandler(pages, live, objectives...)); err != nil {
 		return err
 	}
 	if err := reg.Register(page.SnapshotToolName, page.SnapshotHandler(pages, live)); err != nil {

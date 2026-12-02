@@ -1,4 +1,5 @@
-import { Show, createMemo, createSignal, onCleanup, type Accessor, type ComponentProps } from "solid-js";
+import { Show, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
 import { createPreparation } from "../../ui/presentation.ts";
 import { PresentationProvider, usePresentationParticipant } from "../../ui/presentation-context.tsx";
@@ -43,7 +44,7 @@ export function createFilesWorkspaceWalk(options: {
     if (step.kind !== "effect") return { step, comparison: null, selectionRevision: record.selectionRevision };
     if (!record.comparison) return null;
     return { step, comparison: record.comparison, selectionRevision: record.selectionRevision };
-  }, null, {
+  }, {
     equals: (before, after) => before === after || !!(before && after &&
       before.step.key === after.step.key && before.comparison === after.comparison &&
       before.selectionRevision === after.selectionRevision),

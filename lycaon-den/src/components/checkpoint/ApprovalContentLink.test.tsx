@@ -1,6 +1,6 @@
 import { fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { ApprovalContentLink, ApprovalContentProvider } from "./ApprovalContentLink.tsx";
 import { registerOpenFilesSurfaceSink, resetOpenFilesSurfaceForTests } from "../../platform/navigation/open-files-surface.ts";
 
@@ -23,6 +23,7 @@ it("builds complete approval text only on opening and uses the current checkpoin
     content:{kind:"inline",text:"Complete target list\n".repeat(1000)},
   }});
   setCheckpointId("second");
+  flush();
   fireEvent.click(view.getByRole("button", {name:"Approval details in Files"}));
   expect(sink.mock.lastCall?.[0].document.checkpointId).toBe("second");
 });

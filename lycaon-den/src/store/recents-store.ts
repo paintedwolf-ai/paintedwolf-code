@@ -1,4 +1,4 @@
-import { createStore } from "solid-js/store";
+import { createStore, snapshot } from "solid-js";
 import {
   DEFAULT_SESSION_TITLE,
   RECENTS_CAP,
@@ -123,24 +123,41 @@ export function filterOutProjectRecents(
 }
 
 export function createRecentsStore() {
-  const [state, setState] = createStore<RecentsStoreState>({
+  const [view, publish] = createStore<RecentsStoreState>({
     recents: [],
     loaded: false,
   });
+
+  // Rapid session actions and persistence use the current list before the view flushes.
+  const state: RecentsStoreState = {
+    get recents() {
+      void view.recents;
+      return snapshot(view).recents;
+    },
+    get loaded() {
+      void view.loaded;
+      return snapshot(view).loaded;
+    },
+  };
 
   const api = {
     state,
     async load() {
       const doc = await loadSharedAppState();
-      setState({ recents: doc.recents, loaded: true });
+      publish((draft) => {
+        draft.recents = doc.recents;
+        draft.loaded = true;
+      });
     },
     async registerSession(entry: RecentSessionInput) {
-      setState("recents", registerRecent(state.recents, entry));
-      await persistAppState({ recents: state.recents });
+      const recents = registerRecent(state.recents, entry);
+      publish((draft) => { draft.recents = recents; });
+      await persistAppState({ recents });
     },
     async recordSessionActivity(entry: RecentSessionInput) {
-      setState("recents", recordRecentActivity(state.recents, entry));
-      await persistAppState({ recents: state.recents });
+      const recents = recordRecentActivity(state.recents, entry);
+      publish((draft) => { draft.recents = recents; });
+      await persistAppState({ recents });
     },
     async removeRecent(input: { projectId: string; sessionId: string }) {
       const recents = filterOutRecent(
@@ -148,16 +165,16 @@ export function createRecentsStore() {
         input.projectId,
         input.sessionId,
       );
-      setState("recents", recents);
+      publish((draft) => { draft.recents = recents; });
       await persistAppState({ recents });
     },
     async replaceRecents(recents: RecentSession[]) {
-      setState("recents", recents);
+      publish((draft) => { draft.recents = recents; });
       await persistAppState({ recents });
     },
     async removeRecentsForProject(projectId: string) {
       const recents = filterOutProjectRecents(state.recents, projectId);
-      setState("recents", recents);
+      publish((draft) => { draft.recents = recents; });
       await persistAppState({ recents });
     },
   };

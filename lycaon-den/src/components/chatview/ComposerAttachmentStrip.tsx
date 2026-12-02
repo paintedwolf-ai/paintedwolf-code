@@ -72,8 +72,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
           <For each={props.visiblePastedTextUploads}>
             {(upload) => (
               <li
-                class="den-composer-chip"
-                classList={{ "den-composer-chip--reject": upload.status === "failed" }}
+                class={["den-composer-chip", { "den-composer-chip--reject": upload.status === "failed" }]}
                 data-testid="composer-pasted-text-upload"
                 data-kind="text"
                 aria-busy={upload.status === "uploading" ? "true" : undefined}
@@ -115,8 +114,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
           <For each={props.attachments}>
             {(att) => (
               <li
-                class="den-composer-chip"
-                classList={{ "den-composer-chip--reject": att.kind === "reject" }}
+                class={["den-composer-chip", { "den-composer-chip--reject": att.kind === "reject" }]}
                 data-testid="composer-attachment-chip"
                 data-kind={att.kind}
                 data-reject-code={att.kind === "reject" ? (att.rejectCode ?? "") : ""}
@@ -186,12 +184,11 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
                 type="button"
                 role="option"
                 tabindex={-1}
-                aria-selected={index() === props.activeSlashSuggestion}
-                class="den-composer-slash-suggestion"
-                classList={{
+                aria-selected={index() === props.activeSlashSuggestion ? "true" : "false"}
+                class={["den-composer-slash-suggestion", {
                   "den-composer-slash-suggestion--active":
                     index() === props.activeSlashSuggestion,
-                }}
+                }]}
                 data-testid={`composer-slash-${row.trigger.slice(1)}`}
                 onMouseEnter={() => props.onSelectSlashIndex(index())}
                 onClick={() => props.onApplySlashSuggestion(row.trigger)}

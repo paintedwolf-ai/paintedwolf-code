@@ -8,6 +8,7 @@ import { selectSessionNotices } from "../notices/notice-select.ts";
 import { resetTurnOutcomesForTests, sessionIdleDisposition } from "../chat/recovery/turn-outcome.ts";
 import { resetSessionEventRevisions, subscribeEvents, type EventSubscription } from "./events.ts";
 import type { LLMCallEvent, SessionEvent, SessionHostError } from "./types.ts";
+import { createLycaonClient } from "./client-impl.ts";
 import { LycaonApiError } from "./http.ts";
 import { refreshSessionSnapshot } from "./session-snapshot-refresh.ts";
 import { beginSessionModeAdmission, sessionModeView } from "../chat/session/session-mode-state.ts";
@@ -85,18 +86,25 @@ async function deliver(
     markEnqueued();
     await new Promise<never>(() => {});
   }
+  const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "fixture" };
   const subscription = subscribeEvents(
-    { baseUrl: "http://127.0.0.1:8787", apiToken: "fixture" }, projectId,
+    connection, projectId,
     { session: handler },
     { appStore: store, storeActions: store.actions, onInvalidate: invalidate, onReconcile: reconcile, connect },
   );
   subscriptions.push(subscription);
   await enqueued;
   if (flush) await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  return { handler, invalidate, subscription, reconcile };
+  return { handler, invalidate, subscription, reconcile, connection };
 }
 
 describe("session event revision ordering", () => {
+  it("retires transport interest in a second window receiving the deletion event", async () => {
+    const {store} = setup();
+    const {connection} = await deliver(store,[{revision:2,data:{action:"deleted"}}]);
+    await expect(createLycaonClient(connection).markSessionSeen(sessionId)).rejects.toMatchObject({name:"AbortError"});
+  });
+
   it("applies delayed authority fields after a newer lifecycle-only event", async () => {
     const { store } = setup("agent", false);
     await deliver(store, [

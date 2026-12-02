@@ -2,6 +2,8 @@ package sourcecatalog
 
 import (
 	"context"
+	"errors"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"log/slog"
 	"path"
 	"time"
@@ -130,17 +132,21 @@ func (s *indexStore) runInventory(ctx context.Context) {
 	delay := time.Second
 	initial := true
 	wake := s.inventory.wake
+	var capacity <-chan struct{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-wake:
 		case <-retry.C:
+		case <-capacity:
 		}
 		s.mu.Lock()
 		s.inventory.running = true
 		s.mu.Unlock()
 		started := time.Now()
+		before := structuralOpportunity()
+		capacity = nil
 		err := s.inventoryPass(ctx)
 		s.mu.Lock()
 		s.inventory.running = false
@@ -157,10 +163,17 @@ func (s *indexStore) runInventory(ctx context.Context) {
 		}
 		if err != nil {
 			slog.WarnContext(ctx, "Source inventory failed", "root", s.root.ID, "error", err)
-			// New changes remain queued until the failed pass can retry.
-			wake = nil
-			retry.Reset(delay)
-			delay = min(30*time.Second, delay*2)
+			if errors.Is(err, scratch.ErrCatalogCapacity) {
+				s.requestPressureCompaction(ctx)
+				// Source invalidation may make an unchanged oversized copy smaller.
+				retry.Stop()
+				wake = s.inventory.wake
+				capacity = capacityOpportunity(err, before)
+			} else {
+				wake = nil
+				retry.Reset(delay)
+				delay = min(30*time.Second, delay*2)
+			}
 		} else {
 			retry.Stop()
 			wake = s.inventory.wake
@@ -251,8 +264,5 @@ func (s *indexStore) inventoryPass(ctx context.Context) error {
 func (w *inventoryWork) requeueFull() {
 	w.dirty = map[string]struct{}{".": {}}
 	w.full = true
-	select {
-	case w.wake <- struct{}{}:
-	default:
-	}
+
 }

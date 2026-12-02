@@ -219,7 +219,7 @@ func (l ExternalStages) Installed(name string, environment []string) bool {
 
 // programEnvironment uses the external launch environment for shell expansion.
 func programEnvironment(tc tools.ToolContext) ([]string, error) {
-	confinement, _ := confine.DefaultConfinement(hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tc, nil)))
+	confinement, _ := confine.ConfinementFor(hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tc, nil)), "command_review")
 	launch := agentCommandLaunch(tc, "command", confinement, nil, "")
 	opts, err := lycexec.AgentLaunchOptions(launch, "", nil, tc.Host.HostResourcePathExtra)
 	if err != nil {

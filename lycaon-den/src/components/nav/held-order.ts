@@ -24,22 +24,29 @@ export function createHeldOrder<T>(
   arrivesInPlace: (entry: HeldEntry<T>) => boolean = () => false,
 ): HeldOrder<T> {
   const [epoch, setEpoch] = createSignal(0);
-  let held: HeldEntry<T>[] | null = null;
+  let held: readonly HeldEntry<T>[] | undefined;
+  let lastUnheld: readonly HeldEntry<T>[] | undefined;
+  let rebasing = false;
 
   const presented = createMemo((): readonly HeldEntry<T>[] => {
     epoch();
     const fresh = source();
     if (!holding()) {
-      held = null;
+      held = undefined;
+      lastUnheld = fresh;
+      rebasing = false;
       return fresh;
     }
-    if (held === null) {
-      held = [...fresh];
+    if (rebasing) {
+      rebasing = false;
+      held = fresh;
       return fresh;
     }
+    // A hold and a reorder can arrive in the same commit. Freeze what was visible.
+    const baseline = held ?? lastUnheld ?? fresh;
     const freshByKey = new Map(fresh.map((entry) => [entry.key, entry]));
     const next: HeldEntry<T>[] = [];
-    for (const entry of held) {
+    for (const entry of baseline) {
       const update = freshByKey.get(entry.key);
       if (update) next.push({ ...entry, item: update.item });
     }
@@ -72,7 +79,7 @@ export function createHeldOrder<T>(
   return {
     presented,
     rebase: () => {
-      held = null;
+      rebasing = true;
       setEpoch((n) => n + 1);
     },
   };

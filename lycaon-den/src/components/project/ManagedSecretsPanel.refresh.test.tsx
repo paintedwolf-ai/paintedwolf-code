@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type { ManagedSecret, ManagedSecretUseList } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -32,6 +32,7 @@ describe("managed secret refresh boundaries", () => {
     fireEvent.click(await screen.findByTestId(`managed-secret-${id}`));
     await screen.findByTestId("managed-secret-card");
     setPresence("idle");
+    flush();
     current = { ...secret, use_count: 6, last_used_at: "2026-09-01T11:00:00Z" };
     setPresence("active");
     await waitFor(() => expect(screen.getByTestId("managed-secret-card").textContent).toContain("6 uses"));

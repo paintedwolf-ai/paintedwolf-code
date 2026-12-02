@@ -27,7 +27,8 @@ type WorkflowObligations interface {
 	HostObligationHoldKinds(context.Context, string) []string
 }
 type LoopDeps struct {
-	RunPrompt            func(ctx context.Context, sessionID string) (*promptresult.Result, error)
+	DetachDispatch       func(context.Context) context.Context
+	RunPrompt            func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
 	RunWaitResume        func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
 	GetSession           func(ctx context.Context, sessionID string) (*api.Session, error)
 	Limits               func(context.Context, *api.Session) settings.SessionLimits

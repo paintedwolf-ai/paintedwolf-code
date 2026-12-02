@@ -51,14 +51,15 @@ func (s *Handler) ListProviders(w http.ResponseWriter, r *http.Request) {
 // providerFields are the writable fields create and update share; raw tells an
 // omitted field from an explicit empty value.
 type providerFields struct {
-	kind                string
-	label               string
-	baseURL             string
-	apiKeyEnv           string
-	requiresAPIKey      *bool
-	secretScreenTrusted *bool
-	models              []wire.ProviderModelConfig
-	raw                 map[string]json.RawMessage
+	maxConcurrentRequests *int
+	kind                  string
+	label                 string
+	baseURL               string
+	apiKeyEnv             string
+	requiresAPIKey        *bool
+	secretScreenTrusted   *bool
+	models                []wire.ProviderModelConfig
+	raw                   map[string]json.RawMessage
 }
 
 func (f providerFields) reset(key string) bool {
@@ -99,7 +100,8 @@ func (s *Handler) CreateProvider(w http.ResponseWriter, r *http.Request) {
 		kind = id
 	}
 	s.writeProvider(w, r, id, llm.CatalogEntry{}, false, providerFields{
-		kind: kind, label: req.Label, baseURL: req.BaseURL, apiKeyEnv: req.APIKeyEnv,
+		maxConcurrentRequests: req.MaxConcurrentRequests,
+		kind:                  kind, label: req.Label, baseURL: req.BaseURL, apiKeyEnv: req.APIKeyEnv,
 		requiresAPIKey: req.RequiresAPIKey, secretScreenTrusted: req.SecretScreenTrusted,
 		models: req.Models, raw: raw,
 	})
@@ -120,7 +122,8 @@ func (s *Handler) UpdateProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeProvider(w, r, id, existing, true, providerFields{
-		kind: existing.Kind, label: providerPatchString(req.Label), baseURL: providerPatchString(req.BaseURL), apiKeyEnv: providerPatchString(req.APIKeyEnv),
+		maxConcurrentRequests: req.MaxConcurrentRequests,
+		kind:                  existing.Kind, label: providerPatchString(req.Label), baseURL: providerPatchString(req.BaseURL), apiKeyEnv: providerPatchString(req.APIKeyEnv),
 		requiresAPIKey: req.RequiresAPIKey, secretScreenTrusted: req.SecretScreenTrusted,
 		models: req.Models, raw: raw,
 	})
@@ -232,18 +235,28 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 		httpRetryOverride = &cloned
 	}
 
+	maxConcurrent := existing.MaxConcurrentRequests
+	if f.sent("max_concurrent_requests") {
+		maxConcurrent = f.maxConcurrentRequests
+		if maxConcurrent != nil && *maxConcurrent < 1 {
+			s.rejectProviderField(w, "max_concurrent_requests", "must be positive")
+			return
+		}
+	}
 	entry := llm.ProviderEntry{
-		ID:                id,
-		Kind:              kind,
-		Label:             label,
-		BaseURL:           baseURL,
-		EndpointStyle:     endpointStyle,
-		APIKeyEnv:         apiKeyEnv,
-		RequiresAPIKey:    requiresAPIKey,
-		Models:            models,
-		HTTPRetryOverride: httpRetryOverride,
-		RejectionReasons:  existing.LocalRejectionReasons(),
-		ReasoningWire:     existing.LocalReasoningWire(),
+		MaxConcurrentRequests:       maxConcurrent,
+		ID:                          id,
+		Kind:                        kind,
+		Label:                       label,
+		BaseURL:                     baseURL,
+		EndpointStyle:               endpointStyle,
+		APIKeyEnv:                   apiKeyEnv,
+		RequiresAPIKey:              requiresAPIKey,
+		Models:                      models,
+		HTTPRetryOverride:           httpRetryOverride,
+		RejectionReasons:            existing.LocalRejectionReasons(),
+		ReasoningWire:               existing.LocalReasoningWire(),
+		AdaptiveOrchestrationEffort: existing.LocalAdaptiveOrchestrationEffort,
 	}
 	trust, operation, err := s.providerSecretScreenTrust(entry, existing, f.sent("secret_screen_trusted"), f.secretScreenTrusted)
 	if err != nil {

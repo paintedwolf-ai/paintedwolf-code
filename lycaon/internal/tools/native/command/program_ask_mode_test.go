@@ -118,7 +118,7 @@ func TestAskProgramAdmitsReadPipelinesAndRefusesWritesCurlAndExternal(t *testing
 	}
 
 	for _, cmd := range []string{
-		"printf 'mutated\n' | tee src/out.txt",
+		"cat src/notes.txt | tee src/out.txt",
 		"mkdir src/newdir",
 		"rm src/notes.txt",
 		"sed -i 's/beta/delta/' src/notes.txt",

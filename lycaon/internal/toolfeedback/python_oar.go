@@ -49,34 +49,8 @@ func publishPythonOARFacts(gc *oar.GuardContext, tr *toolrejection.ToolReject) {
 	}
 }
 
-// needsPythonOARRecovery scopes PY05 OAR fact enrichment strictly to python
-// invocations, PYTHON_TOOL_REQUIRED, or command invocations at Python/HTTP/
-// workspace-effect boundaries. Unrelated tools (write, edit, read, etc.) are
-// never matched on shared codes.
 func needsPythonOARRecovery(gc *oar.GuardContext, tr *toolrejection.ToolReject) bool {
-	if gc == nil || tr == nil {
-		return false
-	}
-	tool := strings.TrimSpace(gc.Invocation.Tool)
-	code := pythonruntime.StopCode(strings.TrimSpace(tr.Code))
-	if code == pythonevidence.StopPythonToolRequired {
-		return true
-	}
-	if tool == "python" {
-		return true
-	}
-	if tool != "command" {
-		return false
-	}
-	switch code {
-	case pythonruntime.StopEffectNotAllowed,
-		pythonruntime.StopRevisionConflict,
-		pythonevidence.StopHTTPHostDenied,
-		pythonevidence.StopWritePathDenied:
-		return true
-	default:
-		return false
-	}
+	return gc != nil && tr != nil && gc.Invocation.Tool == "python"
 }
 
 // isReadOnlyPosture determines read-only posture strictly from resolved

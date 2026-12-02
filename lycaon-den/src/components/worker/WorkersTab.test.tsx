@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { at } from "../../test/at.ts";
 import { assertNamedControl } from "../../test/controls.ts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { WorkersTab } from "./WorkersTab.tsx";
 import type { WorkerTask } from "../../api/types.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
@@ -167,7 +167,7 @@ describe("WorkersTab", () => {
     expect(onCancel).not.toHaveBeenCalled();
 
     // Re-enable after the busy signal clears; a click now fires onCancel.
-    setBusy(null);
+    flush(() => setBusy(null));
     expect(cancelBtn.disabled).toBe(false);
     expect(cancelBtn.classList.contains("den-workers-tab-cancel--busy")).toBe(false);
     fireEvent.click(cancelBtn);
@@ -243,7 +243,7 @@ describe("WorkersTab", () => {
     const row = at(screen.getAllByTestId("workers-tab-row"), 0);
     const select = row.querySelector(".den-workers-tab-select");
     if (!select) throw new Error("worker row has no select target");
-    fireEvent.click(select);
+    flush(() => fireEvent.click(select));
     expect(row.classList.contains("den-workers-tab-row--ack")).toBe(true);
   });
   it("shows rounds and tool calls as separate chips on a row", () => {

@@ -1,4 +1,5 @@
-import { For, Show, createEffect, on, type JSX } from "solid-js";
+import { For, Show, createEffect, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { BriefingEvidenceRef, BriefingSnapshot, BriefingSummarySection } from "../api/types.ts";
 import { announce } from "../platform/interaction/announcer.tsx";
 import { briefingCopy } from "./briefing-copy.ts";
@@ -62,7 +63,7 @@ export function BriefingInline(props: { text: string }) {
 
 /** Text that arrives while watched fades in once; code spans keep their style throughout. */
 function ArrivingText(props: { text: string; onceKey: string }) {
-  const fade = claimSummaryFade(props.onceKey);
+  const fade = claimSummaryFade(untrack(() => props.onceKey));
   return <span class={fade ? SUMMARY_FADE_CLASS : undefined}><BriefingInline text={props.text} /></span>;
 }
 
@@ -85,9 +86,12 @@ export function BriefingSummary(props: Props) {
   const disclaimer = () => props.disclaimer ?? briefingCopy.disclaimer;
   const watched = new Set<string>();
   const onceKey = (id: string) => `${props.recordId ?? ""}\0${id}`;
-  createEffect(on(() => props.sections.some((section) => section.text === undefined), (waiting, was) => {
-    if (waiting && !was) announce(briefingCopy.waiting);
-  }));
+  createEffect(
+    () => props.sections.some((section) => section.text === undefined),
+    (waiting) => {
+      if (waiting) announce(briefingCopy.waiting);
+    },
+  );
   return (
     <div class={`den-briefing-summary ${props.class ?? ""}`} data-testid={props["data-testid"] ?? "briefing-summary"}>
       <For each={props.sections}>

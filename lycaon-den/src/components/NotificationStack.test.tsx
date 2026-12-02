@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@solidjs/testing-library";
+import { flush } from "solid-js";
+import { cleanup, render, screen, within } from "@solidjs/testing-library";
 import { assertNamedControl } from "../test/controls.ts";
 import { APP_SCOPE, projectScope, type NoticeScope } from "../notices/notice-scope.ts";
 import { createNoticeStore } from "../notices/notice-store.ts";
 import { NotificationStack } from "./NotificationStack.tsx";
 
-afterEach(() => {
-  document.body.replaceChildren();
-});
+afterEach(cleanup);
 
 function publish(
   store: ReturnType<typeof createNoticeStore>,
@@ -89,6 +88,7 @@ describe("NotificationStack", () => {
     expect(within(group).getByText("Nothing was enabled.")).toBeTruthy();
     expect(within(group).getByText("Review the updated project settings.")).toBeTruthy();
     assertNamedControl(within(group).getByTestId("system-nudge-dismiss"), "button").click();
+    flush();
     expect(screen.queryByTestId("notification-stack")).toBeNull();
   });
 
@@ -105,6 +105,7 @@ describe("NotificationStack", () => {
     );
     expect(appOne).toBeDefined();
     assertNamedControl(within(appOne!).getByTestId("notice-dismiss"), "button").click();
+    flush();
 
     expect(screen.queryByText("App one")).toBeNull();
     expect(screen.getByText("App two")).toBeTruthy();

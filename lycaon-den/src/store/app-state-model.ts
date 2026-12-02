@@ -309,7 +309,10 @@ export type AppStoreActions = {
   restoreSessionChatSnapshot: (snapshot: SessionChatSnapshot) => void;
 };
 
+export type CodeScanSubscription = (receive: (event: CodeScanEvent) => void) => () => void;
+
 export type AppStore = {
   state: AppState;
   actions: AppStoreActions;
+  subscribeCodeScans?: CodeScanSubscription;
 };

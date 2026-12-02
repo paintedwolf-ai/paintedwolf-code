@@ -19,7 +19,7 @@ export function ProjectSettingsOverrideControl(props: Props) {
     <div
       class="den-project-override-card"
       data-testid="project-settings-override"
-      data-enabled={props.enabled}
+      data-enabled={props.enabled ? "true" : "false"}
     >
       <div class="den-project-override-copy">
         <strong class="den-project-override-title">
@@ -42,7 +42,11 @@ export function ProjectSettingsOverrideControl(props: Props) {
         checked={props.enabled}
         disabled={props.disabled}
         data-testid="project-override-toggle"
-        onChange={(e) => props.onChange(e.currentTarget.checked)}
+        onChange={(event) => {
+          const requested = event.currentTarget.checked;
+          event.currentTarget.checked = props.enabled;
+          props.onChange(requested);
+        }}
       >
         {PROJECT_SETTINGS_OVERLAY_COPY.overrideToggleLabel}
       </DenCheckbox>

@@ -5,7 +5,13 @@ import { major as semverMajor, valid as validSemver } from "semver";
 import { API_CONTRACT_VERSION } from "../../api/operations.generated.ts";
 import type { HostCapability, HostInfo } from "../../api/types.ts";
 
-const [hostInfo, setHostInfo] = createSignal<HostInfo | null>(null);
+const [observedHostInfo, publishHostInfo] = createSignal<HostInfo | null>(null);
+let currentHostInfo: HostInfo | null = null;
+
+function setHostInfo(info: HostInfo | null): void {
+  currentHostInfo = info;
+  publishHostInfo(info);
+}
 
 // Kept across disconnects so reconnecting to a different install is recognized.
 let lastHostId: string | null = null;
@@ -18,17 +24,19 @@ export type HostInfoNote = {
 
 /** Last handshake read from the connected host. */
 export function hostIdentity(): HostInfo | null {
-  return hostInfo();
+  // A handshake updates decisions immediately and publishes the change to views.
+  void observedHostInfo();
+  return currentHostInfo;
 }
 
 /** True only when `personId` names the authenticated caller. */
 export function isCallerPerson(personId: string | null | undefined): boolean {
-  const caller = hostInfo()?.caller.id;
+  const caller = hostIdentity()?.caller.id;
   return Boolean(caller) && personId === caller;
 }
 
 function hostHasCapability(capability: HostCapability): boolean {
-  return hostInfo()?.capabilities.includes(capability) ?? false;
+  return hostIdentity()?.capabilities.includes(capability) ?? false;
 }
 
 /** Host paths, the file manager, native pickers, and local editors require this. */
@@ -52,7 +60,7 @@ export function contractCompatible(
 
 /** Connected host with an incompatible contract version. */
 export function incompatibleHost(): HostInfo | null {
-  const info = hostInfo();
+  const info = hostIdentity();
   return info && !contractCompatible(info.contract_version) ? info : null;
 }
 

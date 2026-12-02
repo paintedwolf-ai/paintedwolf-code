@@ -1,4 +1,4 @@
-import { Index, Show } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type {
   ModelPolicy,
   ModelRef,
@@ -40,6 +40,7 @@ type Props = {
 export function ModelPolicyPanel(props: Props) {
   const projectLocal = () => props.projectLocal === true;
   const showAll = () => showAllModelsPref();
+  const poolSlots = createMemo(() => Array.from({ length: props.policy.agent_pool.models.length }, (_, index) => index));
 
   const hasAssignableModels = () =>
     modelAssignmentOptions(props.providers).length > 0 ||
@@ -165,8 +166,8 @@ export function ModelPolicyPanel(props: Props) {
                     <span />
                   </div>
                 </li>
-                <Index each={props.policy.agent_pool.models}>
-                  {(ref, index) => (
+                <For each={poolSlots()}>
+                  {(index) => (
                     <li>
                       <div class="den-settings-rules-row">
                         <ModelSlotPicker
@@ -176,7 +177,7 @@ export function ModelPolicyPanel(props: Props) {
                           providers={props.providers}
                           roleSlot="agent_pool"
                           showAllModels={showAll()}
-                          value={ref()}
+                          value={props.policy.agent_pool.models[index] ?? { provider_id: "", model: "" }}
                           onChange={(r) => setPoolRow(index, r)}
                           data-testid={`pool-model-${index}`}
                         />
@@ -193,7 +194,7 @@ export function ModelPolicyPanel(props: Props) {
                       </div>
                     </li>
                   )}
-                </Index>
+                </For>
               </ul>
               <div class="den-settings-actions">
                 <DenButton

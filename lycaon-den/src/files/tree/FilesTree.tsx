@@ -18,7 +18,7 @@ import {
 
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 
-import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, onCleanup, untrack } from "solid-js";
 import type { SourceChange } from "../../api/types.ts";
 import { scrollportMotionForHost } from "../../platform/scrolling/scrollport-motion.ts";
 import { type ContextMenuAnchor } from "../../components/ContextMenu.tsx";
@@ -220,9 +220,10 @@ export function FilesTree(props: FilesTreeProps) {
   });
   createEffect(() => {
     const view = sourceView();
-    const id = presentedTree().presentation?.id;
-    if (view && id && view.state()?.id === presentedTree().presentation?.state?.id) onCleanup(view.retainPresentation(id));
-  });
+    const presentation = presentedTree().presentation;
+    const id = presentation?.id;
+    return view && id && view.state()?.id === presentation?.state?.id ? { view, id } : undefined;
+  }, (retained) => retained?.view.retainPresentation(retained.id));
   const modelForPresentation = (presentation: TreePresentation | undefined) => {
     if (!presentation?.frames.length && presentation?.state?.extent.rows !== 0) return buildKnownRootsModel(props.roots);
     const roots = [...(presentation?.state?.roots ?? props.roots), ...(presentation?.state?.outside_locations ?? [])];
@@ -284,9 +285,9 @@ export function FilesTree(props: FilesTreeProps) {
   // A position whose page is missing keeps its last row while input or a destination is live.
   const renderedRows = createMemo<Map<string, RenderedRow<DisplayRow>>>(previous => {
     const model = displayModel();
-    return renderWindowRows(virtualRows(), index => model.rowAt(index), displayRowIdentity, previous,
+    return renderWindowRows(virtualRows(), index => model.rowAt(index), displayRowIdentity, previous ?? new Map(),
       scrollActive() || preparingNavigation());
-  }, new Map());
+  });
 
   const treeTabStop = createMemo(() => {
     const preferred = preferredTreeFocus();
@@ -325,7 +326,7 @@ export function FilesTree(props: FilesTreeProps) {
   let pendingRebase: { key: string; intent: string; start: number; end: number; abort: AbortController } | undefined;
   const cancelRebase = () => { pendingRebase?.abort.abort(); pendingRebase = undefined; };
   onCleanup(cancelRebase);
-  createEffect(() => { if (!surfaceLive()) cancelRebase(); });
+  createEffect(surfaceLive, (live) => { if (!live) cancelRebase(); });
   const projectionIdentity = createMemo(() => { const current = state(); return current ? `${current.id}:${current.projection_revision}` : ""; });
   const presentedIdentity = createMemo(() => {
     const presented = presentedTree().presentation?.state;
@@ -335,14 +336,18 @@ export function FilesTree(props: FilesTreeProps) {
   const [gestureVersion, setGestureVersion] = createSignal(0);
 
   // Publish complete coordinates between direct scroll gestures.
-  createEffect(() => {
-    const view = sourceView();
-    projectionIdentity();
-    virtualWindow();
-    gestureVersion();
-    const previous = presentedTree().presentation;
-    const current = untrack(state);
-    if (!view || !current || !surfaceLive() || preparingNavigation()) return;
+  createEffect(() => ({
+    view: sourceView(),
+    projection: projectionIdentity(),
+    window: virtualWindow(),
+    gesture: gestureVersion(),
+    previous: presentedTree().presentation,
+    current: untrack(state),
+    live: surfaceLive(),
+    preparing: preparingNavigation(),
+    height: virtualViewportHeight(),
+  }), ({ view, previous, current, live, preparing, height }) => {
+    if (!view || !current || !live || preparing) return;
     if (!previous?.state || previous.state.id !== current.id) return;
     const viewport = scrollEl ?? resolveScrollEl();
     if (!viewport) return;
@@ -357,7 +362,7 @@ export function FilesTree(props: FilesTreeProps) {
     const intent = `${current.id}:${current.intent_revision}`;
     const key = `${intent}:${current.projection_revision}:${logicalOffset}`;
     if (pendingRebase?.intent === intent && (pendingRebase.key === key ||
-      (logicalOffset >= pendingRebase.start && logicalOffset + virtualViewportHeight() <= pendingRebase.end))) return;
+      (logicalOffset >= pendingRebase.start && logicalOffset + height <= pendingRebase.end))) return;
     const abort = new AbortController();
     const anchor = untrack(() => {
       if (props.retainPresentation || restoration.pendingScroll != null) return null;
@@ -368,11 +373,11 @@ export function FilesTree(props: FilesTreeProps) {
     });
     if (!anchor) { cancelRebase(); return; }
     cancelRebase();
-    const leading = treeViewportLeadingRows(anchor.before, Math.ceil(virtualViewportHeight() / FILES_TREE_ROW_HEIGHT_PX));
+    const leading = treeViewportLeadingRows(anchor.before, Math.ceil(height / FILES_TREE_ROW_HEIGHT_PX));
     const start = Math.max(0, Math.floor(logicalOffset / FILES_TREE_ROW_HEIGHT_PX) - leading) * FILES_TREE_ROW_HEIGHT_PX;
     pendingRebase = { key, intent, start, end: start + 200 * FILES_TREE_ROW_HEIGHT_PX, abort };
     const navigation = treeSource.navigationGeneration();
-    void view.viewport(anchor, Math.ceil(virtualViewportHeight() / FILES_TREE_ROW_HEIGHT_PX), abort.signal).then(({ frame, start }) => {
+    void view.viewport(anchor, Math.ceil(height / FILES_TREE_ROW_HEIGHT_PX), abort.signal).then(({ frame, start }) => {
       // Superseded frames cannot reposition the viewport.
       if (abort.signal.aborted || sourceView() !== view || !surfaceLive() || navigation !== treeSource.navigationGeneration() || !view.presentation().frames.includes(frame)) return;
       const el = scrollEl ?? resolveScrollEl();
@@ -385,12 +390,12 @@ export function FilesTree(props: FilesTreeProps) {
       const visible = Math.ceil(virtualViewportHeight() / FILES_TREE_ROW_HEIGHT_PX);
       const context = treeLayoutRange(destination, destination + visible, frame.extent.rows);
       if (destination < 0 || !treeFramesCover(view.presentation().frames, context.start, context.end)) return;
-      const physical = batch(() => {
-        setPositionedFrame(frame);
-        const model = displayModel();
-        return layoutViewport(model.displayIndex(destination) * FILES_TREE_ROW_HEIGHT_PX + currentOffset % FILES_TREE_ROW_HEIGHT_PX);
-      });
+      setPositionedFrame(frame);
+      flush();
+      const model = displayModel();
+      const physical = layoutViewport(model.displayIndex(destination) * FILES_TREE_ROW_HEIGHT_PX + currentOffset % FILES_TREE_ROW_HEIGHT_PX);
       // The extent reaches the DOM before scroll clamping.
+      flush();
       motion.commit(physical, "restore_anchor");
     }).catch(error => {
       if ((error as { code?: string }).code === "source_view_revision_changed") void view.refresh().catch(reportTreeError);
@@ -398,12 +403,11 @@ export function FilesTree(props: FilesTreeProps) {
     }).finally(() => { if (pendingRebase?.abort === abort) pendingRebase = undefined; });
   });
 
-  createEffect(() => {
-    const view = sourceView();
-    if (!view || !surfaceLive()) { setViewportReader(undefined); return; }
+  createEffect(() => surfaceLive() ? sourceView() : undefined, (view) => {
+    if (!view) { setViewportReader(undefined); return; }
     const reader = new FilesTreeViewport(view);
     setViewportReader(reader);
-    onCleanup(() => reader.clear());
+    return () => reader.clear();
   });
   // A painting from a replaced view only bridges the gap; reads follow the view that replaced it.
   const readerPresentation = createMemo(() => {
@@ -422,7 +426,9 @@ export function FilesTree(props: FilesTreeProps) {
     const start = model.sourceIndex(Math.min(window?.startIndex ?? 0, model.length));
     const end = model.sourceIndex(Math.min(window ? window.endIndex + 1 : Math.min(model.length, 200), model.length));
     const extent = untrack(() => (presented ?? state())?.extent.rows ?? 0);
-    reader.seek(start, Math.max(start + 1, end), extent, revision);
+    return { reader, start, end: Math.max(start + 1, end), extent, revision };
+  }, (range) => {
+    if (range) range.reader.seek(range.start, range.end, range.extent, range.revision);
   });
 
   const scrollToDisplayIndex = (
@@ -478,17 +484,16 @@ export function FilesTree(props: FilesTreeProps) {
     const previous = { presentation: presentedTree().presentation ?? view.presentation(),
       offset: !follow && restoration.pendingScroll != null ? restoration.pendingScroll : untrack(virtualScrollTop) };
     setRevealViewport({ claimant, workspace, viewport: previous });
-    const cancel = () => { if (revealViewport()?.claimant === claimant) motion.cancelReveal(); };
+    const cancel = () => { if (untrack(revealViewport)?.claimant === claimant) motion.cancelReveal(); };
     signal.addEventListener("abort", cancel, { once: true });
     const publish = (prepared: TreeNavigationViewport) => {
       signal.throwIfAborted();
       if (revealViewport()?.claimant !== claimant || sourceView() !== view || !surfaceLive()) {
         throw new DOMException("The tree reveal was superseded.", "AbortError");
       }
-      const physical = batch(() => {
-        setRevealViewport({ claimant, workspace, viewport: prepared });
-        return layoutViewport(prepared.offset);
-      });
+      setRevealViewport({ claimant, workspace, viewport: prepared });
+      const physical = layoutViewport(prepared.offset);
+      flush();
       motion.commit(physical, "reveal");
     };
     try {
@@ -527,18 +532,19 @@ export function FilesTree(props: FilesTreeProps) {
 
   observeRename();
 
-  onMount(() => {
-    props.onReady?.({
+  createEffect(() => props.onReady, (onReady) => {
+    if (!onReady) return;
+    untrack(() => onReady({
       startCreate: (kind, rootId, dir) => void startNaming(rootId, dir, kind).catch(reportTreeError),
       confirmChange: confirmSourceChange,
       revealPath: scrollToPath,
       collapseAll,
       expandAll,
-    });
+    }), false);
   });
 
-  createEffect(() => {
-    if (props.filterOpen) filterEl?.focus();
+  createEffect(() => props.filterOpen, (open) => {
+    if (open) filterEl?.focus();
   });
 
   onCleanup(() => {

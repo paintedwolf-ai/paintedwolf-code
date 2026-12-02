@@ -6,8 +6,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  onCleanup,
-  onMount,
 } from "solid-js";
 import {
   COMMAND_SCOPE_LABEL,
@@ -107,12 +105,9 @@ export function KeyboardSettingsPanel() {
   const [refuseReason, setRefuseReason] = createSignal<string | null>(null);
   const [query, setQuery] = createSignal("");
 
-  onMount(() => {
-    void (async () => {
-      await loadSharedAppState();
-      syncShortcutPrefsFromSnapshot();
-      setInitialized(true);
-    })();
+  void loadSharedAppState().then(() => {
+    syncShortcutPrefsFromSnapshot();
+    setInitialized(true);
   });
 
   const platform = () => shortcutPlatform();
@@ -195,13 +190,10 @@ export function KeyboardSettingsPanel() {
   };
 
   // Keep the active tab on matching results.
-  createEffect(() => {
-    const q = query().trim();
-    if (!q) return;
-    if (tabHasMatches(tab())) return;
-    const next = COMMAND_SCOPE_ORDER.find((scope) => tabHasMatches(scope));
-    if (next) setTab(next);
-  });
+  createEffect(
+    () => query().trim() && !tabHasMatches(tab()) ? COMMAND_SCOPE_ORDER.find(tabHasMatches) : undefined,
+    (next) => { if (next) setTab(next); },
+  );
 
   /** Releases capture after the current event. */
   const releaseCaptureGate = () => {
@@ -228,8 +220,7 @@ export function KeyboardSettingsPanel() {
     }
   };
 
-  createEffect(() => {
-    const id = recordingId();
+  createEffect(recordingId, (id) => {
     if (!id) return;
 
     const swallow = (event: Event) => {
@@ -295,11 +286,11 @@ export function KeyboardSettingsPanel() {
 
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", swallow, true);
-    onCleanup(() => {
+    return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", swallow, true);
       releaseCaptureGate();
-    });
+    };
   });
 
   return (
@@ -342,7 +333,7 @@ export function KeyboardSettingsPanel() {
               type="button"
               role="tab"
               id={`keyboard-tab-${t.id}`}
-              aria-selected={tab() === t.id}
+              aria-selected={tab() === t.id ? "true" : "false"}
               aria-controls={`keyboard-panel-${t.id}`}
               class="den-underline-tab"
               data-active={tab() === t.id}
@@ -393,10 +384,9 @@ export function KeyboardSettingsPanel() {
             </div>
             <ul class="den-keyboard-list">
               <li
-                class="den-keyboard-row"
-                classList={{
+                class={["den-keyboard-row", {
                   "den-keyboard-row--recording": recordingId() === NAV_LEADER_ID,
-                }}
+                }]}
                 data-testid={`keyboard-row-${NAV_LEADER_ID}`}
                 data-command={NAV_LEADER_ID}
               >
@@ -416,11 +406,10 @@ export function KeyboardSettingsPanel() {
                 <div class="den-keyboard-row__actions">
                   <button
                     type="button"
-                    class="den-keyboard-bind"
-                    classList={{
+                    class={["den-keyboard-bind", {
                       "den-keyboard-bind--recording":
                         recordingId() === NAV_LEADER_ID,
-                    }}
+                    }]}
                     data-testid={`keyboard-record-${NAV_LEADER_ID}`}
                     disabled={!initialized()}
                     aria-label={
@@ -428,7 +417,7 @@ export function KeyboardSettingsPanel() {
                         ? "Press a key for the leader. Escape cancels."
                         : "Set leader key"
                     }
-                    aria-pressed={recordingId() === NAV_LEADER_ID}
+                    aria-pressed={recordingId() === NAV_LEADER_ID ? "true" : "false"}
                     onClick={() => startRecording(NAV_LEADER_ID)}
                   >
                     <Show
@@ -487,11 +476,10 @@ export function KeyboardSettingsPanel() {
                     const custom = () => hasOverride(entry.id);
                     return (
                       <li
-                        class="den-keyboard-row"
-                        classList={{
+                        class={["den-keyboard-row", {
                           "den-keyboard-row--recording": recording(),
                           "den-keyboard-row--conflict": conflict(),
-                        }}
+                        }]}
                         data-testid={`keyboard-row-${entry.id}`}
                         data-command={entry.commandId}
                         data-binding-declaration={entry.id}
@@ -525,11 +513,10 @@ export function KeyboardSettingsPanel() {
                         <div class="den-keyboard-row__actions">
                           <button
                             type="button"
-                            class="den-keyboard-bind"
-                            classList={{
+                            class={["den-keyboard-bind", {
                               "den-keyboard-bind--recording": recording(),
                               "den-keyboard-bind--conflict": conflict(),
-                            }}
+                            }]}
                             data-testid={`keyboard-record-${entry.id}`}
                             disabled={!initialized()}
                             aria-label={
@@ -537,7 +524,7 @@ export function KeyboardSettingsPanel() {
                                 ? `Press a key for ${entry.title}. Escape cancels.`
                                 : `Set shortcut for ${entry.title}`
                             }
-                            aria-pressed={recording()}
+                            aria-pressed={recording() ? "true" : "false"}
                             onClick={() => startRecording(entry.id)}
                           >
                             <Show
@@ -561,10 +548,11 @@ export function KeyboardSettingsPanel() {
                               >
                                 <Show
                                   when={pendingLeader()}
+                                  keyed
                                   fallback="Press keys…"
                                 >
                                   {(leader) =>
-                                    `${displayBinding(leader(), platform())} then…`
+                                    `${displayBinding(leader, platform())} then…`
                                   }
                                 </Show>
                               </span>

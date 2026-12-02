@@ -3,6 +3,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GO_DIR="${ROOT}/lycaon"
+ENGINE_ONLY=0
+case "${1:-}" in
+  "") ;;
+  --engine-only) ENGINE_ONLY=1 ;;
+  *) echo "usage: e2e-sidecar-build.sh [--engine-only]" >&2; exit 2 ;;
+esac
 
 bash "${ROOT}/scripts/gitengine-ensure.sh"
 
@@ -27,6 +33,11 @@ trap - EXIT
 # The engine runs its native document core from beside its own executable.
 bash "${ROOT}/scripts/build-document-core.sh" --output "${BIN_DIR}/pw-document-core" >/dev/null
 bash "${ROOT}/scripts/sign-dev-binary.sh" "${BIN_DIR}/pw-document-core"
+
+if [[ "${ENGINE_ONLY}" == 1 ]]; then
+  ln -sfn "${ROOT}/lycaon-den/src-tauri/engine-root" "${BIN_DIR}/engine-root"
+  exit 0
+fi
 
 # Provision once in the device cache; retain the resolved artifact for isolated runs.
 BROWSER_MANIFEST="${BIN_DIR}/browser.json"

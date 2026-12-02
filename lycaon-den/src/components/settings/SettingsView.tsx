@@ -1,4 +1,4 @@
-import { Show, createEffect, onCleanup, untrack } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
 import { lastSeenHostVersion } from "../../platform/connection/health.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -88,30 +88,29 @@ function deviceCounterpart(
 
 export function SettingsView(props: Props) {
   const { client } = useSettingsBackend(props.appStore);
-  let root!: HTMLElement;
+  const [root, setRoot] = createSignal<HTMLElement>();
 
   // A pending setting reveal lands once its section is the one shown here.
-  createEffect(() => {
-    const request = pendingSettingReveal();
-    if (!request || request.setting.section !== props.section) return;
+  createEffect(() => [root(), pendingSettingReveal(), props.section] as const, ([element, request, section]) => {
+    if (!element || !request || request.setting.section !== section) return;
     let disposed = false;
-    onCleanup(() => {
-      disposed = true;
-    });
     const isCurrent = () =>
       !disposed &&
       untrack(pendingSettingReveal) === request &&
       untrack(() => props.section) === request.setting.section;
-    void revealSettingAnchor(root, request.setting.id, {
+    void revealSettingAnchor(element, request.setting.id, {
       timeoutMs: request.expiresAt - Date.now(),
       isCurrent,
-    }).finally(() => settleSettingReveal(request));
+    }).finally(() => {
+      if (isCurrent()) settleSettingReveal(request);
+    });
+    return () => { disposed = true; };
   });
 
   // Keep stage chrome mounted across section changes.
   return (
     <Scrollport
-      ref={(el) => (root = el)}
+      ref={setRoot}
       class="den-settings-view"
       contentAs="section"
       data-testid="settings-view"

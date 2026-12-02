@@ -42,7 +42,7 @@ func TestLoopSkipTurnRearmsWithoutKickOrPrompt(t *testing.T) {
 		}
 		return true, nil
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -106,7 +106,7 @@ func TestLoopSkipTurnDoesNotApplyToDispatchWake(t *testing.T) {
 	deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, completingJobID string) (bool, error) {
 		return strings.TrimSpace(completingJobID) == "job-2", nil
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}

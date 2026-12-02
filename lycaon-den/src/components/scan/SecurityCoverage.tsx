@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, on } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import type { SecurityOverview } from "../../api/types.ts";
 import {
   coverageChipLabel,
@@ -35,10 +35,10 @@ type Props = {
 export function SecurityCoverage(props: Props) {
   const [open, setOpen] = createSignal(false);
   const [selected, setSelected] = createSignal(new Set<string>());
-  createEffect(on(() => props.projectId, () => {
+  createEffect(() => props.projectId, () => {
     setOpen(false);
     setSelected(new Set<string>());
-  }));
+  });
   const chipState = () => coverageChipState(props.overview);
   const running = () => props.overview?.running ?? null;
 
@@ -77,10 +77,9 @@ export function SecurityCoverage(props: Props) {
         <div class="den-browse-filter-toggles shrink-0">
           <button
             type="button"
-            class="den-browse-filter-toggle"
-            classList={{ "den-browse-filter-toggle--on": props.newSince }}
+            class={["den-browse-filter-toggle", { "den-browse-filter-toggle--on": props.newSince }]}
             data-testid="scans-new-since-chip"
-            aria-pressed={props.newSince}
+            aria-pressed={props.newSince ? "true" : "false"}
             disabled={!securityBaselineTime(props.overview)}
             onClick={() => props.onToggleNewSince()}
           >

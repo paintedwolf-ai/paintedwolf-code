@@ -398,13 +398,20 @@ export function documentAgentPresence(replica: DocumentReplica, source?: AgentPr
       this.palette = readAgentPalette(root);
       this.stops.push(replica.subscribe(() => this.schedule()));
       this.stops.push(watchPaletteTheme(root, () => { this.palette = readAgentPalette(root); this.schedule(); }));
-      this.stops.push(createRoot(dispose => {
-        createEffect(() => {
-          this.inputs = { sessions: sessions(), kinds: editorShownAgentActivity(), open: openSessionId() };
-          this.schedule();
-        });
-        return dispose;
-      }));
+      // The editor effect can construct a plugin before an ambient owner exists.
+      queueMicrotask(() => {
+        if (!this.alive) return;
+        this.stops.push(createRoot(dispose => {
+          createEffect(
+            () => ({ sessions: sessions(), kinds: editorShownAgentActivity(), open: openSessionId() }),
+            (inputs) => {
+              this.inputs = inputs;
+              this.schedule();
+            },
+          );
+          return dispose;
+        }));
+      });
     }
     private schedule(): void {
       if (this.queued || !this.alive) return;

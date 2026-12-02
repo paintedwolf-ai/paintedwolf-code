@@ -2,7 +2,8 @@ import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import type { NoticeIndex } from "../../notices/notice-store.ts";
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { ProjectRoot } from "../../api/types.ts";
 import type { AttentionIndex } from "../../attention/attention-model.ts";
 import type { ChatListSort, ContextNavItemId } from "../../../shared/app-state-types.ts";
@@ -99,11 +100,10 @@ function ClusterIconButton(props: {
   return (
     <button
       type="button"
-      class="project-cluster__icon-btn den-inset-icon-btn"
-      classList={{ "project-cluster__icon-btn--active": props.active === true }}
+      class={["project-cluster__icon-btn den-inset-icon-btn", { "project-cluster__icon-btn--active": props.active === true }]}
       data-testid={props.testId}
       aria-label={props.label}
-      aria-pressed={props.active === true ? true : undefined}
+      aria-pressed={props.active === true ? "true" : undefined}
       onClick={() => props.onClick()}
     >
       {props.children}
@@ -180,11 +180,10 @@ export function FocusedProjectNav(props: Props) {
               </div>
               <button
                 type="button"
-                class="new-chat-btn"
-                classList={{
+                class={["new-chat-btn", {
                   "new-chat-btn--muted": !hasFolder(),
                   "new-chat-btn--current": props.newChatActive,
-                }}
+                }]}
                 data-testid="new-chat-btn"
                 disabled={props.newChatActive}
                 aria-current={props.newChatActive ? "page" : undefined}

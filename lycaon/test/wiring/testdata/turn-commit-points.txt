@@ -83,6 +83,8 @@ source_snapshot_heads:update #1
 turn_attempts:update turns:update #1
 turn_attempts:update turns:update #2
 turn_attempts:update turns:update #3
+turn_attempts:update turns:update #4
+turn_attempts:update turns:update #5
 turn_clocks:insert #1
 turn_clocks:update #1
 turn_load_receipts:insert #1

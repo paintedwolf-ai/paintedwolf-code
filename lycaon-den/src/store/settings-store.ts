@@ -1,5 +1,4 @@
-import { createStore, reconcile } from "solid-js/store";
-import { batch } from "solid-js";
+import { createStore } from "solid-js";
 import { createProjectionStore } from "./projection-store.ts";
 import { errorOf, isResolved } from "./load-state.ts";
 import type {
@@ -62,7 +61,14 @@ export function createSettingsStore(
   initial: Readonly<SettingsState> = INITIAL_SETTINGS_STATE,
   device?: SettingsStore,
 ): SettingsStore {
-  const [state, setState] = createStore<SettingsState>({ ...initial });
+  let current: SettingsState = { ...initial };
+  const [published, publish] = createStore({ ...current });
+  function setState(patch: Partial<SettingsState>): void {
+    // Commands can read a host projection again before Solid flushes.
+    current = { ...current, ...patch };
+    publish(draft => { Object.assign(draft, patch); });
+  }
+
   let currentClient: object | undefined;
   let cache = createProjectionStore<Partial<SettingsState>>();
   const cacheFor = (client: object) => {
@@ -77,61 +83,56 @@ export function createSettingsStore(
 
   const actions: SettingsStoreActions = {
     setError(error) {
-      setState("error", error);
+      setState({ error });
     },
     setProviders(providers) {
       if (device) return device.actions.setProviders(providers);
       invalidate();
-      setState("providers", providers);
+      setState({ providers });
     },
     setProviderKinds(kinds) {
       if (device) return device.actions.setProviderKinds(kinds);
-      setState("providerKinds", kinds);
+      setState({ providerKinds: kinds });
     },
     setModelPolicy(policy, effectivePolicy) {
       invalidate();
-      // Full replace removes absent pool rows.
-      batch(() => {
-        setState("modelPolicy", reconcile(policy, { key: null }));
-        setState("effectiveModelPolicy", reconcile(effectivePolicy, { key: null }));
-      });
+      setState({ modelPolicy: policy, effectiveModelPolicy: effectivePolicy });
     },
     setApprovals(approvals) {
       invalidate();
-      // Full replace clears project fields omitted at device scope.
-      setState("approvals", reconcile(approvals, { key: null }));
+      setState({ approvals });
     },
     setLimits(limits) {
       if (device) return device.actions.setLimits(limits);
       invalidate();
-      // Full replace clears fields omitted after scope changes.
-      setState("limits", reconcile(limits, { key: null }));
+      setState({ limits });
     },
     setEffectiveLimits(projectId, limits) {
-      setState("effectiveLimits", { projectId, limits });
+      setState({ effectiveLimits: { projectId, limits } });
     },
     setReview(review) {
       invalidate();
-      setState("review", review);
+      setState({ review });
     },
     setPricing(pricing) {
       if (device) return device.actions.setPricing(pricing);
       invalidate();
-      // Full replace clears the timestamp when tracking is disabled.
-      setState("pricing", reconcile(pricing, { key: null }));
+      setState({ pricing });
     },
   };
 
-  const view = device ? new Proxy(state, {
+  const view = new Proxy(published, {
     get(target, key, receiver) {
-      switch (key) {
-        case "providers": case "providerKinds": case "limits": case "pricing":
-          return device.state[key];
-        default:
-          return Reflect.get(target, key, receiver);
+      if (device) {
+        switch (key) {
+          case "providers": case "providerKinds": case "limits": case "pricing":
+            return device.state[key];
+        }
       }
+      Reflect.get(target, key, receiver);
+      return Reflect.get(current, key);
     },
-  }) : state;
+  });
   const store: SettingsStore = {
     state: view,
     actions,
@@ -147,17 +148,11 @@ export function createSettingsStore(
         const snapshot = await record.read(fetch);
         if (requestedCache !== cache) return;
         const result = record.state();
-        if (snapshot) batch(() => {
-          for (const key of Object.keys(snapshot) as (keyof SettingsState)[]) {
-            // Each supplied field is a complete host projection, including omitted optional members.
-            setState(key, reconcile(snapshot[key], { key: null }) as never);
-          }
-          if (device) {
-            if (snapshot.providers) device.actions.setProviders(snapshot.providers);
-          }
-          setState("error", undefined);
-        });
-        else if (result.state === "error") setState("error", result.message);
+        if (snapshot) {
+          // Every supplied field is a complete host projection.
+          setState({ ...snapshot, error: undefined });
+          if (device && snapshot.providers) device.actions.setProviders(snapshot.providers);
+        } else if (result.state === "error") setState({ error: result.message });
       } finally {
         release();
         requestedCache.trim();

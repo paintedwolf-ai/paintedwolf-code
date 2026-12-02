@@ -20,7 +20,7 @@ describe("Scrollport", () => {
         contentAs="ul"
         contentClass="probe-list"
         content={{ "data-testid": "list" }}
-        viewport={{ tabIndex: 0, "aria-label": "Rows" }}
+        viewport={{ tabindex: 0, "aria-label": "Rows" }}
         viewportRef={(el) => { viewportEl = el; }}
         contentRef={(el) => { contentEl = el; }}
       >

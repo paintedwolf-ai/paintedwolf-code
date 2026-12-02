@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
@@ -96,6 +97,7 @@ describe("secret card ladders", () => {
     );
 
     fireEvent.click(view.getByTestId("approval-grant-face"));
+    flush();
     const menu = screen.getByTestId("approval-grant-menu");
     const items = [...menu.querySelectorAll('[role="menuitem"]')].map(
       (el) => el.textContent ?? "",
@@ -122,6 +124,7 @@ describe("secret card ladders", () => {
       />
     ));
     fireEvent.click(view.getByTestId("approval-grant-face"));
+    flush();
     const menu = screen.getByTestId("approval-grant-menu");
     const groups = [
       ...menu.querySelectorAll('[data-testid="approval-grant-group"]'),
@@ -188,9 +191,11 @@ describe("secret card ladders", () => {
     expect(primary.textContent).toContain("Send redacted");
     expect(primary.disabled).toBe(true);
     fireEvent.click(primary);
+    flush();
     expect(onToolApproval).not.toHaveBeenCalled();
 
     fireEvent.click(view.getByTestId("approval-grant-face"));
+    flush();
     const menu = screen.getByTestId("approval-grant-menu");
     const items = [...menu.querySelectorAll('[role="menuitem"]')].map(
       (el) => el.textContent ?? "",

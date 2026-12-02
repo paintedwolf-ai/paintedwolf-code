@@ -1,6 +1,6 @@
 import { stubClient } from "../test/client-fixture.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createEffect, createRoot } from "solid-js";
+import { createEffect, createRoot, flush } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import {
   contributionFrame,
@@ -112,9 +112,10 @@ describe("contribution store", () => {
     const client = clientWith(() => Promise.resolve(emptyFrame("r1")));
     const ready: boolean[] = [];
     const dispose = createRoot((release) => {
-      createEffect(() => ready.push(contributionFrameReady()));
+      createEffect(contributionFrameReady, (value) => { ready.push(value); });
       return release;
     });
+    flush();
     expect(ready).toEqual([false]);
     initContributionStore(() => client);
 
@@ -134,9 +135,10 @@ describe("contribution store", () => {
 
     const ready: boolean[] = [];
     const dispose = createRoot((release) => {
-      createEffect(() => ready.push(contributionFrameReady()));
+      createEffect(contributionFrameReady, (value) => { ready.push(value); });
       return release;
     });
+    flush();
     expect(ready).toEqual([true]);
 
     void invalidateContributionFrame();

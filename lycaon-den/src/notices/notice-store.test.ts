@@ -1,3 +1,4 @@
+import { createEffect, createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createNoticeStore,
@@ -7,6 +8,7 @@ import {
 } from "./notice-store.ts";
 import {
   APP_SCOPE,
+  noticeScopeKey,
   projectScope,
   sessionScope,
 } from "./notice-scope.ts";
@@ -145,6 +147,55 @@ describe("notice store caps", () => {
       publish(store, sessionScope("proj-1", `sess-${i}`));
     }
     expect(store.index().size).toBeLessThanOrEqual(MAX_NOTICE_BUCKETS);
+  });
+});
+
+describe("notice index publication", () => {
+  it("keeps untouched bucket and row identities across publication", () => {
+    const store = createNoticeStore();
+    const key = noticeScopeKey(A);
+    publish(store, A, "repeat");
+    const firstIndex = store.index();
+    const firstBucket = firstIndex.get(key);
+    expect(firstBucket).toHaveLength(1);
+    expect(store.index()).toBe(firstIndex);
+
+    publish(store, B, "other");
+    const secondIndex = store.index();
+    expect(secondIndex).not.toBe(firstIndex);
+    expect(secondIndex.get(key)).toBe(firstBucket);
+    expect(secondIndex.get(key)?.[0]).toBe(firstBucket?.[0]);
+
+    publish(store, A, "repeat");
+    const repeated = store.index().get(key)?.[0];
+    expect(repeated).not.toBe(firstBucket?.[0]);
+    expect(repeated?.id).toBe(firstBucket?.[0]?.id);
+    expect(repeated?.repeats).toBe(2);
+  });
+
+  it("publishes the current index to mounted observers and stops on disposal", () => {
+    const store = createNoticeStore();
+    const observe = vi.fn();
+    const dispose = createRoot(close => {
+      createEffect(store.index, index => { observe(index); });
+      return close;
+    });
+    flush();
+    expect(observe).toHaveBeenCalledTimes(1);
+
+    publish(store, A);
+    publish(store, B);
+    const current = store.index();
+    expect(current.size).toBe(2);
+    flush();
+    expect(observe).toHaveBeenLastCalledWith(current);
+
+    const calls = observe.mock.calls.length;
+    dispose();
+    store.clearProject("proj-1");
+    flush();
+    expect(store.index().size).toBe(0);
+    expect(observe).toHaveBeenCalledTimes(calls);
   });
 });
 

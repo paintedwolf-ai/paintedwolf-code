@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cn } from "../../shared/cn.ts";
 
 export type SettingsListRowProps = {
@@ -34,12 +35,11 @@ export function SettingsListRow(props: SettingsListRowProps) {
   );
   return (
     <div
-      class={cn("den-settings-list-row", props.class)}
-      classList={{
+      class={[cn("den-settings-list-row", props.class), {
         "den-settings-list-row--selected": !!props.selected,
         "den-settings-list-row--rejected": variant() === "rejected",
         "den-settings-list-row--warning": variant() === "warning",
-      }}
+      }]}
     >
       <Show when={props.leading}>
         <span class="den-settings-list-row__leading">{props.leading}</span>
@@ -62,7 +62,7 @@ export function SettingsListRow(props: SettingsListRowProps) {
             class="den-settings-list-row__hit"
             data-testid={props.testId}
             aria-label={props["aria-label"]}
-            aria-pressed={!!props.selected}
+            aria-pressed={!!props.selected ? "true" : "false"}
             onClick={() => select()()}
           >
             {body()}

@@ -72,8 +72,7 @@ export function MoveSourceDialog(props: Props) {
     },
   });
 
-  createEffect(() => {
-    const state = props.state;
+  createEffect(() => props.state, (state) => {
     if (!state) return;
     setDir(parentDir(state.path));
     setQuery("");

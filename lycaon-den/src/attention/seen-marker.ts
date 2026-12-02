@@ -50,9 +50,7 @@ export function createSeenMarker(deps: SeenMarkerDeps): () => void {
         });
     };
 
-    createEffect(() => {
-      const sessionId = deps.readable();
-      const revision = deps.revision();
+    createEffect(() => [deps.readable(), deps.revision()] as const, ([sessionId, revision]) => {
       const becameReadable = sessionId !== null && sessionId !== readableBefore;
       readableBefore = sessionId;
       if (!sessionId) return;
@@ -61,7 +59,7 @@ export function createSeenMarker(deps: SeenMarkerDeps): () => void {
       if (key === marked) return;
       marked = key;
       post(sessionId);
-    });
+    }, { schedule: true });
     return () => {
       disposed = true;
       trailing.clear();

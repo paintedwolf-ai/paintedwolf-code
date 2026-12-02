@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const isTauriRuntime = vi.fn(() => true);
@@ -34,7 +35,8 @@ const {
   activateAppMenuCommand,
   attachAppMenuCommands,
   invalidateAppMenuProjection,
-  syncAppMenu,
+  nativeAppMenuProjection,
+  publishNativeAppMenu,
   resetAppMenuForTests,
 } = await import("./app-menu.ts");
 const { setShortcutPlatformForTests } = await import("../../shortcuts/platform.ts");
@@ -52,7 +54,12 @@ const specB = [{ menu: "file", title: "Fichier", groups: [] }];
 beforeEach(() => setShortcutPlatformForTests("macos"));
 afterEach(() => setShortcutPlatformForTests(null));
 
-describe("syncAppMenu", () => {
+async function publishCurrentMenu(overrides: Record<string, string> | null = null): Promise<void> {
+  const projection = nativeAppMenuProjection(overrides);
+  if (projection) await publishNativeAppMenu(projection);
+}
+
+describe("native app menu projection and publication", () => {
   beforeEach(() => {
     isTauriRuntime.mockReturnValue(true);
     invoke.mockReset();
@@ -63,7 +70,7 @@ describe("syncAppMenu", () => {
   });
 
   it("pushes a changed spec", async () => {
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith("set_app_menu", { sections: specA });
   });
@@ -83,7 +90,7 @@ describe("syncAppMenu", () => {
         }]],
       },
     ]);
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     expect(invoke).toHaveBeenCalledWith("set_app_menu", {
       sections: [{
         menu: "file",
@@ -99,31 +106,31 @@ describe("syncAppMenu", () => {
   });
 
   it("does not re-push an unchanged spec", async () => {
-    await syncAppMenu(null);
-    await syncAppMenu(null);
-    await syncAppMenu(null);
+    await publishCurrentMenu();
+    await publishCurrentMenu();
+    await publishCurrentMenu();
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
   it("reasserts the projection when this webview regains focus", async () => {
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     invalidateAppMenuProjection();
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
   it("does not cache a projection the host rejected after focus moved", async () => {
     invoke.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    await syncAppMenu(null);
-    await syncAppMenu(null);
+    await publishCurrentMenu();
+    await publishCurrentMenu();
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
   it("collapses a same-tick burst into one push of the newest spec", async () => {
-    const first = syncAppMenu(null);
+    const first = publishCurrentMenu();
     buildAppMenuSpec.mockReturnValue(specB);
-    const second = syncAppMenu(null);
-    const third = syncAppMenu(null);
+    const second = publishCurrentMenu();
+    const third = publishCurrentMenu();
     await Promise.all([first, second, third]);
 
     expect(invoke).toHaveBeenCalledTimes(1);
@@ -131,9 +138,9 @@ describe("syncAppMenu", () => {
   });
 
   it("pushes again when the spec changes after a completed push", async () => {
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     buildAppMenuSpec.mockReturnValue(specB);
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     expect(invoke).toHaveBeenCalledTimes(2);
     expect(invoke).toHaveBeenLastCalledWith("set_app_menu", { sections: specB });
   });
@@ -144,11 +151,11 @@ describe("syncAppMenu", () => {
       () => new Promise<boolean>((r) => { release = () => r(true); }),
     );
 
-    const first = syncAppMenu(null);
+    const first = publishCurrentMenu();
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
 
     buildAppMenuSpec.mockReturnValue(specB);
-    const second = syncAppMenu(null);
+    const second = publishCurrentMenu();
     release();
     await Promise.all([first, second]);
 
@@ -160,10 +167,10 @@ describe("syncAppMenu", () => {
     invoke.mockRejectedValueOnce(new Error("denied"));
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     expect(error).toHaveBeenCalled();
 
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     expect(invoke).toHaveBeenCalledTimes(2);
     error.mockRestore();
   });
@@ -178,14 +185,14 @@ describe("syncAppMenu", () => {
     );
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const first = syncAppMenu(null);
+    const first = publishCurrentMenu();
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
     buildAppMenuSpec.mockReturnValue(specB);
-    const queued = syncAppMenu(null);
+    const queued = publishCurrentMenu();
     reject(new Error("denied"));
     await Promise.all([first, queued]);
 
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     expect(invoke).toHaveBeenCalledTimes(2);
     expect(invoke).toHaveBeenLastCalledWith("set_app_menu", { sections: specB });
     error.mockRestore();
@@ -195,13 +202,13 @@ describe("syncAppMenu", () => {
     const overrides = {
       [stockBindingId("session-new")]: "Mod+Alt+T",
     };
-    await syncAppMenu(overrides);
+    await publishCurrentMenu(overrides);
     expect(buildAppMenuSpec).toHaveBeenCalledWith({ overrides });
   });
 
   it("is a no-op off Tauri", async () => {
     isTauriRuntime.mockReturnValue(false);
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     expect(invoke).not.toHaveBeenCalled();
     expect(buildAppMenuSpec).not.toHaveBeenCalled();
   });
@@ -209,7 +216,7 @@ describe("syncAppMenu", () => {
   it("pushes nothing where the menu opens inside the window", async () => {
     setShortcutPlatformForTests("linux");
     try {
-      await syncAppMenu(null);
+      await publishCurrentMenu();
       expect(invoke).not.toHaveBeenCalled();
       expect(buildAppMenuSpec).not.toHaveBeenCalled();
     } finally {
@@ -222,7 +229,7 @@ describe("syncAppMenu", () => {
       throw new Error("bad spec");
     });
     const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
-    await expect(syncAppMenu(null)).resolves.toBeUndefined();
+    await expect(publishCurrentMenu()).resolves.toBeUndefined();
     expect(invoke).not.toHaveBeenCalled();
     debug.mockRestore();
   });
@@ -279,7 +286,7 @@ describe("attachAppMenuCommands", () => {
         }]],
       },
     ]);
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     const release = claimShortcutBoundary();
     const stop = attachAppMenuCommands(activate);
     await Promise.resolve();
@@ -305,7 +312,7 @@ describe("attachAppMenuCommands", () => {
         }]],
       },
     ]);
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     const stop = attachAppMenuCommands(activate);
     expect(activateAppMenuCommand(stockId("help-shortcuts"))).toBe(false);
     expect(activate).not.toHaveBeenCalled();
@@ -328,14 +335,14 @@ describe("attachAppMenuCommands", () => {
         }]],
       },
     ]);
-    await syncAppMenu(null);
+    await publishCurrentMenu();
     const stop = attachAppMenuCommands(activate);
     await Promise.resolve();
 
     menuListener?.({ payload: stockId("session-new") });
     expect(activate).not.toHaveBeenCalled();
 
-    seedStockFrame({ projectOpen: true });
+    flush(() => seedStockFrame({ projectOpen: true }));
     menuListener?.({ payload: stockId("session-new") });
     expect(activate).toHaveBeenCalledOnce();
     stop();

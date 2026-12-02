@@ -85,6 +85,20 @@ describe("ConfirmDestructiveHost", () => {
     unmount();
   });
 
+  it("cancels a request made just before its presenter is replaced", async () => {
+    const first = render(() => <ConfirmDestructiveHost />);
+    const pending = confirmDestructive({ title: "Clear old index", message: "Clear?", okLabel: "Clear" });
+    const replacement = render(() => <ConfirmDestructiveHost />);
+    first.unmount();
+    await expect(pending).resolves.toBe(false);
+
+    const current = confirmDestructive({ title: "Clear new index", message: "Clear?", okLabel: "Clear" });
+    expect((await screen.findByTestId("confirm-destructive-title")).textContent).toBe("Clear new index");
+    fireEvent.click(screen.getByTestId("confirm-destructive-cancel"));
+    await expect(current).resolves.toBe(false);
+    replacement.unmount();
+  });
+
   it("Escape declines without running the destructive action", async () => {
     const { unmount } = render(() => <ConfirmDestructiveHost />);
     const pending = confirmChatDelete();

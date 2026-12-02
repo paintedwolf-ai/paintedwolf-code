@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -65,6 +66,15 @@ func (l *modelTurn) buildTurnRequest(
 		return coordinatorTurnRequest{}, err
 	}
 	turnTools, toolPlan, surfaceID := projection.Metas, projection.Plan, projection.SurfaceID
+	if st != nil && l.Closeout.Deps.CloseoutStallState != nil {
+		retained := l.Closeout.Deps.CloseoutStallState(ctx, sessionID)
+		st.citationRepair = retained.Active && retained.CitationRepair
+		if st.citationRepair {
+			toolPlan = toolPlan.Without("ask_user")
+			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return t.Name == "ask_user" })
+		}
+	}
+
 	if st != nil && st.spendSoftStopGranted {
 		turnTools = filterSpendSoftStopToolMetas(turnTools)
 	}

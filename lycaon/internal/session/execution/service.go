@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,7 +20,8 @@ type Transcript interface {
 
 type Turns interface {
 	BeginTurn(ctx context.Context, in store.TurnStart) (store.TurnExecution, error)
-	FinishTurn(ctx context.Context, turnID, attemptID string, status store.TurnStatus, finalOutputID, resultJSON, failure string) (store.Turn, error)
+	SettleTurn(ctx context.Context, turnID, attemptID string, status store.TurnStatus, finalOutputID, resultJSON, failure string) error
+	LatestCompletedTurnOutcome(ctx context.Context, sessionID string) (string, time.Time, error)
 	LatestTurnStatus(ctx context.Context, sessionID string) (store.TurnStatus, error)
 	RecoverTurns(ctx context.Context) ([]store.Turn, error)
 	RecoverTurnsForSession(ctx context.Context, sessionID string) ([]store.Turn, error)

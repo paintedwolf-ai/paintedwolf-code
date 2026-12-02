@@ -71,19 +71,21 @@ function hostMenuSections(sections: AppMenuSpec[]): HostAppMenuSpec[] {
   }));
 }
 
-/** Publishes the newest menu projection. */
-export async function syncAppMenu(
+/** An in-window menu builds its spec when opened. */
+export function nativeAppMenuProjection(
   overrides: Record<string, string> | null,
-): Promise<void> {
-  // An in-window menu reads the spec when it opens; nothing is pushed to the host.
-  if (!isTauriRuntime() || appMenuSurface() !== "native") return;
-  let sections: AppMenuSpec[];
+): AppMenuSpec[] | null {
+  if (!isTauriRuntime() || appMenuSurface() !== "native") return null;
   try {
-    sections = buildAppMenuSpec({ overrides });
+    return buildAppMenuSpec({ overrides });
   } catch (err) {
     console.debug("[app-menu] build failed", err);
-    return;
+    return null;
   }
+}
+
+/** Publishes the newest menu projection. */
+export async function publishNativeAppMenu(sections: AppMenuSpec[]): Promise<void> {
   const hostSections = hostMenuSections(sections);
   const serialized = JSON.stringify(hostSections);
   if (!pushing && serialized === lastPushed) {

@@ -200,24 +200,22 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
     return state().byKey[target.key]?.heldAgentVersionId != null;
   };
 
-  const advanceDeleteGuard = () => {
+  const nextDeleteGuard = () => {
     const guard = deleteGuard();
     if (!guard) return;
-    const dirty = dirtyFilesBuffersUnderPath(
-      projectId(),
-      guard.rootId,
-      guard.path,
-    );
-    if (dirty.length === 0) {
-      guard.resolve("proceed");
+    const first = dirtyFilesBuffersUnderPath(projectId(), guard.rootId, guard.path)[0];
+    return { guard, key: first?.key };
+  };
+
+  const advanceDeleteGuard = (next: ReturnType<typeof nextDeleteGuard>) => {
+    if (!next) return;
+    if (!next.key) {
+      next.guard.resolve("proceed");
       setDeleteGuard(null);
       return;
     }
-    const first = dirty[0];
-    if (!first) return;
-    setConfirm({ intent: "close", key: first.key });
+    setConfirm({ intent: "close", key: next.key });
   };
-
 
   const onConfirmCancel = () => {
     const guard = deleteGuard();
@@ -234,14 +232,10 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
     setConfirm(null);
   };
 
-  const finishDeleteGuardStep = () => {
-    if (deleteGuard()) advanceDeleteGuard();
-  };
+  const finishDeleteGuardStep = () => advanceDeleteGuard(nextDeleteGuard());
 
   const observeDeleteGuard = () => {
-  createEffect(() => {
-    if (deleteGuard()) advanceDeleteGuard();
-  });
+    createEffect(nextDeleteGuard, advanceDeleteGuard);
   };
   return { confirm, setConfirm, setBulkClose, deleteGuard, setDeleteGuard, ensureCleanDiskForEditorAction,
     requestCloseTab, requestReload, requestDiscard, onConfirmDiscard, onConfirmSave,

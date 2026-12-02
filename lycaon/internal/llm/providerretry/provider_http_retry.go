@@ -276,6 +276,9 @@ func ShouldRetryFault(policy ProviderHTTPRetry, attempt int, fault Fault) bool {
 		if !t.Covers(fault.Kind) {
 			return false
 		}
+		if fault.Kind == FaultSilent && fault.Delivery.Writes > 0 {
+			return fault.Delivery.Writes <= t.MaxRetries
+		}
 		return attempt < t.MaxRetries
 	default:
 		return ShouldRetry(policy, attempt, fault.Status)
@@ -309,9 +312,13 @@ func AwaitFaultRetry(ctx context.Context, policy ProviderHTTPRetry, attempt int,
 }
 
 func awaitFaultRetry(ctx context.Context, policy ProviderHTTPRetry, attempt int, fault Fault, wait time.Duration) error {
+	next := attempt + 2
+	if fault.Delivery.Attempts != 0 {
+		next = fault.Delivery.Attempts + 1
+	}
 	ObserveRetry(ctx, RetryAttempt{
-		// Attempt numbers start at one.
-		Attempt:     attempt + 2,
+		Delivery:    fault.Delivery,
+		Attempt:     next,
 		MaxAttempts: maxAttemptsForFault(policy, fault),
 		Wait:        wait,
 		Status:      fault.Status,

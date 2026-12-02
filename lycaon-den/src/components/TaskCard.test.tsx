@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import {
@@ -330,6 +330,7 @@ describe("TaskCard", () => {
     const card = container.querySelector('[data-testid="task-card"]') as HTMLElement;
     expect(card.getAttribute("data-job-id")).toBe("job-1");
     fireEvent.contextMenu(card);
+    flush();
     expect(screen.getByTestId("task-card-menu-open")).toBeTruthy();
     expect(screen.getByTestId("task-card-menu-copy-job-id")).toBeTruthy();
     fireEvent.click(screen.getByTestId("task-card-menu-open"));

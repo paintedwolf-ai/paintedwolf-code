@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import type {
   WebResearchProviderMeta,
@@ -72,6 +72,7 @@ describe("WebResearchProvidersPanel identity-replace remount", () => {
     const cardBefore = getByTestId("web-research-card-brave");
     const keyInput = getByTestId("web-research-key-brave") as HTMLInputElement;
     fireEvent.input(keyInput, { target: { value: "brave-key-123" } });
+    flush();
 
     fireEvent.click(getByTestId("web-research-save-key-brave"));
     await waitFor(() => {

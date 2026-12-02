@@ -1,9 +1,10 @@
 import { render } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createShellContributions } from "./shell-contributions.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import { createAppStore } from "../../store/app-state.ts";
+import { liveShellFactLookup } from "../../contributions/shell-facts.ts";
 import type { registerUIEffectSink } from "../../contributions/dispatch.ts";
 const seams = vi.hoisted(() => ({ effects: null as unknown as Parameters<typeof registerUIEffectSink>[0],
   invoke: vi.fn(), stop: vi.fn(), prefill: vi.fn(async () => undefined) }));
@@ -30,7 +31,13 @@ describe("shell contribution effects", () => {
     expect(seams.invoke.mock.calls.map(([id]) => id)).toEqual(["go.context.files", "settings.section.providers", "go.home", "go.chat", "go.composer", "go.sidebar", "go.allChats"]);
     seams.effects.navigate("files"); expect(openStageWithPlacement).toHaveBeenCalledWith("files", "routed");
     seams.effects.composerPrefill("A new prompt"); expect(seams.prefill).toHaveBeenCalledWith("project", "A new prompt");
-    setNav("chats"); setNav("files"); setNav("settings");
+    expect(liveShellFactLookup()?.("active_view", "welcome")).toBe(true);
+    flush(() => setNav("chats"));
+    expect(liveShellFactLookup()?.("active_view", "chat")).toBe(true);
+    flush(() => setNav("files"));
+    expect(liveShellFactLookup()?.("active_view", "files")).toBe(true);
+    flush(() => setNav("settings"));
+    expect(liveShellFactLookup()?.("active_view", "settings")).toBe(true);
     view.unmount(); expect(seams.stop).toHaveBeenCalledOnce();
   });
 });

@@ -1,4 +1,5 @@
-import { createContext, useContext, type JSX } from "solid-js";
+import { createContext, useContext } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cn } from "../../shared/cn.ts";
 import { createRovingFocus } from "../../platform/interaction/roving-focus.ts";
 
@@ -47,9 +48,9 @@ export function DenTriggerGroup(props: Props) {
       aria-label={props.ariaLabel}
       data-testid={props.testId}
     >
-      <TriggerGroupContext.Provider value={true}>
+      <TriggerGroupContext value={true}>
         {props.children}
-      </TriggerGroupContext.Provider>
+      </TriggerGroupContext>
     </div>
   );
 }

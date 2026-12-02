@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wea/tb09_sidecar_runner.py",
+  "cap": 1637,
+  "reason": "Screening and custody slots share fixture providers, canaries and receipt extraction. Keep the withheld-model and restart witnesses with the driver that observed their screen decisions."
+}

@@ -7,7 +7,7 @@ import {
 import { createTranscriptGeometry } from "../../chat/transcript/layout/transcript-geometry.ts";
 import { transcriptSpacing, type TranscriptSeam } from "../../chat/transcript/layout/transcript-spacing.ts";
 import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { KeyedIndex } from "../keyed-index.tsx";
 import type { WorkerTranscriptCache } from "../../chat/worker/worker-transcript.ts";
 import type { SlotContent } from "../../ui/slot-content.ts";
@@ -28,13 +28,13 @@ import {
 } from "../../chat/transcript/projection/transcript-item-anchors.ts";
 import {
   createTranscriptVirtualizer,
+  createTranscriptRunwaySpace,
   transcriptOffsetForPosition,
   transcriptReadingPosition,
   transcriptRowEstimatedHeight,
-  transcriptUnmountedSpace,
 } from "../../chat/transcript/layout/transcript-virtualizer.ts";
 import { isTranscriptTimeItem } from "../../chat/transcript/presentation/transcript-time-rows.ts";
-import type { VirtualItem } from "@tanstack/solid-virtual";
+import type { VirtualItem } from "@tanstack/virtual-core";
 import { useTranscriptViewport } from "../../chat/stream/transcript-viewport.tsx";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
 import {
@@ -192,24 +192,24 @@ export function SessionTranscript(props: Props) {
     return tailSeam();
   };
 
-  createEffect(() => {
-    const presence = residentPresence();
-    viewport?.stream();
-    if (layout() !== "chat" || presence === "idle") return;
-    const root = streamRoot();
-    if (!root) return;
-    // Retained transcripts can enter a new host without changing their rows.
-    queueMicrotask(() => {
-      if (streamRoot() !== root || !root.isConnected) return;
-      setScrollEpoch((n) => n + 1);
-      // Detached rows may have been swept from the measurement observer.
-      for (const row of root.querySelectorAll<HTMLElement>(
-        ".transcript-viewport-row[data-index]",
-      )) {
-        virtualizer.queueMeasurement(row);
-      }
-    });
-  });
+  createEffect(
+    () => ({
+      root: layout() === "chat" && residentPresence() !== "idle" ? streamRoot() : null,
+      viewportHost: viewport?.stream(),
+    }),
+    ({ root }) => {
+      if (!root) return;
+      // Retained transcripts can enter a new host without changing their rows.
+      queueMicrotask(() => {
+        if (streamRoot() !== root || !root.isConnected) return;
+        setScrollEpoch((n) => n + 1);
+        // Detached rows may have been swept from the measurement observer.
+        for (const row of root.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-index]")) {
+          virtualizer.queueMeasurement(row);
+        }
+      });
+    },
+  );
 
   const resolveLostAnchor = bindTranscriptSpanAnchors({
     items,
@@ -348,20 +348,16 @@ export function SessionTranscript(props: Props) {
   };
   // Inset changes reuse measured interiors, including rows outside the mounted window.
   let previousInsets = new Map<string, number>();
-  createEffect(() => {
-    const insets = rowInsetsByItemKey();
+  createEffect(rowInsetsByItemKey, (insets) => {
     const sizes: { index: number; size: number }[] = [];
-    untrack(() => {
-      items().forEach((item, index) => {
-        const measured = virtualizer.itemSizeCache.get(item.key);
-        if (measured === undefined) return;
-        const delta =
-          (insets.get(item.key) ?? 0) - (previousInsets.get(item.key) ?? 0);
-        if (delta !== 0) sizes.push({ index, size: measured + delta });
-      });
-      previousInsets = insets;
-      virtualizer.resizeItems(sizes);
+    untrack(items, false).forEach((item, index) => {
+      const measured = virtualizer.itemSizeCache.get(item.key);
+      if (measured === undefined) return;
+      const delta = (insets.get(item.key) ?? 0) - (previousInsets.get(item.key) ?? 0);
+      if (delta !== 0) sizes.push({ index, size: measured + delta });
     });
+    previousInsets = insets;
+    untrack(() => virtualizer.resizeItems(sizes), false);
   });
 
   // Stable keys preserve mounted window rows.
@@ -373,7 +369,7 @@ export function SessionTranscript(props: Props) {
     return map;
   });
   // Unchanged visible keys retain the array identity.
-  const virtualRowKeys = createMemo(() => [...virtualRowByKey().keys()], [], {
+  const virtualRowKeys = createMemo(() => [...virtualRowByKey().keys()], {
     equals: (a, b) => a.length === b.length && a.every((k, i) => k === b[i]),
   });
   const virtualSpanGroups = createMemo<VirtualTranscriptSpanGroup[]>(() => {
@@ -395,21 +391,13 @@ export function SessionTranscript(props: Props) {
     }
     return groups;
   });
-  const virtualRunway = createMemo(
+  const virtualRunway = createTranscriptRunwaySpace(
     () => {
       scrollEpoch();
-      virtualizer.scrollOffset;
-      return transcriptUnmountedSpace(
-        [...virtualRowByKey().values()],
-        virtualizer.getTotalSize(),
-        geometry.origin(),
-      );
+      return [...virtualRowByKey().values()];
     },
-    undefined,
-    {
-      equals: (a, b) =>
-        !!a && a.beforePx === b.beforePx && a.afterPx === b.afterPx,
-    },
+    () => virtualizer.getTotalSize(),
+    geometry.origin,
   );
 
   // Window swaps preserve extent; resize observations report content growth.
@@ -425,115 +413,110 @@ export function SessionTranscript(props: Props) {
   };
   onCleanup(clearGeometryTransition);
   createEffect(
-    on(
-      () => [geometry.key(), geometry.origin(), transcriptSpacing()] as const,
-      () => {
-        if (layout() !== "chat") return;
-        geometryTransitionActive = true;
-        if (geometryTransitionFrame !== undefined) {
-          cancelAnimationFrame(geometryTransitionFrame);
-        }
-        // Keep the transition active through the frame's ResizeObserver row
-        // measurements (which run after rAF callbacks, before paint).
+    () => layout() === "chat" ? [geometry.key(), geometry.origin(), transcriptSpacing()] as const : undefined,
+    (basis) => {
+      if (!basis) return;
+      geometryTransitionActive = true;
+      if (geometryTransitionFrame !== undefined) cancelAnimationFrame(geometryTransitionFrame);
+      // Keep the transition active through ResizeObserver's measurements before paint.
+      geometryTransitionFrame = requestAnimationFrame(() => {
         geometryTransitionFrame = requestAnimationFrame(() => {
-          geometryTransitionFrame = requestAnimationFrame(() => {
-            geometryTransitionFrame = undefined;
-            geometryTransitionActive = false;
-          });
+          geometryTransitionFrame = undefined;
+          geometryTransitionActive = false;
         });
-      },
-      { defer: true },
-    ),
+      });
+    },
+    { defer: true },
   );
-  createEffect(() => {
-    if (layout() !== "chat") return;
-    virtualExtent();
-    const scroller = scrollHostEl();
-    if (!scroller) return;
-    const motion = scrollportMotionForViewport(scroller);
-    if (!motion) return;
-    if (geometryTransitionActive && motion.tail.pinControlsOffset() && scroller.isConnected) {
-      motion.notifyLayoutMutated();
-      return;
-    }
-    motion.scheduleLayoutReconcile();
-  });
+  createEffect(
+    () => layout() === "chat" ? { extent: virtualExtent(), scroller: scrollHostEl() } : undefined,
+    (view) => {
+      const scroller = view?.scroller;
+      if (!scroller) return;
+      const motion = scrollportMotionForViewport(scroller);
+      if (!motion) return;
+      if (geometryTransitionActive && motion.tail.pinControlsOffset() && scroller.isConnected) {
+        motion.notifyLayoutMutated();
+        return;
+      }
+      motion.scheduleLayoutReconcile();
+    },
+  );
 
-  createEffect(() => {
-    if (layout() !== "chat") return;
-    const sessionId = props.sessionId?.trim();
-    if (!sessionId) return;
-    const appStore = props.checkpointAppStore;
-    const detach = requireChatViewport().attachVirtualWindow({
-      measureOrigin: geometry.measureOrigin,
-      items,
-      historyGeometry: historyView.geometry.bind(null, virtualizer),
-      // Only host-backed rows survive session restoration.
-      readingPosition: () =>
-        transcriptReadingPosition(
-          virtualizer,
-          (rowKey) => {
-            const item = itemByKey().get(rowKey);
-            return (
-              !!item &&
-              !isTranscriptTimeItem(item) &&
-              item.kind !== "pending_user"
-            );
-          },
-          currentScrollOffset(),
-        ),
-      offsetForPosition: (position) =>
-        transcriptOffsetForPosition(virtualizer, position, resolveLostAnchor),
-      scrollToIndex: (index, opts) => {
-        virtualizer.scrollToIndex(index, opts);
-      },
-      // The virtualizer's smooth request becomes the scrollport's glide.
-      scrollToOffset: (offset, { glide }) =>
-        virtualizer.scrollToOffset(offset, {
-          behavior: glide ? "smooth" : "auto",
-        }),
-      ensureAnchorLoaded: async (anchor) => {
-        if (!appStore || !sessionId) return;
-        const client = getLycaonClient();
-        if (!client) return;
-        await ensureTranscriptRevealAnchorLoaded(
-          client,
-          appStore,
-          sessionId,
-          anchor,
-        );
-      },
-      // Null until a multi-day chat's day label scrolls above the reader.
-      readingDay: () => {
-        const { days, labels } = untrack(rowDays);
-        if (labels < 2) return null;
-        const position = transcriptReadingPosition(
-          virtualizer,
-          undefined,
-          currentScrollOffset(),
-        );
-        const day = position ? days.get(position.rowKey) : undefined;
-        return day && day.labelKey !== position?.rowKey ? day.at : null;
-      },
-      ensureRowLoaded: async (rowKey) => {
-        if (!appStore || !sessionId) return;
-        const client = getLycaonClient();
-        if (!client) return;
-        await loadTranscriptHistoryUntil(client, appStore, sessionId, () =>
-          items().some((item) => item.key === rowKey) ||
-          Boolean(resolveLostAnchor(rowKey)),
-        );
-      },
-    });
-    onCleanup(detach);
-  });
+  createEffect(
+    () => layout() === "chat" ? { sessionId: props.sessionId?.trim(), appStore: props.checkpointAppStore } : undefined,
+    (view) => {
+      if (!view?.sessionId) return;
+      const { sessionId, appStore } = view;
+      return requireChatViewport().attachVirtualWindow({
+        measureOrigin: geometry.measureOrigin,
+        items,
+        historyGeometry: historyView.geometry.bind(null, virtualizer),
+        // Only host-backed rows survive session restoration.
+        readingPosition: () =>
+          transcriptReadingPosition(
+            virtualizer,
+            (rowKey) => {
+              const item = itemByKey().get(rowKey);
+              return (
+                !!item &&
+                !isTranscriptTimeItem(item) &&
+                item.kind !== "pending_user"
+              );
+            },
+            currentScrollOffset(),
+          ),
+        offsetForPosition: (position) =>
+          transcriptOffsetForPosition(virtualizer, position, resolveLostAnchor),
+        scrollToIndex: (index, opts) => {
+          virtualizer.scrollToIndex(index, opts);
+        },
+        // The virtualizer's smooth request becomes the scrollport's glide.
+        scrollToOffset: (offset, { glide }) =>
+          virtualizer.scrollToOffset(offset, {
+            behavior: glide ? "smooth" : "auto",
+          }),
+        ensureAnchorLoaded: async (anchor) => {
+          if (!appStore || !sessionId) return;
+          const client = getLycaonClient();
+          if (!client) return;
+          await ensureTranscriptRevealAnchorLoaded(
+            client,
+            appStore,
+            sessionId,
+            anchor,
+          );
+        },
+        // Null until a multi-day chat's day label scrolls above the reader.
+        readingDay: () => {
+          const { days, labels } = untrack(rowDays);
+          if (labels < 2) return null;
+          const position = transcriptReadingPosition(
+            virtualizer,
+            undefined,
+            currentScrollOffset(),
+          );
+          const day = position ? days.get(position.rowKey) : undefined;
+          return day && day.labelKey !== position?.rowKey ? day.at : null;
+        },
+        ensureRowLoaded: async (rowKey) => {
+          if (!appStore || !sessionId) return;
+          const client = getLycaonClient();
+          if (!client) return;
+          await loadTranscriptHistoryUntil(client, appStore, sessionId, () =>
+            items().some((item) => item.key === rowKey) ||
+            Boolean(resolveLostAnchor(rowKey)),
+          );
+        },
+      });
+    },
+  );
 
   // Arriving rows can complete a pending position restore.
-  createEffect(() => {
-    if (layout() !== "chat") return;
-    items();
-    untrack(() => requireChatViewport().rowsChanged());
-  });
+  createEffect(
+    () => layout() === "chat" ? items() : undefined,
+    (rows) => { if (rows) requireChatViewport().rowsChanged(); },
+  );
 
   // Worker paths open in their overlay until promotion.
   const sourceContext = createMemo(() => ({
@@ -638,74 +621,75 @@ export function SessionTranscript(props: Props) {
                           const rowItem = () => itemByKey().get(rowKey);
                           return (
                             <Show when={rowItem()}>
-                              {(item) => (
-                                <div
-                                  class="transcript-viewport-row den-seam"
-                                  data-index={String(vRow()?.index ?? -1)}
-                                  // Time rows are not messages.
-                                  data-msg-id={
-                                    isTranscriptTimeItem(item())
-                                      ? undefined
-                                      : item().key
-                                  }
-                                  data-time-row={
-                                    isTranscriptTimeItem(item())
-                                      ? item().key
-                                      : undefined
-                                  }
-                                  data-virtual-start={virtualStart()}
-                                  data-row-height-key={
-                                    rowHeightKey(item())?.variant
-                                  }
-                                  data-row-revision={transcriptRowContentRevision(
-                                    item(),
-                                  )}
-                                  data-seam={seamForItem(item().key)}
-                                  data-tool-call-ids={transcriptItemToolCallIds(
-                                    item(),
-                                  )}
-                                  ref={(el) => {
-                                    geometry.bindRow(
-                                      el,
-                                      () => vRow()?.index ?? -1,
-                                    );
-                                    if (!isTranscriptTimeItem(item())) {
-                                      keyboard.bindRow(el, rowKey);
+                              {(item) => {
+                                const bindGeometry = geometry.rowRef(() => vRow()?.index ?? -1);
+                                const bindKeyboard = keyboard.rowRef(rowKey);
+                                return (
+                                  <div
+                                    class="transcript-viewport-row den-seam"
+                                    data-index={String(vRow()?.index ?? -1)}
+                                    // Time rows are not messages.
+                                    data-msg-id={
+                                      isTranscriptTimeItem(item())
+                                        ? undefined
+                                        : item().key
                                     }
-                                  }}
-                                >
-                                  <TranscriptItemRow
-                                    item={item}
-                                    taskMatches={taskMatches}
-                                    workers={workers()}
-                                    messages={props.messages}
-                                    messageById={messageById}
-                                    reviewTurns={reviewTurns}
-                                    workerTranscripts={props.workerTranscripts}
-                                    onOpenWorker={props.onOpenWorker}
-                                    layout="chat"
-                                    visibleTurnActive={
-                                      props.visibleTurnActive ?? false
+                                    data-time-row={
+                                      isTranscriptTimeItem(item())
+                                        ? item().key
+                                        : undefined
                                     }
-                                    sessionId={props.sessionId}
-                                    checkpointClient={props.checkpointClient}
-                                    checkpointAppStore={props.checkpointAppStore}
-                                    projectId={props.projectId}
-                                    rootRefs={props.rootRefs}
-                                    activeRootId={props.activeRootId}
-                                    branchJobId={props.branchJobId}
-                                    projectDir={props.projectDir}
-                                    exploreContext={exploreContext()}
-                                    onExploreInSearch={props.onExploreInSearch}
-                                    blueprint={props.blueprint}
-                                    onBlueprintRevise={props.onBlueprintRevise}
-                                    activePendingPhaseId={
-                                      props.activePendingPhaseId
+                                    data-virtual-start={virtualStart()}
+                                    data-row-height-key={
+                                      rowHeightKey(item())?.variant
                                     }
-                                    recovery={props.recovery}
-                                  />
-                                </div>
-                              )}
+                                    data-row-revision={transcriptRowContentRevision(
+                                      item(),
+                                    )}
+                                    data-seam={seamForItem(item().key)}
+                                    data-tool-call-ids={transcriptItemToolCallIds(
+                                      item(),
+                                    )}
+                                    ref={(el) => {
+                                      bindGeometry(el);
+                                      if (!isTranscriptTimeItem(item())) {
+                                        bindKeyboard(el);
+                                      }
+                                    }}
+                                  >
+                                    <TranscriptItemRow
+                                      item={item}
+                                      taskMatches={taskMatches}
+                                      workers={workers()}
+                                      messages={props.messages}
+                                      messageById={messageById}
+                                      reviewTurns={reviewTurns}
+                                      workerTranscripts={props.workerTranscripts}
+                                      onOpenWorker={props.onOpenWorker}
+                                      layout="chat"
+                                      visibleTurnActive={
+                                        props.visibleTurnActive ?? false
+                                      }
+                                      sessionId={props.sessionId}
+                                      checkpointClient={props.checkpointClient}
+                                      checkpointAppStore={props.checkpointAppStore}
+                                      projectId={props.projectId}
+                                      rootRefs={props.rootRefs}
+                                      activeRootId={props.activeRootId}
+                                      branchJobId={props.branchJobId}
+                                      projectDir={props.projectDir}
+                                      exploreContext={exploreContext()}
+                                      onExploreInSearch={props.onExploreInSearch}
+                                      blueprint={props.blueprint}
+                                      onBlueprintRevise={props.onBlueprintRevise}
+                                      activePendingPhaseId={
+                                        props.activePendingPhaseId
+                                      }
+                                      recovery={props.recovery}
+                                    />
+                                  </div>
+                                );
+                              }}
                             </Show>
                           );
                         }}

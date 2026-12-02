@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import type { ModelPolicy, ProviderMeta } from "../../api/types.ts";
@@ -18,10 +18,12 @@ it.each([0, 1])("preserves an open pool picker across an acknowledged policy ref
   const provider = { id: "test", kind: "together", configured: true, ready_to_assign: true, models: [providerModel("old"), providerModel("new")] } as ProviderMeta;
   render(() => <ModelPolicyPanel policy={policy()} providers={[provider]} hasStoredAssignments saving={false} onChange={change} projectLocal />);
   fireEvent.click(screen.getByTestId(`pool-model-${index}`));
+  flush();
   const dialog = screen.getByRole("dialog", { name: `Model ${index + 1}` });
   const filter = screen.getByTestId(`pool-model-${index}-filter`) as HTMLInputElement;
   fireEvent.input(filter, { target: { value: "new" } });
   setPolicy({ ...structuredClone(initial), agent_pool: { ...structuredClone(initial.agent_pool), selection: "first" } });
+  flush();
   expect(screen.getByRole("dialog", { name: `Model ${index + 1}` })).toBe(dialog);
   expect(filter.value).toBe("new");
   fireEvent.click(screen.getByTestId(`pool-model-${index}-option-test-new`));

@@ -7,23 +7,42 @@ import (
 	"errors"
 	"math"
 
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 // Checkpoint remapping and graph validation use a private temporary database.
 type structuralCheckpointWorkspace struct {
-	db   *sql.DB
-	tx   *sql.Tx
-	next int64
+	budget structuralSQLBudget
+	db     *sql.DB
+	tx     *sql.Tx
+	next   int64
 }
 
 func newStructuralCheckpointWorkspace(ctx context.Context) (*structuralCheckpointWorkspace, error) {
-	db, err := sql.Open("sqlite", "")
+	return openStructuralCheckpointWorkspace(ctx, nil)
+}
+
+func openStructuralCheckpointWorkspace(ctx context.Context, escrow *scratch.CatalogReservation) (*structuralCheckpointWorkspace, error) {
+	db, err := catalogdb.OpenCatalog("")
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
+	workspace := &structuralCheckpointWorkspace{db: db}
+	workspace.budget.source = escrow
+	success := false
+	defer func() {
+		if !success {
+			_ = db.Close()
+			workspace.budget.charge.Close()
+		}
+	}()
+	if err := workspace.budget.prepare(ctx, db, 0); err != nil {
+		return nil, err
+	}
 	_, err = db.ExecContext(ctx, `
 PRAGMA cache_size=-2048;
 PRAGMA temp_store=FILE;
@@ -44,15 +63,21 @@ CREATE TABLE page_facts (
 		_ = db.Close()
 		return nil, err
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	// Every statement uses the caller's context. This private database has no
+	// competing borrower. Keep rollback owned by Close so a canceled context
+	// cannot release a connection asynchronously after catalog drain returns.
+	tx, err := db.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	return &structuralCheckpointWorkspace{db: db, tx: tx}, nil
+	workspace.tx = tx
+	success = true
+	return workspace, nil
 }
 
 func (workspace *structuralCheckpointWorkspace) close() error {
+	defer workspace.budget.charge.Close()
 	return errors.Join(workspace.tx.Rollback(), workspace.db.Close())
 }
 
@@ -83,6 +108,9 @@ func (workspace *structuralCheckpointWorkspace) beginEncode(ctx context.Context,
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, false, err
 	}
+	if err := workspace.budget.prepare(ctx, workspace.tx, 64); err != nil {
+		return 0, false, err
+	}
 	_, err = workspace.tx.ExecContext(ctx, "INSERT INTO page_remap(source,local,target,visiting) VALUES(?,0,NULL,1)", structuralCheckpointPageKey(source))
 	return 0, false, err
 }
@@ -98,6 +126,9 @@ func (workspace *structuralCheckpointWorkspace) beginCopy(ctx context.Context, s
 		return binary.LittleEndian.Uint64(stored), true, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	if err := workspace.budget.prepare(ctx, workspace.tx, 64); err != nil {
 		return 0, false, err
 	}
 	_, err = workspace.tx.ExecContext(ctx, "INSERT INTO page_remap(source,local,target,visiting) VALUES(?,0,NULL,1)", structuralCheckpointPageKey(source))
@@ -141,6 +172,9 @@ func (workspace *structuralCheckpointWorkspace) finishEncode(ctx context.Context
 func (workspace *structuralCheckpointWorkspace) addFact(ctx context.Context, facts structuralCheckpointPage) (uint64, error) {
 	if workspace.next == math.MaxInt64 {
 		return 0, pagedview.ErrBudget
+	}
+	if err := workspace.budget.prepare(ctx, workspace.tx, len(facts.branch.Key)+len(facts.last)+len(facts.parent)+128); err != nil {
+		return 0, err
 	}
 	workspace.next++
 	_, err := workspace.tx.ExecContext(ctx, `INSERT INTO page_facts(

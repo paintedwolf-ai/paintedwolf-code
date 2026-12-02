@@ -110,11 +110,12 @@ describe("File classification lifecycle", () => {
 
   it("recovers from an encoding refusal on the initial read", async () => {
     const key = openFilesBuffer(PROJECT, { rootId: "r1", rootLabel: "repo", path: PATH, intent: "permanent" });
-    const getSource = vi.fn()
-      .mockRejectedValueOnce(new LycaonApiError("Unsupported encoding", 415, "unsupported_encoding"))
-      .mockResolvedValue(source());
-    await mount(getSource);
+    const openEditorDocument = vi.fn().mockRejectedValue(new LycaonApiError("Unsupported encoding", 415, "unsupported_encoding"));
+    const getSource = vi.fn().mockResolvedValue(source());
+    await mount(getSource, { openEditorDocument });
     await waitFor(() => expect(screen.getByTestId("files-info-explain").textContent).toContain("unsupported"));
+    expect(openEditorDocument).toHaveBeenCalledOnce();
+    expect(getSource).not.toHaveBeenCalled();
     changed();
     await waitFor(() => expect(projectFilesState(PROJECT).byKey[key]?.kind).toBe("text"));
   });

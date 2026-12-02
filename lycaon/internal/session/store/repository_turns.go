@@ -13,10 +13,12 @@ type TurnRepository interface {
 	BeginTurn(ctx context.Context, in TurnStart) (TurnExecution, error)
 	CheckpointTurn(ctx context.Context, turnID, attemptID string, phase TurnPhase, checkpointJSON string) error
 	ConfigureModelLimit(ctx context.Context, sessionID string, limit int) error
+	SettleTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) error
 	FinishTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) (Turn, error)
 	LatestTurnClock(ctx context.Context, sessionID string) (TurnClock, bool, error)
 	LatestTurnLoadReceipt(ctx context.Context, sessionID string) (TurnLoadReceipt, bool, error)
 	LatestTurnProgress(ctx context.Context, sessionID string) (time.Time, error)
+	LatestCompletedTurnOutcome(ctx context.Context, sessionID string) (string, time.Time, error)
 	LatestTurnStatus(ctx context.Context, sessionID string) (TurnStatus, error)
 	ListPendingModelOutputProjections(ctx context.Context) ([]PendingModelOutputProjection, error)
 	ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]TurnLoadReceipt, error)

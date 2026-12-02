@@ -1,5 +1,5 @@
-import { splitProps } from "solid-js";
-import type { JSX } from "solid-js";
+import { omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cn } from "../../shared/cn.ts";
 
 type Props = {
@@ -8,6 +8,6 @@ type Props = {
 
 /** A multi-line field on the same recipe as DenInput. */
 export function DenTextarea(props: Props) {
-  const [local, rest] = splitProps(props, ["class"]);
-  return <textarea class={cn("den-input", local.class)} {...rest} />;
+  const rest = omit(props, "class");
+  return <textarea class={cn("den-input", props.class)} {...rest} />;
 }

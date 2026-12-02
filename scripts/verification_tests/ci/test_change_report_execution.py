@@ -255,6 +255,28 @@ class ChangedCoverageTests(unittest.TestCase):
         self.assertEqual(installed_env["LYCAON_ENGINE_ROOT"], runtime_env["LYCAON_ENGINE_ROOT"])
         self.assertEqual(installed_env["PW_REQUIRE_NATIVE_QUAL"], "1")
 
+    def test_toolhost_change_selects_installed_python_terminal_witnesses(self):
+        module = "example.com/project"
+        host = f"{module}/internal/toolhost"
+        app = f"{module}/internal/app/execution"
+        packages = {
+            host: {"imports": set(), "test_imports": set()},
+            app: {"imports": {host}, "test_imports": set()},
+        }
+        with patch.dict(os.environ, {coverage_changes.PORTABLE_PYTHON_COVERAGE_ROOT: "/prepared/python"}), \
+                patch.object(coverage_changes.subprocess, "run",
+                             return_value=subprocess.CompletedProcess([], 0)) as verify, \
+                patch.object(coverage_changes, "measure_go", return_value={}) as measure:
+            self.assertEqual(coverage_changes.measure_portable_python_go(packages, {host}, module), {})
+        verify.assert_called_once()
+        self.assertIn("verify-bundle", verify.call_args.args[0])
+        measure.assert_called_once()
+        self.assertEqual(measure.call_args.args[:3], ("changes-go-portable-python-installed", {host}, {app}))
+        selection = measure.call_args.kwargs["selection"][1]
+        self.assertRegex("TestDirectPythonHostStopRendersAlongsideSettledEvidence", selection)
+        self.assertRegex("TestManagedPythonHeldDeclineAndStalePublication", selection)
+        self.assertEqual(measure.call_args.kwargs["extra_env"]["PW_QUAL_ENGINE_ROOT"], "/prepared/python")
+
     def test_portable_python_coverage_preserves_provisioning_and_native_failures(self):
         module = "example.com/project"
         runtime = f"{module}/internal/pythonruntime"

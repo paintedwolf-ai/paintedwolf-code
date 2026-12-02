@@ -1,5 +1,5 @@
-import { Show, createEffect, createSignal, createMemo, on, onCleanup } from "solid-js";
-import type { JSX } from "solid-js";
+import { Show, createEffect, createSignal, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { lastSeenHealth } from "../../platform/connection/health.ts";
 import {
   firstRunSetupCompletedPref,
@@ -59,6 +59,10 @@ export function WhatsNewNotice(props: WhatsNewNoticeProps): JSX.Element {
       }),
     });
 
+    return { decision, save: props.saveLatch ?? saveLastSeenVersion };
+  }, (result) => {
+    if (!result) return;
+    const { decision, save } = result;
     if (decision.kind === "hide") {
       setVisible(null);
       setReading(false);
@@ -71,7 +75,6 @@ export function WhatsNewNotice(props: WhatsNewNoticeProps): JSX.Element {
 
     setVisible(null);
     setApplying(true);
-    const save = props.saveLatch ?? saveLastSeenVersion;
     void save(decision.version).finally(() => setApplying(false));
   });
 
@@ -89,11 +92,10 @@ export function WhatsNewNotice(props: WhatsNewNoticeProps): JSX.Element {
     }
   };
 
-  onCleanup(() => props.notices.withdraw("whats_new", APP_SCOPE));
-  createEffect(on(visible, (card) => {
-    props.notices.withdraw("whats_new", APP_SCOPE);
+  createEffect(() => ({ card: visible(), notices: props.notices }), ({ card, notices }) => {
+    notices.withdraw("whats_new", APP_SCOPE);
     if (!card) return;
-    props.notices.publish({
+    notices.publish({
       code: "whats_new",
       severity: "info",
       title: `${CLIENT_NOTICES.whats_new.title} ${card.version}`,
@@ -108,7 +110,8 @@ export function WhatsNewNotice(props: WhatsNewNoticeProps): JSX.Element {
         ],
       },
     }, APP_SCOPE);
-  }));
+    return () => notices.withdraw("whats_new", APP_SCOPE);
+  });
 
   return <Show when={visible()} keyed>{(card) => <WhatsNewDialog
     open={reading()}

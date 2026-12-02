@@ -3,7 +3,7 @@ import type { LocalGenerationStatus, ProviderMeta } from "../../api/types.ts";
 const STATES = {
   downloading: { label: "Installing", detail: "The model is being installed on this device." },
   opted_out: { label: "No local model", detail: "Choose a tier to use a local model." },
-  idle: { label: "Not loaded", detail: "Load the included model to use it on this device." },
+  idle: { label: "Not loaded", detail: "The included model will load when you send a prompt." },
   loading: { label: "Loading", detail: "The included model is loading." },
   ready: { label: "Ready", detail: "The included model is ready on this device." },
   repairing: { label: "Repairing", detail: "The included model is being restored from verified model files." },

@@ -104,10 +104,10 @@ export function ProjectContextView(props: Props) {
               type="button"
               role="tab"
               id={`project-config-tab-${t.id}`}
-              aria-selected={props.section === t.id}
+              aria-selected={props.section === t.id ? "true" : "false"}
               aria-controls={`project-config-panel-${t.id}`}
               class="den-underline-tab"
-              data-active={props.section === t.id}
+              data-active={props.section === t.id ? "true" : undefined}
               data-testid={`project-context-entry-${t.id}`}
               onClick={() => props.onSectionChange(t.id)}
             >

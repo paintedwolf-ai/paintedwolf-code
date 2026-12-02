@@ -1,4 +1,4 @@
-import { createStore } from "solid-js/store";
+import { createSignal } from "solid-js";
 import type { SessionHostError } from "../api/types.ts";
 import type { AppNotice, NoticeInput } from "./notice-model.ts";
 import {
@@ -29,17 +29,21 @@ export type NoticeReporter = {
 
 /** Ephemeral scope-keyed notice state. */
 export function createNoticeStore() {
-  const [state, setState] = createStore<NoticeStoreState>({
-    buckets: {},
-    order: [],
-  });
+  let current: NoticeStoreState = { buckets: {}, order: [] };
+  const [state, publishState] = createSignal(current);
+  const setState = (change: (previous: NoticeStoreState) => NoticeStoreState) => {
+    // Dispatch and dismissal callbacks read the updated state in the same turn.
+    current = change(current);
+    publishState(current);
+  };
 
   // Cache the index by its reactive bucket reference.
   let cachedBuckets: Record<string, AppNotice[]> | null = null;
   let cachedIndex: NoticeIndex = new Map();
 
   const index = (): NoticeIndex => {
-    const buckets = state.buckets;
+    state();
+    const buckets = current.buckets;
     if (buckets !== cachedBuckets) {
       cachedBuckets = buckets;
       const next = new Map<string, readonly AppNotice[]>();

@@ -1,5 +1,5 @@
-import { Show, splitProps } from "solid-js";
-import type { JSX } from "solid-js";
+import { Show, omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cn } from "../../shared/cn.ts";
 
 type Props = {
@@ -15,25 +15,25 @@ type Props = {
 };
 
 export function DenField(props: Props) {
-  const [local, rest] = splitProps(props, [
+  const rest = omit(props,
     "label",
     "hint",
     "hintId",
     "error",
     "class",
     "children",
-  ]);
+  );
   return (
-    <label class={cn("den-field", local.class)} {...rest}>
-      <Show when={local.label != null}>{local.label}</Show>
-      {local.children}
-      <Show when={local.error}>
+    <label class={cn("den-field", props.class)} {...rest}>
+      <Show when={props.label != null}>{props.label}</Show>
+      {props.children}
+      <Show when={props.error}>
         <span class="den-field-error" role="alert">
-          {local.error}
+          {props.error}
         </span>
       </Show>
-      <Show when={!local.error && local.hint}>
-        <span class="den-field-hint" id={local.hintId}>{local.hint}</span>
+      <Show when={!props.error && props.hint}>
+        <span class="den-field-hint" id={props.hintId}>{props.hint}</span>
       </Show>
     </label>
   );

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/keylock"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workscope"
@@ -155,7 +156,7 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 		}
 		replaced := false
 		for _, root := range roots {
-			withdrawn, err := c.index.await(ctx, root, c.index.waitActivity(wait, root), shownAt)
+			withdrawn, err := c.index.await(ctx, root, c.index.waitActivity(wait, root), shownAt, wait.ObserveRootWait)
 			if err != nil {
 				return err
 			}
@@ -181,6 +182,7 @@ func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*crede
 			repochange.EnsureRoot(ctx, row.Path)
 		}
 	}
+	i.revalidateDenied(admitted)
 	return i.reconcileRoots(ctx, projectID, admitted), nil
 }
 
@@ -222,7 +224,16 @@ func (i *credentialIndex) reconcileRoots(ctx context.Context, projectID string, 
 
 // await blocks until root is current. It reports a withdrawn root so the
 // caller can admit its replacement.
-func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activity *credentialWaitActivity, shownAt time.Time) (bool, error) {
+func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activity *credentialWaitActivity,
+	shownAt time.Time, observe func(tools.CredentialRootWait)) (withdrawn bool, err error) {
+	var started time.Time
+	if observe != nil {
+		defer func() {
+			if !started.IsZero() {
+				observe(tools.CredentialRootWait{RootID: root.id, Duration: i.now().Sub(started), Failed: err != nil, Withdrawn: withdrawn})
+			}
+		}()
+	}
 	var tick <-chan time.Time
 	if activity != nil {
 		tick = i.after(max(0, shownAt.Sub(i.now())))
@@ -240,6 +251,12 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 			return false, nil
 		}
 		if !root.running {
+			var denied *projectroot.CoverageDenied
+			if errors.As(root.err, &denied) {
+				message := credentialCoverageMessage(denied, root.label)
+				i.mu.Unlock()
+				return false, &projectroot.CoverageIssue{Message: message}
+			}
 			if root.err != nil && kicked {
 				err := root.err
 				i.mu.Unlock()
@@ -252,6 +269,9 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 		}
 		settled := root.settled
 		i.mu.Unlock()
+		if observe != nil && started.IsZero() {
+			started = i.now()
+		}
 		select {
 		case <-ctx.Done():
 			return false, ctx.Err()
@@ -277,6 +297,10 @@ func (r *credentialRoot) coverageExpired(coverage repochange.WatchCoverage, now 
 // kick clears a failed pass and schedules a stale root. It requires i.mu.
 func (i *credentialIndex) kick(ctx context.Context, root *credentialRoot) {
 	if root.running || root.withdrawn || i.current(root) {
+		return
+	}
+	var denied *projectroot.CoverageDenied
+	if errors.As(root.err, &denied) {
 		return
 	}
 	root.err = nil
@@ -392,6 +416,9 @@ func (i *credentialIndex) next(root *credentialRoot) (credentialStep, bool) {
 func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, err error) {
 	root.applying = false
 	if err != nil {
+		if denied := projectroot.DeniedCoverage(root.path, err); denied != nil {
+			err = denied
+		}
 		root.err, root.ready = err, false
 	} else {
 		root.epoch = step.epoch
@@ -414,10 +441,17 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	defer release()
 	root.directories.Store(0)
 	root.credentialFiles.Store(0)
+	paths := step.paths
 	if step.full {
-		return i.refresh(ctx, root, []string{"."})
+		paths = []string{"."}
 	}
-	return i.refresh(ctx, root, step.paths)
+	started := i.now()
+	err = i.refresh(ctx, root, paths)
+	slog.DebugContext(ctx, "credential index phase", "phase", "credential_build",
+		"project_id", root.projectID, "root_id", root.id, "full", step.full,
+		"build_ms", i.now().Sub(started).Milliseconds(), "failed", err != nil,
+		"directories_visited", root.directories.Load(), "credential_files_read", root.credentialFiles.Load())
+	return err
 }
 
 func eventEpoch(event repochange.Event) repochange.Epoch {

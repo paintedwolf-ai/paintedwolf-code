@@ -3,9 +3,9 @@ package discovery
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 )
 
 func TestMain(m *testing.M) {
-	testutil.VerifyNoLeaks(m, nil)
+	resourceguard.VerifyNoLeaks(m, nil)
 }

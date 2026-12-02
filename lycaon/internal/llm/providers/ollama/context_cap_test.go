@@ -30,6 +30,7 @@ func TestOllamaEstimatesToolContentOnce(t *testing.T) {
 
 func TestOllamaPromptCalibrationReplacesColdStartPadding(t *testing.T) {
 	p := New("remote", "http://unused.invalid", "", nil)
+	t.Cleanup(p.CloseIdleConnections)
 	if got := p.projectPromptTokens("model", 100); got != 150 {
 		t.Fatalf("cold projection = %d, want 150", got)
 	}
@@ -73,6 +74,7 @@ func TestOllamaCanceledContextDiscoveryCannotPoisonLaterRequests(t *testing.T) {
 			}))
 			defer server.Close()
 			p := New("fixture", server.URL, "", nil)
+			t.Cleanup(p.CloseIdleConnections)
 			if !duringProbe {
 				cancel()
 			}

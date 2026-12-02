@@ -54,7 +54,7 @@ export function FilesTreeSurface(props: FilesTreeSurfaceProps) {
           />
         </div>
       </Show>
-      <TreeContext.Provider value={props.ops}>
+      <TreeContext value={props.ops}>
         <FilesTreeStickyOverlay
           host={props.stickyHost()}
           height={props.stickyHeight()}
@@ -85,17 +85,16 @@ export function FilesTreeSurface(props: FilesTreeSurfaceProps) {
                   <ShowLatest when={props.renderedRows().get(key)}>
                     {item => (
                       <div
-                        class="den-files-tree-virtual__row"
-                        classList={{
+                        class={["den-files-tree-virtual__row", {
                           "den-files-tree-virtual__row--lead":
                             item().position.index === 0 && editorTreeVisibleLevelsPref() !== 0 &&
                             props.stickySlots().length === 0 && props.paintOffset() === 0,
-                        }}
+                        }]}
                         data-display-key={item().row.key}
                         data-row-kind={item().row.kind}
                         style={{
                           height: `${item().position.size}px`,
-                          transform: `translateY(${props.physicalRowOffset(item().position.start)}px)`,
+                          "--den-files-row-offset": `${props.physicalRowOffset(item().position.start)}px`,
                         }}
                       >
                         <SwitchDisplayRow row={item().row} />
@@ -115,14 +114,13 @@ export function FilesTreeSurface(props: FilesTreeSurfaceProps) {
             </p>
           </Show>
       </nav>
-      </TreeContext.Provider>
+      </TreeContext>
       <Show when={props.dragGhost()} keyed>
         {(g) => (
           <div
-            class="den-files-tree__drag-ghost"
-            classList={{
+            class={["den-files-tree__drag-ghost", {
               "den-files-tree__drag-ghost--invalid": props.dropAssessment()?.valid === false,
-            }}
+            }]}
             style={{ left: `${g.x}px`, top: `${g.y}px` }}
             role="status"
           >

@@ -19,7 +19,7 @@ export const ACTION_FACT_LABELS: Readonly<Record<ActionFactKind, string>> = {
 };
 
 const OUTCOMES: Readonly<Record<string, string>> = {
-  passed: "Passed", failed: "Failed", refused: "Refused", interrupted: "Interrupted", completed: "Completed",
+  passed: "Passed", failed: "Did not complete", refused: "Declined", interrupted: "Interrupted", completed: "Completed",
   created: "Created", updated: "Updated", deleted: "Deleted", moved: "Moved", copied: "Copied",
   committed: "Committed", merged: "Merged", checked_out: "Checked out", answered: "Answered",
   approved: "Approved", declined: "Declined", pass: "Pass", fail: "Fail", captured: "Captured",
@@ -86,7 +86,7 @@ function sequence(steps: readonly string[]): string {
 function steps(fact: ActionFact): string {
   if (fact.sequence?.length) return sequence(fact.sequence);
   const base = count(fact.count ?? 0, fact.unit ?? "items");
-  return fact.failed ? `${base} · ${fact.failed.toLocaleString()} failed` : base;
+  return fact.failed ? `${base} · ${fact.failed.toLocaleString()} did not complete` : base;
 }
 
 function stoppedBy(fact: ActionFact): string {
@@ -104,7 +104,7 @@ function stoppedBy(fact: ActionFact): string {
 export function formatFact(fact: ActionFact): string {
   switch (fact.kind) {
     case "result": return outcome(fact);
-    case "source_observation": return "File observation incomplete";
+    case "source_observation": return fact.source_coverage?.length ? "File observation incomplete" : fact.caption ?? "File observation incomplete";
     case "changed": return changed(fact);
     case "found": return found(fact);
     case "took": return formatDuration(fact.duration_ms ?? 0);
@@ -141,5 +141,5 @@ export function formatActionRow(action: ActionDescriptor): string {
     .filter(Boolean)
     .join(" · ");
   if (text) return text;
-  return action.status === "running" ? "Running" : action.status === "error" ? "Failed" : "Finished";
+  return action.status === "running" ? "Running" : action.status === "error" ? "Did not complete" : "Finished";
 }

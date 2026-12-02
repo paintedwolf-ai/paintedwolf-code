@@ -70,6 +70,21 @@ func TestCheckSurfacesRejectedRows(t *testing.T) {
 	if !foundList {
 		t.Fatalf("list missing rejected evil: %+v", list)
 	}
+	if _, err := reg.Calls.ListTools(t.Context(), scope, "evil"); err == nil || !strings.Contains(err.Error(), "MCP policy for provider") {
+		t.Fatalf("inspect rejected provider: %v, want project policy unavailable", err)
+	}
+	if _, err := reg.Calls.ListTools(t.Context(), scope, "missing"); err == nil || !strings.Contains(err.Error(), "unknown mcp provider") {
+		t.Fatalf("inspect missing provider: %v, want unknown provider", err)
+	}
+
+	// Without a usable provider ID, the rejected rule cannot safely be scoped
+	// to one inherited entry.
+	testutil.FailErr(t, "write project mcp without provider id", os.WriteFile(filepath.Join(overlayDir, "mcp.yaml"), []byte(`providers:
+  - tool_loading: ""
+`), 0o600))
+	if _, err := reg.Calls.ListTools(t.Context(), scope, "fixture"); err == nil || !strings.Contains(err.Error(), "MCP policy for provider") {
+		t.Fatalf("inspect inherited provider with unidentified rejection: %v, want project policy unavailable", err)
+	}
 }
 
 func TestSetProviderEnabledPreservesOverlayURL(t *testing.T) {

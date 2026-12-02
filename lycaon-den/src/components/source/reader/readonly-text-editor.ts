@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, untrack, type Accessor } from "solid-js";
+import { createEffect, untrack, type Accessor } from "solid-js";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { applyEditorDisplayPrefs, createSourceEditorState } from "../editor/codemirror-theme.ts";
@@ -29,25 +29,27 @@ type Args = {
 export function createReadonlyTextEditor(args: Args): Accessor<EditorView | undefined> {
   let editor: EditorView | undefined;
   const marks = new Compartment();
-  createEffect(() => {
-    const host = args.parent(); if (!host) return;
-    const value = untrack(args.text);
+  createEffect(args.parent, (host) => untrack(() => {
+    if (!host) return;
+    const value = args.text();
     const view = new EditorView({ parent: host, state: createSourceEditorState({
-      surface: args.surface, doc: value, language: untrack(() => args.language?.()) ?? undefined, label: args.label,
-      ...untrack(editorDisplayPrefs), editable: false, scrollPastEnd: false, commandBridge: args.commandBridge,
+      surface: args.surface, doc: value, language: args.language?.() ?? undefined, label: args.label,
+      ...editorDisplayPrefs(), editable: false, scrollPastEnd: false, commandBridge: args.commandBridge,
       extensions: [
         EditorState.lineSeparator.of("\n"),
-        marks.of(untrack(() => args.marks?.()) ?? []),
-        createPrettyExtension(untrack(args.pretty)),
+        marks.of(args.marks?.() ?? []),
+        createPrettyExtension(args.pretty()),
       ],
     }) });
     editor = view;
-    const release = untrack(() => args.onEditor?.(view));
-    onCleanup(() => { release?.(); view.destroy(); if (editor === view) editor = undefined; });
-  });
-  createEffect(() => {
-    const value = args.text(), view = editor; if (!view) return;
-    const effects = [marks.reconfigure(args.marks?.() ?? [])];
+    const release = args.onEditor?.(view);
+    return () => { release?.(); view.destroy(); if (editor === view) editor = undefined; };
+  }, false));
+  createEffect(() => ({ value: args.text(), marks: args.marks?.() ?? [], pretty: args.pretty() }), (current) => {
+    const view = editor;
+    if (!view) return;
+    const { value, pretty } = current;
+    const effects = [marks.reconfigure(current.marks)];
     const previous = view.state.doc.toString();
     if (previous === value) view.dispatch({ effects });
     else {
@@ -56,8 +58,8 @@ export function createReadonlyTextEditor(args: Args): Accessor<EditorView | unde
       while (to > from && end > from && previous[to - 1] === value[end - 1]) { to--; end--; }
       view.dispatch({ changes: { from, to, insert: value.slice(from, end) }, effects });
     }
-    applyPrettyConfig(view, args.pretty());
+    applyPrettyConfig(view, pretty);
   });
-  createEffect(() => { const prefs = editorDisplayPrefs(); if (editor) applyEditorDisplayPrefs(editor, prefs); });
+  createEffect(() => editorDisplayPrefs(), (prefs) => { if (editor) applyEditorDisplayPrefs(editor, prefs); });
   return () => editor;
 }

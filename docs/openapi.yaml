@@ -10970,6 +10970,38 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/providers/{provider_id}/local-model/load:
+    post:
+      tags:
+        - providers
+      operationId: loadLocalGeneration
+      x-person-action: record
+      summary: Load the selected local generation model
+      description: Explicitly requests admission of the installed revision. A request deferred for memory returns the current waiting state.
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[a-zA-Z0-9_.-]+$
+      responses:
+        '200':
+          description: Current local model state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalGenerationStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/providers/{provider_id}/repair:
     post:
       tags:
@@ -19202,6 +19234,9 @@ components:
           minLength: 1
           maxLength: 64
           description: Canonical display label and case-insensitive @label addressing token. Draft roots use the temporary label Draft; attached roots default to the folder basename.
+        credential_screening_issue:
+          type: string
+          description: A known root-wide credential screening failure and a local remediation. Model admission independently requires current coverage.
         is_primary:
           type: boolean
         git_remote_hash:
@@ -24502,6 +24537,7 @@ components:
         - evidence_records
         - evidence_record_count
         - verification
+        - inspection_basis
       type: object
       additionalProperties: false
       required:
@@ -24571,6 +24607,9 @@ components:
         verification:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationVerification'
+        inspection_basis:
+          x-go-pointer: true
+          $ref: '#/components/schemas/SourceInspectionBasis'
     CitationGroundingCheck:
       x-go-generate: true
       type: object
@@ -24740,6 +24779,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        verification:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ProgressVerification'
         state:
           x-go-type: string
           $ref: '#/components/schemas/ProgressState'
@@ -26843,6 +26885,13 @@ components:
           type: string
           description: |
             Names the credential chain this kind can authenticate with instead of a stored key (aws-sdk-chain, google-adc). Empty when a stored key is the only way in. Setting requires_api_key false on an instance of such a kind selects the ambient chain — there is no separate credential-mode field.
+        max_concurrent_requests:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+          x-go-type: '*int'
+          description: Generation concurrency override. An omitted override uses the provider default.
         secret_screen_trusted:
           type: boolean
           description: |
@@ -27708,6 +27757,13 @@ components:
           x-go-pointer: true
           type: boolean
           description: Whether this AI provider needs an API key. Omit to take the kind's default.
+        max_concurrent_requests:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+          x-go-type: '*int'
+          description: Generation concurrency override. An omitted override uses the provider default.
         secret_screen_trusted:
           x-go-pointer: true
           type: boolean
@@ -27744,6 +27800,13 @@ components:
             - boolean
             - 'null'
           description: Whether this AI provider needs an API key. Null inherits the provider kind default.
+        max_concurrent_requests:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+          x-go-type: '*int'
+          description: Generation concurrency override. An omitted override uses the provider default.
         secret_screen_trusted:
           x-go-pointer: true
           type:
@@ -30708,6 +30771,8 @@ components:
         - grounding_escalated
         - session_spend_ceiling_reached
         - coordinator_not_continued
+        - turn_settlement_pending
+        - prompt_file_limit
         - prompt_failed
         - turn_closeout_tool_call
         - host_fault
@@ -31428,6 +31493,7 @@ components:
         - model_refused
         - project_mutation_in_progress
         - prompt_failed
+        - prompt_file_limit
         - provider_context_too_small
         - provider_empty_completion
         - provider_not_configured
@@ -31444,6 +31510,7 @@ components:
         - session_spend_ceiling_reached
         - thinking_override_unavailable
         - turn_closeout_tool_call
+        - turn_settlement_pending
         - user_image_not_visible
         - workflow_active
         - workflow_not_runnable
@@ -32124,6 +32191,26 @@ components:
           type: integer
           minimum: 1
           description: Inclusive 1-based last line of a path_file reference's scope.
+    ProgressVerification:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - status
+      properties:
+        status:
+          type: string
+        reason:
+          type: string
+        receipt_id:
+          type: string
+          pattern: ^\S+$
+        subject:
+          type: string
+        version:
+          type: string
+        assertion:
+          type: string
     ProgressState:
       type: string
       description: State of one checklist row. Derived by the host from the coordinator's markdown markers; the coordinator never writes these strings directly.
@@ -32156,6 +32243,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        verification:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ProgressVerification'
         kind:
           $ref: '#/components/schemas/ProgressChangeKind'
         label:
@@ -32894,6 +32984,33 @@ components:
         reason:
           type: string
           description: 'What a parked call waits on: the wait''s stated reason, or the statement a parked command''s program waits at (`sleep 30`, `wait %1`). Present only with state parked.'
+    WorkerFindingDisposition:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - submitted_row
+        - disposition
+      properties:
+        submitted_row:
+          type: integer
+          minimum: 1
+          description: One-based position in the submitted findings array.
+        disposition:
+          type: string
+          enum:
+            - accepted
+            - equivalent
+            - invalid
+        retained_row:
+          type: integer
+          minimum: 1
+          description: One-based position in the full durable normalized findings array.
+        reason:
+          type: string
+          enum:
+            - missing_claim_text
+            - equivalent_finding
     WorkerCoverageGap:
       x-go-generate: true
       type: object
@@ -33056,6 +33173,11 @@ components:
       required:
         - leg_status
       properties:
+        finding_dispositions:
+          type: array
+          readOnly: true
+          items:
+            $ref: '#/components/schemas/WorkerFindingDisposition'
         coverage_gaps:
           type: array
           items:
@@ -33143,6 +33265,24 @@ components:
           x-go-pointer: true
           type: boolean
           description: True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false.
+    SourceInspectionBasis:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: Source observations delivered since this user request and earlier observations explicitly cited by this report. An empty basis records a sourced conversation with no new or reused source. Older reports may omit this field.
+      properties:
+        inspected:
+          type: array
+          items:
+            $ref: '#/components/schemas/CitationGroundingEvidenceRecord'
+        reused:
+          type: array
+          items:
+            $ref: '#/components/schemas/CitationGroundingEvidenceRecord'
+        omitted:
+          type: integer
+          minimum: 0
+          description: Additional source locations beyond the retained sample.
     WorkerReportAcceptance:
       type: object
       x-go-generate: true
@@ -34048,6 +34188,16 @@ components:
           type: string
         suggested_action:
           type: string
+        provider_route:
+          type: string
+          description: Configured provider route affected by this failure.
+        upstream_status:
+          type: integer
+          description: HTTP status reported by that provider's gateway, when available.
+        retry_not_before_ms:
+          type: integer
+          format: int64
+          description: Earliest time the worker may retry, in milliseconds since the Unix epoch.
         actions:
           type: array
           items:
@@ -36188,6 +36338,13 @@ components:
             - retained
             - failed
             - interrupted
+        managed_files_state:
+          type: string
+          enum:
+            - pending
+            - removed
+            - retained
+          description: Independent receipt for the deleted project's engine-managed data directory.
         extensions:
           type: array
           items:
@@ -38074,8 +38231,8 @@ components:
       additionalProperties: false
       required:
         - client_id
-        - retained_clients
         - document_ids
+        - retained_clients
       properties:
         client_id:
           type: string
@@ -38083,10 +38240,12 @@ components:
           maxLength: 256
           pattern: ^[a-zA-Z0-9:._-]+$
         retained_clients:
-          type: array
+          type:
+            - array
+            - 'null'
           maxItems: 16384
           uniqueItems: true
-          description: Live client identities from the native window inventory or browser window locks. Must include client_id. Only orphan references in the calling client’s window or browser namespace are swept; omit until the inventory is ready.
+          description: Live client identities from the native window inventory or browser window locks. Must include client_id. Only orphan references in the calling client’s window or browser namespace are swept; send null until the inventory is ready.
           items:
             type: string
             minLength: 1

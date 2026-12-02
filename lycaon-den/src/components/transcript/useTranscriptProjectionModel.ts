@@ -222,7 +222,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
         messageById(),
         options.visibleTurnActive(),
       ),
-    undefined,
     { equals: sameMapEntries },
   );
 
@@ -260,7 +259,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
   const tailSeam = () => transcriptSeamBelow(items(), seamContext);
   const rowSeams = createMemo(
     () => transcriptRowSeams(items(), seamContext),
-    undefined,
     { equals: sameMapEntries },
   );
 
@@ -278,7 +276,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
       }
       return insets;
     },
-    undefined,
     { equals: sameMapEntries },
   );
 
@@ -290,7 +287,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
       if (!sid) return new Map<string, WorkerTask>();
       return taskWorkerMatchesForTranscript(items(), options.workers(), sid);
     },
-    undefined,
     { equals: sameMapEntries },
   );
 
@@ -302,7 +298,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
       legId:
         options.exploreContext()?.legId ?? resolveExploreLegId(options.workers()),
     }),
-    undefined,
     { equals: sameWireValue },
   );
 

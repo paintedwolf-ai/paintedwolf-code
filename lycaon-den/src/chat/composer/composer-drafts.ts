@@ -8,7 +8,8 @@ import {
 
 const DRAFT_PERSIST_DEBOUNCE_MS = 300;
 
-const [drafts, setDrafts] = createSignal<Record<string, string>>({});
+const [draftRevision, bumpDraftRevision] = createSignal(0);
+let drafts: Record<string, string> = {};
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 
 function normalizeDrafts(
@@ -44,7 +45,7 @@ function schedulePersistToDisk(): void {
 }
 
 function persistComposerDraftSnapshot(): Promise<void> {
-  const current = drafts();
+  const current = drafts;
   const keys = Object.keys(current);
   return persistAppState({
     composerDrafts: keys.length > 0 ? current : undefined,
@@ -57,7 +58,8 @@ export function composerDraftForSession(
 ): string {
   const id = sessionId?.trim();
   if (!id) return "";
-  return drafts()[id] ?? "";
+  draftRevision();
+  return drafts[id] ?? "";
 }
 
 /** True when the session has non-whitespace unsent composer text. */
@@ -72,15 +74,7 @@ export function setComposerDraft(
 ): void {
   const id = sessionId?.trim();
   if (!id) return;
-  setDrafts((prev) => {
-    const next = { ...prev };
-    if (text.length === 0) {
-      delete next[id];
-    } else {
-      next[id] = text;
-    }
-    return capDrafts(next);
-  });
+  replaceDraft(id, text);
   schedulePersistToDisk();
 }
 
@@ -91,12 +85,16 @@ export function replaceComposerDraftFromShared(
 ): void {
   const id = sessionId.trim();
   if (!id) return;
-  setDrafts((previous) => {
-    const next = { ...previous };
-    if (text.length === 0) delete next[id];
-    else next[id] = text;
-    return capDrafts(next);
-  });
+  replaceDraft(id, text);
+}
+
+function replaceDraft(id: string, text: string): void {
+  const next = { ...drafts };
+  if (text.length === 0) delete next[id];
+  else next[id] = text;
+  // A send or host mirror can read this edit before the next render.
+  drafts = capDrafts(next);
+  bumpDraftRevision(revision => revision + 1);
 }
 
 /** Clear the draft for a session (human send). */
@@ -112,7 +110,8 @@ export function clearComposerDrafts(sessionIds: readonly string[]): void {
 export function syncComposerDraftsFromSnapshot(): void {
   clearTimeout(persistTimer);
   persistTimer = undefined;
-  setDrafts(normalizeDrafts(getAppStateSnapshot().composerDrafts));
+  drafts = normalizeDrafts(getAppStateSnapshot().composerDrafts);
+  bumpDraftRevision(revision => revision + 1);
 }
 
 export async function flushComposerDraftsToDisk(): Promise<void> {
@@ -127,5 +126,6 @@ export async function flushComposerDraftsToDisk(): Promise<void> {
 export function resetComposerDraftsForTests(): void {
   clearTimeout(persistTimer);
   persistTimer = undefined;
-  setDrafts({});
+  drafts = {};
+  bumpDraftRevision(revision => revision + 1);
 }

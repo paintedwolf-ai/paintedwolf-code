@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { expectPaneChrome } from "../../test/files-pane-chrome.ts";
 import { ROOTS, loadedBuffer, resetProjectFilesViewTest } from "./project-files-view-test-harness.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,6 +39,7 @@ describe("File info presentation", () => {
     const store = createNoticeStore();
     registerNoticePublisher(store);
     applyFilesBufferLoadError("p1", key, "Permission denied");
+    flush();
     expect(projectNotices(store)).toMatchObject([{ code: "files_document_unavailable", message: "Permission denied" }]);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByTestId("files-info-explain")).toBeNull();
@@ -50,6 +52,7 @@ describe("File info presentation", () => {
     const store = createNoticeStore();
     registerNoticePublisher(store);
     applyFilesBufferLoadError("p1", buffer.key, "File is unavailable");
+    flush();
     expect(projectNotices(store)).toMatchObject([{ code: "files_document_unavailable", message: "File is unavailable" }]);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByTestId("files-info-explain")).toBeNull();

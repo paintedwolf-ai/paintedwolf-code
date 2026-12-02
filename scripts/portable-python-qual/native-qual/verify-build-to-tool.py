@@ -43,6 +43,19 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def parse_execution_response(text: str) -> dict | None:
+    for candidate in (text, *text.splitlines()):
+        if not candidate.lstrip().startswith("{"):
+            continue
+        try:
+            result = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(result, dict) and result.get("execution_id"):
+            return result
+    return None
+
+
 def start_deterministic_provider(req_log_path: Path, tool_result_path: Path):
     """Start a local loopback Ollama-compatible /api/chat + /api/show server."""
     state = {"calls": 0, "tool_results": []}
@@ -118,7 +131,8 @@ def start_deterministic_provider(req_log_path: Path, tool_result_path: Path):
                     else:
                         content = str(tool_msgs[-1].get("content") or "")
                         state["tool_results"].append(content)
-                        tool_result_path.write_text(content, encoding="utf-8")
+                        if parse_execution_response(content) is not None:
+                            tool_result_path.write_text(content, encoding="utf-8")
                         chunk = {
                             "message": {
                                 "role": "assistant",
@@ -178,6 +192,57 @@ class PwClient:
             with e:
                 err_body = e.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"{method} {path} -> HTTP {e.code}: {err_body}") from e
+
+
+WORKBOOK_WORKFLOW = "portable-python-workbook"
+WORKBOOK_WORKFLOW_VERSION = "1.0.0"
+
+
+def stage_workbook_workflow(workspace: Path) -> None:
+    """Bind the stock implement profile in the disposable fixture project."""
+    workflow_dir = workspace / ".paintedwolf" / "workflows" / WORKBOOK_WORKFLOW
+    workflow_dir.mkdir(parents=True)
+    manifest = {
+        "id": WORKBOOK_WORKFLOW,
+        "version": WORKBOOK_WORKFLOW_VERSION,
+        "name": "Portable Python workbook fixture",
+        "trigger": f"/{WORKBOOK_WORKFLOW}",
+        "request": {"question": "Which workbook should be generated?"},
+        "initial_posture": "build",
+        "surface_profile": "implement",
+        "coordinator_profile": "implement",
+        "agents": [{"id": "coordinator", "tools": "profile", "spawn": False}],
+        "phases": [
+            {
+                "id": "workbook",
+                "activity_label": "Generating the workbook",
+                "coordinator_surface": "implement_investigate",
+                "surface_template": "agents/coordinator-surface-build.md",
+                "complete_when": "gates_satisfied",
+                "gates": ["evidence_passed:verify"],
+                "advance": {"when_gate_met": "coordinator"},
+                "next": "done",
+            },
+            {
+                "id": "done",
+                "activity_label": "Workbook verified",
+                "terminal": True,
+                "complete_when": "orchestration_complete",
+            },
+        ],
+    }
+    (workflow_dir / "workflow.yaml").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def start_workbook_workflow(client: PwClient, session_id: str) -> None:
+    _, run = client.req("POST", f"/v1/sessions/{session_id}/workflow-runs", {
+        "operation_id": str(uuid.uuid4()),
+        "workflow_id": WORKBOOK_WORKFLOW,
+        "workflow_version": WORKBOOK_WORKFLOW_VERSION,
+        "request": "Generate the frozen Portable Python workbook.",
+    })
+    if run.get("current_phase") != "workbook":
+        raise AssertionError(f"workbook workflow started in unexpected phase: {run.get('current_phase')}")
 
 
 def wait_for_health(base_url: str, timeout_s: float = 45.0) -> None:
@@ -341,6 +406,7 @@ def main():
         fixtures_dir = repo_root / "scripts" / "portable-python-qual" / "bench" / "fixtures"
         shutil.copy2(fixtures_dir / "repos.yaml", ws / "config" / "repos.yaml")
         shutil.copy2(fixtures_dir / "workbook.py", ws / "workbook.py")
+        stage_workbook_workflow(ws)
 
         cfg_dir = scratch / "cfg"
         cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -404,6 +470,7 @@ def main():
                 "model": "qual-deterministic",
             })
             sess_id = sess["id"]
+            start_workbook_workflow(client, sess_id)
 
             op_id = str(uuid.uuid4())
             prep_deadline = time.time() + 45.0
@@ -420,7 +487,6 @@ def main():
                         continue
                     raise
 
-            seen_started = False
             approved_ids = set()
             deadline = time.time() + 180.0
             last_detail = None
@@ -462,14 +528,11 @@ def main():
                         except Exception:
                             pass
 
-                status = str((detail or {}).get("status") or (detail or {}).get("state") or (detail or {}).get("run_state") or "").lower()
-                is_running = (detail or {}).get("is_running")
-                if status in ("running", "busy", "streaming", "in_progress") or is_running is True:
-                    seen_started = True
-                elif (seen_started or (time.time() - t0 > 4.0)) and not pending and (
-                    is_running is False or status in ("idle", "completed", "ready", "stopped", "error", "failed")
-                ):
+                # The workbook workflow can remain active after Python settles.
+                if tool_result_file.is_file() and not pending:
                     break
+            else:
+                raise RuntimeError("timed out waiting for the workbook execution response")
 
             transcript_md = client.req_text("GET", f"/v1/sessions/{sess_id}/export")
             (out_dir / f"{label}-transcript.md").write_text(transcript_md, encoding="utf-8")
@@ -508,25 +571,14 @@ def main():
 
         # Verify tool result + persisted receipts confirm clean execution on native-aot + pinned image.
         tool_result_text = tool_result_file.read_text(encoding="utf-8") if tool_result_file.exists() else ""
-        tool_result_json = None
-        for line in tool_result_text.splitlines():
-            s = line.strip()
-            if s.startswith("{") and '"execution_id"' in s:
-                try:
-                    tool_result_json = json.loads(s)
-                    break
-                except Exception:
-                    pass
-        if tool_result_json is None:
-            try:
-                tool_result_json = json.loads(tool_result_text)
-            except Exception:
-                pass
+        tool_result_json = parse_execution_response(tool_result_text)
 
         completed_recs = [r for r in exec_records if r.get("clean_completion") is True and r.get("exit_code") == 0]
         if not completed_recs:
             raise AssertionError(f"no clean_completion execution receipt found in {receipts_out / 'executions.jsonl'}")
         last_rec = completed_recs[-1]
+        if last_rec.get("actor") != "implement":
+            raise AssertionError(f"unexpected workbook execution profile: {last_rec.get('actor')}")
         if last_rec.get("runtime_image_id") != image_id:
             raise AssertionError(f"receipt runtime_image_id={last_rec.get('runtime_image_id')} != staged image_id={image_id}")
 
@@ -571,6 +623,7 @@ def main():
                 "execution_id": last_rec.get("execution_id"),
                 "receipt_runtime_image_id": last_rec.get("runtime_image_id"),
                 "receipt_clean_completion": last_rec.get("clean_completion"),
+                "receipt_profile": last_rec.get("actor"),
             },
             "workbook_readback": workbook_check,
         }

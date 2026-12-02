@@ -1,6 +1,6 @@
 import { resetSessionTranscriptChatTest } from "./session-transcript-chat-test-harness.ts";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
@@ -421,7 +421,7 @@ describe("SessionTranscript tools and progress", () => {
     const spanToggle = container.querySelector<HTMLElement>(
       '[data-testid="activity-span-card"] > .den-transcript-disclosure-header',
     );
-    spanToggle?.click();
+    flush(() => spanToggle?.click());
     expect(container.querySelectorAll('[data-testid="action-card"]').length).toBe(1);
     expect(container.textContent).toContain("Worker · web-researcher");
     expect(container.textContent).toContain(

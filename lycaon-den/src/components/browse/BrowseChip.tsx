@@ -15,12 +15,11 @@ export function BrowseChip(props: BrowseChipProps) {
   const tone = () => props.tone ?? "filter";
   return (
     <span
-      class="den-browse-chip"
-      classList={{
+      class={["den-browse-chip", {
         "den-browse-chip--active": Boolean(props.active),
         "den-browse-chip--action": tone() === "action",
         "den-browse-chip--disabled": Boolean(props.disabled),
-      }}
+      }]}
       data-testid={props.onClick ? undefined : props.testId}
     >
       <Show
@@ -32,7 +31,7 @@ export function BrowseChip(props: BrowseChipProps) {
           class="den-browse-chip__btn"
           data-testid={props.testId}
           disabled={props.disabled}
-          aria-pressed={props.active}
+          aria-pressed={props.active === undefined ? undefined : props.active ? "true" : "false"}
           onClick={() => props.onClick?.()}
         >
           {props.label}

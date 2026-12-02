@@ -190,7 +190,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 	if !ok {
 		return SummaryInput{}, false
 	}
-	return SummaryInput{
+	out := SummaryInput{
 		JobID:           task.ID,
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
@@ -199,7 +199,12 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
-	}, true
+	}
+	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
+		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
+		out.GroundingOut = task.Result.Grounding
+	}
+	return out, true
 }
 
 // ProjectResult projects a committed result to the parent transcript.
@@ -235,9 +240,13 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 	if failure != nil {
 		risk = strings.TrimSpace(failure.Error())
 	}
-	report := workercompletion.WorkerCompletionReport{LegStatus: "blocked"}
+	report := task.Report
+	report.LegStatus = "blocked"
+	if report.Brief == "" {
+		report.Brief = "Worker coverage is incomplete."
+	}
 	if risk != "" {
-		report.RemainingRisk = []string{risk}
+		report.RemainingRisk = append(report.RemainingRisk, risk)
 	}
 	task.Report = report
 	task.Status = string(api.WorkerSummaryStatusFailed)

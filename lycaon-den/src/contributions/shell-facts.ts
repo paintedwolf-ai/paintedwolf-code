@@ -100,12 +100,14 @@ function shellFactLookup(state: ShellFactState): FactLookup {
 
 /** Live fact state, republished on every shell store change. */
 const [liveState, setLiveState] = createSignal<ShellFactState | null>(null);
+let currentState: ShellFactState | null = null;
 
 export function setShellFactState(state: ShellFactState): void {
+  currentState = state;
   setLiveState(state);
 }
 
 export function liveShellFactLookup(): FactLookup | null {
-  const state = liveState();
-  return state ? shellFactLookup(state) : null;
+  liveState();
+  return currentState ? shellFactLookup(currentState) : null;
 }

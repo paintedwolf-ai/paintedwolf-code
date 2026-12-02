@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 )
 
@@ -171,6 +172,7 @@ func (g *CapacityGate) Await(ctx context.Context, providerID, model string) erro
 	if left <= 0 {
 		return nil
 	}
+	modelcall.ReleaseResidentPreparation(ctx)
 	providerretry.ObserveRetry(ctx, providerretry.RetryAttempt{
 		Attempt:     1,
 		MaxAttempts: 1,
@@ -237,7 +239,7 @@ func (g *CapacityGate) ShouldHold(err error, holdIndex int) bool {
 	if g == nil {
 		return false
 	}
-	if _, ok := slotUnavailable(err); !ok {
+	if kind, ok := slotUnavailable(err); !ok || kind == providerretry.FaultSilent {
 		return false
 	}
 	g.mu.Lock()
@@ -258,6 +260,7 @@ func (g *CapacityGate) Hold(ctx context.Context, holdIndex int) error {
 	if wait <= 0 {
 		return nil
 	}
+	modelcall.ReleaseResidentPreparation(ctx)
 	providerretry.ObserveRetry(ctx, providerretry.RetryAttempt{
 		Attempt:     holdIndex + 1,
 		MaxAttempts: maxHolds,

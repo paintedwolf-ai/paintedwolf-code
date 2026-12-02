@@ -3,7 +3,12 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectTrust, UpdateProjectTrustRequest } from "../../api/types.ts";
 
 type TrustView = { projectId: string; value: ProjectTrust | null; error: string | null };
-const [view, setView] = createSignal<TrustView>({ projectId: "", value: null, error: null });
+let currentView: TrustView = { projectId: "", value: null, error: null };
+const [view, setView] = createSignal(currentView);
+function publishView(next: TrustView): void {
+  currentView = next;
+  setView(next);
+}
 let generation = 0;
 let scopeGeneration = 0;
 let latestMutation = 0;
@@ -15,20 +20,19 @@ export function projectTrustView(projectId: string): TrustView {
 
 function publishProjectTrust(trust: ProjectTrust): void {
   generation++;
-  setView({ projectId: trust.project_id, value: trust, error: null });
+  publishView({ projectId: trust.project_id, value: trust, error: null });
 }
 
 function begin(projectId: string): number {
-  const current = view();
-  if (current.projectId !== projectId) {
+  if (currentView.projectId !== projectId) {
     scopeGeneration++;
-    setView({ projectId, value: null, error: null });
+    publishView({ projectId, value: null, error: null });
   }
   return ++generation;
 }
 
 function failed(projectId: string, mine: number, error: unknown): void {
-  if (mine === generation) setView({ projectId, value: null, error: error instanceof Error ? error.message : "Could not load project trust." });
+  if (mine === generation) publishView({ projectId, value: null, error: error instanceof Error ? error.message : "Could not load project trust." });
 }
 
 export async function loadProjectTrust(client: LycaonClient, projectId: string): Promise<ProjectTrust> {
@@ -59,7 +63,7 @@ async function mutateProjectTrust(projectId: string, request: () => Promise<Proj
     return trust;
   } catch (error) {
     if (scope === scopeGeneration && latestMutation === mine) {
-      setView(current => ({ ...current, error: error instanceof Error ? error.message : errorMessage }));
+      publishView({ ...currentView, error: error instanceof Error ? error.message : errorMessage });
     }
     throw error;
   }
@@ -68,5 +72,5 @@ async function mutateProjectTrust(projectId: string, request: () => Promise<Proj
 export function resetProjectTrustForTests(): void {
   generation++;
   scopeGeneration++;
-  setView({ projectId: "", value: null, error: null });
+  publishView({ projectId: "", value: null, error: null });
 }

@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/watchfd"
 )
 
 // Shallow-first watching preserves nearby directories under a cap.
@@ -18,7 +18,7 @@ func TestDirWatchedSeparatesWatchedFromUnwatchedUnderTruncation(t *testing.T) {
 	root := fanoutWorktree(t, dirs, filesPerDir)
 
 	// Exactly the root plus three of its children fit.
-	budget := watchfd.Cost(dirs+1) + 3*watchfd.Cost(filesPerDir)
+	budget := descriptors.DirectoryCost(dirs+1) + 3*descriptors.DirectoryCost(filesPerDir)
 	reg := newBudgetedRegistry(budget)
 	t.Cleanup(reg.CloseAll)
 	reg.Ensure(t.Context(), root)
@@ -61,14 +61,14 @@ func TestDirWatchedReportsEverySeededDirectory(t *testing.T) {
 	}
 	// A recursive stream covers a directory by position, so only a
 	// per-directory backend distinguishes seeded from unseeded.
-	if !watchfd.Recursive && reg.DirWatched(root, "never-seeded") {
+	if !descriptors.RecursiveWatch && reg.DirWatched(root, "never-seeded") {
 		t.Fatal("DirWatched claimed a watch on a directory that was never seeded")
 	}
 }
 
 // Directories beyond the watch budget remain unwatched.
 func TestDirWatchedIsFalseForASkippedWideDirectory(t *testing.T) {
-	if watchfd.Cost(2) == watchfd.Cost(1) {
+	if descriptors.DirectoryCost(2) == descriptors.DirectoryCost(1) {
 		t.Skip("this backend charges one descriptor per directory; nothing is skipped for width")
 	}
 	root := t.TempDir()
@@ -83,7 +83,7 @@ func TestDirWatchedIsFalseForASkippedWideDirectory(t *testing.T) {
 	reg.Ensure(t.Context(), root)
 	reg.Seed(t.Context(), root, []WatchDirectory{
 		{Path: root, EntryCount: 1},
-		{Path: wide, EntryCount: watchfd.MaxDirEntries*2 + 1},
+		{Path: wide, EntryCount: descriptors.MaxWatchDirectoryEntries*2 + 1},
 		{Path: narrow, EntryCount: 0},
 	})
 

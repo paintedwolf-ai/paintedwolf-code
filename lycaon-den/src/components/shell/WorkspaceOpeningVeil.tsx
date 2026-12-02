@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 type Props = {
   visible: boolean;
@@ -9,12 +9,11 @@ type Props = {
 export function WorkspaceOpeningVeil(props: Props) {
   return (
     <div
-      class="den-shell-workspace-veil"
-      classList={{
+      class={["den-shell-workspace-veil", {
         "den-shell-workspace-veil--hidden": !props.visible,
-      }}
+      }]}
       data-testid="shell-workspace-veil"
-      aria-hidden={props.visible ? undefined : true}
+      aria-hidden={props.visible ? undefined : "true"}
       inert={props.visible ? undefined : true}
     >
       {props.children}

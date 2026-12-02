@@ -1,4 +1,5 @@
-import { For, Show, Switch, Match, type JSX } from "solid-js";
+import { For, Show, Switch, Match } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import {

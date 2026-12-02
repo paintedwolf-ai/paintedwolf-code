@@ -75,6 +75,9 @@ func handleStreamCollectError(
 	if errors.As(collectErr, &truncated) {
 		return collected.completion, modelcall.EnrichOutputTruncatedError(truncated, req, l.modelEntryForTurn(ctx, collected.providerID, collected.model), collected.completion)
 	}
+	if incompleteReplyState(collectErr) != "" {
+		return collected.completion, collectErr
+	}
 	recovered, err := recoverRejected()
 	if err == nil {
 		callFailed()
@@ -166,7 +169,7 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		st.draftSlotSeq = 0
 	}
 
-	if st.output.truncatedRetries < maxOutputTruncatedRetries {
+	if !truncated.NoAutomaticRetry && st.output.truncatedRetries < maxOutputTruncatedRetries {
 		st.output.truncatedRetries++
 		msg := buildOutputTruncatedRecoveryMessage(truncated)
 		if deferUserNudgeStore(st) {
@@ -185,7 +188,7 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		return true, nil
 	}
 
-	truncated.RecoveryAttempted = true
+	truncated.RecoveryAttempted = truncated.RecoveryAttempted || st.output.truncatedRetries > 0
 	if truncated.Attempts < st.output.truncatedRetries+1 {
 		truncated.Attempts = st.output.truncatedRetries + 1
 	}
@@ -213,6 +216,7 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		ConfiguredMaxTokens: truncated.ConfiguredMaxTokens,
 		ProviderMaxTokens:   truncated.ProviderMaxTokens,
 		LowOutputCeiling:    truncated.LowOutputCeiling(),
+		NoAutomaticRetry:    truncated.NoAutomaticRetry,
 		ToolCallTruncated:   truncated.ToolCallTruncated,
 		ToolName:            strings.TrimSpace(truncated.ToolName),
 		ToolArgsBytes:       truncated.ToolArgsBytes,
@@ -222,7 +226,7 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 }
 
 func buildOutputTruncatedRecoveryMessage(truncated *failure.ProviderOutputTruncatedError) api.Message {
-	instruction := "Host notice: your previous reply hit the model output token limit before producing a usable response and was dropped. Split large writes into smaller steps or shorten your reply."
+	instruction := "Host notice: your previous reply hit the model output token limit before it finished and was dropped. Split large writes into smaller steps or shorten your reply."
 	data := formatOutputTruncatedHostData(truncated)
 	content := instruction + "\n\n" + data
 	return api.Message{
@@ -287,7 +291,11 @@ func buildOutputTruncatedTerminalMessage(truncated *failure.ProviderOutputTrunca
 
 func formatOutputTruncatedTerminalSummary(truncated *failure.ProviderOutputTruncatedError) string {
 	var b strings.Builder
-	b.WriteString("The model reply reached the output token limit twice in a row without producing usable output")
+	b.WriteString("The model reply reached the output token limit")
+	if truncated != nil && truncated.Attempts == 2 {
+		b.WriteString(" on both attempts")
+	}
+	b.WriteString(" before the reply was complete")
 	if truncated != nil && truncated.ToolCallTruncated {
 		if tool := strings.TrimSpace(truncated.ToolName); tool != "" {
 			fmt.Fprintf(&b, " (truncated `%s` tool call", tool)

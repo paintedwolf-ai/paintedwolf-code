@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { disclosureToggle, expectSameCollapsedFace, rowSpokenLabel, rowVisibleText } from "../../test/transcript-disclosure-fixture.ts";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
@@ -14,7 +15,7 @@ import {
 import { IndexWarmingChicklet } from "./IndexWarmingChicklet.tsx";
 
 describe("IndexWarmingChicklet", () => {
-  it("uses the tool chicklet shell with a done status dot", () => {
+  it("uses the tool chicklet shell for a completed activity", () => {
     const { container } = render(() => (
       <IndexWarmingChicklet
         layout="chat"
@@ -32,9 +33,7 @@ describe("IndexWarmingChicklet", () => {
     expect(container.querySelector(".den-tool-part-name")?.textContent).toBe(
       indexWarmingToolName,
     );
-    expect(
-      container.querySelector(".den-tool-part-status-dot")?.getAttribute("data-status"),
-    ).toBe("done");
+    expect(chicklet?.getAttribute("data-status")).toBe("done");
   });
 
   it("keeps the summary off the row and topic text out of the spoken label", () => {
@@ -68,7 +67,7 @@ describe("IndexWarmingChicklet", () => {
     expect(title).toContain("1 host");
     expect(title).not.toContain("hourly seed cap");
     expect(title).not.toContain("tailwind dark mode");
-    fireEvent.click(disclosureToggle(card));
+    flush(() => fireEvent.click(disclosureToggle(card)));
     expect(container.textContent).toContain(
       indexWarmingSkipNote("hourly seed cap"),
     );
@@ -81,7 +80,7 @@ describe("IndexWarmingChicklet", () => {
     const outcome = card?.querySelector('[data-testid="tool-part-completion"]')?.textContent ?? "";
     expect(outcome).not.toBe("");
     expect(rowSpokenLabel(card)).toContain(outcome);
-    fireEvent.click(disclosureToggle(card));
+    flush(() => fireEvent.click(disclosureToggle(card)));
     expect(card?.querySelector(".den-tool-part-card-note")?.textContent).toBe(indexWarmingStatsLine(meta));
     const skipped = render(() => <IndexWarmingChicklet layout="chat" meta={{ ...meta, skip_reason: "discovery busy" }} />);
     expect(skipped.container.querySelector('[data-testid="tool-part-completion"]')?.textContent).not.toBe(outcome);
@@ -99,9 +98,9 @@ describe("IndexWarmingChicklet", () => {
         }}
       />
     ));
-    fireEvent.click(
+    flush(() => fireEvent.click(
       disclosureToggle(container.querySelector('[data-testid="index-warming-chicklet"]')),
-    );
+    ));
     expect(container.textContent).toContain(indexWarmingTriggerDetail("declared_url"));
     expect(container.textContent).toContain(
       indexWarmingTopicNote("widget frobnicator", "declared_url"),
@@ -120,9 +119,9 @@ describe("IndexWarmingChicklet", () => {
         }}
       />
     ));
-    fireEvent.click(
+    flush(() => fireEvent.click(
       disclosureToggle(container.querySelector('[data-testid="index-warming-chicklet"]')),
-    );
+    ));
     expect(container.textContent).toContain(indexWarmingTriggerDetail("fetch"));
   });
 });

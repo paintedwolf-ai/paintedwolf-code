@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { render, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import type { EditorDocumentState } from "../documents/editor-document.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { createFilesEditorSynchronization } from "./files-editor-synchronization.ts";
+import { clearFilesEditorSecretScreen, filesEditorSecretScreen } from "./files-editor-secret-screen.ts";
 
 const fixture = vi.hoisted(() => ({
   buffer: {} as FileBuffer,
   live: "before",
   listener: (_document: EditorDocumentState) => {},
+  unsubscribe: vi.fn(),
   open: vi.fn(),
   evict: vi.fn(async (_id: string) => true),
 }));
@@ -22,14 +24,16 @@ vi.mock("../documents/editor-document.ts", () => ({
   evictEditorDocument: (id: string) => fixture.evict(id),
   subscribeEditorDocuments: (listener: typeof fixture.listener) => {
     fixture.listener = listener;
-    return () => {};
+    return () => {
+      fixture.unsubscribe();
+      fixture.listener = () => {};
+    };
   },
 }));
 vi.mock("./files-editor-host.ts", () => ({
   getFilesEditorView: () => ({ state: { doc: { toString: () => fixture.live } } }),
   setFilesEditorViewDoc: vi.fn(),
 }));
-vi.mock("./files-editor-secret-screen.ts", () => ({ setFilesEditorSecretScreen: vi.fn() }));
 vi.mock("../components/project-files-model.ts", () => ({ fileBufferKey: () => "file" }));
 vi.mock("../documents/files-buffer-state.ts", () => ({
   projectFilesState: () => ({ order: ["file"], activeKey: "file", byKey: { file: fixture.buffer } }),
@@ -45,6 +49,7 @@ vi.mock("../documents/project-files-buffer-io.ts", () => ({
 }));
 
 beforeEach(() => {
+  clearFilesEditorSecretScreen("file");
   fixture.buffer = { key: "file", path: "a.txt", rootId: "root", kind: "text", loading: true, content: { state: "source", text: "before", base: "before" }, encoding: "utf-8", baseSha256: "hash", writable: true } as FileBuffer;
   fixture.live = "before";
   fixture.open.mockResolvedValue(null);
@@ -57,6 +62,34 @@ function snapshot(workspaceId = "workspace"): EditorDocumentState {
 }
 
 describe("collaborative editor synchronization", () => {
+  it("publishes and clears the mounted buffer's secret screen and removes the listener on unmount", () => {
+    fixture.buffer.documentId = "document";
+    const updated = vi.fn();
+    const rendered = render(() => {
+      createFilesEditorSynchronization({ projectId: "project", client: () => null, sessionId: () => undefined,
+        workspaceSettled: () => true, onUpdated: updated });
+      return <output>{filesEditorSecretScreen("file")?.screened_revision ?? "none"}</output>;
+    });
+    expect(rendered.container.textContent).toBe("none");
+    const screen = { truncated: false, screened_revision: 2 };
+    fixture.listener({ ...snapshot(), secretScreen: screen });
+    expect(filesEditorSecretScreen("file")).toBe(screen);
+    flush();
+    expect(rendered.container.textContent).toBe("2");
+
+    fixture.listener({ ...snapshot(), revision: 3 });
+    expect(filesEditorSecretScreen("file")).toBeUndefined();
+    flush();
+    expect(rendered.container.textContent).toBe("none");
+
+    expect(updated).toHaveBeenCalledTimes(2);
+    rendered.unmount();
+    expect(fixture.unsubscribe).toHaveBeenCalledOnce();
+    fixture.listener({ ...snapshot(), secretScreen: screen });
+    expect(filesEditorSecretScreen("file")).toBeUndefined();
+    expect(updated).toHaveBeenCalledTimes(2);
+  });
+
   it("preserves live replica text when accepted metadata arrives behind local typing", () => {
     fixture.buffer.documentId = "document";
     fixture.live = "accepted and local typing";

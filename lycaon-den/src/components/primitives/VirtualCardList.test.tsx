@@ -1,6 +1,12 @@
-import { fireEvent, render, waitFor } from "@solidjs/testing-library";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
+import { createSignal, flush, untrack } from "solid-js";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  openFind, registerFindableView, resetFindControllerForTests, setFindQuery, setPrimaryFindableView,
+} from "../../find/find-controller.ts";
+import { listFindRevealHosts } from "../../find/find-reveal.ts";
 import { VirtualCardList } from "./VirtualCardList.tsx";
+import { createScrollportFixture, unbindTrackedScrollportMotion } from "../../platform/scrolling/scrollport-motion-test-harness.ts";
 import type { SharedResizeListener } from "../../layout/shared-resize-observer.ts";
 
 const measurements = vi.hoisted(() => new Map<Element, SharedResizeListener>());
@@ -10,6 +16,8 @@ vi.mock("../../layout/shared-resize-observer.ts", () => ({
     return () => measurements.delete(element);
   },
 }));
+
+afterEach(() => { cleanup(); unbindTrackedScrollportMotion(); });
 
 describe("bounded card lists", () => {
   // jsdom has no scrolling; a bounded list writes its viewport natively until its scrollbar binds.
@@ -39,7 +47,11 @@ describe("bounded card lists", () => {
     const mounts = new Map<string, number>();
     const view = render(() => <div ref={element => { element.scrollTo = vi.fn(); }} style={{ height: "400px", "overflow-y": "auto" }} data-testid="page">
       <VirtualCardList scroll="ancestor" items={Array.from({ length: 1000 }, (_, i) => String(i))} keyOf={item => item} label="Rows" estimateSize={48}>
-        {item => { mounts.set(item(), (mounts.get(item()) ?? 0) + 1); return <span data-row={item()}>{item()}</span>; }}
+        {item => {
+          const mounted = untrack(item);
+          mounts.set(mounted, (mounts.get(mounted) ?? 0) + 1);
+          return <span data-row={item()}>{item()}</span>;
+        }}
       </VirtualCardList>
     </div>);
     const scroller = view.getByTestId("page");
@@ -91,6 +103,67 @@ describe("bounded card lists", () => {
     expect((second as HTMLElement).style.transform).toBe("translateY(240px)");
     view.unmount();
     expect(measurements.has(first)).toBe(false);
+  });
+  it("keeps Find registered for the virtual data until the list is disposed", async () => {
+    const view = render(() => (
+      <VirtualCardList items={Array.from({ length: 100 }, (_, index) => String(index))}
+        keyOf={item => item} label="Actions" corpus={item => item === "99" ? "needle" : ""}>
+        {item => <span data-row={item()}>{item()}</span>}
+      </VirtualCardList>
+    ));
+    const unregister = registerFindableView({
+      id: "virtual-cards-test", rootEl: () => view.container, scrollMatchIntoView: () => {},
+    });
+    try {
+      const host = listFindRevealHosts().find(candidate => candidate.hostEl() === view.getByTestId("virtual-card-list"));
+      expect(host).toBeDefined();
+      expect(view.container.querySelector('[data-row="99"]')).toBeNull();
+
+      setPrimaryFindableView("virtual-cards-test");
+      flush();
+      openFind();
+      setFindQuery("needle");
+      flush();
+      await waitFor(() => expect(host?.remoteMatches?.()).toEqual([{ index: 99, from: 0, to: 6 }]));
+
+      view.unmount();
+      expect(listFindRevealHosts()).not.toContain(host);
+    } finally {
+      unregister();
+      resetFindControllerForTests();
+      flush();
+    }
+  });
+  it("carries the reader's row across an insertion before the next paint", () => {
+    const fixture = createScrollportFixture({ initialScrollTop: 55, clientHeight: 80 });
+    fixture.viewport.style.overflowY = "auto";
+    document.body.append(fixture.host);
+    const [items, setItems] = createSignal(["a", "b", "c"]);
+    try {
+      const view = render(() => (
+        <VirtualCardList scroll="ancestor" keepReadingPosition items={items()} keyOf={item => item} label="Actions">
+          {item => <div data-row={item()} ref={(element) => {
+            element.getBoundingClientRect = () => {
+              const index = [...(element.parentElement?.children ?? [])].indexOf(element);
+              return new DOMRect(0, index * 40 - fixture.viewport.scrollTop, 100, 40);
+            };
+          }}>{item()}</div>}
+        </VirtualCardList>
+      ), { container: fixture.viewport.firstElementChild as HTMLElement });
+      const held = view.container.querySelector('[data-row="b"]')!;
+      const top = held.getBoundingClientRect().top;
+      expect(top).toBe(-15);
+
+      setItems(["earlier", "a", "b", "c"]);
+      flush();
+
+      expect(view.container.querySelector('[data-row="b"]')).toBe(held);
+      expect(fixture.viewport.scrollTop).toBe(95);
+      expect(held.getBoundingClientRect().top).toBe(top);
+    } finally {
+      cleanup();
+      fixture.host.remove();
+    }
   });
   it("holds a bounded list in a scrollport frame, the viewport scrolling the rows", () => {
     const view = render(() => <VirtualCardList items={Array.from({ length: 100 }, (_, i) => String(i))} keyOf={item => item} label="Rows">{item => <span>{item()}</span>}</VirtualCardList>);

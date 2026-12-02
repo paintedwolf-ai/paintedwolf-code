@@ -142,6 +142,7 @@ func (p *GenerationPin) Release() {
 					p.store.structure = nil
 				}
 				pin.value.close()
+				noteStructuralProgress()
 			}
 		}
 		p.store.mu.Unlock()
@@ -152,6 +153,12 @@ func (p *GenerationPin) Release() {
 func (s *indexStore) installStructureLocked(next *structuralGeneration) {
 	previous := s.structure
 	s.structure = next
+	if previous != nil && previous.id != 0 && previous.id == s.pressureGeneration {
+		select {
+		case s.inventory.wake <- struct{}{}:
+		default:
+		}
+	}
 	if next.complete {
 		for _, segment := range next.segments {
 			segment.retain()
@@ -164,6 +171,9 @@ func (s *indexStore) installStructureLocked(next *structuralGeneration) {
 	}
 	if previous != nil && s.pins.held[previous.id] == nil {
 		previous.close()
+		if previous.encodedBytes > next.encodedBytes {
+			noteStructuralProgress()
+		}
 	}
 }
 

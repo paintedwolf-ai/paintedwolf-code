@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, on, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type {
   FindingIgnoreEntry,
   FindingLedgerEntry,
@@ -144,12 +144,11 @@ export function createFindingLedger(options: LedgerOptions) {
   );
 
   /** Reset pagination and selection on filter change. */
-  const restart = () =>
-    batch(() => {
-      setPage(0);
-      setPageCursors([undefined]);
-      setSelected(new Set<string>());
-    });
+  const restart = () => {
+    setPage(0);
+    setPageCursors([undefined]);
+    setSelected(new Set<string>());
+  };
 
   function toggleIn<T>(
     read: () => ReadonlySet<T>,
@@ -159,31 +158,28 @@ export function createFindingLedger(options: LedgerOptions) {
     const next = new Set(read());
     if (next.has(value)) next.delete(value);
     else next.add(value);
-    batch(() => {
-      write(next);
-      restart();
-    });
+    write(next);
+    restart();
   }
 
-  const settleText = createDebounced(() =>
-    batch(() => {
-      setSettledText(untrack(text));
-      restart();
-    }),
-  );
-  createEffect(on(text, settleText, { defer: true }));
+  const settleText = createDebounced(() => {
+    setSettledText(untrack(text));
+    restart();
+  });
+  createEffect(text, (value, previous) => {
+    if (value !== previous && (previous !== undefined || value !== "")) settleText();
+  });
 
-  const clearFilters = () =>
-    batch(() => {
-      setText("");
-      setSettledText("");
-      setLevels(new Set<FindingLevel>());
-      setStates(new Set<FindingLedgerState>());
-      setScannerIds(new Set<string>());
-      setIntroducedSince(undefined);
-      setFingerprint(undefined);
-      restart();
-    });
+  const clearFilters = () => {
+    setText("");
+    setSettledText("");
+    setLevels(new Set<FindingLevel>());
+    setStates(new Set<FindingLedgerState>());
+    setScannerIds(new Set<string>());
+    setIntroducedSince(undefined);
+    setFingerprint(undefined);
+    restart();
+  };
 
   const selectedEntries = createMemo(() =>
     entries().filter((entry) => selected().has(ledgerEntryKey(entry))),
@@ -236,26 +232,23 @@ export function createFindingLedger(options: LedgerOptions) {
         if (target !== page() + 1 || !canNext()) return;
         const cursor = query.value()?.next_cursor?.trim();
         if (!cursor) return;
-        batch(() => {
-          setPageCursors((held) => {
-            const cursors = held.slice(0, page() + 1);
-            cursors[target] = cursor;
-            return cursors;
-          });
-          setPage(target);
+        setPageCursors((held) => {
+          const cursors = held.slice(0, page() + 1);
+          cursors[target] = cursor;
+          return cursors;
         });
+        setPage(target);
         return;
       }
       setPage(target);
     },
     pageSize: FINDINGS_PAGE_SIZE,
     tab,
-    setTab: (next: LedgerTab) =>
-      batch(() => {
-        setTabSignal(next);
-        setStates(new Set<FindingLedgerState>());
-        restart();
-      }),
+    setTab: (next: LedgerTab) => {
+      setTabSignal(next);
+      setStates(new Set<FindingLedgerState>());
+      restart();
+    },
     text,
     setText,
     levels,
@@ -265,23 +258,20 @@ export function createFindingLedger(options: LedgerOptions) {
     scannerIds,
     toggleScanner: (id: string) => toggleIn(scannerIds, setScannerIds, id),
     fingerprint,
-    setFingerprint: (only: string | undefined) =>
-      batch(() => {
-        setFingerprint(only);
-        restart();
-      }),
+    setFingerprint: (only: string | undefined) => {
+      setFingerprint(only);
+      restart();
+    },
     introducedSince,
-    setIntroducedSince: (since: string | undefined) =>
-      batch(() => {
-        setIntroducedSince(since);
-        restart();
-      }),
+    setIntroducedSince: (since: string | undefined) => {
+      setIntroducedSince(since);
+      restart();
+    },
     sort,
-    setSort: (next: SortState) =>
-      batch(() => {
-        setSort(next);
-        restart();
-      }),
+    setSort: (next: SortState) => {
+      setSort(next);
+      restart();
+    },
     filtersActive,
     clearFilters,
     selected,

@@ -5,7 +5,6 @@ import {
   createEffect,
   createSignal,
   onCleanup,
-  onMount,
   untrack,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
@@ -84,6 +83,7 @@ type RootSummarySource = {
 };
 
 type RootSummary = {
+  screeningIssue: string | null;
   git: GitSummary | null;
   inventory: InventorySummary | null;
   agentContext: ProjectAgentContext | null;
@@ -91,7 +91,7 @@ type RootSummary = {
 
 type RootFact = keyof RootSummary;
 
-const ALL_FACTS: ReadonlySet<RootFact> = new Set(["git", "inventory", "agentContext"]);
+const ALL_FACTS: ReadonlySet<RootFact> = new Set(["git", "inventory", "agentContext", "screeningIssue"]);
 
 function gitSummaryFromRepo(repo: GitRepoEntry): GitSummary {
   return {
@@ -170,16 +170,23 @@ async function loadRootSummary(
   });
   const agentContext = read("agentContext", async () =>
     client.getProjectAgentContext(projectId, root.id, { sessionId }));
-  const [gitResult, inventoryResult, contextResult] = await Promise.allSettled([
+  const screeningIssue = read("screeningIssue", async () => {
+    const project = await client.getProject(projectId);
+    const current = project.roots.find((candidate) => candidate.id === root.id && candidate.path === root.path);
+    return current?.credential_screening_issue ?? "";
+  });
+  const [gitResult, inventoryResult, contextResult, screeningResult] = await Promise.allSettled([
     git,
     inventory,
     agentContext,
+    screeningIssue,
   ]);
   if (signal.aborted) throw signal.reason;
   // A failed refresh keeps the fact it would have replaced.
   const settled = <T,>(result: PromiseSettledResult<T>, held: T | undefined): T | null =>
     result.status === "fulfilled" ? result.value : held ?? null;
   return {
+    screeningIssue: settled(screeningResult, previous?.screeningIssue),
     git: settled(gitResult, previous?.git),
     inventory: inventoryResult.status === "fulfilled" ? inventoryResult.value : {
       count: previous?.inventory?.count ?? null,
@@ -192,17 +199,16 @@ async function loadRootSummary(
 }
 
 export function ProjectRootSummary(props: Props) {
-  onMount(() => {
+  createEffect(() => true, () => {
     requestFirstTimeTip("files-project-roots");
   });
   const [copied, setCopied] = createSignal(false);
   const [revision, setRevision] = createSignal(0);
-  createEffect(() => {
-    const client = props.client;
+  createEffect(() => ({ client: props.client, projectId: props.projectId }), ({ client, projectId }) => {
     if (!client) return;
-    onCleanup(observeWorkspaceInvalidation(client, props.projectId, () => props.sessionId, () => {
+    return observeWorkspaceInvalidation(client, projectId, () => props.sessionId, () => {
       setRevision((value) => value + 1);
-    }));
+    });
   });
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -269,8 +275,8 @@ export function ProjectRootSummary(props: Props) {
     await refreshFacts(untrack(pendingFacts));
   }, 250, 2_000);
   onCleanup(pendingRefresh.cancel);
-  createEffect(() => {
-    pendingRefresh.setEnabled(live() && pendingFacts().length > 0);
+  createEffect(() => live() && pendingFacts().length > 0, (enabled) => {
+    pendingRefresh.setEnabled(enabled);
   });
   // Hidden summaries revalidate on activation.
   const sourceRefresh = createBoundedDebouncedAsyncScheduler(async () => {
@@ -423,6 +429,10 @@ export function ProjectRootSummary(props: Props) {
           <OpenInButton compact target={{ absolutePath: root().path, projectRoots: props.roots.map((r) => r.path), entryKind: "folder" }} />
         </div>
       </header>
+
+      <Show when={query.value()?.screeningIssue ?? root().credential_screening_issue}>{issue =>
+        <p class="den-settings-warn" role="status">{issue()}</p>
+      }</Show>
 
       <dl
         class="den-files-root-summary__facts"

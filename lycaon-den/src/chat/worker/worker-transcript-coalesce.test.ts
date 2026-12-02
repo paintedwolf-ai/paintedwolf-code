@@ -48,9 +48,12 @@ describe("worker-transcript-coalesce", () => {
     expect(store.state.workerTranscripts["job-1"]?.rows?.[0]?.content).toBe("Hello");
   });
 
-  it("keeps a new batch scheduled when a canceled callback runs", async () => {
+  it("keeps a new batch scheduled when a canceled callback runs", () => {
     const store = createAppStore();
-    const schedule = vi.spyOn(globalThis, "queueMicrotask");
+    const scheduled: VoidFunction[] = [];
+    const schedule = vi.spyOn(globalThis, "queueMicrotask").mockImplementation(callback => {
+      scheduled.push(callback);
+    });
     const patch = (content: string) => queueWorkerTranscriptPatch(store, "job-1", {
       id: "a1", role: "assistant", origin: "model", authority: "none",
       trust_tier: "trusted", content, created_at: "t",
@@ -60,9 +63,12 @@ describe("worker-transcript-coalesce", () => {
     queueMicrotask(() => patch("newest"));
     patch("new");
 
-    await Promise.resolve();
-
-    expect(schedule).toHaveBeenCalledTimes(3);
+    expect(scheduled).toHaveLength(3);
+    scheduled[0]!();
+    scheduled[1]!();
+    expect(scheduled).toHaveLength(3);
+    schedule.mockRestore();
+    scheduled[2]!();
     expect(store.state.workerTranscripts["job-1"]?.rows?.map(row => row.content)).toEqual(["newest"]);
   });
 

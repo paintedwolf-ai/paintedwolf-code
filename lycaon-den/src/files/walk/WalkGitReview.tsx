@@ -1,7 +1,7 @@
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
 import type { ComparisonSnapshot } from "../../api/source-reader.ts";
 import { loadComparisonSnapshot } from "../../api/source-reader.ts";
-import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type {  SourceGitReview, SourceGitReviewFile, SourceWalkEffect } from "../../api/types.ts";
 import { loadWalkGitReview } from "./walk-git-loading.ts";
@@ -59,24 +59,25 @@ function failureOf(failure: unknown): unknown {
 
 export function WalkGitReview(props: Props) {
   const live = useResidentLive();
-  const initial = untrack(() => props.selection);
-  const [movement, setMovement] = createSignal(initial?.movement);
-  const [parent, setParent] = createSignal(initial?.parent);
+  const [comparison, setComparison] = createSignal(untrack(() => props.selection, false));
+  const movement = () => comparison()?.movement;
+  const parent = () => comparison()?.parent;
   const [loadingMore, setLoadingMore] = createSignal(false);
   const [opening, setOpening] = createSignal<string | null>(null);
   const [copyStatus, setCopyStatus] = createSignal("");
-  let fileAbort: AbortController | undefined;
+  let openRequest: { path: string; controller: AbortController } | undefined;
+  const cancelFileOpen = () => {
+    openRequest?.controller.abort();
+    openRequest = undefined;
+  };
 
-  createEffect(on(() => props.selection, (selection) => batch(() => {
-    setMovement(selection?.movement);
-    setParent(selection?.parent);
-  })));
+  createEffect(() => props.selection, (selection) => { setComparison(selection); });
 
-  const selectComparison = (selection: GitReviewSelection) => batch(() => {
-    setMovement(selection.movement);
-    setParent(selection.parent);
+  const selectComparison = (selection: GitReviewSelection) => {
+    cancelFileOpen();
+    setComparison(selection);
     props.onSelectionChange?.(selection);
-  });
+  };
   const requestOptions = () => ({ movement: movement(), parent: parent(), sessionId: props.sessionId });
   const query = createSurfaceQuery({
     name: "walk-git-review",
@@ -86,7 +87,7 @@ export function WalkGitReview(props: Props) {
       const projectId = props.projectId;
       const changeId = props.step.change.id;
       const opts = requestOptions();
-      return client ? {
+      return client && props.step.change.to_commit ? {
         client, projectId, changeId, opts,
         key: JSON.stringify([projectId, opts.sessionId ?? "", changeId, opts.movement ?? null, opts.parent ?? null]),
         scope: JSON.stringify([projectId, opts.sessionId ?? "", changeId]),
@@ -100,11 +101,11 @@ export function WalkGitReview(props: Props) {
   // Without a review to show, the destination commit is the one way forward from a failed movement.
   const canReviewDestination = () => !!props.client && !!query.error() && !review()
     && (movement() !== false || parent() !== undefined);
-  createEffect(on(() => [live(), props.projectId, props.client, props.step.change.id, movement(), parent()], () => {
-    fileAbort?.abort();
+  createEffect(() => [live(), props.projectId, props.client, props.step.change.id, movement(), parent()], () => {
+    cancelFileOpen();
     setLoadingMore(false); setOpening(null);
-  }));
-  onCleanup(() => fileAbort?.abort());
+  });
+  onCleanup(cancelFileOpen);
 
   const loadMore = async () => {
     const held = review();
@@ -128,10 +129,10 @@ export function WalkGitReview(props: Props) {
   const openFile = async (file: SourceGitReviewFile) => {
     const held = review();
     const source = query.displayed()?.source;
-    if (!held || !source || opening() === file.path) return;
-    fileAbort?.abort();
+    if (!held || !source || openRequest?.path === file.path) return;
+    cancelFileOpen();
     const controller = new AbortController();
-    fileAbort = controller;
+    openRequest = { path: file.path, controller };
     const step = props.step;
     setOpening(file.path);
     try {
@@ -139,7 +140,12 @@ export function WalkGitReview(props: Props) {
         { kind: "git_change", change_id: source.changeId, path: file.path, movement: source.opts.movement, parent: source.opts.parent }, source.opts.sessionId, controller.signal);
       if (!controller.signal.aborted) props.onOpenGitFile(step, held, file, comparison);
     } catch (failure) { if (!controller.signal.aborted) reportSurfaceFailure(GIT_REVIEW_FILE_FAILED, failureOf(failure), source.projectId); }
-    finally { if (!controller.signal.aborted) setOpening(null); }
+    finally {
+      if (openRequest?.controller === controller) {
+        openRequest = undefined;
+        setOpening(null);
+      }
+    }
   };
 
   type FileGroup = { path: string; files: SourceGitReviewFile[] };
@@ -152,12 +158,12 @@ export function WalkGitReview(props: Props) {
       files.push(file); byDirectory.set(dir, files);
     }
     return [...byDirectory].map(([path, files]) => {
-      const prior = previous.find((group) => group.path === path);
+      const prior = previous?.find((group) => group.path === path);
       const same = prior && prior.files.length === files.length && prior.files.every((file, index) => file === files[index]);
       return same ? prior : { path, files };
     });
-  }, []);
-  const message = () => review()?.commit.message ?? props.step.change.detail ?? gitChangeTitle(props.step.change);
+  });
+  const message = () => review()?.commit.message ?? (props.step.change.detail || gitChangeTitle(props.step.change));
   const copy = async (value: string) => {
     try { await writeClipboardText(value); setCopyStatus("Commit ID copied."); }
     catch { setCopyStatus("The commit ID could not be copied."); }
@@ -173,6 +179,7 @@ export function WalkGitReview(props: Props) {
           <h1 class="den-walk-page__title" data-testid="walk-page-title">{message().split("\n")[0] || "Commit without a message"}</h1>
         </div>
       </header>
+      <Show when={!props.step.change.to_commit}><p class="den-walk-page__note">No destination commit was recorded.</p></Show>
       <Show when={message().includes("\n")}>
         <details class="den-git-review__message"><summary><span class="den-disclosure-caret" aria-hidden="true" />Full commit message</summary><pre>{message()}</pre></details>
       </Show>
@@ -180,8 +187,8 @@ export function WalkGitReview(props: Props) {
         <dl class="den-files-info__meta den-walk-page__meta" aria-label="Commit details">
           <div class="den-files-info__meta-row"><dt>Commit</dt><dd><button class="den-git-review__hash" type="button" aria-label="Copy commit ID" data-tip={data().commit.hash} onClick={() => void copy(data().commit.hash)}>{data().commit.hash.slice(0, 12)}</button></dd></div>
           <div class="den-files-info__meta-row"><dt>Author</dt><dd>{data().commit.author_name}</dd></div>
-          <div class="den-files-info__meta-row"><dt>Committed</dt><dd><time dateTime={data().commit.committed_at} data-tip={viewerCalendarTimeFormat().fullDateTime(Date.parse(data().commit.committed_at))}>{relativeTimeLabel(data().commit.committed_at)}</time></dd></div>
-          <Show when={data().commit.authored_at !== data().commit.committed_at}><div class="den-files-info__meta-row"><dt>Authored</dt><dd><time dateTime={data().commit.authored_at} data-tip={viewerCalendarTimeFormat().fullDateTime(Date.parse(data().commit.authored_at))}>{relativeTimeLabel(data().commit.authored_at)}</time></dd></div></Show>
+          <div class="den-files-info__meta-row"><dt>Committed</dt><dd><time datetime={data().commit.committed_at} data-tip={viewerCalendarTimeFormat().fullDateTime(Date.parse(data().commit.committed_at))}>{relativeTimeLabel(data().commit.committed_at)}</time></dd></div>
+          <Show when={data().commit.authored_at !== data().commit.committed_at}><div class="den-files-info__meta-row"><dt>Authored</dt><dd><time datetime={data().commit.authored_at} data-tip={viewerCalendarTimeFormat().fullDateTime(Date.parse(data().commit.authored_at))}>{relativeTimeLabel(data().commit.authored_at)}</time></dd></div></Show>
         </dl>
         <div class="den-git-review__controls">
           <label>Compare <DenSelect

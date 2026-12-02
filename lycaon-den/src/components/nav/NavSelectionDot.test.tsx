@@ -1,4 +1,4 @@
-import { createSignal, Index, Show } from "solid-js";
+import { createSignal, flush, For, Show } from "solid-js";
 import { render, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { NavSelectionDot, navRow } from "./NavSelectionDot.tsx";
@@ -30,15 +30,15 @@ describe("NavSelectionDot", () => {
     const { container } = render(() => (
       <ul class="den-settings-sidebar-list" style={{ position: "relative" }}>
         <NavSelectionDot index={index()} />
-        <Index each={heights}>
+        <For each={heights}>
           {(_, i) => (
-            <li {...navRow(i)}>
+            <li {...navRow(i())}>
               <button type="button" class="den-shell-nav-sub-link">
-                row {i}
+                row {i()}
               </button>
             </li>
           )}
-        </Index>
+        </For>
       </ul>
     ));
 
@@ -53,6 +53,7 @@ describe("NavSelectionDot", () => {
     setIndex(2);
     // Toggling the index measures the stubbed geometry.
     setIndex(-1);
+    flush();
     setIndex(2);
 
     const expectedY = rowTops[2]! + (heights[2]! - 11) / 2;
@@ -86,6 +87,7 @@ describe("NavSelectionDot", () => {
     rows.forEach((row, i) => stubRow(row, { top: i * 30, height: 30 }));
 
     setIndex(-1);
+    flush();
     setIndex(1);
     await waitFor(() => expect(dot.style.transform).toBe("translateY(39.5px)"));
     const placed = dot.style.transform;
@@ -93,6 +95,7 @@ describe("NavSelectionDot", () => {
 
     list.scrollTop = 120;
     setIndex(-1);
+    flush();
     setIndex(1);
     expect(dot.style.transform).toBe(placed);
   });
@@ -151,6 +154,7 @@ describe("NavSelectionDot", () => {
     stubRow(rows[1]!, { top: 31, height: 30 });
 
     setIndex(-1);
+    flush();
     setIndex(0);
     await waitFor(() => expect(dot.style.transform).toBe("translateY(9.5px)"));
     expect(animate).not.toHaveBeenCalled(); // first visible place snaps
@@ -198,6 +202,7 @@ describe("NavSelectionDot", () => {
     setRenaming(true);
     // Toggling the index measures the stubbed geometry.
     setIndex(-1);
+    flush();
     setIndex(2);
 
     await waitFor(() => expect(dot.style.opacity).toBe("1"));

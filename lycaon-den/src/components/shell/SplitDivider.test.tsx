@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { PANE_HIDDEN_PX } from "../../layout/drag-to-hide.ts";
 import type { ResizeSession } from "../../layout/resize-session.ts";
@@ -65,13 +65,13 @@ describe("SplitDivider", () => {
     );
 
     // The stage sits left, so moving the divider right narrows the conversation.
-    fireEvent.keyDown(separator, { key: "ArrowRight" });
+    flush(() => fireEvent.keyDown(separator, { key: "ArrowRight" }));
     expect(tx.onBegin).toHaveBeenCalledOnce();
     expect(tx.preview).toHaveBeenCalledWith(360 - 16);
     expect(tx.commit).toHaveBeenCalledOnce();
 
     // Home reserves the stage minimum.
-    fireEvent.keyDown(separator, { key: "Home" });
+    flush(() => fireEvent.keyDown(separator, { key: "Home" }));
     expect(tx.preview.mock.lastCall?.[0]).toBe(usable - STAGE_COL_MIN);
   });
 
@@ -100,12 +100,12 @@ describe("SplitDivider", () => {
     // Width preferences use whole pixels; the 1px divider straddles the pointer.
     expect(tx.preview.mock.lastCall?.[0]).toBe(800);
 
-    setHostWidth(1400);
+    flush(() => setHostWidth(1400));
     window.dispatchEvent(pointerEvent("pointermove", pointerX));
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     expect(tx.preview.mock.lastCall?.[0]).toBe(800);
     const releaseX = pointerX + (stageOnLeft ? -1 : 1);
-    window.dispatchEvent(pointerEvent("pointerup", releaseX));
+    flush(() => window.dispatchEvent(pointerEvent("pointerup", releaseX)));
     expect(tx.preview.mock.lastCall?.[0]).toBe(801);
     const dividerCenter = stageOnLeft
       ? 1400 - chatWidth() - DIVIDER_PX / 2
@@ -221,19 +221,19 @@ describe("conversation on the left", () => {
     } as DOMRect);
     separator.setPointerCapture = vi.fn();
     separator.releasePointerCapture = vi.fn();
-    fireEvent.keyDown(separator, { key: "ArrowRight" });
+    flush(() => fireEvent.keyDown(separator, { key: "ArrowRight" }));
     expect(tx.preview.mock.lastCall?.[0]).toBe(456);
-    fireEvent.keyDown(separator, { key: "ArrowLeft", shiftKey: true });
+    flush(() => fireEvent.keyDown(separator, { key: "ArrowLeft", shiftKey: true }));
     expect(tx.preview.mock.lastCall?.[0]).toBe(392);
 
     separator.dispatchEvent(pointerEvent("pointerdown", 640));
     window.dispatchEvent(pointerEvent("pointerup", 320));
     expect(tx.preview.mock.lastCall?.[0]).toBe(PANE_HIDDEN_PX);
 
-    setChatWidth(440);
+    flush(() => setChatWidth(440));
     separator.dispatchEvent(pointerEvent("pointerdown", 640));
     window.dispatchEvent(pointerEvent("pointermove", 700));
-    setStageOnLeft(true);
+    flush(() => setStageOnLeft(true));
     expect(tx.cancel).toHaveBeenCalledOnce();
     expect(document.documentElement.classList.contains("den-shell--split-resizing")).toBe(false);
   });

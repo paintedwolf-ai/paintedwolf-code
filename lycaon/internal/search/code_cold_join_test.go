@@ -13,16 +13,24 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// coldRoot returns a root holding needle whose index build cannot admit its
-// metadata until release is called, and a catalog that has never seen it.
+// holdSearchDirectoryLane reserves the process broker's four directory slots
+// for one root so its structural discovery cannot read from disk.
+func holdSearchDirectoryLane(ctx context.Context, root string) (func(), error) {
+	return backgroundwork.Process().Acquire(ctx, backgroundwork.Request{
+		Lane: root, Priority: backgroundwork.PriorityInteractive,
+		Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory},
+		Units:     map[backgroundwork.Resource]int{backgroundwork.ResourceDirectory: 4},
+	})
+}
+
+// coldRoot returns a root holding needle whose index discovery cannot read
+// until release is called, and a catalog that has never seen it.
 func coldRoot(t *testing.T) (root string, catalog *sourcecatalog.Catalog, release func()) {
 	t.Helper()
 	root = t.TempDir()
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "a.txt"), []byte("needle\n"), 0o644))
-	hold, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-		Key: "hold:" + root, Lane: root, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-	})
-	testutil.FailErr(t, "hold the root's metadata lane", err)
+	hold, err := holdSearchDirectoryLane(t.Context(), root)
+	testutil.FailErr(t, "hold the root's directory lane", err)
 	release = sync.OnceFunc(hold)
 	catalog = sourcecatalog.New()
 	t.Cleanup(func() {

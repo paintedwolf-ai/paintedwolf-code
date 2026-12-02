@@ -1,6 +1,6 @@
 import type { Range } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { SourceComparisonDigest, SourceComparisonFrame } from "../../api/types.ts";
 import type { SourceReaderAccess } from "../../api/source-reader.ts";
 import type { SourceComparisonSession } from "../../api/source-comparison-session.ts";

@@ -21,10 +21,12 @@ type WalkProps = {
 };
 
 export function WalkButton(props: WalkProps) {
-  createEffect(() => {
-    const client = props.client;
-    if (client) void refreshWalk(props.projectId, client);
-  });
+  createEffect(
+    () => ({ client: props.client, projectId: props.projectId }),
+    ({ client, projectId }) => {
+      if (client) void refreshWalk(projectId, client);
+    },
+  );
   const [tick, setTick] = createSignal(0);
   onCleanup(
     subscribeWalk((id) => {
@@ -61,7 +63,7 @@ export function WalkButton(props: WalkProps) {
       data-tip={walking() ? "Close walk (Esc)" : "Walk this chat in time order"}
       data-tip-pos="below"
       aria-label={walking() ? "Close walk" : "Walk this chat in time order"}
-      aria-pressed={walking()}
+      aria-pressed={walking() ? "true" : "false"}
       disabled={!walking() && (!props.client || !currentChat())}
       onPointerEnter={prepare}
       onFocus={prepare}

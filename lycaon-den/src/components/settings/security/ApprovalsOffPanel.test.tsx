@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { ApprovalsOffPanel } from "./ApprovalsOffPanel.tsx";
@@ -33,8 +34,9 @@ describe("ApprovalsOffPanel", () => {
       <ApprovalsOffPanel client={client as never} />
     ));
 
-    await waitFor(() => expect(getByTestId("approvals-off-start")).toBeTruthy());
+    await waitFor(() => expect(getByTestId("approvals-off-start")).toHaveProperty("disabled", false));
     fireEvent.click(getByTestId("approvals-off-start"));
+    flush();
 
     // The consequence is on screen and the confirm is unreachable until acknowledged.
     expect(getByTestId("approvals-off-confirm").textContent).toContain(
@@ -43,10 +45,12 @@ describe("ApprovalsOffPanel", () => {
     const confirm = getByTestId("approvals-off-confirm-button") as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
     fireEvent.click(confirm);
+    flush();
     expect(client.updateApprovalsSettings).not.toHaveBeenCalled();
 
     // DenCheckbox spreads data-testid onto the <input> itself.
     fireEvent.click(getByTestId("approvals-off-acknowledge"));
+    flush();
     await waitFor(() =>
       expect(
         (getByTestId("approvals-off-confirm-button") as HTMLButtonElement).disabled,
@@ -54,6 +58,7 @@ describe("ApprovalsOffPanel", () => {
     );
 
     fireEvent.click(getByTestId("approvals-off-confirm-button"));
+    flush();
     await waitFor(() =>
       expect(client.updateApprovalsSettings).toHaveBeenCalledWith({ never_ask: true }),
     );
@@ -65,12 +70,16 @@ describe("ApprovalsOffPanel", () => {
     const client = clientWith(false);
     const { getByTestId } = render(() => <ApprovalsOffPanel client={client as never} />);
 
-    await waitFor(() => expect(getByTestId("approvals-off-start")).toBeTruthy());
+    await waitFor(() => expect(getByTestId("approvals-off-start")).toHaveProperty("disabled", false));
     fireEvent.click(getByTestId("approvals-off-start"));
+    flush();
     fireEvent.click(getByTestId("approvals-off-acknowledge"));
+    flush();
     fireEvent.click(getByTestId("approvals-off-cancel"));
+    flush();
 
     fireEvent.click(getByTestId("approvals-off-start"));
+    flush();
     expect(
       (getByTestId("approvals-off-confirm-button") as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -90,10 +99,11 @@ describe("ApprovalsOffPanel", () => {
     expect(queryByTestId("approvals-off-start")).toBeNull();
 
     fireEvent.click(getByTestId("approvals-off-restore"));
+    flush();
     await waitFor(() =>
       expect(client.updateApprovalsSettings).toHaveBeenCalledWith({ never_ask: false }),
     );
-    await waitFor(() => expect(getByTestId("approvals-off-start")).toBeTruthy());
+    await waitFor(() => expect(getByTestId("approvals-off-start")).toHaveProperty("disabled", false));
   });
 
   // A GET failure must not render "approvals are off" — the wrong answer in the
@@ -107,8 +117,33 @@ describe("ApprovalsOffPanel", () => {
       <ApprovalsOffPanel client={client as never} />
     ));
 
-    await waitFor(() => expect(getByTestId("approvals-off-start")).toBeTruthy());
+    await waitFor(() => expect(getByTestId("approvals-off-error")).toBeTruthy());
+    expect(getByTestId("approvals-off-start")).toHaveProperty("disabled", true);
     expect(queryByTestId("approvals-off-active")).toBeNull();
+  });
+
+  it("withholds changes when the host cannot read approval settings", async () => {
+    const client = clientWith(false);
+    client.getApprovalsSettings.mockRejectedValue(new Error("server read failed"));
+    const { getByTestId }=render(()=><ApprovalsOffPanel client={client as never}/>);
+    await waitFor(()=>expect(getByTestId("approvals-off-error").textContent).toContain("unavailable"));
+    const start=getByTestId("approvals-off-start") as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    fireEvent.click(start);
+    flush();
+    expect(client.updateApprovalsSettings).not.toHaveBeenCalled();
+  });
+
+  it("keeps a previously verified permissive value stale after the next read fails", async () => {
+    const client = clientWith(true);
+    const { getByTestId } = render(() => <ApprovalsOffPanel client={client as never} />);
+    await waitFor(() => expect(getByTestId("approvals-off-active")).toBeTruthy());
+    client.getApprovalsSettings.mockRejectedValue(new Error("server unavailable"));
+    fireEvent.click(getByTestId("approvals-off-restore"));
+    flush();
+    await waitFor(() => expect(getByTestId("approvals-off-error").textContent).toContain("unavailable"));
+    expect((getByTestId("approvals-off-restore") as HTMLButtonElement).disabled).toBe(true);
+    expect(client.updateApprovalsSettings).not.toHaveBeenCalled();
   });
 
   it("surfaces a save failure and stays on", async () => {
@@ -120,10 +155,13 @@ describe("ApprovalsOffPanel", () => {
       <ApprovalsOffPanel client={client as never} />
     ));
 
-    await waitFor(() => expect(getByTestId("approvals-off-start")).toBeTruthy());
+    await waitFor(() => expect(getByTestId("approvals-off-start")).toHaveProperty("disabled", false));
     fireEvent.click(getByTestId("approvals-off-start"));
+    flush();
     fireEvent.click(getByTestId("approvals-off-acknowledge"));
+    flush();
     fireEvent.click(getByTestId("approvals-off-confirm-button"));
+    flush();
 
     await waitFor(() =>
       expect(getByTestId("approvals-off-error").getAttribute("role")).toBe(

@@ -116,8 +116,7 @@ export function SavedApprovalGrantRow(props: {
       data-grant-category={props.grant.category}
     >
       <div
-        class="den-saved-approvals-row"
-        classList={{ "den-saved-approvals-row--expired": props.grant.expired === true }}
+        class={["den-saved-approvals-row", { "den-saved-approvals-row--expired": props.grant.expired === true }]}
       >
         <span class="den-saved-approvals-kind">
           {GRANT_KIND_LABELS[props.grant.category]}
@@ -209,8 +208,7 @@ export function SavedApprovalReviewGrantRow(props: {
 }) {
   return (
     <li
-      class="den-settings-pref-row den-saved-approvals-priority-row"
-      classList={{ "den-saved-approvals-row--expired": props.grant.expired === true }}
+      class={["den-settings-pref-row den-saved-approvals-priority-row", { "den-saved-approvals-row--expired": props.grant.expired === true }]}
       data-testid="saved-approvals-row"
       data-grant-id={props.grant.id}
       data-grant-category={props.grant.category}

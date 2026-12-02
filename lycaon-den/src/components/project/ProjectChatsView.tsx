@@ -9,8 +9,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  on,
-  onCleanup,
 } from "solid-js";
 import type { SessionListPage, SessionSummary } from "../../api/types.ts";
 import type { AttentionIndex } from "../../attention/attention-model.ts";
@@ -73,41 +71,43 @@ export function ProjectChatsView(props: Props) {
   const [query, setQuery] = createSignal("");
   const [sortKey, setSortKey] = createSignal<ChatSortKey>("activity");
   const [sortDir, setSortDir] = createSignal<ChatSortDir>("desc");
-  const [page, setPage] = createSignal(0);
-  const [pageCursors, setPageCursors] = createSignal<string[]>([""]);
+  const [pagination, setPagination] = createSignal<{ scope: string; index: number; cursors: string[] }>();
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = createSignal<{
     anchor: ContextMenuAnchor;
     row: SessionSummary;
   } | null>(null);
 
-  let queryTimer: ReturnType<typeof setTimeout> | undefined;
-  createEffect(
-    on(queryInput, (raw) => {
-      clearTimeout(queryTimer);
-      queryTimer = setTimeout(() => setQuery(raw.trim()), QUERY_DEBOUNCE_MS);
-    }),
-  );
-  onCleanup(() => clearTimeout(queryTimer));
-
-  // Filters reset pagination and hidden selections.
-  createEffect(
-    on([tab, query, sortKey, sortDir, () => props.projectId], () => {
-      setPage(0);
-      setPageCursors([""]);
-      setSelected(new Set<string>());
-    }),
-  );
-
-  const fetchArgs = () => ({
-    projectId: props.projectId,
-    archived: tab() === "archived",
-    q: query(),
-    sort: sortKey(),
-    order: sortDir(),
-    cursor: pageCursors()[page()] ?? "",
-    page: page(),
+  createEffect(queryInput, (raw) => {
+    const timer = setTimeout(() => setQuery(raw.trim()), QUERY_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
   });
+
+  const filters = createMemo(() => {
+    const args = {
+      projectId: props.projectId,
+      archived: tab() === "archived",
+      q: query(),
+      sort: sortKey(),
+      order: sortDir(),
+    };
+    return { args, scope: JSON.stringify(args) };
+  });
+  const currentPage = () => {
+    const page = pagination();
+    return page?.scope === filters().scope ? page : undefined;
+  };
+
+  // Filters drop any cursors and selections belonging to the previous view.
+  createEffect(() => filters().scope, () => {
+    setPagination(undefined);
+    setSelected(new Set<string>());
+  }, { defer: true });
+
+  const fetchArgs = () => {
+    const page = currentPage();
+    return { ...filters().args, cursor: page?.cursors[page.index] ?? "", page: page?.index ?? 0 };
+  };
   const chats = createSurfaceQuery({
     name: "project-chats",
     source: () => {
@@ -127,37 +127,35 @@ export function ProjectChatsView(props: Props) {
   const displayedPage = () => displayedArgs()?.page ?? 0;
   const refetch = chats.refresh;
 
-  let sseTimer: ReturnType<typeof setTimeout> | undefined;
   createResidentActivity(() => {
-  const schedule = () => {
-    clearTimeout(sseTimer);
-    sseTimer = setTimeout(() => void refetch(), SSE_REFETCH_DEBOUNCE_MS);
-  };
-  const detachSse = onSessionEvent(schedule);
-  const detachBgSse = onProjectBackgroundEvent((ev) => {
-    if (ev.project_id === props.projectId) schedule();
-  });
-  return () => {
-    detachSse();
-    detachBgSse();
-    clearTimeout(sseTimer);
-  };
+    let sseTimer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(sseTimer);
+      sseTimer = setTimeout(() => void refetch(), SSE_REFETCH_DEBOUNCE_MS);
+    };
+    const detachSse = onSessionEvent(schedule);
+    const detachBgSse = onProjectBackgroundEvent((ev) => {
+      if (ev.project_id === props.projectId) schedule();
+    });
+    return () => {
+      detachSse();
+      detachBgSse();
+      clearTimeout(sseTimer);
+    };
   });
 
   const rows = createMemo<SessionSummary[]>(() => pageData()?.sessions ?? []);
   const total = () => pageData()?.total ?? 0;
   const changePage = (next: number) => {
     if (chats.loading()) return;
-    if (next > page()) {
+    const current = currentPage();
+    let cursors = current?.cursors ?? [""];
+    if (next > (current?.index ?? 0)) {
       const cursor = pageData()?.next_cursor?.trim();
       if (!cursor) return;
-      setPageCursors((held) => {
-        const cursors = held.slice(0, page() + 1);
-        cursors[next] = cursor;
-        return cursors;
-      });
+      cursors = [...cursors.slice(0, next), cursor];
     }
-    setPage(next);
+    setPagination({ scope: filters().scope, index: next, cursors });
   };
 
   const toggleSort = (key: ChatSortKey) => {
@@ -195,9 +193,11 @@ export function ProjectChatsView(props: Props) {
   };
 
   const deselect = (id: string) => {
-    const next = new Set(selected());
-    next.delete(id);
-    setSelected(next);
+    setSelected((current) => {
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
   };
 
   /** Accepted rows are removed from the retry selection. */
@@ -264,11 +264,10 @@ export function ProjectChatsView(props: Props) {
   const sortButton = (key: ChatSortKey, label: string, numeric: boolean) => (
     <button
       type="button"
-      class="den-list-sort"
-      classList={{
+      class={["den-list-sort", {
         "den-list-sort--active": sortKey() === key,
         "den-list-sort--activity": numeric,
-      }}
+      }]}
       aria-sort={
         sortKey() === key
           ? sortDir() === "asc"
@@ -407,8 +406,7 @@ export function ProjectChatsView(props: Props) {
                   onContextMenu={(e) => openMenu(e, row)}
                 >
                   <div
-                    class="chat-list-row"
-                    classList={{ "chat-list-row--selected": selected().has(row.id) }}
+                    class={["chat-list-row", { "chat-list-row--selected": selected().has(row.id) }]}
                   >
                     <label
                       class="project-list-check"
@@ -470,7 +468,7 @@ export function ProjectChatsView(props: Props) {
                       class="chat-list-row__menu-btn den-inset-icon-btn"
                       aria-label="Chat actions"
                       aria-haspopup="menu"
-                      aria-expanded={menu()?.row.id === row.id}
+                      aria-expanded={menu()?.row.id === row.id ? "true" : "false"}
                       data-testid={`chat-list-menu-${row.id}`}
                       onClick={(e) => {
                         e.stopPropagation();

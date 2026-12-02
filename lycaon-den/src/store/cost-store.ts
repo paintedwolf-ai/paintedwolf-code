@@ -1,5 +1,4 @@
-import { untrack } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import type { CostSummary } from "../api/types.ts";
 
@@ -27,10 +26,33 @@ export type CostStore = {
 };
 
 export function createCostStore(): CostStore {
-  const [state, setState] = createStore<CostStoreState>({
-    loading: false,
-    liveConsumers: 0,
-  });
+  let current: CostStoreState = { loading: false, liveConsumers: 0 };
+  const [published, publish] = createStore({ ...current });
+  const state: CostStoreState = {
+    get session() {
+      void published.session;
+      return current.session;
+    },
+    get sessionId() {
+      void published.sessionId;
+      return current.sessionId;
+    },
+    get loading() {
+      void published.loading;
+      return current.loading;
+    },
+    get liveConsumers() {
+      void published.liveConsumers;
+      return current.liveConsumers;
+    },
+  };
+
+  function setState(patch: Partial<CostStoreState>): void {
+    // Requests and live-refresh leases read their writes before Solid flushes.
+    current = { ...current, ...patch };
+    publish(draft => { Object.assign(draft, patch); });
+  }
+
   const listeners = new Set<() => void>();
   let requestVersion = 0;
 
@@ -51,19 +73,19 @@ export function createCostStore(): CostStore {
       const normalizedSessionId = sessionId.trim();
       if (!normalizedSessionId) return undefined;
       const version = ++requestVersion;
-      // Callers refresh from effects; tracking this read would re-run them on the write below.
-      if (untrack(() => state.sessionId) !== normalizedSessionId) {
+      // Read the current request without subscribing the calling effect.
+      if (current.sessionId !== normalizedSessionId) {
         setState({
           session: undefined,
           sessionId: normalizedSessionId,
           loading: true,
         });
       } else {
-        setState("loading", true);
+        setState({ loading: true });
       }
       try {
         const summary = await client.getCostSummary(normalizedSessionId);
-        if (version !== requestVersion || state.sessionId !== normalizedSessionId) {
+        if (version !== requestVersion || current.sessionId !== normalizedSessionId) {
           return undefined;
         }
         setState({ session: summary, sessionId: normalizedSessionId, loading: false });
@@ -71,18 +93,18 @@ export function createCostStore(): CostStore {
       } catch {
         return undefined;
       } finally {
-        if (version === requestVersion && state.sessionId === normalizedSessionId) {
-          setState("loading", false);
+        if (version === requestVersion && current.sessionId === normalizedSessionId) {
+          setState({ loading: false });
         }
       }
     },
     holdLiveRefresh() {
-      setState("liveConsumers", (n) => n + 1);
+      setState({ liveConsumers: current.liveConsumers + 1 });
       let released = false;
       return () => {
         if (released) return;
         released = true;
-        setState("liveConsumers", (n) => Math.max(0, n - 1));
+        setState({ liveConsumers: Math.max(0, current.liveConsumers - 1) });
       };
     },
     onInvalidated(listener) {

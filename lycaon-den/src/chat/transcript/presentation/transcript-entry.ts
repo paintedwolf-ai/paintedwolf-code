@@ -278,33 +278,37 @@ export function useTranscriptEntry(
 ): {
   bindTranscriptEntry: (el: HTMLElement | undefined) => void;
 } {
-  const [node, setNode] = createSignal<HTMLElement>();
+  const [node, setNode] = createSignal<HTMLElement | undefined>(undefined, { ownedWrite: true });
   let boundNode: HTMLElement | undefined;
   let bound: TranscriptEntryBindOptions | undefined;
   let cancelFade: (() => void) | undefined;
 
-  // Effect disposal releases subscriptions even when refs lack a reactive context.
-  createEffect(() => {
-    const current = node();
-    const options = opts?.();
-    const next = {
-      sessionId: options?.sessionId,
-      entryKey: options?.entryKey?.trim(),
-      skipFade: options?.skipFade === true,
-    };
-    if (current === boundNode && bound &&
-      next.entryKey === bound.entryKey && next.sessionId === bound.sessionId &&
-      next.skipFade === bound.skipFade) return;
-    if (current !== boundNode) {
-      cancelFade?.();
-      cancelFade = undefined;
-    }
-    boundNode = current;
-    bound = next;
-    if (!current) return;
-    const rearmed = applyEnterFade(current, next.sessionId, next.entryKey, next.skipFade);
-    if (rearmed) cancelFade = rearmed;
-  });
+  // Read the scroll ancestor after the ref's element has been inserted.
+  createEffect(
+    () => {
+      const options = opts?.();
+      return {
+        current: node(),
+        sessionId: options?.sessionId,
+        entryKey: options?.entryKey?.trim(),
+        skipFade: options?.skipFade === true,
+      };
+    },
+    ({ current, ...next }) => {
+      if (current === boundNode && bound &&
+        next.entryKey === bound.entryKey && next.sessionId === bound.sessionId &&
+        next.skipFade === bound.skipFade) return;
+      if (current !== boundNode) {
+        cancelFade?.();
+        cancelFade = undefined;
+      }
+      boundNode = current;
+      bound = next;
+      if (!current) return;
+      const rearmed = applyEnterFade(current, next.sessionId, next.entryKey, next.skipFade);
+      if (rearmed) cancelFade = rearmed;
+    },
+  );
   onCleanup(() => cancelFade?.());
   const bindTranscriptEntry = (element: HTMLElement | undefined) => { setNode(element); };
 

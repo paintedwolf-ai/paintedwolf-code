@@ -1,6 +1,5 @@
-import { batch } from "solid-js";
+import { createStore, reconcile } from "solid-js";
 import { createProjectionStore } from "./projection-store.ts";
-import { createStore, reconcile, unwrap } from "solid-js/store";
 import type { LycaonClient } from "../api/client.ts";
 import type {
   ProjectBackgroundEvent,
@@ -64,19 +63,71 @@ export function sessionSummaryFromSession(session: Session): SessionSummary {
   };
 }
 
+function createSidebarRow(initial: SessionSummary) {
+  let current = { ...initial };
+  const [published, publish] = createStore(current);
+  // A keyed row remains the same object through refreshes and can read an edit
+  // in the turn that made it. Solid still tracks each observed row field.
+  const view = new Proxy({} as SessionSummary, {
+    get(_target, key) {
+      void Reflect.get(published, key);
+      return Reflect.get(current, key);
+    },
+    has(_target, key) {
+      void Reflect.has(published, key);
+      return Reflect.has(current, key);
+    },
+    ownKeys() {
+      Reflect.ownKeys(published);
+      return Reflect.ownKeys(current);
+    },
+    getOwnPropertyDescriptor(_target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(current, key);
+      return descriptor && { ...descriptor, writable: false };
+    },
+  });
+  function replace(row: SessionSummary) {
+    current = { ...row };
+    publish(reconcile(current));
+  }
+  return {
+    view,
+    replace,
+    patch(patch: Partial<SessionSummary>) {
+      replace({ ...current, ...patch });
+    },
+  };
+}
+
 /** The sidebar's chat inventory, refreshed by session events and local mutations. */
 export function createProjectSessionsStore(
   getClient: () => LycaonClient | null,
   sse: ProjectSessionsSseBus,
 ) {
-  const [state, setState] = createStore<ProjectSessionsState>({
+  let current: ProjectSessionsState = {
     projectId: null,
     sort: DEFAULT_CHAT_LIST_SORT,
     rowsSort: DEFAULT_CHAT_LIST_SORT,
     rows: [],
     total: 0,
     loaded: false,
-  });
+  };
+  const [published, publish] = createStore({ ...current }, { shallow: true });
+  const state: ProjectSessionsState = {
+    get projectId() { void published.projectId; return current.projectId; },
+    get sort() { void published.sort; return current.sort; },
+    get rowsSort() { void published.rowsSort; return current.rowsSort; },
+    get rows() { void published.rows; return current.rows; },
+    get total() { void published.total; return current.total; },
+    get loaded() { void published.loaded; return current.loaded; },
+    get error() { void published.error; return current.error; },
+  };
+  function setState(patch: Partial<ProjectSessionsState>) {
+    current = { ...current, ...patch };
+    publish((draft) => {
+      Object.assign(draft, patch);
+    });
+  }
 
   let generation = 0;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -84,14 +135,26 @@ export function createProjectSessionsStore(
   let hostRows: SessionSummary[] = [];
   /** A person's edits shown over host rows until the host answers them. */
   const holds = new Map<string, { patch: Partial<SessionSummary>; token: object }>();
-  const withHolds = (rows: readonly SessionSummary[]) =>
-    rows.map((row) => {
-      const hold = holds.get(row.id);
-      return hold ? { ...row, ...hold.patch } : row;
+  let displayedRows = new Map<string, ReturnType<typeof createSidebarRow>>();
+  function projectRows(rows: readonly SessionSummary[], retain: boolean): SessionSummary[] {
+    const next = new Map<string, ReturnType<typeof createSidebarRow>>();
+    const views = rows.map((row) => {
+      const held = holds.get(row.id);
+      const summary = held ? { ...row, ...held.patch } : row;
+      const existing = retain ? displayedRows.get(row.id) : undefined;
+      existing?.replace(summary);
+      const entry = existing ?? createSidebarRow(summary);
+      next.set(row.id, entry);
+      return entry.view;
     });
+    displayedRows = next;
+    if (retain && views.length === current.rows.length && views.every((row, index) => row === current.rows[index])) {
+      return current.rows;
+    }
+    return views;
+  }
   const setRowFields = (sessionId: string, patch: Partial<SessionSummary>) => {
-    const idx = state.rows.findIndex((r) => r.id === sessionId);
-    if (idx >= 0) setState("rows", idx, patch);
+    displayedRows.get(sessionId)?.patch(patch);
   };
   let cacheClient: LycaonClient | null = null;
   const cache = createProjectionStore<SidebarInventory>(32);
@@ -129,17 +192,19 @@ export function createProjectSessionsStore(
     try {
       const inventory = await record.read(() => fetchInventory(client, projectId, sort));
       if (gen !== generation || state.projectId !== projectId || state.sort !== sort || client !== getClient()) return;
-      batch(() => {
-        if (inventory) {
-          // Copies: the store mutates the row objects it is given.
-          hostRows = inventory.rows.map((r) => ({ ...r }));
-          setState("rows", reconcile(withHolds(inventory.rows), { key: "id" }));
-          setState({ rowsSort: sort, total: inventory.total, loaded: true, error: undefined });
-        } else {
-          const result = record.state();
-          if (result.state === "error") setState({ loaded: true, error: result.message });
-        }
-      });
+      if (inventory) {
+        hostRows = inventory.rows.map((r) => ({ ...r }));
+        setState({
+          rows: projectRows(inventory.rows, true),
+          rowsSort: sort,
+          total: inventory.total,
+          loaded: true,
+          error: undefined,
+        });
+      } else {
+        const result = record.state();
+        if (result.state === "error") setState({ loaded: true, error: result.message });
+      }
     } finally {
       release();
       cache.trim();
@@ -157,7 +222,7 @@ export function createProjectSessionsStore(
       projectId,
       sort,
       rowsSort: sort,
-      rows: withHolds(retained?.rows ?? []),
+      rows: projectRows(retained?.rows ?? [], false),
       total: retained?.total ?? 0,
       loaded: retained !== undefined,
       error: undefined,
@@ -174,7 +239,7 @@ export function createProjectSessionsStore(
   function setSort(sort: ChatListSort): void {
     if (state.sort === sort) return;
     generation++;
-    setState("sort", sort);
+    setState({ sort });
     if (state.projectId) void load(state.projectId, sort, true);
   }
 
@@ -195,10 +260,10 @@ export function createProjectSessionsStore(
     const sessionId = ev.session_id?.trim();
     if (sessionId && (ev.action === "started" || ev.action === "ended")) {
       const delta = ev.action === "started" ? 1 : -1;
-      const idx = state.rows.findIndex((r) => r.id === sessionId);
-      if (idx >= 0) {
-        const nextCount = Math.max(0, (state.rows[idx]?.background_running ?? 0) + delta);
-        setState("rows", idx, "background_running", nextCount);
+      const entry = displayedRows.get(sessionId);
+      if (entry) {
+        const nextCount = Math.max(0, (entry.view.background_running ?? 0) + delta);
+        entry.patch({ background_running: nextCount });
       }
       const hostRow = hostRows.find((r) => r.id === sessionId);
       if (hostRow) {
@@ -214,7 +279,10 @@ export function createProjectSessionsStore(
     const client = getClient();
     if (!projectId || !client) return;
     const record = cacheFor(client).get(cacheKey(projectId, state.sort));
-    record.publish({ rows: structuredClone(unwrap(state.rows)), total: state.total });
+    record.publish({
+      rows: structuredClone(state.rows.map((row) => ({ ...row }))),
+      total: state.total,
+    });
     record.invalidate();
   }
 
@@ -225,12 +293,10 @@ export function createProjectSessionsStore(
     send: () => Promise<unknown>,
   ): Promise<void> {
     const token = {};
-    batch(() => {
-      for (const [sessionId, patch] of patches) {
-        holds.set(sessionId, { patch, token });
-        setRowFields(sessionId, patch);
-      }
-    });
+    for (const [sessionId, patch] of patches) {
+      holds.set(sessionId, { patch, token });
+      setRowFields(sessionId, patch);
+    }
     const settle = (sessionId: string) => {
       if (holds.get(sessionId)?.token !== token) return false;
       holds.delete(sessionId);
@@ -239,19 +305,17 @@ export function createProjectSessionsStore(
     try {
       await send();
     } catch (error) {
-      batch(() => {
-        for (const [sessionId, patch] of patches) {
-          if (!settle(sessionId)) continue;
-          const host = hostRows.find((r) => r.id === sessionId);
-          if (!host) continue;
-          setRowFields(
-            sessionId,
-            Object.fromEntries(
-              Object.keys(patch).map((key) => [key, host[key as keyof SessionSummary]]),
-            ) as Partial<SessionSummary>,
-          );
-        }
-      });
+      for (const [sessionId, patch] of patches) {
+        if (!settle(sessionId)) continue;
+        const host = hostRows.find((r) => r.id === sessionId);
+        if (!host) continue;
+        setRowFields(
+          sessionId,
+          Object.fromEntries(
+            Object.keys(patch).map((key) => [key, host[key as keyof SessionSummary]]),
+          ) as Partial<SessionSummary>,
+        );
+      }
       throw error;
     }
     for (const sessionId of patches.keys()) settle(sessionId);
@@ -274,18 +338,20 @@ export function createProjectSessionsStore(
     /** A session this window just created shows at once; refresh reconciles after. */
     insertRow(row: SessionSummary): void {
       if (state.projectId !== row.project_id) return;
-      if (state.rows.some((r) => r.id === row.id)) return;
+      if (displayedRows.has(row.id)) return;
       hostRows = [{ ...row }, ...hostRows];
-      setState("rows", (rows) => [row, ...rows]);
-      setState("total", (t) => t + 1);
+      const entry = createSidebarRow(row);
+      displayedRows.set(row.id, entry);
+      setState({ rows: [entry.view, ...state.rows], total: state.total + 1 });
       retainLocalRows();
     },
     /** Optimistic local removal (archive/delete); refresh reconciles after. */
     removeRow(sessionId: string): void {
-      const idx = state.rows.findIndex((r) => r.id === sessionId);
-      if (idx < 0) return;
-      setState("rows", (rows) => rows.filter((r) => r.id !== sessionId));
-      setState("total", (t) => Math.max(0, t - 1));
+      if (!displayedRows.delete(sessionId)) return;
+      setState({
+        rows: state.rows.filter((r) => r.id !== sessionId),
+        total: Math.max(0, state.total - 1),
+      });
       retainLocalRows();
     },
   };

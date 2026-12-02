@@ -72,7 +72,7 @@ describe("MoveToProjectDialog", () => {
       await waitFor(() => expect(view.getByTestId("move-project-dialog").contains(document.activeElement)).toBe(true));
       opener.remove();
       fireEvent.click(assertNamedControl(view.getByTestId("cancel"), "button"));
-      expect(document.activeElement).toBe(composer);
+      await waitFor(() => expect(document.activeElement).toBe(composer));
     } finally {
       view.unmount();
       releaseFocusRegion("composer", claim);

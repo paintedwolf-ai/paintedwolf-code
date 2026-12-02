@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
 // providerObservation records the provider accepting its credentials on a live call.
@@ -22,6 +23,7 @@ type providerReadiness struct {
 // and publish it with one atomic pointer swap; readers never observe a provider
 // while its model catalog is being rewritten.
 type providerRegistrySnapshot struct {
+	capacityLimits   map[string]int
 	providers        map[string]modelcall.Provider
 	entries          map[string]CatalogEntry
 	credentialValues map[string]string
@@ -88,8 +90,29 @@ func newProviderRegistrySnapshot(input providerRegistrySnapshotInput) *providerR
 			readiness[id] = state
 		}
 	}
+	limits := make(map[string]int)
+	for id, p := range providers {
+		prof := p.Profile()
+		limit := 0
+		switch {
+		case prof.Discovery == providerprofile.DiscoveryLiteLLM:
+			limit = 3
+		case prof.UtilitySingleFlight || prof.Local:
+			limit = 1
+		}
+		if value := entries[id].MaxConcurrentRequests; value != nil {
+			limit = *value
+		}
+		if prof.Discovery == providerprofile.DiscoveryNativeGeneration {
+			limit = 1
+		}
+		group := modelcall.CapacityKey(p)
+		if limit > 0 && (limits[group] == 0 || limit < limits[group]) {
+			limits[group] = limit
+		}
+	}
 	return &providerRegistrySnapshot{
-		providers: providers, entries: entries, credentialValues: credentialValues,
+		capacityLimits: limits, providers: providers, entries: entries, credentialValues: credentialValues,
 		credentialStored: credentialStored,
 		ids:              ids, defaultID: input.DefaultID,
 		configured: configured, readiness: readiness, observations: observations,

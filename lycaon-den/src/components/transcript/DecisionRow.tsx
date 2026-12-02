@@ -32,9 +32,8 @@ export function DecisionRow(props: Props) {
               ·
             </span>
             <span
-              class="den-decision__detail"
+              class={["den-decision__detail", { "den-decision__detail--truncate": detail.truncate }]}
               data-emphasis={detail.emphasis ?? "plain"}
-              classList={{ "den-decision__detail--truncate": detail.truncate }}
               data-testid={detail.testId}
               data-tip={detail.truncate ? detail.text : undefined}
               data-tip-when-clipped

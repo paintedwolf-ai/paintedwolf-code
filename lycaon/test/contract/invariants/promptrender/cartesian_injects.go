@@ -56,16 +56,25 @@ func runKicksAndInjectsMatrix(
 	if err := runAllKicksAndNudges(ctx, s, cReps, wReps, tracker, sum); err != nil {
 		return err
 	}
-	if err := runCoordinatorInjectRenders(ctx, s, cReps, resolver, sum); err != nil {
+	parts, err := runTemplateSweeps(ctx, tracker, []templateSweep{
+		func(ctx context.Context, part *CartesianSummary) error {
+			return runCoordinatorInjectRenders(ctx, s, cReps, resolver, part)
+		},
+		func(ctx context.Context, part *CartesianSummary) error {
+			return runWorkerInjectRenders(ctx, s, wReps, part)
+		},
+		func(ctx context.Context, part *CartesianSummary) error {
+			return runGuidanceAndUtilityRenders(ctx, s, cReps, wReps, part)
+		},
+		func(ctx context.Context, part *CartesianSummary) error {
+			return runGateFeedbackRenders(ctx, s, part)
+		},
+	})
+	if err != nil {
 		return err
 	}
-	if err := runWorkerInjectRenders(ctx, s, wReps, sum); err != nil {
-		return err
-	}
-	if err := runGuidanceAndUtilityRenders(ctx, s, cReps, wReps, sum); err != nil {
-		return err
-	}
-	return runGateFeedbackRenders(ctx, s, sum)
+	mergeInjectSummaries(sum, parts)
+	return nil
 }
 
 func runAllKicksAndNudges(

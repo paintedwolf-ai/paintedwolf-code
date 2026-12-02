@@ -45,7 +45,7 @@ func TestCredentialStartupDefersDiscoveryUntilProviderAdmission(t *testing.T) {
 	// A change before admission must be captured even without an active watcher.
 	testutil.FailErr(t, "change credential before admission", os.WriteFile(path, []byte("TOKEN=at-admission-5522"), 0600))
 	runtime := &security.Runtime{CredentialFiles: files}
-	_, err := runtime.ModelScreeningValues(t.Context(), "proj-1", "chat")
+	_, err := runtime.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "chat"})
 	testutil.FailErr(t, "admit provider evidence", err)
 	values := files.harvest.FileValues("proj-1")
 	if len(values) != 1 || values[0].Secret() != "at-admission-5522" {
@@ -153,7 +153,7 @@ func TestCredentialIndexFailedPassKeepsReadBindings(t *testing.T) {
 	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	runtime := &security.Runtime{CredentialFiles: files}
-	if _, err := runtime.ModelScreeningValues(t.Context(), "proj-1", "chat"); err == nil {
+	if _, err := runtime.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "chat"}); err == nil {
 		t.Fatal("oversize credential capture was admitted")
 	}
 	if values := files.harvest.FileValues("proj-1"); len(values) != 1 || values[0].Secret() != "read-before-failure-3311" {
@@ -207,7 +207,7 @@ func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
 	var scans []string
 	index.onScan = func(_, path string) { scans = append(scans, path) }
 	root := index.reconcileRoots(t.Context(), "proj-1", rows)[0]
-	_, err = index.await(t.Context(), root, nil, time.Time{})
+	_, err = index.await(t.Context(), root, nil, time.Time{}, nil)
 	testutil.FailErr(t, "index initial root", err)
 
 	restore := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
@@ -230,7 +230,7 @@ func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
 	}
 
 	restore()
-	_, err = index.await(t.Context(), root, nil, time.Time{})
+	_, err = index.await(t.Context(), root, nil, time.Time{}, nil)
 	testutil.FailErr(t, "settle path and later index event", err)
 	if !slices.Equal(scans, []string{".", ".env.local"}) {
 		t.Fatalf("scans = %v, want only the changed path after admission", scans)

@@ -3,6 +3,7 @@ package eventoutbox
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -152,6 +153,34 @@ func TestDrainPreservesOrderAcrossFailedPublishesAndRestart(t *testing.T) {
 			}
 		})
 	}
+}
+
+type countedOutboxReads struct {
+	db.Handle
+	reads int
+}
+
+func (d *countedOutboxReads) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	d.reads++
+	return d.Handle.QueryRowContext(ctx, query, args...)
+}
+
+func TestWaitRequestsOneOutboxSweep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db := &countedOutboxReads{Handle: testDB(t)}
+		outbox := New(db, &recordingHub{})
+		outbox.idle = time.Hour
+		outbox.Start(t.Context())
+		t.Cleanup(func() { _ = outbox.Close() })
+		synctest.Wait() // The initial notification has settled.
+		before := db.reads
+
+		testutil.FailErr(t, "wait for the empty outbox", outbox.Wait(t.Context()))
+		synctest.Wait() // Include any sweep the wait schedules after replying.
+		if got := db.reads - before; got != 1 {
+			t.Fatalf("empty outbox reads after Wait = %d, want 1", got)
+		}
+	})
 }
 
 // With the idle sweep an hour out, only Notify can deliver the committed row.

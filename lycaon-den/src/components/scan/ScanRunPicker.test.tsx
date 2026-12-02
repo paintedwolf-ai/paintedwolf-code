@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodeScan } from "../../api/types.ts";
 import { ScanRunPicker } from "./ScanRunPicker.tsx";
@@ -56,13 +57,16 @@ describe("ScanRunPicker", () => {
 
     const trigger = screen.getByTestId("scans-run-picker");
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    flush();
     const listbox = assertNamedControl(await screen.findByTestId("scans-run-listbox"), "listbox");
     await waitFor(() => expect(document.activeElement).toBe(listbox));
     expect(listbox.getAttribute("aria-activedescendant")).toContain("option-0");
 
     fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    flush();
     expect(listbox.getAttribute("aria-activedescendant")).toContain("option-1");
     fireEvent.keyDown(listbox, { key: "Enter" });
+    flush();
     expect(onSelect).toHaveBeenCalledWith("scan-2");
     expect(screen.queryByTestId("scans-run-listbox")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
@@ -86,8 +90,10 @@ describe("ScanRunPicker", () => {
     ));
     const trigger = screen.getByTestId("scans-run-picker");
     fireEvent.click(trigger);
+    flush();
     const listbox = assertNamedControl(await screen.findByTestId("scans-run-listbox"), "listbox");
     fireEvent.keyDown(listbox, { key: "Escape" });
+    flush();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
@@ -116,12 +122,15 @@ describe("ScanRunPicker", () => {
     ));
 
     fireEvent.click(screen.getByTestId("scans-run-picker"));
+    flush();
     const runs = assertNamedControl(await screen.findByTestId("scans-run-listbox"), "listbox");
 
     fireEvent.scroll(transcript!);
+    flush();
     expect(runs.isConnected).toBe(true);
 
     fireEvent.scroll(stage!);
+    flush();
     await waitFor(() =>
       expect(screen.queryByTestId("scans-run-listbox")).toBeNull(),
     );
@@ -145,11 +154,14 @@ describe("ScanRunPicker", () => {
     ));
 
     fireEvent.click(screen.getByTestId("scans-run-picker"));
+    flush();
     const runs = assertNamedControl(await screen.findByTestId("scans-run-listbox"), "listbox");
     fireEvent.click(screen.getByTestId("scans-history-sort"));
+    flush();
     const sort = assertNamedControl(await screen.findByTestId("den-select-listbox"), "listbox");
 
     fireEvent.keyDown(sort, { key: "Escape" });
+    flush();
 
     await waitFor(() =>
       expect(

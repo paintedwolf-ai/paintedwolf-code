@@ -1,5 +1,5 @@
 import type { EditorView } from "@codemirror/view";
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import {
   setFindingDiagnostics,
   type FindingDiagnosticHandlers,
@@ -73,19 +73,16 @@ export function useFilesEditorCodeMirror(options: {
   const interactive = useResidentInteractive();
   const presence = useResidentPresence();
   let view: EditorView | undefined;
-  let hostEl: HTMLDivElement | undefined;
+  const [hostElement, setHostElement] = createSignal<HTMLDivElement>();
   const [editingPrompt, setEditingPrompt] = createSignal<HTMLElement>();
   const [editingStatus, setEditingStatus] = createSignal("");
   const [editorView, setEditorView] = createSignal<EditorView | undefined>();
 
-  createEffect(() => {
-    const current = editorView();
+  createEffect(editorView, (current) => {
     setEditingStatus("");
-    if (current) onCleanup(observeEditorEditingStatus(current, setEditingStatus));
+    return current ? observeEditorEditingStatus(current, setEditingStatus) : undefined;
   });
-  createEffect(() => {
-    const current = editorView(),
-      container = editingPrompt();
+  createEffect(() => ({ current: editorView(), container: editingPrompt() }), ({ current, container }) => {
     if (current && container) setEditorPromptContainer(current, container);
   });
 
@@ -111,18 +108,22 @@ export function useFilesEditorCodeMirror(options: {
   };
 
   const reportCursor = (line: number, col: number) => {
-    if (interactive()) options.onCursor(line, col);
+    untrack(() => { if (interactive()) options.onCursor(line, col); }, false);
   };
 
   const filesFocusClaim = {};
   createEffect(() => {
     if (!interactive()) return;
-    const target = editorView()?.contentDOM ?? hostEl;
-    if (!target) return;
-    const transfer = target !== hostEl && document.activeElement === hostEl;
+    const host = hostElement();
+    const target = editorView()?.contentDOM ?? host;
+    return target ? { target, host } : undefined;
+  }, (focus) => {
+    if (!focus) return;
+    const { target, host } = focus;
+    const transfer = target !== host && document.activeElement === host;
     registerFocusRegion("files", target, filesFocusClaim);
     if (transfer) target.focus({ preventScroll: true });
-    onCleanup(() => releaseFocusRegion("files", filesFocusClaim));
+    return () => releaseFocusRegion("files", filesFocusClaim);
   });
 
   const bindEditorFeatures = (features: {
@@ -154,9 +155,7 @@ export function useFilesEditorCodeMirror(options: {
           ? undefined
           : editorView();
 
-    createEffect(() => {
-      if (!interactive()) return;
-      const current = activeEditorView();
+    createEffect(() => interactive() ? activeEditorView() : undefined, (current) => {
       if (!current) return;
       const head = current.state.selection.main.head;
       const line = current.state.doc.lineAt(head);
@@ -167,35 +166,40 @@ export function useFilesEditorCodeMirror(options: {
       const target = activeEditorView()?.contentDOM;
       const active = document.activeElement;
       // A historical version has no editor target, so the host locates the view.
-      const filesView = (target ?? hostEl)?.closest<HTMLElement>(".project-files-view");
+      const filesView = (target ?? hostElement())?.closest<HTMLElement>(".project-files-view");
       if (active instanceof HTMLElement && filesView?.contains(active)) {
         return undefined;
       }
-      if (options.historicalActive()) features.versionHandle()?.focus();
       return target;
     });
+    createEffect(() => interactive() && options.historicalActive()
+      ? { handle: features.versionHandle(), host: hostElement() } : undefined, (historical) => {
+      if (!historical?.handle) return;
+      const active = document.activeElement;
+      const filesView = historical.host?.closest<HTMLElement>(".project-files-view");
+      if (!(active instanceof HTMLElement && filesView?.contains(active))) historical.handle.focus();
+    });
 
-    createEffect(() => {
-      if (!interactive()) return;
-      onCleanup(
+    createEffect(interactive, (active) => {
+      if (!active) return;
+      const releases = [
         registerCommandHandler("editor.goToSymbol", () => {
-          const trigger = hostEl
+          const trigger = hostElement()
             ?.closest(".den-files-editor")
             ?.querySelector<HTMLElement>(".den-files-editor__crumb-file");
           if (trigger) features.toggleSymbolMenu(trigger);
         }),
-      );
+      ];
       for (const [command, direction] of [
         ["editor.nextChange", 1],
         ["editor.previousChange", -1],
       ] as const) {
-        onCleanup(
-          registerCommandHandler(command, () => {
-            const active = activeEditorView();
-            if (active) navigateEditorChange(active, direction);
-          }),
-        );
+        releases.push(registerCommandHandler(command, () => {
+          const current = activeEditorView();
+          if (current) navigateEditorChange(current, direction);
+        }));
       }
+      return () => releases.forEach(release => release());
     });
 
     const simplifiedStatusVisible = () => {
@@ -359,7 +363,7 @@ export function useFilesEditorCodeMirror(options: {
     createFilesEditorViewport({
       ...editor,
       editable: options.editable,
-      hostElement: () => hostEl,
+      hostElement,
       bindView,
       currentAbsent: features.currentAbsent,
       reportCursor,
@@ -403,10 +407,8 @@ export function useFilesEditorCodeMirror(options: {
     editor,
     editorView,
     currentView: () => view,
-    hostElement: () => hostEl,
-    setHostElement: (el: HTMLDivElement) => {
-      hostEl = el;
-    },
+    hostElement,
+    setHostElement: (element: HTMLDivElement) => { setHostElement(element); },
     setEditingPrompt,
     editingStatus,
     replica: () => editorReplica(options.buffer().documentId),

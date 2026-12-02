@@ -70,8 +70,7 @@ export function NoticeRail(props: Props) {
   const seenIds = new Set<string>();
 
   // New notices open without closing another row.
-  createEffect(() => {
-    noticeIds();
+  createEffect(noticeIds, () => {
     const rows = untrack(notices);
     const live = new Set(rows.map((n) => n.id));
     const latest = rows[rows.length - 1]?.id;
@@ -82,13 +81,15 @@ export function NoticeRail(props: Props) {
       return next;
     });
     for (const id of live) seenIds.add(id);
-  });
+  }, { schedule: true });
 
   // Membership changes do not restart an existing expiry timer.
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  createEffect(() => {
-    const rows = notices();
-    const expiring = new Set(rows.filter((notice) => notice.severity === "info" && notice.interaction?.autoDismiss !== false).map((notice) => notice.id));
+  createEffect(() => new Set(
+    notices()
+      .filter((notice) => notice.severity === "info" && notice.interaction?.autoDismiss !== false)
+      .map((notice) => notice.id),
+  ), (expiring) => {
     for (const [id, timer] of timers) {
       if (expiring.has(id)) continue;
       clearTimeout(timer);
@@ -101,7 +102,7 @@ export function NoticeRail(props: Props) {
         props.onDismiss(id);
       }, INFO_AUTO_DISMISS_MS));
     }
-  });
+  }, { schedule: true });
   onCleanup(() => {
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
@@ -164,12 +165,11 @@ export function NoticeRail(props: Props) {
                 data-notice-code={notice.code}
               >
                 <div
-                  class="den-notice"
-                  classList={{
+                  class={["den-notice", {
                     "den-notice--error": notice.severity === "error",
                     "den-notice--warning": notice.severity === "warning",
                     "den-notice--info": notice.severity === "info",
-                  }}
+                  }]}
                 >
                   {/* Header chrome would block selecting the notice text. */}
                   <div class="den-notice-body" {...proseProps()}>
@@ -218,7 +218,7 @@ export function NoticeRail(props: Props) {
                     <button
                       type="button"
                       class="den-notice-toggle"
-                      aria-expanded={isExpanded(notice.id)}
+                      aria-expanded={isExpanded(notice.id) ? "true" : "false"}
                       aria-label={
                         isExpanded(notice.id) ? "Hide details" : "Show details"
                       }

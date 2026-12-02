@@ -1,0 +1,20 @@
+surfaces:
+  - host_error
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - file_limit_scope
+    - unpublished_output
+title: Open-file limit reached
+message: >-
+  {% if file_limit_scope == "system" %}The operating system{% else %}Painted Wolf{% endif %} reached its open-file limit.
+  {% if unpublished_output %}The provider finished, but its reply could not be saved.{% else %}The prompt operation could not finish.{% endif %}
+suggested_action: >-
+  Wait for host diagnostics to show available capacity. Review this turn's recorded actions before continuing.
+actions:
+  - '{% if turn_progress == "made" %}prompt_keep_going{% elif turn_progress == "none" %}prompt_retry{% endif %}'
+scenarios:
+  - id: local
+    vars: { file_limit_scope: process, unpublished_output: true }
+  - id: system
+    vars: { file_limit_scope: system }

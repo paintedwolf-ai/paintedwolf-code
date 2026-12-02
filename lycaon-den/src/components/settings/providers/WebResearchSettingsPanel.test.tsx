@@ -179,7 +179,7 @@ describe("WebResearchSettingsPanel", () => {
     expect(getByTestId("web-research-panel-index").hidden).toBe(true);
 
     fireEvent.click(getByTestId("web-research-tab-index"));
-    expect(getByTestId("web-research-panel-index").hidden).toBe(false);
+    await waitFor(() => expect(getByTestId("web-research-panel-index").hidden).toBe(false));
     expect(getByTestId("web-research-panel-providers").hidden).toBe(true);
   });
 
@@ -209,7 +209,7 @@ describe("WebResearchSettingsPanel", () => {
     ).toBe(true);
 
     fireEvent.click(getByTestId("web-research-tab-index"));
-    expect(getByTestId("web-research-panel-providers").hidden).toBe(true);
+    await waitFor(() => expect(getByTestId("web-research-panel-providers").hidden).toBe(true));
     expect(getByTestId("web-research-panel-index").contains(enable)).toBe(
       false,
     );
@@ -469,8 +469,7 @@ describe("WebResearchSettingsPanel", () => {
     expect(getByTestId("web-research-activity-list-pager")).toBeTruthy();
 
     fireEvent.click(getByTestId("web-research-activity-list-pager-next"));
-    expect(getByTestId(`web-research-activity-list-row-${overflowId}`))
-      .toBeTruthy();
+    await waitFor(() => expect(getByTestId(`web-research-activity-list-row-${overflowId}`)).toBeTruthy());
     expect(queryByTestId(`web-research-activity-list-row-${firstId}`))
       .toBeNull();
   });

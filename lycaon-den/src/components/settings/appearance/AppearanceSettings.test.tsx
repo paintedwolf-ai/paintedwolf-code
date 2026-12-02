@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
@@ -38,6 +39,7 @@ afterEach(() => {
 
 function chooseValue(testId: string, value: string): void {
   fireEvent.click(screen.getByTestId(testId));
+  flush();
   const option = screen
     .getAllByRole("option")
     .find((candidate) => candidate.getAttribute("data-value") === value);
@@ -49,6 +51,7 @@ describe("AppearanceSettings", () => {
   it("offers every stock theme under the appearance it declares", () => {
     render(() => <AppearanceSettings />);
     fireEvent.click(screen.getByTestId("appearance-theme-light"));
+    flush();
     const lightValues = screen
       .getAllByRole("option")
       .map((option) => option.getAttribute("data-value"));
@@ -57,7 +60,9 @@ describe("AppearanceSettings", () => {
     );
     expect(lightValues).not.toContain("painted-wolf/platform:charcoal");
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    flush();
     fireEvent.click(screen.getByTestId("appearance-theme-dark"));
+    flush();
     const darkValues = screen
       .getAllByRole("option")
       .map((option) => option.getAttribute("data-value"));
@@ -95,6 +100,7 @@ describe("AppearanceSettings", () => {
     render(() => <AppearanceSettings />);
     expect(screen.queryByTestId("appearance-unhydrated")).toBeNull();
     fireEvent.click(screen.getByTestId("appearance-theme-light"));
+    flush();
     expect(screen.getAllByRole("option").length).toBeGreaterThan(0);
   });
 

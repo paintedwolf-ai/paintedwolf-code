@@ -49,7 +49,7 @@ func (s *Projects) HandleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	s.PrepareCreatedProject(r.Context(), p)
 	s.PublishProjectCreated(r.Context(), p)
-	httpio.WriteJSON(w, http.StatusCreated, project.ToAPI(p))
+	httpio.WriteJSON(w, http.StatusCreated, s.projectDTO(p))
 }
 
 // PrepareCreatedProject starts root observation, credential indexing, scan
@@ -79,7 +79,7 @@ func (s *Projects) HandleGetProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, project.ToAPI(p))
+	httpio.WriteJSON(w, http.StatusOK, s.projectDTO(p))
 }
 
 func (s *Projects) HandleUpdateProject(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +98,7 @@ func (s *Projects) HandleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, p)
-	httpio.WriteJSON(w, http.StatusOK, project.ToAPI(p))
+	httpio.WriteJSON(w, http.StatusOK, s.projectDTO(p))
 }
 
 func (s *Projects) publishProjectLifecycleEvent(ctx context.Context, action wire.ProjectEventAction, p *project.Project) {
@@ -158,7 +158,7 @@ func (s *Projects) HandleListProjects(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]wire.Project, 0, len(pageSlice))
 	for i := range pageSlice {
-		out = append(out, project.ToAPI(&pageSlice[i]))
+		out = append(out, s.projectDTO(&pageSlice[i]))
 	}
 
 	var nextCursor string
@@ -176,4 +176,24 @@ func (s *Projects) HandleListProjects(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httpio.WriteJSON(w, http.StatusOK, wire.ProjectListResponse{Projects: out, NextCursor: nextCursor})
+}
+
+func (s *Projects) projectDTO(p *project.Project) wire.Project {
+	out := project.ToAPI(p)
+	if s.Sessions == nil || s.Sessions.ToolContext == nil {
+		return out
+	}
+	reader, ok := s.Sessions.ToolContext.CredentialFiles.(interface {
+		CredentialScreeningIssue(projectID, rootID, path string) string
+	})
+	if !ok {
+		return out
+	}
+	for i := range out.Roots {
+		root := &out.Roots[i]
+		if issue := reader.CredentialScreeningIssue(p.ID, root.ID, root.Path); issue != "" {
+			root.CredentialScreeningIssue = issue
+		}
+	}
+	return out
 }

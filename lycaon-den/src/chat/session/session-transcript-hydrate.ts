@@ -1,4 +1,3 @@
-import { batch } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { Project, SessionTranscriptPage } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -47,31 +46,29 @@ export async function applySessionTranscriptSnapshot(
   ) {
     return;
   }
-  batch(() => {
-    if (appStore.state.workflowEventEpoch === workflowEpoch) {
-      appStore.actions.setWorkflowState(sessionId, epoch, {
-        activeWorkflowRun: workflow.activeWorkflowRun,
-        workflowRuns: mergedRuns,
-        workflowCatalog: workflow.workflowCatalog,
-        blueprints: workflow.blueprints,
-      });
-    }
-    appStore.actions.installTranscriptBaseline(
-      sessionId,
-      transcript.messages,
-      transcript.watermark,
-      {
-        hasMoreBefore: Boolean(transcript.before_cursor),
-        hasMoreAfter: Boolean(transcript.after_cursor),
-        bounds: spanFromWireBounds(transcript.ord_bounds),
-        turnClocks: Object.values(transcript.turn_clocks),
-        turnLoads: Object.values(transcript.turn_loads).flat(),
-      },
-    );
-    noteTranscriptAnnouncementBaseline(sessionId, appStore.state.messages);
-    syncWorkersFromSessionTranscript(appStore, sessionId, transcript.messages);
-    appStore.actions.clearLlmTurn(sessionId);
-    // Baseline rows reconcile echoes missed while disconnected.
-    reconcilePendingOnBaseline(appStore, sessionId);
-  });
+  if (appStore.state.workflowEventEpoch === workflowEpoch) {
+    appStore.actions.setWorkflowState(sessionId, epoch, {
+      activeWorkflowRun: workflow.activeWorkflowRun,
+      workflowRuns: mergedRuns,
+      workflowCatalog: workflow.workflowCatalog,
+      blueprints: workflow.blueprints,
+    });
+  }
+  appStore.actions.installTranscriptBaseline(
+    sessionId,
+    transcript.messages,
+    transcript.watermark,
+    {
+      hasMoreBefore: Boolean(transcript.before_cursor),
+      hasMoreAfter: Boolean(transcript.after_cursor),
+      bounds: spanFromWireBounds(transcript.ord_bounds),
+      turnClocks: Object.values(transcript.turn_clocks),
+      turnLoads: Object.values(transcript.turn_loads).flat(),
+    },
+  );
+  noteTranscriptAnnouncementBaseline(sessionId, appStore.state.messages);
+  syncWorkersFromSessionTranscript(appStore, sessionId, transcript.messages);
+  appStore.actions.clearLlmTurn(sessionId);
+  // Baseline rows reconcile echoes missed while disconnected.
+  reconcilePendingOnBaseline(appStore, sessionId);
 }

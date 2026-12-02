@@ -44,6 +44,7 @@ func TestOllamaProbesStayOutsideTheRequestTrace(t *testing.T) {
 	})
 	// No catalog context length, so the adapter also probes /api/show.
 	p := New("ollama-1", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma4:e2b"}})
+	t.Cleanup(p.CloseIdleConnections)
 	_, err := p.Complete(ctx, smallRequest("gemma4:e2b"))
 	testutil.FailErr(t, "complete", err)
 	if chats.Load() != 1 || probes.Load() == 0 {

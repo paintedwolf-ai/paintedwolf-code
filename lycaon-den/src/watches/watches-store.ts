@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import type {
   AgentWatch,
@@ -72,15 +72,31 @@ const ENDED_WINDOW_MS = 24 * 3_600_000;
 const projectStates = new Map<string, ProjectState>();
 const sessionStates = new Map<string, SessionState>();
 
-const [publishedProjects, setPublishedProjects] = createSignal<
-  ReadonlyMap<string, ProjectWatchesView>
->(new Map());
-const [publishedSessions, setPublishedSessions] = createSignal<
-  ReadonlyMap<string, SessionWatchesView>
->(new Map());
-const [hiddenOverflows, setHiddenOverflows] = createSignal<
-  Readonly<Record<string, string>>
->(getAppStateSnapshot().hiddenProposalOverflows ?? {});
+// Host events and preference writes can follow each other in one JavaScript turn.
+// The signal tracks view publication while the owner supplies its current value.
+function createWatchView<T>(initial: T) {
+  let current = initial;
+  const [revision, bumpRevision] = createSignal(0);
+  return [
+    () => {
+      void revision();
+      return current;
+    },
+    (next: T) => {
+      if (Object.is(current, next)) return;
+      current = next;
+      bumpRevision((previous) => previous + 1);
+    },
+  ] as const;
+}
+
+const [publishedProjects, setPublishedProjects] =
+  createWatchView<ReadonlyMap<string, ProjectWatchesView>>(new Map());
+const [publishedSessions, setPublishedSessions] =
+  createWatchView<ReadonlyMap<string, SessionWatchesView>>(new Map());
+const [hiddenOverflows, setHiddenOverflows] = createWatchView<Readonly<Record<string, string>>>(
+  getAppStateSnapshot().hiddenProposalOverflows ?? {},
+);
 
 function getProjectState(projectId: string): ProjectState {
   let s = projectStates.get(projectId);
@@ -233,23 +249,19 @@ function buildSessionView(
 function publishProjectWatches(projectId: string): void {
   const cur = projectStates.get(projectId);
   const view = cur ? buildProjectView(projectId, cur) : undefined;
-  setPublishedProjects((prev) => {
-    const next = new Map(prev);
-    if (view) next.set(projectId, view);
-    else next.delete(projectId);
-    return next;
-  });
+  const next = new Map(untrack(publishedProjects));
+  if (view) next.set(projectId, view);
+  else next.delete(projectId);
+  setPublishedProjects(next);
 }
 
 function publishSessionWatches(sessionId: string): void {
   const cur = sessionStates.get(sessionId);
   const view = cur ? buildSessionView(sessionId, cur) : undefined;
-  setPublishedSessions((prev) => {
-    const next = new Map(prev);
-    if (view) next.set(sessionId, view);
-    else next.delete(sessionId);
-    return next;
-  });
+  const next = new Map(untrack(publishedSessions));
+  if (view) next.set(sessionId, view);
+  else next.delete(sessionId);
+  setPublishedSessions(next);
 }
 
 const EMPTY_PROJECT_VIEW = (projectId: string): ProjectWatchesView => ({
@@ -587,7 +599,7 @@ export function hideProposalOverflow(
   if (!sid || !mark) return;
   const next = {
     ...(getAppStateSnapshot().hiddenProposalOverflows ?? {}),
-    ...hiddenOverflows(),
+    ...untrack(hiddenOverflows),
     [sid]: mark,
   };
   setHiddenOverflows(next);
@@ -613,7 +625,7 @@ export function retainProjectWatchesProject(projectId: string | null): void {
   }
   if (changed) {
     setPublishedProjects(
-      (prev) => new Map([...prev].filter(([id]) => id === keep)),
+      new Map([...untrack(publishedProjects)].filter(([id]) => id === keep)),
     );
   }
 }

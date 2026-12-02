@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { EditorView } from "@codemirror/view";
 import { StateEffect } from "@codemirror/state";
 import type { LycaonClient } from "../../api/client.ts";
@@ -68,16 +68,19 @@ export function ChatContentPage(props: { projectId: string; document: ChatConten
   const [cursor, setCursor] = createSignal({ line: 1, col: 1 });
   const pagedContent = () => retainedText() ? undefined : access();
   const activeEditor = () => (pagedContent() ? reader()?.reader.view : inlineEditor());
-  createEffect(() => {
-    const view = activeEditor();
+  const statusListeners = new WeakSet<EditorView>();
+  createEffect(activeEditor, (view) => {
     if (!view) return;
-    const updateStatus = () => {
+    const updateStatus = () => untrack(() => {
+      if (view !== activeEditor()) return;
       const position = view.state.selection.main.head;
       const content = pagedContent() ? reader()?.reader.document.at(position) : undefined;
       const line = view.state.doc.lineAt(position);
       setCursor({ line: content ? content.slot.index + 1 : line.number, col: position - line.from + 1 });
-    };
+    }, false);
     updateStatus();
+    if (statusListeners.has(view)) return;
+    statusListeners.add(view);
     view.dispatch({ effects: StateEffect.appendConfig.of(EditorView.updateListener.of(update => {
       if (update.selectionSet || update.docChanged) updateStatus();
     })) });
@@ -94,30 +97,35 @@ export function ChatContentPage(props: { projectId: string; document: ChatConten
   };
   let revealed: ChatContentDocument | undefined;
   createEffect(() => {
-    const request = props.document;
-    const offset = request.revealOffset;
-    if (offset === undefined || request === revealed || !activeEditor()) return;
-    revealed = request;
-    untrack(() => reveal({ offset, length: 0 }));
+    const document = props.document;
+    const offset = document.revealOffset;
+    return offset === undefined || !activeEditor() ? undefined : { document, offset };
+  }, (target) => {
+    if (!target || target.document === revealed) return;
+    revealed = target.document;
+    untrack(() => reveal({ offset: target.offset, length: 0 }), false);
   });
-  createEffect(() => { const prefs = editorDisplayPrefs(); reader()?.reader.prefs(prefs); });
-  createEffect(on(
-    () => [findController.isOpen(), findController.query()],
-    () => { setFound(undefined); untrack(reader)?.clearMatch(); },
-    { defer: true },
-  ));
-  createEffect(() => {
-    const match = found();
-    if (match !== undefined && findController.isOpen()) untrack(() => reveal(match));
+  createEffect(() => ({ prefs: editorDisplayPrefs(), reader: reader() }), current => {
+    if (current.reader) untrack(() => current.reader?.reader.prefs(current.prefs), false);
+  });
+  createEffect(() => [findController.isOpen(), findController.query()] as const, (_query, previous) => {
+    if (!previous) return;
+    setFound(undefined);
+    untrack(reader, false)?.clearMatch();
+  });
+  createEffect(() => findController.isOpen() ? found() : undefined, (match) => {
+    if (match !== undefined) untrack(() => reveal(match), false);
   });
   bindChatContentFind({ access: () => interactive() ? access() : undefined, host, collapsed: () => false, expand: () => () => {}, reveal: setFound, onError: reportChanging });
-  bindFindableView({ id: chatContentDocumentKey(props.document), root: host,
+  bindFindableView({ id: untrack(() => chatContentDocumentKey(props.document), false), root: host,
     get provider() { return pagedContent() ? "dom" : "codemirror"; }, getEditorView: activeEditor, primary: interactive, enabled: interactive });
   createEffect(() => {
     const request = props.document.find, view = inlineEditor();
-    if (!request || !view || !interactive()) return;
+    return request && view && interactive() ? { request, view } : undefined;
+  }, (current) => {
+    if (!current) return;
+    const { request, view } = current;
     let active = true;
-    onCleanup(() => { active = false; });
     queueMicrotask(() => {
       if (!active || !findController.isOpen() || !activateFindableViewForEditor(view)) return;
       setFindCaseSensitive(request.caseSensitive);
@@ -126,6 +134,7 @@ export function ChatContentPage(props: { projectId: string; document: ChatConten
       view.dispatch({ selection: { anchor: Math.max(0, Math.min(view.state.doc.length, targetOffset)) } });
       setFindQuery(request.query);
     });
+    return () => { active = false; };
   });
   const gotoLine = () => {
     const editor = reader(), view = activeEditor(), content = access();
@@ -145,7 +154,10 @@ export function ChatContentPage(props: { projectId: string; document: ChatConten
     void (content ? content.copyAll(copyAbort.signal) : Promise.resolve(inlineEditor()?.state.doc.toString() ?? ""))
       .then(copyTextToClipboard).catch(reportCopyError);
   };
-  createEffect(() => { props.onHandle?.({ gotoLine }); onCleanup(() => props.onHandle?.(undefined)); });
+  createEffect(() => props.onHandle, (report) => {
+    report?.({ gotoLine });
+    if (report) return () => report(undefined);
+  });
   const isProcessSnapshot = () => props.document.content.kind === "process" && prettyEnabled();
   // An unsettled receipt is a snapshot of records that are still being written.
   const isSnapshot = () => isProcessSnapshot() || access()?.settled() === false;
@@ -177,15 +189,17 @@ function PagedChatContent(props: {
   createEditor: (host: HTMLElement, access: ChatContentAccess) => ChatContentEditor;
   onEditor: (editor: ChatContentEditor | undefined) => void;
 }) {
-  let host!: HTMLDivElement;
+  const [host, setHost] = createSignal<HTMLDivElement>();
   createEffect(() => {
-    const content = props.access;
-    content.revision();
-    const editor = untrack(() => props.createEditor(host, content));
-    props.onEditor(editor);
-    onCleanup(() => { editor.destroy(); props.onEditor(undefined); });
+    const element = host(), content = props.access;
+    return element ? { element, content, revision: content.revision(), create: props.createEditor, report: props.onEditor } : undefined;
+  }, (scope) => {
+    if (!scope) return;
+    const editor = untrack(() => scope.create(scope.element, scope.content), false);
+    scope.report(editor);
+    return () => { editor.destroy(); scope.report(undefined); };
   });
-  return <div class="den-source-reader__editors"><div class="den-source-reader__editor" ref={host} /></div>;
+  return <div class="den-source-reader__editors"><div class="den-source-reader__editor" ref={setHost} /></div>;
 }
 
 function InlineChatContent(props: {

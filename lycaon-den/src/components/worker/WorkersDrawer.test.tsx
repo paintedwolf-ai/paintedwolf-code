@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent } from "@solidjs/testing-library";
 import { assertNamedControl } from "../../test/controls.ts";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { createAppStore } from "../../store/app-state.ts";
 import { WorkersDrawer } from "./WorkersDrawer.tsx";
 import { ContextDrawerHost } from "../shell/ContextDrawer.tsx";

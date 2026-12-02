@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "../projection/transcript-item-model.ts";
 import type { ToolPartView } from "../../tool/tool-part-model.ts";
@@ -121,32 +121,33 @@ describe("transcript row content revision", () => {
       })),
     ]);
 
-    createRoot((dispose) => {
-      try {
-        const virtualizer = createTranscriptVirtualizer({
-          items,
-          scrollElement: () => el,
-          contentRevision: transcriptRowContentRevision,
-          rowSizeHint: (item) => (item.kind === "assistant" && item.key === "top" ? (item.text === "short" ? 80 : 320) : 72),
-          revealOffset: () => {},
-          shiftContent: (delta) => delta,
-          observeElementRect: (_instance, cb) => { cb({ width: 400, height: 200 }); return () => {}; },
-          observeElementOffset: (_instance, cb) => { cb(1_200, false); return () => {}; },
-        });
-        virtualizer.resizeItems([{ index: 0, size: 80 }]);
-        const before = virtualizer.getTotalSize();
-
-        // Update unmounted row "top" with new content under the same key.
-        setItems([
-          { kind: "assistant", key: "top", text: "expanded content" },
-          ...items().slice(1),
-        ]);
-
-        expect(virtualizer.getTotalSize()).toBe(before + 240);
-      } finally {
-        dispose();
-        el.remove();
-      }
+    const { virtualizer, dispose } = createRoot((dispose) => {
+      const virtualizer = createTranscriptVirtualizer({
+        items,
+        scrollElement: () => el,
+        contentRevision: transcriptRowContentRevision,
+        rowSizeHint: (item) => (item.kind === "assistant" && item.key === "top" ? (item.text === "short" ? 80 : 320) : 72),
+        revealOffset: () => {},
+        shiftContent: (delta) => delta,
+        observeElementRect: (_instance, cb) => { cb({ width: 400, height: 200 }); return () => {}; },
+        observeElementOffset: (_instance, cb) => { cb(1_200, false); return () => {}; },
+      });
+      return { virtualizer, dispose };
     });
+    try {
+      virtualizer.resizeItems([{ index: 0, size: 80 }]);
+      const before = virtualizer.getTotalSize();
+
+      // Update unmounted row "top" with new content under the same key.
+      flush(() => setItems([
+        { kind: "assistant", key: "top", text: "expanded content" },
+        ...items().slice(1),
+      ]));
+
+      expect(virtualizer.getTotalSize()).toBe(before + 240);
+    } finally {
+      dispose();
+      el.remove();
+    }
   });
 });

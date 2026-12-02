@@ -1,7 +1,7 @@
 import { assertNamedControl } from "../test/controls.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { onCleanup, onMount } from "solid-js";
+import { createEffect, flush, untrack } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { search } from "@codemirror/search";
@@ -21,7 +21,7 @@ import { FIND_MARK_ATTR } from "./find-match.ts";
 function FindBarStubHost(props: { corpus: string }) {
   let corpusEl: HTMLDivElement | undefined;
 
-  onMount(() => {
+  createEffect(() => true, () => untrack(() => {
     const el = corpusEl;
     if (!el) return;
     const unregister = registerFindableView({
@@ -40,11 +40,8 @@ function FindBarStubHost(props: { corpus: string }) {
     });
     setPrimaryFindableView("stub-host");
     openFind();
-    onCleanup(() => {
-      unregister();
-      setPrimaryFindableView(null);
-    });
-  });
+    return () => untrack(unregister, false);
+  }, false));
 
   return (
     <div>
@@ -66,7 +63,7 @@ function FindBarCollapsedHost() {
   let detailsEl: HTMLDetailsElement | undefined;
   let collapsed = true;
 
-  onMount(() => {
+  createEffect(() => true, () => untrack(() => {
     const root = rootEl;
     const details = detailsEl;
     if (!root || !details) return;
@@ -90,12 +87,11 @@ function FindBarCollapsedHost() {
     });
     setPrimaryFindableView("stub-collapsed");
     openFind();
-    onCleanup(() => {
+    return () => untrack(() => {
       unregisterView();
       unregisterReveal();
-      setPrimaryFindableView(null);
-    });
-  });
+    }, false);
+  }, false));
 
   return (
     <div>
@@ -121,7 +117,7 @@ function FindBarCollapsedHost() {
 function FindBarEditorHost(props: { doc: string }) {
   let view: EditorView | undefined;
 
-  onMount(() => {
+  createEffect(() => true, () => untrack(() => {
     const parent = document.createElement("div");
     document.body.appendChild(parent);
     view = new EditorView({
@@ -140,12 +136,12 @@ function FindBarEditorHost(props: { doc: string }) {
     });
     setPrimaryFindableView("files-editor");
     openFind();
-    onCleanup(() => {
+    return () => untrack(() => {
       unregister();
-      setPrimaryFindableView(null);
       view?.destroy();
-    });
-  });
+      parent.remove();
+    }, false);
+  }, false));
 
   return <FindBar />;
 }
@@ -169,8 +165,10 @@ describe("FindBar", () => {
     const scope = assertNamedControl(screen.getByTestId("find-bar-scope"), "checkbox") as HTMLInputElement;
     expect(scope.disabled).toBe(true);
     fireEvent.input(screen.getByTestId("find-bar-input"), { target: { value: "alpha" } });
+    flush();
     expect(screen.getByTestId("find-bar-count").textContent).toMatch(/of 2/);
     fireEvent.click(matchCase);
+    flush();
     expect(matchCase.checked).toBe(true);
     expect(screen.getByTestId("find-bar-count").textContent).toMatch(/of 1/);
   });
@@ -184,15 +182,18 @@ describe("FindBar", () => {
 
     const input = screen.getByTestId("find-bar-input");
     fireEvent.input(input, { target: { value: "alpha" } });
+    flush();
     expect(screen.getByTestId("find-bar-count").textContent).toMatch(/1 of 2/);
     expect(
       screen.getByTestId("find-stub-corpus").querySelectorAll(`span[${FIND_MARK_ATTR}="1"]`),
     ).toHaveLength(2);
 
     fireEvent.click(screen.getByTestId("find-bar-next"));
+    flush();
     expect(screen.getByTestId("find-bar-count").textContent).toMatch(/2 of 2/);
 
     fireEvent.click(screen.getByTestId("find-bar-close"));
+    flush();
     expect(screen.queryByTestId("find-bar")).toBeNull();
   });
 
@@ -200,6 +201,7 @@ describe("FindBar", () => {
     render(() => <FindBarCollapsedHost />);
     await screen.findByTestId("find-bar");
     setFindQuery("needle");
+    flush();
     expect(findController.collapsedCount()).toBeGreaterThanOrEqual(1);
     expect(screen.getByTestId("find-bar-count").textContent).toMatch(
       /in collapsed/,
@@ -210,6 +212,7 @@ describe("FindBar", () => {
     render(() => <FindBarStubHost corpus="needle" />);
     await screen.findByTestId("find-bar");
     setFindQuery("needle");
+    flush();
 
     const button = screen.getByTestId("find-bar-everywhere");
     expect(button.getAttribute("data-tip")).not.toContain("Match case");
@@ -231,11 +234,13 @@ describe("FindBar", () => {
     expect(screen.queryByTestId("find-bar-replacement")).toBeNull();
 
     fireEvent.click(toggle);
+    flush();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByTestId("find-bar-replacement")).toBeTruthy();
     expect(screen.getByTestId("find-bar-replace-all")).toBeTruthy();
 
     fireEvent.click(toggle);
+    flush();
     expect(screen.queryByTestId("find-bar-replacement")).toBeNull();
   });
 
@@ -243,11 +248,14 @@ describe("FindBar", () => {
     render(() => <FindBarEditorHost doc="alpha beta alpha" />);
     await screen.findByTestId("find-bar");
     fireEvent.click(screen.getByTestId("find-bar-replace-toggle"));
+    flush();
     fireEvent.input(screen.getByTestId("find-bar-input"), {
       target: { value: "alpha" },
     });
+    flush();
     const replacement = screen.getByTestId("find-bar-replacement");
     fireEvent.input(replacement, { target: { value: "omega" } });
+    flush();
     fireEvent.keyDown(replacement, { key: "Enter" });
 
     expect(document.querySelector(".cm-content")?.textContent).toContain(

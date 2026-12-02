@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 // indexSchema stores admitted paths for file queries. Secondary indexes use
@@ -71,18 +72,21 @@ CREATE TRIGGER IF NOT EXISTS totals_update AFTER UPDATE OF regular,indexed,hidde
 
 // The persistent frontier supports partial queries and resumes interrupted discovery.
 type indexStore struct {
-	writer          writeAdmission
-	publicationGate chan struct{}
-	structureFile   string
-	structure       *structuralGeneration
-	completed       *structuralGeneration
-	checkpoint      structuralCheckpoint
-	invalidation    observationInvalidation
-	stores          *TreeStores
-	inventory       inventoryWork
-	navigation      navigationResources
-	pins            generationPins
-	collapse        collapseCache
+	writer             writeAdmission
+	publicationGate    chan struct{}
+	copyFreeze         chan struct{}
+	pressureGeneration int64
+	copySpace          scratch.CatalogReservation
+	structureFile      string
+	structure          *structuralGeneration
+	completed          *structuralGeneration
+	checkpoint         structuralCheckpoint
+	invalidation       observationInvalidation
+	stores             *TreeStores
+	inventory          inventoryWork
+	navigation         navigationResources
+	pins               generationPins
+	collapse           collapseCache
 	storeCore
 	updatedPolicy        atomic.Pointer[walkPolicy]
 	observations         pagedview.Preparation[string, DirectoryObservation]
@@ -181,6 +185,13 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		return nil, err
 	}
 	root = cleaned[0]
+	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
+		return nil, pagedview.ErrExpired
+	}
+	policy := c.policyFor(ctx, root.Path).forRoot(root)
+	if err := policy.scope.Err(); err != nil {
+		return nil, err
+	}
 	key := "index\x00" + rootKey(projectID, root)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -198,7 +209,7 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	policy := c.policyFor(ctx, root.Path).forRoot(root)
+
 	policyIdentity := root.discoveryIdentity()
 	if policy.scope != nil {
 		policyIdentity += policy.scope.Identity()

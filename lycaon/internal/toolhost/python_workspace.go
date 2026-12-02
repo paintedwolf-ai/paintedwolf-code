@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -44,10 +45,9 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 		if label == "" {
 			label = root.ID
 		}
-		guard := newPythonPathGuard(ctx, boundary, tc, dir)
-		roots = append(roots, pythondocuments.HostRootConfig{
-			ID: root.ID, Branch: branch.String(), Dir: dir, ReadOnly: readOnly, AdmitPath: guard,
-		})
+		roots = append(roots, bindPythonRootPolicy(ctx, boundary, tc, pythondocuments.HostRootConfig{
+			ID: root.ID, Branch: branch.String(), Dir: dir, ReadOnly: readOnly,
+		}))
 		specs = append(specs, pythondocuments.RootSpec{
 			ID: root.ID, Label: label, Branch: branch.String(), Default: root.ID == active.ID, ReadOnly: readOnly,
 		})
@@ -55,10 +55,9 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 	return roots, specs
 }
 
-// newPythonPathGuard admits paths after the guest overlay has resolved its
-// virtual aliases. It keeps project grants, protected paths and profile scopes
-// in the same host boundary used by command.
-func newPythonPathGuard(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, root string) func(context.Context, string, bool, bool) error {
+// bindPythonRootPolicy applies the same profile and project boundary as Command.
+func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, config pythondocuments.HostRootConfig) pythondocuments.HostRootConfig {
+	root := config.Dir
 	profile := tc.ProfileID()
 	canonicalRoot := fspath.CanonicalPath(root)
 	scopeRoot := root
@@ -75,7 +74,12 @@ func newPythonPathGuard(authorityCtx context.Context, boundary *sandbox.Boundary
 	// Runtime settlement may outlive the guest context. Keep the call's frozen
 	// profile, document policy and turn scope when publishing its staged changes.
 	authorityCtx = context.WithoutCancel(authorityCtx)
-	return func(ctx context.Context, rel string, write, directory bool) error {
+	if len(boundary.ReadGlobsForProfile(authorityCtx, profile)) != 0 {
+		config.AdmitListLink = func(rel string) error {
+			return boundary.AssertReadGlobs(authorityCtx, filepath.ToSlash(filepath.Join(scopePrefix, rel)), profile)
+		}
+	}
+	config.AdmitPath = func(ctx context.Context, rel string, write, directory bool) error {
 		if filterErr != nil {
 			return filterErr
 		}
@@ -105,7 +109,7 @@ func newPythonPathGuard(authorityCtx context.Context, boundary *sandbox.Boundary
 		scopeRel := filepath.ToSlash(filepath.Join(scopePrefix, rootRel))
 		if write {
 			if boundary != nil {
-				if err := boundary.AssertWriteScope(authorityCtx, scopeRoot, scopeRel, profile); err != nil {
+				if err := native.AssertToolWriteScope(authorityCtx, boundary, tc, scopeRoot, scopeRel, scopeRel, "python"); err != nil {
 					return err
 				}
 			}
@@ -120,4 +124,5 @@ func newPythonPathGuard(authorityCtx context.Context, boundary *sandbox.Boundary
 		}
 		return tc.CheckPathPolicy(authorityCtx, canonical, write)
 	}
+	return config
 }

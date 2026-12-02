@@ -352,12 +352,12 @@ export type ExtensionUnitsSectionProps = {
 
 export function ExtensionUnitsSection(props: ExtensionUnitsSectionProps) {
   const renderUnitRow = (unit: ExtensionUnitSummary) => {
-    const statusChip = unitStatusChip({
+    const statusChip = () => unitStatusChip({
       status: unit.status,
       contributions: unit.contributions,
       packKinds: props.packKinds,
     });
-    const via = unitViaLabel({
+    const via = () => unitViaLabel({
       status: unit.status,
       contributions: unit.contributions,
       winner_pack_id: unit.winner_pack_id,
@@ -375,9 +375,9 @@ export function ExtensionUnitsSection(props: ExtensionUnitsSectionProps) {
         }
         status={
           <span class="den-ext-row-status">
-            <ExtensionChipBadge chip={statusChip} />
-            <span class="den-ext-row-via" data-tip={via} data-tip-when-clipped>
-              {via}
+            <ExtensionChipBadge chip={statusChip()} />
+            <span class="den-ext-row-via" data-tip={via()} data-tip-when-clipped>
+              {via()}
             </span>
           </span>
         }

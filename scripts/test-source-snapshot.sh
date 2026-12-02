@@ -65,6 +65,10 @@ capture_commit() {
     second_tree="$(capture_tree "$second_index")"
     if [[ "$first_tree" == "$second_tree" ]]; then
       parent="$(git -C "$ROOT" rev-parse HEAD)"
+      if [[ "$first_tree" == "$(git -C "$ROOT" rev-parse "${parent}^{tree}")" ]]; then
+        printf '%s\n' "$parent"
+        exit 0
+      fi
       commit="$(
         GIT_AUTHOR_NAME='Painted Wolf tests' \
         GIT_AUTHOR_EMAIL='tests@paintedwolf.local' \

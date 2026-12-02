@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TabId } from "../components/chatview/tabs.ts";
+import type { SessionDrawerContent } from "../components/shell/shell-session-drawer.ts";
 import { registerShellDismissCommand } from "../components/shell/shell-dismiss-command.ts";
 import { registerEscapeLadderLayer, resetEscapeLadderForTests } from "../find/escape-ladder.ts";
 import {
@@ -35,8 +38,8 @@ describe("overlay.dismiss stack order", () => {
     let find = true;
     let search = true;
     let launcher = true;
-    let workers = true;
-    let stageTab: string | null = "git";
+    const [drawerContent, setDrawerContent] = createSignal<SessionDrawerContent | null>("worker");
+    const [stageTab, setStageTab] = createSignal<TabId | null>("git");
     let settings = true;
 
     registerEscapeLadderLayer("findBar", {
@@ -57,11 +60,11 @@ describe("overlay.dismiss stack order", () => {
       dockTray: () => null,
       closeLayoutTray: vi.fn(),
       layoutTrigger: () => undefined,
-      drawerContent: () => (workers ? "worker" : null),
-      closeDrawer: () => { workers = false; order.push("workers"); },
+      drawerContent,
+      closeDrawer: () => { setDrawerContent(null); order.push("workers"); },
       stageTabs: {
-        openTab: () => stageTab as never,
-        selectTab: (next) => { stageTab = next; order.push("stage tab"); },
+        openTab: stageTab,
+        selectTab: (next) => { setStageTab(next); order.push("stage tab"); },
       },
       isSettingsNav: () => settings,
       splitLive: () => false,
@@ -70,18 +73,18 @@ describe("overlay.dismiss stack order", () => {
     });
 
     for (let i = 0; i < 6; i++) {
-      dispatchKeyboardEvent({
+      flush(() => dispatchKeyboardEvent({
         key: "Escape",
         code: "Escape",
         metaKey: false,
         ctrlKey: false,
         altKey: false,
         shiftKey: false,
-      });
+      }));
     }
 
     expect(order).toEqual(["find", "search", "launcher", "workers", "stage tab", "settings"]);
-    expect(stageTab).toBeNull();
+    expect(stageTab()).toBeNull();
     detachDismiss();
     search = true;
     dispatchKeyboardEvent({
@@ -96,28 +99,32 @@ describe("the files floor of the dismissal chain", () => {
   const escape = () => dispatchKeyboardEvent({
     key: "Escape", code: "Escape", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
   });
-  const dismissDependencies = (activeProjectId: () => string | null) => ({
-    recentSwitcher: () => undefined,
-    peerViewSwitcher: () => undefined,
-    helpOpen: () => false,
-    setHelpOpen: vi.fn(),
-    crossbarOpen: () => false,
-    closeCrossbar: vi.fn(),
-    searchOpen: () => false,
-    closeSearch: vi.fn(),
-    launcherOpen: () => false,
-    setLauncherOpen: vi.fn(),
-    dockTray: () => null,
-    closeLayoutTray: vi.fn(),
-    layoutTrigger: () => undefined,
-    drawerContent: () => null,
-    closeDrawer: vi.fn(),
-    stageTabs: { openTab: () => null, selectTab: vi.fn() },
-    isSettingsNav: () => false,
-    splitLive: () => false,
-    closeSettingsNav: vi.fn(),
-    activeProjectId,
-  });
+  const dismissDependencies = (activeProjectId: () => string | null) => {
+    const [drawerContent] = createSignal<SessionDrawerContent | null>(null);
+    const [openTab] = createSignal<TabId | null>(null);
+    return {
+      recentSwitcher: () => undefined,
+      peerViewSwitcher: () => undefined,
+      helpOpen: () => false,
+      setHelpOpen: vi.fn(),
+      crossbarOpen: () => false,
+      closeCrossbar: vi.fn(),
+      searchOpen: () => false,
+      closeSearch: vi.fn(),
+      launcherOpen: () => false,
+      setLauncherOpen: vi.fn(),
+      dockTray: () => null,
+      closeLayoutTray: vi.fn(),
+      layoutTrigger: () => undefined,
+      drawerContent,
+      closeDrawer: vi.fn(),
+      stageTabs: { openTab, selectTab: vi.fn() },
+      isSettingsNav: () => false,
+      splitLive: () => false,
+      closeSettingsNav: vi.fn(),
+      activeProjectId,
+    };
+  };
 
   afterEach(resetWalkForTests);
 

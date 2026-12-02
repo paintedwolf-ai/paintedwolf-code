@@ -1,4 +1,4 @@
-{ lib, stdenv, callPackage, autoPatchelfHook, python3, bun2nix, source }:
+{ lib, stdenv, callPackage, autoPatchelfHook, python3, bun2nix, source, xz }:
 let
   tools = callPackage ./toolchains.nix { inherit source; };
   sourcePath = /. + builtins.unsafeDiscardStringContext (toString source);
@@ -26,7 +26,8 @@ stdenv.mkDerivation {
   version = lib.strings.trim (builtins.readFile (source + "/VERSION"));
   src = componentSource;
   nativeBuildInputs = [ tools.bun tools.nodejs bun2nix.hook autoPatchelfHook python3 ];
-  buildInputs = [ stdenv.cc.cc.lib ];
+  # The Tauri CLI's native addon links liblzma.
+  buildInputs = [ stdenv.cc.cc.lib (lib.getLib xz) ];
   bunRoot = "lycaon-den";
   bunDeps = bun2nix.fetchBunDeps {
     bunNix = dependencyExpression;

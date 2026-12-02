@@ -3,7 +3,7 @@ import { SurfaceDeck } from "../../primitives/SurfaceDeck.tsx";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
 import { TypographySettings } from "./TypographySettings.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import {
   diffCollapsedPref,
   diffWordWrapPref,
@@ -14,6 +14,8 @@ import {
   syncDisplayPrefsFromSnapshot,
 } from "../../../settings/appearance/display-prefs.ts";
 import {
+  defaultSessionModePref,
+  saveDefaultSessionMode,
   messageTimesPref,
   saveMessageTimes,
   syncChatPrefsFromSnapshot,
@@ -101,17 +103,15 @@ export function GeneralSettingsPanel(props: Props) {
   const [fileSummariesError, setFileSummariesError] = createSignal<string | null>(null);
   usePresentationParticipant("file-summary-setting", () => !props.client || fileSummariesSettingKnown() || fileSummariesError() != null);
   const [tab, setTab] = createSignal<GeneralSettingsTab>(
-    props.initialTab ?? DEFAULT_GENERAL_SETTINGS_TAB,
+    untrack(() => props.initialTab) ?? DEFAULT_GENERAL_SETTINGS_TAB,
   );
 
-  createEffect(() => {
-    const next = props.initialTab;
+  createEffect(() => props.initialTab, (next) => {
     if (next) setTab(next);
   });
   followSettingRevealTab("general", setTab);
 
-  createEffect(() => {
-    const client = props.client;
+  createEffect(() => props.client, (client) => {
     if (!client) return;
     void refreshFileSummariesSetting(client).catch((error) => {
       setFileSummariesError(error instanceof Error ? error.message : String(error));
@@ -132,17 +132,13 @@ export function GeneralSettingsPanel(props: Props) {
     { value: "stage", label: "Keep the context view" },
   ];
 
-  createEffect(() => {
-    if (initialized()) return;
-    void (async () => {
-    await loadSharedAppState();
+  void loadSharedAppState().then(() => {
     syncDisplayPrefsFromSnapshot();
     syncChatPrefsFromSnapshot();
     syncNotificationPrefsFromSnapshot();
     syncFirstTimeTipsFromSnapshot();
     syncLayoutFromSnapshot();
     setInitialized(true);
-    })();
   });
 
   return (
@@ -156,7 +152,7 @@ export function GeneralSettingsPanel(props: Props) {
               type="button"
               role="tab"
               id={`general-tab-${t.id}`}
-              aria-selected={tab() === t.id}
+              aria-selected={tab() === t.id ? "true" : "false"}
               aria-controls={`general-panel-${t.id}`}
               class="den-underline-tab"
               data-active={tab() === t.id}
@@ -181,6 +177,21 @@ export function GeneralSettingsPanel(props: Props) {
           <AppearanceSettings />
           <TypographySettings />
           <div class="den-settings-pref-group">
+            <div class="den-settings-pref-row" {...settingAnchor("default-chat-mode")}>
+              <div class="den-settings-pref-copy">
+                <span class="den-settings-pref-label">{settingLabel("default-chat-mode")}</span>
+                <p class="den-settings-hint">Choose the starting mode for new chats.</p>
+              </div>
+              <BrowseSegmented
+                class="den-settings-segmented"
+                ariaLabel={settingLabel("default-chat-mode")}
+                semantics="radio"
+                disabled={!initialized()}
+                value={defaultSessionModePref()}
+                onChange={(mode) => { void saveDefaultSessionMode(mode); }}
+                options={[{ id: "agent", label: "Agent" }, { id: "ask", label: "Ask" }]}
+              />
+            </div>
             <div class="den-settings-pref-row" {...settingAnchor("message-times")}>
               <div class="den-settings-pref-copy">
                 <span class="den-settings-pref-label">{settingLabel("message-times")}</span>

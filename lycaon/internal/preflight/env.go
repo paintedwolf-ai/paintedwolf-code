@@ -1,6 +1,9 @@
 package preflight
 
-import "context"
+import (
+	"context"
+	"github.com/lycaon/lycaon/internal/descriptors"
+)
 
 // DefaultEnv builds a production Env. Callers supply the facts preflight cannot
 // resolve on its own (config dir, provider count, scanner resolver, browser
@@ -13,7 +16,7 @@ func DefaultEnv(
 	checkBrowser func(context.Context) (BrowserReason, error),
 	checkDecisionEngine func(context.Context) DecisionReason,
 ) Env {
-	return Env{
+	return Env{descriptors: descriptors.Process(),
 		ConfigDir:            configDir,
 		FreeBytes:            freeBytes,
 		OSProductVer:         osProductVersion,

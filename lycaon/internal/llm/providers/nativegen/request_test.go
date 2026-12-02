@@ -172,3 +172,54 @@ func TestNativeProjectionOmitsCapturedThoughtWithoutMutatingHistory(t *testing.T
 		}
 	}
 }
+
+func TestNativeOrchestrationReservesOperationAllowance(t *testing.T) {
+	req := modelcall.CompletionRequest{Tools: []tools.ToolMeta{{Name: "survey_repo"}}}
+	if got := outputLimit(req); got != modelcall.OrchestrationMaxTokens {
+		t.Errorf("orchestration budget = %d", got)
+	}
+	req.MaxTokens = 512
+	if got := outputLimit(req); got != req.MaxTokens {
+		t.Errorf("explicit budget = %d", got)
+	}
+}
+
+func TestRejectedHistoricalCallCanContinueWithoutReplayingItsArguments(t *testing.T) {
+	for _, truncated := range []bool{false, true} {
+		code := "TOOL_ARGS_MALFORMED"
+		if truncated {
+			code = "TOOL_ARGS_TRUNCATED"
+		}
+		bad := api.ToolCall{ID: "bad", Name: "update_progress", Args: map[string]any{"private_fragment": "discard"}, ArgsMalformed: !truncated, ArgsTruncated: truncated}
+		good := api.ToolCall{ID: "good", Name: "read", Args: map[string]any{"path": "README"}}
+		rejected := api.ToolResult{ToolCallID: bad.ID, Tool: bad.Name, AssistantMessageID: "assistant", Outcome: api.ToolResultOutcomeRejected, Codes: []string{code}, Content: "The tool arguments were rejected."}
+		batch := api.Message{ID: "assistant", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{good, bad}}
+		ordinary := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: good.ID, Tool: good.Name, Outcome: api.ToolResultOutcomeCompleted, Content: "file found"}}
+		history := []api.Message{batch, {Role: api.MessageRoleTool, ToolResult: &rejected}, ordinary, {Role: api.MessageRoleUser, Content: "Continue the conversation."}}
+		rendered, err := prepareRender(modelcall.CompletionRequest{Messages: history})
+		testutil.FailErr(t, "project rejected historical call", err)
+		if len(rendered.Messages) != 4 || len(rendered.Messages[0].ToolCalls) != 2 || len(rendered.Messages[0].ToolCalls[1].Function.Arguments) != 0 ||
+			rendered.Messages[0].ToolCalls[0].Function.Arguments["path"] != "README" || rendered.Messages[1].ToolCallID != bad.ID ||
+			!strings.Contains(rendered.Messages[1].Content, code) || !strings.Contains(rendered.Messages[1].Content, rejected.Content) ||
+			rendered.Messages[2].ToolCallID != good.ID || rendered.Messages[3].Role != "user" || len(bad.Args) != 1 {
+			t.Fatalf("historical batch changed meaning: %+v", rendered.Messages)
+		}
+		for _, mutate := range []func(*api.ToolResult){
+			func(r *api.ToolResult) { r.ToolCallID = "another" },
+			func(r *api.ToolResult) { r.Tool = "different" },
+			func(r *api.ToolResult) { r.AssistantMessageID = "other-parent" },
+			func(r *api.ToolResult) { r.Outcome = api.ToolResultOutcomeCompleted },
+			func(r *api.ToolResult) { r.Codes = nil },
+		} {
+			invalid := rejected
+			mutate(&invalid)
+			history[1].ToolResult = &invalid
+			if _, err := prepareRender(modelcall.CompletionRequest{Messages: history}); err == nil {
+				t.Fatal("accepted unmatched historical rejection")
+			}
+		}
+		if _, err := prepareRender(modelcall.CompletionRequest{Messages: history[:1]}); err == nil {
+			t.Fatal("accepted pending incomplete call")
+		}
+	}
+}

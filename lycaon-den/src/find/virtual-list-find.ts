@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 import { findController, refreshFindResults } from "./find-controller.ts";
 import { findLiteralOffsets } from "./find-match.ts";
 import { registerFindRevealHost } from "./find-reveal.ts";
@@ -15,29 +15,45 @@ export function bindVirtualListFind<T>(options: {
   search?: (item: T, query: string, sensitive: boolean, signal: AbortSignal) => Promise<VirtualListMatch[]>;
   reveal: (index: number, match: VirtualListMatch) => void;
 }) {
-  const [matches, setMatches] = createSignal<(VirtualListMatch & { index: number })[]>([]);
+  type Match = VirtualListMatch & { index: number };
+  let currentMatches: Match[] = [];
+  const [matchesRevision, bumpMatchesRevision] = createSignal(0);
+  const matches = () => {
+    void matchesRevision();
+    return currentMatches;
+  };
+  const setMatches = (next: Match[]) => {
+    // Find recomputes immediately after a search publishes its matches.
+    currentMatches = next;
+    bumpMatchesRevision((revision) => revision + 1);
+  };
   let active = -1;
   const id = `virtual-list-find:${crypto.randomUUID()}`;
   createEffect(() => {
-    const host = options.host(); if (!host || !options.enabled()) return;
-    onCleanup(registerFindRevealHost({ id, ownsCorpus: options.ownsCorpus ?? true, hostEl: () => host,
+    const host = options.host();
+    return host && options.enabled() ? host : undefined;
+  }, (host) => {
+    if (!host) return;
+    return registerFindRevealHost({ id, ownsCorpus: options.ownsCorpus ?? true, hostEl: () => host,
       isCollapsed: () => false, revealForFind: () => () => {}, remoteMatches: matches,
       revealRemoteMatch: index => {
         if (active === index) return;
         active = index;
         const match = matches()[index]; if (match) options.reveal(match.index, match);
       },
-    }));
+    });
   });
-  createEffect(() => {
-    const query = findController.query(); const sensitive = findController.caseSensitive();
-    const isOpen = findController.isOpen(); const items = options.items(); const enabled = options.enabled();
-    active = -1; setMatches([]);
+  createEffect(() => ({
+    query: findController.query(), sensitive: findController.caseSensitive(),
+    isOpen: findController.isOpen(), items: options.items(), enabled: options.enabled(),
+  }), ({ query, sensitive, isOpen, items, enabled }) => {
+    active = -1;
+    setMatches([]);
     if (!query || !isOpen || !enabled) return;
     const abort = new AbortController();
     const timer = setTimeout(() => {
       void (async () => {
-        const found: (VirtualListMatch & { index: number })[] = [];
+        const found: Match[] = [];
         for (let index = 0; index < items.length && found.length < 10000; index++) {
           if (abort.signal.aborted) return;
           const item = items[index]!;
@@ -49,6 +65,6 @@ export function bindVirtualListFind<T>(options: {
         setMatches(found); untrack(refreshFindResults);
       })().catch(() => { /* A content read exposes its own error when opened. */ });
     }, 120);
-    onCleanup(() => { clearTimeout(timer); abort.abort(); });
+    return () => { clearTimeout(timer); abort.abort(); };
   });
 }

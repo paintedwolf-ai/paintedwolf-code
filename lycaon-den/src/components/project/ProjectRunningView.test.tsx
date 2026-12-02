@@ -1,14 +1,19 @@
+import { flush } from "solid-js";
 // @vitest-environment jsdom
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import type { LycaonClient } from "../../api/client.ts";
 import type {
+  AgentWatch,
   BackgroundProcessStopResult,
   ProjectBackgroundProcess,
+  StandingWatch,
 } from "../../api/types.ts";
 import {
+  openRunningStage,
   registerOpenRunningStageSink,
   resetOpenRunningForTests,
 } from "../../platform/navigation/open-running.ts";
@@ -25,6 +30,7 @@ import { createAppStore } from "../../store/app-state.ts";
 import {
   refreshProjectWatches,
   retainProjectWatchesProject,
+  sessionWatchesFor,
 } from "../../watches/watches-store.ts";
 import { ProjectContextZone } from "../nav/ProjectContextZone.tsx";
 import { ProjectRunningView } from "./ProjectRunningView.tsx";
@@ -105,6 +111,7 @@ describe("ProjectRunningView", () => {
       revision: 1,
       processes: [],
     });
+    flush();
 
     const onOpenSession = vi.fn();
     render(() => (
@@ -136,6 +143,7 @@ describe("ProjectRunningView", () => {
         session_title: "UI work",
       }),
     });
+    flush();
 
     expect(screen.queryByTestId("project-running-empty")).toBeNull();
     expect(
@@ -160,6 +168,7 @@ describe("ProjectRunningView", () => {
     patchProjectBackgroundSession("proj_1", "sess_1", {
       session_archived: true,
     });
+    flush();
     expect(
       screen.getByTestId("project-running-group-archived-sess_1").textContent,
     ).toBe("Archived");
@@ -173,6 +182,7 @@ describe("ProjectRunningView", () => {
       title: "Design system server",
       archived: false,
     });
+    flush();
     expect(
       screen.getByTestId("project-running-group-title-sess_1").textContent,
     ).toBe("Design system server");
@@ -182,6 +192,7 @@ describe("ProjectRunningView", () => {
 
     // Open chat button invokes onOpenSession.
     fireEvent.click(screen.getByTestId("project-running-open-chat-bg_1"));
+    flush();
     expect(onOpenSession).toHaveBeenCalledWith("sess_1");
   });
 
@@ -194,6 +205,7 @@ describe("ProjectRunningView", () => {
         makeProcess({ process_id: "bg_1", command: "npm run watch" }),
       ],
     });
+    flush();
 
     let resolveStop!: (res: BackgroundProcessStopResult) => void;
     const client = stubClient({
@@ -225,6 +237,7 @@ describe("ProjectRunningView", () => {
     expect((stopBtn as HTMLButtonElement).disabled).toBe(false);
 
     fireEvent.click(stopBtn);
+    flush();
 
     expect(client.stopProjectBackgroundProcess).toHaveBeenCalledWith(
       "proj_1",
@@ -265,6 +278,7 @@ describe("ProjectRunningView", () => {
         termination_reason: "stopped_by_user",
       }),
     });
+    flush();
 
     await waitFor(() => {
       expect(screen.queryByTestId("project-running-row-bg_1")).toBeNull();
@@ -276,6 +290,7 @@ describe("ProjectRunningView", () => {
     expect(screen.queryByTestId("project-running-ended-list")).toBeNull();
 
     fireEvent.click(endedToggle);
+    flush();
     expect(endedToggle.getAttribute("aria-expanded")).toBe("true");
     expect(
       screen.getByTestId("project-running-ended-reason-bg_1").textContent,
@@ -291,6 +306,7 @@ describe("ProjectRunningView", () => {
         makeProcess({ process_id: "bg_1", command: "python -m http.server" }),
       ],
     });
+    flush();
 
     const stopFn = vi
       .fn<() => Promise<BackgroundProcessStopResult>>()
@@ -323,6 +339,7 @@ describe("ProjectRunningView", () => {
       name: "Stop python -m http.server",
     });
     fireEvent.click(stopBtn);
+    flush();
 
     await waitFor(() => {
       expect(
@@ -334,6 +351,7 @@ describe("ProjectRunningView", () => {
 
     // Retry clears the error and enters pending-stop state.
     fireEvent.click(stopBtn);
+    flush();
     expect(stopFn).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId("project-running-stop-error-bg_1")).toBeNull();
     expect(stopBtn.textContent).toBe("Stopping…");
@@ -343,12 +361,14 @@ describe("ProjectRunningView", () => {
     const appStore = createAppStore();
     appStore.actions.setSidecarStatus("connected");
     applyProjectBackgroundSnapshot("proj_1", { revision: 1, processes: [makeProcess()] });
+    flush();
     render(() => <ProjectRunningView projectId="proj_1" appStore={appStore} onOpenSession={() => undefined} />);
     const control = screen.getByTestId("project-running-open-chat-bg_1");
     control.focus();
     for (let revision = 2; revision <= 8; revision += 1) {
       const command = `watch revision ${revision}`;
       applyProjectBackgroundSnapshot("proj_1", { revision, processes: [makeProcess({ command })] });
+      flush();
       expect(screen.getByTestId("project-running-command-bg_1").textContent).toBe(command);
       expect(screen.getByTestId("project-running-open-chat-bg_1")).toBe(control);
       expect(document.activeElement).toBe(control);
@@ -444,10 +464,62 @@ describe("ProjectRunningView", () => {
     ).toBeNull();
   });
 
+  it("holds proposal review until its session watch and standing basis arrive", async () => {
+    const projectId = "review-project";
+    const sessionId = "review-session";
+    const standingId = "standing-review";
+    const standing: StandingWatch = {
+      watch_id: standingId, project_id: projectId, owner_person_id: "person",
+      name: "Nightly review", prompt: "Review main", condition_summary: "Every hour",
+      conditions: [{ kind: "timer", every_minutes: 60 }], min_gap_minutes: 15,
+      target: { kind: "new_chat" }, workflow_id: "default", model_id: "mock:fast",
+      run_spend_limit_nano_usd: 2_000_000_000, allow_unpriced: false, daily_run_cap: 8,
+      time_zone: "UTC", state: "enabled", revision: 2,
+      created_at: "2026-04-20T12:00:00Z", updated_at: "2026-04-20T12:05:00Z",
+    };
+    const watch: AgentWatch = {
+      watch_id: "review-watch", handle: "watch-review", owner_kind: "session",
+      project_id: projectId, session_id: sessionId, condition_summary: "Every hour",
+      conditions: [{ kind: "timer", every_minutes: 60 }],
+      delivery: "collect", repeat: true, derived: false, keepable: true, state: "live",
+      revision: 1, expires_at: "2026-05-01T00:00:00Z",
+      created_at: "2026-04-20T12:00:00Z", updated_at: "2026-04-20T12:00:00Z",
+      standing_draft: { name: "Release review", prompt: "Review the release", replaces: standingId },
+    };
+    let resolveProjectWatches!: (result: Awaited<ReturnType<LycaonClient["listProjectWatches"]>>) => void;
+    const listProjectWatches = vi.fn(() => new Promise<Awaited<ReturnType<LycaonClient["listProjectWatches"]>>>(
+      (resolve) => { resolveProjectWatches = resolve; },
+    ));
+    const listWatches = vi.fn(async () => ({ watches: [watch] }));
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    const client = stubClient({ listProjectWatches, listWatches, listWatchRuns: async () => ({ runs: [] }) });
+
+    render(() => (
+      <ProjectRunningView projectId={projectId} appStore={appStore} client={client}
+        onOpenSession={vi.fn()} />
+    ));
+    await waitFor(() => expect(listProjectWatches).toHaveBeenCalledWith(projectId, { owner: "all" }));
+    openRunningStage({ projectId, prefillFromWatch: { sessionId, handle: watch.handle, reviewChanges: true } });
+    await waitFor(() => expect(listWatches).toHaveBeenCalledWith(sessionId));
+    await waitFor(() => expect(sessionWatchesFor(sessionId).byHandle.has(watch.handle)).toBe(true));
+    expect(screen.queryByTestId("standing-watch-editor")).toBeNull();
+
+    resolveProjectWatches({
+      watches: [{ watch_id: standingId, project_id: projectId, owner_kind: "person",
+        revision: standing.revision, standing_watch: standing }],
+      daily_spend_cap_nano_usd: 0, has_unpriced_standing_watch: false, enabled_standing_total: 1,
+    });
+    const input = await screen.findByTestId<HTMLInputElement>("standing-watch-name-input");
+    await waitFor(() => expect(input.value).toBe("Release review"));
+
+    fireEvent.click(screen.getByTestId("standing-watch-editor-close"));
+    await waitFor(() => expect(screen.queryByTestId("standing-watch-editor")).toBeNull());
+    openRunningStage({ projectId, watchId: standingId });
+    await waitFor(() => expect(screen.getByTestId<HTMLInputElement>("standing-watch-name-input").value).toBe("Nightly review"));
+  });
+
   it("routes openRunningStage requests to the registered sink", async () => {
-    const { openRunningStage } = await import(
-      "../../platform/navigation/open-running.ts"
-    );
     const sink = vi.fn();
     openRunningStage({ projectId: "proj_1" });
     const unregister = registerOpenRunningStageSink(sink);

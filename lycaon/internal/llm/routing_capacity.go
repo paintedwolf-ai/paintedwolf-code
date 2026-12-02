@@ -6,9 +6,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
 )
 
 func (c *RoutingClient) openWithCapacity(ctx context.Context, sel *ModelSelection, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, *ModelSelection, error) {
+	if sel == nil || sel.ProviderID != IncludedProviderID {
+		modelcall.ReleaseResidentPreparation(ctx)
+	}
 	if sel != nil {
 		// Standing refusals avoid repeated calls.
 		if refused := c.refusals.Err(sel.ProviderID, sel.Model); refused != nil {
@@ -18,6 +22,7 @@ func (c *RoutingClient) openWithCapacity(ctx context.Context, sel *ModelSelectio
 			return nil, sel, err
 		}
 	}
+	ctx = providerretry.WithDeliveryBudget(ctx)
 	ch, adm, err := c.openOnce(ctx, sel, req)
 	for hold := 0; adm.Dispatched() && c.capacity.ShouldHold(err, hold); hold++ {
 		if holdErr := c.capacity.Hold(ctx, hold); holdErr != nil {
@@ -110,7 +115,7 @@ func (c *RoutingClient) foregroundAdmission(sel *ModelSelection) *callAdmission 
 		return adm
 	}
 	provider, err := c.registry.Get(sel.ProviderID)
-	if err != nil || !provider.Profile().UtilitySingleFlight {
+	if err != nil || !c.plane.limited(provider) {
 		return adm
 	}
 	adm.plane = c.plane

@@ -1,4 +1,4 @@
-import { Show, createMemo, createRenderEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createRenderEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { RedactedSpan } from "../../api/types.ts";
 import { useChatDestinationScope } from "../../chat/composer/chat-destination-scope.tsx";
@@ -62,13 +62,13 @@ type Props = {
 
 /** Render accepted coordinator prose in one stable node. */
 export function AssistantProseBody(props: Props) {
-  let root: HTMLDivElement | undefined;
+  const [root, setRoot] = createSignal<HTMLDivElement>();
   const [visible, setVisible] = createSignal(typeof IntersectionObserver === "undefined");
-  onMount(() => {
-    if (!root || typeof IntersectionObserver === "undefined") return;
+  createEffect(root, (element) => {
+    if (!element || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(([entry]) => setVisible(entry?.isIntersecting ?? false), { rootMargin: "200px" });
-    observer.observe(root);
-    onCleanup(() => observer.disconnect());
+    observer.observe(element);
+    return () => observer.disconnect();
   });
   const navigation = createMessageNavigation(props, visible);
   const referenceActions = createReferenceNavigation({
@@ -136,7 +136,7 @@ export function AssistantProseBody(props: Props) {
   /* eslint-disable solid/no-innerhtml -- Markdown is sanitized before redaction marks are added. */
   const proseEl = (
     <div
-      ref={root}
+      ref={setRoot}
       class="markdown-body assistant-prose"
       innerHTML={html()}
       onClick={onProseClick}
@@ -154,13 +154,16 @@ export function AssistantProseBody(props: Props) {
   );
   /* eslint-enable solid/no-innerhtml */
 
-  createRenderEffect(() => {
-    html();
-    if (root) syncMarkdownFenceChrome(root, codeFold);
-  });
-  createRenderEffect(() => {
-    codeFold.syncState();
-  });
+  createRenderEffect(
+    () => ({ element: root(), html: html() }),
+    ({ element }) => {
+      if (element) untrack(() => syncMarkdownFenceChrome(element, codeFold), false);
+    },
+  );
+  createRenderEffect(
+    () => [disclosures?.revision(), props.disclosureScope ?? props.messageId] as const,
+    () => untrack(codeFold.syncState, false),
+  );
 
   return (
     <>

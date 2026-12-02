@@ -1,8 +1,7 @@
 import { createSignal } from "solid-js";
-import { produce } from "solid-js/store";
-import type { GitWorktreeEntry, SourceWorkspace, SourceWorkspaceRoot } from "../../api/types.ts";
+import type { GitWorktreeEntry, SourceWorkspaceRoot } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import { ensureProject, setFilesStore, type FileBuffer } from "../documents/files-buffer-state.ts";
+import type { FileBuffer } from "../documents/files-buffer-state.ts";
 
 type WorkspaceRootCheckoutMeta = {
   rootId: string;
@@ -81,7 +80,7 @@ export function activeProjectWorktreeIds(projectId: string): readonly string[] |
 }
 
 /** Records the checkout identity that resolved each root in the current workspace. */
-function recordWorkspaceRootCheckouts(
+export function recordWorkspaceRootCheckouts(
   projectId: string,
   roots: readonly SourceWorkspaceRoot[],
 ): Record<string, WorkspaceRootCheckoutMeta> {
@@ -212,28 +211,6 @@ export function bufferCheckoutWorktreeId(
     if (trunkId) return trunkId;
   }
   return fallbackWorktreeIds && fallbackWorktreeIds.length > 0 ? fallbackWorktreeIds : undefined;
-}
-
-/** Updates active workspace root branches while keeping existing open tabs bound to their own checkouts. */
-export function adoptFilesWorkspaceRoots(projectId: string, workspace: SourceWorkspace): void {
-  const pid = projectId.trim();
-  ensureProject(pid);
-  const meta = recordWorkspaceRootCheckouts(pid, workspace.roots);
-  const branches = Object.fromEntries(workspace.roots.map((root) => [root.id, root.branch_id ?? ""]));
-  setFilesStore(pid, produce((state) => {
-    state.rootBranches = branches;
-    for (const key of state.order) {
-      const buf = state.byKey[key];
-      if (!buf || buf.jobId) continue;
-      const rootMeta = meta[buf.rootId];
-      if (!rootMeta) continue;
-      if (buf.branchId === undefined && !buf.documentId && !buf.fileId) {
-        buf.branchId = rootMeta.branchId;
-        buf.worktreeId = rootMeta.worktreeId;
-        buf.workspaceId = workspace.workspace_id;
-      }
-    }
-  }));
 }
 
 /** Short disambiguating label for a buffer's checkout when same-named files are open across checkouts. */

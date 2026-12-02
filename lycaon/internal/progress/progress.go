@@ -32,9 +32,10 @@ const (
 
 // Row is one persisted progress deliverable keyed by short session-monotonic ID.
 type Row struct {
-	ID    string `json:"id"`
-	State string `json:"state"`
-	Label string `json:"label"`
+	Verification *VerificationRecord `json:"verification,omitempty"`
+	ID           string              `json:"id"`
+	State        string              `json:"state"`
+	Label        string              `json:"label"`
 }
 
 // ProgressResult is the projected step list plus an overflow count.
@@ -99,7 +100,7 @@ func VisibleSteps(rows []Row) []api.ProgressStep {
 		}
 		out = append(out, api.ProgressStep{
 			State: r.State,
-			Label: clampLabel(r.Label),
+			Label: clampLabel(r.Label), Verification: r.Verification.summary(),
 		})
 	}
 	return out

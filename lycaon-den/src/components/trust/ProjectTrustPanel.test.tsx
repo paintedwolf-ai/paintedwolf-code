@@ -1,7 +1,7 @@
 import { resetProjectTrustForTests } from "../../settings/security/project-trust.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTrust } from "../../api/types.ts";
 import {
@@ -126,7 +126,8 @@ describe("ProjectTrustPanel", () => {
     expect(getProjectTrust).not.toHaveBeenCalled();
 
     setActive(true);
-    await Promise.resolve();
+    flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(screen.getByTestId("project-trust-suggestions")).toBeTruthy();
     expect(openProjectTrustReview).toHaveBeenCalledExactlyOnceWith("project-1");
     invalidateSourceQueries({ projectId: "other-project" });
@@ -139,11 +140,13 @@ describe("ProjectTrustPanel", () => {
     expect(openProjectTrustReview).toHaveBeenCalledTimes(1);
 
     setActive(false);
+    flush();
     invalidateSourceQueries({ projectId: "project-1" });
     await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
     expect(getProjectTrust).toHaveBeenCalledTimes(1);
     setActive(true);
-    await Promise.resolve();
+    flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(openProjectTrustReview).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId("project-trust-suggestions")).toBeTruthy();
     invalidateSourceQueries({ projectId: "project-1" });
@@ -164,9 +167,10 @@ describe("ProjectTrustPanel", () => {
     const getProjectTrust = vi.fn(async () => suggestionTrust(false));
     render(() => <ProjectTrustPanel client={stubClient({ updateProjectTrust, getProjectTrust, openProjectTrustReview: vi.fn(async () => suggestionTrust()) })}
       projectId="project-1" projectRoots={[]} />);
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     const toggle = screen.getByTestId("project-trust-suggestions-toggle-extension_suggestions");
     fireEvent.click(toggle);
+    flush();
     expect(toggle.hasAttribute("disabled")).toBe(true);
     invalidateSourceQueries({ projectId: "project-1" });
     await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
@@ -199,6 +203,7 @@ describe("ProjectTrustPanel", () => {
 
     const toggle = screen.getByTestId("project-trust-suggestions-toggle-extension_suggestions");
     fireEvent.click(toggle);
+    flush();
     await waitFor(() => {
       expect(updateProjectTrust).toHaveBeenCalledWith("project-1", {
         enabled: { extension_suggestions: false },
@@ -227,6 +232,7 @@ describe("ProjectTrustPanel", () => {
     const row = await screen.findByTestId("project-trust-steering-row-agents_md");
     expect(row.tagName).toBe("BUTTON");
     fireEvent.click(row);
+    flush();
 
     await screen.findByTestId("project-trust-detail-group-agents_md");
     expect(screen.getAllByText("AGENTS.md")).toHaveLength(3);
@@ -234,6 +240,7 @@ describe("ProjectTrustPanel", () => {
     expect(document.querySelector('[data-trust-folder=".paintedwolf"]')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("project-trust-detail-item-agents_md-1"));
+    flush();
     await waitFor(() => {
       expect(opened).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -296,14 +303,16 @@ describe("ProjectTrustPanel", () => {
       />
     ));
 
-    await screen.findByTestId("project-trust-steering-row-agents_md");
-    fireEvent.click(
-      screen.getByTestId("project-trust-steering-toggle-agents_md"),
-    );
-    await waitFor(() => expect(releaseSave).toBeDefined());
+    await screen.findByTestId("project-trust-steering-row-agents_md", undefined, { timeout: 1000 });
+    const toggle = screen.getByTestId("project-trust-steering-toggle-agents_md");
+    await waitFor(() => expect(toggle).toHaveProperty("disabled", false), { timeout: 1000 });
+    fireEvent.click(toggle);
+    flush();
+    await waitFor(() => expect(releaseSave).toBeDefined(), { timeout: 1000 });
 
     setProjectId("project-b");
-    await screen.findByTestId("project-trust-suggestions");
+    flush();
+    await screen.findByTestId("project-trust-suggestions", undefined, { timeout: 1000 });
 
     releaseSave?.();
     await updateProjectTrust.mock.results[0]?.value;

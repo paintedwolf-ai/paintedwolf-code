@@ -19,15 +19,28 @@ async function waitForWindowGeometryPaint(): Promise<void> {
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-/** Track window focus; browser runtimes remain focused. */
-export const [windowFocused, setWindowFocused] = createSignal(true);
+let focusedNow = true;
+const [focus, publishFocus] = createSignal(true);
 
+/** Track window focus; browser runtimes remain focused. */
+export function windowFocused(): boolean {
+  focus();
+  return focusedNow;
+}
+
+export function setWindowFocused(next: boolean): void {
+  focusedNow = next;
+  publishFocus(next);
+}
+
+let pendingGeometryClaims = 0;
 const [geometryClaimDepth, setGeometryClaimDepth] = createSignal(0);
 
 /** True while a native resize is pending, when the viewport still reports the
  *  width the window is leaving. */
 export function windowGeometryClaimPending(): boolean {
-  return geometryClaimDepth() > 0;
+  geometryClaimDepth();
+  return pendingGeometryClaims > 0;
 }
 
 /** Apply runtime platform classes before first render. */
@@ -78,7 +91,7 @@ let grownPx = 0;
 export function widenWindowBy(deltaPx: number): Promise<WidenOutcome> {
   if (!Number.isFinite(deltaPx) || deltaPx <= 0) return Promise.resolve("claimed");
   if (!isTauriRuntime()) return Promise.resolve("no-room");
-  setGeometryClaimDepth((depth) => depth + 1);
+  setGeometryClaimDepth(++pendingGeometryClaims);
   const grownWhenAsked = grownPx;
   const claim = claimChain.then(async (): Promise<WidenOutcome> => {
     try {
@@ -89,7 +102,7 @@ export function widenWindowBy(deltaPx: number): Promise<WidenOutcome> {
       console.debug("[window-chrome] widen failed", err);
       return "no-room";
     } finally {
-      setGeometryClaimDepth((depth) => Math.max(0, depth - 1));
+      setGeometryClaimDepth(--pendingGeometryClaims);
     }
   });
   claimChain = claim;

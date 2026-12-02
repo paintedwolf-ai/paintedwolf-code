@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
 import {
@@ -27,6 +27,7 @@ describe("ChatTabChromeProvider", () => {
     expect(chrome?.panelRetracted()).toBe(true);
 
     setSessionKey("session-b");
+    flush();
     expect(chrome?.panelRetracted()).toBe(false);
   });
 

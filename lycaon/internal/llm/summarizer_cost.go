@@ -75,12 +75,12 @@ func (r *RegistrySummarizer) utilityRequest(ctx context.Context, req modelcall.C
 func (r *RegistrySummarizer) newUtilityAdmission(p modelcall.Provider, class UtilityClass) *callAdmission {
 	adm := &callAdmission{
 		class:       class,
-		preemptable: class == UtilityClassBackground || class == UtilityClassGift,
+		preemptable: class.urgency() == modelcall.UrgencyBackground,
 	}
 	if r != nil && p != nil {
 		adm.plane = r.Plane
 		adm.capacityKey = modelcall.CapacityKey(p)
-		adm.singleFlight = p.Profile().UtilitySingleFlight
+		adm.singleFlight = r.Plane.limited(p)
 	}
 	return adm
 }
@@ -95,6 +95,7 @@ func (r *RegistrySummarizer) completeUtility(ctx context.Context, p modelcall.Pr
 		return nil, ErrLiteUnavailable
 	}
 	adm := r.newUtilityAdmission(p, class)
+	ctx = modelcall.WithoutResidentPreparation(ctx)
 	callCtx := ctx
 	if !isRegistryDecorated(p) {
 		var release func()
@@ -190,14 +191,11 @@ func (r *RegistrySummarizer) endLaneCall(ctx context.Context, occupy bool, callI
 }
 
 func (r *RegistrySummarizer) planeAcquire(ctx context.Context, p modelcall.Provider, class UtilityClass) (context.Context, func(), error) {
+	ctx = modelcall.WithoutResidentPreparation(ctx)
 	if r == nil || r.Plane == nil {
 		return ctx, func() {}, nil
 	}
-	if class == UtilityClassBackground || class == UtilityClassGift {
-		return r.Plane.lanes.acquireBackground(ctx, modelcall.CapacityKey(p), p.Profile().UtilitySingleFlight)
-	}
-	release, err := r.Plane.acquireLane(ctx, p, class)
-	return ctx, release, err
+	return r.Plane.acquireLane(ctx, p, class)
 }
 
 func providerIDOf(p modelcall.Provider) string {

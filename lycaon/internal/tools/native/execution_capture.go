@@ -32,12 +32,15 @@ func (e ExecutionRevisions) reserveWorking(ctx context.Context, n int64) (func()
 
 // readCapturedBytes owns whole-input capacity before allocation and preserves
 // one descriptor, decoder and capture lifetime for every command caller.
-func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, resolved projectpaths.Resolved, maximum int64) (data []byte, release func(), finalErr error) {
+func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, maximum int64) (data []byte, release func(), finalErr error) {
 	if maximum <= 0 {
 		return nil, nil, fmt.Errorf("whole input capture requires a positive bound")
 	}
 	file, err := fseffect.OpenRead(resolved.EffectLocation())
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := e.admitOpenedRead(ctx, tc, resolved, file); err != nil {
 		return nil, nil, err
 	}
 	var observation *sourcecatalog.ContentRead

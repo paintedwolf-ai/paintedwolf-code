@@ -13,10 +13,10 @@ const (
 	DefaultModelID = "gemma4-e4b-paintedwolf"
 	// DefaultContextWindowTokens caps the artifact context window.
 	DefaultContextWindowTokens = 65536
-	// DefaultOutputReserveTokens applies when MaxTokens is unset.
+	// DefaultOutputReserveTokens applies to an open turn without an explicit budget.
 	DefaultOutputReserveTokens = 2048
 	// MaxOutputReserveTokens bounds requested completion tokens on the local model.
-	MaxOutputReserveTokens = 4096
+	MaxOutputReserveTokens = modelcall.OrchestrationMaxTokens
 )
 
 // ErrContextCapacityExceeded includes the requested output reserve.
@@ -50,8 +50,8 @@ func (p *Provider) ModelEntry(model string) (modelinfo.Entry, bool) {
 		ok = true
 	}
 	if ok && p.runtime != nil {
-		window := p.runtime.ContextWindow()
-		if entry.ContextLength <= 0 || entry.ContextLength > window {
+		window := p.runtime.config.ContextLimit
+		if entry.ContextLength <= 0 || entry.ContextLength > window || entry.ContextLengthSource == "native-runtime" {
 			entry.ContextLength = window
 		}
 	}
@@ -59,50 +59,45 @@ func (p *Provider) ModelEntry(model string) (modelinfo.Entry, bool) {
 }
 
 func outputLimit(req modelcall.CompletionRequest) int {
-	limit := modelcall.CompletionTokenLimit(req, MaxOutputReserveTokens, DefaultOutputReserveTokens, modelcall.ThinkOff, false)
-	if req.MaxTokens <= 0 {
-		limit = min(limit, DefaultOutputReserveTokens)
+	if req.MaxTokens == 0 && modelcall.ClassifyTurn(req) == modelcall.TurnClassOpen {
+		return DefaultOutputReserveTokens
 	}
-	return limit
+	return modelcall.CompletionTokenLimit(req, MaxOutputReserveTokens, DefaultOutputReserveTokens, modelcall.ThinkOff, false)
 }
 
-// DiscoverModels publishes only a successfully admitted model.
+// DiscoverModels reads the installed revision without occupying the runtime gate.
 func (p *Runtime) DiscoverModels(ctx context.Context) ([]modelinfo.Entry, error) {
 	if p == nil {
 		return nil, errors.New("native generation: host runtime is unavailable")
 	}
-	ctx, release, err := p.acquire(ctx)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	defer release()
-	if p.config.ModelStore == nil {
+	if err := p.lifetime.Err(); err != nil {
+		return nil, err
+	}
+	store := p.config.ModelStore
+	if store == nil {
 		return nil, errors.New("native generation: model store is unavailable")
 	}
-	selection, err := p.config.ModelStore.Selection()
+	selection, err := store.Selection()
 	if err != nil {
 		return nil, err
 	}
 	if selection.Model == "" || selection.Device != p.config.Backend || !KnownModel(selection.Model) {
 		return nil, nil
 	}
-	switch {
-	case p.deferred != nil && sameSelection(p.deferred.selection, selection):
-		return nil, nil
-	case p.parked != nil && sameSelection(p.parked.selection, selection):
-		// Catalog reads must not undo cancellation or reclaim yielded memory.
-		if !p.parked.admitted {
-			return nil, nil
-		}
-	default:
-		if err := p.ensureLoaded(ctx, selection.Model); err != nil {
-			return nil, err
-		}
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
+	state := store.Status(selection.Model, selection.Device)
+	if state.Active == nil || state.Active.Revision != selection.Revision {
+		return nil, errors.New("native generation: selected model changed during discovery")
 	}
 	entry := DefaultModelEntry()
 	entry.ID = selection.Model
-	entry.ContextLength = p.ContextWindow()
-	entry.ContextLengthSource = "native-runtime"
+	entry.ContextLength = p.config.ContextLimit
+	entry.ContextLengthSource = "native-configured-limit"
 	return []modelinfo.Entry{entry}, nil
 }
 

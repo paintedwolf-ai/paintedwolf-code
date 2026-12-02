@@ -1,4 +1,3 @@
-import { batch } from "solid-js";
 import { measureSync } from "../chat/stream/den-main-thread-perf.ts";
 
 /** Observed content-box size in CSS pixels. */
@@ -37,9 +36,9 @@ function flushDeliveries(): void {
   deliveryToken = undefined;
   const deliveries = [...pendingDeliveries];
   pendingDeliveries.clear();
-  measureSync("resize.deliver", () => batch(() => {
+  measureSync("resize.deliver", () => {
     for (const [el, box] of deliveries) deliver(el, box);
-  }));
+  });
 }
 
 function scheduleDelivery(el: Element, box: SharedContentBox): void {

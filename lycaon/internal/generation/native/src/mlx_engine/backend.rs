@@ -2,15 +2,11 @@ use super::cache::checkpoint::Checkpoint;
 use super::{Cache, Logits, Model};
 use crate::sampler::Sampling;
 use crate::{
-    error::{Error, Result},
+    error::{Error, Result, mlx_device_error as device_error},
     execution::Backend,
 };
 use mlx_rs::{Dtype, memory, ops::indexing::*};
 use std::path::Path;
-
-fn device_error(error: impl std::fmt::Display) -> Error {
-    Error::Device(error.to_string())
-}
 
 pub struct Mlx {
     model: Model,
@@ -89,27 +85,9 @@ impl Mlx {
         };
         let logits = logits.ok_or_else(|| device_error("missing requested logits"))?;
         let logits = logits.index((0, -1, ..));
-        if sampling.temperature == 0.0
-            && sampling.constraint.is_none()
-            && sampling.suppressed.is_empty()
-        {
-            let token = argmax(&logits, None).map_err(device_error)?;
-            let finite = logits
-                .is_finite()
-                .and_then(|values| values.all(None))
-                .map_err(device_error)?;
-            self.cache
-                .evaluate_with(&[&token, &finite])
-                .map_err(device_error)?;
-            if !finite.try_item_exact::<bool>().map_err(device_error)? {
-                return Err(device_error("non-finite model logits"));
-            }
-            self.completed(Some(token.try_item_cast::<u32>().map_err(device_error)?))
-        } else {
-            let logits = logits.as_dtype(Dtype::Float32).map_err(device_error)?;
-            self.cache.evaluate_with(&[&logits]).map_err(device_error)?;
-            self.completed(Some(sampling.sample(logits.as_slice::<f32>())?))
-        }
+        let logits = logits.as_dtype(Dtype::Float32).map_err(device_error)?;
+        self.cache.evaluate_with(&[&logits]).map_err(device_error)?;
+        self.completed(Some(sampling.sample(logits.as_slice::<f32>())?))
     }
 
     fn completed(&self, token: Option<u32>) -> Result<Option<u32>> {
@@ -152,6 +130,14 @@ impl Mlx {
 }
 
 impl Backend for Mlx {
+    fn memory_observation(&self) -> Result<Option<crate::resources::Observation>> {
+        Ok(Some(crate::resources::Observation {
+            kv_bytes: self.cache_bytes() as u64,
+            allocated_device_bytes: self.allocated_bytes()? as u64,
+            peak_device_bytes: memory::peak_memory().map_err(device_error)? as u64,
+        }))
+    }
+
     fn plan(directory: &Path, context: usize, chunk: usize) -> Result<crate::resources::Plan> {
         let config =
             super::config::read(directory).map_err(|e| Error::Checkpoint(e.to_string()))?;

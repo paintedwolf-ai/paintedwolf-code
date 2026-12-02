@@ -31,7 +31,7 @@ inputs:
     description: Provision the pinned browser before an offline lane runs test:confine:linux
     default: 'false'
   managed-browser:
-    description: Provision the development browser cache before an offline lane builds a harness sidecar
+    description: Provision the pinned browser for hosted Go coverage and harness lanes
   playwright:
     description: Install the Playwright browsers before an offline lane runs the harness journeys
     default: 'false'
@@ -115,7 +115,7 @@ runs:
       shell: bash
       run: echo "artifact-root=$(python3 scripts/artifact_paths.py artifacts "$GITHUB_WORKSPACE")" >> "$GITHUB_OUTPUT"
 
-    - uses: actions/setup-go@90ad2b35f69faf97585ad74d28fa006d2739b7af # v7.0.0
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       if: inputs.lookup-only != 'true'
       with:
         go-version-file: lycaon/go.mod
@@ -170,6 +170,8 @@ runs:
             cat "$GITHUB_ACTION_PATH/apparmor-verification-userns"
             printf '\nprofile paintedwolf-verification-sidecar "%s/lycaon-dev" flags=(unconfined) {\n  userns,\n}\n' \
               "$(python3 scripts/artifact_paths.py build "$GITHUB_WORKSPACE")"
+            printf '\nprofile paintedwolf-verification-wea-sidecar "%s/wea-coverage/runtime/sidecar" flags=(unconfined) {\n  userns,\n}\n' \
+              "$RUNNER_TEMP"
           } > "$profile"
           sudo install -m 0644 "$profile" /etc/apparmor.d/paintedwolf-verification
           sudo apparmor_parser -r /etc/apparmor.d/paintedwolf-verification

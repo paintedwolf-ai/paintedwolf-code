@@ -595,6 +595,7 @@ export const API_OPERATIONS = {
     {"name":"project_id","type":"string"},
     {"name":"session_id","type":"string"},
   ] },
+  loadLocalGeneration: { method: "POST", path: "/v1/providers/{provider_id}/local-model/load" },
   locateSourceView: { method: "GET", path: "/v1/projects/{id}/source/views/{view_id}/presentations/{presentation_id}/locate", query: [
     {"name":"anchor","type":"string","maxLength":131072},
     {"name":"line","type":"integer","minimum":1},
@@ -1096,6 +1097,7 @@ export type OperationPathParameters = {
   listWorkers: Record<string, never>;
   listWorkflowTemplates: Record<string, never>;
   listWorkflows: Record<string, never>;
+  loadLocalGeneration: { provider_id: string | number; };
   locateSourceView: { id: string | number; view_id: string | number; presentation_id: string | number; };
   lockChatVault: { id: string | number; };
   lockVault: Record<string, never>;

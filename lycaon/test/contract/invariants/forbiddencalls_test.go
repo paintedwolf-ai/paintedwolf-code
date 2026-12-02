@@ -14,8 +14,8 @@ import (
 )
 
 var goleakTree = map[string]string{
-	"lycaon/internal/testutil/leakcheck.go": "package testutil\n\nfunc VerifyNoLeaks() {}\n",
-	"lycaon/internal/app/app_test.go":       "package app\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
+	"lycaon/internal/testutil/resourceguard/leakcheck.go": "package resourceguard\n\nfunc VerifyNoLeaks() {}\n",
+	"lycaon/internal/app/app_test.go":                     "package app\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
 }
 
 // The family invariantstest.Fails on each kind of drift, shown on real rows.
@@ -39,8 +39,11 @@ func TestForbiddenCallsFailClosed(t *testing.T) {
 		"seeded violation": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
 			"lycaon/internal/app/app_test.go": "package app\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
 		}), want: invariantstest.Violates},
+		"shared helper outside the guard": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
+			"lycaon/internal/testutil/helper.go": "package testutil\n\nimport leak \"go.uber.org/goleak\"\n\nfunc helper() { leak.VerifyNone(nil) }\n",
+		}), want: invariantstest.Violates},
 		"renamed anchor": {rule: goleak, files: invariantstest.With(goleakTree, map[string]string{
-			"lycaon/internal/testutil/leakcheck.go": "package testutil\n\nfunc VerifyLeaks() {}\n",
+			"lycaon/internal/testutil/resourceguard/leakcheck.go": "package resourceguard\n\nfunc VerifyLeaks() {}\n",
 		}), want: invariantstest.MissesAnchor},
 		"stale exemption": {rule: adapters, files: adapterTree, want: invariantstest.StaleExemption},
 		"empty corpus":    {rule: goleak, files: nil, want: invariantstest.Fails},
@@ -322,5 +325,34 @@ func TestPortablePythonPlatformAdapterBoundaryNegativeControl(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(cleanTree, override)), r)
 			invariantstest.Expect(t, res, invariantstest.Violates, 1)
 		})
+	}
+}
+
+func TestCatalogSQLiteAdmissionInvariant(t *testing.T) {
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "catalog-sqlite-opens-use-admission")
+	for _, tc := range []struct {
+		source string
+		want   invariantstest.Outcome
+	}{
+		{"package sourcecatalog\n", invariantstest.Passes},
+		{"package sourcecatalog\nimport alias \"database/sql\"\nvar bypass = alias.OpenDB\n", invariantstest.Violates},
+	} {
+		files := map[string]string{"lycaon/internal/db/open.go": "package db\nfunc OpenCatalog(){}\n", "lycaon/internal/sourcecatalog/store.go": tc.source}
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
+	}
+}
+
+func TestPreOpenDescriptorAdmissionOrdering(t *testing.T) {
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "descriptor-open-after-admission-StartPTY")
+	for _, tc := range []struct {
+		body string
+		want invariantstest.Outcome
+	}{
+		{"pipelineLease(); newRunGuard()", invariantstest.Passes},
+		{"newRunGuard(); pipelineLease()", invariantstest.Violates},
+		{"open:=newRunGuard; open(); pipelineLease()", invariantstest.Violates},
+	} {
+		files := map[string]string{"lycaon/internal/exec/pty.go": "package exec\nfunc pipelineLease(){}\nfunc newRunGuard(){}\nfunc StartPTY(){" + tc.body + "}\n"}
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
 	}
 }

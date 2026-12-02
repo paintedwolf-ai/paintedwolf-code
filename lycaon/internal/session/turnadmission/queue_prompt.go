@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (m *Service) RunLocked(ctx context.Context, id string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
@@ -29,8 +30,8 @@ func (m *Service) runTurnAndDrain(ctx context.Context, id string, in promptinput
 		defer lock.Unlock()
 		return m.Runner.Run(ctx, id, in)
 	}()
-	if !m.Gate.MayDrain(turn) && onlyCanceled(err) {
-		err = lifecycle.ErrStopping
+	if !m.Gate.MayDrain(turn) && lifecycle.CancellationSource(err) == api.TurnCancellationSourceHost && !errors.Is(err, lifecycle.ErrStopping) {
+		err = lifecycle.Interruption{Source: api.TurnCancellationSourceUser, Cause: err}
 	}
 	LogTurnFailure(ctx, id, err)
 	err = m.Turns.ReportFailure(ctx, id, err)
@@ -49,24 +50,8 @@ func (m *Service) runTurnAndDrain(ctx context.Context, id string, in promptinput
 	return resp, err
 }
 
-func onlyCanceled(err error) bool {
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		causes := joined.Unwrap()
-		for _, cause := range causes {
-			if !onlyCanceled(cause) {
-				return false
-			}
-		}
-		return len(causes) != 0
-	}
-	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
-		return onlyCanceled(wrapped.Unwrap())
-	}
-	return errors.Is(err, context.Canceled)
-}
-
 func LogTurnFailure(ctx context.Context, sessionID string, err error) {
-	if err == nil || errors.Is(err, lifecycle.ErrStopping) {
+	if err == nil || lifecycle.CancellationSource(err) != "" {
 		return
 	}
 	slog.ErrorContext(ctx, "coordinator turn failed", "session_id", sessionID, "err", err)

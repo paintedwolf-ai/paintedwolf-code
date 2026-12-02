@@ -25,11 +25,10 @@ export function LayoutDockButton(props: LayoutDockButtonProps) {
     <button
       ref={props.elementRef}
       type="button"
-      class="den-shell-dock-link"
-      classList={{ "den-shell-dock-link-active": props.open }}
+      class={["den-shell-dock-link", { "den-shell-dock-link-active": props.open }]}
       data-testid="layout-dock-btn"
       aria-haspopup="dialog"
-      aria-expanded={props.open}
+      aria-expanded={props.open ? "true" : "false"}
       aria-label={
         props.stageId
           ? `Layout · ${stageLabelFor(props.stageId)}`
@@ -38,11 +37,10 @@ export function LayoutDockButton(props: LayoutDockButtonProps) {
       onClick={() => props.onToggle()}
     >
       <span
-        class="den-shell-dock-link__icon den-layout-glyph"
-        classList={{
+        class={["den-shell-dock-link__icon den-layout-glyph", {
           "den-layout-glyph--split": props.splitLive,
           "den-layout-glyph--inline": !props.splitLive,
-        }}
+        }]}
         aria-hidden="true"
       >
         <i />
@@ -217,12 +215,11 @@ function TrayAction(props: {
   return (
     <button
       type="button"
-      class="den-layout-tray__action"
-      classList={{ "den-layout-tray__action--active": props.pressed === true }}
+      class={["den-layout-tray__action", { "den-layout-tray__action--active": props.pressed === true }]}
       data-testid={props.testId}
       aria-label={props.label}
       aria-keyshortcuts={props.handlerId ? ariaKeyShortcutsForHandler(props.handlerId) : undefined}
-      aria-pressed={props.pressed}
+      aria-pressed={props.pressed === undefined ? undefined : props.pressed ? "true" : "false"}
       disabled={props.disabled}
       onClick={() => props.onSelect()}
     >
@@ -248,11 +245,10 @@ function PlacementTile(props: {
   return (
     <button
       type="button"
-      class="den-layout-tray__tile"
-      classList={{
+      class={["den-layout-tray__tile", {
         "den-layout-tray__tile--active": props.active,
-      }}
-      aria-pressed={props.active}
+      }]}
+      aria-pressed={props.active ? "true" : "false"}
       data-tip={props.hint}
       data-testid={`layout-tile-${props.kind}`}
       onClick={() => props.onSelect()}

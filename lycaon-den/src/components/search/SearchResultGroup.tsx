@@ -29,10 +29,9 @@ export function searchHitKey(hit: Pick<SearchHit, "hit_id">): string {
 function ProjectHeader(props: { group: ProjectHitGroup }) {
   return (
     <header
-      class="den-search-group__header"
-      classList={{
+      class={["den-search-group__header", {
         "den-search-group__header--origin": props.group.isOrigin,
-      }}
+      }]}
       data-testid={`search-group-${props.group.projectId}`}
       {...chromeProps()}
     >
@@ -55,7 +54,7 @@ export function SearchResultGroup(props: Props) {
           </p>
         )}
       </Show>
-      <div role="list" aria-label="Search results" aria-busy={props.busy ?? false} data-testid="search-result-list">
+      <div role="list" aria-label="Search results" aria-busy={props.busy ?? false ? "true" : "false"} data-testid="search-result-list">
         <For each={props.groups}>
           {(group) => (
             <section role="presentation">

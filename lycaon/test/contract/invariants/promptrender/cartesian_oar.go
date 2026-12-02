@@ -81,7 +81,7 @@ func runOARNextStepsMatrix(
 	if err != nil {
 		return err
 	}
-	runPythonRoutingMatrix(ctx, s, harness, cells, sum)
+	runPythonRoutingMatrix(cells, sum)
 	hookOutcomes, err := harness.RunLifecycleHookProducers(ctx, cells)
 	if err != nil {
 		return err
@@ -166,6 +166,7 @@ func buildOARAuthorityCells(
 						AgentType: "coordinator",
 						Mode:      st.SessionMode,
 						Posture:   st.Posture,
+						OverlayID: st.PackOverlayID,
 						Auth:      auth,
 						Reach:     auth.Reach,
 					})
@@ -205,6 +206,7 @@ func buildOARAuthorityCells(
 			AgentType: "coordinator",
 			Mode:      st.SessionMode,
 			Posture:   st.Posture,
+			OverlayID: st.PackOverlayID,
 			Auth:      auth,
 			Reach:     auth.Reach,
 		})
@@ -236,6 +238,7 @@ func buildOARAuthorityCells(
 			AgentType: ws.AgentID,
 			Mode:      ws.ParentSessionMode,
 			Posture:   ws.Posture,
+			OverlayID: ws.Overlay.ID,
 			Auth:      auth,
 			Reach:     auth.Reach,
 		})

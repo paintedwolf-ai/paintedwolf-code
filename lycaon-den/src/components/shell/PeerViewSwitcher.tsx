@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import type { EditorWindow } from "../../platform/windows/editor-windows.ts";
 import {
   createOverlayScopeFocusTrap,
@@ -56,15 +56,16 @@ export function PeerViewSwitcher(
     inertTarget: () => shellChromeInertTargets(),
   });
 
-  createEffect(() => {
-    if (!open()) return;
+  createEffect(open, (visible) => {
+    if (!visible) return;
     // Blur cancels the open switcher.
     window.addEventListener("blur", close);
-    queueMicrotask(() => dialogEl?.focus());
-    onCleanup(() => {
-      window.removeEventListener("blur", close);
+    const dialog = dialogEl;
+    queueMicrotask(() => {
+      if (open() && dialog?.isConnected) dialog.focus();
     });
-  });
+    return () => window.removeEventListener("blur", close);
+  }, { schedule: true });
 
   const onDialogKeyDown = (e: KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -110,7 +111,7 @@ export function PeerViewSwitcher(
           aria-modal="true"
           aria-label="Switch view"
           data-testid="peer-view-switcher"
-          tabIndex={-1}
+          tabindex="-1"
           onKeyDown={onDialogKeyDown}
         >
           <ul class="recent-switcher__list">
@@ -119,10 +120,9 @@ export function PeerViewSwitcher(
                 <li class="peer-view-switcher__item">
                   <button
                     type="button"
-                    class="recent-switcher__row"
-                    classList={{
+                    class={["recent-switcher__row", {
                       "recent-switcher__row--active": i() === index(),
-                    }}
+                    }]}
                     data-testid="peer-view-switcher-row"
                     data-active={i() === index() ? "true" : undefined}
                     data-view-label={view.nativeLabel ?? undefined}

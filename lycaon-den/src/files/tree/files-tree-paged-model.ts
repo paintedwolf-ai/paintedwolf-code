@@ -80,7 +80,10 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
   }
   // The section heads the chat's locations, after any draft row of the last project folder.
   if (outsideStart !== undefined && outsideStart <= count) {
-    inserted.push({ at: outsideStart, rows: [{ kind: "outside-section", key: "outside-section", depth: 0 }] });
+    const rows: DisplayRow[] = [];
+    if (outsideStart > 0) rows.push({ kind: "section-gap", key: "outside-section-gap", depth: 0 });
+    rows.push({ kind: "outside-section", key: "outside-section", depth: 0 });
+    inserted.push({ at: outsideStart, rows });
   }
   inserted.sort((a, b) => a.at - b.at);
   const displayIndex = (index: number) => index + inserted.reduce((sum, item) => sum + (item.at <= index ? item.rows.length : 0), 0);
@@ -134,7 +137,8 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
   };
   const chains = new Map<string, StickyAncestor[]>();
   const chainAt = (index: number): StickyAncestor[] => {
-    if (rows.get(index)?.kind === "outside-section") return [];
+    const kind = rows.get(index)?.kind;
+    if (kind === "section-gap" || kind === "outside-section") return [];
     const sourceAt = sourceIndex(index);
     const sourceRow = source.get(sourceAt);
     if (!sourceRow) {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSignal, getOwner, onMount } from "solid-js";
+import { createEffect, createSignal, flush, getOwner } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { TabBar } from "./TabBar.tsx";
 import { nextOpen } from "../chatview/tabs.ts";
@@ -66,6 +66,11 @@ describe("tabs helpers", () => {
   });
 });
 
+function click(element: HTMLElement) {
+  fireEvent.click(element);
+  flush();
+}
+
 const tabs = [
   {
     id: "progress" as const,
@@ -121,7 +126,7 @@ describe("TabBar", () => {
     expect(workflows.getAttribute("data-first-time-tip-anchor")).toBe("workflows");
     expect(requestedFirstTimeTips()).toEqual(["workflows"]);
 
-    fireEvent.click(workflows);
+    click(workflows);
     expect(screen.getByTestId("tabs-panel")).toBeTruthy();
   });
 
@@ -182,10 +187,11 @@ describe("TabBar", () => {
     const rail = () =>
       screen.getByTestId("tabs").querySelector(".tabs__rail") as HTMLElement;
     expect(rail().classList.contains("tabs__rail--compact")).toBe(true);
-    fireEvent.click(screen.getByTestId("tab-git"));
+    click(screen.getByTestId("tab-git"));
     expect(rail().classList.contains("tabs__rail--compact")).toBe(false);
-    fireEvent.click(screen.getByTestId("tab-git"));
+    click(screen.getByTestId("tab-git"));
     vi.advanceTimersByTime(200);
+    flush();
     expect(rail().classList.contains("tabs__rail--compact")).toBe(true);
   });
 
@@ -213,7 +219,7 @@ describe("TabBar", () => {
     expect(
       screen.getByTestId("tabs").querySelector(".tabs__rail-leading"),
     ).toBeTruthy();
-    fireEvent.click(screen.getByTestId("tab-progress"));
+    click(screen.getByTestId("tab-progress"));
     expect(
       screen.getByTestId("tabs").querySelector(".tabs__rail-leading"),
     ).toBeTruthy();
@@ -242,7 +248,7 @@ describe("TabBar", () => {
     expect(
       screen.getByTestId("trailing-btn").closest(".tabs__rail-trailing"),
     ).toBeTruthy();
-    fireEvent.click(screen.getByTestId("tab-git"));
+    click(screen.getByTestId("tab-git"));
     const fade = screen.getByTestId("tabs").querySelector(".tabs__panel-fade");
     expect(fade?.parentElement?.classList.contains("tabs__panel-wash")).toBe(true);
     expect(fade?.closest(".tabs__panel-shell")).toBeNull();
@@ -255,14 +261,16 @@ describe("TabBar", () => {
       return frames.length;
     });
     render(() => <TabBar tabs={tabs} />);
-    fireEvent.click(screen.getByTestId("tab-git"));
+    click(screen.getByTestId("tab-git"));
     const clip = screen.getByTestId("tabs-clip") as HTMLElement;
     expect(clip.style.height).toBe("0px");
     expect(frames.length).toBe(1);
     frames.shift()!(0);
+    flush();
     expect(clip.style.height).toBe("0px");
     expect(frames.length).toBe(1);
     frames.shift()!(0);
+    flush();
     expect(clip.style.height === "auto" || clip.style.height.endsWith("px")).toBe(
       true,
     );
@@ -271,7 +279,7 @@ describe("TabBar", () => {
 
   it("clicking a tab slides its panel down", () => {
     render(() => <TabBar tabs={tabs} />);
-    fireEvent.click(screen.getByTestId("tab-git"));
+    click(screen.getByTestId("tab-git"));
     const panel = screen.getByTestId("tabs-panel");
     expect(panel.dataset.tab).toBe("git");
     expect(
@@ -282,8 +290,8 @@ describe("TabBar", () => {
   it("clicking the open tab again slides the panel back up", () => {
     vi.useFakeTimers();
     render(() => <TabBar tabs={tabs} />);
-    fireEvent.click(screen.getByTestId("tab-progress"));
-    fireEvent.click(screen.getByTestId("tab-progress"));
+    click(screen.getByTestId("tab-progress"));
+    click(screen.getByTestId("tab-progress"));
     // Selection clears before the closing slide.
     expect(
       screen.getByTestId("tab-progress").getAttribute("aria-expanded"),
@@ -294,15 +302,16 @@ describe("TabBar", () => {
       ),
     ).toBe(false);
     vi.advanceTimersByTime(200);
+    flush();
     expect(screen.queryByTestId("tabs-panel")).toBeNull();
   });
 
   it("clicking a different tab swaps the panel after the slide", () => {
     vi.useFakeTimers();
     render(() => <TabBar tabs={tabs} />);
-    fireEvent.click(screen.getByTestId("tab-progress"));
+    click(screen.getByTestId("tab-progress"));
     expect(screen.getByTestId("tabs-panel").dataset.tab).toBe("progress");
-    fireEvent.click(screen.getByTestId("tab-git"));
+    click(screen.getByTestId("tab-git"));
     // Selection updates before content swaps.
     expect(
       screen.getByTestId("tab-progress").getAttribute("aria-expanded"),
@@ -311,6 +320,7 @@ describe("TabBar", () => {
       screen.getByTestId("tab-git").getAttribute("aria-expanded"),
     ).toBe("true");
     vi.runAllTimers();
+    flush();
     expect(screen.getByTestId("tabs-panel").dataset.tab).toBe("git");
   });
 
@@ -320,7 +330,7 @@ describe("TabBar", () => {
       <TabBar tabs={tabs} open="git" onOpenChange={onOpenChange} />
     ));
     expect(screen.getByTestId("tabs-panel").dataset.tab).toBe("git");
-    fireEvent.click(screen.getByTestId("tab-git"));
+    click(screen.getByTestId("tab-git"));
     expect(onOpenChange).toHaveBeenCalledWith(null);
   });
 
@@ -341,7 +351,7 @@ describe("TabBar", () => {
     const chip = screen.getByTestId("tab-progress");
     expect(chip.hasAttribute("disabled")).toBe(false);
     expect(chip.classList.contains("tabs__chip--empty")).toBe(true);
-    fireEvent.click(chip);
+    click(chip);
     expect(chip.classList.contains("tabs__chip--empty")).toBe(false);
     expect(chip.getAttribute("aria-expanded")).toBe("true");
     const panel = screen.getByTestId("tabs-panel");
@@ -352,13 +362,14 @@ describe("TabBar", () => {
   it("closes the open panel by clicking the active tab again", () => {
     vi.useFakeTimers();
     render(() => <TabBar tabs={tabs} />);
-    fireEvent.click(screen.getByTestId("tab-progress"));
+    click(screen.getByTestId("tab-progress"));
     expect(screen.getByTestId("tabs-panel")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("tab-progress"));
+    click(screen.getByTestId("tab-progress"));
     expect(
       screen.getByTestId("tab-progress").getAttribute("aria-expanded"),
     ).toBe("false");
     vi.advanceTimersByTime(200);
+    flush();
     expect(screen.queryByTestId("tabs-panel")).toBeNull();
   });
 
@@ -385,20 +396,24 @@ describe("TabBar", () => {
     expect(chip().getAttribute("aria-expanded")).toBe("true");
 
     setEmpty(true);
+    flush();
     expect(chip().getAttribute("aria-expanded")).toBe("true");
     expect(chip().classList.contains("tabs__chip--empty")).toBe(false);
     vi.runAllTimers();
+    flush();
     expect(screen.getByTestId("tabs-panel").dataset.tab).toBe("git");
 
     setEmpty(false);
+    flush();
     vi.runAllTimers();
+    flush();
     expect(screen.getByTestId("tabs-panel").dataset.tab).toBe("git");
   });
 
   it("keeps the open panel mounted when tab specs are replaced", () => {
     let mounts = 0;
     const GitPanel = () => {
-      onMount(() => {
+      createEffect(() => undefined, () => {
         mounts += 1;
       });
       return <div data-testid="p-git">git body</div>;
@@ -422,8 +437,11 @@ describe("TabBar", () => {
     expect(screen.getByTestId("p-git")).toBeTruthy();
     expect(mounts).toBe(1);
     setBadge("8");
+    flush();
     setBadge("0");
+    flush();
     setBadge("8");
+    flush();
     expect(screen.getByTestId("p-git")).toBeTruthy();
     expect(mounts).toBe(1);
   });
@@ -451,14 +469,17 @@ describe("TabBar", () => {
     expect(chip.querySelector(".tabs__chip-badge")?.textContent).toBe("1");
 
     setBadge("2");
+    flush();
     setEmpty(true);
+    flush();
     setActive(true);
+    flush();
     expect(screen.getByTestId("tab-progress")).toBe(chip);
     expect(chip.querySelector(".tabs__chip-badge")?.textContent).toBe("2");
     expect(chip.classList.contains("tabs__chip--empty")).toBe(true);
     expect(chip.classList.contains("tabs__chip--active")).toBe(true);
 
-    fireEvent.click(chip);
+    click(chip);
     expect(chip.getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -467,7 +488,7 @@ describe("TabBar", () => {
     render(() => <TabBar tabs={tabs} open={null} onOpenChange={onOpenChange} />);
     const chip = screen.getByTestId("tab-progress");
     dragRail(chip.parentElement as HTMLElement, 30);
-    fireEvent.click(chip);
+    click(chip);
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
@@ -476,7 +497,7 @@ describe("TabBar", () => {
     render(() => <TabBar tabs={tabs} open={null} onOpenChange={onOpenChange} />);
     const chip = screen.getByTestId("tab-git");
     dragRail(chip.parentElement as HTMLElement, 0);
-    fireEvent.click(chip);
+    click(chip);
     expect(onOpenChange).toHaveBeenCalledWith("git");
   });
 
@@ -518,7 +539,9 @@ describe("TabBar", () => {
     ));
     const clip = mockOpenPanelHeight(panelHeight);
     setRetracted(false);
+    flush();
     vi.runAllTimers();
+    flush();
     expect(clip.style.height === "auto" || clip.style.height.endsWith("px")).toBe(
       true,
     );
@@ -546,10 +569,14 @@ describe("TabBar", () => {
     expect(dock.style.transform).toBe("");
     mockOpenPanelHeight(panelHeight);
     setRetracted(false);
+    flush();
     vi.runAllTimers();
+    flush();
     expect(dock.style.transform).toBe(`translateY(${panelHeight}px)`);
     setRetracted(true);
+    flush();
     vi.runAllTimers();
+    flush();
     expect(dock.style.transform).toBe("");
   });
 
@@ -558,13 +585,14 @@ describe("TabBar", () => {
     stubResizeObserver();
     render(() => <TabBar tabs={tabs} />);
     expect(screen.queryByTestId("tabs-clip")).toBeNull();
-    fireEvent.click(screen.getByTestId("tab-git"));
+    click(screen.getByTestId("tab-git"));
     const clip = screen.getByTestId("tabs-clip") as HTMLElement;
     const viewport = clip.querySelector<HTMLElement>(".den-scrollport__viewport")!;
     expect(clip.getAttribute("data-den-scrollport")).toBe("y");
     vi.runAllTimers();
+    flush();
     expect(viewport.style.overflowY).toBe("");
-    fireEvent.click(screen.getByTestId("tab-git"));
+    click(screen.getByTestId("tab-git"));
     expect(viewport.style.overflowY).toBe("hidden");
   });
 });
@@ -601,14 +629,14 @@ describe("TabBar in a stage title bar", () => {
 
   it("opens one tab's panel at a time and closes it from its own chip", () => {
     const { open } = mountStageBar();
-    fireEvent.click(screen.getByTestId("stage-tab-progress"));
+    click(screen.getByTestId("stage-tab-progress"));
     expect(open()).toBe("progress");
     const chip = screen.getByTestId("stage-tab-progress");
     const panel = screen.getByTestId("stage-tabs-panel");
     expect(panel.textContent).toBe("Plan");
     expect(chip.getAttribute("aria-expanded")).toBe("true");
     expect(chip.getAttribute("aria-controls")).toBe(panel.id);
-    fireEvent.click(chip);
+    click(chip);
     expect(open()).toBeNull();
     expect(chip.getAttribute("aria-expanded")).toBe("false");
   });

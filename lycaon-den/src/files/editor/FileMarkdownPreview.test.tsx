@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { FileMarkdownPreview } from "./FileMarkdownPreview.tsx";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
@@ -34,11 +34,13 @@ describe("large file preview lifecycle", () => {
     const first = PreviewWorker.instances[0]!;
     expect(first.postMessage).toHaveBeenCalledWith({ type: "prepare", source: largeSource });
     setSource(largeSource + "New source");
+    flush();
     expect(first.terminate).toHaveBeenCalledOnce();
     first.reply({ type: "error" });
     expect(screen.queryByRole("alert")).toBeNull();
     await waitFor(() => expect(PreviewWorker.instances).toHaveLength(2));
     setActive(false);
+    flush();
     expect(PreviewWorker.instances[1]!.terminate).toHaveBeenCalledOnce();
     setActive(true);
     await waitFor(() => expect(PreviewWorker.instances).toHaveLength(3));

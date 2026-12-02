@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
 
 type StageTabRailFacts = {
   /** Session the store holds. */
@@ -31,6 +31,10 @@ export function createStageTabRail<Tab>(
 ): StageTabRail<Tab> {
   const sessionId = createMemo(() => stageTabRailSession(facts()));
   const [openTab, selectTab] = createSignal<Tab | null>(null);
-  createEffect(on([sessionId, stageKey], () => selectTab(null), { defer: true }));
+  createEffect(
+    () => [sessionId(), stageKey()] as const,
+    () => { selectTab(null); },
+    { defer: true },
+  );
   return { sessionId, openTab, selectTab };
 }

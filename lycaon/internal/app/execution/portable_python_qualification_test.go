@@ -35,8 +35,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // countingListener wraps a net.Listener and counts raw TCP accepts so denied
@@ -89,6 +89,9 @@ func combinedTLSClient(srvs ...*httptest.Server) *http.Client {
 // that real staged distribution directly with zero test symlink helpers.
 func buildQualificationRuntime(t *testing.T, cfgDir string) (execution.Runtime, *settings.ApprovalStore) {
 	t.Helper()
+	if root := os.Getenv("PW_QUAL_ENGINE_ROOT"); root != "" {
+		t.Setenv(configlayout.EnvEngineRoot, root)
+	}
 	existingEngineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
 	hasStagedDist := existingEngineRoot != "" && fileExists(filepath.Join(existingEngineRoot, "portable-python", "image", "image-manifest.json"))
 	if !hasStagedDist {
@@ -156,17 +159,6 @@ func TestPortablePythonFinalQualification(t *testing.T) {
 	})
 }
 
-// TestPortablePythonCombinedCommandAndOAR exercises the common trusted
-// invocation builder through the normal `command` tool entry:
-//  1. Managed `python3` and `pytest` when direct `python` is NOT offered, with
-//     a distinguishable decoy `python3` on PATH (proving Portable Python WASI
-//     runs, not the host decoy) and shared profile authority (`worker_readonly`
-//     on `implement_investigate` stops workspace writes).
-//  2. Bare `python3` after a preceding completed shell effect (`echo prior_ok >
-//     prior.txt && python3 -c ...`) when direct `python` IS offered -> refuses
-//     with PYTHON_TOOL_REQUIRED while preserving `prior.txt`.
-//  3. Explicit project runner (`./.venv/bin/python`) executes cleanly without
-//     triggering PYTHON_TOOL_REQUIRED.
 func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 	ctx := context.Background()
 	rt, _ := buildInstalledExecutionRuntime(t)
@@ -178,8 +170,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 	scratchDir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "canonicalize scratch dir", err)
 
-	// Plant a distinguishable decoy python3 on PATH to prove managed command
-	// routing selects Portable Python WASI rather than the host PATH binary.
+	// Distinguish PATH selection from the bundled runtime.
 	decoyBinDir := t.TempDir()
 	decoyPy := filepath.Join(decoyBinDir, "python3")
 	testutil.FailErr(t, "write decoy python3", os.WriteFile(decoyPy, []byte("#!/bin/sh\necho HOST_DECOY_PYTHON\n"), 0o755))
@@ -202,34 +193,45 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 		})
 	}
 
-	// 1a. Managed `python3` via `command` when direct `python` is NOT offered
-	// runs Portable Python WASI (sys.platform == "wasi"), NOT the host decoy.
-	outManaged, err := runCmd("implement", "", []string{"command"}, `python3 -c "import sys; print('PLATFORM:' + sys.platform)"`)
-	testutil.FailErr(t, "run managed python3 via command tool", err)
-	if !strings.Contains(outManaged, "PLATFORM:wasi") {
-		t.Fatalf("expected Portable Python WASI output via command tool, got: %q", outManaged)
-	}
-	if strings.Contains(outManaged, "HOST_DECOY_PYTHON") {
-		t.Fatalf("command tool unexpectedly executed host decoy python3 on PATH: %q", outManaged)
-	}
-
-	// 1a-ii. Permitted-by-profile (`implement`) but unoffered/unknown turn offer
-	// (TurnOfferedToolNames == nil) preserves the established portable `command`
-	// route and MUST NOT issue PYTHON_TOOL_REQUIRED from profile permission alone.
-	outUnknownOffer, err := runCmd("implement", "", nil, `python3 -c "import sys; print('UNKNOWN_OFFER:' + sys.platform)"`)
-	testutil.FailErr(t, "run managed python3 via command tool with unknown turn offer", err)
-	if !strings.Contains(outUnknownOffer, "UNKNOWN_OFFER:wasi") {
-		t.Fatalf("expected Portable Python WASI output when turn offer is unknown, got: %q", outUnknownOffer)
-	}
-	if strings.Contains(outUnknownOffer, "HOST_DECOY_PYTHON") || strings.Contains(outUnknownOffer, "PYTHON_TOOL_REQUIRED") {
-		t.Fatalf("unknown turn offer must not fall back to host decoy or refuse with PYTHON_TOOL_REQUIRED: %q", outUnknownOffer)
+	for _, offer := range [][]string{nil, {"command"}, {"command", "python"}} {
+		out, err := runCmd("implement", "", offer, `python3 -c "print(123)"`)
+		testutil.FailErr(t, "run installed interpreter", err)
+		if !strings.Contains(out, "HOST_DECOY_PYTHON") {
+			t.Fatalf("offer %v selected unexpected environment: %s", offer, out)
+		}
 	}
 
 	// 1b. Shared authority: restricted worker (`worker_readonly`) on broader
 	// surface (`implement_investigate`) via `command` stops workspace write.
-	_, _ = runCmd("worker_readonly", "implement_investigate", []string{"command"}, `python3 -c "open('blocked_via_cmd.txt', 'w').write('nope')"`)
+	blockedWrite, err := runCmd("worker_readonly", "implement_investigate", []string{"command"}, "echo nope > blocked_via_cmd.txt")
+	testutil.FailErr(t, "run read-only command write", err)
+	if !strings.Contains(blockedWrite, string(pythonruntime.StopEffectNotAllowed)) {
+		t.Fatalf("read-only command write returned no effect refusal: %s", blockedWrite)
+	}
 	if _, statErr := os.Stat(filepath.Join(wsDir, "blocked_via_cmd.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("blocked_via_cmd.txt must not exist under worker_readonly via command tool, statErr=%v", statErr)
+	}
+
+	tc := workspaceTC("preview-python", "implement", "", wsDir)
+	tc.Host.SessionScratchDir = scratchDir
+	if _, err := rt.Host.Registry.Run(ctx, "python", map[string]any{"code": "pass", "module": "os"}, tc); err == nil || !strings.Contains(err.Error(), "TOOL_ARGS_INVALID") {
+		t.Fatalf("direct tool accepted conflicting modes: %v", err)
+	}
+	fail := runInstalledPython(t, ctx, rt, map[string]any{"code": "import subprocess; subprocess.run(['true'])"}, tc)
+	if fail.ExitCode == 0 || !strings.Contains(fail.Stderr, "OSError") {
+		t.Fatalf("bundled subprocess: %+v", fail)
+	}
+	t.Logf("failing direct Python stderr: %q", fail.Stderr)
+	tc.Identity.ToolCallID += "-edit"
+	ok := runInstalledPython(t, ctx, rt, map[string]any{"code": "with open('helper.txt', 'w') as f: f.write('edited')"}, tc)
+	if ok.ExitCode != 0 || !ok.CleanCompletion {
+		t.Fatalf("direct helper edit: %+v", ok)
+	}
+	t.Logf("successful direct Python stderr: %q", ok.Stderr)
+	edited, err := os.ReadFile(filepath.Join(wsDir, "helper.txt"))
+	testutil.FailErr(t, "read direct Python edit", err)
+	if string(edited) != "edited" {
+		t.Fatalf("helper edit: %q", edited)
 	}
 
 	// 1c. Managed `pytest` via `command` runs in Portable Python WASI.
@@ -271,23 +273,18 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 		t.Fatalf("expected managed pytest via command tool to pass, got: %q", outPytest)
 	}
 
-	// 2. Preceding completed shell effect + bare `python3` when direct `python`
-	// IS offered -> refuses with PYTHON_TOOL_REQUIRED while preserving prior.txt!
-	outRefuse, refuseErr := runCmd("implement", "", []string{"command", "python"}, `echo prior_ok > prior.txt && python3 -c "print('SHOULD_NOT_RUN')"`)
-	reject := toolrejection.AsToolReject(refuseErr)
-	hasCodeInErr := reject != nil && reject.Code == "PYTHON_TOOL_REQUIRED"
-	hasCodeInOut := strings.Contains(outRefuse, "PYTHON_TOOL_REQUIRED")
-	if !hasCodeInErr && !hasCodeInOut {
-		t.Fatalf("expected PYTHON_TOOL_REQUIRED refusal, got out=%q err=%v", outRefuse, refuseErr)
+	out, err := runCmd("implement", "", []string{"python", "command"}, `echo prior_ok > prior.txt && python3 -c "print(1)"`)
+	testutil.FailErr(t, "run Python after mutation", err)
+	if !strings.Contains(out, "HOST_DECOY_PYTHON") {
+		t.Fatalf("installed interpreter after mutation: %s", out)
 	}
 	priorBytes, err := os.ReadFile(filepath.Join(wsDir, "prior.txt"))
-	testutil.FailErr(t, "read prior.txt preserved after PYTHON_TOOL_REQUIRED", err)
+	testutil.FailErr(t, "read prior completed mutation", err)
 	if strings.TrimSpace(string(priorBytes)) != "prior_ok" {
 		t.Fatalf("prior.txt = %q, want %q", string(priorBytes), "prior_ok")
 	}
 
-	// 3. Explicit project runner (`./.venv/bin/python`) runs cleanly even when
-	// direct `python` IS offered (never triggers PYTHON_TOOL_REQUIRED).
+	// An explicit project path selects that interpreter on a turn offering both tools.
 	outVenv, err := runCmd("implement", "", []string{"command", "python"}, `./.venv/bin/python -c "print('ignored')"`)
 	testutil.FailErr(t, "run explicit .venv/bin/python via command tool", err)
 	if !strings.Contains(outVenv, "PROJECT_VENV_PYTHON_OK") {
@@ -320,14 +317,19 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "load command profiles", err)
 	for i := range profiles {
 		if profiles[i].ID == "worker_readonly" {
-			profiles[i].ReadGlobs = []string{".", "source.txt", "blocked.txt", "alias.txt"}
+			profiles[i].ReadGlobs = []string{".", "source.txt", "blocked.txt", "alias.txt", "public-alias.txt", "public", "public/source.txt", "dangling-alias.txt"}
 		}
 	}
 	rt.Host.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
 
 	testutil.FailErr(t, "write workspace source", os.WriteFile(filepath.Join(fixture.Dir, "source.txt"), []byte("PARITY_SOURCE"), 0o644))
+	testutil.FailErr(t, "create permitted folder", os.Mkdir(filepath.Join(fixture.Dir, "public"), 0o755))
+	testutil.FailErr(t, "write permitted folder source", os.WriteFile(filepath.Join(fixture.Dir, "public", "source.txt"), []byte("PARITY_SOURCE"), 0o644))
 	testutil.FailErr(t, "write out-of-scope source", os.WriteFile(filepath.Join(fixture.Dir, "private.txt"), []byte("PRIVATE_SOURCE"), 0o644))
 	testutil.FailErr(t, "create alias to out-of-scope source", os.Symlink("private.txt", filepath.Join(fixture.Dir, "alias.txt")))
+	testutil.FailErr(t, "create alias to permitted source", os.Symlink("public/source.txt", filepath.Join(fixture.Dir, "public-alias.txt")))
+	testutil.FailErr(t, "create excluded alias to permitted source", os.Symlink("source.txt", filepath.Join(fixture.Dir, "unlisted-alias.txt")))
+	testutil.FailErr(t, "create admitted alias with missing target", os.Symlink("missing.txt", filepath.Join(fixture.Dir, "dangling-alias.txt")))
 	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC("parity-writer", "implement", "", fixture.Dir))
 	if !allowed.CleanCompletion {
 		t.Fatalf("allowed write did not finish: %+v", allowed)
@@ -339,40 +341,63 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	}
 	for _, entry := range []string{"python", "command"} {
 		t.Run(entry, func(t *testing.T) {
-			invoke := func(code string) string {
+			invoke := func(code, cmd string) string {
 				t.Helper()
 				args := map[string]any{"code": code}
 				if entry == "command" {
-					args = map[string]any{"command": "python3 -c '" + code + "'"}
+					args = map[string]any{"command": cmd}
 				}
 				out, err := fixture.Invoke(t, t.Context(), entry, args, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 					tc.Identity.Agent = "worker_readonly"
 					tc.Turn.TurnSurfaceID = "implement_investigate"
-					tc.Turn.TurnOfferedToolNames = []string{entry}
+					tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
 					tc.Host.SessionScratchDir = scratchDir
 					return rt.Host.Registry.Run(ctx, entry, args, tc)
 				})
 				testutil.FailErr(t, "invoke read-only "+entry, err)
 				return out
 			}
-			if out := invoke(`print(open("source.txt").read())`); !strings.Contains(out, "PARITY_SOURCE") {
+			if out := invoke(`print(open("source.txt").read())`, "cat source.txt"); !strings.Contains(out, "PARITY_SOURCE") {
 				t.Fatalf("read-only workspace read failed: %s", out)
 			}
-			if out := invoke(`import os; print("ROOT_LISTING:", sorted(os.listdir(".")))`); !strings.Contains(out, "ROOT_LISTING:") || !strings.Contains(out, "source.txt") || strings.Contains(out, "private.txt") {
-				t.Fatalf("read-only root listing did not preserve path visibility: %s", out)
+			if out := invoke(`print(open("public-alias.txt").read())`, "cat public-alias.txt"); !strings.Contains(out, "PARITY_SOURCE") {
+				t.Fatalf("read-only authorized alias failed: %s", out)
 			}
+			folder := invoke(`import os; print("\n".join(sorted(os.listdir("public"))))`, "ls public")
+			requireInstalledReadOnlyListing(t, entry, folder, "source.txt\n")
+			root := invoke(`import os; print("\n".join(sorted(os.listdir("."))))`, "ls")
+			// Scoped listings require authority for both the alias and its target.
+			requireInstalledReadOnlyListing(t, entry, root, "public\npublic-alias.txt\nsource.txt\n")
 			for _, name := range []string{"private.txt", "alias.txt"} {
-				if out := invoke(`print(open("` + name + `").read())`); strings.Contains(out, "PRIVATE_SOURCE") {
+				if out := invoke(`print(open("`+name+`").read())`, "cat "+name); strings.Contains(out, "PRIVATE_SOURCE") {
 					t.Fatalf("denied path %s leaked its contents: %s", name, out)
 				}
 			}
-			if out := invoke(`open("blocked.txt", "w").write("blocked")`); !strings.Contains(out, string(pythonruntime.StopEffectNotAllowed)) {
+			if out := invoke(`open("blocked.txt", "w").write("blocked")`, "echo blocked > blocked.txt"); !strings.Contains(out, string(pythonruntime.StopEffectNotAllowed)) {
 				t.Fatalf("read-only write returned no effect refusal: %s", out)
 			}
 			if _, err := os.Stat(filepath.Join(fixture.Dir, "blocked.txt")); !os.IsNotExist(err) {
 				t.Fatalf("read-only write changed the workspace: %v", err)
 			}
 		})
+	}
+}
+
+func requireInstalledReadOnlyListing(t *testing.T, entry, out, want string) {
+	t.Helper()
+	if entry == "python" {
+		var listing portablepython.ToolResponse
+		testutil.FailErr(t, "decode Python listing", json.Unmarshal([]byte(out), &listing))
+		stderr := strings.TrimPrefix(listing.Stderr, "Could not find platform dependent libraries <exec_prefix>\n")
+		if !listing.CleanCompletion || listing.ExitCode != 0 || listing.Stop != nil || stderr != "" || listing.Stdout != want {
+			t.Fatalf("read-only Python listing = %s, want clean completion with exactly %q", out, want)
+		}
+		return
+	}
+	var listing command.ProgramOutcome
+	testutil.FailErr(t, "decode Command listing", json.Unmarshal([]byte(out), &listing))
+	if listing.State != "completed" || listing.Status != 0 || listing.StopCode != "" || listing.Stderr != "" || listing.Stdout != want {
+		t.Fatalf("read-only Command listing = %s, want clean completion with exactly %q", out, want)
 	}
 }
 
@@ -936,5 +961,22 @@ next(r.iter_content(chunk_size=64))`,
 	testutil.FailErr(t, "project partial stream after reopen", err)
 	if streamProj.CleanCompletion {
 		t.Fatalf("expected reopened partial-stream Den projection CleanCompletion=false, got %+v", streamProj)
+	}
+}
+
+func TestInstalledPythonCoordinatorSurfaceEdit(t *testing.T) {
+	rt, _ := buildInstalledExecutionRuntime(t)
+	fixture := bindInstalledCommandFixture(t, rt)
+	out, err := fixture.Invoke(t, t.Context(), "python", map[string]any{"code": "open('allowed.txt','w').write('edited')"}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Identity.Agent = "coordinator"
+		tc.Turn.TurnSurfaceID = "implement_investigate"
+		tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
+		return rt.Host.Registry.Run(ctx, "python", args, tc)
+	})
+	testutil.FailErr(t, "run authorized bundled Python", err)
+	got, err := os.ReadFile(filepath.Join(fixture.Dir, "allowed.txt"))
+	if err != nil || string(got) != "edited" {
+		t.Fatalf("authorized surface edit did not publish: %v, receipt=%s", err, out)
 	}
 }

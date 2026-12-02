@@ -1,4 +1,5 @@
-import { onCleanup, type ComponentProps } from "solid-js";
+import { onCleanup } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { ReviewLens } from "./ReviewLens.tsx";
 import { resolveScope, setScopeResolver } from "../tree/scope-resolution.ts";
 

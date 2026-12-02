@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { required } from "../../test/at.ts";
 import { filesBufferText, filesBufferBase } from "./files-buffer-state.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createMemo, createRoot } from "solid-js";
-import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad, applyFilesBufferSaved, applyFilesBufferUnsupportedEncoding, discardFilesBufferDraft, markFilesBufferLoading, markFilesBufferTyping, setFilesBufferEol, applyFilesBufferLoadError } from "./project-files-buffer-io.ts";
+import { createMemo, createRoot, flush } from "solid-js";
+import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad, applyFilesBufferRefresh, applyFilesBufferSaved, applyFilesBufferUnsupportedEncoding, discardFilesBufferDraft, markFilesBufferLoading, markFilesBufferTyping, setFilesBufferEol, applyFilesBufferLoadError } from "./project-files-buffer-io.ts";
 import { closeFilesBuffer, closeFilesBuffers, dirtyFilesBuffersUnderPath, dropFilesBuffersForRoot, dropFilesBuffersForProject, filesCloseTargetKeys, openFilesBuffer, resetProjectFilesForTests, retargetFilesBufferStoreUnderPath } from "./project-files-buffer-lifecycle.ts";
 import { moveFilesBuffer, presentFilesBufferVersion, promoteFilesBuffer, setFilesActiveBuffer, setFilesBufferPinned, toggleFilesBufferPinned, focusedFilesBufferKey } from "./project-files-buffers.ts";
 import { projectFilesState } from "./files-buffer-state.ts";
@@ -51,6 +51,23 @@ describe("project-files-buffers", () => {
     expect(projectFilesState(PROJECT).byKey[key]?.language).toEqual({ path: "orchard.ts", name: "typescript" });
     applyFilesBufferLoad(PROJECT, key, { ...loadedResponse("text"), path: "orchard.ts" });
     expect(projectFilesState(PROJECT).byKey[key]?.language).toBeUndefined();
+  });
+
+  it("rejects refreshes from a closed tab when its path reopens", async () => {
+    const key = openFixture("reopened.md");
+    const first = required(projectFilesState(PROJECT).byKey[key]);
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("first"));
+    expect(projectFilesState(PROJECT).byKey[key]).toBe(first);
+    const revision = first.editRevision;
+    await closeFilesBuffer(PROJECT, key);
+
+    expect(openFixture("reopened.md")).toBe(key);
+    applyFilesBufferLoad(PROJECT, key, loadedResponse("reopened"));
+    const reopened = required(projectFilesState(PROJECT).byKey[key]);
+    expect(reopened.editRevision).toBe(revision);
+    expect(reopened).not.toBe(first);
+    expect(applyFilesBufferRefresh(PROJECT, key, first, revision, loadedResponse("stale"))).toBe(false);
+    expect(filesBufferText(reopened)).toBe("reopened");
   });
 
   it.each(["utf-8", "utf-8-bom", "utf-16le", "utf-16le-bom", "utf-16be", "utf-16be-bom"] as const)("keeps authoritative encoding %s when document metadata changes", (encoding) => {
@@ -194,13 +211,18 @@ describe("project-files-buffers", () => {
   });
 
   it("re-runs computations tracking buffer state as tabs open", () => {
-    createRoot((dispose) => {
-      const len = createMemo(() => projectFilesState(PROJECT).order.length);
+    const { dispose, len } = createRoot((dispose) => ({
+      dispose,
+      len: createMemo(() => projectFilesState(PROJECT).order.length),
+    }));
+    try {
       expect(len()).toBe(0);
       openFixture("a.ts");
+      flush();
       expect(len()).toBe(1);
+    } finally {
       dispose();
-    });
+    }
   });
 
   it("keeps each explicit file open in its own durable tab", () => {
@@ -514,18 +536,24 @@ describe("project-files-buffers", () => {
     applyFilesBufferLoad(PROJECT, key, { ...loadedResponse("base"), file_id: "stable-file" });
     applyFilesBufferDraft(PROJECT, key, "unsaved 🐺");
     const retained = projectFilesState(PROJECT).byKey[key]!;
-    createRoot((dispose) => {
-      const address = createMemo(() => `${retained.rootId}/${retained.path}`);
+    const { dispose, address } = createRoot((dispose) => ({
+      dispose,
+      address: createMemo(() => `${retained.rootId}/${retained.path}`),
+    }));
+    try {
       expect(address()).toBe(`r1/${path}`);
       retargetFilesBufferStoreUnderPath(PROJECT, "r1", from, to);
       expect(projectFilesState(PROJECT).byKey[key]).toBe(retained);
+      expect(retained.path).toBe(expected);
+      flush();
       expect(address()).toBe(`r1/${expected}`);
       expect(retained.name).toBe(expected.split("/").pop());
       expect(filesBufferText(required(retained))).toBe("unsaved 🐺");
       expect(retained.dirty).toBe(true);
       expect(projectFilesState(PROJECT).activeKey).toBe(key);
+    } finally {
       dispose();
-    });
+    }
   });
 
   it("ignores draft updates for non-text buffers", () => {

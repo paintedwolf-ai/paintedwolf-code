@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,10 +30,10 @@ describe("HunkReviewPanel", () => {
     ));
 
     expect(screen.getAllByTestId("hunk-review-row")).toHaveLength(2);
-    fireEvent.click(screen.getAllByTestId("hunk-review-accept")[0]!);
+    flush(() => fireEvent.click(screen.getAllByTestId("hunk-review-accept")[0]!));
     expect(screen.getAllByTestId("hunk-review-row")).toHaveLength(1);
     expect(replaceProjectSource).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("hunk-review-accept"));
+    flush(() => fireEvent.click(screen.getByTestId("hunk-review-accept")));
     expect(onClose).toHaveBeenCalledOnce();
   });
 
@@ -54,7 +55,7 @@ describe("HunkReviewPanel", () => {
       />
     ));
 
-    fireEvent.click(screen.getAllByTestId("hunk-review-reject")[0]!);
+    flush(() => fireEvent.click(screen.getAllByTestId("hunk-review-reject")[0]!));
     await waitFor(() => {
       expect(replaceProjectSource).toHaveBeenCalledTimes(1);
       expect(screen.getAllByTestId("hunk-review-row")).toHaveLength(1);
@@ -64,7 +65,7 @@ describe("HunkReviewPanel", () => {
       base_sha256: "head-1",
     });
 
-    fireEvent.click(screen.getByTestId("hunk-review-reject"));
+    flush(() => fireEvent.click(screen.getByTestId("hunk-review-reject")));
     await waitFor(() => {
       expect(replaceProjectSource).toHaveBeenCalledTimes(2);
       expect(onClose).toHaveBeenCalledOnce();

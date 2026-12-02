@@ -15,6 +15,7 @@ import yaml
 from verification_tests.ci.fixture_plan import live
 
 DEN = live(runs="den:typecheck")
+RUNNER = live(area="scripts")
 ADMISSION = live(phase="admission")
 ADMISSION_TESTS = live(phase="admission-tests")
 LINT_ADMISSION = live(runs="arch-lint:changes", area="always")
@@ -77,14 +78,15 @@ class WorkflowCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / "summary.md"
             measured = Path(directory) / "timings.json"
-            measured.write_text(json.dumps({"run": 42, "lanes": {ADMISSION: 250, LINT_ADMISSION: 200, DEN: 230,
+            measured.write_text(json.dumps({"run": 42, "lanes": {RUNNER: 350, ADMISSION: 250, LINT_ADMISSION: 200, DEN: 230,
                                                          **{f"{ADMISSION_TESTS} {index}/4": 240 for index in range(1, 5)}}}))
             result = self.command('matrix', 'fast', '--timings', str(measured),
                                   GITHUB_STEP_SUMMARY=str(summary))
             self.assertEqual(result.returncode, 0, result.stderr)
             rows = json.loads(result.stdout)['include']
-            self.assertEqual(rows[0]['timing_basis'], 'measured')
-            self.assertEqual(rows[0]['expected_seconds'], 250)
+            ready = next(row for row in rows if row['lane'] == ADMISSION)
+            self.assertEqual(ready['timing_basis'], 'measured')
+            self.assertEqual(ready['expected_seconds'], 250)
             self.assertIn('Estimate basis: `measured`', summary.read_text())
             self.assertIn('Nightly timing source: run 42.', summary.read_text())
 

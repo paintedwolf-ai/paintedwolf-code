@@ -1579,8 +1579,9 @@ type CitationGrounding struct {
 	CitedEvidence         []CitationGroundingCitedEvidence  `json:"cited_evidence,omitempty"`
 	EvidenceRecords       []CitationGroundingEvidenceRecord `json:"evidence_records,omitempty"`
 	// How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger.
-	EvidenceRecordCount int                   `json:"evidence_record_count,omitempty"`
-	Verification        *CitationVerification `json:"verification,omitempty"`
+	EvidenceRecordCount int                    `json:"evidence_record_count,omitempty"`
+	Verification        *CitationVerification  `json:"verification,omitempty"`
+	InspectionBasis     *SourceInspectionBasis `json:"inspection_basis,omitempty"`
 }
 
 // CitationGroundingCheck
@@ -2847,6 +2848,8 @@ type CreateProviderRequest struct {
 	APIKeyEnv string `json:"api_key_env,omitempty"`
 	// Whether this AI provider needs an API key. Omit to take the kind's default.
 	RequiresAPIKey *bool `json:"requires_api_key,omitempty"`
+	// Generation concurrency override. An omitted override uses the provider default.
+	MaxConcurrentRequests *int `json:"max_concurrent_requests,omitempty"`
 	// True trusts the destination this instance resolves with detected credentials.
 	SecretScreenTrusted *bool `json:"secret_screen_trusted,omitempty"`
 	// Configured models. Omit so live discovery fills the list.
@@ -5550,8 +5553,9 @@ type PricingSourceMeta struct {
 
 // ProgressChange
 type ProgressChange struct {
-	Kind  ProgressChangeKind `json:"kind"`
-	Label string             `json:"label"`
+	Verification *ProgressVerification `json:"verification,omitempty"`
+	Kind         ProgressChangeKind    `json:"kind"`
+	Label        string                `json:"label"`
 	// The step's prior label when it was re-scoped (updated rows only).
 	PrevLabel string `json:"prev_label,omitempty"`
 	State     string `json:"state"`
@@ -5575,8 +5579,9 @@ type ProgressEvent struct {
 
 // ProgressStep
 type ProgressStep struct {
-	State string `json:"state"`
-	Label string `json:"label"`
+	Verification *ProgressVerification `json:"verification,omitempty"`
+	State        string                `json:"state"`
+	Label        string                `json:"label"`
 }
 
 // ProgressUpdateMeta Incremental progress update. `summary` states the plan it leaves; `steps` or `changes` list its rows unless they are too many to show.
@@ -5594,6 +5599,16 @@ type ProgressUpdateSummary struct {
 	Pending     int `json:"pending"`
 	Done        int `json:"done"`
 	NA          int `json:"na"`
+}
+
+// ProgressVerification
+type ProgressVerification struct {
+	Status    string `json:"status"`
+	Reason    string `json:"reason,omitempty"`
+	ReceiptID string `json:"receipt_id,omitempty"`
+	Subject   string `json:"subject,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Assertion string `json:"assertion,omitempty"`
 }
 
 // Project
@@ -5784,13 +5799,15 @@ type ProjectRemovalResult struct {
 	ProjectID    string                    `json:"project_id"`
 	ProjectState string                    `json:"project_state"`
 	CleanupState string                    `json:"cleanup_state"`
-	Extensions   []string                  `json:"extensions"`
-	Reason       string                    `json:"reason"`
-	FailureCode  string                    `json:"failure_code"`
-	Documents    int                       `json:"documents"`
-	Sessions     int                       `json:"sessions"`
-	Workers      int                       `json:"workers"`
-	Overlays     int                       `json:"overlays"`
+	// Independent receipt for the deleted project's engine-managed data directory.
+	ManagedFilesState string   `json:"managed_files_state,omitempty"`
+	Extensions        []string `json:"extensions"`
+	Reason            string   `json:"reason"`
+	FailureCode       string   `json:"failure_code"`
+	Documents         int      `json:"documents"`
+	Sessions          int      `json:"sessions"`
+	Workers           int      `json:"workers"`
+	Overlays          int      `json:"overlays"`
 	// Running background commands in this project that blocked an unforced removal.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 }
@@ -5800,10 +5817,12 @@ type ProjectRoot struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
 	// Canonical display label and case-insensitive @label addressing token. Draft roots use the temporary label Draft; attached roots default to the folder basename.
-	Label         string    `json:"label"`
-	IsPrimary     bool      `json:"is_primary"`
-	GitRemoteHash *string   `json:"git_remote_hash,omitempty"`
-	AddedAt       time.Time `json:"added_at"`
+	Label string `json:"label"`
+	// A known root-wide credential screening failure and a local remediation. Model admission independently requires current coverage.
+	CredentialScreeningIssue string    `json:"credential_screening_issue,omitempty"`
+	IsPrimary                bool      `json:"is_primary"`
+	GitRemoteHash            *string   `json:"git_remote_hash,omitempty"`
+	AddedAt                  time.Time `json:"added_at"`
 	// Engine-created draft workspace or user-attached folder.
 	Kind string `json:"kind"`
 }
@@ -6082,6 +6101,8 @@ type ProviderMeta struct {
 	RequiresAPIKey bool `json:"requires_api_key"`
 	// Names the credential chain this kind can authenticate with instead of a stored key (aws-sdk-chain, google-adc). Empty when a stored key is the only way in. Setting requires_api_key false on an instance of such a kind selects the ambient chain — there is no separate credential-mode field.
 	AmbientAuth string `json:"ambient_auth,omitempty"`
+	// Generation concurrency override. An omitted override uses the provider default.
+	MaxConcurrentRequests *int `json:"max_concurrent_requests,omitempty"`
 	// True while this instance is trusted with detected credentials, so a request to it raises no secret card and sends the detected value unchanged. Transcript redaction, managed-secret references, and the credential vault are unaffected. The decision is bound to the resolved destination (kind, endpoint, endpoint style, ambient auth); changing any of those withdraws it. Omitted means false.
 	SecretScreenTrusted bool `json:"secret_screen_trusted,omitempty"`
 	// Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT; the host omits unsupported kinds/instances from list projections.
@@ -6293,7 +6314,7 @@ type ReplaceEditorDocumentRequest struct {
 // ReplaceEditorDocumentRetentionRequest
 type ReplaceEditorDocumentRetentionRequest struct {
 	ClientID string `json:"client_id"`
-	// Live client identities from the native window inventory or browser window locks. Must include client_id. Only orphan references in the calling client’s window or browser namespace are swept; omit until the inventory is ready.
+	// Live client identities from the native window inventory or browser window locks. Must include client_id. Only orphan references in the calling client’s window or browser namespace are swept; send null until the inventory is ready.
 	RetainedClients []string `json:"retained_clients"`
 	DocumentIds     []string `json:"document_ids"`
 }
@@ -8281,6 +8302,14 @@ type SourceIndexSummary struct {
 	Roots        []SourceIndexRootSummary `json:"roots"`
 }
 
+// SourceInspectionBasis Source observations delivered since this user request and earlier observations explicitly cited by this report. An empty basis records a sourced conversation with no new or reused source. Older reports may omit this field.
+type SourceInspectionBasis struct {
+	Inspected []CitationGroundingEvidenceRecord `json:"inspected,omitempty"`
+	Reused    []CitationGroundingEvidenceRecord `json:"reused,omitempty"`
+	// Additional source locations beyond the retained sample.
+	Omitted int `json:"omitted,omitempty"`
+}
+
 // SourceInventoryState Project-scoped background source inventory lifecycle. Session creation never waits for this state.
 type SourceInventoryState struct {
 	Status string `json:"status"`
@@ -9699,6 +9728,8 @@ type UpdateProviderRequest struct {
 	APIKeyEnv *string `json:"api_key_env,omitempty"`
 	// Whether this AI provider needs an API key. Null inherits the provider kind default.
 	RequiresAPIKey *bool `json:"requires_api_key,omitempty"`
+	// Generation concurrency override. An omitted override uses the provider default.
+	MaxConcurrentRequests *int `json:"max_concurrent_requests,omitempty"`
 	// True trusts the destination this update resolves with detected credentials; false withdraws it. Omit to keep the stored decision, which the host withdraws on its own when the update changes the destination. Null withdraws the stored trust decision.
 	SecretScreenTrusted *bool `json:"secret_screen_trusted,omitempty"`
 	// Configured model overrides. Null clears stored overrides so live discovery supplies available models.
@@ -10157,9 +10188,10 @@ type WorkerCompletionFinding struct {
 
 // WorkerCompletionReport
 type WorkerCompletionReport struct {
-	CoverageGaps   []WorkerCoverageGap   `json:"coverage_gaps,omitempty"`
-	CoverageReview *CoverageReview       `json:"coverage_review,omitempty"`
-	Verification   *CitationVerification `json:"verification,omitempty"`
+	FindingDispositions []WorkerFindingDisposition `json:"finding_dispositions,omitempty"`
+	CoverageGaps        []WorkerCoverageGap        `json:"coverage_gaps,omitempty"`
+	CoverageReview      *CoverageReview            `json:"coverage_review,omitempty"`
+	Verification        *CitationVerification      `json:"verification,omitempty"`
 	// Leg status the worker declared; leg_status is the host-graded status.
 	DeclaredLegStatus string `json:"declared_leg_status,omitempty"`
 	// Host-graded leg status.
@@ -10271,17 +10303,33 @@ type WorkerEvidenceObligation struct {
 
 // WorkerFailure Structured worker execute failure for Den (SSE worker topic and GET /v1/workers). Copy templates live in config/packs/painted-wolf/platform/host/user-notices.
 type WorkerFailure struct {
-	Code            string         `json:"code,omitempty"`
-	Title           string         `json:"title,omitempty"`
-	Message         string         `json:"message,omitempty"`
-	SuggestedAction string         `json:"suggested_action,omitempty"`
-	Actions         []NoticeAction `json:"actions,omitempty"`
+	Code            string `json:"code,omitempty"`
+	Title           string `json:"title,omitempty"`
+	Message         string `json:"message,omitempty"`
+	SuggestedAction string `json:"suggested_action,omitempty"`
+	// Configured provider route affected by this failure.
+	ProviderRoute string `json:"provider_route,omitempty"`
+	// HTTP status reported by that provider's gateway, when available.
+	UpstreamStatus int `json:"upstream_status,omitempty"`
+	// Earliest time the worker may retry, in milliseconds since the Unix epoch.
+	RetryNotBeforeMs int64          `json:"retry_not_before_ms,omitempty"`
+	Actions          []NoticeAction `json:"actions,omitempty"`
 	// Host-declared tier; always `non_catastrophic` on this surface.
 	Tier NoticeTier `json:"tier,omitempty"`
 	// Host-declared scope. A worker failure belongs to the session that spawned it.
 	Scope NoticeScope `json:"scope,omitempty"`
 	// Which declared resolution produced `tier`/`scope`.
 	Resolution string `json:"resolution,omitempty"`
+}
+
+// WorkerFindingDisposition
+type WorkerFindingDisposition struct {
+	// One-based position in the submitted findings array.
+	SubmittedRow int    `json:"submitted_row"`
+	Disposition  string `json:"disposition"`
+	// One-based position in the full durable normalized findings array.
+	RetainedRow int    `json:"retained_row,omitempty"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 // WorkerHistoryMessage

@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cn } from "../../shared/cn.ts";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 
@@ -27,7 +28,7 @@ export function DetailPane(props: DetailPaneProps) {
       class={cn("den-detail-pane", props.class)}
       data-testid={props.testId}
       {...(props.provenanceAttrs ?? {})}
-      draggable={props.draggable}
+      draggable={props.draggable === undefined ? undefined : props.draggable ? "true" : "false"}
       onDragStart={props.onDragStart}
       onKeyDown={onKeyDown}
     >

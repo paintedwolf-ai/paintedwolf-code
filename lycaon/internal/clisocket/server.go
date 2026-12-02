@@ -3,15 +3,19 @@ package clisocket
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -84,6 +88,8 @@ type Server struct {
 	publish  OpenPublisher
 	listener net.Listener
 	path     string
+	cancel   context.CancelFunc
+	done     chan struct{}
 }
 
 // SocketPath is where the CLI socket lives for this config dir.
@@ -107,7 +113,7 @@ func Listen(ctx context.Context, projects Projects, publish OpenPublisher, model
 	if err := clearStaleSocket(ctx, path); err != nil {
 		return nil, err
 	}
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "unix", path)
+	listener, err := descriptors.Process().ListenOrdinary(ctx, "unix", path)
 	if err != nil {
 		return nil, err
 	}
@@ -116,8 +122,9 @@ func Listen(ctx context.Context, projects Projects, publish OpenPublisher, model
 		_ = listener.Close()
 		return nil, err
 	}
-	s := &Server{models: models, projects: projects, publish: publish, listener: listener, path: path}
-	go s.serve(ctx)
+	serving, cancel := context.WithCancel(ctx)
+	s := &Server{models: models, projects: projects, publish: publish, listener: listener, path: path, cancel: cancel, done: make(chan struct{})}
+	go s.serve(serving)
 	return s, nil
 }
 
@@ -134,33 +141,53 @@ func (s *Server) Close() error {
 	if s == nil || s.listener == nil {
 		return nil
 	}
-	return s.listener.Close()
+	s.cancel()
+	err := s.listener.Close()
+	<-s.done
+	return err
 }
 
 // clearStaleSocket removes a socket file if no live engine answers connections on it.
 func clearStaleSocket(ctx context.Context, path string) error {
-	if _, err := os.Stat(path); err != nil {
+	info, err := os.Lstat(path)
+	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("CLI socket path contains a non-socket file: %s", path)
+	}
 	dialer := net.Dialer{Timeout: probeTimeout}
-	conn, err := dialer.DialContext(ctx, "unix", path)
+	conn, err := descriptors.Process().Dial(dialer.DialContext)(ctx, "unix", path)
 	if err == nil {
 		_ = conn.Close()
 		return fmt.Errorf("another engine is already serving %s", path)
+	}
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("probe existing CLI socket: %w", err)
 	}
 	return os.Remove(path)
 }
 
 func (s *Server) serve(ctx context.Context) {
+	var peers sync.WaitGroup
+	defer close(s.done)
+	defer peers.Wait()
 	for {
 		conn, err := s.listener.Accept()
 		if err != nil {
 			return // listener closed
 		}
-		go s.handleConn(ctx, conn)
+		peers.Go(func() {
+			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+			defer stop()
+			s.handleConn(ctx, conn)
+		})
 	}
 }
 

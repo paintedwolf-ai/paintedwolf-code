@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor, fireEvent } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSignal, Show } from "solid-js";
+import { createSignal, flush, Show } from "solid-js";
 import * as briefingEvidence from "../../../briefing/briefing-evidence.ts";
 import { BRIEFING_DEBOUNCE_MS, resetBriefingLiveForTests, setBriefingClient, setBriefingClockForTests } from "../../../briefing/briefing-live.ts";
 import { AnchoredSurface } from "../../primitives/AnchoredSurface.tsx";
@@ -92,7 +92,7 @@ describe("line facts card", () => {
     ));
 
     code.focus();
-    fireEvent.keyDown(code, { key: "Escape" });
+    flush(() => fireEvent.keyDown(code, { key: "Escape" }));
     expect(frontOpen()).toBe(false);
     expect(handlers.onDismiss).not.toHaveBeenCalled();
 
@@ -174,7 +174,7 @@ describe("line facts card", () => {
 
     const changedRow = row("first", { when: "5m ago", tool: "command", effectId: "eff-1" });
     const { handle, setState, handlers } = fixture([changedRow]);
-    setState(old => ({ ...old, projectId: "proj-1" }));
+    flush(() => setState(old => ({ ...old, projectId: "proj-1" })));
     time += BRIEFING_DEBOUNCE_MS;
     for (const [id, timer] of [...timers]) if (timer.at <= time) { timers.delete(id); timer.run(); }
 

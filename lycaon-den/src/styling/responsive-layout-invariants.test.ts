@@ -86,9 +86,10 @@ describe("ordered responsive sidebars", () => {
 
   it("binds Files auto-collapse to the live stage column", () => {
     const filesCss = read("files-domain.css");
-    expect(read("components/shell/StageSplitHost.tsx")).toMatch(
-      /bindLayoutBand\(el, LAYOUT_BAND_SCALES\.stageColumn\)[\s\S]{0,200}?den-split-col--stage/,
-    );
+    const host = read("components/shell/StageSplitHost.tsx");
+    expect(host).toMatch(/createLayoutBandRef\(scale\)[\s\S]*?bindBand\(el\)/);
+    expect(host).toMatch(/const bindStage = columnRef\(LAYOUT_BAND_SCALES\.stageColumn/);
+    expect(host).toMatch(/ref=\{bindStage\}[\s\S]{0,100}?den-split-col--stage/);
     expect(filesCss).toContain(
       `:where(.den-split-col--stage[data-stage-band~="max-${STAGE_COL_MIN - 1}"])`,
     );
@@ -102,7 +103,9 @@ describe("ordered responsive sidebars", () => {
 
   it("compacts the Files pane switch against the resizable tree width", () => {
     const filesCss = read("files-domain.css");
-    expect(read("files/components/FilesTreePane.tsx")).toContain("bindLayoutBand(el, LAYOUT_BAND_SCALES.filesTree)");
+    const tree = read("files/components/FilesTreePane.tsx");
+    expect(tree).toContain("const treeBandRef = createLayoutBandRef(LAYOUT_BAND_SCALES.filesTree)");
+    expect(tree).toMatch(/<div\s+class="den-files-tree-pane"\s+ref=\{treeBandRef\}/);
     expect(filesCss).toMatch(
       /^\.den-files-pane-segment\.den-browse-segmented\s*\{[^}]*flex-wrap:\s*nowrap/m,
     );

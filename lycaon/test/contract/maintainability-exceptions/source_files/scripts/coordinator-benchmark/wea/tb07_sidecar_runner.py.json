@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wea/tb07_sidecar_runner.py",
+  "cap": 1603,
+  "reason": "Approval slots share sidecar request routing, checkpoint handling, durable witnesses and cleanup. Warmed slots and restart slots check the same decision boundary."
+}

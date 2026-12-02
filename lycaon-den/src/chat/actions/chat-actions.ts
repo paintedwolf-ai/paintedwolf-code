@@ -1,5 +1,6 @@
 import type { WorkerTask } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
+import { transcriptMessageSnapshot } from "../transcript/projection/plain-message-rows.ts";
 import { pendingCheckpointsForSessionView } from "../checkpoint/checkpoint-session-scope.ts";
 import {
   collapseWorkersByIdentity,
@@ -16,7 +17,7 @@ export function sessionWorkers(appStore: AppStore, sessionId: string) {
     collapseWorkersByIdentity(
       dedupeWorkersById([
         ...workersForSession(appStore.state.workers, sessionId),
-        ...failedDispatchWorkersFromMessages(sessionId, appStore.state.messages),
+        ...failedDispatchWorkersFromMessages(sessionId, transcriptMessageSnapshot(appStore)),
       ]),
     ),
   );

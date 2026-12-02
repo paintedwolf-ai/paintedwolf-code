@@ -13,8 +13,7 @@ export function ContextPaneToggle(props: {
   return (
     <button
       type="button"
-      class="den-inset-icon-btn den-pane-toggle"
-      classList={{ "den-pane-toggle--hide-context": !props.hidden, "den-pane-toggle--labelled": props.labelled }}
+      class={["den-inset-icon-btn den-pane-toggle", { "den-pane-toggle--hide-context": !props.hidden, "den-pane-toggle--labelled": props.labelled }]}
       data-testid={props.hidden ? "context-expand-btn" : "context-collapse-btn"}
       aria-label={label()}
       aria-keyshortcuts={ariaKeyShortcutsForHandler("layout.toggleContext")}

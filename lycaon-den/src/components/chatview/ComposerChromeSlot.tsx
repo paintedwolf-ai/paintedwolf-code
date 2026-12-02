@@ -5,8 +5,8 @@ import {
   createSignal,
   onCleanup,
   untrack,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   animateHeightToggle,
   isHeightToggleAnimating,
@@ -39,8 +39,9 @@ type Props = {
 };
 
 export function ComposerChromeSlot(props: Props) {
-  const [mounted, setMounted] = createSignal(Boolean(props.present));
-  const [collapsed, setCollapsed] = createSignal(!props.present);
+  const initiallyPresent = untrack(() => props.present, false);
+  const [mounted, setMounted] = createSignal(initiallyPresent, { ownedWrite: true });
+  const [collapsed, setCollapsed] = createSignal(!initiallyPresent, { ownedWrite: true });
   let shell: HTMLDivElement | undefined;
   let inner: HTMLDivElement | undefined;
   let pendingOpenRaf: number | undefined;
@@ -103,6 +104,7 @@ export function ComposerChromeSlot(props: Props) {
       },
       collapsedHeight: () => 0,
       bodyStillOpen: () => false,
+      deferOpeningMeasurement: true,
       opacity: { start: 0, end: 1, window: OPEN_FADE_WINDOW },
       duration: COMPOSER_CHROME_SLOT_ANIMATION_MS,
       easing: COMPOSER_CHROME_SLOT_EASING,
@@ -186,10 +188,8 @@ export function ComposerChromeSlot(props: Props) {
   };
 
   const present = createMemo(() => props.present);
-
-  createEffect(() => {
-    const next = present();
-    untrack(() => applyPresence(next));
+  createEffect(present, (next, previous) => {
+    if (next !== previous) untrack(() => applyPresence(next), false);
   });
 
   onCleanup(() => {

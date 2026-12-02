@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import "../../test/document-outbox-fixture.ts";
 import { PROJECT, ROOTS, loadedBuffer, resetProjectFilesViewTest, filesViewTestFakes, waitForFilesStageReady } from "./project-files-view-test-harness.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,6 +78,7 @@ describe("ProjectFilesView stage chrome", () => {
     window.dispatchEvent(
       new MouseEvent("pointermove", { clientX: 45, clientY: 60 }),
     );
+    flush();
     expect(screen.getByTestId("files-tab-pull-preview").textContent).toContain(
       "pulled-off.ts",
     );
@@ -84,6 +86,7 @@ describe("ProjectFilesView stage chrome", () => {
     window.dispatchEvent(
       new MouseEvent("pointermove", { clientX: 0, clientY: 0 }),
     );
+    flush();
     expect(screen.queryByTestId("files-tab-pull-preview")).toBeNull();
 
     window.dispatchEvent(
@@ -98,6 +101,7 @@ describe("ProjectFilesView stage chrome", () => {
       x: 700,
       y: 420,
     });
+    flush();
     expect(screen.queryByTestId("files-tab-pull-preview")).toBeNull();
     await waitFor(() => {
       expect(projectFilesState(PROJECT).byKey[buffer.key]).toBeUndefined();

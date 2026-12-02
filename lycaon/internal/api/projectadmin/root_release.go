@@ -19,44 +19,38 @@ import (
 // attachment picture excludes what was just removed. Source snapshots and scan
 // demand for a root another project still holds are left alone.
 func (s *Roots) releaseUnattachedSourceRoots(ctx context.Context, candidates []string) {
-	if len(candidates) == 0 {
-		return
-	}
-	held, err := s.attachedRootPaths(ctx)
-	if err != nil {
-		// Retaining is recoverable; the age-based sweep reclaims later.
-		slog.WarnContext(ctx, "skip root state release; project list unavailable", "err", err)
-		return
-	}
-	roots := make([]sourcesnapshot.Root, 0, len(candidates))
 	for _, candidate := range candidates {
 		path := filepath.Clean(strings.TrimSpace(candidate))
-		if path == "" || path == "." {
+		if path == "." {
 			continue
 		}
-		if _, still := held[path]; still {
-			continue
+		if err := s.releaseUnattachedSourceRoot(ctx, path); err != nil {
+			slog.WarnContext(ctx, "release unattached source root", "err", err)
 		}
-		if err := s.ScanCadence.RetireRoot(ctx, path, s.rootStillAttached); err != nil {
-			slog.WarnContext(ctx, "retire scans for unattached root", "path", path, "err", err)
-		}
-		roots = append(roots, sourcesnapshot.Root{Path: path})
 	}
-	if len(roots) == 0 {
-		return
+}
+
+func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) error {
+	unlock, err := project.LockAttachmentPaths(ctx, path)
+	if err != nil {
+		return err
 	}
-	for _, root := range roots {
-		repochange.CloseRoot(root.Path)
-		if err := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, root.Path); err != nil {
-			slog.WarnContext(ctx, "release source catalog for unattached root", "path", root.Path, "err", err)
-		}
+	defer unlock()
+	attached, err := s.rootStillAttached(ctx, path)
+	if err != nil || attached {
+		return err
+	}
+	if err := s.ScanCadence.RetireRoot(ctx, path, s.rootStillAttached); err != nil {
+		return err
+	}
+	repochange.CloseRoot(path)
+	if err := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path); err != nil {
+		return err
 	}
 	if s.sourceWorkspace.SourceLedger == nil || s.sourceWorkspace.SourceLedger.Snapshots == nil {
-		return
+		return nil
 	}
-	if err := s.sourceWorkspace.SourceLedger.Snapshots.ReleaseRoots(ctx, roots); err != nil {
-		slog.WarnContext(ctx, "release source snapshots for unattached roots", "err", err)
-	}
+	return s.sourceWorkspace.SourceLedger.Snapshots.ReleaseRoots(ctx, []sourcesnapshot.Root{{Path: path}})
 }
 
 func (s *Roots) rootStillAttached(ctx context.Context, root string) (bool, error) {
@@ -97,6 +91,11 @@ func (s *Roots) removeRootCheckpoints(ctx context.Context, projectID, root strin
 	if err := s.RewindStore.DropRootCheckpoints(ctx, projectID, enginepaths.ProjectKey(root)); err != nil {
 		return err
 	}
+	unlock, err := project.LockAttachmentPaths(ctx, root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	held, err := s.attachedRootPaths(ctx)
 	if err != nil {
 		return err

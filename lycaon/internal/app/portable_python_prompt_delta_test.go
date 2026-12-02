@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -22,8 +23,6 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
-
-const pythonVerbatimDescription = "Run helper scripts here with the standard library and fixed packages. Run project code and tests in the project environment."
 
 type capturingLLMClient struct {
 	inner modelcall.LLMClient
@@ -128,6 +127,12 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 			appInst, err := Build(t.Context(), cfg)
 			testutil.FailErr(t, "app.Build "+variant, err)
 			t.Cleanup(func() { _ = appInst.Close() })
+			schemas, _, err := extpacks.LoadEffectiveToolSchemas(extpacks.Active())
+			testutil.FailErr(t, "load active tool schema manifest", err)
+			python, ok := schemas.ToolMeta("python")
+			if !ok || strings.TrimSpace(python.Description) == "" {
+				t.Fatal("active tool schema manifest lacks the Python description")
+			}
 
 			testdbseed.InsertProjectRoot(t, appInst.DB, testdbseed.DefaultProjectID, wsDir)
 			sess, err := appInst.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
@@ -139,7 +144,7 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: no coordinator CompletionRequest captured", variant)
 			}
-			metrics = computePromptMetrics(t, variant, req)
+			metrics = computePromptMetrics(t, variant, req, python.Description)
 		})
 		return metrics
 	}
@@ -178,6 +183,9 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 	if absent.PythonToolOffered || !absent.CommandToolOffered {
 		t.Fatalf("absent variant must omit python while keeping command: %+v", absent)
 	}
+	if offered.ToolCount != absent.ToolCount+1 || loadable.ToolCount != absent.ToolCount {
+		t.Fatalf("unexpected tool counts: offered=%d loadable=%d absent=%d", offered.ToolCount, loadable.ToolCount, absent.ToolCount)
+	}
 	if report.StandingPromptDeltaBytes != 0 {
 		t.Fatalf("standing system prompt delta (offered - absent) = %d bytes, want 0", report.StandingPromptDeltaBytes)
 	}
@@ -192,7 +200,7 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 	}
 }
 
-func computePromptMetrics(t *testing.T, variant string, req modelcall.CompletionRequest) variantPromptMetrics {
+func computePromptMetrics(t *testing.T, variant string, req modelcall.CompletionRequest, pythonDescription string) variantPromptMetrics {
 	t.Helper()
 	msgBytes, err := json.Marshal(req.Messages)
 	testutil.FailErr(t, "marshal messages "+variant, err)
@@ -233,14 +241,15 @@ func computePromptMetrics(t *testing.T, variant string, req modelcall.Completion
 			m.CommandToolOffered = true
 		}
 		if tool.Name == "python" {
+			if m.PythonToolOffered || tool.Description != pythonDescription {
+				t.Fatalf("duplicate Python tool or description differs from the active manifest: %q", tool.Description)
+			}
 			m.PythonToolOffered = true
 			if b, err := json.Marshal(tool); err == nil {
 				m.PythonToolSchemaBytes = len(b)
 			}
 		}
-		if strings.Contains(tool.Description, pythonVerbatimDescription) {
-			m.VerbatimDescriptionCount += strings.Count(tool.Description, pythonVerbatimDescription)
-		}
+		m.VerbatimDescriptionCount += strings.Count(tool.Description, pythonDescription)
 	}
 	return m
 }

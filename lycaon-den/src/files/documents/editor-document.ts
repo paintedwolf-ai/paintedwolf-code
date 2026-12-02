@@ -3,14 +3,13 @@ import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/fi
 import { LycaonApiError } from "../../api/http.ts";
 import type { EditorEditingBlock } from "./editor-draft.ts";
 import { applyFilesBufferDocumentStatus, projectFilesState, registerFilesBufferReplicaReader, suspendFilesBufferContent, type FileBuffer, type LoadedDocumentText } from "./files-buffer-state.ts";
-import { batch } from "solid-js";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "./document-residency.ts";
 import { refreshFileDocumentRetention } from "./files-document-metadata.ts";
 import { documentCommand, resumeDocumentCommands } from "./document-command.ts";
 import { refreshFilesCollaborationEpoch } from "../editor/files-editor-collaboration.ts";
 import { captureBufferViewState } from "../editor/editor-session-fidelity.ts";
 import { destroyFilesEditor, getFilesEditorView } from "../editor/files-editor-host.ts";
-import { createStore, reconcile } from "solid-js/store";
+import { createEditorDocumentRegistry } from "./editor-document-registry.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { EditorDocument, EditorDocumentEvent, SecretScreen, SecretScreenStatus, SourceEncoding } from "../../api/types.ts";
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
@@ -65,7 +64,7 @@ export type EditorDocumentState = {
 
 type Connection = { drafts: EditorDraftSource; client: () => LycaonClient | null; sessionId: () => string | undefined; workspaceId?: () => string };
 export type EditorDocumentListener = (document: EditorDocumentState) => void;
-const [documents, setDocuments] = createStore<Record<string, EditorDocumentState | undefined>>({});
+const documents = createEditorDocumentRegistry();
 const replicas = new Map<string, DocumentReplica>();
 const listeners = new Set<EditorDocumentListener>();
 const connections = new Map<string, Connection[]>();
@@ -139,11 +138,10 @@ function fromWire(wire: EditorDocument, replica?: DocumentReplica): EditorDocume
 }
 
 function note(document: EditorDocumentState): EditorDocumentState {
-  const previous = documents[document.documentId];
-  if (previous && previous.revision > document.revision) return previous;
-  setDocuments(document.documentId, reconcile(document, { key: null }));
-  for (const listener of listeners) listener(document);
-  return documents[document.documentId]!;
+  if (documents.write(document)) {
+    for (const listener of listeners) listener(document);
+  }
+  return documents.read(document.documentId) ?? document;
 }
 
 function replicaChanged(replica: DocumentReplica): void {
@@ -162,7 +160,7 @@ function replicaChanged(replica: DocumentReplica): void {
 
 export function editorReplica(documentId: string | null | undefined): DocumentReplica | undefined {
   // Reading the reactive record tracks replica replacement and release.
-  if (documentId) void documents[documentId];
+  if (documentId) void documents.read(documentId);
   const replica = documentId ? replicas.get(documentId) : undefined;
   return replica?.initialized ? replica : undefined;
 }
@@ -184,12 +182,12 @@ export async function suspendFileDocument(projectId: string, rootId: string, pat
 }
 
 export function editorDraftPersistenceError(projectId: string): string | null {
-  for (const [id, error] of errors) if (documents[id]?.projectId === projectId) return error;
+  for (const [id, error] of errors) if (documents.read(id)?.projectId === projectId) return error;
   return null;
 }
 
 export function editorDocumentScreenStatus(documentId: string | null | undefined): SecretScreenStatus | null {
-  return documentId ? documents[documentId]?.secretScreenStatus ?? null : null;
+  return documentId ? documents.read(documentId)?.secretScreenStatus ?? null : null;
 }
 
 export async function runEditorDocumentOperation<T>(documentId: string, run: () => Promise<T>): Promise<T> {
@@ -233,7 +231,7 @@ export async function resolveEditorDocument(projectId: string, buffer: EditorDra
     await evictions.get(existing.accepted.id);
     await initializing.get(existing.accepted.id);
     if (evictions.has(existing.accepted.id)) await existing.synchronize();
-    return documents[existing.accepted.id] ?? note(fromWire(existing.accepted, existing));
+    return documents.read(existing.accepted.id) ?? note(fromWire(existing.accepted, existing));
   }
   const pending = opening.get(key);
   if (pending) return pending;
@@ -410,7 +408,7 @@ export async function observeEditorDocument(projectId: string, buffer: EditorDra
   // Replica updates include the observed disk branch.
   await client.observeEditorDocument(projectId, replica.accepted.id, { client_id: clientIdentity() });
   await replica.synchronize();
-  return documents[replica.accepted.id] ?? null;
+  return documents.read(replica.accepted.id) ?? null;
 }
 
 export async function flushEditorDocumentDraft(documentId: string | null | undefined): Promise<void> {
@@ -490,7 +488,7 @@ export async function discardEditorDocument(projectId: string, buffer: EditorDra
       ...replica.authorship, client_id: clientIdentity(), operation_id: crypto.randomUUID(), expected_revision: replica.accepted.revision,
     } })));
     replica.receive(document);
-    return documents[document.id] ?? null;
+    return documents.read(document.id) ?? null;
   });
 }
 
@@ -521,15 +519,13 @@ export async function evictEditorDocument(documentId: string | null | undefined,
       if (!(await replica.suspend(() =>
         (acquisitions.get(replica.accepted.id) ?? 0) === acquired &&
         (!options.ifIdle || !documentResidency.isProtected(documentResourceKey(replica.accepted.project_id, { documentId: replica.accepted.id })))))) return false;
-      batch(() => {
-        const projectId = replica.accepted.project_id;
-        for (const buffer of Object.values(projectFilesState(projectId).byKey)) {
-          if (buffer.documentId === replica.accepted.id) suspendFilesBufferContent(projectId, buffer.key);
-        }
-        replicas.delete(replica.accepted.id);
-        for (const [key, id] of suppliedDocuments) if (id === replica.accepted.id) suppliedDocuments.delete(key);
-        setDocuments(replica.accepted.id, undefined);
-      });
+      const projectId = replica.accepted.project_id;
+      for (const buffer of Object.values(projectFilesState(projectId).byKey)) {
+        if (buffer.documentId === replica.accepted.id) suspendFilesBufferContent(projectId, buffer.key);
+      }
+      replicas.delete(replica.accepted.id);
+      for (const [key, id] of suppliedDocuments) if (id === replica.accepted.id) suppliedDocuments.delete(key);
+      documents.remove(replica.accepted.id);
       documentResidency.forget(documentResourceKey(replica.accepted.project_id, { documentId: replica.accepted.id }));
       if (!options.retainRecovery) await releaseRecoveryRetention(replica.accepted.id, replica);
       return true;
@@ -554,7 +550,7 @@ export function forgetEditorDocument(documentId: string | null | undefined): voi
   if (replica) void replica.close();
   if (documentId) {
     for (const [key, id] of suppliedDocuments) if (id === documentId) suppliedDocuments.delete(key);
-    replicas.delete(documentId); setDocuments(documentId, undefined);
+    replicas.delete(documentId); documents.remove(documentId);
   }
 }
 
@@ -566,12 +562,12 @@ export async function flushEditorDocumentOperations(): Promise<void> {
 }
 
 export function editorDocumentRevisionFor(projectId: string, rootId: string, path: string): number | null {
-  return Object.values(documents).find((d) => d?.projectId === projectId && d.rootId === rootId && d.path === path && d.pending === 0)?.revision ?? null;
+  return documents.values().find((d) => d.projectId === projectId && d.rootId === rootId && d.path === path && d.pending === 0)?.revision ?? null;
 }
 
 /** Live participant client identities for a file's document; reactive. */
 export function editorDocumentParticipantsFor(projectId: string, rootId: string, path: string): readonly string[] {
-  return Object.values(documents).find((d) => d?.projectId === projectId && d.rootId === rootId && d.path === path)?.participantIds ?? [];
+  return documents.values().find((d) => d.projectId === projectId && d.rootId === rootId && d.path === path)?.participantIds ?? [];
 }
 
 export function subscribeEditorDocuments(listener: EditorDocumentListener): () => void {
@@ -583,7 +579,7 @@ export function resetEditorDocumentsForTests(): void {
   for (const replica of replicas.values()) void replica.close();
   suppliedDocuments.clear();
   replicas.clear(); listeners.clear(); connections.clear(); retiring.clear(); opening.clear(); initializing.clear(); operationTails.clear(); errors.clear(); acquisitions.clear(); evictions.clear();
-  for (const id of Object.keys(documents)) setDocuments(id, undefined);
+  documents.clear();
   documentResidency.reset();
 }
 

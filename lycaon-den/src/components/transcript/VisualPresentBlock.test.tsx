@@ -1,6 +1,6 @@
 import { stubClient } from "../../test/client-fixture.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { Show, createSignal } from "solid-js";
+import { Show, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "../../api/types.ts";
 import { ArtifactDedupProvider } from "../../chat/visual/artifact-dedup-context.tsx";
@@ -267,7 +267,7 @@ describe("reference-as-pointer dedup", () => {
     ));
 
     await readyThumb("Enlarge visual artifact");
-    fireEvent.click(screen.getByTestId("artifact-reference-chip"));
+    flush(() => fireEvent.click(screen.getByTestId("artifact-reference-chip")));
     expect(ensureVisible).toHaveBeenCalledWith(
       expect.any(HTMLElement),
       { align: "center" },

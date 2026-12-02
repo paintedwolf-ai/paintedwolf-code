@@ -14,7 +14,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -391,5 +393,55 @@ func TestProxyMediatesLoopbackWithinTheGrantedPorts(t *testing.T) {
 	defer func() { _ = resp2.Body.Close() }()
 	if resp2.StatusCode != http.StatusForbidden {
 		t.Fatalf("port outside the grant status=%d, want 403", resp2.StatusCode)
+	}
+}
+
+func TestCommandTunnelOwnsSocketsUntilHalfClosedResponseFinishes(t *testing.T) {
+	controller := descriptors.Process()
+	before := controller.Snapshot()
+	origin, err := net.Listen("tcp4", "127.0.0.1:0")
+	testutil.FailErr(t, "listen to private origin", err)
+	defer origin.Close()
+
+	p := brokerWith(func(context.Context, string, egressproxy.Endpoint) bool { return true }, leasedPeer("cmd"))
+	p.SetLoopbackConnectAuthority(func(_ string, port uint16) bool { return int(port) == origin.Addr().(*net.TCPAddr).Port })
+	addrs, err := p.Start()
+	testutil.FailErr(t, "start proxy", err)
+	defer p.Close()
+	client, err := net.Dial("tcp", addrs.HTTP)
+	testutil.FailErr(t, "connect command", err)
+	defer client.Close()
+	testutil.FailErr(t, "set deadline", client.SetDeadline(time.Now().Add(5*time.Second)))
+	_, err = fmt.Fprintf(client, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", origin.Addr(), origin.Addr())
+	testutil.FailErr(t, "request tunnel", err)
+	reader := bufio.NewReader(client)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+	testutil.FailErr(t, "read CONNECT response", err)
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT status %d", response.StatusCode)
+	}
+	peer, err := origin.Accept()
+	testutil.FailErr(t, "accept origin", err)
+	defer peer.Close()
+	testutil.FailErr(t, "set origin deadline", peer.SetDeadline(time.Now().Add(5*time.Second)))
+	active := controller.Snapshot()
+	if active.ByClass[descriptors.Outbound]-before.ByClass[descriptors.Outbound] != 4 || active.ByClass[descriptors.Socket] <= before.ByClass[descriptors.Socket] || active.ByClass[descriptors.Control] != before.ByClass[descriptors.Control] {
+		t.Fatalf("unexpected tunnel admission: before=%v active=%v", before.ByClass, active.ByClass)
+	}
+	testutil.FailErr(t, "finish command input", client.(*net.TCPConn).CloseWrite())
+	_, err = io.ReadAll(peer)
+	testutil.FailErr(t, "origin sees end of input", err)
+	_, err = io.WriteString(peer, "complete")
+	testutil.FailErr(t, "return response after input closed", err)
+	testutil.FailErr(t, "finish origin output", peer.(*net.TCPConn).CloseWrite())
+	body, err := io.ReadAll(reader)
+	testutil.FailErr(t, "finish command response", err)
+	if string(body) != "complete" {
+		t.Fatalf("response %q", body)
+	}
+	testutil.FailErr(t, "join all broker sockets", p.Close())
+	if after := controller.Snapshot(); after.ByClass != before.ByClass {
+		t.Fatalf("tunnel retained handles: before=%v after=%v", before.ByClass, after.ByClass)
 	}
 }

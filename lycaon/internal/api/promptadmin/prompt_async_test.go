@@ -314,3 +314,16 @@ func TestShouldPublishPromptHostError(t *testing.T) {
 		t.Fatal("unexpected failures must publish host_error")
 	}
 }
+
+func TestFileLimitNoticePreservesScopeAndSuppressesPrivatePaths(t *testing.T) {
+	catalog := testUserNoticeCatalog(t)
+	for _, tc := range []struct {
+		err   error
+		scope string
+	}{{syscall.EMFILE, "Painted Wolf"}, {syscall.ENFILE, "operating system"}} {
+		host := renderPromptHostError(catalog, fmt.Errorf("open private/key/location: %w", tc.err), true)
+		if host.Code != "prompt_file_limit" || !strings.Contains(host.Message, tc.scope) || strings.Contains(host.Message, "private/") || len(host.Actions) != 1 || host.Actions[0] != wire.NoticeActionPromptKeepGoing {
+			t.Fatalf("resource notice = %+v", host)
+		}
+	}
+}

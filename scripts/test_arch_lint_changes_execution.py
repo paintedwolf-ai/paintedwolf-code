@@ -55,6 +55,7 @@ class ArchLintChangesTest(unittest.TestCase):
         (self.repo / "lycaon" / "internal" / "store").mkdir(parents=True)
         (self.repo / "lycaon-den" / "node_modules").mkdir(parents=True)
         (self.repo / "lycaon-den" / "package.json").write_text("{}")
+        (self.repo / "lycaon-den" / "bun.lock").write_text("shared lock")
         (self.repo / "fake_knip.py").write_text(FAKE_KNIP)
         (self.repo / "lycaon" / "internal" / "store" / "store.go").write_text("package store\n")
         (self.repo / "lycaon" / "go.mod").write_text("module x\n\ngo 1.22\n")
@@ -124,13 +125,17 @@ class ArchLintChangesTest(unittest.TestCase):
         self.assertEqual(arch_lint_changes.host_packages(self.repo, []), [])
 
     def test_den_changes_compare_knip_findings_with_the_base(self):
-        (self.repo / "knip.json").write_text(json.dumps({"files": ["src/old.ts"]}))
+        old_issue = {"file": "src/old.ts", "files": [{"name": "src/old.ts"}]}
+        (self.repo / "knip.json").write_text(json.dumps({"issues": [old_issue]}))
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "knip base")
         base = self.git("rev-parse", "HEAD").strip()
         (self.repo / "knip.json").write_text(json.dumps({
-            "files": ["src/old.ts", "src/new.ts"],
-            "issues": [{"file": "src/a.ts", "exports": [{"name": "helper", "line": 3}], "types": [{"name": "Shape"}]}],
+            "issues": [
+                old_issue,
+                {"file": "src/new.ts", "files": [{"name": "src/new.ts"}], "exports": [], "types": []},
+                {"file": "src/a.ts", "files": [], "exports": [{"name": "helper", "line": 3}], "types": [{"name": "Shape"}]},
+            ],
         }))
         (self.repo / "lycaon-den" / "knip.json").write_text("{}")
         scope = change_report.Scope(base, "test base", ["knip.json", "lycaon-den/src/a.ts"])
@@ -144,6 +149,32 @@ class ArchLintChangesTest(unittest.TestCase):
             ("unused-file", "lycaon-den/src/new.ts", None),
             ("unused-type", "lycaon-den/src/a.ts", 0),
         ])
+
+    def test_den_comparison_installs_the_base_lock_and_uses_the_head_analyzer(self):
+        lock = self.repo / "lycaon-den" / "bun.lock"
+        lock.write_text("base lock")
+        analyzer = self.repo / "fake_knip.py"
+        analyzer.write_text('raise SystemExit("the base must use the head analyzer")')
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base Den toolchain")
+        base = self.git("rev-parse", "HEAD").strip()
+        lock.write_text("head lock")
+        analyzer.write_text(FAKE_KNIP)
+        install = self.tmp / "install.json"
+        self.executable("bun", """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+Path(os.environ["TEST_BUN_INSTALL"]).write_text(json.dumps([sys.argv[1:], Path("bun.lock").read_text()]))
+""")
+        with mock.patch.object(arch_lint_changes, "ROOT", self.repo), mock.patch.dict(os.environ, {
+            "PATH": os.pathsep.join((str(self.tmp), os.environ["PATH"])),
+            "TEST_BUN_INSTALL": str(install),
+        }):
+            findings = arch_lint_changes.base_checks(self.repo, base, None, POLICY, self.work, go=False, den=True, refs=False)
+        self.assertEqual(findings, {})
+        self.assertEqual(json.loads(install.read_text()), [["install", "--frozen-lockfile"], "base lock"])
+        self.assertEqual(lock.read_text(), "head lock")
 
     def test_each_base_is_judged_in_a_private_tree_that_is_removed(self):
         arch_lint_changes.base_checks(self.repo, self.base, self.binary, POLICY, self.work)
@@ -184,7 +215,8 @@ class ArchLintChangesTest(unittest.TestCase):
             arch_lint_changes.target_goos(reach, "win32")
 
     def test_all_lists_every_finding_without_failing(self):
-        header, findings, failed = arch_lint_changes.everything(self.repo, POLICY, self.binary)
+        with mock.patch.object(arch_lint_changes, "ROOT", self.repo):
+            header, findings, failed = arch_lint_changes.everything(self.repo, POLICY, self.binary)
         self.assertFalse(failed)
         self.assertEqual(header, "every finding at the working tree: dead-func 1")
         self.assertEqual([f.level for f in findings], ["notice"])

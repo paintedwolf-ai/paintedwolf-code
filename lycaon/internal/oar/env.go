@@ -1,6 +1,7 @@
 package oar
 
 import (
+	"context"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -142,7 +143,7 @@ func capabilityEnvironment(cap *EngineDeclaration) (*oarcore.Environment, error)
 	return cap.Environment()
 }
 
-func evalRuleWhen(holder *evalHolder, r *Rule, gc *GuardContext) (bool, error) {
+func evalRuleWhen(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardContext) (bool, error) {
 	if r == nil {
 		return true, nil
 	}
@@ -158,10 +159,12 @@ func evalRuleWhen(holder *evalHolder, r *Rule, gc *GuardContext) (bool, error) {
 	}
 	switch {
 	case err == nil && strings.TrimSpace(r.When) != "":
-		recordRuleBranch(r.Qualified(), "when", -1, gc, ok)
-		observeRuleCondition(r.Qualified(), "when", r.When, r.document, holder, gc, ok)
+		recorder := selectRuleRecorder(ctx, ActiveRuleBranchRecorder.Load())
+		recordRuleBranch(recorder, r.Qualified(), "when", -1, gc, ok)
+		observeRuleCondition(recorder, r.Qualified(), "when", r.When, r.document, holder, gc, ok)
 	case err != nil:
-		observeRuleError(r.Qualified(), "when", r.When, strings.TrimSpace(r.OnError) != "", gc, err)
+		recorder := selectRuleRecorder(ctx, ActiveRuleBranchRecorder.Load())
+		observeRuleError(recorder, r.Qualified(), "when", r.When, strings.TrimSpace(r.OnError) != "", gc, err)
 	}
 	return ok, err
 }

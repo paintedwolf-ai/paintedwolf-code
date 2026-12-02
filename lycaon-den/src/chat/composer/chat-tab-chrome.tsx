@@ -1,7 +1,8 @@
 import {
   createContext,
   createEffect,
-  createSignal,
+  createStore,
+  snapshot,
   useContext,
   type Accessor,
   type ParentProps,
@@ -19,7 +20,7 @@ export type ChatTabChromeValue = {
   panelHeightPx: Accessor<number>;
 };
 
-const ChatTabChromeContext = createContext<ChatTabChromeValue>();
+const ChatTabChromeContext = createContext<ChatTabChromeValue | null>(null);
 
 export function useChatTabChrome(): ChatTabChromeValue {
   const ctx = useContext(ChatTabChromeContext);
@@ -34,48 +35,51 @@ type ProviderProps = ParentProps & {
 };
 
 export function ChatTabChromeProvider(props: ProviderProps) {
-  const [openTab, setOpenTab] = createSignal<TabId | null>(null);
-  const [panelRetracted, setPanelRetractedSignal] = createSignal(false);
-  const [tabRefocus, setTabRefocus] = createSignal(0);
-  const [panelHeightPx, setPanelHeightPx] = createSignal(0);
-
-  createEffect(() => {
-    props.sessionKey;
-    setOpenTab(null);
-    setPanelRetractedSignal(false);
-    setPanelHeightPx(0);
+  const [view, publish] = createStore({
+    openTab: null as TabId | null,
+    panelRetracted: false,
+    tabRefocus: 0,
+    panelHeightPx: 0,
   });
 
-  const setPanelRetracted = (retracted: boolean) => {
-    setPanelRetractedSignal(retracted);
+  const read = <Key extends keyof typeof view>(key: Key) => {
+    void view[key];
+    return snapshot(view)[key];
   };
 
-  const selectTab = (next: TabId | null) => {
-    setPanelRetractedSignal(false);
-    setOpenTab(next);
-    // Active text regions keep their caret.
-    if (
-      focusRegionContainsActive("composer") ||
-      focusRegionContainsActive("find")
-    ) {
-      return;
-    }
-    setTabRefocus((n) => n + 1);
-  };
+  createEffect(() => props.sessionKey, () => {
+    publish((draft) => {
+      draft.openTab = null;
+      draft.panelRetracted = false;
+      draft.panelHeightPx = 0;
+    });
+  });
 
   const value: ChatTabChromeValue = {
-    openTab,
-    panelRetracted,
-    tabRefocus,
-    selectTab,
-    setPanelRetracted,
-    syncPanelHeight: setPanelHeightPx,
-    panelHeightPx,
+    openTab: () => read("openTab"),
+    panelRetracted: () => read("panelRetracted"),
+    tabRefocus: () => read("tabRefocus"),
+    selectTab: (next) => {
+      // Active text regions keep their caret.
+      const refocus = !focusRegionContainsActive("composer") && !focusRegionContainsActive("find");
+      publish((draft) => {
+        draft.panelRetracted = false;
+        draft.openTab = next;
+        if (refocus) draft.tabRefocus++;
+      });
+    },
+    setPanelRetracted: (retracted) => {
+      publish((draft) => { draft.panelRetracted = retracted; });
+    },
+    syncPanelHeight: (heightPx) => {
+      publish((draft) => { draft.panelHeightPx = heightPx; });
+    },
+    panelHeightPx: () => read("panelHeightPx"),
   };
 
   return (
-    <ChatTabChromeContext.Provider value={value}>
+    <ChatTabChromeContext value={value}>
       {props.children}
-    </ChatTabChromeContext.Provider>
+    </ChatTabChromeContext>
   );
 }

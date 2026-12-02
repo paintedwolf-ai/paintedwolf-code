@@ -4,7 +4,7 @@ import { assertNamedControl } from "../../test/controls.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { QueuePopover } from "./QueuePopover.tsx";
 import type { QueueItem } from "../../api/types.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
 
 function handlers() {
@@ -46,11 +46,11 @@ describe("QueuePopover", () => {
     expect(screen.getByTestId("queue-send").hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByTestId("queue-send"));
     expect(h.onSend).not.toHaveBeenCalled();
-    setItems([item("next", "Next prompt")]);
+    flush(() => setItems([item("next", "Next prompt")]));
     expect(screen.queryByTestId("queue-pending-item")).toBeNull();
     expect(screen.getAllByText("Next prompt")).toHaveLength(1);
     expect(screen.getByTestId("queue-pill").textContent).toContain("1");
-    setPending([]);
+    flush(() => setPending([]));
     expect(screen.getByTestId("queue-item").textContent).toContain("Next prompt");
     expect(screen.getByTestId("queue-send").hasAttribute("disabled")).toBe(false);
   });
@@ -59,7 +59,7 @@ describe("QueuePopover", () => {
     render(() => (
       <QueuePopover items={[item("a", "first"), item("b", "second")]} running paused={paused} {...handlers()} />
     ));
-    fireEvent.click(assertNamedControl(at(screen.getAllByTestId("queue-edit"), 1), "button"));
+    flush(() => fireEvent.click(assertNamedControl(at(screen.getAllByTestId("queue-edit"), 1), "button")));
     expect((assertNamedControl(screen.getByTestId("queue-edit-input"), "textbox") as HTMLTextAreaElement).value).toBe("second");
   });
 
@@ -107,9 +107,9 @@ describe("QueuePopover", () => {
         {...handlers()}
       />
     ));
-    fireEvent.click(screen.getByTestId("queue-collapse"));
+    flush(() => fireEvent.click(screen.getByTestId("queue-collapse")));
     expect(screen.queryByTestId("queue-popover-card")).toBeNull();
-    fireEvent.click(screen.getByTestId("queue-pill"));
+    flush(() => fireEvent.click(screen.getByTestId("queue-pill")));
     expect(screen.getByTestId("queue-popover-card")).toBeTruthy();
   });
 
@@ -249,7 +249,7 @@ describe("QueuePopover", () => {
     const { unmount } = render(() => (
       <QueuePopover items={[item("a", "before")]} running={false} paused={false} {...h} />
     ));
-    fireEvent.click(screen.getByTestId("queue-edit"));
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     expect(h.onBeginArrange).toHaveBeenCalledOnce();
     const input = assertNamedControl(screen.getByTestId("queue-edit-input"), "textbox") as HTMLTextAreaElement;
     input.value = "after";
@@ -267,7 +267,7 @@ describe("QueuePopover", () => {
     const { unmount: unmount2 } = render(() => (
       <QueuePopover items={[item("a", "before")]} running={false} paused={false} {...h2} />
     ));
-    fireEvent.click(screen.getByTestId("queue-edit"));
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input2 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input2.value = "changed";
     fireEvent.keyDown(input2, { key: "Escape" });
@@ -279,7 +279,7 @@ describe("QueuePopover", () => {
     render(() => (
       <QueuePopover items={[item("a", "before")]} running={false} paused={false} {...h3} />
     ));
-    fireEvent.click(screen.getByTestId("queue-edit"));
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input3 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input3.value = "   ";
     fireEvent.keyDown(input3, { key: "Enter" });
@@ -312,7 +312,7 @@ describe("QueuePopover", () => {
     render(() => (
       <QueuePopover items={[item("a", "x")]} running={false} paused {...handlers()} />
     ));
-    fireEvent.click(screen.getByTestId("queue-collapse"));
+    flush(() => fireEvent.click(screen.getByTestId("queue-collapse")));
     expect(screen.getByTestId("queue-pill").querySelector(".queue-pill__paused")).toBeTruthy();
   });
 

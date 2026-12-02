@@ -37,7 +37,7 @@ export function DocumentEditGroup(props: {
           </Show>
         </span>
         <Show when={!props.related}>
-          <time class="den-file-version__when" dateTime={first().created_at}>{relativeTimeLabel(first().created_at)}</time>
+          <time class="den-file-version__when" datetime={first().created_at}>{relativeTimeLabel(first().created_at)}</time>
         </Show>
         <span class="den-disclosure-caret" aria-hidden="true" />
       </summary>
@@ -49,7 +49,7 @@ export function DocumentEditGroup(props: {
               <div class="den-file-version__edit-item den-file-version-edit-row">
                 <span class="den-file-version__copy">
                   <strong>{props.changes.length > 1 ? `Edit ${revision()}` : "Document edit"}</strong>
-                  <small><time dateTime={change.created_at}>{new Date(change.created_at).toLocaleString()}</time></small>
+                  <small><time datetime={change.created_at}>{new Date(change.created_at).toLocaleString()}</time></small>
                 </span>
                 <DenButton
                   variant="ghost"

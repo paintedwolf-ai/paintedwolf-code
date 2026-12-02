@@ -1,6 +1,7 @@
-import { For, Show, onCleanup, type JSX } from "solid-js";
+import { For, Show, onCleanup, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { SplitPane } from "../../../shared/app-state-types.ts";
-import { LAYOUT_BAND_SCALES, bindLayoutBand } from "../../layout/layout-bands.ts";
+import { LAYOUT_BAND_SCALES, createLayoutBandRef, type BandScale } from "../../layout/layout-bands.ts";
 import { WindowControls } from "./WindowControls.tsx";
 import { windowEdgeAttributes, type WindowEdgeClaim } from "./window-edges.ts";
 
@@ -42,15 +43,21 @@ export type StageSplitHostProps = {
 
 /** Split host with stable stage and chat columns. */
 export function StageSplitHost(props: StageSplitHostProps) {
+  const bindHostBand = createLayoutBandRef(LAYOUT_BAND_SCALES.stageHost);
+  let stopMeasuringHost: (() => void) | undefined;
+  onCleanup(() => stopMeasuringHost?.());
   const measureHost = (el: HTMLDivElement) => {
-    if (!props.onWidth) return;
+    bindHostBand(el);
+    stopMeasuringHost?.();
+    stopMeasuringHost = undefined;
+    if (!untrack(() => props.onWidth)) return;
     let applied: number | undefined;
     let pending: number | undefined;
     let publishFrame: number | undefined;
     const publish = (width: number) => {
       if (width === applied) return;
       applied = width;
-      props.onWidth?.(width);
+      untrack(() => props.onWidth?.(width));
     };
     const schedulePublish = (width: number) => {
       pending = width;
@@ -70,24 +77,37 @@ export function StageSplitHost(props: StageSplitHostProps) {
       schedulePublish(width);
     });
     observer.observe(el);
-    onCleanup(() => {
+    stopMeasuringHost = () => {
       observer.disconnect();
       if (publishFrame !== undefined) cancelAnimationFrame(publishFrame);
-    });
+    };
     publish(el.getBoundingClientRect().width);
   };
 
+  const columnRef = (scale: BandScale, enter: () => void) => {
+    const bindBand = createLayoutBandRef(scale);
+    let column: HTMLDivElement | undefined;
+    const detach = () => column?.removeEventListener("pointerdown", enter, true);
+    onCleanup(detach);
+    return (el: HTMLDivElement) => {
+      detach();
+      bindBand(el);
+      column = el;
+      el.addEventListener("pointerdown", enter, true);
+    };
+  };
+  const bindStage = columnRef(LAYOUT_BAND_SCALES.stageColumn, () => props.onStageEnter());
+  const bindChat = columnRef(LAYOUT_BAND_SCALES.chatColumn, () => props.onChatEnter());
+
   const stageCol = () => (
     <div
-      ref={(el) => bindLayoutBand(el, LAYOUT_BAND_SCALES.stageColumn)}
-      class="den-split-col den-split-col--stage"
-      classList={{ "den-split-col--dual": props.stageColDual }}
+      ref={bindStage}
+      class={["den-split-col den-split-col--stage", { "den-split-col--dual": props.stageColDual }]}
       data-testid="split-col-stage"
       aria-label="Stage"
-      aria-hidden={props.splitLive && props.contextHidden ? true : undefined}
+      aria-hidden={props.splitLive && props.contextHidden ? "true" : undefined}
       inert={props.splitLive && props.contextHidden ? true : undefined}
       onFocusIn={props.onStageEnter}
-      on:pointerdown={{ handleEvent: () => props.onStageEnter(), capture: true }}
     >
       {props.stageColumn}
     </div>
@@ -103,14 +123,12 @@ export function StageSplitHost(props: StageSplitHostProps) {
   // is exposed as its own named object.
   const chatCol = () => (
     <div
-      ref={(el) => bindLayoutBand(el, LAYOUT_BAND_SCALES.chatColumn)}
-      class="den-split-col den-split-col--chat"
-      classList={{ "den-split-col--dual": props.chatColDual }}
+      ref={bindChat}
+      class={["den-split-col den-split-col--chat", { "den-split-col--dual": props.chatColDual }]}
       data-testid="split-col-chat"
-      aria-hidden={chatColOut() ? true : undefined}
+      aria-hidden={chatColOut() ? "true" : undefined}
       inert={chatColOut() ? true : undefined}
       onFocusIn={props.onChatEnter}
-      on:pointerdown={{ handleEvent: () => props.onChatEnter(), capture: true }}
     >
       {props.chatColumn}
     </div>
@@ -118,19 +136,15 @@ export function StageSplitHost(props: StageSplitHostProps) {
 
   return (
     <div
-      ref={(el) => {
-        bindLayoutBand(el, LAYOUT_BAND_SCALES.stageHost);
-        measureHost(el);
-      }}
-      class="den-shell-stage-host"
-      classList={{
+      ref={measureHost}
+      class={["den-shell-stage-host", {
         "den-shell-stage-host--washed": props.washed,
         "den-shell-stage-host--split": props.splitLive,
         "den-shell-stage-host--handoff":
           !props.splitLive &&
           props.stageColumnOccupied &&
           props.chatColumnOccupied,
-      }}
+      }]}
       data-stage-leading={props.splitLive ? String(props.stageOnLeft) : undefined}
       data-context-hidden={props.splitLive && props.contextHidden ? "hidden" : undefined}
       data-conversation-hidden={conversationHidden() ?? undefined}

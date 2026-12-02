@@ -42,7 +42,7 @@ func TestOpenAIComplete(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
+	provider := newFixtureProvider(t, "test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	completion, err := provider.Complete(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})
@@ -65,7 +65,7 @@ func TestOpenAICompatibleKeylessRequestOmitsAuthorization(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider := New("local", server.URL, "", []modelinfo.Entry{{ID: "model"}})
+	provider := newFixtureProvider(t, "local", server.URL, "", []modelinfo.Entry{{ID: "model"}})
 	_, err := provider.Complete(t.Context(), modelcall.CompletionRequest{
 		Model:    "model",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
@@ -95,7 +95,7 @@ func TestOpenAIStream(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
+	provider := newFixtureProvider(t, "test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	ch, err := provider.Stream(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})
@@ -138,7 +138,7 @@ func TestOpenAIStreamReasoningFieldsCaptured(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "deepseek-r1"}})
+	provider := newFixtureProvider(t, "test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "deepseek-r1"}})
 	ch, err := provider.Stream(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "decide"}},
 	})
@@ -267,7 +267,7 @@ func TestConvertMessagesToolLoopHTTPBody(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
+	provider := newFixtureProvider(t, "test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	_, err := provider.Complete(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{
 			{Role: api.MessageRoleUser, Content: "go"},
@@ -328,7 +328,7 @@ func TestOpenAICompleteToolCalls(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
+	provider := newFixtureProvider(t, "test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	completion, err := provider.Complete(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "read"}},
 	})
@@ -395,7 +395,7 @@ func TestOpenAIStreamToolCallsAccumulated(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
+	provider := newFixtureProvider(t, "test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	ch, err := provider.Stream(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "read"}},
 	})
@@ -444,7 +444,7 @@ func TestOpenAIStreamUsageFinalChunk(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
+	provider := newFixtureProvider(t, "test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	ch, err := provider.Stream(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})
@@ -493,7 +493,7 @@ func TestOpenAIStreamUsageTrailingChunk(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
+	provider := newFixtureProvider(t, "test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	ch, err := provider.Stream(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})
@@ -535,7 +535,7 @@ func TestOpenAIStreamToolCallUsageTrailingChunk(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
+	provider := newFixtureProvider(t, "test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	ch, err := provider.Stream(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})
@@ -557,7 +557,7 @@ func TestOpenAICompleteError(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("test", mockServer.URL, "bad-key", []modelinfo.Entry{{ID: "gpt-4o"}})
+	provider := newFixtureProvider(t, "test", mockServer.URL, "bad-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	_, err := provider.Complete(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})
@@ -573,7 +573,7 @@ func TestOpenAICompleteGeminiArrayError(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	provider := New("gemini", mockServer.URL, "AQ.test", []modelinfo.Entry{{ID: "gemini-3.5-flash"}})
+	provider := newFixtureProvider(t, "gemini", mockServer.URL, "AQ.test", []modelinfo.Entry{{ID: "gemini-3.5-flash"}})
 	_, err := provider.Complete(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})
@@ -625,7 +625,7 @@ func TestEncodeOpenAIToolsUsesTrimmedFunctionRoots(t *testing.T) {
 			},
 		},
 	}
-	provider := New("openai", "https://api.openai.com/v1", "key", []modelinfo.Entry{
+	provider := newFixtureProvider(t, "openai", "https://api.openai.com/v1", "key", []modelinfo.Entry{
 		{ID: "gpt-5.6-terra"},
 	})
 	body, err := encodeChatCompletionRequest(modelcall.CompletionRequest{
@@ -692,7 +692,7 @@ func TestConvertOpenAIToolsParametersNeverNull(t *testing.T) {
 
 func TestResolveRequestControlsAppliesModelEntryControls(t *testing.T) {
 	temp := 0.6
-	provider := New("test", "http://localhost", "key", []modelinfo.Entry{
+	provider := newFixtureProvider(t, "test", "http://localhost", "key", []modelinfo.Entry{
 		{ID: "kimi-k2p6", Temperature: &temp, MaxTokens: 16384, ReasoningEffort: "low"},
 		{ID: "plain"},
 	})

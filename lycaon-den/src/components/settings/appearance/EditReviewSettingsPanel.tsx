@@ -1,5 +1,5 @@
 import { createSettingsDraft } from "../../../settings/settings-draft.ts";
-import { Index, Show, createEffect } from "solid-js";
+import { For, Show, createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ContentReviewRule } from "../../../api/types.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
@@ -62,16 +62,15 @@ export function EditReviewSettingsPanel(props: Props) {
     },
   });
 
-  createEffect(() => {
-    const review = props.settingsStore.state.review;
-    if (!review) return;
-    draftState.receive(cloneRules(review.review_paths), autoSave.runSynced);
+  createEffect(() => props.settingsStore.state.review, (review) => {
+    if (review) draftState.receive(cloneRules(review.review_paths), autoSave.runSynced);
   });
+  createEffect(
+    () => [rules(), props.settingsStore.state.review] as const,
+    () => untrack(autoSave.schedule),
+  );
 
-  createEffect(() => {
-    rules();
-    autoSave.schedule();
-  });
+  const indices = createMemo(() => Array.from({ length: rules().length }, (_, index) => index));
 
   const addRule = () => {
     setRules((prev) => [...prev, { tool: "", path: "" }]);
@@ -114,15 +113,15 @@ export function EditReviewSettingsPanel(props: Props) {
               <span />
             </div>
           </li>
-          <Index each={rules()}>
-            {(rule, index) => (
+          <For each={indices()}>
+            {(index) => (
               <li>
                 <div class="den-settings-rules-row">
                   <DenInput
                     kind="rules"
                     aria-label="Tool"
                     placeholder="any"
-                    value={rule().tool ?? ""}
+                    value={rules()[index]?.tool ?? ""}
                     onInput={(e) =>
                       updateRule(index, { tool: e.currentTarget.value })
                     }
@@ -132,7 +131,7 @@ export function EditReviewSettingsPanel(props: Props) {
                     aria-label="Path glob"
                     data-testid={`edit-review-path-${index}`}
                     placeholder="infra/**"
-                    value={rule().path}
+                    value={rules()[index]?.path ?? ""}
                     onInput={(e) =>
                       updateRule(index, { path: e.currentTarget.value })
                     }
@@ -143,7 +142,7 @@ export function EditReviewSettingsPanel(props: Props) {
                 </div>
               </li>
             )}
-          </Index>
+          </For>
         </ul>
         <div class="den-settings-actions">
           <DenButton

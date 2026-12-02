@@ -26,8 +26,10 @@ export function setStageShown(shown: boolean): void {
 export function offerViewFacet(projectId: Accessor<string | undefined>, facet: Accessor<ViewFacet | null>): void {
   const presence = useResidentPresence();
   const offer: Offer = { projectId, facet: () => (presence() === "active" && stageShown() ? facet() : null) };
-  setOffers((all) => [...all, offer]);
-  onCleanup(() => setOffers((all) => all.filter((entry) => entry !== offer)));
+  createEffect(() => offer, (entry) => {
+    setOffers((all) => [...all, entry]);
+    return () => setOffers((all) => all.filter((item) => item !== entry));
+  });
 }
 
 /** Each project's merged view; later offers fill only what earlier ones left out. */
@@ -107,12 +109,11 @@ export function startViewReporter(client: Accessor<LycaonClient | null> = () => 
     };
     window.addEventListener("pagehide", onPageHide);
     createEffect(() => {
-      visible();
-      focused();
-      for (const entry of offers()) {
-        entry.projectId();
-        entry.facet();
-      }
+      const isVisible = visible();
+      const isFocused = focused();
+      const views = composeViews(offers());
+      return { isVisible, isFocused, views };
+    }, () => {
       clearTimeout(timer);
       timer = setTimeout(() => send(false), SEND_DELAY_MS);
     });

@@ -2,7 +2,6 @@ import { settingControl, settingLabel } from "../../../settings/settings-registr
 import { ChromeDragSurface } from "../../shell/ChromeDragSurface.tsx";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { createEffect, createSignal, For, Show } from "solid-js";
-import { createStore } from "solid-js/store";
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import type { LycaonClient } from "../../../api/client.ts";
 import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-trap.ts";
@@ -50,11 +49,6 @@ export type ProviderCardDraft = WebResearchCredentialDraft & {
   error?: string;
 };
 
-type AddForm = {
-  providerId: string;
-  busy: boolean;
-};
-
 type Props = {
   client: LycaonClient;
   status: WebResearchProvidersResponse;
@@ -97,10 +91,11 @@ function credentialSlot(meta: WebResearchProviderMeta): string | undefined {
 }
 
 export function WebResearchProvidersPanel(props: Props) {
-  const [cardUI, setCardUI] = createStore<Record<string, ProviderCardDraft>>(
-    {},
-  );
-  const [form, setForm] = createStore<AddForm>({ providerId: "", busy: false });
+  const drafts = new Map<string, ProviderCardDraft>();
+  const [draftsRevision, publishDrafts] = createSignal(0);
+  const [addBusy, setAddBusy] = createSignal(false);
+  let adding = false;
+  let addPickerOpen = false;
   const [directTesting, setDirectTesting] = createSignal(false);
   const [directTestMessage, setDirectTestMessage] = createSignal<
     string | undefined
@@ -111,29 +106,24 @@ export function WebResearchProvidersPanel(props: Props) {
   let addFilterRef: HTMLInputElement | undefined;
   let addDialogRef: HTMLDivElement | undefined;
 
-  createEffect(() => {
-    for (const provider of props.status.providers) {
-      if (cardUI[provider.id] === undefined) {
-        setCardUI(provider.id, cardFromMeta(provider));
-      }
+  createEffect(() => props.status.providers, (providers) => {
+    let added = false;
+    for (const provider of providers) {
+      if (drafts.has(provider.id)) continue;
+      drafts.set(provider.id, cardFromMeta(provider));
+      added = true;
     }
+    if (added) publishDrafts((revision) => revision + 1);
   });
 
-  const card = (id: string): ProviderCardDraft => cardUI[id] ?? emptyCard();
+  const card = (id: string): ProviderCardDraft => {
+    draftsRevision();
+    return drafts.get(id) ?? emptyCard();
+  };
 
   const patchCard = (id: string, patch: Partial<ProviderCardDraft>) => {
-    if (cardUI[id] === undefined) {
-      setCardUI(id, { ...emptyCard(), ...patch });
-      return;
-    }
-    for (
-      const [key, value] of Object.entries(patch) as [
-        keyof ProviderCardDraft,
-        ProviderCardDraft[keyof ProviderCardDraft],
-      ][]
-    ) {
-      setCardUI(id, key, value);
-    }
+    drafts.set(id, { ...(drafts.get(id) ?? emptyCard()), ...patch });
+    publishDrafts((revision) => revision + 1);
   };
 
   const groups = () =>
@@ -186,40 +176,34 @@ export function WebResearchProvidersPanel(props: Props) {
   const providerCount = () => listEntries().length;
   const isEmpty = () => providerCount() === 0;
 
-  createEffect(() => {
-    const entries = listEntries();
-    const current = selectedId();
-    if (!current) return;
-    if (current === DIRECT_PROVIDER_ID) {
-      if (!directEnabled()) setSelectedId(null);
-      return;
-    }
-    if (
-      !entries.some((entry) =>
-        entry.kind === "catalog" && entry.meta.id === current
-      )
-    ) {
-      setSelectedId(null);
-    }
-  });
+  createEffect(
+    () => {
+      const selected = selectedId();
+      return selected != null && (selected === DIRECT_PROVIDER_ID
+        ? !directEnabled()
+        : !listEntries().some((entry) => entry.kind === "catalog" && entry.meta.id === selected));
+    },
+    (missing) => { if (missing) setSelectedId(null); },
+  );
 
   const closeDetail = () => {
     setSelectedId(null);
   };
 
   const closeAddDialog = () => {
+    addPickerOpen = false;
     setShowAddForm(false);
-    setForm({ providerId: "", busy: false });
     setAddQuery("");
   };
 
   createModalFocusTrap(showAddForm, () => addDialogRef, {
     onEscape: () => {
-      if (!form.busy) closeAddDialog();
+      if (!adding) closeAddDialog();
     },
   });
 
   const openAddForm = () => {
+    addPickerOpen = true;
     setAddQuery("");
     setShowAddForm(true);
   };
@@ -231,9 +215,8 @@ export function WebResearchProvidersPanel(props: Props) {
 
   const detailOpen = () => selectedId() != null;
 
-  createEffect(() => {
-    if (!showAddForm()) return;
-    queueMicrotask(() => addFilterRef?.focus());
+  createEffect(showAddForm, (open) => {
+    if (open) queueMicrotask(() => { if (addPickerOpen) addFilterRef?.focus(); });
   });
 
   const reload = async () => {
@@ -362,14 +345,19 @@ export function WebResearchProvidersPanel(props: Props) {
     await reload();
   };
 
-  const addProvider = (providerId?: string) => {
-    const id = (providerId ?? form.providerId).trim();
-    if (!id) return;
-    setForm("busy", true);
-    props.onAddProvider(id);
-    setForm({ providerId: "", busy: false });
-    setShowAddForm(false);
-    setSelectedId(id);
+  const addProvider = (providerId: string) => {
+    const id = providerId.trim();
+    if (!id || adding || !addPickerOpen) return;
+    adding = true;
+    setAddBusy(true);
+    try {
+      props.onAddProvider(id);
+      closeAddDialog();
+      setSelectedId(id);
+    } finally {
+      adding = false;
+      setAddBusy(false);
+    }
   };
 
   const extraFields = (meta: WebResearchProviderMeta) => {
@@ -384,7 +372,7 @@ export function WebResearchProvidersPanel(props: Props) {
           class="den-dialog-backdrop den-dialog-backdrop--viewport"
           data-testid="web-research-add-dialog"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !form.busy) {
+            if (e.target === e.currentTarget && !adding) {
               closeAddDialog();
             }
           }}
@@ -453,7 +441,7 @@ export function WebResearchProvidersPanel(props: Props) {
                                 type="button"
                                 class="den-dialog__row"
                                 data-testid={`web-research-add-option-${entry.id}`}
-                                disabled={form.busy}
+                                disabled={addBusy()}
                                 onClick={() => addProvider(entry.id)}
                               >
                                 <span class="den-dialog__row-title">
@@ -473,7 +461,7 @@ export function WebResearchProvidersPanel(props: Props) {
               <DenButton
                 variant="secondary"
                 compact
-                disabled={form.busy}
+                disabled={addBusy()}
                 onClick={() => closeAddDialog()}
               >
                 {WEB_RESEARCH_SETTINGS_COPY.cancel}
@@ -494,7 +482,7 @@ export function WebResearchProvidersPanel(props: Props) {
         <strong>{props.status.direct.card.label}</strong>
         <span
           class="den-settings-provider-status"
-          data-configured={props.status.direct.configured}
+          data-configured={String(props.status.direct.configured)}
         >
           {directStatusLabel(props.status.direct.configured)}
         </span>
@@ -674,7 +662,7 @@ export function WebResearchProvidersPanel(props: Props) {
                           status={
                             <span
                               class="den-settings-provider-status"
-                              data-configured={providerIsReady(meta)}
+                              data-configured={String(providerIsReady(meta))}
                             >
                               {providerStatusLabel(meta)}
                             </span>
@@ -710,7 +698,7 @@ export function WebResearchProvidersPanel(props: Props) {
                     status={
                       <span
                         class="den-settings-provider-status"
-                        data-configured={props.status.direct.configured}
+                        data-configured={String(props.status.direct.configured)}
                       >
                         {directStatusLabel(props.status.direct.configured)}
                       </span>

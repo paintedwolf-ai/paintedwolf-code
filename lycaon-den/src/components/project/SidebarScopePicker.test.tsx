@@ -1,6 +1,6 @@
 import { stubClient } from "../../test/client-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SidebarScopePicker } from "./SidebarScopePicker.tsx";
 import {
@@ -26,6 +26,11 @@ import {
   resetFirstTimeTipRequestsForTests,
 } from "../../first-time-tips/first-time-tips-service.ts";
 import { resetFirstTimeTipsPrefsForTests } from "../../settings/system/first-time-tips-prefs.ts";
+
+function clickScopeControl(element: HTMLElement): void {
+  fireEvent.click(element);
+  flush();
+}
 
 function mockClient(overrides: Partial<LycaonClient> = {}): LycaonClient {
   return stubClient({
@@ -118,7 +123,7 @@ describe("SidebarScopePicker", () => {
     const trigger = screen.getByTestId("sidebar-scope-picker");
     expect(requestedFirstTimeTips()).toContain("files-review-scope");
 
-    fireEvent.click(trigger);
+    clickScopeControl(trigger);
     expect(screen.getByTestId("sidebar-scope-picker-menu")).toBeTruthy();
   });
 
@@ -135,7 +140,7 @@ describe("SidebarScopePicker", () => {
     expect(btn.getAttribute("aria-expanded")).toBe("false");
     expect(btn.getAttribute("aria-label")).toContain("New since you looked");
     expect(screen.getByTestId("sidebar-scope-picker-eye")).toBeTruthy();
-    fireEvent.click(btn);
+    clickScopeControl(btn);
     expect(btn.getAttribute("aria-expanded")).toBe("true");
     await waitFor(() =>
       expect(screen.getByTestId("sidebar-scope-picker-menu")).toBeTruthy(),
@@ -151,6 +156,7 @@ describe("SidebarScopePicker", () => {
     expect(screen.getByTestId("sidebar-scope-opt-new")).toBeTruthy();
     expect(screen.getByTestId("sidebar-scope-opt-commit")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
+    flush();
     expect(btn.getAttribute("aria-expanded")).toBe("false");
   });
 
@@ -162,7 +168,7 @@ describe("SidebarScopePicker", () => {
         appStore={mockAppStore()}
       />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     const menu = screen.getByTestId("sidebar-scope-picker-menu");
     const ids = [...menu.querySelectorAll("[data-testid^='sidebar-scope-opt-']")]
       .map((el) => el.getAttribute("data-testid"));
@@ -183,11 +189,11 @@ describe("SidebarScopePicker", () => {
         appStore={mockAppStore()}
       />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
-    fireEvent.click(screen.getByTestId("sidebar-scope-opt-turn"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-opt-turn"));
     expect(screen.getByTestId("sidebar-scope-picker-menu")).toBeTruthy();
     expect(getSidebarScope("p1")).toEqual({ kind: "turn" });
-    fireEvent.click(screen.getByTestId("sidebar-scope-opt-new"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-opt-new"));
     expect(screen.getByTestId("sidebar-scope-picker-menu")).toBeTruthy();
     expect(getSidebarScope("p1")).toEqual({ kind: "new" });
   });
@@ -201,8 +207,8 @@ describe("SidebarScopePicker", () => {
         appStore={mockAppStore()}
       />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
-    fireEvent.click(screen.getByTestId("sidebar-scope-pin-current"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-pin-current"));
     await waitFor(() =>
       expect(client.createProjectSourcePin).toHaveBeenCalledWith("p1", {
         label: expect.stringMatching(/^Snapshot /),
@@ -233,8 +239,8 @@ describe("SidebarScopePicker", () => {
         appStore={mockAppStore()}
       />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
-    fireEvent.click(screen.getByTestId("sidebar-scope-pin-current"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-pin-current"));
     expect(await screen.findByTestId("sidebar-scope-pin-error")).toBeTruthy();
   });
 
@@ -263,12 +269,12 @@ describe("SidebarScopePicker", () => {
         appStore={mockAppStore()}
       />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     const remove = await screen.findByTestId(
       "sidebar-scope-remove-pin-pin-1",
     );
     expect(remove.getAttribute("aria-label")).toContain("Before the refactor");
-    fireEvent.click(remove);
+    clickScopeControl(remove);
 
     await waitFor(() =>
       expect(client.deleteProjectSourcePin).toHaveBeenCalledWith(
@@ -309,8 +315,8 @@ describe("SidebarScopePicker", () => {
         appStore={mockAppStore()}
       />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
-    fireEvent.click(await screen.findByTestId("sidebar-scope-remove-pin-pin-1"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(await screen.findByTestId("sidebar-scope-remove-pin-pin-1"));
 
     expect(screen.queryByTestId("sidebar-scope-opt-pin-pin-1")).toBeNull();
 
@@ -340,11 +346,11 @@ describe("SidebarScopePicker", () => {
     render(() => (
       <SidebarScopePicker projectId="p1" client={api} appStore={mockAppStore()} />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     await screen.findByTestId("sidebar-scope-opt-pin-pin-newer");
     expect(screen.queryByTestId("sidebar-scope-opt-pin-pin-older")).toBeNull();
 
-    fireEvent.click(screen.getByTestId("sidebar-scope-load-older-pins"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-load-older-pins"));
     await screen.findByTestId("sidebar-scope-opt-pin-pin-older");
     expect(screen.getByTestId("sidebar-scope-picker").getAttribute("aria-label")).toBe("Scope: Older pin");
     expect(list).toHaveBeenLastCalledWith("p1", { cursor: "next" });
@@ -361,8 +367,8 @@ describe("SidebarScopePicker", () => {
       />
     ));
     const btn = screen.getByTestId("sidebar-scope-picker");
-    fireEvent.click(btn);
-    fireEvent.click(screen.getByTestId("sidebar-scope-opt-off"));
+    clickScopeControl(btn);
+    clickScopeControl(screen.getByTestId("sidebar-scope-opt-off"));
 
     expect(isComparisonOff("p1")).toBe(true);
     expect(btn.getAttribute("aria-label")).toBe("Scope: Off");
@@ -377,7 +383,7 @@ describe("SidebarScopePicker", () => {
         .getAttribute("aria-pressed"),
     ).toBe("false");
 
-    fireEvent.click(screen.getByTestId("sidebar-scope-opt-new"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-opt-new"));
     expect(isComparisonOff("p1")).toBe(false);
     expect(btn.getAttribute("aria-label")).toBe("Scope: New since you looked");
     expect(
@@ -390,13 +396,13 @@ describe("SidebarScopePicker", () => {
     render(() => (
       <SidebarScopePicker projectId="p1" client={mockClient()} appStore={mockAppStore()} />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     const row = screen.getByTestId("sidebar-scope-mark-my-edits");
     const control = screen.getByTestId("sidebar-scope-mark-my-edits-control") as HTMLInputElement;
     expect(row.textContent?.trim()).toBe("Mark my edits");
     expect(control.checked).toBe(false);
 
-    fireEvent.click(control);
+    clickScopeControl(control);
     expect(getMarkMyEdits("p1")).toBe(true);
     expect(control.checked).toBe(true);
   });
@@ -406,7 +412,7 @@ describe("SidebarScopePicker", () => {
     render(() => (
       <SidebarScopePicker projectId="p1" client={mockClient()} appStore={mockAppStore()} />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     const control = screen.getByTestId("sidebar-scope-mark-my-edits-control") as HTMLInputElement;
     expect(control.disabled).toBe(true);
     expect(control.checked).toBe(true);
@@ -420,12 +426,12 @@ describe("SidebarScopePicker", () => {
     render(() => (
       <SidebarScopePicker projectId="p1" client={mockClient()} appStore={mockAppStore()} />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     const folded = screen.getByTestId("sidebar-scope-deleted-lines-folded");
     const inPlace = screen.getByTestId("sidebar-scope-deleted-lines-inplace");
     expect(folded.getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.click(inPlace);
+    clickScopeControl(inPlace);
     expect(getDeletedLines("p1")).toBe("inplace");
     expect(inPlace.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("sidebar-scope-deleted-lines").textContent).toContain(
@@ -442,8 +448,8 @@ describe("SidebarScopePicker", () => {
         appStore={mockAppStore(7)}
       />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
-    fireEvent.click(screen.getByTestId("sidebar-scope-opt-turn"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-opt-turn"));
     expect(getSidebarScope("p1")).toEqual({ kind: "turn" });
   });
 
@@ -456,16 +462,16 @@ describe("SidebarScopePicker", () => {
         appStore={mockAppStore(0)}
       />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     const turn = screen.getByTestId("sidebar-scope-opt-turn");
     const commit = screen.getByTestId("sidebar-scope-opt-commit");
     expect(turn.getAttribute("disabled")).toBeNull();
     expect(commit.getAttribute("disabled")).toBe("");
 
-    fireEvent.click(turn);
+    clickScopeControl(turn);
     expect(getSidebarScope("p1")).toEqual({ kind: "turn" });
 
-    fireEvent.click(commit);
+    clickScopeControl(commit);
     expect(getSidebarScope("p1")).toEqual({ kind: "turn" });
   });
 
@@ -477,7 +483,7 @@ describe("SidebarScopePicker", () => {
         appStore={mockAppStore(1, { title: "Fix auth flow" })}
       />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     expect(screen.queryByTestId("sidebar-scope-opt-session-s1")).toBeNull();
     expect(
       screen.getByTestId("sidebar-scope-picker-subject").textContent,
@@ -492,8 +498,8 @@ describe("SidebarScopePicker", () => {
         appStore={mockAppStore(3, { id: "s9", title: "Fix auth flow" })}
       />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
-    fireEvent.click(screen.getByTestId("sidebar-scope-opt-chat"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-opt-chat"));
     expect(getSidebarScope("p1")).toEqual({ kind: "session" });
     expect(
       screen.getByTestId("sidebar-scope-picker").getAttribute("aria-label"),
@@ -519,8 +525,8 @@ describe("SidebarScopePicker", () => {
     render(() => (
       <SidebarScopePicker projectId="p1" client={mockClient()} appStore={store} />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
-    fireEvent.click(screen.getByTestId("sidebar-scope-opt-turn"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-opt-turn"));
 
     setSession({ id: "s2", title: "Refactor store" });
     await waitFor(() =>
@@ -534,7 +540,7 @@ describe("SidebarScopePicker", () => {
     render(() => (
       <SidebarScopePicker projectId="p1" client={mockClient()} appStore={store} />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     expect(screen.getByTestId("sidebar-scope-opt-turn").getAttribute("disabled")).toBe("");
     expect(screen.getByTestId("sidebar-scope-opt-chat").getAttribute("disabled")).toBe("");
   });
@@ -552,7 +558,7 @@ describe("the scope picker", () => {
     render(() => (
       <SidebarScopePicker projectId="p1" client={mockClient()} appStore={mockAppStore()} />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     await waitFor(() => expect(screen.getByTestId("sidebar-scope-picker-menu")).toBeTruthy());
     expect(screen.queryByTestId("sidebar-scope-opt-step")).toBeNull();
     expect(screen.getByTestId("sidebar-scope-opt-new")).toBeTruthy();
@@ -568,7 +574,7 @@ describe("the scope picker", () => {
     render(() => (
       <SidebarScopePicker projectId="p1" client={api} appStore={mockAppStore()} />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     await screen.findByTestId("sidebar-scope-pins-load-error");
     expect(screen.queryByTestId("sidebar-scope-pins-empty")).toBeNull();
   });
@@ -577,7 +583,7 @@ describe("the scope picker", () => {
     render(() => (
       <SidebarScopePicker projectId="p1" client={mockClient()} appStore={mockAppStore()} />
     ));
-    fireEvent.click(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
     await waitFor(() => expect(screen.getByTestId("sidebar-scope-pins-empty")).toBeTruthy());
     expect(screen.queryByTestId("sidebar-scope-pins-load-error")).toBeNull();
   });

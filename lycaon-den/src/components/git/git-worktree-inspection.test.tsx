@@ -30,10 +30,10 @@ import {
   reconcileRepoWorktreeSelection,
 } from "./git-worktree-inspection.ts";
 import {
-  adoptFilesWorkspaceRoots,
   resetWorkspaceRootCheckoutsForTests,
   selectedProjectWorktreeIds,
 } from "../../files/source/files-checkout-scope.ts";
+import { adoptFilesWorkspaceRoots } from "../../files/source/adopt-files-workspace-roots.ts";
 import { openFileBufferSource } from "../../files/source/files-source-read.ts";
 import {
   configureEditorDocuments,
@@ -292,9 +292,9 @@ describe("WT05 worktree inspection UI across Git and Files", () => {
     const firstExpand = expandButtons[0];
     if (!firstExpand) throw new Error("expected expand button");
     fireEvent.click(firstExpand);
-    expect(screen.getByTestId("git-worktrees-group-project").textContent).toContain(
+    await waitFor(() => expect(screen.getByTestId("git-worktrees-group-project").textContent).toContain(
       "/repos/wt-main/app",
-    );
+    ));
 
     // Selecting the detached worktree updates display to explicit Detached HEAD (9abc123)
     const detachedBtn = screen

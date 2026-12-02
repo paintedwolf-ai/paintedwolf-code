@@ -8,8 +8,8 @@ import {
   Show,
   For,
   createEffect,
+  createMemo,
   createSignal,
-  onCleanup,
   untrack,
 } from "solid-js";
 import { createAnchoredPopoverFocus } from "../../platform/interaction/modal-focus-trap.ts";
@@ -201,7 +201,7 @@ export function ComposerStatusChips(props: Props) {
   const posture = () => approvals()?.approval_posture ?? null;
   const approvalsOff = () => approvals()?.never_ask === true;
   const approvalsLabel = () =>
-    approvalsOff() ? "Off" : postureLabel(posture() ?? undefined);
+    approvalsQuery.error() ? "Unavailable" : approvalsOff() ? "Off" : postureLabel(posture() ?? undefined);
   const postureFromProject = () =>
     approvals()?.field_sources?.approval_posture === "override";
   const approvalsRestoredByProject = () =>
@@ -251,10 +251,13 @@ export function ComposerStatusChips(props: Props) {
     if (!residentLive()) return;
     const c = client();
     const projectId = props.projectId;
-    if (!trackingOn() || !c || !projectId) return;
+    if (trackingOn() && c && projectId) return { c, projectId };
+  }, (request) => {
+    if (!request) return;
+    const { c, projectId } = request;
     let current = true;
     const device =
-      untrack(globalLimits) != null
+      untrack(globalLimits, false) != null
         ? Promise.resolve()
         : c.getLimitsSettings().then((l) => {
             if (current && props.settingsStore.state.limits == null) {
@@ -267,25 +270,25 @@ export function ComposerStatusChips(props: Props) {
     void Promise.allSettled([device, project]).then(() => {
       if (current) setLimitsSettled(true);
     });
-    onCleanup(() => {
+    return () => {
       current = false;
-    });
+    };
   });
   usePresentationParticipant(
     "session-limits",
     () => !trackingOn() || !client() || limitsSettled(),
   );
 
-  createEffect(() => {
-    if (!residentLive()) return;
+  const costRequest = createMemo(() => {
+    if (!residentLive()) return undefined;
     const sid = props.sessionId;
     const on = trackingOn();
     const c = client();
-    if (!on || !sid || !c) {
-      props.costStore.actions.clear();
-      return;
-    }
-    void props.costStore.refreshSession(c, sid);
+    return on && sid && c ? { c, sid } : null;
+  });
+  createEffect(costRequest, (request) => {
+    if (request === null) props.costStore.actions.clear();
+    if (request) void props.costStore.refreshSession(request.c, request.sid);
   });
   usePresentationParticipant("session-cost", () => {
     const sid = props.sessionId.trim();
@@ -296,14 +299,10 @@ export function ComposerStatusChips(props: Props) {
   });
 
   // Open cost popovers use the live refresh cadence.
-  createEffect(() => {
-    if (!residentLive()) return;
-    if (open() !== "cost") return;
-    const sid = props.sessionId;
-    const c = client();
-    if (!trackingOn() || !sid || !c) return;
-    void props.costStore.refreshSession(c, sid);
-    onCleanup(props.costStore.holdLiveRefresh());
+  createEffect(() => open() === "cost" ? costRequest() : undefined, (request) => {
+    if (!request) return;
+    void props.costStore.refreshSession(request.c, request.sid);
+    return props.costStore.holdLiveRefresh();
   });
 
   const ceilingReadout = () =>
@@ -318,13 +317,10 @@ export function ComposerStatusChips(props: Props) {
   const approaching = () => spendCeilingApproaching(ceilingReadout());
 
   // Close popovers when the session changes.
-  createEffect(() => {
-    props.sessionId;
-    setOpen(null);
-  });
+  createEffect(() => props.sessionId, () => { setOpen(null); });
 
-  createEffect(() => {
-    if (!residentLive()) setOpen(null);
+  createEffect(residentLive, (live) => {
+    if (!live) setOpen(null);
   });
 
   createAnchoredPopoverFocus(
@@ -349,9 +345,9 @@ export function ComposerStatusChips(props: Props) {
         data-cell="trust"
         data-testid="status-chip-trust"
         data-state={dot() ?? trustState()}
-        aria-busy={trustState() === "loading" ? true : undefined}
+        aria-busy={trustState() === "loading" ? "true" : undefined}
         aria-haspopup="dialog"
-        aria-expanded={open() === "trust"}
+        aria-expanded={open() === "trust" ? "true" : "false"}
         ref={(el) => {
           chipEls.trust = el;
         }}
@@ -369,7 +365,7 @@ export function ComposerStatusChips(props: Props) {
             data-testid="status-chip-posture"
             data-posture={approvalsOff() ? "off" : posture() ?? undefined}
             aria-haspopup="dialog"
-            aria-expanded={open() === "posture"}
+            aria-expanded={open() === "posture" ? "true" : "false"}
             ref={(el) => {
               chipEls.posture = el;
             }}
@@ -387,7 +383,7 @@ export function ComposerStatusChips(props: Props) {
             data-cell="model"
             data-testid="status-chip-model"
             aria-haspopup="dialog"
-            aria-expanded={open() === "model"}
+            aria-expanded={open() === "model" ? "true" : "false"}
             ref={(el) => {
               chipEls.model = el;
             }}
@@ -400,16 +396,15 @@ export function ComposerStatusChips(props: Props) {
       <Show when={trackingOn()}>
         <button
           type="button"
-          class="den-status-chip"
-          classList={{
+          class={["den-status-chip", {
             "den-status-chip--warn": approaching(),
-          }}
+          }]}
           data-cell="cost"
           data-testid="status-chip-cost"
           data-coverage={costView()?.coverage}
           data-ceiling-ratio={costView()?.ceiling?.ratio.toFixed(2)}
           aria-haspopup="dialog"
-          aria-expanded={open() === "cost"}
+          aria-expanded={open() === "cost" ? "true" : "false"}
           ref={(el) => {
             chipEls.cost = el;
           }}

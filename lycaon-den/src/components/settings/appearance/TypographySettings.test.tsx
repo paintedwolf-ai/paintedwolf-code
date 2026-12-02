@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { TypographySettings } from "./TypographySettings.tsx";
@@ -51,11 +52,13 @@ function stubNothingInstalled(): void {
 
 function chooseValue(testId: string, value: string): void {
   fireEvent.click(screen.getByTestId(testId));
+  flush();
   const option = screen
     .getAllByRole("option")
     .find((candidate) => candidate.getAttribute("data-value") === value);
   if (!option) throw new Error(`Missing option: ${value}`);
   fireEvent.click(option);
+  flush();
 }
 
 beforeEach(() => {
@@ -77,6 +80,7 @@ describe("TypographySettings", () => {
   it("offers every bundled family for its own role, plus system and custom", () => {
     render(() => <TypographySettings />);
     fireEvent.click(screen.getByTestId("font-select-ui"));
+    flush();
     const uiValues = screen
       .getAllByRole("option")
       .map((option) => option.getAttribute("data-value"));
@@ -89,7 +93,9 @@ describe("TypographySettings", () => {
     // Interface choices exclude code-only fonts.
     expect(uiValues).not.toContain(DEN_FONT_DEFAULTS.mono);
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    flush();
     fireEvent.click(screen.getByTestId("font-select-mono"));
+    flush();
     expect(
       screen
         .getAllByRole("option")

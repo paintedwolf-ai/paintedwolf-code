@@ -1,5 +1,6 @@
 import { documentCommand } from "../documents/document-command.ts";
-import { For, Show, createSignal, createEffect, on, onCleanup, createMemo, type JSX } from "solid-js";
+import { For, Show, createSignal, createEffect, onCleanup, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { LycaonClient } from "../../api/client.ts";
 import type { EditorDocumentChange } from "../../api/types.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
@@ -81,10 +82,10 @@ export function DocumentChangeHistory(props: DocumentHistorySource & {
     finally { if (generation === current) setWorking(false); }
   };
 
-  createEffect(on(() => [props.client, props.projectId, props.documentId] as const, () => {
+  createEffect(() => [props.client, props.projectId, props.documentId] as const, () => {
     generation++;
     setWorking(false);
-  }));
+  });
 
   const rows = createMemo(() => documentHistoryTimeline(props.rows, changes()));
   return <>

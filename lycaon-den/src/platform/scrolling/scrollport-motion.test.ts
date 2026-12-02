@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   bindScrollportNativeInput,
   requireScrollportMotionForViewport,
@@ -95,6 +95,7 @@ describe("ScrollportMotion native input", () => {
   ])("routes a filmstrip wheel ($deltaX, $deltaY) to the scrolling axis", ({ deltaX, deltaY, railReceivesInput }) => {
     stubAnimationFrames();
     const outer = createScrollportFixture();
+    document.body.appendChild(outer.host);
     const rail = document.createElement("div");
     rail.style.overflowY = "hidden";
     rail.style.overscrollBehaviorY = "auto";
@@ -103,6 +104,11 @@ describe("ScrollportMotion native input", () => {
     const nested = bindScrollportMotion(rail, rail, rail);
     const stopOuter = bindScrollportNativeInput(outer.motion);
     const stopNested = bindScrollportNativeInput(nested);
+    onTestFinished(() => {
+      stopNested();
+      stopOuter();
+      outer.host.remove();
+    });
 
     const event = wheel({ deltaX, deltaY });
     rail.dispatchEvent(event);
@@ -110,8 +116,6 @@ describe("ScrollportMotion native input", () => {
     expect(event.defaultPrevented).toBe(false);
     expect(nested.input.isDirectInputActive()).toBe(railReceivesInput);
     expect(outer.motion.input.isDirectInputActive()).toBe(!railReceivesInput);
-    stopNested();
-    stopOuter();
   });
 
   it("ignores a pinch, which zooms rather than scrolls", () => {

@@ -12,15 +12,15 @@ export function TrustReviewPage(props: { projectId: string }) {
   const trust = () => state().value;
   const review = () => trust()?.review;
   const interactive = useResidentInteractive();
-  createEffect(() => {
-    if (!interactive()) return;
-    const id = props.projectId;
-    untrack(() => {
-      const client = getLycaonClient();
-      if (client && (!trust() || trust()?.unread_count)) void openProjectTrust(client, id)
-        .catch(() => {});
-    });
-  });
+  createEffect(
+    () => interactive() ? [props.projectId, getLycaonClient()] as const : undefined,
+    (current) => {
+      if (!current) return;
+      const [id, client] = current;
+      const snapshot = untrack(trust);
+      if (client && (!snapshot || snapshot.unread_count)) void openProjectTrust(client, id).catch(() => {});
+    },
+  );
   const files = createMemo(() => (review()?.changes ?? [])
     .map(change => ({ ...change, op: change.kind === "added" ? "create" as const : change.kind === "removed" ? "delete" as const : "write" as const })));
   const groups = createMemo(() => {

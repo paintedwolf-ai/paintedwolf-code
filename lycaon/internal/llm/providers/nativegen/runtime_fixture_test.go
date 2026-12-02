@@ -41,6 +41,10 @@ func fixtureCommonPrefix(a, b []uint32) int {
 }
 
 func runtimeFixture() {
+	if len(os.Args) > 1 && os.Args[1] == "--measure-only" {
+		runtimeFixtureMeasure()
+		return
+	}
 	artifact := ""
 	for i, argument := range os.Args {
 		if argument == "--artifact-id" && i+1 < len(os.Args) {
@@ -67,8 +71,14 @@ func runtimeFixture() {
 		if json.Unmarshal(payload, &request) != nil || request.Version != protocolVersion {
 			os.Exit(2)
 		}
+		if stalled := os.Getenv("PW_NATIVEGEN_STALL_COMMAND"); stalled != "" && stalled == request.Command.Method {
+			_, _ = readProtocolFrame(os.Stdin)
+			return
+		}
 		var result map[string]any
 		switch request.Command.Method {
+		case "shutdown":
+			result = map[string]any{"kind": "shutdown"}
 		case "hello":
 			result = map[string]any{"kind": "hello", "protocol": protocolVersion, "artifact_id": artifact, "backend": "vulkan", "physical_device": map[string]string{"kind": "pci", "address": "0000:03:00.0"}}
 			if os.Getenv("PW_NATIVEGEN_TEST_BACKEND") == "mlx" {
@@ -76,7 +86,7 @@ func runtimeFixture() {
 				result["physical_device"] = map[string]string{"kind": "apple_silicon"}
 			}
 			if os.Getenv("PW_NATIVEGEN_OLD_PROTOCOL") == "1" {
-				result["protocol"] = 1
+				result["protocol"] = protocolVersion - 1
 			}
 		case "inspect":
 			plan := resourcePlan{ResidentWeightsBytes: 128 << 20, MappedPLEBytes: 2 << 30, KVCapacityBytes: 64 << 20, WorkspaceBytes: 64 << 20, DeviceReservationBytes: 256 << 20, HostReservationBytes: 768 << 20}
@@ -185,10 +195,21 @@ func runtimeFixture() {
 			os.Exit(4)
 		}
 		payload, err = json.Marshal(map[string]any{"status": "ok", "id": request.ID, "result": result})
-		if err != nil || writeProtocolFrame(os.Stdout, payload) != nil {
+		if err != nil || writeProtocolFrame(os.Stdout, payload) != nil || request.Command.Method == "shutdown" {
 			return
 		}
 	}
+}
+
+func runtimeFixtureMeasure() {
+	if marker := os.Getenv("PW_NATIVEGEN_MEASUREMENT_GATE"); marker != "" {
+		waitForMeasurementRelease(marker)
+	}
+	var render renderRequest
+	if json.NewDecoder(os.Stdin).Decode(&render) != nil {
+		os.Exit(4)
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"input_tokens": 3, "prompt_tokens": []uint32{2, 7, 8}, "checkpoint_tokens": 1})
 }
 
 func runtimeFixtureProgress(active beginRequest, method string, generated, reused int) (map[string]any, int, bool) {
@@ -225,11 +246,15 @@ func runtimeFixtureProgress(active beginRequest, method string, generated, reuse
 			stop = &value
 		}
 	}
-	if method == "advance" && (fault == "buffered_then_orphan" || fault == "buffered_then_cap") {
+	if method == "advance" && (fault == "buffered_then_orphan" || fault == "buffered_then_cap" || fault == "capped_quoted_arg") {
 		ids := []uint32{48, 500, 49, 101}
 		texts := []string{"<|tool_call>", "call:read{}", "<tool_call|>", "<channel|>"}
 		if fault == "buffered_then_cap" {
-			ids[3], texts[3] = 100, "<|channel>"
+			ids[3], texts[3] = 48, "<|tool_call>"
+		}
+		if fault == "capped_quoted_arg" {
+			ids = []uint32{48, 500, 52, 500}
+			texts = []string{"<|tool_call>", "call:read{path:", `<|"|>`, "private argument"}
 		}
 		value := ids[generated-1]
 		token, text, stop = &value, texts[generated-1], nil
@@ -237,6 +262,14 @@ func runtimeFixtureProgress(active beginRequest, method string, generated, reuse
 			value := "max_tokens"
 			stop = &value
 		}
+	}
+	// The signed tokenizer encodes "count += 1\n" as these five tokens.
+	if method == "advance" && fault == "long_source" && generated <= 5000 {
+		ids := [...]uint32{2861, 3323, 236743, 236770, 107}
+		pieces := [...]string{"count", " +=", " ", "1", "\n"}
+		index := (generated - 1) % len(ids)
+		id := ids[index]
+		token, text, stop = &id, pieces[index], nil
 	}
 	processed := reused
 	if generated > 0 {

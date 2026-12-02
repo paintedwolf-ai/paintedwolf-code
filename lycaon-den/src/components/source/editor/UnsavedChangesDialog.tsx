@@ -76,7 +76,7 @@ export function UnsavedChangesDialog(props: Props) {
         const names = () => props.fileNames ?? [];
         const body = () => multiFileDirtyDialogBody(names());
         const copy = COPY[intent];
-        const offerSave =
+        const offerSave = () =>
           (intent === "close" || intent === "editor-action" || bulk) &&
           props.canSave === true;
         return (
@@ -89,7 +89,7 @@ export function UnsavedChangesDialog(props: Props) {
             >
               <ChromeDragSurface class="den-dialog-backdrop__chrome-drag" />
               <div
-                ref={dialogEl}
+                ref={element => { dialogEl = element; }}
                 class="den-dialog"
                 role="alertdialog"
                 aria-modal="true"
@@ -154,7 +154,7 @@ export function UnsavedChangesDialog(props: Props) {
                   >
                     {copy.confirm}
                   </DenButton>
-                  <Show when={offerSave}>
+                  <Show when={offerSave()}>
                     <DenButton
                       variant="primary"
                       data-testid="editor-unsaved-save"

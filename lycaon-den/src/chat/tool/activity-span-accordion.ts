@@ -1,4 +1,4 @@
-import { createContext, createSignal, useContext, type Accessor } from "solid-js";
+import { createContext, createSignal, getOwner, useContext, type Accessor } from "solid-js";
 import { useTranscriptViewport } from "../stream/transcript-viewport.tsx";
 import { animateDisclosureHeight } from "../transcript/presentation/transcript-disclosure.tsx";
 import { isTranscriptDisclosureOpen } from "../transcript/presentation/transcript-disclosure-shell.ts";
@@ -21,18 +21,27 @@ export interface ActivitySpanAccordion {
   toggle: (key: string) => void;
 }
 
-const ActivitySpanAccordionContext = createContext<ActivitySpanAccordion>();
+const ActivitySpanAccordionContext = createContext<ActivitySpanAccordion | null>(null);
 
-export const ActivitySpanAccordionProvider = ActivitySpanAccordionContext.Provider;
+export const ActivitySpanAccordionProvider = ActivitySpanAccordionContext;
 
 export function useActivitySpanAccordion(): ActivitySpanAccordion | undefined {
-  return useContext(ActivitySpanAccordionContext);
+  return useContext(ActivitySpanAccordionContext) ?? undefined;
 }
 
 export function createActivitySpanAccordion(): ActivitySpanAccordion {
-  const viewport = useTranscriptViewport();
+  const viewport = getOwner() ? useTranscriptViewport() : undefined;
   const accordion: RowAccordion = createRowAccordion();
-  const [activeKey, setActiveKey] = createSignal<string | null>(null);
+  const [activeView, publishActiveKey] = createSignal<string | null>(null);
+  let currentKey: string | null = null;
+  const activeKey = () => {
+    void activeView();
+    return currentKey;
+  };
+  const setActiveKey = (key: string | null) => {
+    currentKey = key;
+    publishActiveKey(key);
+  };
   return {
     activeKey,
     register: (handle) =>

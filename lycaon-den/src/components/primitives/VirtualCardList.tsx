@@ -1,13 +1,15 @@
 import { observeTranscriptScrollOffset } from "../../chat/transcript/layout/transcript-virtualizer.ts";
-import { Show, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
-import { createVirtualizer, defaultRangeExtractor, observeElementRect, type Range } from "@tanstack/solid-virtual";
+import { Show, createEffect, createMemo, createSignal, onCleanup, onSettled, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { defaultRangeExtractor, observeElementRect, type Range } from "@tanstack/virtual-core";
+import { createElementVirtualizer } from "../../layout/element-virtualizer.ts";
 import { KeyedIndex } from "../keyed-index.tsx";
 import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
 import { Scrollport } from "./Scrollport.tsx";
 import { bindVirtualListFind, type VirtualListMatch } from "../../find/virtual-list-find.ts";
 import { registerFindRevealHost } from "../../find/find-reveal.ts";
 import { observeSharedContentBox } from "../../layout/shared-resize-observer.ts";
-import { TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT } from "../../chat/transcript/presentation/transcript-disclosure.tsx";
+import { TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT } from "../../chat/transcript/presentation/transcript-disclosure-shell.ts";
 
 /** Where the reader was within the list: a row's top, or the list's end when below every row. */
 type ReadingAnchor = { key: string; top: number } | { end: number };
@@ -43,22 +45,25 @@ export function VirtualCardList<T>(props: {
   search?: (item: T, query: string, sensitive: boolean, signal: AbortSignal) => Promise<VirtualListMatch[]>;
   onFindReveal?: (item: T, match: VirtualListMatch) => void;
 }) {
-  const [host, setHost] = createSignal<HTMLDivElement>();
-  const [flowHost, setFlowHost] = createSignal<HTMLDivElement>();
+  const [host, setHost] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
+  const [flowHost, setFlowHost] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
   const [focusedKey, setFocusedKey] = createSignal<string>();
   const [scrollHost, setScrollHost] = createSignal<HTMLElement>();
-  const [origin, setOrigin] = createSignal(0);
+  const [origin, setOrigin] = createSignal(0, { ownedWrite: true });
   const scrollsAncestor = () => props.scroll === "ancestor";
-  const measureOrigin = () => {
-    const element = host(), scroller = scrollHost();
-    if (!element || !scroller || !scrollsAncestor() || !element.getClientRects().length) return;
+  const measureOriginFor = (element: HTMLElement, scroller: HTMLElement) => {
+    if (!element.getClientRects().length) return;
     const top = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop;
     const next = element.getBoundingClientRect().top - top + scroller.scrollTop;
     if (next !== origin()) setOrigin(next);
   };
+  const measureOrigin = () => untrack(() => {
+    const element = host(), scroller = scrollHost();
+    if (element && scroller && scrollsAncestor()) measureOriginFor(element, scroller);
+  });
   const large = () => props.items.length > (props.threshold ?? (scrollsAncestor() ? 60 : 12));
   const keepsReadingPosition = () => scrollsAncestor() && props.keepReadingPosition === true;
-  const keys = createMemo(() => props.items.map(props.keyOf), undefined, { equals: sameKeys });
+  const keys = createMemo(() => props.items.map(props.keyOf), { equals: sameKeys });
   const estimates = createMemo(() => {
     const estimate = props.estimateSize;
     return typeof estimate === "function" ? props.items.map(estimate) : undefined;
@@ -79,7 +84,7 @@ export function VirtualCardList<T>(props: {
     return (range: Range) => [...new Set([...defaultRangeExtractor(range),...indices])].sort((a,b)=>a-b);
   });
   let deliverScrollOffset: (() => void) | undefined;
-  const virtualizer = createVirtualizer<HTMLElement, Element>({
+  const virtualizer = createElementVirtualizer<HTMLElement, Element>({
     get count() { return large() ? props.items.length : 0; },
     getScrollElement: () => scrollHost() ?? null,
     get scrollMargin() { return origin(); },
@@ -161,11 +166,13 @@ export function VirtualCardList<T>(props: {
       queueMicrotask(() => { const item = props.items[index]; if (item) props.onFindReveal?.(item, match); });
     },
   });
-  onMount(() => props.onReveal?.(key => {
-    const index = props.items.findIndex(item => props.keyOf(item) === key);
-    if (index >= 0 && large()) virtualizer.scrollToIndex(index, { align: "center" });
+  onSettled(() => untrack(() => {
+    props.onReveal?.(key => {
+      const index = props.items.findIndex(item => props.keyOf(item) === key);
+      if (index >= 0 && large()) virtualizer.scrollToIndex(index, { align: "center" });
+    });
+    return () => untrack(() => props.onReveal?.(undefined));
   }));
-  onCleanup(() => props.onReveal?.(undefined));
   // The mounted rows in document order: virtual rows carry their key, flow rows follow `shown`.
   const rowElements = (shown: readonly string[]): { key: string; element: HTMLElement }[] => {
     const flow = flowHost();
@@ -218,14 +225,11 @@ export function VirtualCardList<T>(props: {
     const offset = scrollportMotionForViewport(scroller)?.offsetY() ?? scroller.scrollTop;
     return item ? item.start - offset : undefined;
   };
-  let pendingAnchor: ReadingAnchor | undefined;
-  createComputed(on(keys, (_next, shown) => {
-    // Render effects have not applied the new rows, so the document still shows `shown`.
-    pendingAnchor = keepsReadingPosition() && shown ? captureReadingAnchor(shown) : undefined;
-  }, { defer: true }));
-  createEffect(on(keys, () => {
-    const anchor = pendingAnchor;
-    pendingAnchor = undefined;
+  createEffect<{ shown: readonly string[]; anchor?: ReadingAnchor }>((previous) => ({
+    shown: keys(),
+    // The compute phase still sees the rows from the previous render.
+    anchor: previous && untrack(() => keepsReadingPosition() ? captureReadingAnchor(previous.shown) : undefined),
+  }), ({ anchor }) => untrack(() => {
     const scroller = scrollHost();
     const motion = scroller ? scrollportMotionForViewport(scroller) : undefined;
     if (!anchor || !scroller || !motion) return;
@@ -235,66 +239,86 @@ export function VirtualCardList<T>(props: {
     motion.shiftContent(top - before, motion.offsetY());
     // Mount the range at the carried offset before the frame paints.
     deliverScrollOffset?.();
-  }, { defer: true }));
-  createEffect(() => {
-    const element = host(); if (!element) return;
-    if (scrollsAncestor()) {
-      let ancestor = element.parentElement;
-      while (ancestor && !/(auto|scroll)/.test(getComputedStyle(ancestor).overflowY)) ancestor = ancestor.parentElement;
-      setScrollHost(ancestor ?? document.scrollingElement as HTMLElement);
-      measureOrigin();
-      const cleanups: (() => void)[] = [];
-      cleanups.push(observeSharedContentBox(element, measureOrigin));
-      element.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, measureOrigin);
-      cleanups.push(() => element.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, measureOrigin));
-      for (let parent: HTMLElement | null = element; parent; parent = parent.parentElement) {
-        cleanups.push(observeSharedContentBox(parent, measureOrigin));
-        parent.addEventListener("toggle", measureOrigin);
-        parent.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, measureOrigin);
-        const observed = parent;
-        cleanups.push(() => {
-          observed.removeEventListener("toggle", measureOrigin);
-          observed.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, measureOrigin);
-        });
-        if (parent === scrollHost()) break;
-      }
-      queueMicrotask(measureOrigin);
-      const frame = requestAnimationFrame(measureOrigin);
-      cleanups.push(() => cancelAnimationFrame(frame));
-      onCleanup(() => { cleanups.forEach(stop => stop()); setScrollHost(undefined); });
+  }));
+  createEffect(() => ({ element: host(), ancestor: scrollsAncestor() }), ({ element, ancestor }) => {
+    if (!element) { setScrollHost(undefined); return; }
+    if (!ancestor) {
+      setScrollHost(element);
       return;
     }
-    setScrollHost(element);
-    onCleanup(() => setScrollHost(undefined));
+    let scroller = element.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    const viewport = scroller ?? document.scrollingElement as HTMLElement | null;
+    setScrollHost(viewport ?? undefined);
+    if (!viewport) return;
+    let active = true;
+    const measure = () => untrack(() => {
+      if (active) measureOriginFor(element, viewport);
+    });
+    measure();
+    const cleanups: (() => void)[] = [];
+    for (let parent: HTMLElement | null = element; parent; parent = parent.parentElement) {
+      cleanups.push(observeSharedContentBox(parent, measure));
+      parent.addEventListener("toggle", measure);
+      parent.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, measure);
+      const observed = parent;
+      cleanups.push(() => {
+        observed.removeEventListener("toggle", measure);
+        observed.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, measure);
+      });
+      if (parent === viewport) break;
+    }
+    queueMicrotask(measure);
+    const frame = requestAnimationFrame(measure);
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      for (const stop of cleanups) stop();
+    };
   });
-  const trackHost = (element: HTMLDivElement) => { setHost(element); onCleanup(() => setHost(undefined)); };
-  const trackFlowHost = (element: HTMLDivElement) => {
-    setFlowHost(element); setHost(element);
-    onCleanup(() => { setFlowHost(undefined); setHost(undefined); });
+  const createHostRef = (flow = false) => {
+    let attached: HTMLDivElement | undefined;
+    onCleanup(() => {
+      if (!attached) return;
+      setHost(current => current === attached ? undefined : current);
+      if (flow) setFlowHost(current => current === attached ? undefined : current);
+    });
+    return (element: HTMLDivElement) => {
+      attached = element;
+      setHost(element);
+      if (flow) setFlowHost(element);
+    };
   };
   const flowRows = () => <KeyedIndex each={props.items} keyOf={props.keyOf}>{props.children}</KeyedIndex>;
   const VirtualRow = (rowProps: { row: () => ReturnType<typeof rows>[number] }) => {
     const row = rowProps.row;
     // Position updates leave the row's content memo unchanged.
     const value = createMemo(() => row().value);
+    let element: HTMLDivElement | undefined;
+    onSettled(() => {
+      const mounted = element;
+      if (!mounted) return;
+      const stop = observeSharedContentBox(mounted, box => {
+        const height = box.borderHeight ?? box.height;
+        if (height > 0) {
+          virtualizer.resizeItem(row().item.index, height);
+          props.onMeasure?.(value(), mounted);
+        }
+      });
+      const unregister = untrack(() => props.externalFind && !props.externalFind(value())
+        ? registerFindRevealHost({
+          id: `virtual-row:${crypto.randomUUID()}`, hostEl: () => mounted, ownsCorpus: true,
+          isCollapsed: () => false, revealForFind: () => () => {}, remoteMatches: () => [],
+        })
+        : undefined);
+      return () => { stop(); unregister?.(); };
+    });
     return <div
       data-index={row().item.index}
       data-virtual-key={row().key}
       onFocusIn={() => setFocusedKey(row().key)}
       onFocusOut={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedKey(undefined); }}
-      ref={element => {
-        // Observer measurements avoid forcing layout during mounting.
-        onMount(() => {
-          onCleanup(observeSharedContentBox(element,box=>{
-            const height=box.borderHeight ?? box.height;
-            if(height>0) { virtualizer.resizeItem(row().item.index,height); props.onMeasure?.(value(), element); }
-          }));
-        });
-        if (props.externalFind && !props.externalFind(value())) onCleanup(registerFindRevealHost({
-          id: `virtual-row:${crypto.randomUUID()}`, hostEl: () => element, ownsCorpus: true,
-          isCollapsed: () => false, revealForFind: () => () => {}, remoteMatches: () => [],
-        }));
-      }}
+      ref={mounted => { element = mounted; }}
       style={{ position: "absolute", top: "0", width: "100%", transform: `translateY(${row().item.start - origin()}px)` }}>
       {props.children(value)}
     </div>;
@@ -303,22 +327,32 @@ export function VirtualCardList<T>(props: {
     <KeyedIndex each={rows()} keyOf={row => row.key}>{row => <VirtualRow row={row} />}</KeyedIndex>
   );
   const extentStyle = () => ({ height: `${virtualizer.getTotalSize()}px`, position: "relative" as const });
+  const AnchoredFlow = () => {
+    const track = createHostRef(true);
+    return <div ref={track} style={{ display: "contents" }}>{flowRows()}</div>;
+  };
+  const BoundedScrollport = () => {
+    const track = createHostRef();
+    return <Scrollport style={{ height: "min(26rem, 50vh)" }} viewportRef={track}
+      viewport={{ "aria-label": props.label, tabindex: 0, "data-testid": "virtual-card-list", style: { "overflow-anchor": "none" } }}
+      content={{ get style() { return extentStyle(); } }}>
+      {renderedRows()}
+    </Scrollport>;
+  };
+  const AncestorList = () => {
+    const track = createHostRef();
+    return <div ref={track} aria-label={props.label} data-testid="virtual-card-list"
+      style={{ "overflow-anchor": "none", position: "relative" }}>
+      <div style={extentStyle()}>{renderedRows()}</div>
+    </div>;
+  };
   return <Show when={large()} fallback={
     <Show when={keepsReadingPosition()} fallback={flowRows()}>
-      <div ref={trackFlowHost} style={{ display: "contents" }}>{flowRows()}</div>
+      <AnchoredFlow />
     </Show>
   }>
-    <Show when={scrollsAncestor()} fallback={
-      <Scrollport style={{ height: "min(26rem, 50vh)" }} viewportRef={trackHost}
-        viewport={{ "aria-label": props.label, tabIndex: 0, "data-testid": "virtual-card-list", style: { "overflow-anchor": "none" } }}
-        content={{ get style() { return extentStyle(); } }}>
-        {renderedRows()}
-      </Scrollport>
-    }>
-      <div ref={trackHost} aria-label={props.label} data-testid="virtual-card-list"
-        style={{ "overflow-anchor": "none", position: "relative" }}>
-        <div style={extentStyle()}>{renderedRows()}</div>
-      </div>
+    <Show when={scrollsAncestor()} fallback={<BoundedScrollport />}>
+      <AncestorList />
     </Show>
   </Show>;
 }

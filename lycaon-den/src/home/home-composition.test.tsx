@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { expect, it, vi } from "vitest";
 import { createHomeComposition } from "./home-composition.ts";
 import type { CompositionRecord } from "./launch/home-launch-model.ts";
@@ -36,7 +36,7 @@ it("restores saved attachments and persists the next edit as the same compositio
       id: saved.id, text: "Updated after restart", mode: "agent",
     }));
 
-    const frozen = composition.take();
+    const frozen = flush(composition.take);
     expect(frozen).toMatchObject({ compositionId: saved.id, text: "Updated after restart" });
     expect(frozen.attachments).toHaveLength(4);
     expect(composition.id()).not.toBe(saved.id);

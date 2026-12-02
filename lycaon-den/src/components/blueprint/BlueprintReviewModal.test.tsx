@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -156,7 +157,7 @@ describe("BlueprintReviewModal", () => {
     const input = (await screen.findByTestId(
       "blueprint-review-changes-input",
     )) as HTMLTextAreaElement;
-    fireEvent.input(input, { target: { value: "Tighten the rollout" } });
+    flush(() => fireEvent.input(input, { target: { value: "Tighten the rollout" } }));
     screen.getByTestId("blueprint-review-changes-send").click();
     await waitFor(() =>
       expect(onRequestChanges).toHaveBeenCalledWith("Tighten the rollout"),
@@ -169,7 +170,7 @@ describe("BlueprintReviewModal", () => {
     const input = (await screen.findByTestId(
       "blueprint-review-changes-input",
     )) as HTMLTextAreaElement;
-    fireEvent.input(input, { target: { value: "Do not lose this" } });
+    flush(() => fireEvent.input(input, { target: { value: "Do not lose this" } }));
     screen.getByTestId("blueprint-review-changes-send").click();
     await waitFor(() => expect(input.value).toBe("Do not lose this"));
     expect(screen.getByTestId("blueprint-review-changes-form")).toBeTruthy();

@@ -1,4 +1,4 @@
-import { createStore } from "solid-js/store";
+import { createStore } from "solid-js";
 import type { SidecarConnectionStatus } from "../platform/connection/backend.ts";
 import { persistAppStateInBackground } from "./app-state-background-write.ts";
 
@@ -40,14 +40,45 @@ function persistLastActiveProject(projectId: string | undefined): void {
 }
 
 export function createShellStore(initialConnection: SidecarConnectionStatus) {
-  const [state, setState] = createStore<ShellStoreState>({
+  let current: ShellStoreState = {
     connection: initialConnection,
     activeProjectId: null,
     foreground: null,
     launch: null,
     opening: null,
-  });
+  };
+  const [published, publish] = createStore({ ...current });
+  const state: ShellStoreState = {
+    get connection() {
+      void published.connection;
+      return current.connection;
+    },
+    get activeProjectId() {
+      void published.activeProjectId;
+      return current.activeProjectId;
+    },
+    get foreground() {
+      void published.foreground;
+      return current.foreground;
+    },
+    get launch() {
+      void published.launch;
+      return current.launch;
+    },
+    get opening() {
+      void published.opening;
+      return current.opening;
+    },
+  };
   let openingTokens = 0;
+
+  function setState(patch: Partial<ShellStoreState>) {
+    // Navigation guards and callers read the new state before Solid flushes effects.
+    current = { ...current, ...patch };
+    publish((draft) => {
+      Object.assign(draft, patch);
+    });
+  }
 
   function clearToHome() {
     setState({
@@ -62,7 +93,7 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
   return {
     state,
     setConnection(connection: SidecarConnectionStatus) {
-      setState("connection", connection);
+      setState({ connection });
     },
     beginStageSwitch(opts: { projectId: string; kind: SwitchKind }) {
       if (opts.kind === "cross-project") {
@@ -96,7 +127,7 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
     },
     /** Returns home only if the token matches the current open. */
     abandonWorkspaceOpening(token: number) {
-      if (state.opening?.token !== token) return;
+      if (current.opening?.token !== token) return;
       clearToHome();
     },
     /** Shows a Home launch as the foreground conversation. */
@@ -110,8 +141,8 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
     },
     /** Leaves a launch for Home unless navigation already moved elsewhere. */
     closeLaunch(launchId: string) {
-      if (state.launch?.launchId !== launchId) return;
-      setState("launch", null);
+      if (current.launch?.launchId !== launchId) return;
+      setState({ launch: null });
     },
     commitStageScope(opts: {
       projectId: string;
@@ -132,13 +163,13 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
     },
     clearToHome,
     evictConversation(projectId: string, sessionId: string) {
-      const fg = state.foreground;
+      const fg = current.foreground;
       if (fg?.projectId === projectId && fg.sessionId === sessionId) {
-        setState("foreground", null);
+        setState({ foreground: null });
       }
     },
     evictProjectConversations(projectId: string) {
-      if (state.activeProjectId === projectId) {
+      if (current.activeProjectId === projectId) {
         clearToHome();
       }
     },

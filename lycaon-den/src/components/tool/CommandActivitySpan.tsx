@@ -35,9 +35,10 @@ export function CommandActivitySpan(props: CommandActivitySpanProps) {
     const project = props.sessionId ? createCommandActivityProjection(commandActivityMemoryFor(props.sessionId)) : privateProject;
     return foldActionEntries(project(props.entries, snapshots));
   });
-  createEffect(() => {
-    noteActivitySpanRowWithdrawals(props.sessionId ?? privateScope, props.entries, entries());
-  });
+  createEffect(
+    () => ({ scope: props.sessionId ?? privateScope, original: props.entries, projected: entries() }),
+    ({ scope, original, projected }) => { noteActivitySpanRowWithdrawals(scope, original, projected); },
+  );
   const label = () => commandActivityHeadline(entries(), props.label);
   const waitCount = () =>
     props.entries.filter((entry) => entry.kind === "tool" && entry.part.tool.toLowerCase() === "wait").length;

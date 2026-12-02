@@ -1,4 +1,4 @@
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { CodeScan, FindingLedgerEntry, ProjectRoot, SecurityFinding } from "../../api/types.ts";
@@ -121,6 +121,7 @@ describe("useSecurityFindingsActions", () => {
       expect(onOpenRuns).toHaveBeenCalledOnce();
 
       setIsLedger(false);
+      flush();
       for (const item of actions.overflowItems()) {
         if ("onSelect" in item) item.onSelect?.();
       }

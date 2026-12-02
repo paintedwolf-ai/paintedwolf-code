@@ -1,22 +1,32 @@
-import { batch, createSignal, untrack } from "solid-js";
+import { createSignal } from "solid-js";
 
 /** A JSON settings draft advances its baseline without replacing unacknowledged edits. */
 export function createSettingsDraft<T>(initial: T) {
-  const [value, set] = createSignal(initial);
-  const [baseline, setBaseline] = createSignal(JSON.stringify(initial));
-  const dirty = () => JSON.stringify(value()) !== baseline();
+  let current = { value: initial, baseline: JSON.stringify(initial) };
+  const [state, setState] = createSignal(current);
+  const publish = (next: typeof current) => {
+    current = next;
+    setState(next);
+  };
   return {
-    value,
-    set,
-    dirty,
+    value: () => state().value,
+    set(next: T | ((previous: T) => T)) {
+      const value = typeof next === "function"
+        ? (next as (previous: T) => T)(current.value)
+        : next;
+      publish({ ...current, value });
+    },
+    dirty: () => {
+      const snapshot = state();
+      return JSON.stringify(snapshot.value) !== snapshot.baseline;
+    },
     receive(next: T, synchronize: (apply: () => void) => void) {
-      const encoded = JSON.stringify(next);
-      const apply = () => batch(() => {
-        setBaseline(encoded);
-        set(() => JSON.parse(encoded) as T);
-      });
-      if (untrack(dirty)) setBaseline(encoded);
-      else synchronize(apply);
+      const baseline = JSON.stringify(next);
+      if (JSON.stringify(current.value) !== current.baseline) {
+        publish({ ...current, baseline });
+      } else {
+        synchronize(() => publish({ value: JSON.parse(baseline) as T, baseline }));
+      }
     },
   };
 }

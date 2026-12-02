@@ -1,5 +1,5 @@
 import { createSearchRefresh } from "../../search/search-refresh.ts";
-import { createEffect, batch, createSignal, on } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 import type { SearchReplacePreviewRequest, SearchReplacePreviewResponse } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -42,6 +42,7 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
   const [replaceSummary, setReplaceSummary] =
     createSignal<ReplaceApplySummary | null>(null);
 
+  let applying = false;
   let replaceGeneration = 0;
   let replaceController: AbortController | undefined;
   const replaceRefresh = createSearchRefresh();
@@ -61,7 +62,7 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
     setPreviewNotice("Preview preparation cancelled.");
   };
   const runReplacePreview = async () => {
-    if (replaceApplying() || !residentLive()) return;
+    if (applying || !residentLive()) return;
     clearTimeout(previewTimer);
     replaceController?.abort();
     const controller = new AbortController();
@@ -101,19 +102,17 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
       setPreviewPreparing(false);
       setPreviewNotice("");
       // Preserve curated hunks across preview refreshes.
-      batch(() => {
-        setReplaceSelection(
-          reconcileReplaceSelection(
-            replaceSelection(),
-            replacePreview()?.files ?? [],
-            result.files ?? [],
-          ),
-        );
-        setReplacePreview(result);
-        setReviewedRequest({ key, request });
-        setReplaceSummary(null);
-        setPreviewLint(null);
-      });
+      setReplaceSelection(
+        reconcileReplaceSelection(
+          replaceSelection(),
+          replacePreview()?.files ?? [],
+          result.files ?? [],
+        ),
+      );
+      setReplacePreview(result);
+      setReviewedRequest({ key, request });
+      setReplaceSummary(null);
+      setPreviewLint(null);
     } catch (err) {
       if (!current()) return;
       replaceRefresh.reset();
@@ -145,10 +144,11 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
     const client = getLycaonClient();
     const projectId = originProjectId();
     const reviewed = reviewedRequest();
-    if (!client || !projectId || files.length === 0 || replaceApplying() || !reviewed || !previewCurrent()) return;
+    if (!client || !projectId || files.length === 0 || applying || !reviewed || !previewCurrent()) return;
     const appliedRenameFrom = renameFrom();
     replaceGeneration += 1;
     setReviewedRequest(null);
+    applying = true;
     setReplaceApplying(true);
     let confirmed = false;
     try {
@@ -191,21 +191,21 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
         reportError(err);
       }
     } finally {
+      applying = false;
       setReplaceApplying(false);
       if (!confirmed || reviewed.key !== previewRequestKey()) schedulePreview();
     }
   };
 
   const observePreviewChanges = () => {
-    createEffect(
-      on(previewRequestKey, () => {
-        stopPreview();
-        setReviewedRequest(null);
-        setPreviewNotice("");
-        if (!replaceMode()) return;
-        schedulePreview();
-      }),
-    );
+    createEffect(previewRequestKey, () => {
+      stopPreview();
+      setReviewedRequest(null);
+      setPreviewNotice("");
+      untrack(() => {
+        if (replaceMode()) schedulePreview();
+      }, false);
+    });
   };
   return { replacePreview, setReplacePreview, reviewedRequest, replaceSelection, setReplaceSelection,
     replaceApplying, replaceSummary, setReplaceSummary, previewPreparing, previewNotice,

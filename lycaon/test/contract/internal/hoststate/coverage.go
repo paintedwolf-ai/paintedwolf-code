@@ -217,7 +217,11 @@ func NewCoverageTracker() *CoverageTracker {
 			Hits:           map[string]*pongoplain.BranchHit{},
 			SelectRecorder: scopedTemplateRecorder,
 		},
-		ruleRec:           &oar.RuleBranchRecorder{Hits: map[string]*oar.RuleBranchHit{}},
+		ruleRec: &oar.RuleBranchRecorder{
+			Hits:            map[string]*oar.RuleBranchHit{},
+			SelectRecorder:  scopedRuleRecorder,
+			SelectNextSteps: scopedNextStepObserver,
+		},
 		templateSpecs:     make(map[string][]pongoplain.BranchSpec),
 		inlineOwners:      make(map[string]string),
 		ruleSpecs:         make(map[string][]discoveredRuleBranch),

@@ -35,11 +35,38 @@ export function createProjectOpening(options: {
   let pendingClonedProjectId: string | null = null;
   onCleanup(() => { disposed = true; folderRequest += 1; });
   const [cloneOpen, setCloneOpen] = createSignal(false);
-  const [cloneBusy, setCloneBusy] = createSignal(false);
+  let cloning = false;
+  const [publishedCloneBusy, publishCloneBusy] = createSignal(false);
+  const cloneBusy = () => {
+    publishedCloneBusy();
+    return cloning;
+  };
+  const setCloneBusy = (next: boolean) => {
+    cloning = next;
+    publishCloneBusy(next);
+  };
   const [cloneError, setCloneError] = createSignal<string | null>(null);
-  const [openFolderPath, setOpenFolderPath] = createSignal<string | null>(null);
-  const [openFolderDetect, setOpenFolderDetect] = createSignal<FolderDetect | null>(null);
-  const [openFolderBusy, setOpenFolderBusy] = createSignal(false);
+  // Dialog actions use the current request state before a reactive paint.
+  let folder: { path: string | null; detect: FolderDetect | null; busy: boolean } = {
+    path: null, detect: null, busy: false,
+  };
+  const [folderRevision, reviseFolder] = createSignal(0);
+  const updateFolder = (patch: Partial<typeof folder>) => {
+    folder = { ...folder, ...patch };
+    reviseFolder((previous) => previous + 1);
+  };
+  const openFolderPath = () => {
+    folderRevision();
+    return folder.path;
+  };
+  const openFolderDetect = () => {
+    folderRevision();
+    return folder.detect;
+  };
+  const openFolderBusy = () => {
+    folderRevision();
+    return folder.busy;
+  };
   const applyOpenFolderChoice = async (projectId: string, choice: OpenFolderChoice) => {
     const client = getLycaonClient();
     if (!client || choice.installIds.length === 0) return;
@@ -143,8 +170,7 @@ export function createProjectOpening(options: {
     }
     // A newer folder pick supersedes this request.
     pendingClonedProjectId = null;
-    setOpenFolderPath(null);
-    setOpenFolderDetect(null);
+    updateFolder({ path: null, detect: null });
 
     let detect: FolderDetect;
     try {
@@ -167,12 +193,12 @@ export function createProjectOpening(options: {
             : {}),
         }
       : detect;
-    setOpenFolderDetect(effectiveDetect);
+    updateFolder({ detect: effectiveDetect });
     if (
       detectedFolderProjects(effectiveDetect).length > 0 ||
       hasInstallableExtensionSuggestions(effectiveDetect.extension_suggestions)
     ) {
-      setOpenFolderPath(path);
+      updateFolder({ path });
       return;
     }
     try {
@@ -180,29 +206,28 @@ export function createProjectOpening(options: {
     } catch {
       // The callee reports this failure.
     } finally {
-      if (isCurrent()) setOpenFolderDetect(null);
+      if (isCurrent()) updateFolder({ detect: null });
     }
   };
 
   const confirmOpenFolder = async (choice: OpenFolderChoice) => {
-    const path = openFolderDetect()?.path ?? openFolderPath();
-    if (!path || openFolderDetect() == null) return;
+    const path = folder.detect?.path ?? folder.path;
+    if (!path || !folder.detect || folder.busy) return;
     const clonedId = pendingClonedProjectId;
     const effectiveChoice: OpenFolderChoice =
       clonedId != null
         ? { ...choice, projectId: clonedId }
         : choice;
-    setOpenFolderBusy(true);
+    updateFolder({ busy: true });
     try {
       await openFolderAsProject(path, effectiveChoice, () => {
         pendingClonedProjectId = null;
-        setOpenFolderPath(null);
-        setOpenFolderDetect(null);
+        updateFolder({ path: null, detect: null });
       });
     } catch {
       // The inner operation reported the error.
     } finally {
-      setOpenFolderBusy(false);
+      updateFolder({ busy: false });
     }
   };
 
@@ -211,8 +236,7 @@ export function createProjectOpening(options: {
     folderRequest += 1;
     const clonedId = pendingClonedProjectId;
     pendingClonedProjectId = null;
-    setOpenFolderPath(null);
-    setOpenFolderDetect(null);
+    updateFolder({ path: null, detect: null });
     // Closing skips installs for an already cloned project.
     if (clonedId && options.projects.byId(clonedId)) {
       options.showProjects();
@@ -252,20 +276,22 @@ export function createProjectOpening(options: {
         project.roots?.find((r) => r.is_primary)?.path ??
         project.roots?.[0]?.path;
       if (root) {
-        setOpenFolderDetect(null);
+        updateFolder({ detect: null });
         try {
           const detect = await client.detectFolder(root);
           if (!current()) return;
           if (hasInstallableExtensionSuggestions(detect.extension_suggestions)) {
             // The setup sheet completes this project open.
             pendingClonedProjectId = project.id;
-            setOpenFolderDetect({
-              path: detect.path,
-              ...(detect.extension_suggestions
-                ? { extension_suggestions: detect.extension_suggestions }
-                : {}),
+            updateFolder({
+              path: root,
+              detect: {
+                path: detect.path,
+                ...(detect.extension_suggestions
+                  ? { extension_suggestions: detect.extension_suggestions }
+                  : {}),
+              },
             });
-            setOpenFolderPath(root);
             return;
           }
         } catch {
@@ -273,8 +299,7 @@ export function createProjectOpening(options: {
         }
         if (!current()) return;
         pendingClonedProjectId = null;
-        setOpenFolderPath(null);
-        setOpenFolderDetect(null);
+        updateFolder({ path: null, detect: null });
       }
       options.showProjects();
       await options.startSession(

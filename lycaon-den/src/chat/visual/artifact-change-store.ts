@@ -1,7 +1,7 @@
 import { createEffect, createSignal } from "solid-js";
 import type { ArtifactEvent } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import { invalidateVisualArtifactSrc } from "./visual-artifact-src.ts";
+import { invalidateVisualArtifactSrc } from "./visual-artifact-cache.ts";
 import { invalidateFrameArchive } from "./frame-archive-cache.ts";
 
 export type ArtifactChangeDetail =
@@ -38,16 +38,14 @@ function rememberDeletion(artifactId: string): void {
   if (!id) return;
   lastHashByArtifact.delete(id);
   invalidateArtifactCaches(id);
-  if (deletedIds().has(id)) return;
-  setDeletedIds((current) => new Set([...current, id]));
+  setDeletedIds((current) => current.has(id) ? current : new Set([...current, id]));
 }
 
 /** Tombstone errors from direct fetches update deletion state across views. */
 export function useArtifactDeletion(artifactId: () => string, error: () => unknown): void {
-  createEffect(() => {
-    const failure = error();
+  createEffect(() => [artifactId(), error()] as const, ([id, failure]) => {
     if (failure instanceof LycaonApiError && failure.code === "artifact_deleted") {
-      rememberDeletion(artifactId());
+      rememberDeletion(id);
     }
   });
 }

@@ -15,7 +15,7 @@ describe("open destinations interaction", () => {
     const button = screen.getByTestId("open-in-button");
     fireEvent.click(button);
     setPath("/repo/second.ts");
-    fireEvent.click(screen.getByTestId("open-in-editor"));
+    fireEvent.click(await screen.findByTestId("open-in-editor"));
     await waitFor(() => expect(editor).toHaveBeenCalledWith(expect.objectContaining({ absolutePath: "/repo/first.ts" })));
     expect(screen.queryByTestId("context-menu")).toBeNull();
   });

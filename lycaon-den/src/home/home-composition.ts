@@ -1,4 +1,4 @@
-import { batch, createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 import type { SessionMode } from "../api/types.ts";
 import { afterPaint } from "../ui/surface-reveal.ts";
 import { launchChipsFromIdea, revokeHomeIdeaAttachment, type HomeIdeaAttachment } from "./idea-attachments.ts";
@@ -23,7 +23,6 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   const [revision, setRevision] = createSignal(0);
   const [text, setText] = createSignal("");
   const [attachments, setAttachments] = createSignal<HomeIdeaAttachment[]>([]);
-  let cancelSave: (() => void) | undefined;
 
   const record = (): CompositionRecord | null => {
     if (!text() && attachments().length === 0) return null;
@@ -37,14 +36,12 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
     };
   };
 
-  createEffect(on([text, attachments, options.mode], () => {
+  createEffect(() => [text(), attachments(), options.mode()], () => {
     setRevision((n) => n + 1);
-    cancelSave?.();
-    cancelSave = afterPaint(() => {
+    return afterPaint(() => {
       void saveComposition(untrack(record)).catch(() => undefined);
     });
-  }, { defer: true }));
-  onCleanup(() => cancelSave?.());
+  }, { defer: true });
 
   /** Freezes the current revision and starts a new, empty composition. */
   const take = (): FrozenComposition => {
@@ -54,17 +51,15 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       text: text(),
       attachments: attachments(),
     };
-    batch(() => {
-      setId(crypto.randomUUID());
-      setText("");
-      setAttachments([]);
-      setRevision(0);
-    });
+    setId(crypto.randomUUID());
+    setText("");
+    setAttachments([]);
+    setRevision(0);
     return frozen;
   };
 
   /** Restores the last saved composition into an empty Home; never sends it. */
-  const restore = async (saved: CompositionRecord | undefined) => {
+  const restore = async (saved: CompositionRecord | undefined, restoreMode?: (mode: SessionMode) => void) => {
     if (!saved || text() || attachments().length > 0) return;
     const restored: HomeIdeaAttachment[] = [];
     for (const chip of saved.chips) {
@@ -83,12 +78,11 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       }
     }
     if (text() || attachments().length > 0) return;
-    batch(() => {
-      setId(saved.id);
-      setText(saved.text);
-      setAttachments(restored);
-      setRevision(saved.revision);
-    });
+    setId(saved.id);
+    setText(saved.text);
+    setAttachments(restored);
+    setRevision(saved.revision);
+    if (saved.mode) restoreMode?.(saved.mode);
   };
 
   const clearAttachments = () => {

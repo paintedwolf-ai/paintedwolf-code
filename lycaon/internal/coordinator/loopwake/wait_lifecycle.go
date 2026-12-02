@@ -42,10 +42,19 @@ func (l *Waits) loopDeps() WaitsDeps {
 // parked program stops at its waiting statement, and the turn receives its
 // result.
 func (l *Waits) InterruptSleep(ctx context.Context, sessionID string) {
+	l.interruptSleep(ctx, sessionID, "user prompt")
+}
+func (l *Waits) StopSleep(ctx context.Context, sessionID string) {
+	l.interruptSleep(ctx, sessionID, "session stop")
+}
+func (l *Waits) RewindSleep(ctx context.Context, sessionID string) {
+	l.interruptSleep(ctx, sessionID, "session rewind")
+}
+func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string) {
 	l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
-	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted")
+	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted", cause)
 	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), api.WakeReasonPromptInterrupted)
-	l.breakSleep(ctx, sessionID, "user_prompt", false)
+	l.breakSleep(ctx, sessionID, cause, false)
 	l.Nudges.ClearPending(sessionID, api.WakeReasonPromptInterrupted)
 }
 func (l *Waits) EnterSleep(ctx context.Context, sessionID string, until time.Time, reason string, triggers []WaitTrigger, processHandles []string, mover SleepMover) {

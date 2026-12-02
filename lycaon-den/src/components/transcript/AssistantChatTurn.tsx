@@ -115,7 +115,7 @@ export function AssistantChatTurn(props: Props) {
     <article
       class="assistant-turn"
       aria-label="Assistant"
-      aria-busy={streaming() ? true : undefined}
+      aria-busy={streaming() ? "true" : undefined}
       data-testid="transcript-article-assistant"
       data-kind={isAgentNote() ? "agent_note" : undefined}
     >

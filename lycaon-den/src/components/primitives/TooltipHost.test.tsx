@@ -1,6 +1,6 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipHost } from "./TooltipHost.tsx";
 
@@ -41,6 +41,7 @@ describe("TooltipHost", () => {
     expect(tooltip.dataset.side).toBe("right");
 
     fireEvent.mouseOut(button);
+    flush();
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
@@ -65,6 +66,7 @@ describe("TooltipHost", () => {
     expect(screen.getByRole("tooltip").dataset.side).toBe("bottom");
 
     fireEvent.focusOut(button);
+    flush();
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
@@ -91,6 +93,7 @@ describe("TooltipHost", () => {
 
     label.style.display = "none";
     fireEvent.mouseOut(button);
+    flush();
     fireEvent.mouseOver(button);
     await vi.advanceTimersByTimeAsync(350);
     expect(screen.getByRole("tooltip").textContent).toBe("Progress");
@@ -150,7 +153,7 @@ describe("TooltipHost", () => {
     const [collapsed, setCollapsed] = createSignal(false);
     render(() => (
       <>
-        <aside aria-hidden={collapsed()} inert={collapsed() ? true : undefined}>
+        <aside aria-hidden={collapsed() ? "true" : "false"} inert={collapsed() ? true : undefined}>
           <button
             type="button"
             data-testid="hide"
@@ -170,6 +173,7 @@ describe("TooltipHost", () => {
     expect(screen.getByRole("tooltip").textContent).toBe("Hide sidebar");
 
     fireEvent.click(button);
+    flush();
     await vi.advanceTimersByTimeAsync(350);
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
@@ -194,6 +198,7 @@ describe("TooltipHost", () => {
       clientX: 50,
       clientY: 20,
     });
+    flush();
     await vi.advanceTimersByTimeAsync(350);
     expect(screen.getByRole("tooltip").textContent).toBe("Needs a repository");
 
@@ -201,6 +206,7 @@ describe("TooltipHost", () => {
       clientX: 500,
       clientY: 500,
     });
+    flush();
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
@@ -214,7 +220,7 @@ describe("TooltipHost", () => {
           data-tip="Read lines 16–17"
           data-tip-pos="end"
           aria-haspopup="dialog"
-          aria-expanded={expanded()}
+          aria-expanded={expanded() ? "true" : "false"}
           onClick={() => setExpanded((prev) => !prev)}
         >
           16
@@ -229,17 +235,23 @@ describe("TooltipHost", () => {
     expect(screen.queryByRole("tooltip")).not.toBeNull();
 
     fireEvent.pointerDown(button);
+    flush();
     fireEvent.click(button);
+    flush();
     expect(screen.queryByRole("tooltip")).toBeNull();
 
     fireEvent.mouseOut(button);
+    flush();
     fireEvent.mouseOver(button);
     await vi.advanceTimersByTimeAsync(350);
     expect(screen.queryByRole("tooltip")).toBeNull();
 
     fireEvent.pointerDown(button);
+    flush();
     fireEvent.click(button);
+    flush();
     fireEvent.mouseOut(button);
+    flush();
     fireEvent.mouseOver(button);
     await vi.advanceTimersByTimeAsync(350);
     expect(screen.queryByRole("tooltip")).not.toBeNull();

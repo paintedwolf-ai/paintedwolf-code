@@ -1,6 +1,7 @@
 import { ChromeDragSurface } from "../shell/ChromeDragSurface.tsx";
 import { chromeProps } from "../../styling/ui-chrome.ts";
-import { For, Show, createEffect, createSignal, type JSX } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ResidentPortal } from "../primitives/ResidentPortal.tsx";
 import type { ModelRef, ProviderMeta } from "../../api/types.ts";
 import {
@@ -118,9 +119,8 @@ export function ModelSlotPicker(props: Props) {
     close();
   };
 
-  createEffect(() => {
-    if (!open()) return;
-    queueMicrotask(() => filterRef?.focus());
+  createEffect(open, (isOpen) => {
+    if (isOpen) queueMicrotask(() => filterRef?.focus());
   });
 
   const trigger = (
@@ -135,7 +135,7 @@ export function ModelSlotPicker(props: Props) {
       data-value={selectedKey()}
       aria-label={props.label}
       aria-haspopup="dialog"
-      aria-expanded={open()}
+      aria-expanded={open() ? "true" : "false"}
       disabled={disabled()}
       onClick={() => {
         if (disabled()) return;
@@ -272,7 +272,7 @@ export function ModelSlotPicker(props: Props) {
                                   class="den-dialog__row"
                                   data-testid={`${props["data-testid"] ?? "model-slot-picker"}-option-${option.provider_id}-${option.model}`}
                                   aria-pressed={
-                                    modelRefKey(option) === selectedKey()
+                                    modelRefKey(option) === selectedKey() ? "true" : "false"
                                   }
                                   disabled={disabled() || option.disabled}
                                   onClick={() => pick(modelRefKey(option))}

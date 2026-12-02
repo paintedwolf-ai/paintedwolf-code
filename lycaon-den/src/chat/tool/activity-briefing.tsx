@@ -78,13 +78,16 @@ export function useActivityBriefingSlots(args: Args): ToolBriefingSlots {
   const target = createMemo(() => {
     if (!disclosure.userOpen() || !fileSummariesSettingKnown() || !fileSummariesEnabled()) return null;
     return activityBriefingTarget(args.part(), args.sessionId());
-  }, null, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  }, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const view = useBriefing(args.projectId, target);
   const [heldPurpose, setHeldPurpose] = createSignal<ActivitySummaryText>();
-  createEffect(() => {
-    const purpose = summarySection(view(), "purpose");
-    if (purpose && !summaryPending(view())) setHeldPurpose(purpose);
-  });
+  createEffect(
+    () => {
+      const current = view();
+      return summaryPending(current) ? undefined : summarySection(current, "purpose");
+    },
+    (purpose) => { if (purpose) setHeldPurpose(purpose); },
+  );
   const state = createMemo(() => activitySummaryState(view(), heldPurpose()));
   const running = () => {
     const activity = args.part().commandActivity;

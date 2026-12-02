@@ -104,9 +104,8 @@ export function IgnoreFindingPanel(props: Props) {
             {(choice) => (
               <button
                 type="button"
-                class="den-browse-filter-toggle"
-                classList={{ "den-browse-filter-toggle--on": expiryDays() === choice.days }}
-                aria-pressed={expiryDays() === choice.days}
+                class={["den-browse-filter-toggle", { "den-browse-filter-toggle--on": expiryDays() === choice.days }]}
+                aria-pressed={expiryDays() === choice.days ? "true" : "false"}
                 data-testid={`ignore-expiry-${choice.days ?? "never"}`}
                 onClick={() => setExpiryDays(choice.days)}
               >

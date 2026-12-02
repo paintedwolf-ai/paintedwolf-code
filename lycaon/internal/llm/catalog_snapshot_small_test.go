@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	providercredentials "github.com/lycaon/lycaon/internal/llm/credentials"
@@ -129,7 +130,7 @@ func TestModelAssignmentDiscoveryFailure(t *testing.T) {
     api_key_env: ""
     models: []
 `+MinimalShipHTTPRetryYAML)
-	registry, err := NewRegistry(t.Context(), catalog, credentialstest.Open(t, filepath.Join(t.TempDir(), "credentials.age")), nil)
+	registry, err := fixtureRegistry(t, catalog, credentialstest.Open(t, filepath.Join(t.TempDir(), "credentials.age")), nil)
 	if err == nil {
 		registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	}
@@ -159,6 +160,36 @@ func TestModelAssignmentDiscoveryFailure(t *testing.T) {
 	ref.Model = "absent-from-feed"
 	if err = service.ValidateModelRef(t.Context(), ref, PolicySlotCoordinator); !errors.As(err, &unavailable) {
 		t.Fatalf("missing model with failed discovery = %v, want unavailable", err)
+	}
+	store, err := NewPolicyStoreAt(filepath.Join(t.TempDir(), "model-policy.yaml"))
+	testutil.FailErr(t, "create policy store", err)
+	service.Policy = store
+	unavailableLite := ref
+	candidate := ModelRef{ProviderID: "cloud", Model: "candidate"}
+	testutil.FailErr(t, "seed unavailable summarizer", store.PutGlobal(ModelPolicy{
+		Coordinator: candidate,
+		Lite:        unavailableLite,
+	}))
+	project := t.TempDir()
+	testutil.FailErr(t, "change a project default while the inherited summarizer is unavailable",
+		service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{Coordinator: &candidate}))
+	policy, err := store.Overlay(SettingsScopeProject, project)
+	testutil.FailErr(t, "read project assignment", err)
+	if policy.Coordinator != candidate || modelRefSet(policy.Lite) {
+		t.Fatalf("project policy changed unrelated assignments: %+v", policy)
+	}
+	testutil.FailErr(t, "seed unavailable project summarizer", store.PutProject(project, ModelPolicy{Coordinator: candidate, Lite: unavailableLite}))
+	// A full-form save can repeat an unchanged unavailable assignment.
+	testutil.FailErr(t, "save unchanged unavailable summarizer", service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{Lite: &unavailableLite, Coordinator: &candidate}))
+	newlyUnavailable := ModelRef{ProviderID: ref.ProviderID, Model: "also-absent-from-feed"}
+	if err := service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{Lite: &newlyUnavailable}); !errors.As(err, &unavailable) || !strings.Contains(err.Error(), PolicySlotLite) {
+		t.Fatalf("new unavailable assignment must still be rejected: %v", err)
+	}
+
+	saved, err := store.Overlay(SettingsScopeProject, project)
+	testutil.FailErr(t, "read unchanged policy after rejected update", err)
+	if saved.Lite != unavailableLite || saved.Coordinator != candidate {
+		t.Fatalf("rejected update changed policy: %+v", saved)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -214,7 +245,7 @@ providers:
 	testutil.FailErr(t, "creds", err)
 	testutil.FailErr(t, "set key", creds.Set("openai", "sk-test"))
 
-	reg, err := NewRegistry(t.Context(), cat, creds, nil)
+	reg, err := fixtureRegistry(t, cat, creds, nil)
 
 	if err == nil {
 

@@ -145,7 +145,7 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 // RunLifecycleHookProducers executes production hook producers indexed by their
 // lifecycle anchor across coordinator, worker, and boundary cells.
 func (h *Harness) RunLifecycleHookProducers(ctx context.Context, cells []AuthCell) ([]FiredOutcome, error) {
-	restore := h.installNextStepObserver()
+	ctx, restore := h.observeNextSteps(ctx)
 	defer restore()
 	byAnchor := map[string]func(context.Context, []AuthCell) []FiredOutcome{
 		oar.AnchorSessionPreInvoke:         h.runSessionPreInvokeHook,

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	hostexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -188,7 +189,7 @@ type crashPoint struct {
 
 // killAndBoot runs every point's child processes, a bounded number at once;
 // each point's checks run afterwards in its own subtest.
-func killAndBoot(t *testing.T, points []string) []crashPoint {
+func killAndBoot(t *testing.T, points []string, storeTemplate []byte) []crashPoint {
 	t.Helper()
 	runs := make([]crashPoint, len(points))
 	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
@@ -199,6 +200,10 @@ func killAndBoot(t *testing.T, points []string) []crashPoint {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			run := &runs[i]
+			if err := writeDatabaseBaseline(filepath.Join(run.dir, crashStore), storeTemplate); err != nil {
+				run.err = fmt.Errorf("copy empty store template: %w", err)
+				return
+			}
 			if run.kill, run.err = runCrashChild("turn", run.dir, point); run.err != nil || run.kill.code != crashExit {
 				return
 			}
@@ -383,6 +388,12 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	if clean.code != finishedExit {
 		t.Fatalf("uninterrupted turn exited %d\n%s", clean.code, clean.output)
 	}
+	// Every child uses the uninterrupted turn's ordered executable search list.
+	commandPath, err := os.ReadFile(filepath.Join(dir, crashCommandPath))
+	testutil.FailErr(t, "read reference command PATH", err)
+	t.Setenv("LYCAON_COMMAND_PATH", string(commandPath))
+	storeTemplate, err := os.ReadFile(filepath.Join(dir, crashStoreTemplate))
+	testutil.FailErr(t, "read reference store template", err)
 	points := readCommitPoints(t, dir)
 	boot, err := runCrashChild("boot", dir, "")
 	testutil.FailErr(t, "boot uninterrupted store", err)
@@ -393,7 +404,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	t.Logf("%d recovery entries settled over two boots:\n%s", len(reference.recovered), strings.Join(slices.Compact(reference.recovered), "\n"))
 	requirePinnedCommitPoints(t, points)
 
-	runs := killAndBoot(t, points)
+	runs := killAndBoot(t, points, storeTemplate)
 	for i, point := range points {
 		t.Run(point, func(t *testing.T) {
 			run := runs[i]
@@ -401,8 +412,77 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 			if run.kill.code != crashExit {
 				t.Fatalf("turn child exited %d, not at the commit point\n%s", run.kill.code, run.kill.output)
 			}
-			checkCrashRun(t, readCrashRun(t, run.dir, run.boot), reference)
+			recovered := readCrashRun(t, run.dir, run.boot)
+			checkCrashRun(t, recovered, reference)
+			switch point {
+			case "turn_attempts:update turns:update #2":
+				checkProviderCompletionCut(t, recovered, 0, false)
+			case "content_blob_objects:insert model_outputs:insert #1":
+				checkProviderCompletionCut(t, recovered, 0, true)
+			case "turn_attempts:update turns:update #4":
+				checkProviderCompletionCut(t, recovered, 1, false)
+			case "content_blob_objects:insert model_outputs:insert #2":
+				checkProviderCompletionCut(t, recovered, 1, true)
+			}
 		})
+	}
+}
+
+// The commit observer fires before durability. The marker and subsequent
+// output commits bracket the state where the provider finished without a body.
+func checkProviderCompletionCut(t *testing.T, run crashRun, priorOutputs int, markerDurable bool) {
+	t.Helper()
+	if got := len(run.crashed["model_outputs"]); got != priorOutputs {
+		t.Fatalf("model outputs at the cut = %d, want %d", got, priorOutputs)
+	}
+	for _, dump := range []storeDump{run.boot1, run.boot2} {
+		if !maps.Equal(run.crashed["model_outputs"], dump["model_outputs"]) {
+			t.Error("recovery changed model outputs")
+		}
+		for _, message := range rowsOf(t, dump, "messages") {
+			if message["role"] != "assistant" {
+				continue
+			}
+			id, err := json.Marshal([]any{message["id"]})
+			testutil.FailErr(t, "encode assistant message identity", err)
+			if _, exists := run.crashed["messages"][string(id)]; !exists {
+				t.Error("recovery published an assistant message that was absent at the cut")
+			}
+		}
+	}
+	attempts := rowsOf(t, run.crashed, "turn_attempts")
+	if len(attempts) != 1 {
+		t.Fatalf("attempts at the cut = %d, want one", len(attempts))
+	}
+	var marker struct {
+		AttemptID string `json:"provider_completed_attempt_id"`
+		OutputID  string `json:"provider_completed_output_id"`
+	}
+	testutil.FailErr(t, "decode provider completion checkpoint", json.Unmarshal([]byte(attempts[0]["checkpoint_json"].(string)), &marker))
+	outputExists := slices.ContainsFunc(rowsOf(t, run.crashed, "model_outputs"), func(output map[string]any) bool {
+		return output["id"] == marker.OutputID
+	})
+	if !markerDurable {
+		if marker.OutputID != "" && !outputExists {
+			t.Fatal("the next provider completion marker survived a cut before its commit")
+		}
+		return
+	}
+	if marker.AttemptID != attempts[0]["id"] || marker.OutputID == "" {
+		t.Fatal("provider completion marker is missing at the output cut")
+	}
+	if outputExists {
+		t.Fatal("provider output already exists at the output cut")
+	}
+	// TestOutputCrashBoundary covers recovery of a persisted prompt submission.
+	const reason = "The provider completed, but its output was not durably published."
+	for _, dump := range []storeDump{run.boot1, run.boot2} {
+		for _, table := range []string{"turns", "turn_attempts"} {
+			rows := rowsOf(t, dump, table)
+			if len(rows) != 1 || rows[0]["status"] != "interrupted" || rows[0]["error"] != reason {
+				t.Errorf("%s did not record the provider-completed unpublished interruption", table)
+			}
+		}
 	}
 }
 
@@ -434,6 +514,11 @@ const (
 	crashBoot1   = "boot1.json"
 	crashBoot2   = "boot2.json"
 	crashPrompt  = "prompt.json"
+)
+
+const (
+	crashCommandPath   = "command-path"
+	crashStoreTemplate = "empty-store-template.db"
 )
 
 // commitTracer names each commit on the host's store by the table operations
@@ -496,6 +581,11 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	disableScanCadence(t, dir)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()), WithStoreCommitObserver(tracer.observe))
+	if killAt == "" {
+		commandPath := []byte(hostexec.ResolvedPathValue())
+		testutil.FailErr(t, "record reference command PATH", os.WriteFile(filepath.Join(dir, crashCommandPath), commandPath, 0o600))
+		cloneDatabaseBaseline(t, filepath.Join(dir, crashStoreTemplate))
+	}
 	project := h.ProjectDir(t, "project")
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(project, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)

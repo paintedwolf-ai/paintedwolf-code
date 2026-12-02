@@ -1,5 +1,5 @@
 import { watchTranscriptRuntime } from "../../chat/stream/transcript-runtime.ts";
-import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 import { focusRegion, isRegionEntry, registerFocusRegion, releaseFocusRegion } from "../../shortcuts/focus-region.ts";
 import { scrollTargetForRun } from "../../chat/workflow/workflow-spans.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -24,26 +24,24 @@ const RUN_JUMP_RETRIES = 8;
 
 export function createChatViewTranscript(props: ChatViewProps, viewport: Viewport, chrome: ChatTabChromeValue, activity: Activity, surfaceActive: Accessor<boolean>, resetComposer: () => void) {
   const { spanBlocks } = activity;
-  const [streamEl, setStreamEl] = createSignal<HTMLDivElement>();
+  const [streamEl, setStreamEl] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
   const chatFocusClaim = {};
 
-  createEffect(() => {
-    const el = streamEl();
-    if (el && surfaceActive()) {
-      el.tabIndex = -1;
-      registerFocusRegion("chat", el, chatFocusClaim);
-      // Pointer and scripted focus stay on the stream so paging keys scroll it.
-      const onFocus = () => {
-        if (!isRegionEntry(el)) return;
-        if (!focusRegion("composer")) lastTranscriptRow(el)?.focus({ preventScroll: true });
-      };
-      el.addEventListener("focus", onFocus);
-      onCleanup(() => el.removeEventListener("focus", onFocus));
-    } else {
+  createEffect(() => surfaceActive() ? streamEl() : undefined, el => {
+    if (!el) return;
+    el.tabIndex = -1;
+    registerFocusRegion("chat", el, chatFocusClaim);
+    // Pointer and scripted focus stay on the stream so paging keys scroll it.
+    const onFocus = () => {
+      if (!isRegionEntry(el)) return;
+      if (!focusRegion("composer")) lastTranscriptRow(el)?.focus({ preventScroll: true });
+    };
+    el.addEventListener("focus", onFocus);
+    return () => {
+      el.removeEventListener("focus", onFocus);
       releaseFocusRegion("chat", chatFocusClaim);
-    }
+    };
   });
-  onCleanup(() => releaseFocusRegion("chat", chatFocusClaim));
   const scrollToRun = (run: import("../../api/types.ts").WorkflowRun) => {
     const target = scrollTargetForRun(run);
     if (!target || !streamEl()) return;
@@ -90,10 +88,11 @@ export function createChatViewTranscript(props: ChatViewProps, viewport: Viewpor
 
   // Find holds chat matches still; closing it hands the tail back to following.
   createEffect(
-    on(findSearchesChat, (searching) => {
+    findSearchesChat,
+    (searching, previous) => untrack(() => {
       const host = streamEl();
-      if (!searching && host) reconcileStreamLayout(host);
-    }, { defer: true }),
+      if (previous === true && !searching && host) reconcileStreamLayout(host);
+    }, false),
   );
 
   bindPaintInterestLiveStreams({
@@ -105,16 +104,13 @@ export function createChatViewTranscript(props: ChatViewProps, viewport: Viewpor
   });
 
 
-  createEffect(() => {
-    viewport.chromeChanged({
-      tabOpen: chrome.openTab() != null,
-      panelRetracted: chrome.panelRetracted(),
-      panelHeightPx: chrome.panelHeightPx(),
-    });
-  });
+  createEffect(() => ({
+    tabOpen: chrome.openTab() != null,
+    panelRetracted: chrome.panelRetracted(),
+    panelHeightPx: chrome.panelHeightPx(),
+  }), state => untrack(() => viewport.chromeChanged(state), false));
 
-  createEffect(() => {
-    props.sessionId;
+  createEffect(() => props.sessionId, () => {
     chrome.setPanelRetracted(false);
     resetComposer();
   });
@@ -122,8 +118,16 @@ export function createChatViewTranscript(props: ChatViewProps, viewport: Viewpor
   createEffect(() => {
     const sessionId = props.sessionId;
     if (props.appStore.state.currentSession?.id !== sessionId) return;
-    const tail = transcriptDisplayTail(spanBlocks(), prevDisplayTail);
-    const hydrating = props.appStore.state.chatHydrationLock != null;
+    return {
+      sessionId,
+      blocks: spanBlocks(),
+      hydrating: props.appStore.state.chatHydrationLock != null,
+      tabOpen: chrome.openTab() != null && !chrome.panelRetracted(),
+    };
+  }, request => untrack(() => {
+    if (!request) return;
+    const { sessionId, hydrating, tabOpen, blocks } = request;
+    const tail = transcriptDisplayTail(blocks, prevDisplayTail);
 
     if (sessionId !== prevSessionId) {
       // A pending session id can resolve without replacing its transcript.
@@ -148,7 +152,7 @@ export function createChatViewTranscript(props: ChatViewProps, viewport: Viewpor
     // Resume hydration lands at the bottom without a growth animation.
     if (hydrating) {
       prevDisplayTail = tail;
-      if (untrack(viewport.following)) viewport.primeTail(400);
+      if (viewport.following()) viewport.primeTail(400);
       return;
     }
 
@@ -158,7 +162,6 @@ export function createChatViewTranscript(props: ChatViewProps, viewport: Viewpor
 
     if (!delivery) return;
 
-    const tabOpen = chrome.openTab() != null && !chrome.panelRetracted();
     if (tabOpen && delivery === "prose") {
       return;
     }
@@ -168,7 +171,7 @@ export function createChatViewTranscript(props: ChatViewProps, viewport: Viewpor
     } else {
       viewport.contentChanged({ delivery });
     }
-  });
+  }, false));
 
   return { streamEl, setStreamEl, scrollToRun };
 }

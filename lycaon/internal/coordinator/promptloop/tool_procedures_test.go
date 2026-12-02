@@ -3,6 +3,8 @@ package promptloop
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"reflect"
 	"slices"
 	"strings"
@@ -372,4 +374,45 @@ func testCoordinatorReader(t *testing.T, offered ...string) prompts.Reader {
 	})
 	testutil.FailErr(t, "reader", err)
 	return reader
+}
+
+func TestCitationRepairQuestionCannotParkOrConsumeRetainedAnswer(t *testing.T) {
+	const report = "The app rendered its home screen and displayed the expected title."
+	retained := guidance.RetainedCloseout{Active: true, CitationRepair: true, Attempt: 1, Draft: guidance.ParseCloseoutDraft(report, citationmd.Options{}), Revision: 2}
+	registry := toolstest.NewRegistry()
+	testutil.FailErr(t, "register evidence read", registry.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "observed", nil }))
+	asks := 0
+	testutil.FailErr(t, "register interaction owner", registry.Register("ask_user", func(context.Context, map[string]any, tools.ToolContext) (string, error) { asks++; return "park", nil }))
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Context: ContextDeps{Tools: registry, Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "recall"}, {Name: "ask_user"}, {Name: "request_tools"}}}, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+			return h, nil
+		}},
+		Closeout: CloseoutDeps{CloseoutStallState: func(context.Context, string) guidance.RetainedCloseout { return retained }, CloseoutTrackingDeps: CloseoutTrackingDeps{ResumeCloseoutWork: func(context.Context, string) { retained = guidance.RetainedCloseout{} }}},
+	})
+	sess := &api.Session{ID: "repair", AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, WorkspacePath: t.TempDir()}
+	h := []api.Message{{Role: api.MessageRoleUser, Content: "Report the outcome"}}
+	state := &promptLoopTurnState{}
+	state.coordinatorFrameReady = true
+	state.coordinatorFrame.RunContext.RunID = "run"
+	state.coordinatorFrame.RunContext.PhaseCoordinatorSurface = "implement_routing"
+	req, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, h, prompts.CoordinatorProfileID, 0, 20, false, state)
+	testutil.FailErr(t, "build repair request", err)
+	names := offeredToolNames(req.Req.Tools)
+	if slices.Contains(names, "ask_user") || !req.ToolPlan.Addressable("recall") || req.ToolPlan.Addressable("ask_user") {
+		t.Fatalf("citation repair reach %+v plan %+v", names, req.ToolPlan.AddressableNames())
+	}
+	call := api.ToolCall{ID: "ask", Name: "ask_user", Args: map[string]any{"prompt": "?"}}
+	settle := loop.Closeout.keepRetainedForObservers(t.Context(), sess.ID, state, []api.ToolCall{call})
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}, Turn: tools.InvocationTurn{TurnOfferedToolNames: names, TurnToolPlan: req.ToolPlan, TurnSurfaceID: req.SurfaceID}}
+	result := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", h, call, tc, nil, 0, "", api.CoordinatorRunContext{})
+	settle(h, "assistant")
+	if result.reject == nil || result.invoked || asks != 0 || !retained.Active || retained.Revision != 2 || retained.Draft.Parsed.Source != report {
+		t.Fatalf("question count %d, retained %+v, result %+v", asks, retained, result.reject)
+	}
+	loop.Closeout.resumeWork(t.Context(), sess.ID, state)
+	req, err = loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, h, prompts.CoordinatorProfileID, 1, 20, false, state)
+	testutil.FailErr(t, "build resumed request", err)
+	if !req.ToolPlan.Addressable("ask_user") {
+		t.Fatal("resumed question unavailable")
+	}
 }

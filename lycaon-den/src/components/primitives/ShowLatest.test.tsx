@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { render } from "@solidjs/testing-library";
-import { Show, createSignal, onMount } from "solid-js";
+import { Show, createEffect, createSignal, flush } from "solid-js";
 import type { Accessor } from "solid-js";
 import { ShowLatest } from "./ShowLatest.tsx";
 
@@ -19,7 +19,7 @@ describe("ShowLatest", () => {
     const { container } = render(() => (
       <ShowLatest when={subject()} by={(s) => s.id}>
         {(s) => {
-          onMount(() => {
+          createEffect(() => undefined, () => {
             mounts += 1;
           });
           return <span data-testid="label">{s().label}</span>;
@@ -29,6 +29,7 @@ describe("ShowLatest", () => {
 
     expect(mounts).toBe(1);
     setSubject(refreshed("a", "second"));
+    flush();
     expect(container.textContent).toBe("second");
     expect(mounts).toBe(1);
   });
@@ -41,7 +42,7 @@ describe("ShowLatest", () => {
     render(() => (
       <ShowLatest when={subject()} by={(s) => s.id}>
         {(s) => {
-          onMount(() => {
+          createEffect(() => undefined, () => {
             mounts += 1;
           });
           return <span>{s().label}</span>;
@@ -50,6 +51,7 @@ describe("ShowLatest", () => {
     ));
 
     setSubject(refreshed("b", "other"));
+    flush();
     expect(mounts).toBe(2);
   });
 
@@ -61,7 +63,7 @@ describe("ShowLatest", () => {
     const { container } = render(() => (
       <ShowLatest when={draft()}>
         {(d) => {
-          onMount(() => {
+          createEffect(() => undefined, () => {
             mounts += 1;
           });
           return <span>{d().label}</span>;
@@ -71,13 +73,17 @@ describe("ShowLatest", () => {
 
     // Object replacement preserves the mounted child.
     setDraft(refreshed("b", "two"));
+    flush();
     setDraft(refreshed("c", "three"));
+    flush();
     expect(container.textContent).toBe("three");
     expect(mounts).toBe(1);
 
     // Returning from absence mounts a fresh child.
     setDraft(undefined);
+    flush();
     setDraft(refreshed("d", "four"));
+    flush();
     expect(mounts).toBe(2);
   });
 
@@ -97,6 +103,7 @@ describe("ShowLatest", () => {
     ));
 
     setSubject(undefined);
+    flush();
     expect(captured).toBeDefined();
     expect(() => captured?.()).not.toThrow();
     expect(captured?.().label).toBe("kept");
@@ -116,8 +123,12 @@ describe("ShowLatest", () => {
     ));
 
     const expected = refresh ? refreshed("a", "updated") : initial;
-    if (refresh) setSubject(expected);
+    if (refresh) {
+      setSubject(expected);
+      flush();
+    }
     setSubject(undefined);
+    flush();
     expect(captured?.()).toEqual(expected);
   });
 
@@ -134,11 +145,13 @@ describe("ShowLatest", () => {
     ));
 
     setSubject(refreshed("b", "second"));
+    flush();
     expect(captured).toHaveLength(2);
     expect(captured[0]?.()).toEqual(refreshed("a", "first"));
     expect(captured[1]?.()).toEqual(refreshed("b", "second"));
 
     setSubject(refreshed("a", "third"));
+    flush();
     expect(captured).toHaveLength(3);
     expect(captured[0]?.()).toEqual(refreshed("a", "first"));
     expect(captured[2]?.()).toEqual(refreshed("a", "third"));
@@ -159,6 +172,7 @@ describe("ShowLatest", () => {
     ));
 
     setSubject(undefined);
+    flush();
     expect(captured).toBeDefined();
     expect(() => captured?.()).toThrow();
   });
@@ -173,6 +187,7 @@ describe("ShowLatest", () => {
 
     expect(container.textContent).toBe("value 0");
     setN(undefined);
+    flush();
     expect(container.textContent).toBe("none");
   });
 });

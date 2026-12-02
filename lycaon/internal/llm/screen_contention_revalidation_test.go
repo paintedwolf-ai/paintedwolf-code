@@ -307,7 +307,7 @@ func TestProtectedRefusalCancellationAndOverloadAccounting(t *testing.T) {
 		retryDone <- cErr
 	}()
 	testutil.WaitFor(t, "first attempt returned 503", func() bool { return attempts.Load() == 1 })
-	relDuringBackoff, laneErr := plane.acquireLane(t.Context(), overloaded, UtilityClassOverlay)
+	_, relDuringBackoff, laneErr := plane.acquireLane(t.Context(), overloaded, UtilityClassOverlay)
 	testutil.FailErr(t, "overlay acquires during overload hold backoff", laneErr)
 	relDuringBackoff()
 	testutil.FailErr(t, "retry Complete", <-retryDone)

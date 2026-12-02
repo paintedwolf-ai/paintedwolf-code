@@ -2,6 +2,7 @@ package submissions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -67,6 +68,14 @@ func (m *Service) HostTurnWithAdmission(
 		}
 	}
 	lock := m.promptLocks.Acquire(sessionID)
-	lock.Lock()
+	if err := lock.LockContext(ctx); err != nil {
+		// Stop holds the prompt lock while canceling and draining async host turns.
+		// A receipt already closed by stop is left untouched.
+		claim, claimed, claimErr := m.submissionStore.ClaimPromptSubmission(context.WithoutCancel(ctx), row.ID)
+		if claimed {
+			claimErr = m.finishSubmission(ctx, claim, nil, err)
+		}
+		return nil, errors.Join(err, claimErr)
+	}
 	return m.RunClaimedLocked(ctx, row.ID, lock)
 }

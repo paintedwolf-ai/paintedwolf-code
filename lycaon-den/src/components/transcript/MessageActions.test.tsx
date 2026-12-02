@@ -1,5 +1,5 @@
 import { render, fireEvent, screen, cleanup, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import type { RecoveryTarget } from "../../chat/recovery/session-recovery.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -167,18 +167,18 @@ describe("MessageActions", () => {
         />
       ));
       const btn = screen.getByTestId("bubble-copy");
-      fireEvent.click(btn);
+      flush(() => fireEvent.click(btn));
       expect(btn.getAttribute("aria-label")).toBe("Copied");
-      fireEvent.click(btn);
-      vi.advanceTimersByTime(1500);
+      flush(() => fireEvent.click(btn));
+      flush(() => vi.advanceTimersByTime(1500));
       expect(btn.getAttribute("aria-label")).toBe("Copy");
 
-      fireEvent.click(btn);
+      flush(() => fireEvent.click(btn));
       expect(btn.getAttribute("aria-label")).toBe("Copied");
-      setId("copy-next");
+      flush(() => setId("copy-next"));
       expect(btn.getAttribute("aria-label")).toBe("Copy");
 
-      fireEvent.click(btn);
+      flush(() => fireEvent.click(btn));
       unmount();
     } finally {
       vi.useRealTimers();
@@ -233,7 +233,7 @@ describe("MessageActions", () => {
     expect(onRewind).not.toHaveBeenCalled();
     expect(onCopy).toHaveBeenCalledOnce();
 
-    setHeld(false);
+    flush(() => setHeld(false));
     expect(toolbar.querySelectorAll("button")).toHaveLength(3);
     expect(edit.hasAttribute("aria-disabled")).toBe(false);
     fireEvent.click(rewind);
@@ -369,7 +369,7 @@ describe("SessionRecoverDialog", () => {
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
     expect(confirm).not.toHaveBeenCalled();
-    setPreview({ plan_digest: "reviewed", files: [], issues: [], truncated_message_count: 2 });
+    flush(() => setPreview({ plan_digest: "reviewed", files: [], issues: [], truncated_message_count: 2 }));
     expect(button.disabled).toBe(false);
     fireEvent.click(button);
     expect(confirm).toHaveBeenCalledOnce();

@@ -18,7 +18,7 @@ func TestPostTurnDrainRetiresWakesNudgedBeforeTurnStart(t *testing.T) {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: id}, nil
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts++
 		return &promptresult.Result{}, nil
 	}
@@ -48,7 +48,7 @@ func TestDrainRetiresWakesConsumedByTheTurnItJustRan(t *testing.T) {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: id}, nil
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts++
 		engine.Observations.ObservePrompt(t.Context(), id)(inject.CoordinatorTurnFrame{})
 		return &promptresult.Result{}, nil
@@ -80,7 +80,7 @@ func TestPostTurnDrainKeepsWakesNudgedDuringTurn(t *testing.T) {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: id}, nil
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts++
 		return &promptresult.Result{}, nil
 	}
@@ -112,7 +112,7 @@ func TestPostTurnDrainDropsDormantPhaseAdvanceAfterCloseout(t *testing.T) {
 		run: &api.WorkflowRun{ID: "run-settled", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts++
 		return &promptresult.Result{}, nil
 	}
@@ -142,7 +142,7 @@ func TestPostTurnDrainKeepsActionablePhaseAdvance(t *testing.T) {
 		run: &api.WorkflowRun{ID: "run-actionable", Status: api.WorkflowRunStatusRunning, CurrentPhase: "review"},
 	})
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts++
 		return &promptresult.Result{}, nil
 	}
@@ -171,7 +171,7 @@ func TestActivePromptPhaseAdvanceDefersActionabilityUntilDrain(t *testing.T) {
 	})
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
 	deps.QueueInform = func(context.Context, string, anchor.ID, anchor.Envelope) { informs++ }
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts++
 		return &promptresult.Result{}, nil
 	}

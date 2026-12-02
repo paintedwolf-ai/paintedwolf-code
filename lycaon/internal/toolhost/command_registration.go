@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -69,7 +69,7 @@ func (p *portablePythonRunner) Service() *portablepython.Service {
 
 func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 	if _, err := pythoncatalog.ValidateDirectToolArgs(args); err != nil {
-		return "", err
+		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
 	}
 	svc, boundary, approvals := p.snapshot()
 	if svc == nil {
@@ -85,6 +85,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	encoded, err := json.Marshal(resp)
 	if err != nil {
 		return "", err
+	}
+	if tc.Effects.ReportTerminalStop != nil && resp.Stop != nil {
+		tc.Effects.ReportTerminalStop(pythonTerminalRejection(resp))
 	}
 	return string(encoded), nil
 }
@@ -123,12 +126,8 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		if rootID == "" {
 			rootID = "default"
 		}
-		req.Roots = []pythondocuments.HostRootConfig{{
-			ID:        rootID,
-			Dir:       cmdReq.RootPath,
-			ReadOnly:  req.ReadOnly,
-			AdmitPath: newPythonPathGuard(ctx, boundary, cmdReq.ToolCtx, cmdReq.RootPath),
-		}}
+		root := pythondocuments.HostRootConfig{ID: rootID, Dir: cmdReq.RootPath, ReadOnly: req.ReadOnly}
+		req.Roots = []pythondocuments.HostRootConfig{bindPythonRootPolicy(ctx, boundary, cmdReq.ToolCtx, root)}
 		req.RootSpecs = []pythondocuments.RootSpec{{
 			ID:       rootID,
 			Label:    rootID,
@@ -422,18 +421,12 @@ func registerCommandToolsWithPython(
 		Ports:          service,
 		FailureTracker: ft,
 		PortablePython: pyHandler,
-		DirectPythonOffered: func(tc tools.ToolContext) bool {
-			// Only report direct `python` as offered when the actual projected
-			// turn offer explicitly includes it. Never infer an offer from
-			// profile eligibility alone when the turn offer is unknown.
-			return slices.Contains(tc.Turn.TurnOfferedToolNames, "python")
-		},
 		Builtins: func(tc tools.ToolContext, nested commandprogram.NestedCommand, bound command.NativeBindings) map[string]commandprogram.OperationDispatcher {
 			return hostUtilities.Builtins(tc, nested, bound)
 		},
 	}
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
-	*verifyTool = &native.VerifyTool{Programs: programs}
+	*verifyTool = &native.VerifyTool{Programs: programs, Inputs: native.ExecutionRevisions{Boundary: boundary}}
 	*commandOutputTool = &command.CommandOutputTool{}
 	*commandStopTool = &command.CommandStopTool{}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {

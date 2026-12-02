@@ -51,7 +51,7 @@ type Dependencies = Pick<ShellScope,
  */
 export function registerShellCommands(deps: Dependencies) {
   onCleanup(attachDispatcher());
-  createEffect(() => setFilesStageActive(deps.stageColumnStageId() === "files"));
+  createEffect(() => deps.stageColumnStageId() === "files", setFilesStageActive);
   const on = (id: string, handler: () => void) => onCleanup(registerCommandHandler(id, handler));
 
   on("go.nextRegion", () => cycleFocusRegion(1));
@@ -352,19 +352,25 @@ export function createShellFocusRequest() {
   const [pendingRegionFocus, setPendingRegionFocus] = createSignal<FocusRegionId | null>(null);
   createEffect(() => {
     const region = pendingRegionFocus();
-    if (!region) return;
-    focusRegionsVersion();
-    if (!isFocusRegionMounted(region) && (region !== "files" || !isFocusRegionMounted("filesTree"))) return;
+    if (!region) return null;
+    const version = focusRegionsVersion();
+    const mounted = isFocusRegionMounted(region) ||
+      (region === "files" && isFocusRegionMounted("filesTree"));
+    return mounted ? { region, version } : null;
+  }, (request) => {
+    if (!request) return;
+    let active = true;
+    const { region } = request;
     // Region commands run after chat mount focus settles.
     queueMicrotask(() => {
       queueMicrotask(() => {
-        if (focusRegion(region)) {
-          setPendingRegionFocus(null);
-        } else if (region === "files" && focusRegion("filesTree")) {
+        if (!active || pendingRegionFocus() !== region) return;
+        if (focusRegion(region) || (region === "files" && focusRegion("filesTree"))) {
           setPendingRegionFocus(null);
         }
       });
     });
+    return () => { active = false; };
   });
 
   return setPendingRegionFocus;

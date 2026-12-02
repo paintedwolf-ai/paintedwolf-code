@@ -88,6 +88,94 @@ func TestModelSecretScreenRedactsEphemeralRequestWithProvenance(t *testing.T) {
 	}
 }
 
+func TestModelSecretScreenUsesOnlyTheMatchingOpeningSource(t *testing.T) {
+	matcher := modelScreenMatcher(t)
+	calls := 0
+	screen := NewModelSecretScreen(matcher, func(_ context.Context, got secretmatch.Alert) (secretmatch.Resolution, error) {
+		calls++
+		if got.ReviewValue != modelScreenGitHubToken {
+			t.Fatal("the screen did not inspect the admitted credential")
+		}
+		return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
+	})
+	original := api.Message{
+		ID: "opening", Role: api.MessageRoleUser, Origin: api.MessageOriginUser,
+		Authority: api.ContentAuthorityUser, Content: "Public marker " + modelScreenGitHubToken,
+	}
+	stored, changed := RedactMessageForStorage(t.Context(), matcher, original)
+	if !changed {
+		t.Fatal("test requires a screened transcript row")
+	}
+	ctx := WithOpeningUserScreen(t.Context(), "sess-1", "project-1", original, nil)
+	old := stored
+	old.ID = "earlier"
+	req := modelcall.CompletionRequest{
+		Messages: []api.Message{old, stored},
+		Debug:    modelcall.RequestDebug{SessionID: "sess-1", ProjectID: "project-2"},
+	}
+	_, err := screen.Screen(ctx, ScreenDestination{ID: "provider"}, req)
+	testutil.FailErr(t, "screen outside the project", err)
+	req.Debug.ProjectID = "project-1"
+	req.Debug.HostTurn = true
+	_, err = screen.Screen(ctx, ScreenDestination{ID: "provider"}, req)
+	testutil.FailErr(t, "screen a host turn", err)
+	if calls != 0 {
+		t.Fatal("the ephemeral source crossed its admitted scope")
+	}
+	req.Debug.HostTurn = false
+	got, err := screen.Screen(ctx, ScreenDestination{ID: "provider"}, req)
+	testutil.FailErr(t, "screen the matching user turn", err)
+	if calls != 1 || got.Messages[0].Content != old.Content || got.Messages[1].Content != stored.Content {
+		t.Fatal("the outbound screen did not preserve the safe message copies")
+	}
+}
+
+func TestModelSecretScreenKeepsTheStoredOpeningWhenClassificationChanges(t *testing.T) {
+	matcher := modelScreenMatcher(t)
+	ctx := t.Context()
+	opening := api.Message{
+		ID: "opening", Role: api.MessageRoleUser, Origin: api.MessageOriginUser,
+		Authority: api.ContentAuthorityUser, Content: "Public marker " + modelScreenGitHubToken,
+	}
+	stored, changed := RedactMessageForStorage(ctx, matcher, opening)
+	if !changed {
+		t.Fatal("test requires a screened opening message")
+	}
+	hits := matcher.ScreenContext(ctx, modelScreenGitHubToken)
+	if len(hits) == 0 || hits[0].Fingerprint == "" {
+		t.Fatal("test credential has no classification key")
+	}
+	matcher.SetIgnoredSource(func(context.Context) map[secretmatch.SecretFingerprint]bool {
+		return map[secretmatch.SecretFingerprint]bool{hits[0].Fingerprint: true}
+	})
+	ctx = WithOpeningUserScreen(ctx, "sess-1", "project-1", opening, nil)
+	calls := 0
+	screen := NewModelSecretScreen(matcher, func(_ context.Context, hit secretmatch.Alert) (secretmatch.Resolution, error) {
+		calls++
+		if hit.ReviewValue != modelScreenJWT {
+			t.Fatal("approval selected the wrong credential")
+		}
+		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
+	})
+	req := modelcall.CompletionRequest{
+		Messages: []api.Message{stored, {
+			Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{
+				Name: "request", Args: map[string]any{"Authorization": "Bearer " + modelScreenJWT},
+			}},
+		}},
+		Debug: modelcall.RequestDebug{SessionID: "sess-1", ProjectID: "project-1"},
+	}
+	out, err := screen.Screen(ctx, ScreenDestination{ID: "provider"}, req)
+	testutil.FailErr(t, "screen after the opening classification changes", err)
+	if calls != 1 {
+		t.Fatalf("approval requests = %d, want one for the unrelated credential", calls)
+	}
+	if out.Messages[0].Content != stored.Content {
+		t.Fatal("approval for another message restored the screened opening")
+	}
+	exposure.Absent(t, out.Messages[0].Content, modelScreenGitHubToken)
+}
+
 func TestModelSecretScreenTracksDetectedValueAndSendsOnlyReference(t *testing.T) {
 	m := modelScreenMatcher(t)
 	harvest := secretharvest.NewRuntime(nil)
@@ -368,10 +456,14 @@ func TestModelSecretScreenPublicHitCannotMaskUnknownHit(t *testing.T) {
 func TestModelSecretScreenWithholdSendsNothingAndCarriesGuidance(t *testing.T) {
 	m := modelScreenMatcher(t)
 	req := modelSecretRequest()
-	screen := NewModelSecretScreen(m, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+	ctx := modelcall.WithResidentPreparation(t.Context(), func() {})
+	screen := NewModelSecretScreen(m, func(approvalCtx context.Context, _ secretmatch.Alert) (secretmatch.Resolution, error) {
+		if modelcall.HasResidentPreparation(approvalCtx) {
+			t.Fatal("held resident during approval")
+		}
 		return secretmatch.Resolution{Decision: secretmatch.Withhold, Guidance: "use the staging key"}, nil
 	})
-	got, err := screen.Screen(context.Background(), ScreenDestination{ID: "provider", Label: "Provider"}, req)
+	got, err := screen.Screen(ctx, ScreenDestination{ID: "provider", Label: "Provider"}, req)
 	if !errors.Is(err, ErrModelRequestSecretWithheld) {
 		t.Fatalf("withhold error = %v", err)
 	}

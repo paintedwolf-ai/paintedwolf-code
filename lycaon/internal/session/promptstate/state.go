@@ -1,6 +1,7 @@
 package promptstate
 
 import (
+	"context"
 	"sync"
 )
 
@@ -12,7 +13,7 @@ type MutexRegistry struct {
 }
 
 type mutexEntry struct {
-	mu   sync.Mutex
+	gate chan struct{}
 	refs int
 }
 
@@ -32,7 +33,7 @@ func (r *MutexRegistry) Acquire(id string) *Lock {
 	}
 	entry := r.entries[id]
 	if entry == nil {
-		entry = &mutexEntry{}
+		entry = &mutexEntry{gate: make(chan struct{}, 1)}
 		r.entries[id] = entry
 	}
 	entry.refs++
@@ -40,19 +41,39 @@ func (r *MutexRegistry) Acquire(id string) *Lock {
 }
 
 func (m *Lock) Lock() {
-	m.entry.mu.Lock()
+	m.entry.gate <- struct{}{}
+}
+
+// LockContext releases this reference if the context ends before acquisition.
+func (m *Lock) LockContext(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+	case m.entry.gate <- struct{}{}:
+		if ctx.Err() == nil {
+			return nil
+		}
+		<-m.entry.gate
+	}
+	m.release()
+	return ctx.Err()
 }
 
 func (m *Lock) TryLock() bool {
-	if m.entry.mu.TryLock() {
+	select {
+	case m.entry.gate <- struct{}{}:
 		return true
+	default:
+		m.release()
+		return false
 	}
-	m.release()
-	return false
 }
 
 func (m *Lock) Unlock() {
-	m.entry.mu.Unlock()
+	select {
+	case <-m.entry.gate:
+	default:
+		panic("prompt lock released without acquisition")
+	}
 	m.release()
 }
 

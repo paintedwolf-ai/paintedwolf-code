@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { Lexer, type Token } from "marked";
 import { MarkdownBody } from "./MarkdownBody.tsx";
@@ -34,13 +34,16 @@ describe("MarkdownBody", () => {
 
     const tokens = Lexer.lex("[Reference][ref]\n\n[ref]: https://example.com/first");
     setSource(tokens);
+    flush();
     expect(screen.queryByRole("heading")).toBeNull();
     expect(screen.getByRole("link").getAttribute("href")).toBe("https://example.com/first");
 
     setSource(Lexer.lex("[Reference][ref]\n\n[ref]: https://example.com/second"));
+    flush();
     expect(screen.getByRole("link").getAttribute("href")).toBe("https://example.com/second");
 
     setSource("");
+    flush();
     expect(container.querySelector(".markdown-body")?.innerHTML).toBe("");
   });
 

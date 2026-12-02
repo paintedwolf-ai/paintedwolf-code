@@ -30,8 +30,8 @@ export function OpenInButton(props: Props) {
     setMenu(null);
     props.onOpenChange?.(false);
   };
-  createEffect(() => {
-    if (menu() && !available()) dismiss();
+  createEffect(() => menu() !== null && !available(), unavailable => {
+    if (unavailable) dismiss();
   });
   onCleanup(() => { if (menu()) props.onOpenChange?.(false); });
   const binding = bindChromeContextMenu(open);

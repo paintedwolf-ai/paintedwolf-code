@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { Project, ProjectRoot, WorkflowSummary } from "../../api/types.ts";
 import type { FileBufferKey } from "../../files/components/project-files-model.ts";
 import type {

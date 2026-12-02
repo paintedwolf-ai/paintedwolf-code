@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { BriefingEvidenceRef } from "../../api/types.ts";
 
 /** Places an opened activity card gives its summary. */

@@ -62,10 +62,10 @@ export function StandingWatchEditor(props: Props) {
   const [timeZone, setTimeZone] = createSignal("UTC");
   const [enableWatch, setEnableWatch] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
+  let submitting = false;
   const [error, setError] = createSignal<string | null>(null);
 
-  createEffect(() => {
-    const s = props.seed;
+  createEffect(() => [props.seed, props.existingWatch?.state] as const, ([s, existingState]) => {
     setName(s.name);
     setPrompt(s.prompt);
     setConditions(s.conditions.map((c) => ({ ...c })));
@@ -80,7 +80,7 @@ export function StandingWatchEditor(props: Props) {
     setAllowUnpriced(s.allowUnpriced);
     setDailyRunCap(s.dailyRunCap);
     setTimeZone(s.timeZone);
-    setEnableWatch(Boolean(s.enableDisabledTakeover || props.existingWatch?.state === "disabled"));
+    setEnableWatch(Boolean(s.enableDisabledTakeover || existingState === "disabled"));
     setError(null);
   });
 
@@ -104,7 +104,7 @@ export function StandingWatchEditor(props: Props) {
   const handleSubmit = async (e: SubmitEvent) => {
     e.preventDefault();
     const client = props.client();
-    if (!client || saving()) return;
+    if (!client || submitting) return;
     const trimmedName = name().trim();
     const trimmedPrompt = prompt().trim();
     if (!trimmedName || !trimmedPrompt) {
@@ -124,6 +124,7 @@ export function StandingWatchEditor(props: Props) {
     const mdl = modelId().trim();
     const tz = timeZone().trim() || "UTC";
 
+    submitting = true;
     setSaving(true);
     setError(null);
     try {
@@ -195,6 +196,7 @@ export function StandingWatchEditor(props: Props) {
     } catch (err) {
       setError(formatHostWatchError(err));
     } finally {
+      submitting = false;
       setSaving(false);
     }
   };
@@ -231,14 +233,13 @@ export function StandingWatchEditor(props: Props) {
         </span>
         <input
           type="text"
-          maxLength={80}
+          maxlength={80}
           required
           data-testid="standing-watch-name-input"
-          class="rounded-den-sm border bg-den-bg-base px-den-2 py-den-1 text-den-body"
-          classList={{
+          class={["rounded-den-sm border bg-den-bg-base px-den-2 py-den-1 text-den-body", {
             "border-den-accent": props.seed.changedFields.has("name"),
             "border-den-line": !props.seed.changedFields.has("name"),
-          }}
+          }]}
           value={name()}
           onInput={(e) => setName(e.currentTarget.value)}
         />
@@ -250,14 +251,13 @@ export function StandingWatchEditor(props: Props) {
         </span>
         <textarea
           rows={3}
-          maxLength={8000}
+          maxlength={8000}
           required
           data-testid="standing-watch-prompt-input"
-          class="rounded-den-sm border bg-den-bg-base px-den-2 py-den-1 text-den-body"
-          classList={{
+          class={["rounded-den-sm border bg-den-bg-base px-den-2 py-den-1 text-den-body", {
             "border-den-accent": props.seed.changedFields.has("prompt"),
             "border-den-line": !props.seed.changedFields.has("prompt"),
-          }}
+          }]}
           value={prompt()}
           onInput={(e) => setPrompt(e.currentTarget.value)}
         />

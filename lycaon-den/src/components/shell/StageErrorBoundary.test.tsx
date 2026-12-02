@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { flush } from "solid-js";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
@@ -49,20 +49,20 @@ describe("StageErrorBoundary", () => {
 
   it("restarts the stage when the cause is gone", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const [broken, setBroken] = createSignal(true);
+    let broken = true;
 
     const { getByTestId, queryByTestId } = render(() => (
       <StageErrorBoundary stage="chat">
         {(() => {
-          if (broken()) throw new Error("transient");
+          if (broken) throw new Error("transient");
           return <div data-testid="stage-body">recovered</div>;
         })()}
       </StageErrorBoundary>
     ));
 
     expect(queryByTestId("stage-body")).toBeNull();
-    setBroken(false);
-    fireEvent.click(getByTestId("critical-stop-primary"));
+    broken = false;
+    flush(() => fireEvent.click(getByTestId("critical-stop-primary")));
 
     expect(getByTestId("stage-body").textContent).toBe("recovered");
     expect(queryByTestId("critical-stop")).toBeNull();

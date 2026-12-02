@@ -1,5 +1,5 @@
 import { Composer, pressComposerKey, typeDraft } from "../../test/composer-view-fixture.tsx";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { render, fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import { assertNamedControl } from "../../test/controls.ts";
@@ -60,17 +60,20 @@ describe("Composer", () => {
     ]);
     const down = pressComposerKey(input, { key: "ArrowDown", code: "ArrowDown" });
     expect(down.defaultPrevented).toBe(true);
+    flush();
     expect(options[1]?.getAttribute("aria-selected")).toBe("true");
 
     const enter = pressComposerKey(input, { key: "Enter", code: "Enter" });
     expect(enter.defaultPrevented).toBe(true);
     expect(input.value).toBe("/review ");
     expect(onSend).not.toHaveBeenCalled();
+    flush();
     expect(screen.queryByRole("listbox")).toBeNull();
 
     typeDraft(input, "/");
     expect(screen.getByRole("listbox")).toBeTruthy();
     pressComposerKey(input, { key: "Escape", code: "Escape" });
+    flush();
     expect(input.value).toBe("/");
     expect(screen.queryByRole("listbox")).toBeNull();
   });
@@ -127,6 +130,7 @@ describe("Composer", () => {
     expect(queryByTestId("stop-coordinator")?.getAttribute("data-armed")).toBeNull();
 
     setReady(true);
+    flush();
     expect(queryByTestId("stop-coordinator")).toBeNull();
     const send = getByTestId("composer-send");
     // A staged pick gives Send its armed state.

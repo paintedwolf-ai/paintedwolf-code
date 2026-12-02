@@ -1,8 +1,10 @@
+import { clickAndCommit } from "../../test/tool-surface-fixture.ts";
 import { disclosureToggle, isDisclosureOpen, expectSameCollapsedFace } from "../../test/transcript-disclosure-fixture.ts";
 
-import { createSignal, type ComponentProps } from "solid-js";
+import { createSignal, flush } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { afterEach, describe, expect, it } from "vitest";
-import { fireEvent, render, waitFor } from "@solidjs/testing-library";
+import { render, waitFor } from "@solidjs/testing-library";
 import { ActivitySpanCard as ActivitySpanCardView } from "./ActivitySpanCard.tsx";
 import { ToolPartCard } from "./ToolPartCard.tsx";
 import { TranscriptDiffGroup } from "../transcript/TranscriptDiffGroup.tsx";
@@ -83,11 +85,12 @@ describe("ActivitySpanCard live layout", () => {
     const { container } = render(() => (
       <ActivitySpanCard label="read" entries={current()} layout="chat" />
     ));
-    fireEvent.click(container.querySelector(".den-activity-span > .den-transcript-disclosure-header")!);
-    fireEvent.click(container.querySelector(".den-tool-part > .den-transcript-disclosure-header")!);
+    clickAndCommit(container.querySelector(".den-activity-span > .den-transcript-disclosure-header")!);
+    clickAndCommit(container.querySelector(".den-tool-part > .den-transcript-disclosure-header")!);
     const output = container.querySelector('[data-testid="action-link-output"]');
     expect(output).not.toBeNull();
     setCurrent(parts.map((part) => ({ kind: "tool", part: { ...part } })));
+    flush();
     expect(container.querySelector('[data-testid="action-link-output"]')).toBe(output);
   });
 });
@@ -107,7 +110,7 @@ describe("ActivitySpanCard status and failures", () => {
       ?.getAttribute("data-status") ?? null;
   };
 
-  it("takes the dot from the newest settled row", () => {
+  it("takes the status from the newest settled row", () => {
     expect(
       dotStatus([withStatus(parts[0]!, "error"), withStatus(parts[1]!, "completed")]),
     ).toBe("done");
@@ -117,6 +120,30 @@ describe("ActivitySpanCard status and failures", () => {
     expect(
       dotStatus([withStatus(parts[0]!, "error"), withStatus(parts[1]!, "running")]),
     ).toBe("running");
+  });
+
+  it("reports running while any grouped call is active and settles afterward", () => {
+    const [current, setCurrent] = createSignal([withStatus(parts[0]!, "running"), withStatus(parts[1]!, "completed")]);
+    const { container } = render(() => <ActivitySpanCard label="read" entries={current()} layout="chat" />);
+    const card = container.querySelector('[data-testid="activity-span-card"]')!;
+    expect(card.querySelector(".den-activity-span-running")?.textContent).toBe("Running");
+    expect(disclosureToggle(card).getAttribute("aria-label")).toContain("running");
+    setCurrent(entries);
+    flush();
+    expect(card.querySelector(".den-activity-span-running")).toBeNull();
+    expect(disclosureToggle(card).getAttribute("aria-label")).toContain("done");
+  });
+
+  it("shows the running status after the sequence in an activity group section", () => {
+    const { container } = render(() => (
+      <ActivitySpanCard label="read" entries={[withStatus(parts[0]!, "running")]} layout="chat" chrome="section" sequence="Reading files" />
+    ));
+    const row = container.querySelector(".den-activity-span-chicklet--section")!;
+    expect(row.firstElementChild?.classList.contains("den-activity-span-chip")).toBe(true);
+    expect(row.querySelector(".den-activity-span-running")?.textContent).toBe("Running");
+    expect([...row.children].map((child) => child.className)).toEqual([
+      "den-activity-span-chip", "den-activity-span-hint den-activity-span-hint--inline", "den-activity-span-running", "den-disclosure-chevron",
+    ]);
   });
 
   it("omits the failure chip when nothing failed", () => {
@@ -172,7 +199,7 @@ describe("ActivitySpanCard", () => {
       '[data-testid="activity-span-card"]',
     ) as HTMLElement;
 
-    fireEvent.click(disclosureToggle(span));
+    clickAndCommit(disclosureToggle(span));
     expect(isDisclosureOpen(span)).toBe(true);
     const tool = container.querySelector(
       ".den-activity-span-items .den-tool-part",
@@ -276,7 +303,7 @@ describe("ActivitySpanCard", () => {
     const span = container.querySelector(
       '[data-testid="activity-span-card"]',
     ) as HTMLElement;
-    fireEvent.click(disclosureToggle(span));
+    clickAndCommit(disclosureToggle(span));
     expect(isDisclosureOpen(span)).toBe(true);
     const firstChild = container.querySelector(
       '.den-activity-span-items .den-tool-part',
@@ -328,7 +355,7 @@ describe("ActivitySpanCard", () => {
         entryKey="r1"
       />
     ));
-    fireEvent.click(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
+    clickAndCommit(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
     const before = container.querySelector(
       '.den-activity-span-items .den-tool-part',
     ) as HTMLElement;
@@ -369,6 +396,7 @@ describe("ActivitySpanCard", () => {
         },
       },
     ]);
+    flush();
 
     const after = container.querySelector(
       '.den-activity-span-items .den-tool-part',
@@ -430,7 +458,7 @@ describe("ActivitySpanCard", () => {
         entryKey="r1"
       />
     ));
-    fireEvent.click(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
+    clickAndCommit(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
     const before = container.querySelector(
       ".den-activity-span-items .den-tool-part",
     ) as HTMLElement;
@@ -451,6 +479,7 @@ describe("ActivitySpanCard", () => {
         };
       }),
     );
+    flush();
 
     const after = container.querySelector(
       ".den-activity-span-items .den-tool-part",
@@ -494,7 +523,7 @@ describe("ActivitySpanCard", () => {
     const span = container.querySelector('[data-testid="activity-span-card"]');
     expect(span?.getAttribute("data-tool")).toBe("web research");
     expect(span?.getAttribute("data-count")).toBe("2");
-    fireEvent.click(disclosureToggle(span));
+    clickAndCommit(disclosureToggle(span));
     expect(
       container.querySelector('[data-testid="index-warming-chicklet"]'),
     ).toBeTruthy();
@@ -508,14 +537,14 @@ describe("ActivitySpanCard", () => {
     const { container } = render(() => (
       <ActivitySpanCard label="web research" entries={webEntries} layout="chat" sessionId="s1" entryKey="iw-span" />
     ));
-    fireEvent.click(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
+    clickAndCommit(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
     const tool = container.querySelector<HTMLElement>(".den-activity-span-items [data-testid='action-card']")!;
     const warming = container.querySelector<HTMLElement>("[data-testid='index-warming-chicklet']")!;
     expect(warming.querySelector(".den-row-mark")).toBeTruthy();
     expect(warming.querySelector(".den-tool-chicklet-caret")).toBeNull();
-    fireEvent.click(disclosureToggle(tool));
+    clickAndCommit(disclosureToggle(tool));
     expect(isDisclosureOpen(tool)).toBe(true);
-    fireEvent.click(disclosureToggle(warming));
+    clickAndCommit(disclosureToggle(warming));
     expect(isDisclosureOpen(warming)).toBe(true);
     expect(isDisclosureOpen(tool)).toBe(false);
   });
@@ -530,7 +559,7 @@ describe("ActivitySpanCard", () => {
         />
       ));
       const span = container.querySelector(".den-activity-span");
-      fireEvent.click(disclosureToggle(span));
+      clickAndCommit(disclosureToggle(span));
       expect(
         container.querySelector(`.den-tool-part[data-layout="${layout}"]`),
       ).toBeTruthy();
@@ -550,7 +579,7 @@ describe("ActivitySpanCard", () => {
     );
     expect(caret).toBeTruthy();
     expect(caret?.parentElement?.className).toBe("den-activity-span-chicklet");
-    fireEvent.click(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
+    clickAndCommit(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
     const rows = container.querySelectorAll(".den-activity-span-items .den-tool-part");
     expect(rows).toHaveLength(2);
     for (const row of rows) {
@@ -569,22 +598,22 @@ describe("ActivitySpanCard", () => {
         entryKey="r1"
       />
     ));
-    fireEvent.click(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
+    clickAndCommit(disclosureToggle(container.querySelector('[data-testid="activity-span-card"]')));
     const rows = [
       ...container.querySelectorAll(".den-activity-span-items .den-tool-part"),
     ] as HTMLElement[];
     expect(rows).toHaveLength(2);
     expect(rows.filter((r) => isDisclosureOpen(r))).toHaveLength(0);
 
-    fireEvent.click(disclosureToggle(rows[0]!));
+    clickAndCommit(disclosureToggle(rows[0]!));
     expect(isDisclosureOpen(rows[0]!)).toBe(true);
     expect(isDisclosureOpen(rows[1]!)).toBe(false);
 
-    fireEvent.click(disclosureToggle(rows[1]!));
+    clickAndCommit(disclosureToggle(rows[1]!));
     expect(isDisclosureOpen(rows[0]!)).toBe(false);
     expect(isDisclosureOpen(rows[1]!)).toBe(true);
 
-    fireEvent.click(disclosureToggle(rows[1]!));
+    clickAndCommit(disclosureToggle(rows[1]!));
     expect(rows.filter((r) => isDisclosureOpen(r))).toHaveLength(0);
   });
 
@@ -635,7 +664,7 @@ describe("ActivitySpanCard", () => {
       '[data-testid="activity-span-card"]',
     ) as HTMLElement;
     expect(span.getAttribute("data-count")).toBe("4");
-    fireEvent.click(disclosureToggle(span));
+    clickAndCommit(disclosureToggle(span));
 
     const rows = [
       ...container.querySelectorAll(".den-activity-span-items .den-tool-part"),
@@ -699,7 +728,7 @@ describe("ActivitySpanCard", () => {
       '[data-testid="activity-span-card"]',
     ) as HTMLElement;
     expect(span.getAttribute("data-tool")).toBe("editing");
-    fireEvent.click(disclosureToggle(span));
+    clickAndCommit(disclosureToggle(span));
 
     expect(
       [...container.querySelectorAll(".den-activity-span-items .den-tool-part")].map(
@@ -741,10 +770,10 @@ describe("ActivitySpanCard", () => {
         />
       </TranscriptDisclosureProvider>
     ));
-    fireEvent.click(container.querySelector(".den-activity-span > .den-transcript-disclosure-header")!);
-    fireEvent.click(container.querySelector(".den-diff-group > .den-transcript-disclosure-header")!);
+    clickAndCommit(container.querySelector(".den-activity-span > .den-transcript-disclosure-header")!);
+    clickAndCommit(container.querySelector(".den-diff-group > .den-transcript-disclosure-header")!);
     const row = container.querySelector('.den-tool-part[data-tool-call-id="w0"]') as HTMLElement;
-    fireEvent.click(disclosureToggle(row));
+    clickAndCommit(disclosureToggle(row));
     await waitFor(() => expect(isDisclosureOpen(row)).toBe(true));
     expect(store.isOpen(transcriptDisclosureKey.tool(writes[0]!.id))).toBe(true);
   });
@@ -780,7 +809,7 @@ describe("ActivitySpanCard", () => {
     ) as HTMLElement;
     expect(span.getAttribute("data-count")).toBe("16");
     expect(container.querySelectorAll(".den-activity-span-items .den-tool-part")).toHaveLength(0);
-    fireEvent.click(disclosureToggle(span));
+    clickAndCommit(disclosureToggle(span));
 
     const renderedParts = container.querySelectorAll(
       ".den-activity-span-items .den-tool-part",
@@ -819,12 +848,12 @@ describe("ActivitySpanCard", () => {
       try {
         const span = view.container.querySelector('[data-testid="activity-span-card"]') as HTMLElement;
         expect(view.container.querySelectorAll(".den-activity-span-items .den-tool-part")).toHaveLength(0);
-        fireEvent.click(disclosureToggle(span));
+        clickAndCommit(disclosureToggle(span));
         const openedCount = view.container.querySelectorAll(".den-activity-span-items .den-tool-part").length;
         if (total <= 100) expect(openedCount).toBe(total);
         else expect(openedCount).toBeGreaterThan(0);
 
-        fireEvent.click(disclosureToggle(span));
+        clickAndCommit(disclosureToggle(span));
         expect(view.container.querySelectorAll(".den-activity-span-items .den-tool-part")).toHaveLength(0);
       } finally {
         view.unmount();

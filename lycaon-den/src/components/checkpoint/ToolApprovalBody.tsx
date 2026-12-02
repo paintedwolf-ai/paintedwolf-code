@@ -1,7 +1,7 @@
 import { GrantMenu } from "./GrantMenu.tsx";
 import { IgnoreSecretDialog } from "../source/secrets/IgnoreSecretDialog.tsx";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
-import { For, Show, createMemo, createSignal, createEffect, on, onCleanup, onMount } from "solid-js";
+import { For, Show, createMemo, createSignal, createEffect } from "solid-js";
 import type { ApprovalTarget } from "../../api/types.ts";
 import { approvalArgsPreview, approvalCausingCommand } from "../../chat/checkpoint/approval-display.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
@@ -28,7 +28,10 @@ import { approvalEvidenceRows } from "./approval-evidence.ts";
 export function ToolApprovalBody(props: ApprovalCardProps) {
   const [ignoreOpen, setIgnoreOpen] = createSignal(false);
   const [ignoreSaved, setIgnoreSaved] = createSignal(false);
-  createEffect(on(() => props.checkpoint.checkpointId, () => { setIgnoreOpen(false); setIgnoreSaved(false); }));
+  createEffect(() => props.checkpoint.checkpointId, () => {
+    setIgnoreOpen(false);
+    setIgnoreSaved(false);
+  }, { defer: true });
   const copy = APPROVALS_COPY.card;
   const payload = () => props.checkpoint.tool_approval;
   const plan = () => payload()?.plan;
@@ -103,9 +106,9 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
   };
   const { directoryScopes, directoryScope, setChosenDirectory, recommended, held, heldBlocked, heldReaders, recommendedDisabled, alternatives, grantMenuNote, pickSlot, faceMeta, selectOption } = useToolApprovalChoices(props);
   const [nowMs, setNowMs] = createSignal(Date.now());
-  onMount(() => {
+  createEffect(() => true, () => {
     const tick = setInterval(() => setNowMs(Date.now()), 30_000);
-    onCleanup(() => clearInterval(tick));
+    return () => clearInterval(tick);
   });
   const waitLabel = createMemo(() => approvalWaitLabel(props.checkpoint.issuedAt, nowMs()));
   const packageIdentityFacts = (target: ApprovalTarget) => {
@@ -275,7 +278,9 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
       if (option && !option.disabled) selectOption(option.id);
     },
     onNo: () => props.onToolApproval("reject", { withGuidance: false }),
-    onGrantMenu: alternatives().length > 0 ? () => setOptionsOpen(true) : undefined,
+    get onGrantMenu() {
+      return alternatives().length > 0 ? () => setOptionsOpen(true) : undefined;
+    },
     onSlot: pickSlot,
   });
 
@@ -475,18 +480,24 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
       </ShellScroll>
 
       <Show when={ignoreSaved()}><p class="den-settings-hint" role="status" data-testid="approval-ignore-saved">Project ignore saved. The held request still needs your decision.</p></Show>
-      <Show when={ignoreReview()} keyed>{(review) => (
-        <Show when={!ignoreSaved()}>
-          <DenButton data-testid="ignore-this-value-in-this-project" variant="link" disabled={props.resolving} onClick={() => setIgnoreOpen(true)}>Ignore this value in this project…</DenButton>
-          <Show when={ignoreOpen()}>
-            <IgnoreSecretDialog
-              client={review.client}
-              target={{ projectId: review.projectId, value: async () => (await review.client.getSecretIgnoreCandidate(review.projectId, review.candidateId)).value }}
-              onClose={() => setIgnoreOpen(false)} onSaved={() => setIgnoreSaved(true)}
-            />
+      <Show when={ignoreReview()} keyed>{(review) => {
+        const target = {
+          projectId: review.projectId,
+          value: async () => (await review.client.getSecretIgnoreCandidate(review.projectId, review.candidateId)).value,
+        };
+        return (
+          <Show when={!ignoreSaved()}>
+            <DenButton data-testid="ignore-this-value-in-this-project" variant="link" disabled={props.resolving} onClick={() => setIgnoreOpen(true)}>Ignore this value in this project…</DenButton>
+            <Show when={ignoreOpen()}>
+              <IgnoreSecretDialog
+                client={review.client}
+                target={target}
+                onClose={() => setIgnoreOpen(false)} onSaved={() => setIgnoreSaved(true)}
+              />
+            </Show>
           </Show>
-        </Show>
-      )}</Show>
+        );
+      }}</Show>
       {/* What approving does stays beside the actions; it is one short line. */}
       <Show when={held()} keyed>{(release) => {
         const line = () => !presenceAvailable() ? copy.held.needsDesktop

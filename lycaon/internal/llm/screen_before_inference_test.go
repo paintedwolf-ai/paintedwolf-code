@@ -126,7 +126,7 @@ func newScreenTestRegistry(t *testing.T, screen OutboundSecretScreen, providers 
 	tmp := t.TempDir()
 	cat, err := NewProviderCatalogAt(tmp + "/providers.local.yaml")
 	testutil.FailErr(t, "catalog", err)
-	reg, err := NewRegistry(t.Context(), cat, credentialstest.Open(t, tmp+"/vault.age"), nil)
+	reg, err := fixtureRegistry(t, cat, credentialstest.Open(t, tmp+"/vault.age"), nil)
 	testutil.FailErr(t, "registry", err)
 	reg.SetOutboundSecretScreen(screen)
 	for _, p := range providers {
@@ -252,7 +252,7 @@ func TestScreenBeforeInferenceAllowsReadyPeerAcrossSharedSingleFlight(t *testing
 			}
 
 			// Every lease was released once: an immediate overlay acquisition succeeds.
-			rel, err := plane.acquireLane(t.Context(), lite, UtilityClassOverlay)
+			_, rel, err := plane.acquireLane(t.Context(), lite, UtilityClassOverlay)
 			testutil.FailErr(t, "post-test lease check", err)
 			rel()
 		})

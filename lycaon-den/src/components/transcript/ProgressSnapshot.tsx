@@ -54,8 +54,8 @@ export function ProgressSnapshot(props: Props) {
   // A rebuild that momentarily carries no steps keeps the rows it replaced.
   const steps = createMemo<ProgressStep[]>((held) => {
     const next = progressSnapshotSteps(props);
-    return next.length > 0 ? next : held;
-  }, []);
+    return next.length > 0 ? next : held ?? [];
+  });
   const count = () => progressSnapshotCount(props, steps().length);
   const entryKey = () => props.entryKey?.trim();
   const { bindTranscriptEntry } = useTranscriptEntry(() =>
@@ -120,8 +120,7 @@ export function ProgressSnapshot(props: Props) {
               fallback={
                 <>
                 <div
-                  class="progress-strip__rest"
-                  classList={{ "progress-strip__rest--returning": returning() }}
+                  class={["progress-strip__rest", { "progress-strip__rest--returning": returning() }]}
                   data-testid="progress-strip-rest"
                   aria-hidden="true"
                 >

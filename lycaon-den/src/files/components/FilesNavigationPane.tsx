@@ -1,4 +1,5 @@
-import { Show, type ComponentProps } from "solid-js";
+import { Show } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { editorRevealInTreePref } from "../../settings/editor/editor-prefs.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { setSelectedFileVersion } from "../history/files-version-selection.ts";
@@ -20,7 +21,7 @@ type Props = Omit<ComponentProps<typeof FilesTreePane>, "tree" | "review"> &
     "onRevertFile" | "createEntry" | "filterQuery" | "onFilterQueryChange" |
     "filterOpen" | "onFilterClose" | "renaming" | "onCommitRename" |
     "onCancelRename" | "onMovePath" | "onReady" | "onRowMenu" |
-    "onWorkspaceMismatch" | "onInitialLoadSettled"> & {
+    "onWorkspaceMismatch" | "workspaceReady" | "onInitialLoadSettled"> & {
       navigationRevision: number;
       publishedTreeFile: ActiveFile;
       displayedTreeFile: ActiveFile;
@@ -100,6 +101,7 @@ export function FilesNavigationPane(props: Props) {
             visible={props.paneMode === "files"}
             roots={props.roots}
             onWorkspaceMismatch={props.onWorkspaceMismatch}
+            workspaceReady={props.workspaceReady}
             onInitialLoadSettled={props.onInitialLoadSettled}
             client={props.client}
             sessionId={props.sessionId}

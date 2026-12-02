@@ -1,6 +1,6 @@
 import { resetEditorPrefsForTests } from "../../settings/editor/editor-prefs.ts";
 import { assertNamedControl } from "../../test/controls.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@solidjs/testing-library";
 
@@ -138,6 +138,7 @@ describe("Files presentation lifecycle", () => {
     mount(fixture); await findFileRow(`${inner}/file-0.ts`);
     const scroll = document.querySelector<HTMLElement>(".den-files-tree-scroll")!;
     scroll.scrollTop = 8 * 26; fireEvent.scroll(scroll);
+    flush();
     // Folding follows the captured native offset, before a deferred render or scroll settle.
     expect(screen.getByTestId("files-tree").dataset.foldLevels).toBe("5");
     // A 300px pane fits four sticky rows: the root, the fold, and the two innermost folders.
@@ -354,11 +355,11 @@ it("contracts segmented scroll geometry after collapsing a distant expanded view
   await waitFor(() => expect(scroll.scrollHeight).toBe(101 * 26));
   await waitFor(() => expect(scroll.scrollTop).toBeLessThanOrEqual(101 * 26 - 300));
   const last = button("folder-100").closest<HTMLElement>(".den-files-tree-virtual__row")!;
-  expect(last.style.transform).toBe("translateY(2600px)");
+  expect(last.style.getPropertyValue("--den-files-row-offset")).toBe("2600px");
   scroll.scrollTop = 0;
   fireEvent.scroll(scroll);
   await waitFor(() => expect(button("folder-1")).toBeTruthy());
-  expect(button(".")?.closest<HTMLElement>(".den-files-tree-virtual__row")?.style.transform).toBe("translateY(0px)");
+  expect(button(".")?.closest<HTMLElement>(".den-files-tree-virtual__row")?.style.getPropertyValue("--den-files-row-offset")).toBe("0px");
 });
 
 it("mounts row affordances only while a row is hovered or focused", async () => {
@@ -368,16 +369,20 @@ it("mounts row affordances only while a row is hovered or focused", async () => 
   const fileRow = file.closest<HTMLElement>("[data-files-ctx='tree-row']")!;
   expect(screen.queryByTestId("files-tree-more-actions")).toBeNull();
   fireEvent.mouseOver(fileRow);
+  flush();
   expect(assertNamedControl(fileRow.querySelector<HTMLButtonElement>('[data-testid="files-tree-more-actions"]')!, "button")).toBeTruthy();
   fireEvent.mouseOut(fileRow, { relatedTarget: document.body });
+  flush();
   expect(screen.queryByTestId("files-tree-more-actions")).toBeNull();
   const dirRow = button("src").closest<HTMLElement>("[data-files-ctx='tree-row']")!;
   expect(screen.queryByTestId("files-tree-new-file")).toBeNull();
   fireEvent.focusIn(button("src"));
+  flush();
   expect(dirRow.querySelector('[data-testid="files-tree-new-file"]')).toBeTruthy();
   expect(dirRow.querySelector('[data-testid="files-tree-new-folder"]')).toBeTruthy();
   expect(dirRow.querySelector(".den-files-tree__more")).toBeTruthy();
   fireEvent.focusOut(button("src"), { relatedTarget: button("README.md") });
+  flush();
   expect(dirRow.querySelector('[data-testid="files-tree-new-file"]')).toBeNull();
   expect(dirRow.querySelector(".den-files-tree__more")).toBeNull();
 });
@@ -520,11 +525,13 @@ it("lets prepared rows scroll natively and holds only an unprepared destination"
   await nextFrame();
   // Outrunning the mounted window holds the last painted rows for the frame that mounts the next window.
   scroll.scrollTop = 60 * 26; fireEvent.scroll(scroll);
+  flush();
   expect(inner.style.transform).toBe(`translateY(${(60 - 15) * 26}px)`);
   await findFileRow("file-60.ts");
   await waitFor(() => expect(inner.style.transform).toBe(""));
   // A destination past the loaded pages keeps them in place until its rows arrive.
   scroll.scrollTop = 1_500 * 26; fireEvent.scroll(scroll);
+  flush();
   expect(inner.style.transform).toBe(`translateY(${(1_500 - 60) * 26}px)`);
   await findFileRow("file-1500.ts");
   await waitFor(() => expect(inner.style.transform).toBe(""));

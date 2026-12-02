@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
@@ -64,7 +65,9 @@ describe("ProjectFolderZone", () => {
     ));
 
     fireEvent.click(screen.getByTestId("project-folder-summary"));
+    flush();
     fireEvent.contextMenu(screen.getByTestId("project-folder-row-root-a"));
+    flush();
     expect(screen.getByTestId("context-menu")).toBeTruthy();
     expect(screen.getByTestId("open-in-menu")).toBeTruthy();
     expect(screen.getByTestId("path-menu-copy-path")).toBeTruthy();
@@ -81,10 +84,12 @@ describe("ProjectFolderZone", () => {
       />
     ));
     fireEvent.click(screen.getByTestId("project-folder-summary"));
+    flush();
     fireEvent.click(screen.getByTestId("project-folder-remove-root-a"));
     expect(onDetach).toHaveBeenCalledWith("root-a");
 
     fireEvent.contextMenu(screen.getByTestId("project-folder-row-root-a"));
+    flush();
     fireEvent.click(screen.getByTestId("project-folder-menu-remove-root-a"));
     expect(onDetach).toHaveBeenCalledTimes(2);
   });
@@ -105,6 +110,7 @@ describe("ProjectFolderZone", () => {
       null,
     );
     fireEvent.click(summary);
+    flush();
     expect(summary.getAttribute("aria-expanded")).toBe("true");
   });
 

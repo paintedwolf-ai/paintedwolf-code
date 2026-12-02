@@ -1,11 +1,12 @@
 import { disclosureToggle, isDisclosureOpen } from "../../test/transcript-disclosure-fixture.ts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import type { WorkerTask } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { WorkerTranscript } from "./WorkerTranscript.tsx";
 import { assertNamedControl } from "../../test/controls.ts";
+import { startElapsableClock, stopElapsableClock } from "../../test/elapse.ts";
 
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { CHAT_ATTACHMENT_DRAG_TYPE } from "../../chat/composer/chat-attachment-drag.ts";
@@ -44,9 +45,9 @@ function dragWorkerToolOutput(worker: WorkerTask): unknown {
   const view = render(() => <WorkerTranscript workerId={worker.id} workers={[worker]}
     appStore={appStore} projectDir="/tmp/p" />);
   const activity = view.container.querySelector<HTMLElement>(".den-activity-span");
-  if (activity && !isDisclosureOpen(activity)) fireEvent.click(disclosureToggle(activity));
+  if (activity && !isDisclosureOpen(activity)) flush(() => fireEvent.click(disclosureToggle(activity)));
   const card = view.container.querySelector<HTMLElement>('[data-tool-call-id="worker-command-chat"]')!;
-  if (!isDisclosureOpen(card)) fireEvent.click(disclosureToggle(card));
+  if (!isDisclosureOpen(card)) flush(() => fireEvent.click(disclosureToggle(card)));
   const data = new Map<string, string>();
   fireEvent.dragStart(within(card).getByTestId("action-links"),
     { dataTransfer: { setData: (type: string, value: string) => data.set(type, value), effectAllowed: "" } });
@@ -73,9 +74,9 @@ describe("WorkerTranscript", () => {
       workers={[{ ...completeWorker("job-output"), child_session_id: "child-output", project_id: "project-output" }]}
       appStore={appStore} projectDir="/tmp/p" />);
     const activity = view.container.querySelector<HTMLElement>(".den-activity-span");
-    if (activity && !isDisclosureOpen(activity)) fireEvent.click(disclosureToggle(activity));
+    if (activity && !isDisclosureOpen(activity)) flush(() => fireEvent.click(disclosureToggle(activity)));
     const card = view.container.querySelector<HTMLElement>('[data-tool-call-id="worker-command-output"]')!;
-    if (!isDisclosureOpen(card)) fireEvent.click(disclosureToggle(card));
+    if (!isDisclosureOpen(card)) flush(() => fireEvent.click(disclosureToggle(card)));
     fireEvent.click(assertNamedControl(view.getByTestId("action-link-output"), "button"));
     expect(openFilesSurface).toHaveBeenCalledWith(expect.objectContaining({
       kind: "chat-content", projectId: "project-output", document: expect.objectContaining({
@@ -163,9 +164,9 @@ describe("WorkerTranscript", () => {
     expect(screen.getAllByTestId("checkpoint-decision-chicklet")).toHaveLength(1);
     expect(screen.getByTestId("checkpoint-decision-chicklet").getAttribute("data-status")).toBe("approved");
     expect(screen.getByTestId("checkpoint-decision-subject").textContent).toBe("/Users/example/.npm");
-    setSelected("job-2");
+    flush(() => setSelected("job-2"));
     expect(screen.queryByTestId("checkpoint-decision-chicklet")).toBeNull();
-    setSelected("job-1");
+    flush(() => setSelected("job-1"));
     expect(screen.getAllByTestId("checkpoint-decision-chicklet")).toHaveLength(1);
   });
 
@@ -433,6 +434,30 @@ describe("WorkerTranscript", () => {
     expect(keys.filter((key) => key !== "task")).toEqual([
       "activity", "coordination", "evidence",
     ]);
+  });
+
+  it("does not acknowledge an old evidence request after changing workers", async () => {
+    startElapsableClock();
+    onTestFinished(stopElapsableClock);
+    const appStore = createAppStore();
+    const workers = [completeWorker("job-1"), completeWorker("job-2")];
+    const [selected, setSelected] = createSignal("job-1");
+    const [focus, setFocus] = createSignal<"evidence" | undefined>("evidence");
+    const handled = vi.fn();
+    const view = render(() => <WorkerTranscript workerId={selected()} workers={workers}
+      appStore={appStore} projectDir="/tmp/p" scrollToFocus={focus()} onScrollToFocusHandled={handled} />);
+    onTestFinished(view.unmount);
+
+    flush(() => {
+      setSelected("job-2");
+      setFocus(undefined);
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(handled).not.toHaveBeenCalled();
+
+    flush(() => setFocus("evidence"));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(handled).toHaveBeenCalledOnce();
   });
 
   it("keeps scroll position when live worker and transcript rows update", async () => {

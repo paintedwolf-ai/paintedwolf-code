@@ -1,3 +1,4 @@
+import { createEffect, createRoot, flush } from "solid-js";
 import { stubClient } from "../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { CostSummary } from "../api/types.ts";
@@ -53,6 +54,67 @@ describe("createCostStore", () => {
     expect(store.state.session).toBeUndefined();
     expect(store.state.liveConsumers).toBe(1);
     release();
+  });
+
+  it("publishes live-refresh leases independently from the summary request", async () => {
+    const store = createCostStore();
+    const pending = deferred<CostSummary>();
+    const client = stubClient({ getCostSummary: () => pending.promise });
+    const count = vi.fn();
+    const loading = vi.fn();
+    const dispose = createRoot(close => {
+      createEffect(() => store.state.liveConsumers, value => { count(value); });
+      createEffect(() => store.state.loading, value => { loading(value); });
+      return close;
+    });
+    try {
+      flush();
+      const release = store.holdLiveRefresh();
+      expect(store.state.liveConsumers).toBe(1);
+      flush();
+      expect(count.mock.calls).toEqual([[0], [1]]);
+      expect(loading.mock.calls).toEqual([[false]]);
+
+      const refresh = store.refreshSession(client, "s1");
+      expect(store.state.sessionId).toBe("s1");
+      expect(store.state.loading).toBe(true);
+      flush();
+      expect(count.mock.calls).toEqual([[0], [1]]);
+      expect(loading.mock.calls).toEqual([[false], [true]]);
+
+      release();
+      expect(store.state.liveConsumers).toBe(0);
+      flush();
+      expect(count.mock.calls).toEqual([[0], [1], [0]]);
+      expect(loading.mock.calls).toEqual([[false], [true]]);
+
+      pending.resolve(summary);
+      await refresh;
+      expect(store.state.session).toEqual(summary);
+      expect(store.state.loading).toBe(false);
+      flush();
+      expect(count.mock.calls).toEqual([[0], [1], [0]]);
+      expect(loading.mock.calls).toEqual([[false], [true], [false]]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("unsets loading and retains the last summary when a same-session refresh fails", async () => {
+    const store = createCostStore();
+    const client = stubClient({
+      getCostSummary: vi.fn()
+        .mockResolvedValueOnce(summary)
+        .mockRejectedValueOnce(new Error("offline")),
+    });
+    await store.refreshSession(client, "s1");
+
+    const refresh = store.refreshSession(client, "s1");
+    expect(store.state.loading).toBe(true);
+    expect(store.state.session).toEqual(summary);
+    expect(await refresh).toBeUndefined();
+    expect(store.state.loading).toBe(false);
+    expect(store.state.session).toEqual(summary);
   });
 
   it("fans invalidation out to surfaces that fetch independently", () => {

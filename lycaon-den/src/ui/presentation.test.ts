@@ -1,41 +1,47 @@
-import { createRoot, createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createPreparation, createPresentation, createPresentationIntent } from "./presentation.ts";
 
 describe("presentation preparation", () => {
-  it("composes declared dependencies and releases disposed children", () => createRoot((dispose) => {
+  it("composes declared dependencies and releases disposed children", () => {
     const preparation = createPreparation();
     const [ready, setReady] = createSignal(false);
     const first = preparation.register("tree", ready);
     const second = preparation.register("editor", () => false);
+    flush();
     expect(preparation.pending()).toEqual(["tree", "editor"]);
     setReady(true);
+    flush();
     expect(preparation.pending()).toEqual(["editor"]);
     second();
+    flush();
     expect(preparation.ready()).toBe(true);
     first();
     second();
-    dispose();
-  }));
+    flush();
+  });
 
-  it("reports pending paths through the conditions a participant names", () => createRoot((dispose) => {
+  it("reports pending paths through the conditions a participant names", () => {
     const preparation = createPreparation();
     const [inner, setInner] = createSignal<readonly string[]>(["tree", "document"]);
     const [ready, setReady] = createSignal(false);
     preparation.register("files-stage", ready, { pending: inner });
     preparation.register("chat", () => true, { pending: () => ["ignored"] });
+    flush();
     expect(preparation.pending()).toEqual(["files-stage/tree", "files-stage/document"]);
     setInner([]);
+    flush();
     expect(preparation.pending()).toEqual(["files-stage"]);
     setReady(true);
+    flush();
     expect(preparation.pending()).toEqual([]);
-    dispose();
-  }));
+  });
 
   it("never confuses participants with the same diagnostic name", () => {
     const preparation = createPreparation();
     const first = preparation.register("body", () => false);
     const second = preparation.register("body", () => false);
+    expect(preparation.pending()).toEqual(["body", "body"]);
     first();
     first();
     expect(preparation.pending()).toEqual(["body"]);
@@ -72,17 +78,20 @@ describe("presentation publication", () => {
   it("retains a complete display and rejects superseded A → B → A work", () => {
     const view = createPresentation<{ title: string; rows: string[] }>();
     view.begin().publish({ title: "A", rows: ["a1"] });
+    flush();
     const b = view.begin();
     expect(view.displayed()?.title).toBe("A");
     const a = view.begin();
     expect(b.publish({ title: "B", rows: ["b1"] })).toBe(false);
     a.publish({ title: "A refreshed", rows: ["a2"] });
+    flush();
     expect(view.displayed()).toEqual({ title: "A refreshed", rows: ["a2"] });
   });
 
   it("retains empty results and rejects cancelled or disposed work", () => {
     const view = createPresentation<string[]>();
     view.begin().publish([]);
+    flush();
     const cancelled = view.begin();
     view.cancel();
     expect(cancelled.publish(["cancelled"])).toBe(false);
@@ -96,6 +105,7 @@ describe("presentation publication", () => {
     const view = createPresentation<{ title: string }>();
     const first = { title: "A" };
     view.begin().publish(first);
+    flush();
     const stale = view.begin();
     const latest = view.begin();
     expect(stale.retain()).toBe(false);
@@ -108,6 +118,7 @@ describe("presentation publication", () => {
     const view = createPresentation<typeof value>();
 
     view.begin().publish(value);
+    flush();
 
     expect(view.displayed()).toBe(value);
     expect(value).not.toHaveBeenCalled();

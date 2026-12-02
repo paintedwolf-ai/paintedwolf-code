@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ChromeDragSurface } from "./ChromeDragSurface.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { soleWindowControls } from "./WindowControls.tsx";

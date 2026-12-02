@@ -23,7 +23,7 @@ func TestLlamaCppPropsContextDiscovery(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("openai-compatible", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "qwen2.5-coder"}}).
+	p := newFixtureProvider(t, "openai-compatible", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "qwen2.5-coder"}}).
 		WithProfile(providerprofile.LocalInference(providerprofile.OpenAI()))
 
 	limit := p.ContextLimit(context.Background(), "qwen2.5-coder")
@@ -55,7 +55,7 @@ func TestLlamaCppPropsContextDiscovery(t *testing.T) {
 
 func TestReportedContextWindowsRemainBoundToTheirModelAndEndpoint(t *testing.T) {
 	for _, order := range [][]string{{"left", "right"}, {"right", "left"}} {
-		provider := New("fixture", "http://first.invalid/v1", "", []modelinfo.Entry{
+		provider := newFixtureProvider(t, "fixture", "http://first.invalid/v1", "", []modelinfo.Entry{
 			{ID: "left", ContextLength: 16000}, {ID: "right", ContextLength: 32000},
 		})
 		windows := map[string]int{"left": 4000, "right": 8000}
@@ -121,7 +121,7 @@ func TestContextOverflow400ClassificationAndWindowRecording(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			p := New("openai-compatible", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "local-model"}}).
+			p := newFixtureProvider(t, "openai-compatible", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "local-model"}}).
 				WithProfile(providerprofile.LocalInference(providerprofile.OpenAI()))
 
 			_, err := p.Complete(context.Background(), modelcall.CompletionRequest{

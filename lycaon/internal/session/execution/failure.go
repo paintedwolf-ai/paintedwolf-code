@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 )
 
 // TurnFailureSink reports a failed execution before queued follow-ups run.
@@ -17,7 +18,7 @@ func (m *Journal) SetFailureSink(sink TurnFailureSink) {
 }
 
 func (m *Journal) ReportFailure(ctx context.Context, sessionID string, err error) error {
-	if m == nil || m.turnFailure == nil || err == nil {
+	if m == nil || m.turnFailure == nil || err == nil || lifecycle.CancellationSource(err) != "" {
 		return err
 	}
 	m.turnFailure(context.WithoutCancel(ctx), sessionID, err)
