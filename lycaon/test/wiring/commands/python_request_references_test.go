@@ -164,6 +164,9 @@ func assertPythonContainment(t *testing.T, run *secretSinkRun, value, marker str
 	}
 	found := false
 	for _, msg := range msgs {
+		raw, err := json.Marshal(msg)
+		testutil.FailErr(t, "encode stored transcript message", err)
+		check(string(raw))
 		check(msg.Content)
 		if msg.Role == wire.MessageRoleTool && strings.Contains(msg.Content, marker) {
 			found = true
