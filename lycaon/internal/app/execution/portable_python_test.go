@@ -3,6 +3,7 @@ package execution_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
 	"io"
 	"net/http"
@@ -129,7 +130,9 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 
 	// Trust the test TLS server's CA on the service's HTTP client while keeping
 	// production TLS enforcement and session egress policy active.
-	svc.SetDefaultTLS(pyhttpfixture.TLS(allowedSrv))
+	testutil.FailErr(t, "register native HTTP", rt.Host.RegisterHTTP(httpaction.Deps{Boundary: rt.Host.Boundary}))
+	fixture := pyhttpfixture.Authority(t, allowedSrv, deniedSrv)
+	svc.SetDefaultTLS(fixture.TLS)
 
 	var resolverCalls atomic.Int32
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
@@ -148,7 +151,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		"code": `import requests, sys; r = requests.post(sys.argv[1], json={"msg": "hello-installed-session"}); print(r.status_code, r.text)`,
 		"args": []any{allowedSrv.URL + "/submit"},
 	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
+		Local: fixture.Tool.Local, Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-http",
 			Agent:      "implement",
 			ToolCallID: "call-installed-post-ok",
@@ -172,7 +175,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		"code": `import requests, sys; requests.post(sys.argv[1], json={"msg": "blocked"})`,
 		"args": []any{deniedSrv.URL + "/blocked"},
 	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
+		Local: fixture.Tool.Local, Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-http",
 			Agent:      "implement",
 			ToolCallID: "call-installed-post-deny",
@@ -181,8 +184,8 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	testutil.FailErr(t, "execute refused outbound POST from installed session", err)
 	var denyResp portablepython.ToolResponse
 	testutil.FailErr(t, "decode refused POST response", json.Unmarshal([]byte(denyRaw), &denyResp))
-	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
-		t.Fatalf("refused outbound POST = %+v, want COMMAND_EFFECT_NOT_ALLOWED", denyResp)
+	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != "HTTP_REQUEST_HOST_DENIED" {
+		t.Fatalf("refused outbound POST = %+v, want HTTP_REQUEST_HOST_DENIED", denyResp)
 	}
 	if deniedHits.Load() != 0 {
 		t.Fatalf("denied server received %d hits, want 0", deniedHits.Load())

@@ -9,12 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"context"
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -70,11 +71,15 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 	rt, _ := buildQualificationRuntime(t, t.TempDir())
 	svc := rt.Host.Commands.PortablePython()
 	defer svc.Close(t.Context())
-	// Admit the outer tool with the stock profile; the Python broker reviews the actual reached HTTP operation.
+	// Admit the outer tool with the stock profile. The native owner reviews
+	// the exact listener when the script reaches its POST.
+	gate := &heldPythonPort{ask: make(chan tools.LoopbackConnectAsk), answer: make(chan bool)}
+	rt.Host.Executor.Capabilities.SetLoopbackConnectGate(gate)
+	testutil.FailErr(t, "register native HTTP", rt.Host.RegisterHTTP(httpaction.Deps{Boundary: rt.Host.Boundary}))
 	rt.Host.Executor = toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(rt.Host.Boundary), rt.Host.Registry, "implement")
 	installPythonStopPlane(t, rt)
 	srv, listener := newCountingTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
-	svc.SetDefaultTLS(pyhttpfixture.TLS(srv))
+	svc.SetDefaultTLS(pyhttpfixture.Authority(t, srv).TLS)
 	root := t.TempDir()
 	path := filepath.Join(root, "shared.txt")
 	testutil.FailErr(t, "seed input", os.WriteFile(path, []byte("original"), 0600))
@@ -96,29 +101,18 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 				raw, err := rt.Host.Executor.Invoke(t.Context(), "python", map[string]any{"code": code, "args": []any{srv.URL}}, tc)
 				done <- reply{raw, err}
 			}(tc)
-			var pending pythonadmission.ApprovalLease
-			testutil.WaitFor(t, "Python asks for reviewed operation", func() bool {
-				select {
-				case early := <-done:
-					t.Fatalf("owner ended before requested hold: %v %s", early.err, early.raw)
-				default:
-				}
-				for _, l := range svc.Broker().Registry().List() {
-					if l.CallID == tc.Identity.ToolCallID && l.State == pythonadmission.LeasePending {
-						pending = l
-						return true
-					}
-				}
-				return false
-			})
+			ask := testutil.Receive(t, "native loopback approval", gate.ask)
+			if ask.ToolCallID != tc.Identity.ToolCallID {
+				t.Fatal("approval belongs to a different request")
+			}
 			if listener.accepts.Load() != 0 {
 				t.Fatal("request issued before approval")
 			}
 			if kind == "decline" {
-				testutil.FailErr(t, "decline", svc.Broker().Decline(pending.LeaseID, "declined"))
+				gate.answer <- false
 			} else {
 				testutil.FailErr(t, "concurrent source edit", os.WriteFile(path, []byte("other edit"), 0600))
-				testutil.FailErr(t, "approve once", svc.Broker().Approve(pending.LeaseID, "approved"))
+				gate.answer <- true
 			}
 			got := testutil.Receive(t, "Python settles", done)
 			refusal, ok := guidance.RefusalFromError(got.err)
@@ -129,7 +123,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 				t.Fatalf("settled receipt stop=%+v, refusal=%v", resp.Stop, got.err)
 			}
 			if kind == "decline" {
-				if typed.Data["approval_lease_id"] != pending.LeaseID || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
+				if typed.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
 					t.Fatalf("declined operation %+v", typed.Data)
 				}
 			} else {
@@ -141,4 +135,27 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			}
 		})
 	}
+}
+
+type heldPythonPort struct {
+	ask    chan tools.LoopbackConnectAsk
+	answer chan bool
+}
+
+func (g *heldPythonPort) Await(ctx context.Context, ask tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
+	select {
+	case g.ask <- ask:
+	case <-ctx.Done():
+		return tools.LoopbackConnectResult{}, ctx.Err()
+	}
+	select {
+	case ok := <-g.answer:
+		return tools.LoopbackConnectResult{Authorized: ok, Denied: !ok, Ports: ask.Ports}, nil
+	case <-ctx.Done():
+		return tools.LoopbackConnectResult{}, ctx.Err()
+	}
+}
+
+func (*heldPythonPort) SessionLoopbackGrant(context.Context, string, string) (bool, []uint16) {
+	return false, nil
 }
