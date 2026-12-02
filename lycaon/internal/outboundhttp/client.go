@@ -341,6 +341,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		}
 		progress.RequestsStarted++
 		resp, err := client.Do(req)
+		progress.SentBodyBytes += tracer.sentBodyBytes(len(body))
 		if headTimer != nil {
 			headTimer.Stop()
 		}

@@ -163,20 +163,32 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		return h.serve(ctx, body)
 	}
 	ex, err := httpaction.Perform(ctx, a.authority.Deps, args, a.authority.Tool, opts)
-	rec := HTTPRecord{ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: req.URL, FinalURL: ex.FinalURL, Redirects: redirectHistory(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.SentBodyBytes, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
+	rec := HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: evidenceURL(req.URL), FinalURL: evidenceURL(ex.FinalURL), Redirects: evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.SentBodyBytes, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
 	res := GuestHTTPResponse{}
 	if err != nil {
-		rec.Error = guestTransferError(err)
+		rec.Error = strings.TrimSpace(guestTransferError(err) + " " + evidenceURL(req.URL))
 		res.Error = rec.Error
 		var decoding *outboundhttp.DecodingError
 		res.DecodingError = errors.As(err, &decoding)
 		var transport *httpaction.TransportFailure
 		var redirect *outboundhttp.RedirectError
+		if errors.As(err, &transport) {
+			rec.BytesReceived = transport.ResponseBytes
+			rec.BodyComplete = transport.BodyComplete
+		}
+		var progress *outboundhttp.ExchangeError
+		if errors.As(err, &progress) {
+			rec.BytesSent = progress.SentBodyBytes
+			rec.Status = progress.LastStatus
+			rec.Redirects = evidenceRedirects(progress.Redirects)
+		}
 		reject := toolrejection.AsToolReject(err)
 		if reject != nil && (!errors.As(err, &transport) || reject.Code != "HTTP_REQUEST_FAILED" || errors.As(err, &redirect)) {
+			rec.Decision = pythonruntime.DecisionStop
+			rec.StopCode = pythonruntime.StopCode(reject.Code)
 			a.latch.Trigger(pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code})
 		}
-		rec.PartialFailure = started
+		rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
 	}
 	a.evidence.RecordHTTP(rec)
 	a.observer.RecordOutcome(ctx, id, pythonruntime.OperationOutcome{Succeeded: err == nil, BytesTransferred: rec.BytesSent + rec.BytesReceived, Error: rec.Error})
@@ -244,4 +256,21 @@ func (a *GuestHTTPAdapter) CloseAll(_ error) {
 	for _, id := range ids {
 		_ = a.CloseStream(id)
 	}
+}
+
+func evidenceURL(text string) string {
+	u, err := url.Parse(text)
+	if err != nil {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
+}
+
+func evidenceRedirects(hops []outboundhttp.Hop) []HTTPRedirectHop {
+	history := redirectHistory(hops)
+	for i := range history {
+		history[i].FromURL = evidenceURL(history[i].FromURL)
+		history[i].ToURL = evidenceURL(history[i].ToURL)
+	}
+	return history
 }

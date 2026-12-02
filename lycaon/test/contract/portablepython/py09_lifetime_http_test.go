@@ -281,7 +281,7 @@ func TestPY09_UncertainHTTPSPostAbruptCloseAndReceiptRecovery(t *testing.T) {
 
 	svc := newPY09NativeService(t, portablepython.ServiceConfig{
 		ReceiptSink: receiptStore,
-		DefaultTLS:  pyhttpfixture.Authority(t, tlsSrv).TLS,
+		DefaultTLS:  pyhttpfixture.TLS(tlsSrv),
 	})
 	defer func() { _ = svc.Close(ctx) }()
 
