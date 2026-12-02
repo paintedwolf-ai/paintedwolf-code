@@ -21,4 +21,7 @@ func (Launch) Settle() error { return nil }
 func AuditTokenMatchesOwner([8]uint32, Owner) bool { return false }
 
 // ListeningUnixSockets returns nil on platforms without Seatbelt launch marks.
-func ListeningUnixSockets(Owner) []string { return nil }
+func ListeningUnixSockets(owner Owner) []string {
+	_ = LiveMarks(owner)
+	return nil
+}
