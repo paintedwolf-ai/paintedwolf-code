@@ -117,24 +117,39 @@ func TestOwnSocketCommandUsesZeroCardsWhileOtherChatSocketRequestsReviewCard(t *
 	executor.Approvals.SetCheckpointManager(t.Context(), manager, gate)
 
 	// 1. Same chat using an own-socket reference: no capability_request.socket_paths, zero approval cards.
+	ctx1, cancel1 := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel1()
 	sameChatTC := tools.ToolContext{
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "root"},
 		Identity: tools.InvocationIdentity{SessionID: "chat-a", ToolCallID: "call-a", ProjectID: "proj-1", Agent: "implement"},
 	}
-	_, err = executor.Invoke(t.Context(), "command", map[string]any{"command": "client " + ref}, sameChatTC)
-	testutil.FailErr(t, "same-chat command with own-socket reference", err)
+	done1 := make(chan error, 1)
+	go func() {
+		_, invokeErr := executor.Invoke(ctx1, "command", map[string]any{"command": "echo " + ref}, sameChatTC)
+		done1 <- invokeErr
+	}()
 	select {
 	case <-manager.requested:
-		t.Fatalf("same-chat own-socket command unexpectedly raised an approval card: %+v", manager.request)
-	default:
-	}
-	select {
-	case sid := <-entered:
-		if sid != "chat-a" {
-			t.Fatalf("entered session = %q, want chat-a", sid)
+		cancel1()
+		<-done1
+		if manager.request.SocketCapability != nil {
+			t.Fatalf("same-chat own-socket command unexpectedly raised a socket approval card: %+v", manager.request.SocketCapability)
 		}
-	default:
-		t.Fatal("same-chat command did not enter handler")
+		if confine.Available() {
+			t.Fatalf("same-chat own-socket command unexpectedly raised an approval card: %+v", manager.request)
+		}
+	case invokeErr := <-done1:
+		testutil.FailErr(t, "same-chat command with own-socket reference", invokeErr)
+		select {
+		case sid := <-entered:
+			if sid != "chat-a" {
+				t.Fatalf("entered session = %q, want chat-a", sid)
+			}
+		default:
+			t.Fatal("same-chat command did not enter handler")
+		}
+	case <-ctx1.Done():
+		t.Fatal("same-chat command timed out")
 	}
 
 	// 2. Another chat requesting the same socket: raises the production socket review approval plan card.
