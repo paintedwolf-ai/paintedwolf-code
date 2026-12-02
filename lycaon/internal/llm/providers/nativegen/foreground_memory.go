@@ -11,8 +11,16 @@ import (
 	"github.com/lycaon/lycaon/internal/modelstore"
 )
 
+type windowAttempt uint8
+
+const (
+	initialWindow windowAttempt = iota
+	qualifiedReload
+	exactReload
+)
+
 type requestAdmission struct {
-	exactWindow    bool
+	windowAttempt  windowAttempt
 	resampledBegin bool
 	maximum        int
 	lastWait       string
@@ -44,7 +52,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		var reuse, warning *memoryEnvelope
 		if priority == inference.Foreground {
 			reuse, warning = p.envelopesFor(prepared.artifact, minimum)
-			if reuse != nil && !a.exactWindow {
+			if reuse != nil && a.windowAttempt != exactReload {
 				request.reuseLimit = reuse.MaxContext
 			}
 		}
@@ -68,7 +76,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 				return work, release, cursor, nil
 			}
 			if priority == inference.Foreground && errors.As(err, &capacity) {
-				if !a.resampledBegin && capacity.pressure == "warning" && capacity.available != nil && *capacity.available >= capacity.required {
+				if !a.resampledBegin && capacity.warningWithHeadroom() {
 					// Loading the weights can cause a short warning even when the
 					// remaining bytes fit. Keep them resident for one sample without
 					// submitting GPU work or holding the dispatch gate.
@@ -80,10 +88,12 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 				}
 				// The under-permit guard rejected begin before sending it to the child.
 				smaller, _ := p.loadWindow(minimum, nil, false)
-				resize := p.ContextWindow() > smaller
+				residentWindow := p.ContextWindow()
 				p.unload(work)
-				if resize {
-					a.exactWindow = true
+				if residentWindow > smaller {
+					// An oversized resident can lose warning eligibility while its weights
+					// still fit. Inspect the qualified reuse band on its first reload.
+					a.windowAttempt = a.nextWindowAttempt(request, smaller, residentWindow, warning, capacity)
 					release()
 					continue
 				}
@@ -92,7 +102,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if request.reuseLimit > 0 && errors.As(err, &capacity) && capacity.window > (minimum+255)/256*256 {
 			// OS headroom or app reservations can change after inspection.
 			// Retry the exact minimum without waiting for optional cache space.
-			a.exactWindow = true
+			a.windowAttempt = exactReload
 			release()
 			continue
 		}
@@ -108,6 +118,17 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			return nil, nil, nil, err
 		}
 	}
+}
+
+func (a *requestAdmission) nextWindowAttempt(request windowRequest, minimum, resident int, warning *memoryEnvelope, capacity *liveLoadError) windowAttempt {
+	if a.windowAttempt == initialWindow && request.reuseLimit > minimum && warning != nil && resident > warning.MaxContext && capacity.warningWithHeadroom() {
+		return qualifiedReload
+	}
+	return exactReload
+}
+
+func (e *liveLoadError) warningWithHeadroom() bool {
+	return e.pressure == "warning" && e.available != nil && *e.available >= e.required
 }
 
 func (a *requestAdmission) pauseAfterLoad(ctx context.Context, p *Runtime, release func(), capacity *liveLoadError, warning *memoryEnvelope) error {
