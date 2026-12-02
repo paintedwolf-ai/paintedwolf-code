@@ -172,6 +172,10 @@ func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
 			return inv.refused(err, 2)
 		}
 	}
+	var redirect *outboundhttp.RedirectError
+	if errors.As(err, &redirect) && redirect.ProtectedLocation {
+		return inv.refused(err, 7)
+	}
 	var dns *net.DNSError
 	if transport != nil && transport.Reject != nil && (transport.Reject.Code == "HTTP_REQUEST_HOST_DENIED" || transport.Reject.Code == isolation.CodeTryLoopbackConnect || transport.Reject.Code == httpaction.CookieJarFailedCode || transport.Reject.Code == httpaction.TokenJarFailedCode || transport.Reject.Code == httpaction.CookieNotHeldCode || transport.Reject.Code == toolrejection.OutboundSecretDeniedCode || transport.Reject.Code == toolrejection.OutboundSecretScreenFailedCode || toolrejection.IsSecretCapabilityCode(transport.Reject.Code)) && !errors.As(err, &dns) {
 		return inv.refused(err, 7)
