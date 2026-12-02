@@ -550,6 +550,16 @@ func (e *ProviderSilentError) NoticeCode() wire.NoticeCode {
 	return wire.NoticeCodeProviderSilent
 }
 
+// LocalAdmissionExhaustedError identifies a foreground model request whose native
+// memory admission has finished. A new user request may try again.
+type LocalAdmissionExhaustedError struct {
+	CallID string
+	Cause  error
+}
+
+func (e *LocalAdmissionExhaustedError) Error() string { return e.Cause.Error() }
+func (e *LocalAdmissionExhaustedError) Unwrap() error { return e.Cause }
+
 // ProviderResponseInterruptedError preserves a failed response after headers arrived.
 type ProviderResponseInterruptedError struct {
 	ProviderID string
