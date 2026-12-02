@@ -115,7 +115,8 @@ type Request struct {
 	OnFirstHopHeadersDispatched func()
 	OnFirstHopBodyDispatched    func()
 	// clock measures the I/O time charged to Timeout; the wall clock when nil.
-	clock func() time.Time
+	clock        func() time.Time
+	newIdleTimer func(time.Duration, func()) idleTimer
 }
 
 func (in Request) now() time.Time {
@@ -364,7 +365,11 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		observed.TLS = extractTLSInfo(resp.TLS)
 		if !isRedirect(resp.StatusCode) || redirectMode == RedirectNone {
 			if in.StreamBody != nil {
-				resp.Body = &idleReadBody{ReadCloser: resp.Body, timeout: timeout, cancel: ioCancel}
+				newTimer := in.newIdleTimer
+				if newTimer == nil {
+					newTimer = func(d time.Duration, expire func()) idleTimer { return time.AfterFunc(d, expire) }
+				}
+				resp.Body = &idleReadBody{ReadCloser: resp.Body, timeout: timeout, cancel: ioCancel, newTimer: newTimer}
 			}
 			res, finishErr := in.finishResponse(resp, method, current, hops, limit, hopTiming, ioStarted, ioElapsed,
 				transport, ioCancel, wire, observed, begun, firstHopLocal, firstHopPeer)
