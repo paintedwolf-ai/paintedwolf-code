@@ -86,11 +86,13 @@ func TestHTTPRequestUnixSocketAsksForExactSocketAuthority(t *testing.T) {
 }
 
 // A same-chat command using an own-socket reference needs no socket capability
-// request and raises zero approval cards, while another chat reaching the same
-// socket must declare capability_request.socket_paths and receives the
-// production socket approval plan card before execution.
+// request, completes through the command handler, and raises zero checkpoints,
+// while another chat running the same client operation must declare
+// capability_request.socket_paths and receives the production socket approval
+// plan card before execution.
 func TestOwnSocketCommandUsesZeroCardsWhileOtherChatSocketRequestsReviewCard(t *testing.T) {
 	setSocketReferenceState(t)
+	stageApprovals(t, settings.ApprovalEffectAsk)
 	dir, err := os.MkdirTemp("/tmp", "lyc-own-") //nolint:usetesting // Socket paths must stay short.
 	testutil.FailErr(t, "mkdir socket dir", err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
@@ -101,87 +103,94 @@ func TestOwnSocketCommandUsesZeroCardsWhileOtherChatSocketRequestsReviewCard(t *
 	grant, err := confine.ResolveSocketRequest(sock)
 	testutil.FailErr(t, "resolve socket", err)
 	ref, _ := confine.SocketEndpointReferences(grant.ResolvedPath)
+	clientCmd := "client " + ref
 
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 	testutil.FailErr(t, "create approval store", err)
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 	registry := tools.NewDefaultRegistry()
-	entered := make(chan string, 4)
-	testutil.FailErr(t, "register command", registry.Register("command", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
-		entered <- tc.Identity.SessionID
-		return "{}", nil
+	type handlerEntry struct {
+		sessionID string
+		command   string
+	}
+	entered := make(chan handlerEntry, 4)
+	testutil.FailErr(t, "register command", registry.Register("command", func(_ context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		cmd, _ := args["command"].(string)
+		entered <- handlerEntry{sessionID: tc.Identity.SessionID, command: cmd}
+		return "ok", nil
 	}))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), registry, "implement")
 	manager := &asyncHITL{requested: make(chan struct{}, 4)}
 	executor.Approvals.SetCheckpointManager(t.Context(), manager, gate)
 
-	// 1. Same chat using an own-socket reference: no capability_request.socket_paths, zero approval cards.
+	// 1. Same chat using an own-socket reference: completes through the handler with zero checkpoints.
 	ctx1, cancel1 := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel1()
 	sameChatTC := tools.ToolContext{
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "root"},
 		Identity: tools.InvocationIdentity{SessionID: "chat-a", ToolCallID: "call-a", ProjectID: "proj-1", Agent: "implement"},
 	}
-	done1 := make(chan error, 1)
+	type invokeResult struct {
+		out string
+		err error
+	}
+	done1 := make(chan invokeResult, 1)
 	go func() {
-		_, invokeErr := executor.Invoke(ctx1, "command", map[string]any{"command": "echo " + ref}, sameChatTC)
-		done1 <- invokeErr
+		out, invokeErr := executor.Invoke(ctx1, "command", map[string]any{"command": clientCmd}, sameChatTC)
+		done1 <- invokeResult{out: out, err: invokeErr}
 	}()
 	select {
 	case <-manager.requested:
 		cancel1()
 		<-done1
-		if manager.request.SocketCapability != nil {
-			t.Fatalf("same-chat own-socket command unexpectedly raised a socket approval card: %+v", manager.request.SocketCapability)
-		}
-		if manager.request.ApprovalPlan != nil {
-			for _, target := range manager.request.ApprovalPlan.Subject.Targets {
-				if target.Kind == "socket_path" {
-					t.Fatalf("same-chat own-socket command unexpectedly included a socket review target: %+v", target)
-				}
-			}
-		}
-	case invokeErr := <-done1:
-		testutil.FailErr(t, "same-chat command with own-socket reference", invokeErr)
-		select {
-		case sid := <-entered:
-			if sid != "chat-a" {
-				t.Fatalf("entered session = %q, want chat-a", sid)
-			}
-		default:
-			t.Fatal("same-chat command did not enter handler")
+		t.Fatalf("same-chat own-socket command unexpectedly raised checkpoint: %+v", manager.request)
+	case res := <-done1:
+		testutil.FailErr(t, "same-chat command with own-socket reference", res.err)
+		if res.out != "ok" {
+			t.Fatalf("same-chat output = %q, want ok", res.out)
 		}
 	case <-ctx1.Done():
 		t.Fatal("same-chat command timed out")
 	}
+	select {
+	case entry := <-entered:
+		if entry.sessionID != "chat-a" || entry.command != clientCmd {
+			t.Fatalf("same-chat handler entry = %+v, want session chat-a command %q", entry, clientCmd)
+		}
+	default:
+		t.Fatal("same-chat command did not enter handler")
+	}
+	if len(manager.requested) != 0 {
+		t.Fatalf("same-chat command raised %d unexpected checkpoints", len(manager.requested))
+	}
 
-	// 2. Another chat requesting the same socket: raises the production socket review approval plan card.
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+	// 2. Another chat running the same client operation: raises the production socket review card.
+	ctx2, cancel2 := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel2()
 	otherChatTC := tools.ToolContext{
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "root"},
 		Identity: tools.InvocationIdentity{SessionID: "chat-b", ToolCallID: "call-b", ProjectID: "proj-1", Agent: "implement"},
 	}
-	done := make(chan error, 1)
+	done2 := make(chan error, 1)
 	go func() {
-		_, invokeErr := executor.Invoke(ctx, "command", map[string]any{
-			"command":            "client " + ref,
+		_, invokeErr := executor.Invoke(ctx2, "command", map[string]any{
+			"command":            clientCmd,
 			"capability_request": map[string]any{"socket_paths": []any{sock}},
 		}, otherChatTC)
-		done <- invokeErr
+		done2 <- invokeErr
 	}()
 
 	select {
 	case <-manager.requested:
-	case invokeErr := <-done:
+	case invokeErr := <-done2:
 		t.Fatalf("other-chat socket command returned without raising review card: %v", invokeErr)
-	case <-ctx.Done():
+	case <-ctx2.Done():
 		t.Fatal("other-chat socket command raised no review card")
 	}
 	select {
-	case sid := <-entered:
-		t.Fatalf("other-chat command entered handler %q before socket review", sid)
+	case entry := <-entered:
+		t.Fatalf("other-chat command entered handler %+v before socket review", entry)
 	default:
 	}
 	if manager.request.SocketCapability == nil || len(manager.request.SocketCapability.Targets) != 1 || manager.request.SocketCapability.Targets[0].ResolvedPath != grant.ResolvedPath {
@@ -190,6 +199,6 @@ func TestOwnSocketCommandUsesZeroCardsWhileOtherChatSocketRequestsReviewCard(t *
 	if manager.request.ApprovalPlan == nil {
 		t.Fatal("other-chat socket review card has nil ApprovalPlan")
 	}
-	cancel()
-	<-done
+	cancel2()
+	<-done2
 }
