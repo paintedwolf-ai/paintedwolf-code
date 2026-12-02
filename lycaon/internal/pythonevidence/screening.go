@@ -60,12 +60,8 @@ func (h *HostSecretScreener) ScreenText(text string) (string, int) {
 		total += n
 		return screened
 	})
-	matches := h.matcher.ScreenContext(h.ctx, out)
-	if len(matches) > 0 {
-		out = secretmatch.RedactMatches(out, matches)
-		total += len(matches)
-	}
-	return out, total
+	out, replacements := h.matcher.ProjectLabeledWhere(h.ctx, "", out, nil)
+	return out, total + len(replacements)
 }
 
 // ScreenToOutput screens text and wraps it in Painted Wolf's typed
