@@ -92,10 +92,12 @@ func TestHTTPRequestUnixSocketAsksForExactSocketAuthority(t *testing.T) {
 // capability_request.socket_paths and receives the production socket approval
 // plan card before execution.
 func TestOwnSocketCommandUsesZeroCardsWhileOtherChatSocketRequestsReviewCard(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
 	setSocketReferenceState(t)
 	admissiontest.Enable(t)
-	t.Setenv("LYCAON_SANDBOX", "on")
-	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
+	t.Setenv("LYCAON_SANDBOX", "")
+	t.Setenv("LYCAON_SANDBOX_NETWORK", "")
+	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	stageApprovals(t, settings.ApprovalEffectAsk)
 	dir, err := os.MkdirTemp("/tmp", "lyc-own-") //nolint:usetesting // Socket paths must stay short.
 	testutil.FailErr(t, "mkdir socket dir", err)
@@ -111,13 +113,6 @@ func TestOwnSocketCommandUsesZeroCardsWhileOtherChatSocketRequestsReviewCard(t *
 
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 	testutil.FailErr(t, "create approval store", err)
-	testutil.FailErr(t, "allow ordinary command in fixture", store.PutProject(dir, settings.ApprovalConfig{
-		Rules: []settings.ApprovalRule{{
-			Category: settings.ApprovalCategoryTool,
-			Pattern:  "command",
-			Effect:   settings.ApprovalEffectAllow,
-		}},
-	}))
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 	registry := tools.NewDefaultRegistry()
