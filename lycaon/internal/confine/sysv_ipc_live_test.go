@@ -68,57 +68,57 @@ func runSysVIPCProbe(mode string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(res)
 	case "foreign":
-		return runSysVForeignProbe()
+		return runPlatformSysVForeignProbe()
 	default:
 		return fmt.Errorf("unknown sysv probe mode %q", mode)
 	}
 }
 
 func runSysVPrivateProbe() (sysvPrivateResult, error) {
-	shmID, err := sysvShmCreate(4096)
+	shmID, err := confinetest.SysVShmCreate(4096)
 	if err != nil {
 		return sysvPrivateResult{}, fmt.Errorf("shmget: %w", err)
 	}
 	shmRemoved := false
 	defer func() {
 		if !shmRemoved {
-			_ = sysvShmRemove(shmID)
+			_ = confinetest.SysVShmRemove(shmID)
 		}
 	}()
-	if err := sysvShmWrite(shmID, []byte(sysvPrivateBody)); err != nil {
+	if err := confinetest.SysVShmWrite(shmID, []byte(sysvPrivateBody)); err != nil {
 		return sysvPrivateResult{}, fmt.Errorf("shm write: %w", err)
 	}
-	gotBytes, err := sysvShmRead(shmID, len(sysvPrivateBody))
+	gotBytes, err := confinetest.SysVShmRead(shmID, len(sysvPrivateBody))
 	if err != nil {
 		return sysvPrivateResult{}, fmt.Errorf("shm read: %w", err)
 	}
-	if err := sysvShmRemove(shmID); err != nil {
+	if err := confinetest.SysVShmRemove(shmID); err != nil {
 		return sysvPrivateResult{}, fmt.Errorf("shm remove: %w", err)
 	}
 	shmRemoved = true
 
-	semID, err := sysvSemCreate()
+	semID, err := confinetest.SysVSemCreate()
 	if err != nil {
 		return sysvPrivateResult{}, fmt.Errorf("semget: %w", err)
 	}
 	semRemoved := false
 	defer func() {
 		if !semRemoved {
-			_ = sysvSemRemove(semID)
+			_ = confinetest.SysVSemRemove(semID)
 		}
 	}()
-	semBefore, err := sysvSemGetVal(semID)
+	semBefore, err := confinetest.SysVSemGetVal(semID)
 	if err != nil {
 		return sysvPrivateResult{}, fmt.Errorf("sem getval before: %w", err)
 	}
-	if err := sysvSemAdd(semID, 1); err != nil {
+	if err := confinetest.SysVSemAdd(semID, 1); err != nil {
 		return sysvPrivateResult{}, fmt.Errorf("semop +1: %w", err)
 	}
-	semAfter, err := sysvSemGetVal(semID)
+	semAfter, err := confinetest.SysVSemGetVal(semID)
 	if err != nil {
 		return sysvPrivateResult{}, fmt.Errorf("sem getval after: %w", err)
 	}
-	if err := sysvSemRemove(semID); err != nil {
+	if err := confinetest.SysVSemRemove(semID); err != nil {
 		return sysvPrivateResult{}, fmt.Errorf("sem remove: %w", err)
 	}
 	semRemoved = true
@@ -128,10 +128,6 @@ func runSysVPrivateProbe() (sysvPrivateResult, error) {
 		SemBefore:    semBefore,
 		SemAfter:     semAfter,
 	}, nil
-}
-
-func runSysVForeignProbe() error {
-	return runPlatformSysVForeignProbe()
 }
 
 func TestConfinedSysVIPCPrivateObjects(t *testing.T) {
