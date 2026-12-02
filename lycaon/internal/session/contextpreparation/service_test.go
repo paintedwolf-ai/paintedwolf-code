@@ -14,8 +14,8 @@ func TestFocusCoalescesAndChangedCancels(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var runs atomic.Int32
 		var cancels atomic.Int32
-		s := New(func(ctx context.Context, id string) (Candidate, error) {
-			return Candidate{Key: id, Run: func(ctx context.Context) bool {
+		s := New(func(ctx context.Context, target Target) (Candidate, error) {
+			return Candidate{Key: target.Session, Run: func(ctx context.Context) bool {
 				runs.Add(1)
 				<-ctx.Done()
 				cancels.Add(1)
@@ -55,7 +55,7 @@ func TestFocusCoalescesAndChangedCancels(t *testing.T) {
 func TestCompletedCandidateAndRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var runs atomic.Int32
-		s := New(func(context.Context, string) (Candidate, error) {
+		s := New(func(context.Context, Target) (Candidate, error) {
 			return Candidate{Key: "prefix", Run: func(context.Context) bool { return runs.Add(1) > 1 }}, nil
 		})
 		defer s.Stop()
@@ -88,11 +88,11 @@ func TestStopBeforeFocus(t *testing.T) {
 func TestStaleBuildCannotRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var runs atomic.Int32
-		s := New(func(ctx context.Context, id string) (Candidate, error) {
-			if id == "a" {
+		s := New(func(ctx context.Context, target Target) (Candidate, error) {
+			if target.Session == "a" {
 				<-ctx.Done()
 			}
-			return Candidate{Key: id, Run: func(context.Context) bool { runs.Add(1); return true }}, nil
+			return Candidate{Key: target.Session, Run: func(context.Context) bool { runs.Add(1); return true }}, nil
 		})
 		defer s.Stop()
 		s.Focus(t.Context(), "a", "p")
@@ -108,7 +108,7 @@ func TestStaleBuildCannotRun(t *testing.T) {
 func TestBusyEventsSuspendAndDeletionForgetsFocus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var builds atomic.Int32
-		s := New(func(context.Context, string) (Candidate, error) {
+		s := New(func(context.Context, Target) (Candidate, error) {
 			builds.Add(1)
 			return Candidate{}, nil
 		})
@@ -134,6 +134,70 @@ func TestBusyEventsSuspendAndDeletionForgetsFocus(t *testing.T) {
 		synctest.Wait()
 		if builds.Load() != 2 {
 			t.Fatal("deleted chat retained focus")
+		}
+	})
+}
+
+func TestHomeYieldsAndRestartsAfterForeground(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var runs, canceled atomic.Int32
+		s := New(func(ctx context.Context, target Target) (Candidate, error) {
+			if !target.Home || target.Mode != api.SessionModeAgent {
+				t.Errorf("unexpected focus: %+v", target)
+			}
+			return Candidate{Key: "prefix", Run: func(ctx context.Context) bool { runs.Add(1); <-ctx.Done(); canceled.Add(1); return false }}, nil
+		})
+		go s.HoldHome(t.Context(), api.HomeStartChoices{})
+		synctest.Wait()
+		observe := func(id string, status api.SessionStatus) {
+			s.Observe(api.EventTopicSession, events.PublishKey{}, api.SessionEvent{ID: id, Status: status})
+			synctest.Wait()
+		}
+		observe("first", api.SessionStatusBusy)
+		observe("second", api.SessionStatusBusy)
+		observe("first", api.SessionStatusIdle)
+		if runs.Load() != 1 || canceled.Load() != 1 {
+			t.Fatalf("during foreground runs=%d canceled=%d", runs.Load(), canceled.Load())
+		}
+		observe("second", api.SessionStatusIdle)
+		if runs.Load() != 2 {
+			t.Fatalf("runs after foreground = %d", runs.Load())
+		}
+		s.Stop()
+		if err := s.Wait(t.Context()); err != nil {
+			t.Fatalf("stop: %v", err)
+		}
+	})
+}
+
+func TestOnlyLastHomeViewerCancelsPreparation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var runs, canceled atomic.Int32
+		s := New(func(context.Context, Target) (Candidate, error) {
+			return Candidate{Key: "home", Run: func(ctx context.Context) bool {
+				runs.Add(1)
+				<-ctx.Done()
+				canceled.Add(1)
+				return false
+			}}, nil
+		})
+		defer s.Stop()
+		first, closeFirst := context.WithCancel(t.Context())
+		second, closeSecond := context.WithCancel(t.Context())
+		go s.HoldHome(first, api.HomeStartChoices{})
+		go s.HoldHome(second, api.HomeStartChoices{})
+		synctest.Wait()
+		closeFirst()
+		synctest.Wait()
+		if runs.Load() != 1 || canceled.Load() != 0 {
+			t.Fatal("another visible Home lost its preparation")
+		}
+		closeSecond()
+		synctest.Wait()
+		s.Changed("", "")
+		synctest.Wait()
+		if runs.Load() != 1 || canceled.Load() != 1 {
+			t.Fatal("hidden Home retained its preparation")
 		}
 	})
 }

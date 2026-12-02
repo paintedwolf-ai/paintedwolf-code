@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/homestart"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/session/contextpreparation"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -91,6 +92,55 @@ func countRows(t *testing.T, srv homeStartFixture, query string, args ...any) in
 	var n int
 	testutil.FailErr(t, "count rows", srv.sessionStoreDB().QueryRowContext(context.Background(), query, args...).Scan(&n))
 	return n
+}
+
+func TestHomePreparationHoldsFocusUntilTheViewCloses(t *testing.T) {
+	srv := newHomeStartServer(t)
+	malformed := homeStartCall(t, srv, http.MethodPost, "/v1/home-starts/preparation", "{")
+	assertErrorResponse(t, malformed, http.StatusBadRequest, string(wire.ApiErrorCodeInvalidJson))
+	host := srv.Admin.Settings.Sessions
+	host.ContextPreparation.Stop()
+	focused := make(chan contextpreparation.Target, 1)
+	stopped := make(chan struct{})
+	host.ContextPreparation = contextpreparation.New(func(_ context.Context, target contextpreparation.Target) (contextpreparation.Candidate, error) {
+		return contextpreparation.Candidate{Key: "home", Run: func(ctx context.Context) bool {
+			focused <- target
+			<-ctx.Done()
+			close(stopped)
+			return false
+		}}, nil
+	})
+	t.Cleanup(host.ContextPreparation.Stop)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req := newAuthedRequest(http.MethodPost, "/v1/home-starts/preparation", strings.NewReader(`{"mode":"ask"}`)).WithContext(ctx)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		response := httptest.NewRecorder()
+		srv.ServeHTTP(response, req)
+		done <- response
+	}()
+	var target contextpreparation.Target
+	select {
+	case target = <-focused:
+	case response := <-done:
+		t.Fatalf("preparation returned before focusing: %d %s", response.Code, response.Body)
+	case <-t.Context().Done():
+		t.Fatal("Home view did not focus preparation")
+	}
+	if !target.Home || target.Mode != wire.SessionModeAsk || target.Session != "" {
+		t.Fatalf("unexpected preparation target: %+v", target)
+	}
+	cancel()
+	testutil.AwaitClosed(t, "stop the abandoned Home preparation", stopped)
+	response := testutil.Receive(t, "finish the Home view", done)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("preparation returned %d: %s", response.Code, response.Body)
+	}
+	if rows := countRows(t, srv, `SELECT (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM sessions)
+		+ (SELECT COUNT(*) FROM home_starts) + (SELECT COUNT(*) FROM prompt_submissions)`); rows != 0 {
+		t.Fatalf("Home preparation created %d durable rows", rows)
+	}
 }
 
 func TestHomeStartBindsOneDraftAndChatAcrossReplays(t *testing.T) {

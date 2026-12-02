@@ -261,6 +261,7 @@ var (
 	operationPauseStandingWatch                 = generatedOperation{ID: "pauseStandingWatch", Method: "POST", Path: "/v1/projects/{id}/watches/{watch_id}/pause", Params: []string{"id", "watch_id"}, RecordsPersonAction: true}
 	operationPauseWorkflowRun                   = generatedOperation{ID: "pauseWorkflowRun", Method: "POST", Path: "/v1/workflow-runs/{id}/pause", Params: []string{"id"}, RecordsPersonAction: true}
 	operationPersistWorkflow                    = generatedOperation{ID: "persistWorkflow", Method: "POST", Path: "/v1/sessions/{id}/workflows/{workflow_id}/persist", Params: []string{"id", "workflow_id"}, RecordsPersonAction: true}
+	operationPrepareHomeStart                   = generatedOperation{ID: "prepareHomeStart", Method: "POST", Path: "/v1/home-starts/preparation"}
 	operationPreviewEditorSecretMark            = generatedOperation{ID: "previewEditorSecretMark", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/secret-spans/preview", Params: []string{"id", "document_id"}}
 	operationPreviewHistoryRetention            = generatedOperation{ID: "previewHistoryRetention", Method: "POST", Path: "/v1/history-storage/preview"}
 	operationPreviewSearchReplacement           = generatedOperation{ID: "previewSearchReplacement", Method: "POST", Path: "/v1/search/replace/preview"}
@@ -632,6 +633,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationPauseStandingWatch,
 	operationPauseWorkflowRun,
 	operationPersistWorkflow,
+	operationPrepareHomeStart,
 	operationPreviewEditorSecretMark,
 	operationPreviewHistoryRetention,
 	operationPreviewSearchReplacement,

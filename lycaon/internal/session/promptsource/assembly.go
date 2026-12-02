@@ -141,6 +141,7 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 			return m.Processes.Held.Ledger(sessionID)
 		},
 		TurnSourceBriefs:       m.Briefs.Recorded,
+		CompactNative:          m.Loading.CompactNative,
 		ModelVision:            m.Model.Vision,
 		EffectivePromptSurface: m.PromptSurface,
 	}

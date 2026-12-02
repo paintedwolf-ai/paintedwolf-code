@@ -104,7 +104,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 		}
 		return floor, loadable, cards
 	}
-	profile := surface.TurnProfile{SurfaceID: surfaceID}
+	profile := surface.TurnProfile{SurfaceID: surfaceID, CompactNative: m.CompactNative(ctx, sess)}
 	if sess != nil {
 		profile.SessionMode = sess.Mode
 	}

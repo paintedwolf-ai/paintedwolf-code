@@ -178,6 +178,9 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	if b.includeScanLegend != nil {
 		includeLegend = b.includeScanLegend()
 	}
+	if reader.CompactNative() && !reader.Held()["pack_board"] {
+		includeLegend = includeLegend && boardHasActionConstraints(*snap)
+	}
 	block, ok := b.renderInjectBlock(ctx, reader, sess.ID, *snap, decision.Scope, omitDelegation, includeLegend, now)
 	if !ok || strings.TrimSpace(block) == "" {
 		return "", false
@@ -252,6 +255,14 @@ func (b *BoardEngine) WorkerBoard(
 	st.lastInjectKey = orientationPulseCacheKey(orientationFP, pulseFP, "", "")
 	b.state.Store(sess.ID, st)
 	return block, true
+}
+
+func boardHasActionConstraints(snap api.BoardSnapshot) bool {
+	plan := packboard.OverlayMergePlanFromSnapshot(snap)
+	return len(packboard.NamedWorkersFromSnapshot(snap)) > 0 ||
+		len(packboard.ReservationsFromSnapshot(snap)) > 0 ||
+		(plan != nil && plan.PendingCount > 0) ||
+		(snap.Scans != nil && (snap.Scans.CurrentAssessment != nil || snap.Scans.LatestAttempt != nil))
 }
 
 func (b *BoardEngine) renderInjectBlock(

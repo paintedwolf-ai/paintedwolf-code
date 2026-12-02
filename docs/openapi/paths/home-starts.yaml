@@ -1,4 +1,41 @@
 paths:
+  /v1/home-starts/preparation:
+    post:
+      tags:
+      - home-starts
+      operationId: prepareHomeStart
+      summary: Prepare the selected resident model while Home is visible
+      description: Keep this request open while presenting Home. Cancel it when the view closes or the selection changes.
+      x-person-action: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ../components/schemas/home-starts.yaml#/components/schemas/HomeStartChoices
+      responses:
+        '204':
+          description: Home preparation focus ended
+        default:
+          $ref: ../components/responses.yaml#/components/responses/Error
+        '401':
+          $ref: ../components/responses.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ../components/responses.yaml#/components/responses/Forbidden
+        '400':
+          $ref: ../components/responses.yaml#/components/responses/BadRequest
+        '409':
+          $ref: ../components/responses.yaml#/components/responses/Conflict
+        '413':
+          $ref: ../components/responses.yaml#/components/responses/ContentTooLarge
+        '415':
+          $ref: ../components/responses.yaml#/components/responses/UnsupportedMediaType
+        '503':
+          description: Session mode or provider discovery is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: ../components/schemas/common.yaml#/components/schemas/Error
   /v1/home-starts/capabilities:
     get:
       tags:

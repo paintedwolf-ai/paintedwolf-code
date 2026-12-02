@@ -32,10 +32,42 @@ func (s *Service) Observe(topic api.EventTopic, key events.PublishKey, data any)
 				return
 			}
 		}
+		if s.observeSessionActivity(event) {
+			return
+		}
 		if event.Action == api.SessionEventActionDeleted || event.Status != api.SessionStatusIdle || event.PromptPending {
 			s.Suspend(event.ID, event.Action == api.SessionEventActionDeleted)
 		} else {
 			s.Retry(event.ID)
 		}
 	}
+}
+
+// Foreground turns in any chat share the one native checkpoint. Hold Home work
+// until the last one settles, then reconsider the prefix even if its key matches.
+func (s *Service) observeSessionActivity(event api.SessionEvent) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped || event.ID == "" {
+		return false
+	}
+	busy := event.Action != api.SessionEventActionDeleted && (event.Status == api.SessionStatusBusy || event.PromptPending)
+	wasBusy := s.activeSessions[event.ID]
+	if busy && !wasBusy {
+		if s.activeSessions == nil {
+			s.activeSessions = make(map[string]bool)
+		}
+		s.activeSessions[event.ID] = true
+	} else if !busy && wasBusy {
+		delete(s.activeSessions, event.ID)
+	} else {
+		return s.focus.Home
+	}
+	if !s.focus.Home {
+		return false
+	}
+	s.invalidateLocked()
+	s.suspended = len(s.activeSessions) != 0
+	s.wakeLocked()
+	return true
 }

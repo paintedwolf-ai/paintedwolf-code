@@ -10,6 +10,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// PromptScratchDir describes the scratch capability without allocating folders
+// for a prospective Home chat. Its portable name is stable across sessions.
+func (m *Lifetime) PromptScratchDir(ctx context.Context, sess *api.Session) string {
+	if m == nil || m.scratch == nil || sess == nil {
+		return ""
+	}
+	if sess.ID == "" {
+		return "@scratch"
+	}
+	dirs, _ := m.SessionDirectories(ctx, sess)
+	return dirs.Scratch
+}
+
 // SessionDirectories prepares the writable scratch and host-owned output
 // capabilities before the iteration can launch a command.
 func (m *Lifetime) SessionDirectories(ctx context.Context, sess *api.Session) (scratch.Directories, error) {

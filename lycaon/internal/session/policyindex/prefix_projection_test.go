@@ -3,6 +3,7 @@ package policyindex
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"strings"
 	"testing"
 
@@ -336,6 +337,7 @@ func TestCoordinatorPolicyLifecycleTransitions(t *testing.T) {
 		t.Fatal("ProjectRoot mutated observed scope memory during idle preparation")
 	}
 	eng.BeginPromptTurn(sess.ID)
+	eng.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(knownFrame.RunContext, sess, []api.Message{intent, subRead}).SurfaceID)
 	liveFull, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{intent, subRead}, &knownFrame)
 	testutil.FailErr(t, "BuildCompletionMessages", err)
 	if len(knownPrefix) < 4 || len(liveFull) < len(knownPrefix) {

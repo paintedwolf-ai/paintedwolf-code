@@ -2,12 +2,15 @@ package session_test
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/contextpreparation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -15,7 +18,8 @@ import (
 )
 
 func TestContextPreparationProjectsWithoutAdvancingChat(t *testing.T) {
-	fixture := setupContextualToolsFixture(t, api.SessionPostureSpec)
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	fixture := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	manager := fixture.Mgr
 	manager.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	dir := t.TempDir()
@@ -35,6 +39,46 @@ func TestContextPreparationProjectsWithoutAdvancingChat(t *testing.T) {
 		sess.Status = api.SessionStatusIdle
 		sess.ProviderID, sess.Model = "preparation-test", nativegen.DefaultModelID
 	}))
+	for _, project := range []string{"", fixture.Sess.ProjectID} {
+		_, req, ok, err := manager.Coordinator.ProjectNewChatRequest(t.Context(), project, api.HomeStartChoices{ProviderID: "preparation-test", Model: nativegen.DefaultModelID})
+		testutil.FailErr(t, "project prefix without creating chat", err)
+		if !ok || len(req.Messages) == 0 || len(req.Tools) == 0 {
+			t.Fatalf("pre-session project %q: eligible=%t messages=%d tools=%d", project, ok, len(req.Messages), len(req.Tools))
+		}
+	}
+	choices := api.HomeStartChoices{ProviderID: "preparation-test", Model: nativegen.DefaultModelID}
+	_, prospective, ok, err := manager.Coordinator.ProjectNewChatRequest(t.Context(), "", choices)
+	testutil.FailErr(t, "project fresh Home prefix", err)
+	if !ok {
+		t.Fatal("fresh Home projection unavailable")
+	}
+	draft, err := manager.Coordinator.Tools.Projects.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create Home draft", err)
+	created, err := fixture.Store.Sessions.Create(t.Context(), api.CreateSessionRequest{ProviderID: choices.ProviderID, Model: choices.Model, Posture: api.SessionPostureBuild}, draft.ID)
+	testutil.FailErr(t, "create real Home session", err)
+	testutil.FailErr(t, "set coordinator session", fixture.Store.Sessions.UpdateSession(t.Context(), created.ID, func(sess *api.Session) { sess.AgentType = "coordinator"; sess.Status = api.SessionStatusIdle }))
+	_, persisted, ok, err := manager.Coordinator.ProjectPreparationRequest(t.Context(), created.ID)
+	testutil.FailErr(t, "project persisted Home prefix", err)
+	if !ok {
+		t.Fatal("persisted Home projection unavailable")
+	}
+	expected, actual := prospective.Messages[0].Content, persisted.Messages[0].Content
+	if expected != actual {
+		lhs, rhs := strings.Split(expected, "\n"), strings.Split(actual, "\n")
+		for i := 0; i < min(len(lhs), len(rhs)); i++ {
+			if lhs[i] != rhs[i] {
+				t.Fatalf("first standing prefix difference at line %d: prospective %q, live %q", i, lhs[i], rhs[i])
+			}
+		}
+		t.Fatalf("standing prefix length differs %d, %d", len(expected), len(actual))
+	}
+	beforeTools, err := json.Marshal(prospective.Tools)
+	testutil.FailErr(t, "serialize prospective tools", err)
+	afterTools, err := json.Marshal(persisted.Tools)
+	testutil.FailErr(t, "serialize actual tools", err)
+	if string(beforeTools) != string(afterTools) {
+		t.Fatalf("tool declarations changed after session creation, %d versus %d", len(prospective.Tools), len(persisted.Tools))
+	}
 	before, err := fixture.Store.Sessions.Get(t.Context(), fixture.Sess.ID)
 	testutil.FailErr(t, "read initial chat", err)
 	candidate, err := manager.Coordinator.BuildPreparation(t.Context(), fixture.Sess.ID)
@@ -68,7 +112,7 @@ func TestEngineShutdownJoinsContextPreparation(t *testing.T) {
 	manager := fixture.Mgr
 	manager.ContextPreparation.Stop()
 	started, stopped := make(chan struct{}), make(chan struct{})
-	manager.ContextPreparation = contextpreparation.New(func(context.Context, string) (contextpreparation.Candidate, error) {
+	manager.ContextPreparation = contextpreparation.New(func(context.Context, contextpreparation.Target) (contextpreparation.Candidate, error) {
 		return contextpreparation.Candidate{Key: "candidate", Run: func(ctx context.Context) bool {
 			close(started)
 			<-ctx.Done()
