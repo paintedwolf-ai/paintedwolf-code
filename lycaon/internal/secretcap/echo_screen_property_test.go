@@ -3,6 +3,7 @@ package secretcap
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -86,7 +87,7 @@ func TestEchoScreenLongRun(t *testing.T) {
 				if len(r.buf)-r.at > len(s.exact[0].text)+3 {
 					t.Fatal("retained tail exceeds longest spelling plus three")
 				}
-				if err == io.EOF {
+				if errors.Is(err, io.EOF) {
 					break
 				}
 				if err != nil {

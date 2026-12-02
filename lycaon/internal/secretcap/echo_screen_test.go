@@ -122,7 +122,7 @@ func TestEchoScreenTerminal(t *testing.T) {
 		for _, end := range []error{io.EOF, failed} {
 			src := io.MultiReader(strings.NewReader(row.body), iotest.ErrReader(end))
 			got, err := io.ReadAll(s.Reader(src))
-			if string(got) != row.want || (end == io.EOF && err != nil) || (end != io.EOF && !errors.Is(err, end)) {
+			if string(got) != row.want || (errors.Is(end, io.EOF) && err != nil) || (!errors.Is(end, io.EOF) && !errors.Is(err, end)) {
 				t.Fatal("terminal match or error differs")
 			}
 		}
