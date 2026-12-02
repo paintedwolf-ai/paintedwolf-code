@@ -12,7 +12,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -188,7 +188,7 @@ type Service struct {
 	streamPort      pythonevidence.RetainedStreamPort
 	receiptSink     pythonevidence.ReceiptSink
 	inlineBudget    int
-	defaultTLS      *outboundhttp.ClientTLS
+	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
 	previewMu       sync.Mutex
 	activePreviews  map[string]*pythonadmission.PreviewListener
 	execSeq         atomic.Uint64
@@ -301,7 +301,7 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		inlineBudget = DefaultInlineBudgetBytes
 	}
 
-	return &Service{
+	svc := &Service{
 		imageDir:        absImageDir,
 		ownedScratch:    ownedScratch,
 		runtime:         rt,
@@ -315,9 +315,10 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		streamPort:      cfg.StreamPort,
 		receiptSink:     cfg.ReceiptSink,
 		inlineBudget:    inlineBudget,
-		defaultTLS:      cfg.DefaultTLS,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
-	}, nil
+	}
+	svc.defaultTLS.Store(cfg.DefaultTLS)
+	return svc, nil
 }
 
 // ImageDir returns the verified image directory path.
@@ -359,7 +360,7 @@ func (s *Service) ReceiptSink() pythonevidence.ReceiptSink { return s.receiptSin
 func (s *Service) SecretScreener() pythonevidence.SecretScreener { return s.screener }
 
 // SetDefaultTLS supplies the roots used by the native client for test receivers.
-func (s *Service) SetDefaultTLS(material *outboundhttp.ClientTLS) { s.defaultTLS = material }
+func (s *Service) SetDefaultTLS(material *outboundhttp.ClientTLS) { s.defaultTLS.Store(material) }
 
 // PackageHelp renders on-demand package discovery help from the verified manifest.
 func (s *Service) PackageHelp() string {
@@ -629,7 +630,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	if req.HTTP.TLS == nil {
-		req.HTTP.TLS = s.defaultTLS
+		req.HTTP.TLS = s.defaultTLS.Load()
 	}
 	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
@@ -665,11 +666,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
 	})
+	guestHTTPAdapter.CloseAll()
 	if err != nil {
-		guestHTTPAdapter.CloseAll(execCtx.Err())
 		return nil, err
 	}
-	guestHTTPAdapter.CloseAll(execCtx.Err())
 
 	stderrOut := stderrBuf.String()
 	if stderrOut == "" && res.GuestStderr != "" {

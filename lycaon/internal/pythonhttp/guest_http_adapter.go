@@ -130,7 +130,7 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		return h.serve(ctx, body)
 	}
 	ex, err := a.performPrepared(ctx, req, opts)
-	rec := pythonadmission.HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: a.referenceURL(evidenceURL(req.URL)), FinalURL: a.referenceURL(evidenceURL(ex.FinalURL)), Redirects: a.evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.SentBodyBytes, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
+	rec := pythonadmission.HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: a.referenceURL(evidenceURL(req.URL)), FinalURL: a.referenceURL(evidenceURL(ex.FinalURL)), Redirects: a.evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.Response.BodyBytesSent, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
 	res := GuestHTTPResponse{}
 	if err != nil {
 		rec.Error = a.authority.EchoScreen.ReferenceEchoes(strings.TrimSpace(guestTransferError(err) + " " + evidenceURL(req.URL)))
@@ -148,17 +148,20 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 			rec.Status = progress.LastStatus
 			rec.Redirects = a.evidenceRedirects(progress.Redirects)
 		}
+		var redirect *outboundhttp.RedirectError
+		if errors.As(err, &redirect) && len(redirect.Hops) > 0 {
+			rec.Redirects = a.evidenceRedirects(redirect.Hops)
+			if progress != nil && len(rec.Redirects) >= progress.RequestsStarted {
+				rec.Redirects[len(rec.Redirects)-1].Admitted = false
+			}
+		}
 		reject := toolrejection.AsToolReject(err)
 		if reject != nil && transport == nil {
 			rec.Decision = pythonruntime.DecisionStop
 			rec.StopCode = pythonruntime.StopCode(reject.Code)
-			var redirect *outboundhttp.RedirectError
-			if errors.As(err, &redirect) {
-				rec.Redirects = a.evidenceRedirects(redirect.Hops)
-				if n := len(rec.Redirects); n > 0 {
-					rec.Redirects[n-1].Admitted = false
-					rec.Redirects[n-1].StopCode = rec.StopCode
-				}
+			if n := len(rec.Redirects); n > 0 && progress != nil && n >= progress.RequestsStarted {
+				rec.Redirects[n-1].Admitted = false
+				rec.Redirects[n-1].StopCode = rec.StopCode
 			}
 			port, _ := reject.Data["port"].(uint16)
 			controlledHeader, _ := reject.Data["controlled_header"].(string)
@@ -234,7 +237,7 @@ func (a *GuestHTTPAdapter) CloseStream(id string) error {
 	return nil
 }
 
-func (a *GuestHTTPAdapter) CloseAll(_ error) {
+func (a *GuestHTTPAdapter) CloseAll() {
 	a.mu.Lock()
 	ids := make([]string, 0, len(a.streams))
 	for id := range a.streams {
