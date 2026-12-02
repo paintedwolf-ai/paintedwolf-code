@@ -170,3 +170,49 @@ func TestOptionalProtectedReadNoticePreservesSuccessfulCommand(t *testing.T) {
 		t.Fatalf("optional read notice repeated: %+v", facts)
 	}
 }
+
+func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
+	mgr := newPostToolGuidanceManager(t)
+	const sockPath = "/tmp/scratch/app.sock"
+	wantRef, wantURL := confine.SocketEndpointReferences(sockPath)
+	obs := confine.Observation{
+		Applied:      true,
+		FailedStages: []string{"curl --unix-socket " + sockPath + " http://localhost/health"},
+		Refusals: confine.SandboxRefusals{
+			Witness: confine.WitnessKernel,
+			Refusals: []confine.SandboxRefusal{{
+				Operation:                   "network-outbound",
+				Target:                      sockPath,
+				Process:                     "curl",
+				Count:                       1,
+				Recovery:                    confine.RecoverSocketPath,
+				Grant:                       sockPath,
+				OwnSocketReferenceAvailable: true,
+				OwnSocketReference:          wantRef,
+			}},
+		},
+	}
+	out, facts := mgr.ToolPolicy.AfterTool(
+		toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
+		&api.Session{ID: t.Name()},
+		"command",
+		map[string]any{},
+		"{}",
+		1,
+		guidance.ToolResultFacts{Confine: obs},
+	)
+	if !facts.HasCode("SANDBOX_TRY_SOCKET_PATH") {
+		t.Fatalf("expected SANDBOX_TRY_SOCKET_PATH, got codes=%v out=%s", facts.Codes, out)
+	}
+	for _, want := range []string{wantRef, wantURL, "with no approval"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("rendered own-socket recovery missing %q:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"capability_request.socket_paths", "macOS", "Darwin", "Linux", "Seatbelt"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("rendered own-socket recovery must not contain %q:\n%s", forbidden, out)
+		}
+	}
+}

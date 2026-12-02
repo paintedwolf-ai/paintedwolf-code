@@ -47,6 +47,7 @@ func (l *ActionLease) captureLaunch(c *Confinement) {
 	frozen.View.ReopenedReadPaths = slices.Clone(c.View.ReopenedReadPaths)
 	frozen.View.DeniedLoopbackPorts = slices.Clone(c.View.DeniedLoopbackPorts)
 	frozen.SocketGrants = slices.Clone(c.SocketGrants)
+	frozen.OwnSockets = slices.Clone(c.OwnSockets)
 	frozen.HostServicePaths = slices.Clone(c.HostServicePaths)
 	frozen.socketEndpoints = maps.Clone(c.socketEndpoints)
 	frozen.DroppedSocketGrants = slices.Clone(c.DroppedSocketGrants)
@@ -218,6 +219,20 @@ func ResolveSocketArguments(c *Confinement, args, environment []string) ([]strin
 					return "", err
 				}
 				if endpoint := c.socketEndpoints[socketEndpointKey(grant.Binding, network)]; endpoint != "" {
+					return prefix + endpoint, nil
+				}
+			}
+			canonical := fspath.CanonicalPath(path)
+			for _, own := range c.OwnSockets {
+				if path != own.Path && (canonical == "" || canonical != own.Path) {
+					continue
+				}
+				owner, err := own.Binding.Acquire()
+				if err != nil {
+					return "", &SocketResolveError{Code: SocketResolveChanged, Path: path, Err: err}
+				}
+				owner.Close()
+				if endpoint := c.socketEndpoints[socketEndpointKey(own.Binding, network)]; endpoint != "" {
 					return prefix + endpoint, nil
 				}
 			}

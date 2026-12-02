@@ -2596,7 +2596,7 @@
     "SANDBOX_TRY_SOCKET_PATH": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused connections to the local sockets {{ paintedwolf.refused_socket_paths }}."
+      "summary": "In `{{ tool }}`, the sandbox refused connections to the local sockets {% if paintedwolf.refused_socket_paths %}{{ paintedwolf.refused_socket_paths }}{% if paintedwolf.own_socket_reference_available %} and {{ paintedwolf.refused_own_socket_paths }}{% endif %}{% else %}{{ paintedwolf.refused_own_socket_paths }}{% endif %}."
     },
     "SANDBOX_TRY_WRITE_ROOT": {
       "category": "recoverable",

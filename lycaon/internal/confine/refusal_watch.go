@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 const (
@@ -370,21 +372,76 @@ func newRefusalNonce() string {
 
 type refusalFeed struct {
 	// reports counts launch report pipes still open.
-	reports   sync.WaitGroup
-	mu        sync.Mutex
-	rules     FilesystemRules
-	witness   RefusalWitness
-	refusals  []SandboxRefusal
-	keys      map[refusalIdentity]int
-	omitted   int
-	listeners []func()
+	reports    sync.WaitGroup
+	mu         sync.Mutex
+	rules      FilesystemRules
+	ownSockets map[string]string
+	witness    RefusalWitness
+	refusals   []SandboxRefusal
+	keys       map[refusalIdentity]int
+	omitted    int
+	listeners  []func()
 	// lineage is the action's descendant lineage, once bound.
 	lineage string
+}
+
+func (f *refusalFeed) setOwnSockets(own []OwnSocket) {
+	if f == nil || len(own) == 0 {
+		return
+	}
+	refs := make(map[string]string, len(own))
+	for _, s := range own {
+		if ref, _ := SocketEndpointReferences(s.Path); ref != "" {
+			refs[s.Path] = ref
+		}
+	}
+	f.mu.Lock()
+	f.ownSockets = refs
+	f.mu.Unlock()
+}
+
+func (f *refusalFeed) recordOwnSocketPeerRefusal(path string, reason socketref.PeerRefusalReason) {
+	if f == nil || path == "" || reason == "" {
+		return
+	}
+	key := refusalIdentity{operation: "network-outbound", target: path, peerRefusal: reason}
+	f.mu.Lock()
+	if i, seen := f.keys[key]; seen {
+		if i >= 0 {
+			f.refusals[i].Count++
+		}
+		f.mu.Unlock()
+		return
+	}
+	if len(f.refusals) >= maxActionRefusals {
+		if len(f.keys) < maxActionRefusals+maxOmittedRefusalKeys {
+			f.keys[key] = -1
+			f.omitted++
+		}
+		f.mu.Unlock()
+		return
+	}
+	refusal := SandboxRefusal{
+		Operation:   "network-outbound",
+		Target:      path,
+		Count:       1,
+		Recovery:    RecoverSocketPath,
+		Grant:       path,
+		PeerRefusal: reason,
+	}
+	f.keys[key] = len(f.refusals)
+	f.refusals = append(f.refusals, refusal)
+	listeners := append([]func(){}, f.listeners...)
+	f.mu.Unlock()
+	for _, listen := range listeners {
+		listen()
+	}
 }
 
 type refusalIdentity struct {
 	operation, target string
 	createsDirectory  bool
+	peerRefusal       socketref.PeerRefusalReason
 }
 
 // record folds one report into the feed; listeners hear each new refusal.
@@ -393,7 +450,7 @@ func (f *refusalFeed) record(k kernelRefusal) {
 		return
 	}
 	createsDirectory := k.CreatesDirectory && k.Operation == fileWriteCreateOperation
-	key := refusalIdentity{k.Operation, k.Target, createsDirectory}
+	key := refusalIdentity{operation: k.Operation, target: k.Target, createsDirectory: createsDirectory}
 	f.mu.Lock()
 	if i, seen := f.keys[key]; seen {
 		if i >= 0 {
@@ -415,6 +472,18 @@ func (f *refusalFeed) record(k kernelRefusal) {
 	refusal.CreatesDirectory = createsDirectory
 	if refusal.ReviewsDirectoryCreation() {
 		refusal.Grant = refusal.Target
+	}
+	if refusal.Recovery == RecoverSocketPath && !k.Truncated && len(f.ownSockets) > 0 {
+		ref, ok := f.ownSockets[k.Target]
+		if !ok {
+			if canonical := fspath.CanonicalPath(k.Target); canonical != "" {
+				ref, ok = f.ownSockets[canonical]
+			}
+		}
+		if ok {
+			refusal.OwnSocketReferenceAvailable = true
+			refusal.OwnSocketReference = ref
+		}
 	}
 	f.keys[key] = len(f.refusals)
 	f.refusals = append(f.refusals, refusal)

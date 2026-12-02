@@ -16,3 +16,9 @@ func NewLaunch() (Launch, error) { return Launch{}, nil }
 
 // Settle has no marker work on this platform.
 func (Launch) Settle() error { return nil }
+
+// AuditTokenMatchesOwner reports false on platforms without Seatbelt launch marks.
+func AuditTokenMatchesOwner([8]uint32, Owner) bool { return false }
+
+// ListeningUnixSockets returns nil on platforms without Seatbelt launch marks.
+func ListeningUnixSockets(Owner) []string { return nil }

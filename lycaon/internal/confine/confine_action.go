@@ -43,6 +43,8 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 			lease.releaseSockets()
 			if c != nil {
 				c.socketEndpoints = nil
+				c.OwnSockets = nil
+				c.sessionSocketOwner = sessionSocketOwner{}
 			}
 		}
 	}()
@@ -57,10 +59,18 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 	if err := c.bindControlPlaneAccess(cmd); err != nil {
 		return nil, err
 	}
+	if cmd.SessionID != "" && cmd.ProjectID != "" && cmd.ProjectID == c.ProjectID {
+		chatID := cmd.RootSessionID
+		if chatID == "" {
+			chatID = cmd.SessionID
+		}
+		c.sessionSocketOwner = sessionSocketOwner{projectID: cmd.ProjectID, chatID: chatID}
+	}
 	if err := lease.bindSockets(c); err != nil {
 		return nil, err
 	}
 	lease.watchRefusals(c)
+	lease.bindOwnSockets(c)
 	if !lineage.Supported() {
 		// Mediated egress requires descendant attribution.
 		if c.Network == NetworkProxyOnly {
@@ -77,13 +87,6 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 	lease.line = line
 	c.lineage = line
 	c.LineageID = string(line.ID())
-	if cmd.SessionID != "" && cmd.ProjectID != "" && cmd.ProjectID == c.ProjectID {
-		chatID := cmd.RootSessionID
-		if chatID == "" {
-			chatID = cmd.SessionID
-		}
-		c.sessionSocketOwner = sessionSocketOwner{projectID: cmd.ProjectID, chatID: chatID}
-	}
 	refusalWatch.bindLineage(lease.refusalTag, c.LineageID)
 	egressBroker.mu.Lock()
 	egressBroker.rememberLineageLocked(c.LineageID, cmd)
