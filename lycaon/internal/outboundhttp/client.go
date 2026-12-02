@@ -171,17 +171,19 @@ type Hop struct {
 }
 
 type Response struct {
-	Status      int        `json:"status"`
-	FinalURL    string     `json:"final_url"`
-	Headers     []Header   `json:"headers,omitempty"`
-	Redirects   []Hop      `json:"redirects,omitempty"`
-	Body        []byte     `json:"-"`
-	Bytes       int64      `json:"bytes"`
-	SHA256      string     `json:"sha256"`
-	ContentType string     `json:"content_type,omitempty"`
-	DurationMS  int64      `json:"duration_ms"`
-	Timing      *HopTiming `json:"timing_ms,omitempty"`
-	TLS         *TLSInfo   `json:"tls,omitempty"`
+	// BodyBytesSent counts completed writes of a request body, including redirect replays.
+	BodyBytesSent int64      `json:"-"`
+	Status        int        `json:"status"`
+	FinalURL      string     `json:"final_url"`
+	Headers       []Header   `json:"headers,omitempty"`
+	Redirects     []Hop      `json:"redirects,omitempty"`
+	Body          []byte     `json:"-"`
+	Bytes         int64      `json:"bytes"`
+	SHA256        string     `json:"sha256"`
+	ContentType   string     `json:"content_type,omitempty"`
+	DurationMS    int64      `json:"duration_ms"`
+	Timing        *HopTiming `json:"timing_ms,omitempty"`
+	TLS           *TLSInfo   `json:"tls,omitempty"`
 	// BodyObserved excludes HEAD responses and discarded bodies.
 	BodyComplete bool `json:"-"`
 	BodyObserved bool `json:"-"`
@@ -234,6 +236,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 	progress := ExchangeError{}
 	var hops []Hop
 	defer func() {
+		out.BodyBytesSent = progress.SentBodyBytes
 		if err != nil {
 			progress.Redirects = slices.Clone(hops)
 			progress.Err = err

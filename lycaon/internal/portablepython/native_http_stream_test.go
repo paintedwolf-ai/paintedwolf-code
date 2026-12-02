@@ -266,3 +266,20 @@ except requests.RequestException:
 else:
  raise AssertionError("connection failure did not raise")`, 0, 0)
 }
+
+func TestNativeGuestAdmissionCountsSameOriginReplay(t *testing.T) {
+	svc := newRealPortablePythonService(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/final", 307)
+			return
+		}
+		io.WriteString(w, "ok")
+	}))
+	defer server.Close()
+	resp := runStreamingScript(t, svc, server, "assert requests.post(url+'/start',data=b'payload').text=='ok'", 0, 0)
+	records := resp.AdmissionEvidence.HTTPRecords()
+	if len(records) != 1 || records[0].BytesSent != 14 || records[0].BytesReceived != 2 || !records[0].BodyComplete || len(records[0].Redirects) != 1 {
+		t.Fatal("exchange did not retain both transmitted bodies and the terminal response")
+	}
+}
