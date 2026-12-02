@@ -99,3 +99,38 @@ print("headers-only")`
 		}
 	}
 }
+
+func TestPythonManagedErrorAfterDelivery(t *testing.T) {
+	run, sess := newSecretSinkRun(t)
+	ref := run.generatedReference(t, sess, secretcap.ScopeChat)
+	var received atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received.Store(r.Header.Get("X-Api-Key") == sinkSentinel)
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error("fixture could not terminate the response")
+			return
+		}
+		_ = conn.Close()
+	}))
+	defer server.Close()
+	grantPythonReceiver(t, run, server)
+	const script = `import requests,sys
+url,ref=sys.argv[1:]
+try:
+    requests.get(url+"/ended?fixture=query-ignored",headers={"X-Api-Key":ref})
+except requests.RequestException as error:
+    assert url in str(error) and "/ended" in str(error)
+    assert "query-ignored" not in str(error)
+    print(str(error), "closed-response")
+else:
+    raise AssertionError("incomplete HTTP response was accepted")`
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": script, "args": []any{server.URL, ref}}}}
+	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check response error")
+	assertPythonContainment(t, run, sinkSentinel, "closed-response")
+	history, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Uses(t.Context(), sess.ProjectID, ref, 0)
+	testutil.FailErr(t, "read history after response error", err)
+	if !received.Load() || len(history.Items) != 1 || history.Items[0].Delivery != secretcap.DeliveryHandedOff {
+		t.Fatal("response failure discarded a completed delivery")
+	}
+}
