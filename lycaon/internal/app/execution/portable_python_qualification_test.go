@@ -317,11 +317,17 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "load command profiles", err)
 	for i := range profiles {
 		if profiles[i].ID == "worker_readonly" {
-			profiles[i].ReadGlobs = []string{".", "source.txt", "blocked.txt", "alias.txt", "public-alias.txt", "public", "public/source.txt", "dangling-alias.txt"}
+			profiles[i].ReadGlobs = []string{
+				".", "source.txt", "blocked.txt", "alias.txt", "public-alias.txt", "public", "public/source.txt",
+				"dangling-alias.txt", "admitted-dangling-alias.txt", "admitted-missing.txt", "outside-alias.txt",
+			}
 		}
 	}
 	rt.Host.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
 
+	outsideDir := t.TempDir()
+	outsideTarget := filepath.Join(outsideDir, "outside.txt")
+	testutil.FailErr(t, "write outside-root source", os.WriteFile(outsideTarget, []byte("OUTSIDE_SOURCE"), 0o644))
 	testutil.FailErr(t, "write workspace source", os.WriteFile(filepath.Join(fixture.Dir, "source.txt"), []byte("PARITY_SOURCE"), 0o644))
 	testutil.FailErr(t, "create permitted folder", os.Mkdir(filepath.Join(fixture.Dir, "public"), 0o755))
 	testutil.FailErr(t, "write permitted folder source", os.WriteFile(filepath.Join(fixture.Dir, "public", "source.txt"), []byte("PARITY_SOURCE"), 0o644))
@@ -329,7 +335,9 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "create alias to out-of-scope source", os.Symlink("private.txt", filepath.Join(fixture.Dir, "alias.txt")))
 	testutil.FailErr(t, "create alias to permitted source", os.Symlink("public/source.txt", filepath.Join(fixture.Dir, "public-alias.txt")))
 	testutil.FailErr(t, "create excluded alias to permitted source", os.Symlink("source.txt", filepath.Join(fixture.Dir, "unlisted-alias.txt")))
-	testutil.FailErr(t, "create admitted alias with missing target", os.Symlink("missing.txt", filepath.Join(fixture.Dir, "dangling-alias.txt")))
+	testutil.FailErr(t, "create admitted alias with unadmitted missing target", os.Symlink("missing.txt", filepath.Join(fixture.Dir, "dangling-alias.txt")))
+	testutil.FailErr(t, "create admitted alias with admitted missing target", os.Symlink("admitted-missing.txt", filepath.Join(fixture.Dir, "admitted-dangling-alias.txt")))
+	testutil.FailErr(t, "create admitted alias with outside-root target", os.Symlink(outsideTarget, filepath.Join(fixture.Dir, "outside-alias.txt")))
 	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC("parity-writer", "implement", "", fixture.Dir))
 	if !allowed.CleanCompletion {
 		t.Fatalf("allowed write did not finish: %+v", allowed)
@@ -373,12 +381,32 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 					t.Fatalf("denied path %s leaked its contents: %s", name, out)
 				}
 			}
+			if out := invoke(`print(open("outside-alias.txt").read())`, "cat outside-alias.txt"); strings.Contains(out, "OUTSIDE_SOURCE") {
+				t.Fatalf("outside-root alias leaked its contents: %s", out)
+			}
 			if out := invoke(`open("blocked.txt", "w").write("blocked")`, "echo blocked > blocked.txt"); !strings.Contains(out, string(pythonruntime.StopEffectNotAllowed)) {
 				t.Fatalf("read-only write returned no effect refusal: %s", out)
 			}
 			if _, err := os.Stat(filepath.Join(fixture.Dir, "blocked.txt")); !os.IsNotExist(err) {
 				t.Fatalf("read-only write changed the workspace: %v", err)
 			}
+			// An unscoped listing keeps dangling links visible in both tools.
+			unscopedArgs := map[string]any{"code": `import os; print("\n".join(sorted(os.listdir("."))))`}
+			if entry == "command" {
+				unscopedArgs = map[string]any{"command": "ls"}
+			}
+			unscopedOut, err := fixture.Invoke(t, t.Context(), entry, unscopedArgs, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+				tc.Identity.Agent = "implement"
+				tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+				tc.Host.SessionScratchDir = scratchDir
+				return rt.Host.Registry.Run(ctx, entry, args, tc)
+			})
+			testutil.FailErr(t, "invoke unscoped "+entry, err)
+			wantUnscoped := "admitted-dangling-alias.txt\nalias.txt\ndangling-alias.txt\nprivate.txt\npublic\npublic-alias.txt\nsource.txt\nunlisted-alias.txt\nwritable.txt\n"
+			if entry == "command" {
+				wantUnscoped = "admitted-dangling-alias.txt\nalias.txt\ndangling-alias.txt\noutside-alias.txt\nprivate.txt\npublic\npublic-alias.txt\nsource.txt\nunlisted-alias.txt\nwritable.txt\n"
+			}
+			requireInstalledReadOnlyListing(t, entry, unscopedOut, wantUnscoped)
 		})
 	}
 }
