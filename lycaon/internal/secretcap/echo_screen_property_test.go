@@ -33,14 +33,22 @@ func outputHoldsEcho(text, value string) bool {
 }
 
 func FuzzEchoScreen(f *testing.F) {
-	_, s := echoFixture()
+	var s EchoScreen
+	for _, set := range differentialValues {
+		// All seed sets share the same screen so the fuzzer can combine
+		// adjacent spellings and mutate the source partition independently.
+		s.Add(&Resolution{values: map[string]resolvedValue{echoID: {value: set.first}, punctID: {value: set.second}}})
+		f.Add(set.first+set.second, []byte{1, 4})
+	}
 	for _, body := range []string{plainEcho + punctEcho, "hello\n", base64.RawStdEncoding.EncodeToString([]byte("admin:" + plainEcho + "x"))} {
 		f.Add(body, []byte{3, 6})
 	}
 	f.Fuzz(func(t *testing.T, body string, cuts []byte) {
-		whole := readEcho(t, s, strings.NewReader(body))
-		if outputHoldsEcho(whole, plainEcho) || outputHoldsEcho(whole, punctEcho) {
-			t.Fatal("screened body retains a canary")
+		whole := readEcho(t, &s, strings.NewReader(body))
+		for _, set := range differentialValues {
+			if outputHoldsEcho(whole, set.first) || outputHoldsEcho(whole, set.second) {
+				t.Fatal("screened body retains a canary")
+			}
 		}
 		var sources []io.Reader
 		for _, cut := range cuts {
@@ -52,7 +60,7 @@ func FuzzEchoScreen(f *testing.F) {
 			body = body[n:]
 		}
 		sources = append(sources, strings.NewReader(body))
-		if readEcho(t, s, io.MultiReader(sources...)) != whole {
+		if readEcho(t, &s, io.MultiReader(sources...)) != whole {
 			t.Fatal("split changed screened bytes")
 		}
 	})
