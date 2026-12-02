@@ -133,7 +133,21 @@
     },
     "test:wiring": {
       "named_selectors": {
-        "portable-python-managed-secrets": "^(TestPython|TestManagedVariableCurlAndPython|TestCommandCurl(CodedEmpty|RefusesProtectedRedirect))"
+        "portable-python-managed-secrets": {
+          "minimum_outcomes": 49,
+          "tests": [
+            "TestCommandCurlCodedEmptyAndStreamLimit",
+            "TestPythonAndCurlFlushedResponse",
+            "TestPythonAndCurlNativeHeaderReview",
+            "TestPythonAndCurlReplaySameOrigin307",
+            "TestPythonAndCurlResponseCodings",
+            "TestPythonAndCurlResponseSize",
+            "TestPythonNativeHTTPPortReview",
+            "TestPythonNativeHTTPRedirects",
+            "TestPythonResponseLifetimes",
+            "TestPythonStreamThroughputLimitPlusOne"
+          ]
+        }
       },
       "options": [],
       "packages": [
