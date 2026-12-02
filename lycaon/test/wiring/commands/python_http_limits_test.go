@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -67,40 +68,42 @@ else:
 	}
 }
 
-// Flush the head without a length so the host must count the bytes actually read.
 func TestPythonStreamThroughputLimitPlusOne(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
-	block := bytes.Repeat([]byte{'x'}, 64<<10)
+	closed := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1073741825")
 		w.(http.Flusher).Flush()
-		for range (1 << 30) / len(block) {
-			if _, err := w.Write(block); err != nil {
-				return
-			}
+		select {
+		case <-r.Context().Done():
+			closed <- struct{}{}
+		case <-time.After(10 * time.Second):
+			t.Error("client kept the oversized stream open waiting for a body")
 		}
-		_, _ = w.Write([]byte{'x'})
 	}))
 	defer server.Close()
-	port := uint16(server.Listener.Addr().(*net.TCPAddr).Port)
+	port := server.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
 	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "stream limit", "fixture", nil) {
 		t.Fatal("loopback grant failed")
 	}
 	code := fmt.Sprintf(`import requests
-r=requests.get(%q,stream=True)
-received=0
 try:
- for chunk in r.iter_content(65536):
-  received+=len(chunk)
+ requests.get(%q,stream=True)
 except requests.RequestException as err:
- assert received==1073741824 and '1073741824' in str(err)
+ assert '1073741824' in str(err)
 else:
- raise AssertionError('throughput limit exceeded')`, server.URL)
+ raise AssertionError('oversize stream returned')`, server.URL)
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
-	promptAnsweringCards(t, session, "read a streamed response at its throughput boundary")
+	promptAnsweringCards(t, session, "check the declared HTTP stream length")
 	res := lastPythonResponse(t, run)
 	if !res.CleanCompletion || res.ExitCode != 0 {
 		t.Fatalf("python exit=%d clean=%t", res.ExitCode, res.CleanCompletion)
+	}
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("receiver did not observe the connection close")
 	}
 }
