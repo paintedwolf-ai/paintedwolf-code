@@ -3,7 +3,6 @@ package secretcap
 import (
 	"net/url"
 	"slices"
-
 	"strings"
 )
 
@@ -33,6 +32,7 @@ func (s *EchoScreen) rewriteField(text string, found map[string]bool) string {
 	if len(s.known) == 0 || text == "" {
 		return text
 	}
+	original := text
 	text = base64Run.ReplaceAllStringFunc(text, func(run string) string {
 		return rewriteBase64Matches(run, found, func(yield func(string, string) bool) {
 			for binding := range s.known {
@@ -43,12 +43,10 @@ func (s *EchoScreen) rewriteField(text string, found map[string]bool) string {
 		})
 	})
 	for _, p := range s.exact {
-		if strings.Contains(text, p.text) {
-			if found != nil {
-				found[p.reference] = true
-			}
-			text = strings.ReplaceAll(text, p.text, p.reference)
+		if found != nil && strings.Contains(original, p.text) {
+			found[p.reference] = true
 		}
+		text = strings.ReplaceAll(text, p.text, p.reference)
 	}
 	return text
 }
