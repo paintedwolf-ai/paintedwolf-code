@@ -36,3 +36,12 @@ func TestReviewURLAcrossMalformedEscapes(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewURLNamesLiteralAndFormBindings(t *testing.T) {
+	var screen EchoScreen
+	screen.Add(&Resolution{values: map[string]resolvedValue{echoID: {value: "synthetic+pair"}, punctID: {value: "synthetic pair"}}})
+	_, refs := screen.ReviewURL("/example?bad=%zz&q=synthetic+pair")
+	if len(refs) != 2 || !slices.Contains(refs, secretmatch.ReferenceToken(echoID)) || !slices.Contains(refs, secretmatch.ReferenceToken(punctID)) {
+		t.Fatal("the URL must attribute both interpretations of a plus sign")
+	}
+}
