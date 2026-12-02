@@ -335,13 +335,14 @@ func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell) []
 }
 
 // Exercise each term of the recovery rules through the production classifier.
-// InvalidResponse takes precedence even when the other recovery facts are present.
+// A classified text action overrides recovery. An unsupported stage allows both
+// recovery rules to inspect otherwise valid facts without an earlier rule firing.
 func portableRecoveryObservations() []oar.ContentObservation {
 	var observations []oar.ContentObservation
-	for _, stage := range []string{"plan", "act"} {
+	for _, stage := range []string{"plan", "act", "unsupported"} {
 		for _, sample := range []struct {
-			tier, tool        string
-			withheld, invalid bool
+			tier, tool           string
+			withheld, textAction bool
 		}{
 			{"stock_gemma4_12b", "command", true, false},
 			{"other", "command", true, false},
@@ -349,11 +350,13 @@ func portableRecoveryObservations() []oar.ContentObservation {
 			{"stock_gemma4_12b", "command", false, false},
 			{"stock_gemma4_12b", "command", true, true},
 		} {
-			observations = append(observations, oar.ContentObservation{
-				InvalidResponse: sample.invalid, PortableRecovery: &oar.PortableRecoveryObservation{
-					ModelTier: sample.tier, Tool: sample.tool, Stage: stage, NoCallsReleased: sample.withheld,
-				},
-			})
+			obs := oar.ContentObservation{PortableRecovery: &oar.PortableRecoveryObservation{
+				ModelTier: sample.tier, Tool: sample.tool, Stage: stage, NoCallsReleased: sample.withheld,
+			}}
+			if sample.textAction {
+				obs.TextAction = actionenvelope.Observation{Tools: []string{"command"}}
+			}
+			observations = append(observations, obs)
 		}
 	}
 	return observations
