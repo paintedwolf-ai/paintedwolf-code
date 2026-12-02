@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 )
 
@@ -76,12 +77,12 @@ type codingReader struct {
 }
 
 func (c *codingReader) Read(p []byte) (int, error) {
-	var err error
 	if c.decoder == nil {
-		c.decoder, err = c.open()
+		decoder, err := c.open()
 		if err != nil {
 			return 0, &DecodingError{Coding: c.coding, Err: err}
 		}
+		c.decoder = decoder
 	}
 	n, err := c.decoder.Read(p)
 	if err != nil && err != io.EOF {
@@ -91,11 +92,17 @@ func (c *codingReader) Read(p []byte) (int, error) {
 }
 
 func (c *codingReader) open() (io.ReadCloser, error) {
+	r := bufio.NewReader(c.source)
+	if _, err := r.Peek(1); err != nil {
+		if err == io.EOF {
+			return http.NoBody, nil
+		}
+		return nil, err
+	}
 	if c.coding != "deflate" {
-		return gzip.NewReader(c.source)
+		return gzip.NewReader(r)
 	}
 	// Deflate responses use either RFC 1950 framing or the raw RFC 1951 stream.
-	r := bufio.NewReader(c.source)
 	h, err := r.Peek(2)
 	if err != nil {
 		return nil, fmt.Errorf("read deflate header: %w", err)
