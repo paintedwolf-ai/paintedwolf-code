@@ -35,11 +35,12 @@ import (
 )
 
 type Deps struct {
-	Boundary      *sandbox.Boundary
-	SecretMatcher *secretmatch.Matcher
-	SecretAsk     secretmatch.AskFunc
-	Secrets       SecretMetadata
-	Jars          *secretcap.Jars
+	Boundary       *sandbox.Boundary
+	SecretMatcher  *secretmatch.Matcher
+	SecretAsk      secretmatch.AskFunc
+	Secrets        SecretMetadata
+	ResolveSecrets func(context.Context, map[string]any, secretcap.ResolveContext) (*secretcap.Resolution, error)
+	Jars           *secretcap.Jars
 }
 
 // SecretMetadata supplies value-free identities for jar release review.
@@ -71,6 +72,8 @@ type requestSpec struct {
 
 // ExchangeOptions binds transfer limits, transport overrides and managed output.
 type ExchangeOptions struct {
+	// PreparedBody carries the caller's unmodified body when it has no reference slots.
+	PreparedBody []byte
 	// StreamBody consumes the terminal response as it arrives.
 	StreamBody        func(outboundhttp.ResponseHead, io.Reader) error
 	EchoScreen        *secretcap.EchoScreen
@@ -178,7 +181,7 @@ type exchanged struct {
 // exchange is the owner's complete request lifecycle up to presentation.
 func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.ToolContext, opts ExchangeOptions) (exchanged, error) {
 	ctx = withRequestFiles(ctx)
-	spec, err := parseRequestSpec(ctx, deps.Boundary, tctx, args)
+	spec, err := parseRequestSpec(ctx, deps.Boundary, tctx, args, opts.PreparedBody)
 	if err != nil {
 		return exchanged{}, invalid(err)
 	}
@@ -336,7 +339,7 @@ func afterResponse(resp outboundhttp.Response, err error) error {
 }
 
 // parseRequestSpec validates declared fields before screening or transport.
-func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any) (requestSpec, error) {
+func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte) (requestSpec, error) {
 	method, _ := args["method"].(string)
 	method = strings.ToUpper(strings.TrimSpace(method))
 	if method == "" {
@@ -361,11 +364,11 @@ func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 		headers = append(headers, *auth)
 		sources = append(sources, headerAuth)
 	}
-	body, err := assembleBody(ctx, boundary, tctx, args)
+	body, err := assembleBody(ctx, boundary, tctx, args, prepared)
 	if err != nil {
 		return requestSpec{}, err
 	}
-	if hasRequestBody(args) && (method == "GET" || method == "HEAD") {
+	if (prepared != nil || hasRequestBody(args)) && (method == "GET" || method == "HEAD") {
 		return requestSpec{}, fmt.Errorf("%s requests cannot carry a body; set an explicit body-capable method", method)
 	}
 	if body.contentType != "" && !hasHeader(headers, "content-type") {
@@ -415,9 +418,10 @@ func send(
 	var headerDelivery, bodyDelivery *secretcap.PreparedDelivery
 	firstHopSeen := false
 	req := outboundhttp.Request{
-		StreamBody: opts.streamResponse(),
-		Class:      egressclass.AgentHTTPRequest,
-		Method:     spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
+		StreamBody:     opts.streamResponse(),
+		ReviewRedirect: reviewRedirect(tctx.Effects.Secrets, opts.EchoScreen),
+		Class:          egressclass.AgentHTTPRequest,
+		Method:         spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
 		Redirects: outboundhttp.RedirectMode(spec.redirects), AllowAddress: allowAddress,
 		UnixSocket:                  spec.socket,
 		SocketBinding:               spec.socketBinding,

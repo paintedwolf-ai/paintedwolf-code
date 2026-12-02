@@ -105,8 +105,10 @@ type Request struct {
 	// retains the received block in Response.Wire; TLS headers are normalized.
 	WireHeaders bool
 	// TLS adds this request's trust and client identity to every TLS hop.
-	TLS              *ClientTLS
-	AllowAddress     func(netip.Addr, uint16) bool
+	TLS          *ClientTLS
+	AllowAddress func(netip.Addr, uint16) bool
+	// ReviewRedirect returns a safe location for diagnostics. A changed location refuses the hop.
+	ReviewRedirect   func(string) string
 	BeforeHop        func(context.Context, *url.URL) error
 	BeforeHopRequest func(context.Context, HopRequest) error
 	OnFirstHopConn   func(local, remote netip.AddrPort)
@@ -454,6 +456,12 @@ func (in Request) processRedirect(
 	if location == "" {
 		return redirectAdvance{}, &RedirectError{Reason: "redirect without a location header", Hops: hops}
 	}
+	if in.ReviewRedirect != nil {
+		if safe := in.ReviewRedirect(location); safe != location {
+			record := Hop{Status: status, URL: current.String(), Location: safe, Timing: timing}
+			return redirectAdvance{}, &RedirectError{Reason: "redirect location contains protected request data", Hops: append(slices.Clone(hops), record)}
+		}
+	}
 	ref, err := url.Parse(location)
 	if err != nil {
 		return redirectAdvance{}, &RedirectError{Reason: "invalid redirect location: " + err.Error(), Hops: hops}
@@ -466,6 +474,12 @@ func (in Request) processRedirect(
 	record := Hop{Status: status, URL: current.String(), Location: next.String(), Timing: timing}
 	if nextMethod != method {
 		record.Method = nextMethod
+	}
+	if in.ReviewRedirect != nil {
+		if safe := in.ReviewRedirect(record.Location); safe != record.Location {
+			record.Location = safe
+			return redirectAdvance{}, &RedirectError{Reason: "redirect location contains protected request data", Hops: append(slices.Clone(hops), record)}
+		}
 	}
 	newHops := append(slices.Clone(hops), record)
 	if !sameOrigin(current, next) {
