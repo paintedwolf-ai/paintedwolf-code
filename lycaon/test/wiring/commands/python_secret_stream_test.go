@@ -2,6 +2,7 @@ package commands
 
 import (
 	"compress/gzip"
+	"crypto/rand"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -19,18 +20,29 @@ import (
 
 // Q5: the old adapter returned each chunk of the receiver's echo verbatim.
 func TestPythonSplitsAndScreensEchoesAcrossResponses(t *testing.T) {
+	random := make([]byte, 24)
+	_, err := rand.Read(random)
+	testutil.FailErr(t, "generate bounded echo fixture", err)
+	t.Run("generated", func(t *testing.T) { checkPythonStreamEchoes(t, base64.RawURLEncoding.EncodeToString(random)) })
+	t.Run("punctuation", func(t *testing.T) { checkPythonStreamEchoes(t, "p@ss:w\"or\\d&é") })
+}
+
+func checkPythonStreamEchoes(t *testing.T, value string) {
+	t.Helper()
 	run, sess := newSecretSinkRun(t)
-	ref := run.generatedReference(t, sess, secretcap.ScopeChat)
+	put, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{ProjectID: sess.ProjectID, ChatSessionID: run.session, SessionID: run.session, OperationID: "stream", Name: "stream fixture", Purpose: "verify response screening", Scope: secretcap.ScopeChat, Origin: secretcap.OriginGenerated, Value: value, Format: secretcap.FormatBase64URL, EntropyBits: 128})
+	testutil.FailErr(t, "create managed stream fixture", err)
+	ref := put.Metadata.Reference
 	readFirst := make(chan struct{})
 	lineRead := make(chan struct{}, 2)
 	var firstSent, lastSent atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/sse":
-			if r.Header.Get("X-Api-Key") != sinkSentinel {
+			if r.Header.Get("X-Api-Key") != value {
 				t.Error("stream credential was not delivered")
 			}
-			for i, line := range []string{"public", sinkSentinel, "complete"} {
+			for i, line := range []string{"public", value, "complete"} {
 				_, _ = io.WriteString(w, line+"\n")
 				w.(http.Flusher).Flush()
 				if i == 2 {
@@ -60,16 +72,16 @@ func TestPythonSplitsAndScreensEchoesAcrossResponses(t *testing.T) {
 			case <-r.Context().Done():
 				return
 			}
-			_, _ = io.WriteString(w, sinkSentinel)
+			_, _ = io.WriteString(w, value)
 		case "/resolve":
-			if r.Header.Get("X-Api-Key") != sinkSentinel {
+			if r.Header.Get("X-Api-Key") != value {
 				t.Error("wrong resolving request credential")
 			}
 			close(readFirst)
 		case "/split":
 			w.Header().Set("Content-Encoding", "gzip")
 			g := gzip.NewWriter(w)
-			_, _ = io.WriteString(g, sinkSentinel[:len(sinkSentinel)/2])
+			_, _ = io.WriteString(g, value[:len(value)/2])
 			_ = g.Flush()
 			w.(http.Flusher).Flush()
 			firstSent.Store(true)
@@ -80,7 +92,7 @@ func TestPythonSplitsAndScreensEchoesAcrossResponses(t *testing.T) {
 				return
 			}
 			lastSent.Store(true)
-			_, _ = io.WriteString(g, sinkSentinel[len(sinkSentinel)/2:])
+			_, _ = io.WriteString(g, value[len(value)/2:])
 			_ = g.Close()
 		case "/observed":
 			if !firstSent.Load() || !lastSent.Load() {
@@ -89,7 +101,7 @@ func TestPythonSplitsAndScreensEchoesAcrossResponses(t *testing.T) {
 		case "/basic":
 			_, _ = io.WriteString(w, r.Header.Get("Authorization"))
 		case "/json":
-			_, _ = io.WriteString(w, `{"token":"`+base64.StdEncoding.EncodeToString([]byte(sinkSentinel))+`"}`)
+			_, _ = io.WriteString(w, `{"token":"`+base64.StdEncoding.EncodeToString([]byte(value))+`"}`)
 		}
 	}))
 	defer server.Close()
@@ -124,7 +136,7 @@ assert list(lines)==[b"complete"]
 print("screen-complete")`
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": script, "args": []any{server.URL, ref}}}}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check managed response streams")
-	assertPythonContainment(t, run, sinkSentinel, "screen-complete")
+	assertPythonContainment(t, run, value, "screen-complete")
 }
 
 func TestPythonManagedReferenceThroughPytest(t *testing.T) {
