@@ -573,8 +573,10 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		if err != nil {
 			return nil, fmt.Errorf("open verified Python packages: %w", err)
 		}
-		defer root.Close()
 		entry, diagnostic := s.catalogManifest.ConsoleEntry(root.FS(), req.CLI)
+		if err := root.Close(); err != nil {
+			return nil, fmt.Errorf("close verified Python packages: %w", err)
+		}
 		if diagnostic != nil {
 			return &ToolResponse{ExecutionID: execID, ExitCode: 1, Diagnostic: diagnostic, Stderr: diagnostic.Format(), Stop: &pythonruntime.TerminalStop{Code: "COMMAND_OPERAND_INVALID", Reason: diagnostic.Message}}, nil
 		}
