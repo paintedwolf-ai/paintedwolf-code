@@ -39,6 +39,10 @@ type PortableReplacement struct {
 
 // OutputTruncatedOutcome describes a turn that settled at the output ceiling.
 type OutputTruncatedOutcome struct {
+	NoticeMessageID  string `json:"notice_message_id,omitempty"`
+	CompletionTokens int    `json:"completion_tokens,omitempty"`
+	NoCallsReleased  bool   `json:"no_calls_released,omitempty"`
+
 	ProgressReceiptID   string                `json:"progress_receipt_id,omitempty"`
 	CallID              string                `json:"call_id,omitempty"`
 	RecoveryPlan        *RecoveryStageOutcome `json:"recovery_plan,omitempty"`

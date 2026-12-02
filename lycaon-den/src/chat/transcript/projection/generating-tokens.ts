@@ -33,3 +33,16 @@ export function liveGeneratingTokensFromMessages(
   }
   return 0;
 }
+
+/** The displayed count contains no model-generated program text. */
+export function composingStepLabel(messages: readonly Message[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message?.role !== "assistant") continue;
+    if (message.status === "streaming" && message.composing_tokens) {
+      return `Writing a step · ${message.composing_tokens.toLocaleString()} tokens`;
+    }
+    return undefined;
+  }
+  return undefined;
+}

@@ -105,8 +105,10 @@ func CollectStreamWithProgress(ch <-chan StreamChunk, onProgress func(*Completio
 	var attemptUsage *TokenUsage
 	var providerID, model, finishReason string
 	var fallback, scripted bool
+	var composingTokens int
 	snapshot := func() *Completion {
 		return &Completion{
+			ComposingTokens:  composingTokens,
 			Content:          content.String(),
 			Reasoning:        reasoning.String(),
 			ReasoningDetails: reasoningDetails,
@@ -159,10 +161,12 @@ func CollectStreamWithProgress(ch <-chan StreamChunk, onProgress func(*Completio
 			copied := *chunk.AttemptUsage
 			attemptUsage = &copied
 		}
+		changed := composingTokens != chunk.ComposingTokens
+		composingTokens = chunk.ComposingTokens
 		if chunk.Err != nil {
 			return snapshot(), tokens, chunk.Err
 		}
-		if onProgress != nil && (chunk.ResetAttempt() || chunk.Content != "" || chunk.Reasoning != "" || len(chunk.ToolCalls) > 0) {
+		if onProgress != nil && (changed || chunk.ResetAttempt() || chunk.Content != "" || chunk.Reasoning != "" || len(chunk.ToolCalls) > 0) {
 			onProgress(snapshot())
 		}
 		if chunk.Done {

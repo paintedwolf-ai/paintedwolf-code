@@ -483,6 +483,8 @@ type Message struct {
 	DraftStatus       DraftStatus `json:"draft_status,omitempty"`
 	// Status is the runtime-derived message state.
 	Status MessageLiveStatus `json:"status,omitempty"`
+	// ComposingTokens is transient and never includes generated program text.
+	ComposingTokens int `json:"composing_tokens,omitempty"`
 	// GeneratingTokens estimates tokens for the active stream.
 	GeneratingTokens int       `json:"generating_tokens,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`

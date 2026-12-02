@@ -102,6 +102,7 @@ func (c *streamReplayCache) get(messageID string) (streamReplayEntry, bool) {
 
 func (m *State) CacheLive(sessionID, messageID, content string, tokens []string, generatingTokens int) {
 	m.SetActive(sessionID, messageID, generatingTokens)
+	m.publishComposing(messageID, 0)
 	m.CacheReplay(messageID, content, tokens)
 }
 

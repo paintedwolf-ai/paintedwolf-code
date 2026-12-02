@@ -447,6 +447,7 @@ func (l *turnNudges) workerContextUsage(ctx context.Context, sess *api.Session, 
 
 // MessageStreams provides transient projection and exact replay for the prompt loop.
 type MessageStreams interface {
+	CacheComposing(sessionID, messageID string, sampled int)
 	CacheLive(sessionID, messageID, content string, tokens []string, generatingTokens int)
 	CacheReplay(messageID, content string, tokens []string)
 	Project(context.Context, string, api.Message) error

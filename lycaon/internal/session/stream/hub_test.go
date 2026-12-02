@@ -252,3 +252,38 @@ func TestLiveStreamDoneAndUnsubscribeAreSynchronized(t *testing.T) {
 		}
 	}
 }
+
+func TestComposingProgressReconnectAndRetirement(t *testing.T) {
+	mgr := New(nil)
+	const sessionID, messageID = "chat", "draft"
+	ch, unsubscribe := mgr.Subscribe(messageID)
+	defer unsubscribe()
+	mgr.CacheComposing(sessionID, messageID, 1)
+	first := <-ch
+	if first.ComposingTokens != 1 || first.Content != "" || len(first.ToolCalls) > 0 {
+		t.Fatalf("first=%+v", first)
+	}
+	for n := 2; n <= 1056; n++ {
+		mgr.CacheComposing(sessionID, messageID, n)
+	}
+	stamped := mgr.StampMessage(sessionID, api.Message{ID: messageID})
+	if stamped.ComposingTokens != 1056 || stamped.GeneratingTokens != 1056 {
+		t.Fatalf("stamped=%+v", stamped)
+	}
+	resumed, detach := mgr.Subscribe(messageID)
+	defer detach()
+	if got := <-resumed; got.ComposingTokens != 1056 || got.Done {
+		t.Fatalf("resumed=%+v", got)
+	}
+	mgr.CacheLive(sessionID, messageID, "", nil, 0)
+	if got := <-resumed; got.ComposingTokens != 0 || got.Done {
+		t.Fatalf("cleared=%+v", got)
+	}
+	mgr.Finish(t.Context(), sessionID)
+	if got := <-resumed; !got.Done || got.ComposingTokens != 0 {
+		t.Fatalf("settled=%+v", got)
+	}
+	if got := mgr.StampMessage(sessionID, stamped); got.Status != api.MessageLiveStatusComplete || got.ComposingTokens != 0 {
+		t.Fatalf("after retirement=%+v", got)
+	}
+}

@@ -7,7 +7,7 @@ import (
 
 // TranscriptMessage hides tool-step prose without changing recorded history.
 func TranscriptMessage(msg api.Message) api.Message {
-	out := projectFileEdits(RedactMessage(msg))
+	out := projectFileEdits(RedactMessage(ProjectLegacyTruncation(msg)))
 	if out.Role == api.MessageRoleAssistant && len(out.ToolCalls) > 0 {
 		out.Content = ""
 		out.ContentParts = nil
@@ -67,4 +67,20 @@ func TranscriptMessages(msgs []api.Message) []api.Message {
 		out[i] = TranscriptMessage(msg)
 	}
 	return out
+}
+
+// ProjectLegacyTruncation presents historical host diagnostics as an uncertain
+// result because those records do not prove whether an invocation completed.
+func ProjectLegacyTruncation(msg api.Message) api.Message {
+	if msg.Role != api.MessageRoleAssistant || msg.Origin != api.MessageOriginHost || msg.Visibility != api.MessageVisibilityTranscript {
+		return msg
+	}
+	for _, part := range msg.ContentParts {
+		if part.Source == "output_truncated" && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && part.TrustTier == api.ContentTrustTierTrusted {
+			msg.Content = api.UnconfirmedStepNotice
+			msg.ContentParts = []api.MessageContentPart{{Content: msg.Content, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}}
+			return msg
+		}
+	}
+	return msg
 }

@@ -1,0 +1,6 @@
+{
+  "category": "go_struct_fields",
+  "artifact": "lycaon/pkg/api/api.Message",
+  "cap": 46,
+  "reason": "Message is the shared flat OpenAPI record for saved transcript reads, live draft updates and reconnect hydration. Explicit JSON-tagged fields keep the contract verifiable across Go and Den. The sampled composing count shares this record with the existing estimated generation count so observers can distinguish unreleased tool work."
+}

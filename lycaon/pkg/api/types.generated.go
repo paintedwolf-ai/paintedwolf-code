@@ -6023,6 +6023,8 @@ type PromptSecretReferencePart struct {
 
 // PromptStreamChunk
 type PromptStreamChunk struct {
+	// Actual sampled completion tokens during an unreleased tool call. Absent when no tool call is being composed.
+	ComposingTokens int `json:"composing_tokens,omitempty"`
 	// Message text chunk
 	Token string `json:"token"`
 	// Selects replacement instead of append

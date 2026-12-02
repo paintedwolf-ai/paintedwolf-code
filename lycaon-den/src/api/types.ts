@@ -8379,6 +8379,8 @@ export interface components {
             draft_version_count?: number;
             draft_status?: components["schemas"]["DraftStatus"];
             status?: components["schemas"]["MessageLiveStatus"];
+            /** @description Actual sampled completion tokens during an unreleased tool call. Absent when no tool call is being composed. */
+            composing_tokens?: number;
             /** @description Live completion-token estimate (visible content + hidden reasoning) for the currently streaming message. Runtime-derived and stamped at SSE time, not persisted; only meaningful while status is streaming. */
             generating_tokens?: number;
             /** @description Coordinator present references into the session-tree visual artifact store (reference-only, never bytes) */
@@ -8507,6 +8509,8 @@ export interface components {
             session_revision: number;
         };
         PromptStreamChunk: {
+            /** @description Actual sampled completion tokens during an unreleased tool call. Absent when no tool call is being composed. */
+            composing_tokens?: number;
             /** @description Message text chunk */
             token: string;
             /** @description Selects replacement instead of append */

@@ -228,6 +228,9 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 		sawOutput = sawOutput || text != ""
 		chunk := modelcall.StreamChunk{Content: text, Reasoning: decoder.reasoning, Usage: usage, Done: cursor.terminal}
 		decoder.reasoning = ""
+		if !cursor.terminal && (decoder.inCall || len(decoder.calls) > 0) {
+			chunk.ComposingTokens = cursor.generated
+		}
 		if cursor.terminal {
 			chunk.FinishReason = settlement.stopReason
 			capped := settlement.stopReason == "max_tokens"
