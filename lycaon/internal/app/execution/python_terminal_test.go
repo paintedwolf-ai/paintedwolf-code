@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -150,7 +151,10 @@ func (g *heldPythonPort) Await(ctx context.Context, ask tools.LoopbackConnectAsk
 	}
 	select {
 	case ok := <-g.answer:
-		return tools.LoopbackConnectResult{Authorized: ok, Denied: !ok, Ports: ask.Ports}, nil
+		if !ok {
+			return tools.LoopbackConnectResult{Raised: true, Denied: true, DenialCause: isolation.PathDenialUserDeclined}, nil
+		}
+		return tools.LoopbackConnectResult{Raised: true, Authorized: true, Ports: ask.Ports}, nil
 	case <-ctx.Done():
 		return tools.LoopbackConnectResult{}, ctx.Err()
 	}
