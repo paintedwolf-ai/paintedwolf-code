@@ -194,6 +194,15 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					if res.Stop == nil || res.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" || curlResult.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || len(observed) != 0 {
 						t.Fatalf("cross-port stop: python=%v curl=%s hits=%d", res.Stop, curlResult.StopCode, len(observed))
 					}
+					run.script.Steps = append(run.script.Steps,
+						wiring.CitableStep{Tool: "python", Args: map[string]any{"code": fmt.Sprintf("import requests; assert requests.get(%q).text=='arrived'", to.URL+"/final")}},
+						wiring.CitableStep{Command: "curl -s " + to.URL + "/final"})
+					promptAnsweringCards(t, session, "request the redirect target directly from Python and curl")
+					next := lastPythonResponse(t, run)
+					directCurl := session.outcome(t, "call-e")
+					if !next.CleanCompletion || next.ExitCode != 0 || directCurl.Status != 0 || len(observed) != 2 {
+						t.Fatalf("direct follow-up: Python exit=%d, curl exit=%d, hits=%d", next.ExitCode, directCurl.Status, len(observed))
+					}
 					return
 				}
 				if status != 302 {
