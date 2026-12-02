@@ -304,9 +304,6 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		}
 		resolved := time.Now()
 		clientTLS.apply(transport)
-		if in.StreamBody != nil {
-			boundStreamReads(transport, timeout)
-		}
 		boundConnect(transport, in.ConnectTimeout)
 		var wire *wireCapture
 		if in.WireHeaders && (current.Scheme == "http" || in.UnixSocket != "") {
@@ -369,6 +366,9 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		observed := tracer.observation(begun, resolved, method, req.URL.RequestURI())
 		observed.TLS = extractTLSInfo(resp.TLS)
 		if !isRedirect(resp.StatusCode) || redirectMode == RedirectNone {
+			if in.StreamBody != nil {
+				resp.Body = &idleReadBody{ReadCloser: resp.Body, timeout: timeout, cancel: ioCancel}
+			}
 			res, finishErr := in.finishResponse(resp, method, current, hops, limit, hopTiming, ioStarted, ioElapsed,
 				transport, ioCancel, wire, observed, begun, firstHopLocal, firstHopPeer)
 			dispatch.finish()
@@ -562,7 +562,7 @@ func (in Request) clientForHop(remaining time.Duration, transport *http.Transpor
 	if class == egressclass.AgentHTTPRequest {
 		// Each hop uses the exchange's remaining time.
 		if in.StreamBody != nil {
-			remaining = 0 // The hop context bounds setup and socket reads bound the stream.
+			remaining = 0 // The hop context bounds setup and body reads have an idle timeout.
 		}
 		client = httpclient.WithTransport(httpclient.Bounded(class, remaining), transport)
 	} else {
