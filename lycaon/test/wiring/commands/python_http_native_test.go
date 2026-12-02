@@ -191,7 +191,7 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					return
 				}
 				if status == 302 && !route.samePort {
-					if res.Stop == nil || res.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" || curlResult.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || len(observed) != 0 {
+					if res.Stop == nil || res.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" || res.Stop.Port != uint16(to.Listener.Addr().(*net.TCPAddr).Port) || curlResult.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || len(observed) != 0 {
 						t.Fatalf("cross-port stop: python=%v curl=%s hits=%d", res.Stop, curlResult.StopCode, len(observed))
 					}
 					run.script.Steps = append(run.script.Steps,

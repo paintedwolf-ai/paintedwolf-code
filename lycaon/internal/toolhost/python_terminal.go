@@ -14,6 +14,9 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 		"tool": "python", "runtime_kind": string(resp.Backend), "execution_id": resp.ExecutionID,
 		"stopped_operation_id": stop.OperationID, "rejection_reason": stop.Reason, "exit_code": resp.ExitCode,
 	}
+	if stop.Port != 0 {
+		data["port"] = stop.Port
+	}
 	if stop.ControlledHeader != "" {
 		data["controlled_header"] = stop.ControlledHeader
 	}

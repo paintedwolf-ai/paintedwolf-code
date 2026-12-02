@@ -84,6 +84,7 @@ const (
 
 // TerminalStop records the latched host stop that terminated guest execution.
 type TerminalStop struct {
+	Port             uint16    `json:"port,omitempty"`
 	ControlledHeader string    `json:"controlled_header,omitempty"`
 	Code             StopCode  `json:"code"`
 	Reason           string    `json:"reason,omitempty"`

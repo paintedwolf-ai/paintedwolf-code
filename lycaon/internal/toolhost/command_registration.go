@@ -162,6 +162,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		Stderr:   resp.Stderr,
 	}
 	if resp.Stop != nil {
+		out.Port = resp.Stop.Port
 		out.ControlledHeader = resp.Stop.ControlledHeader
 		out.StopCode = string(resp.Stop.Code)
 		out.StopMsg = resp.Stop.Reason
