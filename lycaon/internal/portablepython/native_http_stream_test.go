@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,4 +151,95 @@ else:
 	t.Run("stream beyond buffered limit", func(t *testing.T) {
 		runStreamingScript(t, svc, server, "assert sum(len(b) for b in requests.get(url+'/large',stream=True).iter_content(65536))==70*1024*1024", 0, 0)
 	})
+}
+
+func TestNativeGuestTimeoutAndClose(t *testing.T) {
+	svc := newRealPortablePythonService(t)
+	for _, row := range []struct {
+		name, read string
+		interval   time.Duration
+		lines      int
+	}{
+		{"buffered continues", "assert requests.get(url,timeout=1).text=='line\\n'*4", 400 * time.Millisecond, 4},
+		{"stream continues", "assert list(requests.get(url,timeout=1,stream=True).iter_lines())==[b'line']*4", 400 * time.Millisecond, 4},
+		{"default continues", "assert list(requests.get(url,stream=True).iter_lines())==[b'line']*18", 2 * time.Second, 18},
+		{"read fills", "r=requests.get(url,stream=True); assert r.raw.read(8)==b'line\\nlin' and r.raw.read()==b'e\\n'", 400 * time.Millisecond, 2},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				for range row.lines {
+					io.WriteString(w, "line\n")
+					w.(http.Flusher).Flush()
+					select {
+					case <-time.After(row.interval):
+					case <-r.Context().Done():
+						return
+					}
+				}
+			}))
+			defer server.Close()
+			runStreamingScript(t, svc, server, row.read, 0, 0)
+		})
+	}
+	for _, action := range []string{"close", "abandon", "timeout"} {
+		t.Run(action, func(t *testing.T) {
+			closed := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(closed)
+				io.WriteString(w, "a")
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+			code := "r=requests.get(url,timeout=1,stream=True); assert r.raw.read1(1)==b'a'\n"
+			switch action {
+			case "close":
+				code += "r.close()"
+			case "timeout":
+				code += "try:\n r.raw.read1(1)\nexcept requests.RequestException:\n pass\nelse:\n raise AssertionError('idle read completed')"
+			}
+			resp := runStreamingScript(t, svc, server, code, 0, 0)
+			select {
+			case <-closed:
+			case <-time.After(time.Second):
+				t.Fatal("connection remained open")
+			}
+			records := resp.AdmissionEvidence.HTTPRecords()
+			if len(records) != 1 || records[0].BodyComplete || records[0].BytesReceived != 1 {
+				t.Fatal("unfinished response recorded incorrectly")
+			}
+		})
+	}
+}
+
+func TestNativeGuestPreparedHeaders(t *testing.T) {
+	svc := newRealPortablePythonService(t)
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("Connection") == "close" {
+			t.Error("forwarded connection header")
+		}
+		if r.URL.Path == "/credentials" {
+			name, password, ok := r.BasicAuth()
+			if !ok || name != "admin" || password != "fixture" || r.Header.Get("Cookie") != "session=plain" {
+				t.Error("credential fields did not arrive")
+			}
+		}
+		io.WriteString(w, "ok")
+	}))
+	defer server.Close()
+	runStreamingScript(t, svc, server, `assert requests.get(url).text=='ok'
+assert requests.get(url, headers={'cOnNeCtIoN':'close'}).text=='ok'
+assert requests.get(url+'/credentials',auth=('admin','fixture'),headers={'Cookie':'session=plain'}).text=='ok'`, 0, 0)
+	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		Mode: pythonruntime.ModeCode, Code: "import requests,sys; requests.get(sys.argv[1],headers={'Host':'other.invalid'})", Args: []string{server.URL}, CallID: "host-header", Actor: "implement", SessionID: "headers", View: "workspace", HTTP: pyhttpfixture.Authority(t, server),
+		Policy: func(context.Context, pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
+		},
+	})
+	testutil.FailErr(t, "invoke controlled header", err)
+	if hits.Load() != 3 || resp.Stop == nil || resp.Stop.Code != "HTTP_REQUEST_HEADER_CONTROLLED" {
+		t.Fatalf("hits=%d stop=%v", hits.Load(), resp.Stop)
+	}
 }

@@ -11,9 +11,9 @@ import (
 
 // The native callback owns the response reader. Only a guest pull starts a read.
 type guestStreamHandle struct {
-	pulls chan guestPull
-	close chan struct{}
-	done  chan struct{}
+	pulls  chan guestPull
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 type guestPull struct {
@@ -26,8 +26,6 @@ func (h *guestStreamHandle) serve(ctx context.Context, body io.Reader) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-h.close:
-			return nil
 		case pull := <-h.pulls:
 			data := make([]byte, pull.size)
 			n, err := body.Read(data)
