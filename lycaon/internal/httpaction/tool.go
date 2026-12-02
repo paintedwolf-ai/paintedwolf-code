@@ -202,11 +202,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	if reject != nil {
 		return exchanged{}, reject
 	}
-	if reject := checkLoopbackAuthority(spec, allowAddress); reject != nil {
-		if opts.ReviewLoopback == nil {
-			return exchanged{}, reject
-		}
-		_, port, _ := spec.firstHop()
+	if _, port, local := spec.firstHop(); local && opts.ReviewLoopback != nil {
 		tctx, err = opts.ReviewLoopback(ctx, tctx, args, port)
 		if err != nil {
 			return exchanged{}, err
@@ -215,9 +211,9 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		if reject != nil {
 			return exchanged{}, reject
 		}
-		if reject = checkLoopbackAuthority(spec, allowAddress); reject != nil {
-			return exchanged{}, reject
-		}
+	}
+	if reject := checkLoopbackAuthority(spec, allowAddress); reject != nil {
+		return exchanged{}, reject
 	}
 	jar, jarReq, err := openCookieJar(ctx, deps, tctx, args)
 	if err != nil {
