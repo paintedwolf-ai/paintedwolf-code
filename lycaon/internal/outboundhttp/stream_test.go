@@ -7,6 +7,7 @@ import (
 	"compress/zlib"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -59,67 +60,72 @@ func TestStreamExactLimit(t *testing.T) {
 }
 
 func TestStreamHeadAndLiveLines(t *testing.T) {
-	for _, coding := range []string{"identity", "gzip"} {
-		t.Run(coding, func(t *testing.T) {
-			t.Parallel()
-			headSeen := make(chan struct{})
-			lineSeen := make(chan struct{}, 3)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Encoding", coding)
-				w.WriteHeader(http.StatusCreated)
-				w.(http.Flusher).Flush()
-				select {
-				case <-headSeen:
-				case <-r.Context().Done():
-					return
-				}
-				time.Sleep(500 * time.Millisecond)
-				var writer io.Writer = w
-				var compressed *gzip.Writer
-				if coding == "gzip" {
-					compressed = gzip.NewWriter(w)
-					writer = compressed
-					defer compressed.Close()
-				}
-				for range 3 {
-					_, _ = io.WriteString(writer, "line\n")
-					if compressed != nil {
-						_ = compressed.Flush()
-					}
+	for _, version := range []int{1, 2} {
+		for _, coding := range []string{"identity", "gzip"} {
+			t.Run(fmt.Sprintf("HTTP%d/%s", version, coding), func(t *testing.T) {
+				t.Parallel()
+				headSeen := make(chan struct{})
+				lineSeen := make(chan struct{}, 3)
+				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Encoding", coding)
+					w.WriteHeader(http.StatusCreated)
 					w.(http.Flusher).Flush()
 					select {
-					case <-lineSeen:
+					case <-headSeen:
 					case <-r.Context().Done():
 						return
 					}
-					time.Sleep(400 * time.Millisecond)
-				}
-			}))
-			defer server.Close()
-			in := streamRequest(server)
-			in.Timeout = 2 * time.Second
-			in.StreamBody = func(head ResponseHead, r io.Reader) error {
-				close(headSeen)
-				if head.Status != 201 || !slices.Contains(head.Headers, Header{"Content-Encoding", coding}) {
-					return errors.New("wrong head")
-				}
-				lines := bufio.NewReader(r)
-				for range 3 {
-					line, err := lines.ReadString('\n')
-					if err != nil {
-						return err
+					var writer io.Writer = w
+					var compressed *gzip.Writer
+					if coding == "gzip" {
+						compressed = gzip.NewWriter(w)
+						writer = compressed
+						defer compressed.Close()
 					}
-					if line != "line\n" {
-						return errors.New("wrong live line")
+					for range 3 {
+						_, _ = io.WriteString(writer, "line\n")
+						if compressed != nil {
+							_ = compressed.Flush()
+						}
+						w.(http.Flusher).Flush()
+						select {
+						case <-lineSeen:
+						case <-r.Context().Done():
+							return
+						}
 					}
-					lineSeen <- struct{}{}
+				}))
+				server.EnableHTTP2 = version == 2
+				server.StartTLS()
+				defer server.Close()
+				in := streamRequest(server)
+				roots := x509.NewCertPool()
+				roots.AddCert(server.Certificate())
+				in.TLS = &ClientTLS{Roots: roots}
+				in.Timeout = 2 * time.Second
+				in.StreamBody = func(head ResponseHead, r io.Reader) error {
+					close(headSeen)
+					if !strings.HasPrefix(head.StatusLine, fmt.Sprintf("HTTP/%d.", version)) || head.Status != 201 || !slices.Contains(head.Headers, Header{"Content-Encoding", coding}) {
+						return errors.New("wrong head")
+					}
+					lines := bufio.NewReader(r)
+					for range 3 {
+						line, err := lines.ReadString('\n')
+						if err != nil {
+							return err
+						}
+						if line != "line\n" {
+							return errors.New("wrong live line")
+						}
+						lineSeen <- struct{}{}
+					}
+					_, err := io.Copy(io.Discard, lines)
+					return err
 				}
-				_, err := io.Copy(io.Discard, lines)
-				return err
-			}
-			_, err := Do(t.Context(), in)
-			testutil.FailErr(t, "read each flushed line", err)
-		})
+				_, err := Do(t.Context(), in)
+				testutil.FailErr(t, "read each flushed line", err)
+			})
+		}
 	}
 }
 
