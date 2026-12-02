@@ -199,10 +199,9 @@ func TestTrackerUsesDecisionTimePendingCountAfterIntermediateChange(t *testing.T
 
 	t.Run("drops_from_two_to_one_yields_final_item_cue", func(t *testing.T) {
 		tracker := completioncue.NewTracker(nil)
-		pending := 2
 		tracker.RecordPlanItemCompleted("sess-1", "", "intent-1")
 		// Second progress change before the decision reduces pending from 2 to 1.
-		pending = 1
+		pending := 1
 		b := tracker.SelectForDecision(ctx, completioncue.SelectInput{
 			SessionID: "sess-1", IntentID: "intent-1", OrdinaryDecision: true,
 			PendingCount: func(context.Context) (int, bool) { return pending, true },
@@ -214,10 +213,9 @@ func TestTrackerUsesDecisionTimePendingCountAfterIntermediateChange(t *testing.T
 
 	t.Run("drops_to_zero_yields_no_cue", func(t *testing.T) {
 		tracker := completioncue.NewTracker(nil)
-		pending := 1
 		tracker.RecordPlanItemCompleted("sess-1", "", "intent-1")
 		// Second progress change closes the last item before the decision.
-		pending = 0
+		pending := 0
 		b := tracker.SelectForDecision(ctx, completioncue.SelectInput{
 			SessionID: "sess-1", IntentID: "intent-1", OrdinaryDecision: true,
 			PendingCount: func(context.Context) (int, bool) { return pending, true },
@@ -229,10 +227,9 @@ func TestTrackerUsesDecisionTimePendingCountAfterIntermediateChange(t *testing.T
 
 	t.Run("expands_from_one_to_two_yields_outcome_cue", func(t *testing.T) {
 		tracker := completioncue.NewTracker(nil)
-		pending := 1
 		tracker.RecordPlanItemCompleted("sess-1", "", "intent-1")
 		// Second progress change adds a new pending item before the decision.
-		pending = 2
+		pending := 2
 		b := tracker.SelectForDecision(ctx, completioncue.SelectInput{
 			SessionID: "sess-1", IntentID: "intent-1", OrdinaryDecision: true,
 			PendingCount: func(context.Context) (int, bool) { return pending, true },

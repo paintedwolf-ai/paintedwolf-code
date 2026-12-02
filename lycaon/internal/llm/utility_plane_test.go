@@ -619,3 +619,39 @@ func TestUtilityCallCannotReleaseCoordinatorPreparation(t *testing.T) {
 		t.Fatal("background overlay shared coordinator residency ownership")
 	}
 }
+
+func (p *UtilityPlane) acquireLane(ctx context.Context, provider modelcall.Provider, class UtilityClass) (context.Context, func(), error) {
+	if p == nil || provider == nil {
+		return ctx, func() {}, nil
+	}
+	return p.lanes.acquire(ctx, modelcall.CapacityKey(provider), p.limited(provider), class)
+}
+
+func (l *utilityLanes) acquire(ctx context.Context, providerID string, singleFlight bool, class UtilityClass) (context.Context, func(), error) {
+	wait := ctx
+	if class == UtilityClassOverlay {
+		var cancel context.CancelFunc
+		wait, cancel = context.WithTimeout(ctx, l.overlayWaitOrDefault())
+		defer cancel()
+	}
+	work := ctx
+	var request laneRequest
+	if class.urgency() == modelcall.UrgencyBackground {
+		work, request.preempt = context.WithCancel(ctx)
+		request.waitForIdle = class != UtilityClassOverlay
+	}
+	release, _, _, err := l.admitWithRevalidate(wait, providerID, singleFlight, request, nil, nil)
+	if err != nil {
+		if request.preempt != nil {
+			request.preempt()
+		}
+		if ctx.Err() == nil && class == UtilityClassOverlay {
+			err = ErrLiteBusy
+		}
+		return nil, nil, err
+	}
+	if request.preempt == nil {
+		return work, release, nil
+	}
+	return work, func() { request.preempt(); release() }, nil
+}
