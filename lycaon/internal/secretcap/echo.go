@@ -48,6 +48,7 @@ func rewriteBase64Matches(run string, found map[string]bool, values iter.Seq2[st
 			continue
 		}
 		embedded := false
+		exact := ""
 		for id, value := range values {
 			if value == "" {
 				continue
@@ -58,10 +59,13 @@ func rewriteBase64Matches(run string, found map[string]bool, values iter.Seq2[st
 			if found != nil {
 				found[secretmatch.ReferenceToken(id)] = true
 			}
-			if string(decoded) == value {
-				return run[:offset] + secretmatch.ReferenceToken(id)
+			if string(decoded) == value && (exact == "" || id < exact) {
+				exact = id
 			}
 			embedded = true
+		}
+		if exact != "" {
+			return run[:offset] + secretmatch.ReferenceToken(exact)
 		}
 		if embedded {
 			return run[:offset] + executionRedaction
