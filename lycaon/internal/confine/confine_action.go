@@ -36,26 +36,24 @@ type ActionLease struct {
 func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure error) {
 	cmd = cloneEgressCommand(cmd)
 	lease := &ActionLease{cmd: cmd}
-	defer func() {
-		if failure == nil {
-			lease.captureLaunch(c)
-		} else {
-			lease.releaseSockets()
-			if c != nil {
-				c.socketEndpoints = nil
-				c.OwnSockets = nil
-				c.sessionSocketOwner = sessionSocketOwner{}
-			}
-		}
-	}()
-
 	if c == nil {
+		lease.captureLaunch(nil)
 		return lease, nil
 	}
 	if c.LineageID != "" || c.refusalTag != "" {
 		// Rebinding would detach the existing action's descendants.
 		return nil, fmt.Errorf("confinement is already bound to an action")
 	}
+	defer func() {
+		if failure == nil {
+			lease.captureLaunch(c)
+		} else {
+			lease.releaseSockets()
+			c.socketEndpoints = nil
+			c.OwnSockets = nil
+			c.sessionSocketOwner = sessionSocketOwner{}
+		}
+	}()
 	if err := c.bindControlPlaneAccess(cmd); err != nil {
 		return nil, err
 	}

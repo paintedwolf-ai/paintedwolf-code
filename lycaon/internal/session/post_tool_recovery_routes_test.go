@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -174,9 +175,29 @@ func TestOptionalProtectedReadNoticePreservesSuccessfulCommand(t *testing.T) {
 func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	mgr := newPostToolGuidanceManager(t)
+	checkpoints := &recordingCapabilityCheckpoints{}
+	broker := &WriteRootCheckpointBroker{Checkpoints: checkpoints}
 	const sockPath = "/tmp/scratch/app.sock"
 	wantRef, wantURL := confine.SocketEndpointReferences(sockPath)
-	obs := confine.Observation{
+
+	// Same-chat own-socket access with zero refusals produces zero cards and zero recovery codes.
+	okObs := confine.Observation{Applied: true}
+	broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+		SessionID: "chat-a", ToolCallID: "call-ok", ToolName: "command", Command: "curl", Observation: okObs,
+	})
+	if len(checkpoints.requests) != 0 {
+		t.Fatalf("same-chat own-socket success raised %d review cards", len(checkpoints.requests))
+	}
+	_, okFacts := mgr.ToolPolicy.AfterTool(
+		toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
+		&api.Session{ID: "chat-a"}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: okObs},
+	)
+	if len(okFacts.Codes) != 0 {
+		t.Fatalf("same-chat own-socket success emitted codes %v", okFacts.Codes)
+	}
+
+	// Same-chat raw-path refusal to an OwnSockets path emits the reference without review and zero cards.
+	ownObs := confine.Observation{
 		Applied:      true,
 		FailedStages: []string{"curl --unix-socket " + sockPath + " http://localhost/health"},
 		Refusals: confine.SandboxRefusals{
@@ -193,6 +214,12 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 			}},
 		},
 	}
+	broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+		SessionID: "chat-a", ToolCallID: "call-own-raw", ToolName: "command", Command: "curl", Observation: ownObs,
+	})
+	if len(checkpoints.requests) != 0 {
+		t.Fatalf("own-socket raw-path refusal raised %d review cards", len(checkpoints.requests))
+	}
 	out, facts := mgr.ToolPolicy.AfterTool(
 		toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
 		&api.Session{ID: t.Name()},
@@ -200,7 +227,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		map[string]any{},
 		"{}",
 		1,
-		guidance.ToolResultFacts{Confine: obs},
+		guidance.ToolResultFacts{Confine: ownObs},
 	)
 	if !facts.HasCode("SANDBOX_TRY_SOCKET_PATH") {
 		t.Fatalf("expected SANDBOX_TRY_SOCKET_PATH, got codes=%v out=%s", facts.Codes, out)
@@ -214,5 +241,37 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		if strings.Contains(out, forbidden) {
 			t.Fatalf("rendered own-socket recovery must not contain %q:\n%s", forbidden, out)
 		}
+	}
+
+	// Another chat's raw-path refusal to the same path is not an own-socket reference and routes to socket review.
+	otherObs := confine.Observation{
+		Applied:      true,
+		FailedStages: []string{"curl --unix-socket " + sockPath + " http://localhost/health"},
+		Refusals: confine.SandboxRefusals{
+			Witness: confine.WitnessKernel,
+			Refusals: []confine.SandboxRefusal{{
+				Operation: "network-outbound",
+				Target:    sockPath,
+				Process:   "curl",
+				Count:     1,
+				Recovery:  confine.RecoverSocketPath,
+				Grant:     sockPath,
+			}},
+		},
+	}
+	otherOut, otherFacts := mgr.ToolPolicy.AfterTool(
+		toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
+		&api.Session{ID: "chat-b"},
+		"command",
+		map[string]any{},
+		"{}",
+		1,
+		guidance.ToolResultFacts{Confine: otherObs},
+	)
+	if !otherFacts.HasCode("SANDBOX_TRY_SOCKET_PATH") {
+		t.Fatalf("other-chat socket refusal lost SANDBOX_TRY_SOCKET_PATH: codes=%v out=%s", otherFacts.Codes, otherOut)
+	}
+	if !strings.Contains(otherOut, "capability_request.socket_paths") || strings.Contains(otherOut, "with no approval") {
+		t.Fatalf("other-chat socket refusal did not route to socket review:\n%s", otherOut)
 	}
 }
