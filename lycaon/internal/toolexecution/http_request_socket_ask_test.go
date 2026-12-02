@@ -111,6 +111,13 @@ func TestOwnSocketCommandUsesZeroCardsWhileOtherChatSocketRequestsReviewCard(t *
 
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 	testutil.FailErr(t, "create approval store", err)
+	testutil.FailErr(t, "allow ordinary command in fixture", store.PutProject(dir, settings.ApprovalConfig{
+		Rules: []settings.ApprovalRule{{
+			Category: settings.ApprovalCategoryTool,
+			Pattern:  "command",
+			Effect:   settings.ApprovalEffectAllow,
+		}},
+	}))
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 	registry := tools.NewDefaultRegistry()
