@@ -152,7 +152,10 @@ func assertPythonContainment(t *testing.T, run *secretSinkRun, value, marker str
 	msgs, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
 	testutil.FailErr(t, "read transcript", err)
 	forms := append(secretmatch.EncodedForms(value), value, base64.StdEncoding.EncodeToString([]byte("admin:"+value)))
+	var retained bytes.Buffer
 	check := func(data string) {
+		retained.WriteString(data)
+		retained.WriteByte(0)
 		for _, form := range forms {
 			if strings.Contains(data, form) {
 				t.Fatal("a retained surface contains protected material")
@@ -188,4 +191,5 @@ func assertPythonContainment(t *testing.T, run *secretSinkRun, value, marker str
 		})
 		testutil.FailErr(t, "scan retained files", err)
 	}
+	checkGuestLifecycleSweep(t, value, marker, retained.Bytes())
 }
