@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -409,4 +411,38 @@ func TestDriversRecoverFromMidStreamResetAcrossProviders(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExhaustedLocalAdmissionDoesNotRestartForegroundWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls []string
+		cause := errors.New("memory still busy")
+		inner := &responseRetryStub{observeRequest: func(req modelcall.CompletionRequest) { calls = append(calls, req.Debug.CallID) }}
+		inner.stream = func(n int) (<-chan modelcall.StreamChunk, error) {
+			if n == 1 {
+				time.Sleep(2 * time.Minute)
+				err := failure.InterruptedResponse(t.Context(), "local", "test", &failure.LocalAdmissionExhaustedError{CallID: calls[n-1], Cause: cause})
+				return retryChunkStream(modelcall.StreamChunk{Done: true, Err: err}), nil
+			}
+			return retryChunkStream(modelcall.StreamChunk{Done: true, Content: "available"}), nil
+		}
+		provider := &responseRetryProvider{inner: inner, policy: retryInterruptedOncePolicy()}
+		req := modelcall.CompletionRequest{Model: "test", Debug: modelcall.RequestDebug{CallID: "first"}}
+		start := time.Now()
+		stream, err := provider.Stream(t.Context(), req)
+		testutil.FailErr(t, "stream", err)
+		_, _, err = modelcall.CollectStream(stream)
+		var terminal *failure.LocalAdmissionExhaustedError
+		if !errors.As(err, &terminal) || terminal.CallID != "first" || !errors.Is(err, cause) || len(calls) != 1 || time.Since(start) != 2*time.Minute {
+			t.Fatalf("terminal=%v calls=%v elapsed=%v", err, calls, time.Since(start))
+		}
+		req.Debug.CallID = "new-human-request"
+		stream, err = provider.Stream(t.Context(), req)
+		testutil.FailErr(t, "new request", err)
+		reply, _, err := modelcall.CollectStream(stream)
+		testutil.FailErr(t, "new response", err)
+		if reply.Content != "available" || len(calls) != 2 || calls[1] != req.Debug.CallID {
+			t.Fatalf("new reply=%+v calls=%v", reply, calls)
+		}
+	})
 }

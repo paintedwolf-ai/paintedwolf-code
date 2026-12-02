@@ -72,7 +72,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	}
 	work, release, cursor, err := start()
 	if err != nil {
-		return nil, err
+		return nil, terminalAdmissionError(ctx, req.Debug.CallID, priority, false, err)
 	}
 	req.RecordBudget(admission.maximum, nil, nil)
 	timing.begun = time.Now()
@@ -106,6 +106,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 					}
 				}
 			}
+			err = terminalAdmissionError(ctx, req.Debug.CallID, priority, retried, err)
 			chunk := modelcall.StreamChunk{ProviderID: p.id, Model: model, Done: true,
 				Err: failure.InterruptedResponse(ctx, p.id, model, err), Usage: modelcall.TokenUsage{
 					Present: true, PromptTokens: cursor.processed, CompletionTokens: cursor.generated, CacheReadInputTokens: cursor.reused}}
@@ -114,6 +115,19 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		}
 	}()
 	return out, nil
+}
+
+// Once the native foreground wait or its one prefill replay has finished,
+// transport retry must not start the same allocation and wait cycle again.
+func terminalAdmissionError(ctx context.Context, callID string, priority inference.Priority, replayed bool, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var capacity *liveLoadError
+	if priority == inference.Foreground && (errors.Is(err, ErrMemoryPressureTimeout) || replayed && errors.As(err, &capacity)) {
+		return &failure.LocalAdmissionExhaustedError{CallID: callID, Cause: err}
+	}
+	return err
 }
 
 // requestPriority places background requests behind those someone waits on.
