@@ -355,8 +355,8 @@ func renderSeatbeltProfile(c Confinement) (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	deny := denyReport(c.refusalTag)
-	denyDir := denyDirectoryReport(c.refusalTag)
+	deny := denyReport(c.refusalTag, "")
+	denyDir := denyReport(c.refusalTag, " "+refusalDirectoryMarker)
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default" + deny + ")\n")
 	writeProcessAllows(&b, c.ProcessControl)
@@ -375,21 +375,12 @@ func renderSeatbeltProfile(c Confinement) (string, error) {
 }
 
 // denyReport is the modifier a deny rule carries so the kernel's report of
-// what it refused names the action; empty for an unbound confinement.
-func denyReport(tag string) string {
+// what it refused names the action (and optional marker); empty when unbound.
+func denyReport(tag, suffix string) string {
 	if tag == "" {
 		return ""
 	}
-	return " (with message " + sbplString(refusalTagPrefix+tag) + ")"
-}
-
-// denyDirectoryReport tags directory-typed file-write-create deny rules so
-// kernel reports identify refused folder creation.
-func denyDirectoryReport(tag string) string {
-	if tag == "" {
-		return ""
-	}
-	return " (with message " + sbplString(refusalTagPrefix+tag+" "+refusalDirectoryMarker) + ")"
+	return " (with message " + sbplString(refusalTagPrefix+tag+suffix) + ")"
 }
 
 func writeProcessAllows(b *strings.Builder, processControl bool) {

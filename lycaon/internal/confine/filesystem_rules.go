@@ -208,26 +208,22 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 		}
 		b.WriteString("(" + effect + " " + rule.op.sbpl() + "\n")
 		for _, m := range rule.matches {
-			m.render(b)
+			m.render(b, "  ")
 		}
 		if modifier != "" {
 			b.WriteString("  " + strings.TrimSpace(modifier) + "\n")
 		}
 		b.WriteString(")\n")
 	}
-	r.renderDirectoryCreateRules(b, denyDir)
-}
-
-// renderDirectoryCreateRules emits file-write-create rules for directory
-// vnodes derived from the same write rules so macOS reports distinguish a
-// refused folder creation from a refused file creation. Because a rule on the
-// exact operation outranks file-write*, the outside-write-roots rule excludes
-// every write allow with require-not, and write allows after a write deny emit
-// matching directory-create allows to preserve rule precedence.
-func (r FilesystemRules) renderDirectoryCreateRules(b *strings.Builder, denyDir string) {
 	if denyDir == "" {
 		return
 	}
+	// Directory-typed file-write-create twins let macOS reports distinguish a
+	// refused folder creation from a refused file creation. Because a rule on
+	// the exact operation outranks file-write*, the outside-write-roots rule
+	// excludes every write allow with require-not, and write allows after a
+	// write deny emit matching directory-create allows to preserve precedence.
+	trimmedDenyDir := strings.TrimSpace(denyDir)
 	allowEverywhere := false
 	var allowMatches []fsMatch
 	for _, rule := range r.rules {
@@ -239,7 +235,7 @@ func (r FilesystemRules) renderDirectoryCreateRules(b *strings.Builder, denyDir 
 			break
 		}
 		for _, m := range rule.matches {
-			if !m.empty() {
+			if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
 				allowMatches = append(allowMatches, m)
 			}
 		}
@@ -252,14 +248,13 @@ func (r FilesystemRules) renderDirectoryCreateRules(b *strings.Builder, denyDir 
 			b.WriteString("  (require-all\n    (vnode-type DIRECTORY)\n")
 			for _, m := range allowMatches {
 				b.WriteString("    (require-not\n")
-				m.renderIndented(b, "      ")
+				m.render(b, "      ")
 				b.WriteString("    )\n")
 			}
 			b.WriteString("  )\n")
 		}
-		b.WriteString("  " + strings.TrimSpace(denyDir) + "\n)\n")
+		b.WriteString("  " + trimmedDenyDir + "\n)\n")
 	}
-
 	seenWriteDeny := false
 	for _, rule := range r.rules {
 		if rule.op != opWrite {
@@ -268,61 +263,47 @@ func (r FilesystemRules) renderDirectoryCreateRules(b *strings.Builder, denyDir 
 		if rule.allow && !seenWriteDeny {
 			continue
 		}
+		effect, modifier := "allow", ""
 		if !rule.allow {
 			seenWriteDeny = true
+			effect, modifier = "deny", trimmedDenyDir
 		}
-		renderDirectoryCreateRule(b, rule, denyDir)
-	}
-}
-
-func renderDirectoryCreateRule(b *strings.Builder, rule fsRule, denyDir string) {
-	effect, modifier := "allow", ""
-	if !rule.allow {
-		effect, modifier = "deny", strings.TrimSpace(denyDir)
-	}
-	if rule.everywhere {
-		b.WriteString("(" + effect + " file-write-create\n  (vnode-type DIRECTORY)\n")
+		if rule.everywhere {
+			b.WriteString("(" + effect + " file-write-create\n  (vnode-type DIRECTORY)\n")
+			if modifier != "" {
+				b.WriteString("  " + modifier + "\n")
+			}
+			b.WriteString(")\n")
+			continue
+		}
+		var matches []fsMatch
+		for _, m := range rule.matches {
+			if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
+				matches = append(matches, m)
+			}
+		}
+		if len(matches) == 0 {
+			continue
+		}
+		b.WriteString("(" + effect + " file-write-create\n  (require-all\n    (vnode-type DIRECTORY)\n")
+		if len(matches) == 1 {
+			matches[0].render(b, "    ")
+		} else {
+			b.WriteString("    (require-any\n")
+			for _, m := range matches {
+				m.render(b, "      ")
+			}
+			b.WriteString("    )\n")
+		}
+		b.WriteString("  )\n")
 		if modifier != "" {
 			b.WriteString("  " + modifier + "\n")
 		}
 		b.WriteString(")\n")
-		return
 	}
-	var matches []fsMatch
-	for _, m := range rule.matches {
-		if !m.empty() {
-			matches = append(matches, m)
-		}
-	}
-	if len(matches) == 0 {
-		return
-	}
-	b.WriteString("(" + effect + " file-write-create\n  (require-all\n    (vnode-type DIRECTORY)\n")
-	if len(matches) == 1 {
-		matches[0].renderIndented(b, "    ")
-	} else {
-		b.WriteString("    (require-any\n")
-		for _, m := range matches {
-			m.renderIndented(b, "      ")
-		}
-		b.WriteString("    )\n")
-	}
-	b.WriteString("  )\n")
-	if modifier != "" {
-		b.WriteString("  " + modifier + "\n")
-	}
-	b.WriteString(")\n")
 }
 
-func (m fsMatch) empty() bool {
-	return m.literal == "" && m.regex == "" && strings.TrimSpace(m.subpath) == ""
-}
-
-func (m fsMatch) render(b *strings.Builder) {
-	m.renderIndented(b, "  ")
-}
-
-func (m fsMatch) renderIndented(b *strings.Builder, indent string) {
+func (m fsMatch) render(b *strings.Builder, indent string) {
 	switch {
 	case m.literal != "":
 		b.WriteString(indent + "(literal " + sbplString(m.literal) + ")\n")
