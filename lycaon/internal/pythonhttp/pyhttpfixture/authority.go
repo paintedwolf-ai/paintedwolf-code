@@ -33,12 +33,12 @@ func Authority(t *testing.T, receivers ...*httptest.Server) pythonhttp.HTTPAutho
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID, SessionID: t.Name(), ToolCallID: "fixture-request"}}
 	for _, r := range receivers {
 		tc.Local.LoopbackConnectGranted = true
-		tc.Local.LoopbackConnectPorts = append(tc.Local.LoopbackConnectPorts, uint16(r.Listener.Addr().(*net.TCPAddr).Port))
+		tc.Local.LoopbackConnectPorts = append(tc.Local.LoopbackConnectPorts, r.Listener.Addr().(*net.TCPAddr).AddrPort().Port())
 	}
 	release := confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
 		for _, r := range receivers {
 			a := r.Listener.Addr().(*net.TCPAddr)
-			if a.IP.String() == ep.Host && uint16(a.Port) == ep.Port {
+			if a.IP.String() == ep.Host && a.AddrPort().Port() == ep.Port {
 				return true
 			}
 		}

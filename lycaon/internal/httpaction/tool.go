@@ -235,13 +235,8 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	if tokenJar != nil {
 		opts.Output.protect(tokenJar.Values()...)
 	}
-	if spec.unixSocket != "" {
-		grant, reject := tools.ClaimDeclaredSocket(ctx, tctx, spec.unixSocket)
-		if reject != nil {
-			return exchanged{}, reject
-		}
-		spec.socket = grant.ResolvedPath
-		spec.socketBinding = grant.Binding
+	if reject := spec.claimDeclaredSocket(ctx, tctx); reject != nil {
+		return exchanged{}, reject
 	}
 	if tctx.Direct.DirectIPRequested {
 		if reject := tools.FinalizeDirectIPForSpawn(tctx); reject != nil {
@@ -689,6 +684,19 @@ func hopLoopbackTarget(target *url.URL, resolve []outboundhttp.ResolveMapping) (
 		return netip.Addr{}, 0, false
 	}
 	return netip.MustParseAddr("127.0.0.1"), port, true
+}
+
+func (spec *requestSpec) claimDeclaredSocket(ctx context.Context, tctx tools.ToolContext) *toolrejection.ToolReject {
+	if spec.unixSocket == "" {
+		return nil
+	}
+	grant, reject := tools.ClaimDeclaredSocket(ctx, tctx, spec.unixSocket)
+	if reject != nil {
+		return reject
+	}
+	spec.socket = grant.ResolvedPath
+	spec.socketBinding = grant.Binding
+	return nil
 }
 
 // firstHop is the loopback address and port the first hop dials; ok is false
