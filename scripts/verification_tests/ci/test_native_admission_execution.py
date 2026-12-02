@@ -16,7 +16,7 @@ ADMISSION_TESTS = live(phase="admission-tests")
 
 
 class NativeAdmissionTests(unittest.TestCase):
-    def test_admission_runs_supervisor_and_script_checks_without_native_compilation(self):
+    def test_admission_runs_supervisor_with_script_coverage_in_its_own_lane(self):
         go = {ADMISSION: 'verification', LINT_ADMISSION: 'analysis', ADMISSION_TESTS: 'verification'}
         for scope, frontend in ((None, True), ({'full': True, 'paths': []}, True),
                                 ({'full': False, 'paths': ['lycaon-den/src-tauri/src/main.rs']}, True),
@@ -24,11 +24,14 @@ class NativeAdmissionTests(unittest.TestCase):
             broad = scope is None or scope['full']
             expected = [['./task', 'test:confine:linux', '--', 'supervisor'],
                         ['./task', 'release:rehearse:deb-metadata'], ['./task', 'release:rehearse:rpm-metadata']] if broad else []
-            if scope and scope['full']:
-                expected = [*expected, ['./task', 'scripts:coverage:changes']]
             self.assertEqual(native_admission.commands(scope), expected)
             rows = hosted_plan.matrix('fast', scope=scope)['include']
-            self.assertEqual({row['lane']: row['setup'] for row in rows}, {**go, **({DEN: 'frontend'} if frontend else {})})
+            setups = go.copy()
+            if broad:
+                setups[live(area='scripts')] = 'verification'
+            if frontend:
+                setups[DEN] = 'frontend'
+            self.assertEqual({row['lane']: row['setup'] for row in rows}, setups)
         # The native unit tests compile in the merge queue, without the engines a host check needs.
         native = [lane for lane in hosted_plan.lanes().values() if 'den:test:rust' in lane['targets']]
         self.assertTrue(native)
@@ -82,7 +85,7 @@ class GoCompileAdmissionTests(unittest.TestCase):
         for paths in (['lycaon/internal/exec/prepared.go'], ['scripts/ci_policy/native_admission.py']):
             commands = native_admission.commands({'full': False, 'paths': paths})
             self.assertEqual(commands[0], ['./task', 'test:confine:linux', '--', 'supervisor'])
-            self.assertEqual(commands[1:], [['./task', 'scripts:coverage:changes']] if paths[0].startswith('scripts/') else [])
+            self.assertEqual(commands[1:], [])
             self.assertEqual(ready_scope.check_phases(['build'], {'full': False, 'paths': paths}),
                              [*commands, ['./task', 'build']])
         self.assertEqual(native_admission.commands({'full': False, 'paths': ['lycaon-den/src/ui.ts']}), [])

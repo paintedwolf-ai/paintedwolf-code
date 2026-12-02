@@ -63,7 +63,7 @@ class LaneRuleTests(unittest.TestCase):
     def test_a_change_gate_runs_only_where_a_change_base_exists(self):
         gate = dict(check=("test:short", "den:knip:changes", "scripts:coverage:changes"),
                     fast=("test:short", "den:knip:changes"))
-        scripts = lane("scripts:coverage:changes", profiles=("check", "integration", "nightly"))
+        scripts = lane("scripts:coverage:changes")
         with plan(ci=lanes(knip=lane("den:knip:changes"), scripts=scripts), **gate):
             for profile in ("fast", "check"):
                 self.assertIn("knip", rows(profile), profile)
@@ -72,6 +72,8 @@ class LaneRuleTests(unittest.TestCase):
             self.assertEqual(ci.profile_invocations(ci.lanes()["scripts"], "check"), [["scripts:coverage:changes"]])
             self.assertEqual(ci.profile_invocations(ci.lanes()["scripts"], "integration"),
                              [["test:runner", "--", "--every-suite"]])
+        self.refused(ci=lanes(knip=lane("den:knip:changes"),
+                              scripts=lane("scripts:coverage:changes", profiles=("check", "integration", "nightly"))), **gate)
         # A lane's own arguments would reach the replacement, which takes its own.
         self.refused(ci=lanes(knip=lane("den:knip:changes", arguments=["x"]), scripts=scripts), **gate)
 

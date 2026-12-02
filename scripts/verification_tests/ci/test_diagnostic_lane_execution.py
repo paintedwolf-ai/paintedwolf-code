@@ -94,7 +94,7 @@ else: raise SystemExit(2)
         for profile, lane, event in [('check', RUNNER, 'pull_request'),
                                      ('integration', RUNNER, 'merge_group'),
                                      ('check', 'missing', 'workflow_dispatch'),
-                                     ('fast', RUNNER, 'workflow_dispatch')]:
+                                     ('fast', BEHAVIOR, 'workflow_dispatch')]:
             with self.subTest(profile=profile, lane=lane, event=event):
                 result = self.plan(profile, lane, event)
                 self.assertNotEqual(result.returncode, 0)

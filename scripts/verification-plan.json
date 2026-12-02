@@ -1317,6 +1317,7 @@
       ],
       "minutes": 60,
       "profiles": [
+        "fast",
         "check",
         "integration",
         "nightly"
