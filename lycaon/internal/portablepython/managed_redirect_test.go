@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -34,6 +35,13 @@ func TestManagedRedirectRetainsValueFreeAdmissionHop(t *testing.T) {
 	authority := pyhttpfixture.Authority(t, a, b)
 	authority.Tool.Identity.ProjectID, authority.Tool.Identity.SessionID = "project", "session"
 	authority.Tool.Identity.ToolCallID = "managed-redirect"
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build matcher", err)
+	matcher.SetFingerprinter(f.Fingerprinter)
+	authority.Deps.SecretMatcher = matcher
+	authority.Deps.SecretAsk = func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
+	}
 	authority.Deps.ResolveSecrets = f.Service.Resolve
 	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
 		Mode: pythonruntime.ModeCode, Code: "import requests,sys\nrequests.get(sys.argv[1],headers={'X-Fixture':sys.argv[2]})", Args: []string{a.URL + "/start", ref},
