@@ -73,7 +73,11 @@ func TestStreamHeadAndLiveLines(t *testing.T) {
 				case <-r.Context().Done():
 					return
 				}
-				time.Sleep(500 * time.Millisecond)
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(500 * time.Millisecond):
+				}
 				var writer io.Writer = w
 				var compressed *gzip.Writer
 				if coding == "gzip" {

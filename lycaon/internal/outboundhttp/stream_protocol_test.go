@@ -21,6 +21,7 @@ func TestStreamIdleMeasuresOnlyWaitsForResponseBytes(t *testing.T) {
 		for _, stall := range []bool{false, true} {
 			t.Run(fmt.Sprintf("HTTP%d/stall=%v", version, stall), func(t *testing.T) {
 				t.Parallel()
+				disconnected := make(chan struct{})
 				chunk := bytes.Repeat([]byte("x"), 64<<10)
 				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.ProtoMajor != version {
@@ -28,6 +29,7 @@ func TestStreamIdleMeasuresOnlyWaitsForResponseBytes(t *testing.T) {
 					}
 					for range 512 {
 						if _, err := w.Write(chunk); err != nil {
+							close(disconnected)
 							return
 						}
 						if stall {
@@ -54,7 +56,13 @@ func TestStreamIdleMeasuresOnlyWaitsForResponseBytes(t *testing.T) {
 						return err
 					}
 					if !stall {
-						time.Sleep(2500 * time.Millisecond)
+						// While reads are paused, the HTTP/2 receive window or
+						// TCP buffer fills and the server remains connected.
+						select {
+						case <-disconnected:
+							return errors.New("sender disconnected during the consumer pause")
+						case <-time.After(2500 * time.Millisecond):
+						}
 					}
 					_, err := io.Copy(io.Discard, body)
 					return err
