@@ -10,7 +10,7 @@ import (
 
 // encodeStructuredBody serializes fields after substitution so each value is
 // escaped in the grammar of its destination.
-func encodeStructuredBody(kind string, value any) ([]byte, string, error) {
+func encodeStructuredBody(kind string, value any, original []string) ([]byte, string, error) {
 	if kind == "body_json" {
 		var b bytes.Buffer
 		enc := json.NewEncoder(&b)
@@ -21,7 +21,7 @@ func encodeStructuredBody(kind string, value any) ([]byte, string, error) {
 		return bytes.TrimSuffix(b.Bytes(), []byte{'\n'}), "application/json", nil
 	}
 	fields, ok := value.([]any)
-	if !ok {
+	if !ok || (original != nil && len(fields) != len(original)) {
 		return nil, "", errors.New("body_form must contain ordered name/value pairs")
 	}
 	var b strings.Builder
@@ -35,9 +35,21 @@ func encodeStructuredBody(kind string, value any) ([]byte, string, error) {
 		if i > 0 {
 			b.WriteByte('&')
 		}
-		b.WriteString(url.QueryEscape(name))
-		b.WriteByte('=')
-		b.WriteString(url.QueryEscape(text))
+		encodedName, encodedValue, hasValue := url.QueryEscape(name), url.QueryEscape(text), true
+		if original != nil {
+			rawName, rawValue, hasEquals := strings.Cut(original[i], "=")
+			if previous, err := url.QueryUnescape(rawName); err == nil && previous == name {
+				encodedName = rawName
+			}
+			if previous, err := url.QueryUnescape(rawValue); err == nil && previous == text {
+				encodedValue, hasValue = rawValue, hasEquals
+			}
+		}
+		b.WriteString(encodedName)
+		if hasValue {
+			b.WriteByte('=')
+			b.WriteString(encodedValue)
+		}
 		if b.Len() > maxRequestBody {
 			return nil, "", errors.New("encoded form exceeds the request body limit")
 		}

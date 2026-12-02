@@ -33,6 +33,7 @@ type requestBody struct {
 	sourcePath  string
 	contentType string
 	prepared    []byte
+	form        []string
 }
 
 func parseHeaders(raw any) ([]outboundhttp.Header, error) {
@@ -60,7 +61,7 @@ func parseHeaders(raw any) ([]outboundhttp.Header, error) {
 }
 
 // authHeader encodes credentials after secret substitution.
-func authHeader(raw any, headers []outboundhttp.Header) (*outboundhttp.Header, error) {
+func authHeader(raw any, headers []outboundhttp.Header, resolvedUsername bool) (*outboundhttp.Header, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -74,9 +75,9 @@ func authHeader(raw any, headers []outboundhttp.Header) (*outboundhttp.Header, e
 	scheme, _ := obj["scheme"].(string)
 	switch strings.ToLower(strings.TrimSpace(scheme)) {
 	case "basic":
-		username, _ := obj["username"].(string)
+		username, present := obj["username"].(string)
 		password, _ := obj["password"].(string)
-		if username == "" || strings.Contains(username, ":") {
+		if !present || (strings.Contains(username, ":") && !resolvedUsername) {
 			return nil, fmt.Errorf("basic auth requires a username without a colon")
 		}
 		encoded := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
@@ -110,7 +111,7 @@ func hasRequestBody(args map[string]any) bool {
 }
 
 // assembleBody reads the declared body source.
-func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte) (requestBody, error) {
+func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte, form []string) (requestBody, error) {
 	declared := declaredBodySources(args)
 	if prepared != nil {
 		if len(declared) != 0 {
@@ -127,7 +128,7 @@ func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.To
 	if len(declared) == 0 {
 		return requestBody{}, nil
 	}
-	var out requestBody
+	out := requestBody{form: form}
 	switch source := declared[0]; source {
 	case "body_text":
 		text, ok := args[source].(string)
@@ -137,7 +138,7 @@ func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.To
 		out.bytes = []byte(text)
 	case "body_json", "body_form":
 		var err error
-		out.bytes, out.contentType, err = encodeStructuredBody(source, args[source])
+		out.bytes, out.contentType, err = encodeStructuredBody(source, args[source], form)
 		if err != nil {
 			return requestBody{}, err
 		}

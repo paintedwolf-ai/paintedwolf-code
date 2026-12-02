@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 const (
@@ -106,7 +108,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		return "", fmt.Errorf("encode bootstrap config: %w", err)
 	}
 
-	return fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg)), nil
+	return fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern), nil
 }
 
 const trustedBootstrapTemplate = `import atexit, base64, builtins, io, json, os, runpy, sys
@@ -252,7 +254,7 @@ def _pw_install_http_bridge(bridge_path):
         # requests rejects the colon in a reference before reaching its adapter.
         # Preserve the original header for the host's typed position refusal.
         import re
-        _ref_name = re.compile(r"\{\{paintedwolf-secret:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}\}")
+        _ref_name = re.compile(%[2]q)
         _validate_header = req_mod.models.check_header_validity
 
         def _pw_validate_header(header):
@@ -351,7 +353,7 @@ def _pw_install_interruptible_sleep():
     time.sleep = _pw_sleep
 
 def _pw_bootstrap():
-    cfg = json.loads(%q)
+    cfg = json.loads(%[1]q)
     for _k in ("PYTHONPATH", "PYTHONUSERBASE", "PYTHONSTARTUP"):
         os.environ.pop(_k, None)
     scratch = cfg["scratch_mount"]

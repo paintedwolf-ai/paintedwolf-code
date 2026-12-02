@@ -32,13 +32,13 @@ func TestRequestBodyPathsResolveAcrossRoots(t *testing.T) {
 	}}
 	ctx := context.Background()
 
-	form, err := assembleBody(ctx, nil, tctx, map[string]any{"form": []any{map[string]any{"name": "upload", "path": "@lib/payload.txt"}}}, nil)
+	form, err := assembleBody(ctx, nil, tctx, map[string]any{"form": []any{map[string]any{"name": "upload", "path": "@lib/payload.txt"}}}, nil, nil)
 	testutil.FailErr(t, "assemble labelled form path", err)
 	if !bytes.Contains(form.bytes, []byte("lib-payload")) {
 		t.Fatalf("form body does not carry the lib root's file: %q", form.bytes)
 	}
 
-	_, err = assembleBody(ctx, nil, tctx, map[string]any{"form": []any{map[string]any{"name": "upload", "path": "@missing/payload.txt"}}}, nil)
+	_, err = assembleBody(ctx, nil, tctx, map[string]any{"form": []any{map[string]any{"name": "upload", "path": "@missing/payload.txt"}}}, nil, nil)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != "UNKNOWN_ROOT_LABEL" {
 		t.Fatalf("form.path with an unknown label = %v, want UNKNOWN_ROOT_LABEL", err)

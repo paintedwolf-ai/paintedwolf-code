@@ -49,6 +49,11 @@ func TestPythonManagedRequestPlacements(t *testing.T) {
 		case "/basic":
 			user, pass, ok := r.BasicAuth()
 			valid = ok && user == "admin" && pass == value
+		case "/empty-user":
+			user, pass, ok := r.BasicAuth()
+			valid = ok && user == "" && pass == value
+		case "/ref-user":
+			valid = r.Header.Get("Authorization") == "Basic "+base64.StdEncoding.EncodeToString([]byte(value+":pw"))
 		case "/bearer":
 			valid = r.Header.Get("Authorization") == "Bearer "+value
 		case "/header":
@@ -56,7 +61,7 @@ func TestPythonManagedRequestPlacements(t *testing.T) {
 		case "/text":
 			valid = r.Header.Get("Content-Type") == "text/plain" && string(body) == "token="+value
 		case "/form":
-			valid = r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" && string(body) == "b=2&a=1&a=&t="+url.QueryEscape(value)+"&b=3"
+			valid = r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" && string(body) == "b=2&a=1&a=&t="+url.QueryEscape(value)+"&b=3&&flag&x=%7e"
 		case "/form-map":
 			valid = r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" && string(body) == "token="+url.QueryEscape(value)
 		case "/nested":
@@ -98,12 +103,14 @@ assert len(token)==59
 from requests.auth import HTTPBasicAuth
 for auth in [("admin", token), HTTPBasicAuth("admin", token)]:
     assert requests.get(url+"/basic",auth=auth).status_code==200
+assert requests.get(url+"/empty-user",auth=("",token)).status_code==200
+assert requests.get(url+"/ref-user",auth=(token,"pw")).status_code==200
 basic=base64.b64encode(("admin:"+token).encode()).decode()
 assert requests.get(url+"/basic",headers={"Authorization":"Basic "+basic}).status_code==200
 assert requests.get(url+"/bearer",headers={"Authorization":"Bearer "+token}).status_code==200
 assert requests.get(url+"/header",headers={"X-Api-Key":LITERAL}).status_code==200
 assert requests.post(url+"/text",headers={"Content-Type":"text/plain"},data="token="+token).status_code==200
-assert requests.post(url+"/form",headers={"Content-Type":"application/x-www-form-urlencoded"},data="b=2&a=1&a=&t="+token+"&b=3").status_code==200
+assert requests.post(url+"/form",headers={"Content-Type":"application/x-www-form-urlencoded"},data="b=2&a=1&a=&t="+token+"&b=3&&flag&x=%7e").status_code==200
 assert requests.post(url+"/nested",json={"token":token,"nested":{"k":[token]}}).status_code==200
 assert requests.post(url+"/form-map",data={"token":token}).status_code==200
 assert requests.post(url+"/exact-prepared-json",json={"n":1.10,"big":12345678901234567890,"s":"é"}).status_code==200
@@ -121,13 +128,13 @@ print("placements-complete")`
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": strings.ReplaceAll(script, "LITERAL", strconv.Quote(ref)), "args": []any{server.URL, ref}}}}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "exercise request placements")
 	assertPythonContainment(t, run, value, "placements-complete")
-	if hits.Load() != 16 {
-		t.Fatalf("receiver got %d requests, want 16", hits.Load())
+	if hits.Load() != 18 {
+		t.Fatalf("receiver got %d requests, want 18", hits.Load())
 	}
 	history, err := svc.Uses(t.Context(), sess.ProjectID, ref, 0)
 	testutil.FailErr(t, "read uses", err)
-	if len(history.Items) != 12 {
-		t.Fatalf("use history has %d entries, want 12", len(history.Items))
+	if len(history.Items) != 14 {
+		t.Fatalf("use history has %d entries, want 14", len(history.Items))
 	}
 	for _, item := range history.Items {
 		if item.Outcome != secretcap.UseResolved || item.Delivery != secretcap.DeliveryHandedOff {

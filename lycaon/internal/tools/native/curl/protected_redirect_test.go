@@ -1,8 +1,8 @@
 package curl
 
 import (
+	"bytes"
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -28,6 +28,9 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 		{"other-query", "/example?fixture=" + value, "/example", true},
 		{"encoded", "/example?fixture=%66" + value[1:], "/example", true},
 		{"path", "/example/" + value, "/example/REF", true},
+		{"invalid-after", "/example?q=%66" + value[1:] + "&bad=%zz", "/example", true},
+		{"invalid-before", "/example?bad=%zz&q=%66" + value[1:], "/example", true},
+		{"invalid-path", "/%zz/example?q=%66" + value[1:], "/%25zz/example", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -43,7 +46,10 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 			var initial, followed atomic.Int32
 			location := tc.location
 			origin := ""
-			if tc.crossOrigin {
+			if strings.HasPrefix(tc.name, "invalid-") {
+				origin = "http://127.0.0.1:0"
+				location = origin + location
+			} else if tc.crossOrigin {
 				b := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed.Add(1) }))
 				defer b.Close()
 				origin = b.URL
@@ -62,12 +68,16 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 			if origin == "" {
 				origin = a.URL
 			}
-			prepared, _, err := h.prepare("-L", "-H", "X-Fixture: "+ref, a.URL+"/start")
+			prepared, _, err := h.prepare("-L", "-i", "-v", "-H", "X-Fixture: "+ref, a.URL+"/start")
 			testutil.FailErr(t, "prepare curl", err)
 			ctx := h.tc
 			ctx.Effects.CanonicalArgs = prepared.Review.Arguments()
 			ctx.Effects.Secrets = f.Resolve(t, ctx.Effects.CanonicalArgs)
-			result, err := prepared.InvokeOwner(t.Context(), ctx, commandprogram.Streams{Output: io.Discard, Error: io.Discard})
+			var output, diagnostic bytes.Buffer
+			result, err := prepared.InvokeOwner(t.Context(), ctx, commandprogram.Streams{Output: &output, Error: &diagnostic})
+			if strings.Contains(output.String()+diagnostic.String(), value) || strings.Contains(output.String()+diagnostic.String(), "%66"+value[1:]) {
+				t.Fatal("raw or verbose output retained the canary")
+			}
 			reject := toolrejection.AsToolReject(err)
 			if initial.Load() != 1 || followed.Load() != 0 || result.StopCode != "HTTP_REQUEST_FAILED" || reject == nil {
 				t.Fatal("curl did not refuse the protected redirect after exactly one request")

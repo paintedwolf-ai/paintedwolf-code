@@ -3,6 +3,7 @@ package commands
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -31,11 +32,35 @@ func TestPythonManagedRedirectLocations(t *testing.T) {
 
 func runManagedRedirectCase(t *testing.T, location string, follow, crossOrigin bool) (string, string, string) {
 	t.Helper()
+	return runManagedRedirectFixture(t, location, sinkSentinel, "", follow, crossOrigin)
+}
+
+// A port of zero guarantees the protected second hop cannot deliver any bytes,
+// independently of the rule under test.
+func TestPythonManagedMalformedLocation(t *testing.T) {
+	for i, tc := range []struct{ value, query, path string }{
+		{"sample", "?k=s%61mple&bad=%zz", "/landed"},
+		{"sample", "?bad=%zz&k=s%61mple", "/landed"},
+		{"per%cent", "?k=per%25c%65nt", "/bad%zz"},
+		{"p@ss:w\"or\\d&é", "?bad=%zz&k=" + url.QueryEscape("p@ss:w\"or\\d&é"), "/landed"},
+	} {
+		t.Run([]string{"after", "before", "path", "punctuation"}[i], func(t *testing.T) {
+			runManagedRedirectFixture(t, tc.path+tc.query, tc.value, "http://127.0.0.1:0", true, true)
+		})
+	}
+}
+
+func runManagedRedirectFixture(t *testing.T, location, value, closedOrigin string, follow, crossOrigin bool) (string, string, string) {
+	t.Helper()
 	run, sess := newSecretSinkRun(t)
-	ref := run.generatedReference(t, sess, secretcap.ScopeChat)
+	put, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{ProjectID: sess.ProjectID, ChatSessionID: run.session, SessionID: run.session, OperationID: "redirect", Name: "redirect fixture", Scope: secretcap.ScopeChat, Origin: secretcap.OriginGenerated, Value: value, Format: secretcap.FormatBase64URL, EntropyBits: 128})
+	testutil.FailErr(t, "create redirect fixture", err)
+	ref := put.Metadata.Reference
 	var initial, followed atomic.Int32
 	var listeners []*httptest.Server
-	if crossOrigin {
+	if closedOrigin != "" {
+		location = closedOrigin + location
+	} else if crossOrigin {
 		second := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed.Add(1) }))
 		defer second.Close()
 		listeners = append(listeners, second)
@@ -64,7 +89,7 @@ print("screened-location")`
 	}
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": script, "args": []any{server.URL + "/start", ref, flag}}}}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check redirect policy")
-	assertPythonContainment(t, run, sinkSentinel, marker)
+	assertPythonContainment(t, run, value, marker)
 	if initial.Load() != 1 || followed.Load() != 0 {
 		t.Fatal("unexpected redirect request count")
 	}
@@ -79,7 +104,8 @@ print("screened-location")`
 			wantURL = server.URL + location
 		}
 		wantURL, _, _ = strings.Cut(wantURL, "?")
-		wantURL = strings.ReplaceAll(wantURL, sinkSentinel, ref)
+		wantURL = strings.ReplaceAll(wantURL, value, ref)
+		wantURL = strings.ReplaceAll(wantURL, "%zz", "%25zz")
 		if result.Stop.Reason != "HTTP_REQUEST_FAILED "+wantURL || !slices.Equal(result.Stop.RedirectSecretReferences, []string{ref}) || len(result.Stop.Redirects) != 1 {
 			t.Fatal("missing protected redirect facts")
 		}
