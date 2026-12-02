@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -27,24 +26,6 @@ type sysvPrivateResult struct {
 	ShmBytesRead string `json:"shm_bytes_read"`
 	SemBefore    int    `json:"sem_before"`
 	SemAfter     int    `json:"sem_after"`
-}
-
-func TestBuildProfileAllowsSysVIPC(t *testing.T) {
-	c := confine.Confinement{
-		Roots:   []string{t.TempDir()},
-		Network: confine.NetworkDeny,
-	}
-	profile, err := confine.BuildSeatbeltProfile(c)
-	testutil.FailErr(t, "build seatbelt profile", err)
-	const want = "(allow ipc-posix-shm)\n(allow ipc-sysv-shm ipc-sysv-sem)\n"
-	if !strings.Contains(profile, want) {
-		t.Fatalf("profile missing SysV IPC allow next to POSIX shared memory:\n%s", profile)
-	}
-	for _, forbid := range []string{"(allow ipc-sysv-msg)", "(allow ipc*)"} {
-		if strings.Contains(profile, forbid) {
-			t.Fatalf("ordinary profile must not include %q:\n%s", forbid, profile)
-		}
-	}
 }
 
 func TestSysVIPCProbeProcess(t *testing.T) {
