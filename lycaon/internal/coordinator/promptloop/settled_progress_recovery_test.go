@@ -5,15 +5,20 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSettledProgressBasis(t *testing.T) {
 	const userID = "opening"
 	fixture := func() []api.Message {
+		receipt := &api.InvocationReceipt{
+			ID: "receipt", Tool: "update_progress", ToolCallID: "call", Owner: "progress",
+			Status: api.InvocationStatusCompleted, Invoked: true, Evidence: api.InvocationEvidence{Kind: "commit", Ref: "committed"},
+		}
 		return []api.Message{
 			{ID: userID, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "Write amber to note.txt. Read note.txt and report its contents."},
-			{ID: "committed", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, ToolResult: &api.ToolResult{Tool: "update_progress", ToolCallID: "call", Invocation: &api.InvocationReceipt{ID: "receipt", Tool: "update_progress", ToolCallID: "call", Owner: "progress", Status: api.InvocationStatusCompleted, Invoked: true, Evidence: api.InvocationEvidence{Kind: "commit", Ref: "committed"}}}},
+			{ID: "committed", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, ToolResult: &api.ToolResult{Tool: "update_progress", ToolCallID: "call", Invocation: receipt}},
 		}
 	}
 	for _, name := range []string{"unique among five", "newer user", "wrong opening", "later tool", "host impersonation", "failed invocation", "unlinked commit", "cross-session", "ambiguous pending", "earlier prerequisite", "old pending", "already done", "different action", "unrelated resource", "check absent", "foreign instruction"} {
@@ -22,7 +27,13 @@ func TestSettledProgressBasis(t *testing.T) {
 			opening := userID
 			scope := "session"
 			added := []string{"p1", "p2", "p3", "p4", "p5"}
-			rows := []progress.Row{{ID: "p1", Label: "Write amber to note.txt", State: "pending"}, {ID: "p2", Label: "Read note.txt", State: "pending"}, {ID: "p3", Label: "Report contents", State: "pending"}, {ID: "p4", Label: "Inspect results", State: "pending"}, {ID: "p5", Label: "Run checks", State: "optional"}}
+			rows := []progress.Row{
+				{ID: "p1", Label: "Write amber to note.txt", State: "pending"},
+				{ID: "p2", Label: "Read note.txt", State: "pending"},
+				{ID: "p3", Label: "Report contents", State: "pending"},
+				{ID: "p4", Label: "Inspect results", State: "pending"},
+				{ID: "p5", Label: "Run checks", State: "optional"},
+			}
 			ref := history[1].ToolResult
 			switch name {
 			case "newer user":
@@ -58,9 +69,7 @@ func TestSettledProgressBasis(t *testing.T) {
 				history[0].Authority = api.ContentAuthorityNone
 			}
 			content, err := json.Marshal(map[string]any{"added_item_ids": added, "snapshot": progress.RequestSnapshot{ScopeSessionID: scope, Rows: rows}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "encode committed progress", err)
 			ref.Content = string(content)
 			msg, receipt := settledProgressBasis(history, "session", opening)
 			if name != "unique among five" {
