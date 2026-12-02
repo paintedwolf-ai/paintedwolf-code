@@ -62,7 +62,7 @@ func TestPythonAndCurlNativeHeaderReview(t *testing.T) {
 	promptAnsweringCards(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir}, "compare header and status handling")
 	result := lastPythonResponse(t, run)
 	outcomes := run.outcomes(t)
-	if result.Stop == nil || result.Stop.Code != "HTTP_REQUEST_HEADER_CONTROLLED" || len(outcomes) != 5 || outcomes[4].stopCode != "HTTP_REQUEST_HEADER_CONTROLLED" {
+	if result.Stop == nil || result.Stop.Code != "HTTP_REQUEST_HEADER_CONTROLLED" || result.Stop.ControlledHeader != "Host" || len(outcomes) != 5 || outcomes[4].stopCode != "HTTP_REQUEST_HEADER_CONTROLLED" {
 		t.Fatalf("reserved header: python=%v curl=%v", result.Stop, outcomes)
 	}
 	for _, outcome := range outcomes[:4] {

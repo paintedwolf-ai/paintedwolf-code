@@ -35,11 +35,12 @@ type PythonExecutionRequest struct {
 
 // PythonExecutionResponse carries the outcome of a managed Portable Python run.
 type PythonExecutionResponse struct {
-	ExitCode int
-	Stdout   string
-	Stderr   string
-	StopCode string
-	StopMsg  string
+	ExitCode         int
+	Stdout           string
+	Stderr           string
+	ControlledHeader string
+	StopCode         string
+	StopMsg          string
 }
 
 // PythonRunner executes managed pytest and markdown-it forms in the curated WASI image.
@@ -168,10 +169,11 @@ func runManagedPython(
 		}
 	}
 	if resp.StopCode != "" {
-		return refusedResult(resp.StopCode), toolrejection.RejectInvalidArguments(resp.StopCode, map[string]any{
-			"command": cmdName,
-			"reason":  resp.StopMsg,
-		})
+		facts := map[string]any{"command": cmdName, "reason": resp.StopMsg}
+		if resp.ControlledHeader != "" {
+			facts["controlled_header"] = resp.ControlledHeader
+		}
+		return refusedResult(resp.StopCode), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
 	}
 	return toolcontract.ProducerResult{
 		Status:              resp.ExitCode,

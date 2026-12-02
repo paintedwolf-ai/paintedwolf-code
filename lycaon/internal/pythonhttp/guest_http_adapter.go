@@ -187,7 +187,8 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		if reject != nil && (!errors.As(err, &transport) || reject.Code != "HTTP_REQUEST_FAILED" || errors.As(err, &redirect)) {
 			rec.Decision = pythonruntime.DecisionStop
 			rec.StopCode = pythonruntime.StopCode(reject.Code)
-			a.latch.Trigger(pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code})
+			controlledHeader, _ := reject.Data["controlled_header"].(string)
+			a.latch.Trigger(pythonruntime.TerminalStop{ControlledHeader: controlledHeader, OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code})
 		}
 		rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
 	}
