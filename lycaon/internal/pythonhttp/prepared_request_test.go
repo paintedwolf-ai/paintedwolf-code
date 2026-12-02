@@ -23,6 +23,7 @@ func TestPreparedRequestOutsideSlots(t *testing.T) {
 	for _, tc := range []struct{ name, position, body, ctype, target, header string }{
 		{name: "path", position: "url", target: "https://service.example/" + url.PathEscape(ref)},
 		{name: "query", position: "url", target: "https://service.example/?a=" + url.QueryEscape(ref)},
+		{name: "malformed-query", position: "url", target: "https://service.example/%zz?a=" + url.QueryEscape(ref)},
 		{name: "header", position: "header_name", header: ref},
 		{name: "key", position: "json_key", ctype: "application/json", body: `{"nested":[{"` + ref + `":1}]}`},
 		{name: "form-name", position: "form_name", ctype: "application/x-www-form-urlencoded", body: url.QueryEscape(ref) + "=123"},
