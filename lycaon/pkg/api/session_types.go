@@ -483,20 +483,15 @@ type Message struct {
 	DraftStatus       DraftStatus `json:"draft_status,omitempty"`
 	// Status is the runtime-derived message state.
 	Status MessageLiveStatus `json:"status,omitempty"`
-	MessageGenerationCounts
-	CreatedAt time.Time `json:"created_at"`
+	// ComposingTokens is transient and never includes generated program text.
+	ComposingTokens int `json:"composing_tokens,omitempty"`
+	// GeneratingTokens estimates tokens for the active stream.
+	GeneratingTokens int       `json:"generating_tokens,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
 	// ModelProjected prevents repeated data marking within one request.
 	ModelProjected bool `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
-}
-
-// MessageGenerationCounts reports transient progress on an active assistant message.
-type MessageGenerationCounts struct {
-	// ComposingTokens counts samples while the native decoder holds an unreleased tool call.
-	ComposingTokens int `json:"composing_tokens,omitempty"`
-	// GeneratingTokens estimates tokens for the active stream.
-	GeneratingTokens int `json:"generating_tokens,omitempty"`
 }
 
 // ModelReasoning stores provider-specific replay state for one assistant turn.
