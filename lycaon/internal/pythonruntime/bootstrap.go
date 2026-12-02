@@ -400,7 +400,7 @@ def _pw_bootstrap():
         elif mode == "module":
             runpy.run_module(cfg["module"], run_name="__main__", alter_sys=True)
         elif mode == "cli":
-            import importlib
+            import importlib, inspect
             mod_name, attr = cfg["console_entry"].split(":")
             module = importlib.import_module(mod_name)
             origin = os.path.realpath(module.__file__)
@@ -409,6 +409,10 @@ def _pw_bootstrap():
             entry = module
             for part in attr.split("."):
                 entry = getattr(entry, part)
+            owner = inspect.getmodule(entry)
+            owner_file = getattr(owner, "__file__", None)
+            if not owner_file or os.path.commonpath((pkg_mount, os.path.realpath(owner_file))) != pkg_mount:
+                raise ImportError("console script callable is outside bundled packages")
             raise SystemExit(entry())
     except SystemExit as exc:
         if exc.code is not None and exc.code != 0:
