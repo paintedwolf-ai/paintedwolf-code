@@ -97,7 +97,7 @@ func (b *gatedStreamBody) Close() error {
 type gatedStreamTransport struct{ body *gatedStreamBody }
 
 func (t gatedStreamTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	var body io.ReadCloser = io.NopCloser(strings.NewReader(`{"models":[]}`))
+	body := io.NopCloser(strings.NewReader(`{"models":[]}`))
 	if req.URL.Path == "/api/chat" {
 		body = t.body
 	}
