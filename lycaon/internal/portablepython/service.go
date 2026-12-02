@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -631,6 +632,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS
 	}
+	req.HTTP.EchoScreen = &secretcap.EchoScreen{}
 	guestHTTPAdapter := pythonadmission.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
 
