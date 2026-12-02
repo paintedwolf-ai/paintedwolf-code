@@ -338,6 +338,11 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 			tc.Invocation.Contract = def.Contract
 		}
 	}
+	secretUse, parseErr := parseSecretUse(tool, tc.Invocation.Contract, args)
+	if parseErr != nil {
+		return "", e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolrejection.AsToolReject(parseErr))
+	}
+	ctx = withSecretUse(ctx, secretUse)
 	if err := e.admitProgramEntryProfile(ctx, tool, profileID, args, tc); err != nil {
 		return "", err
 	}

@@ -723,9 +723,9 @@ func (r *programRun) externalDefinition() (toolcontract.OperationDefinition, err
 }
 
 // launchCapabilityFields are the call's declarations that every confined launch
-// it reaches is reviewed with: confinement capabilities, SOCKS injection and
-// managed-secret use.
-var launchCapabilityFields = []string{"capability_request", "socks_proxy", "secret_use"}
+// it reaches is reviewed with: confinement capabilities and SOCKS injection.
+// Managed-secret use is validated once at the call boundary and carried on context.
+var launchCapabilityFields = []string{"capability_request", "socks_proxy"}
 
 func launchEnvelope(args map[string]any) map[string]any {
 	envelope := map[string]any{}
@@ -774,9 +774,6 @@ func (r *programRun) nativeArguments(base map[string]any, contract toolcontract.
 			}
 			request["loopback_connect"] = map[string]any{"ports": ports}
 		}
-	}
-	if secretUse, ok := r.envelope["secret_use"]; ok && contract.AcceptsSecretUse() {
-		arguments["secret_use"] = secretUse
 	}
 	return arguments
 }

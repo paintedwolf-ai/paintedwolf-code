@@ -2814,6 +2814,11 @@
       "emit": "guard:tool",
       "summary": "The protected secret store is unavailable."
     },
+    "SECRET_USE_SERVICE_INVALID": {
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "`{{ paintedwolf.rejection_field }}` is invalid{% if paintedwolf.secret_use_entry_kind %} ({{ paintedwolf.secret_use_entry_kind }}){% endif %}: `secret_use.services` accepts only `http://` or `https://` origins with scheme, host, and optional port."
+    },
     "SECRET_USE_WITHOUT_REFERENCE": {
       "category": "recoverable",
       "emit": "guard:secret",

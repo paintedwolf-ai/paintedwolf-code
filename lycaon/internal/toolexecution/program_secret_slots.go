@@ -16,11 +16,12 @@ func validateNativeSecretSlots(contract toolcontract.Contract, args map[string]a
 	if literal, ok := args["resolve_secret_references"].(bool); ok && !literal {
 		return nil
 	}
+	scanned := argsWithoutSecretUse(args)
 	var outside secretcap.ReferenceUse
 	if len(contract.SecretReferenceArgs) == 0 {
-		outside = secretcap.ReferenceUseInSlots(args, nil)
+		outside = secretcap.ReferenceUseInSlots(scanned, nil)
 	} else {
-		outside = secretcap.ReferenceUseOutsideSlots(args, contract.SecretReferenceArgs)
+		outside = secretcap.ReferenceUseOutsideSlots(scanned, contract.SecretReferenceArgs)
 	}
 	if outside.Complete || outside.Malformed {
 		return &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK"}

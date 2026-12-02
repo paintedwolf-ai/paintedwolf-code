@@ -671,6 +671,10 @@ host_facts:
    type: int
  - name: paintedwolf.secret_reference_limit
    type: int
+ - name: paintedwolf.secret_use_entry_kind
+   type: string
+ - name: paintedwolf.secret_use_origin_example
+   type: string
  - name: paintedwolf.direct_ip_held_unsupported
    type: bool
  - name: paintedwolf.can_command

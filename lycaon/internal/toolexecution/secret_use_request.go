@@ -2,20 +2,174 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"mvdan.cc/sh/v3/syntax"
 )
 
+func argsWithoutSecretUse(args map[string]any) map[string]any {
+	if _, present := args["secret_use"]; !present {
+		return args
+	}
+	filtered := make(map[string]any, len(args)-1)
+	for k, v := range args {
+		if k != "secret_use" {
+			filtered[k] = v
+		}
+	}
+	return filtered
+}
+
+func staticShellWord(word *syntax.Word) (string, bool) {
+	if word == nil {
+		return "", false
+	}
+	var b strings.Builder
+	for _, part := range word.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, inner := range p.Parts {
+				lit, ok := inner.(*syntax.Lit)
+				if !ok {
+					return "", false
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
+func uniqueHTTPOriginExample(args map[string]any) string {
+	command, _ := args["command"].(string)
+	if strings.TrimSpace(command) == "" {
+		return ""
+	}
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil {
+		return ""
+	}
+	specs, err := compiledAlternativeSpecs()
+	if err != nil {
+		return ""
+	}
+	curlSpec, ok := specs["curl"]
+	if !ok {
+		return ""
+	}
+	var found string
+	ambiguous := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if ambiguous {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) < 2 {
+			return true
+		}
+		name, static := staticShellWord(call.Args[0])
+		if !static || name != "curl" {
+			return true
+		}
+		fields := make(commandprogram.Fields, len(call.Args))
+		for i, w := range call.Args {
+			if text, ok := staticShellWord(w); ok {
+				fields[i] = commandprogram.Field{Value: text}
+			} else {
+				fields[i] = commandprogram.Field{Value: "__dynamic__"}
+			}
+		}
+		bound, err := (commandprogram.CatalogBinder{}).Bind(curlSpec, fields)
+		if err != nil {
+			return true
+		}
+		for _, operand := range bound.Operands() {
+			if operand.Value == "__dynamic__" {
+				continue
+			}
+			parsed, err := outboundhttp.NormalizeURL(operand.Value)
+			if err != nil || parsed.Host == "" {
+				continue
+			}
+			origin := parsed.Scheme + "://" + parsed.Host
+			if found == "" {
+				found = origin
+			} else if found != origin {
+				ambiguous = true
+				return false
+			}
+		}
+		return true
+	})
+	if ambiguous {
+		return ""
+	}
+	return found
+}
+
+func classifyInvalidSecretUseService(raw any) (string, *url.URL) {
+	address, ok := raw.(string)
+	if !ok || len(address) > 1024 {
+		return "unparseable", nil
+	}
+	if secretmatch.ContainsReferenceToken(address) {
+		return "reference", nil
+	}
+	declared, parseErr := url.Parse(address)
+	if parseErr != nil {
+		return "unparseable", nil
+	}
+	if declared.User != nil {
+		return "has_credentials", nil
+	}
+	scheme := strings.ToLower(declared.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "not_http", nil
+	}
+	if declared.Host == "" {
+		return "unparseable", nil
+	}
+	if declared.Fragment != "" || declared.ForceQuery || declared.RawQuery != "" ||
+		(declared.Path != "" && declared.Path != "/") {
+		return "has_path", nil
+	}
+	target, err := outboundhttp.NormalizeURL(address)
+	if err != nil {
+		return "unparseable", nil
+	}
+	if target.User != nil {
+		return "has_credentials", nil
+	}
+	if target.RawQuery != "" || target.Fragment != "" || (target.Path != "" && target.Path != "/") {
+		return "has_path", nil
+	}
+	if port := target.Port(); port != "" {
+		parsed, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || parsed == 0 {
+			return "unparseable", nil
+		}
+	}
+	return "", target
+}
+
 // secret_use declares reviewed recipients for setup and later HTTP requests.
-// Every refusal is a typed invalid-argument rejection naming the tool.
 func parseSecretUse(tool string, contract toolcontract.Contract, args map[string]any) (*secretUseDeclaration, error) {
 	raw, present := args["secret_use"]
 	if !present {
@@ -35,31 +189,24 @@ func parseSecretUse(tool string, contract toolcontract.Contract, args map[string
 	if !ok || len(services) == 0 || len(services) > 8 {
 		return nil, invalid("secret_use.services requires 1 to 8 HTTP origins")
 	}
-	if !secretcap.ReferenceUseInSlots(args, nil).Complete {
+	if !secretcap.ReferenceUseInSlots(argsWithoutSecretUse(args), nil).Complete {
 		return nil, toolrejection.RejectInvalidArguments("SECRET_USE_WITHOUT_REFERENCE", map[string]any{"field": "secret_use"})
 	}
 	var recipients []secretmatch.Recipient
 	var connectPorts []uint16
 	loopback := true
-	for _, service := range services {
-		address, ok := service.(string)
-		if !ok || len(address) > 1024 || secretmatch.ContainsReferenceToken(address) {
-			return nil, invalid("secret_use service must be an HTTP origin without credentials")
-		}
-		declared, parseErr := url.Parse(address)
-		if parseErr != nil || declared.Fragment != "" || declared.ForceQuery {
-			return nil, invalid("secret_use service must contain only scheme, host, and port")
-		}
-		target, err := outboundhttp.NormalizeURL(address)
-		if err != nil || target.User != nil || target.RawQuery != "" || target.Fragment != "" ||
-			(target.Path != "" && target.Path != "/") {
-			return nil, invalid("secret_use service must contain only scheme, host, and port")
-		}
-		if port := target.Port(); port != "" {
-			parsed, err := strconv.ParseUint(port, 10, 16)
-			if err != nil || parsed == 0 {
-				return nil, invalid("secret_use service port must be between 1 and 65535")
+	for i, service := range services {
+		kind, target := classifyInvalidSecretUseService(service)
+		if kind != "" {
+			data := map[string]any{
+				"tool":                  tool,
+				"field":                 fmt.Sprintf("secret_use.services[%d]", i),
+				"secret_use_entry_kind": kind,
 			}
+			if example := uniqueHTTPOriginExample(args); example != "" {
+				data["secret_use_origin_example"] = example
+			}
+			return nil, toolrejection.RejectInvalidArguments("SECRET_USE_SERVICE_INVALID", data)
 		}
 		id, label := secretmatch.HTTPDestination(target)
 		recipients = append(recipients, secretmatch.Recipient{
