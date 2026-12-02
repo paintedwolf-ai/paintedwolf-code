@@ -86,7 +86,8 @@ type ExchangeOptions struct {
 	RedirectLimit     int
 	ConnectTimeout    time.Duration
 	// WireHeaders keeps complete headers and any observable cleartext block.
-	WireHeaders bool
+	WireHeaders          bool
+	PreserveHeaderValues bool
 	// TLS adds request-scoped trust and a client certificate.
 	TLS *outboundhttp.ClientTLS
 	// Dial replaces the resolve argument: address and connect-to overrides
@@ -555,6 +556,7 @@ func send(
 	if opts.RedirectLimit > 0 {
 		req.RedirectLimit = opts.RedirectLimit
 	}
+	req.PreserveHeaderValues = opts.PreserveHeaderValues
 	req.ConnectTimeout, req.WireHeaders, req.TLS = opts.ConnectTimeout, opts.WireHeaders, opts.TLS
 	resp, err := outboundhttp.Do(ctx, req)
 	if err != nil {

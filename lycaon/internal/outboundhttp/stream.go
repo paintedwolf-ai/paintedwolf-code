@@ -64,7 +64,7 @@ func (b *idleReadBody) Read(p []byte) (int, error) {
 }
 
 func (in Request) streamResponse(resp *http.Response, method, finalURL string, hops []Hop, limit int64) (Response, error) {
-	head := ResponseHead{Status: resp.StatusCode, StatusLine: statusLine(resp), Headers: responseHeaders(resp.Header, in.WireHeaders), FinalURL: finalURL, Redirects: hops}
+	head := ResponseHead{Status: resp.StatusCode, StatusLine: statusLine(resp), Headers: collectResponseHeaders(resp.Header, in.WireHeaders, in.PreserveHeaderValues), FinalURL: finalURL, Redirects: hops}
 	result := Response{Status: head.Status, StatusLine: head.StatusLine, Headers: head.Headers, Redirects: hops, FinalURL: finalURL, ContentType: resp.Header.Get("Content-Type")}
 	if method == http.MethodHead || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified || in.DiscardBody {
 		result.BodyComplete = true

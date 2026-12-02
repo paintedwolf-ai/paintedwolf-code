@@ -155,16 +155,16 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTTPRequest, args map[string]any, limit int64, h *guestStreamHandle, head chan<- GuestHTTPResponse) {
 	defer close(h.done)
 	started := false
-	opts := httpaction.ExchangeOptions{MaxBodyBytes: limit, TLS: a.authority.TLS, WireHeaders: true, ReviewLoopback: a.authority.ReviewLoopback}
+	opts := httpaction.ExchangeOptions{MaxBodyBytes: limit, TLS: a.authority.TLS, WireHeaders: true, PreserveHeaderValues: true, ReviewLoopback: a.authority.ReviewLoopback}
 	opts.StreamBody = func(native outboundhttp.ResponseHead, body io.Reader) error {
 		started = true
 		res := GuestHTTPResponse{StreamHandleID: id, StatusCode: native.Status, FinalURL: native.FinalURL, Headers: map[string]string{}, Redirects: redirectHistory(native.Redirects)}
+		values := map[string][]string{}
 		for _, hdr := range native.Headers {
-			if previous, exists := res.Headers[hdr.Name]; exists {
-				res.Headers[hdr.Name] = previous + ", " + hdr.Value
-			} else {
-				res.Headers[hdr.Name] = hdr.Value
-			}
+			values[hdr.Name] = append(values[hdr.Name], hdr.Value)
+		}
+		for name, group := range values {
+			res.Headers[name] = strings.Join(group, ", ")
 		}
 		head <- res
 		return h.serve(ctx, body)
