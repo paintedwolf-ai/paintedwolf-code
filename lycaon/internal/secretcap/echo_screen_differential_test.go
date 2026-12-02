@@ -77,9 +77,9 @@ func differentialPiece(r *rand.Rand, value string) string {
 }
 
 func TestEchoScreenDifferential(t *testing.T) {
-	rng := rand.New(rand.NewSource(20261202))
-	for _, set := range differentialValues {
+	for i, set := range differentialValues {
 		t.Run(set.name, func(t *testing.T) {
+			rng := rand.New(rand.NewSource(20261202 + int64(i)))
 			var screen EchoScreen
 			screen.Add(&Resolution{values: map[string]resolvedValue{echoID: {value: set.first}, punctID: {value: set.second}}})
 			for sample := range 4000 {
