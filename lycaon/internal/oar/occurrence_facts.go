@@ -80,6 +80,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"surface_presentable_ids", oarcore.TypeListString, FactTierHost, ""},
 
 	{"scan_no_engines", oarcore.TypeBool, FactTierHost, ""},
+	{"redirect_secret_references", oarcore.TypeListString, FactTierHost, ""},
 	{"secret_reference_count", oarcore.TypeInt, FactTierHost, ""},
 	{"secret_reference_limit", oarcore.TypeInt, FactTierHost, ""},
 

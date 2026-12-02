@@ -667,6 +667,8 @@ host_facts:
    type: list<string>
  - name: paintedwolf.scan_no_engines
    type: bool
+ - name: paintedwolf.redirect_secret_references
+   type: list<string>
  - name: paintedwolf.secret_reference_count
    type: int
  - name: paintedwolf.secret_reference_limit
