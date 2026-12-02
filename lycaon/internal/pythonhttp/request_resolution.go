@@ -36,7 +36,6 @@ func (a *GuestHTTPAdapter) performPrepared(ctx context.Context, req GuestHTTPReq
 			return httpaction.Exchange{}, &toolrejection.ToolReject{Code: "SECRET_REFERENCE_FAILED"}
 		}
 		defer res.Finish(context.WithoutCancel(ctx))
-		a.authority.EchoScreen.Add(res)
 		tc.Effects.Secrets = res
 		args = res.Arguments
 		ctx = secretcap.WithResolution(ctx, res)
