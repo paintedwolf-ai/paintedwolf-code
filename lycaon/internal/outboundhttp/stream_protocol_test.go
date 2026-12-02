@@ -68,6 +68,7 @@ func (c *manualIdleTimer) advance(elapsed time.Duration) {
 }
 
 func TestStreamIdleMeasuresOnlyWaitsForResponseBytes(t *testing.T) {
+	t.Parallel()
 	for _, version := range []int{1, 2} {
 		for _, stall := range []bool{false, true} {
 			t.Run(fmt.Sprintf("HTTP%d/stall=%v", version, stall), func(t *testing.T) {

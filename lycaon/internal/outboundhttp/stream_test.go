@@ -60,6 +60,7 @@ func TestStreamExactLimit(t *testing.T) {
 }
 
 func TestStreamHeadAndLiveLines(t *testing.T) {
+	t.Parallel()
 	for _, version := range []int{1, 2} {
 		for _, coding := range []string{"identity", "gzip"} {
 			t.Run(fmt.Sprintf("HTTP%d/%s", version, coding), func(t *testing.T) {
@@ -202,6 +203,7 @@ func TestStreamCancellationAndEarlyReturn(t *testing.T) {
 }
 
 func TestStreamIdleTimeout(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"continuing", "stall", "buffered", "head"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -262,6 +264,7 @@ func TestStreamContentCoding(t *testing.T) {
 		return b.Bytes()
 	}
 	gzipBody := pack(plain, "gzip")
+	deflateBody := pack(plain, "deflate")
 	cases := []struct {
 		name, coding string
 		wire         []byte
@@ -274,11 +277,12 @@ func TestStreamContentCoding(t *testing.T) {
 		{"invalid gzip", "gzip", []byte("plain bytes"), 3 << 20, 0, "decode"},
 		{"truncated header", "gzip", []byte{0x1f}, 3 << 20, 0, "decode"},
 		{"gzip", "gzip", gzipBody, 3 << 20, len(plain), ""},
-		{"deflate", "deflate", pack(plain, "deflate"), 3 << 20, len(plain), ""},
+		{"deflate", "deflate", deflateBody, 3 << 20, len(plain), ""},
 		{"nested", "gzip, gzip", pack(gzipBody, "gzip"), 3 << 20, len(plain), ""},
 		{"unsupported-br", "br", plain, 3 << 20, 0, "decode"},
 		{"unsupported-zstd", "zstd", plain, 3 << 20, 0, "decode"},
 		{"truncated", "gzip", gzipBody[:len(gzipBody)-5], 3 << 20, len(plain), "decode"},
+		{"truncated deflate", "deflate", deflateBody[:len(deflateBody)-2], 3 << 20, len(plain), "decode"},
 		{"expanded", "gzip", gzipBody, 1 << 20, 1 << 20, "limit"},
 		{"length", "", plain[:1<<20+1], 1 << 20, 0, "length"},
 	}
@@ -319,8 +323,8 @@ func TestStreamContentCoding(t *testing.T) {
 					t.Fatalf("limit calls %d, err %v", calls, err)
 				}
 			case "decode":
-				if !errors.As(err, &decode) {
-					t.Fatalf("decoding error = %v", err)
+				if !errors.As(err, &decode) || res.BodyComplete {
+					t.Fatalf("decoding error = %v; complete = %v", err, res.BodyComplete)
 				}
 			default:
 				if err != nil || !res.BodyComplete || res.Bytes != int64(len(tc.wire)) || res.SHA256 != fmt.Sprintf("%x", sha256.Sum256(tc.wire)) {

@@ -13,7 +13,7 @@ import (
 func decodeContent(headers []outboundhttp.Header, body []byte, maximum int64) ([]byte, error) {
 	decoded, err := outboundhttp.DecodeContent(headers, bytes.NewReader(body), maximum)
 	if err == nil {
-		defer decoded.Close()
+		defer func() { _ = decoded.Close() }()
 		body, err = io.ReadAll(decoded)
 	}
 	if err == nil {
