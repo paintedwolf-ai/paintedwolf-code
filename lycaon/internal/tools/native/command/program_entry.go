@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -289,6 +290,13 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
+	var secretBindings map[string]string
+	if r.Executor != nil && r.Executor.Secrets != nil {
+		secretBindings, err = r.Executor.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
+		if err != nil {
+			return "", err
+		}
+	}
 	sources := owners.sourceCapture()
 	ports := commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
@@ -300,8 +308,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		Memory:         memory,
 		Clock:          r.clock(),
 		ResourceLimits: confineLimits{},
-		Environment:    run.baseEnv,
-		ScratchDir:     tc.Host.SessionScratchDir,
+		Environment:      run.baseEnv,
+		SecretBindings:   secretBindings,
+		CredentialEnvKey: defaultCredentialEnvKey,
+		ScratchDir:       tc.Host.SessionScratchDir,
 		Streams:        commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr},
 	}
 	// Evaluation writes its effects privately. They are merged into the call
@@ -320,6 +330,15 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		paths: paths, verification: verification, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
 
+}
+
+var bundledCredentialInspector = sync.OnceValue(func() *secretmint.Inspector {
+	ins, _ := secretmint.LoadBundled()
+	return ins
+})
+
+func defaultCredentialEnvKey(key string) bool {
+	return bundledCredentialInspector().IsCredentialEnvKey(key)
 }
 
 func (o ProgramOwners) sourceCapture() commandprogram.SourceCapture {

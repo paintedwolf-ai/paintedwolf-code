@@ -15,11 +15,40 @@ func (e *Secrets) SetSecretResolver(resolver *secretcap.Service) {
 	if e == nil {
 		return
 	}
+	e.secretService = resolver
 	if resolver == nil {
 		e.secretResolver = nil
 		return
 	}
 	e.secretResolver = resolver.Resolve
+}
+
+// SecretBindings returns the chat's visible secret variable -> reference map.
+func (e *Secrets) SecretBindings(ctx context.Context, projectID, chatSessionID string) (map[string]string, error) {
+	if e == nil || e.secretService == nil || strings.TrimSpace(projectID) == "" {
+		return nil, nil
+	}
+	bindings, err := e.secretService.ResolvableVariables(ctx, projectID, chatSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if len(bindings) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(bindings))
+	for name, b := range bindings {
+		out[name] = b.Reference
+	}
+	return out, nil
+}
+
+// LiveSecretVariables returns the chat's usable secret variable names (capped at 16)
+// and the count of omitted names, for refusal alternatives.
+func (e *Secrets) LiveSecretVariables(ctx context.Context, projectID, chatSessionID string) ([]string, int, error) {
+	if e == nil || e.secretService == nil || strings.TrimSpace(projectID) == "" {
+		return nil, 0, nil
+	}
+	return e.secretService.LiveVariableNames(ctx, projectID, chatSessionID)
 }
 
 // resolveSecretReferences resolves only for tools whose contract names the

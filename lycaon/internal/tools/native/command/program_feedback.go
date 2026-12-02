@@ -58,6 +58,12 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				if expansion.OpaqueOperation != "" {
 					data["opaque_operation"] = expansion.OpaqueOperation
 				}
+				if expansion.UnsetVariable != "" {
+					data["unset_variable"] = expansion.UnsetVariable
+				}
+				if expansion.PrefixAssignmentUnseen {
+					data["prefix_assignment_unseen"] = true
+				}
 			}
 			if evaluationRefusal.Command != "" {
 				data["command"], data["word"], data["expected_form"] = evaluationRefusal.Command, evaluationRefusal.Option, evaluationRefusal.Form
@@ -86,7 +92,8 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				rejection = &copy
 			}
 			enrichProgramReject(rejection, evaluationRefusal.Command, span)
-			annotateOtherResolvingReferences(rejection, run.source, span)
+			annotateOtherResolvingReferences(rejection, run.source, span, run.commands)
+			annotateLiveSecretVariables(ctx, rejection, run)
 			if rejection.Code == "COMMAND_LIMIT_EXCEEDED" && dispatcher.claimStopLine() {
 				writeLimitRefusal(stderr, run.tool, "", rejection)
 			}
@@ -126,7 +133,8 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		}
 	}
 	enrichProgramReject(reject, rejection.operation.Command(), rejection.operation.Invocation().Span)
-	annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span)
+	annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span, run.commands)
+	annotateLiveSecretVariables(ctx, reject, run)
 	failedDelivery := func(cause error) (*ProgramRefusal, func(), error) {
 		var capacity *toolcontract.ProgramMemoryLimitError
 		if !errors.As(cause, &capacity) && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
@@ -157,11 +165,36 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 	return &ProgramRefusal{Code: reject.Code, Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
 }
 
+func annotateLiveSecretVariables(ctx context.Context, reject *toolrejection.ToolReject, run *programRun) {
+	if reject == nil || run == nil || run.executor == nil || run.executor.Secrets == nil {
+		return
+	}
+	switch reject.Code {
+	case "SECRET_VARIABLE_UNSET", "SECRET_REFERENCE_NOT_FOUND", "SECRET_REFERENCE_REVOKED", "SECRET_REFERENCE_OUT_OF_SCOPE", "SECRET_REFERENCE_AGENT_USE_EXPIRED":
+	default:
+		return
+	}
+	names, omitted, err := run.executor.Secrets.LiveSecretVariables(ctx, run.tc.Identity.ProjectID, run.tc.ChatSessionID())
+	if err != nil {
+		return
+	}
+	if reject.Data == nil {
+		reject.Data = map[string]any{}
+	}
+	reject.Data["secret_variables"] = names
+	if omitted > 0 {
+		reject.Data["secret_variables_omitted"] = omitted
+	}
+}
+
 // annotateOtherResolvingReferences marks secret_other_references_resolve when
 // another command in the same program outside the refused span places a secret
-// reference in a sink-bearing command (curl, file editors, or process env).
-func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source string, refusedSpan toolcontract.SourceSpan) {
+// reference in a statically proven bound sink.
+func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source string, refusedSpan toolcontract.SourceSpan, catalog map[string]toolcontract.CommandSpecification) {
 	if reject == nil || reject.Code != "SECRET_REFERENCE_OUTSIDE_SINK" || strings.TrimSpace(source) == "" {
+		return
+	}
+	if already, _ := reject.Data["secret_other_references_resolve"].(bool); already {
 		return
 	}
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(source), "")
@@ -182,7 +215,7 @@ func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source s
 		if refusedSpan.EndByte > refusedSpan.StartByte && start < refusedSpan.EndByte && end > refusedSpan.StartByte {
 			return true
 		}
-		if callHasResolvingSecretReference(call, source) {
+		if callHasResolvingSecretReference(call, source, catalog) {
 			found = true
 			return false
 		}
@@ -196,8 +229,43 @@ func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source s
 	}
 }
 
-func callHasResolvingSecretReference(call *syntax.CallExpr, source string) bool {
-	if len(call.Assigns) > 0 && len(call.Args) > 0 {
+func staticFeedbackWord(word *syntax.Word) (string, bool) {
+	if word == nil {
+		return "", false
+	}
+	var b strings.Builder
+	for _, part := range word.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, inner := range p.Parts {
+				lit, ok := inner.(*syntax.Lit)
+				if !ok {
+					return "", false
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
+func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catalog map[string]toolcontract.CommandSpecification) bool {
+	if len(call.Args) == 0 {
+		return false
+	}
+	cmd, static := staticFeedbackWord(call.Args[0])
+	if !static || cmd == "" {
+		return false
+	}
+	spec, inCatalog := catalog[cmd]
+	if !inCatalog {
+		// External process: only a prefix assignment carrying a reference resolves.
 		for _, assign := range call.Assigns {
 			s := int(assign.Pos().Offset())
 			e := int(assign.End().Offset())
@@ -205,22 +273,44 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string) bool 
 				return true
 			}
 		}
-	}
-	if len(call.Args) == 0 {
 		return false
 	}
-	firstStart := int(call.Args[0].Pos().Offset())
-	firstEnd := int(call.Args[0].End().Offset())
-	if firstStart < 0 || firstEnd > len(source) || firstStart >= firstEnd {
+	fields := make(commandprogram.Fields, len(call.Args))
+	for i, w := range call.Args {
+		if text, ok := staticFeedbackWord(w); ok {
+			fields[i] = commandprogram.Field{Value: text}
+		} else {
+			return false
+		}
+	}
+	bound, err := (commandprogram.CatalogBinder{}).Bind(spec, fields)
+	if err != nil {
 		return false
 	}
-	cmd := strings.Trim(source[firstStart:firstEnd], `"'`)
+	sinkOptions := map[string]bool{}
+	for _, form := range spec.Forms {
+		switch form.ValueRole {
+		case "credentials", "header", "body", "part":
+			for _, sp := range form.Spellings {
+				sinkOptions[sp] = true
+			}
+		}
+	}
 	switch cmd {
-	case "curl", "edit", "write", "replace-lines", "jq-edit":
-		s := int(call.Pos().Offset())
-		e := int(call.End().Offset())
-		if s >= 0 && e <= len(source) && s < e && secretmatch.ContainsReferenceToken(source[s:e]) {
-			return true
+	case "edit":
+		sinkOptions["--new-string"] = true
+	case "replace-lines", "write":
+		sinkOptions["--content"] = true
+	case "jq-edit":
+		sinkOptions["--arg"] = true
+	}
+	for key := range sinkOptions {
+		for _, opt := range bound.Options(key) {
+			for _, v := range opt.Values {
+				if secretmatch.ContainsReferenceToken(v.Value) {
+					return true
+				}
+			}
 		}
 	}
 	return false

@@ -30,19 +30,23 @@ func validateNativeSecretSlotsDetailed(facts toolcontract.OperationFacts, argv *
 	if !outside.Complete && !outside.Malformed {
 		return nil
 	}
-	data := describeOutsideSink(facts, argv, firstPath)
+	data := describeOutsideSink(facts, argv, scanned, firstPath)
 	return &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK", Data: data}
 }
 
-func describeOutsideSink(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview, firstPath string) map[string]any {
+func describeOutsideSink(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview, scanned map[string]any, firstPath string) map[string]any {
 	data := map[string]any{}
 	if facts.Identity == "external" {
 		data["secret_refused_external"] = true
 	}
-	if sinkOpts := nativeSecretSinkOptions(facts, argv); len(sinkOpts) > 0 {
+	sinkOpts := nativeSecretSinkOptions(facts, argv)
+	if len(sinkOpts) > 0 {
 		data["secret_sink_options"] = sinkOpts
 	}
-	place, field := classifyOutsideSinkPlace(facts, argv, firstPath)
+	if len(facts.Contract.SecretReferenceArgs) > 0 && secretcap.ReferenceUseInSlots(scanned, facts.Contract.SecretReferenceArgs).Complete {
+		data["secret_other_references_resolve"] = true
+	}
+	place, field := classifyOutsideSinkPlace(facts, argv, sinkOpts, firstPath)
 	if place != "" {
 		data["secret_place"] = place
 	}
@@ -52,9 +56,14 @@ func describeOutsideSink(facts toolcontract.OperationFacts, argv *commandprogram
 	return data
 }
 
-func classifyOutsideSinkPlace(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview, firstPath string) (place, field string) {
+func classifyOutsideSinkPlace(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview, sinkOpts []string, firstPath string) (place, field string) {
 	if argv != nil {
+		// Inspect only non-sink options so a valid sink like -u is never blamed
+		// when a later non-sink option like -o carries the offending reference.
 		for _, opt := range argv.Options {
+			if slices.Contains(sinkOpts, opt.Option) || isCatalogSinkOption(facts, opt.Option) {
+				continue
+			}
 			for _, val := range opt.Values {
 				if secretmatch.ContainsReferenceToken(val) || secretmatch.ContainsMalformedReferenceToken(val) {
 					if isPathOption(facts, opt.Option) {
@@ -113,19 +122,43 @@ func isPathOption(facts toolcontract.OperationFacts, option string) bool {
 	return false
 }
 
+func isCatalogSinkRole(role string) bool {
+	switch role {
+	case "credentials", "header", "body", "part":
+		return true
+	}
+	return false
+}
+
+func isCatalogSinkOption(facts toolcontract.OperationFacts, option string) bool {
+	for _, cmd := range facts.Commands {
+		for _, form := range cmd.Forms {
+			if slices.Contains(form.Spellings, option) {
+				return isCatalogSinkRole(form.ValueRole)
+			}
+		}
+	}
+	return false
+}
+
 func nativeSecretSinkOptions(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview) []string {
-	if facts.Identity == "http_request" || (argv != nil && argv.Command == "curl") {
-		return []string{"-u", "-H", "-d", "--data-raw", "--data-binary", "-F", "--json", "--pass"}
-	}
-	if argv == nil {
-		return nil
-	}
 	var opts []string
-	for opt := range argv.ValueSinks {
-		opts = append(opts, opt)
+	if argv != nil {
+		for opt := range argv.ValueSinks {
+			opts = append(opts, opt)
+		}
+		for opt := range argv.PairSinks {
+			opts = append(opts, opt)
+		}
 	}
-	for opt := range argv.PairSinks {
-		opts = append(opts, opt)
+	if len(facts.Contract.SecretReferenceArgs) > 0 {
+		for _, cmd := range facts.Commands {
+			for _, form := range cmd.Forms {
+				if isCatalogSinkRole(form.ValueRole) && len(form.Spellings) > 0 {
+					opts = append(opts, form.Spellings[0])
+				}
+			}
+		}
 	}
 	slices.Sort(opts)
 	return slices.Compact(opts)

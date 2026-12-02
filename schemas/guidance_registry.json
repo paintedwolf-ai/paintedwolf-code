@@ -2824,6 +2824,23 @@
       "emit": "guard:secret",
       "summary": "This invocation declares secret_use but passes no managed secret reference."
     },
+    "SECRET_VALUE_OPAQUE": {
+      "branch_instruction": "Do not measure, slice, compare, or split a secret variable",
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A secret value{% endif %} cannot be used in {% if paintedwolf.opaque_operation %}`{{ paintedwolf.opaque_operation }}`{% else %}an inspection or transformation operation{% endif %}."
+    },
+    "SECRET_VARIABLE_INVALID": {
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "{% if paintedwolf.rejection_reason %}{{ paintedwolf.rejection_reason }}{% else %}The requested secret variable name is invalid or unavailable.{% endif %}"
+    },
+    "SECRET_VARIABLE_UNSET": {
+      "branch_instruction": "Do not expand an unset variable into a credential argument",
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "Variable `${{ paintedwolf.unset_variable }}` is unset{% if paintedwolf.prefix_assignment_unseen %} when this command's arguments expand{% endif %}."
+    },
     "SECURITY_DISABLED": {
       "branch_instruction": "Branch on Code; enable Security scanners in Settings before retrying scan tools",
       "category": "recoverable",

@@ -697,6 +697,20 @@ host_facts:
    type: bool
  - name: paintedwolf.secret_other_references_resolve
    type: bool
+ - name: paintedwolf.secret_variable_admitted
+   type: bool
+ - name: paintedwolf.secret_variables
+   type: list<string>
+ - name: paintedwolf.secret_variables_omitted
+   type: int
+ - name: paintedwolf.unset_variable
+   type: string
+ - name: paintedwolf.prefix_assignment_unseen
+   type: bool
+ - name: paintedwolf.opaque_operation
+   type: string
+ - name: paintedwolf.secret_variable_holder
+   type: string
  - name: paintedwolf.direct_ip_held_unsupported
    type: bool
  - name: paintedwolf.can_command

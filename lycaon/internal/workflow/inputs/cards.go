@@ -16,6 +16,8 @@ type AskUserAnswerBody struct {
 	Status   string   `json:"status"`
 	PhaseID  string   `json:"phase_id"`
 	Response string   `json:"response"`
+	Variable string   `json:"variable,omitempty"`
+	Usage    string   `json:"usage,omitempty"`
 	Choices  []string `json:"choices,omitempty"`
 	// OffMenu marks a choice outside the offered options.
 	OffMenu      bool   `json:"off_menu,omitempty"`
@@ -31,9 +33,12 @@ func (m *Cards) PersistCoordinatorAskAnswer(ctx context.Context, sessionID strin
 		return
 	}
 	body := AskUserAnswerBody{
-		Status: "answered", PhaseID: ask.ID, Response: ask.Response,
+		Status: "answered", PhaseID: ask.ID, Response: ask.Response, Variable: ask.SecretVariable,
 		Choices: append([]string(nil), ask.Choices...), ResponseType: string(ask.ResponseType),
 		Purpose: ask.Purpose, ResolvedBy: ask.ResolvedBy,
+	}
+	if ask.SecretVariable != "" {
+		body.Usage = "In command and verify, use \"$" + ask.SecretVariable + "\" in a supported secret sink; in argument tools or a live terminal, pass the reference token."
 	}
 	if ask.AnsweredAt != nil {
 		body.AnsweredAt = ask.AnsweredAt.UTC().Format(time.RFC3339Nano)

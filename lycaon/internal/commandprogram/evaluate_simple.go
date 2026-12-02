@@ -163,7 +163,146 @@ func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c comman
 	if fn, ok := f.state.functions[fields[0].Value]; ok {
 		return signal{}, f.call(ctx, s, fn, fields, assigns)
 	}
+	if err := f.checkUnsetCredentialSlots(s, c, fields); err != nil {
+		return signal{}, err
+	}
 	return signal{}, f.dispatch(ctx, s, fields, assigns)
+}
+
+func (f *frame) checkUnsetCredentialSlots(s commandsurface.Statement, c commandsurface.SimpleCommand, fields Fields) error {
+	// 1. Refuse a prefix assignment whose name the same command's words expand while unset.
+	if len(c.Assignments) > 0 && len(c.Words) > 0 {
+		prefixNames := make(map[string]bool, len(c.Assignments))
+		for _, a := range c.Assignments {
+			if a.Name != "" {
+				prefixNames[a.Name] = true
+			}
+		}
+		for _, w := range c.Words {
+			if name, span, ok := firstUnsetWordVariable(f, w, prefixNames); ok {
+				return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
+					Code:                   codeSecretVariableUnset,
+					Span:                   span,
+					Expected:               "a bound variable (prefix assignments do not apply to this command's own words)",
+					UnsetVariable:          name,
+					PrefixAssignmentUnseen: true,
+				})
+			}
+		}
+	}
+	// 2. For native curl, refuse unset variables in credential-bearing option values.
+	if len(fields) > 0 && fields[0].Value == "curl" {
+		if name, span, ok := firstUnsetCurlCredential(f, c.Words[1:]); ok {
+			return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
+				Code:          codeSecretVariableUnset,
+				Span:          span,
+				Expected:      "a bound secret variable in a credential slot",
+				UnsetVariable: name,
+			})
+		}
+	}
+	// 3. For an external process (or any command with a catalogued credential env assignment),
+	// refuse an unset variable expanded into a credential environment slot.
+	if len(c.Assignments) > 0 && f.e.ports.CredentialEnvKey != nil {
+		for _, a := range c.Assignments {
+			if !f.e.ports.CredentialEnvKey(a.Name) {
+				continue
+			}
+			if name, span, ok := firstUnsetWordVariable(f, a.Value, nil); ok {
+				return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
+					Code:          codeSecretVariableUnset,
+					Span:          span,
+					Expected:      "a bound secret variable in a credential environment slot",
+					UnsetVariable: name,
+				})
+			}
+		}
+	}
+	return nil
+}
+
+func firstUnsetCurlCredential(f *frame, words []commandsurface.DeferredWord) (string, toolcontract.SourceSpan, bool) {
+	expectValue := false
+	for _, w := range words {
+		if expectValue {
+			expectValue = false
+			if name, span, ok := firstUnsetWordVariable(f, w, nil); ok {
+				return name, span, true
+			}
+			continue
+		}
+		lit, isLit := staticLeadingLiteral(w)
+		if !isLit || !strings.HasPrefix(lit, "-") {
+			continue
+		}
+		if isCurlCredentialFlag(lit) {
+			expectValue = true
+			continue
+		}
+		if hasAttachedCurlCredentialFlag(lit) {
+			if name, span, ok := firstUnsetWordVariable(f, w, nil); ok {
+				return name, span, true
+			}
+		}
+	}
+	return "", toolcontract.SourceSpan{}, false
+}
+
+func isCurlCredentialFlag(flag string) bool {
+	switch flag {
+	case "-u", "--user", "-H", "--header", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "--json", "--pass":
+		return true
+	}
+	return false
+}
+
+func hasAttachedCurlCredentialFlag(word string) bool {
+	for _, prefix := range []string{"-u", "--user=", "-H", "--header=", "-d", "--data=", "--data-raw=", "--data-binary=", "--data-urlencode=", "-F", "--form=", "--json=", "--pass="} {
+		if strings.HasPrefix(word, prefix) && len(word) > len(prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func staticLeadingLiteral(w commandsurface.DeferredWord) (string, bool) {
+	if len(w.Parts) == 0 {
+		return "", false
+	}
+	if lit, ok := w.Parts[0].(commandsurface.LiteralPart); ok {
+		return lit.Value, true
+	}
+	return "", false
+}
+
+func firstUnsetWordVariable(f *frame, w commandsurface.DeferredWord, only map[string]bool) (string, toolcontract.SourceSpan, bool) {
+	var checkParts func(parts []commandsurface.WordNode) (string, toolcontract.SourceSpan, bool)
+	checkParts = func(parts []commandsurface.WordNode) (string, toolcontract.SourceSpan, bool) {
+		for _, p := range parts {
+			switch typed := p.(type) {
+			case commandsurface.DoubleQuotedPart:
+				if name, span, ok := checkParts(typed.Parts); ok {
+					return name, span, true
+				}
+			case commandsurface.ParameterPart:
+				if !VariableName(typed.Name) {
+					continue
+				}
+				if only != nil && !only[typed.Name] {
+					continue
+				}
+				switch strings.TrimPrefix(typed.Operator, ":") {
+				case "-", "=", "+":
+					continue
+				}
+				if _, set := f.Variable(typed.Name); !set {
+					return typed.Name, typed.Span, true
+				}
+			}
+		}
+		return "", toolcontract.SourceSpan{}, false
+	}
+	return checkParts(w.Parts)
 }
 
 func (f *frame) predicates() PredicateRuntime {
@@ -183,7 +322,15 @@ func (f *frame) predicates() PredicateRuntime {
 
 func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, c commandsurface.TestExpression) error {
 	return f.inProcess(ctx, s, "[[", func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
-		return f.predicates().TestExpression(ctx, inv, c)
+		res, err := f.predicates().TestExpression(ctx, inv, c)
+		var expErr *ExpansionError
+		if errors.As(err, &expErr) {
+			if expErr.Span.EndByte == 0 {
+				expErr.Span = s.Span
+			}
+			return ownerResult(expErr), f.expansionRefusal(s.SyntaxLocation, expErr)
+		}
+		return res, err
 	})
 }
 

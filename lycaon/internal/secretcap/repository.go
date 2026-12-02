@@ -148,7 +148,7 @@ func (s *repository) secretFacts(ctx context.Context, secretID string) (facts, e
 
 func (s *repository) metadata(row db.ManagedSecrets, f facts) Metadata {
 	meta := Metadata{
-		Reference: secretmatch.ReferenceToken(row.ID), Name: row.Name, Purpose: row.Purpose,
+		Reference: secretmatch.ReferenceToken(row.ID), Name: row.Name, Variable: row.Variable, Purpose: row.Purpose,
 		Scope: row.Scope, Origin: row.Origin, CreatedAt: row.CreatedAt,
 		State: s.state(row, f), Version: f.version, UseCount: f.useCount,
 		RevealCount: f.revealCount,

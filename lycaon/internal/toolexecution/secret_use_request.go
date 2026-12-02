@@ -174,6 +174,39 @@ func classifyInvalidSecretUseService(raw any) (string, *url.URL) {
 
 // secret_use declares reviewed recipients for setup and later HTTP requests.
 func parseSecretUse(tool string, contract toolcontract.Contract, args map[string]any) (*secretUseDeclaration, error) {
+	return parseSecretUseWithBindings(tool, contract, args, nil)
+}
+
+func commandUsesBoundSecretVariable(args map[string]any, bindings map[string]string) bool {
+	if len(bindings) == 0 {
+		return false
+	}
+	command, _ := args["command"].(string)
+	if strings.TrimSpace(command) == "" {
+		return false
+	}
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil {
+		return false
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		pe, ok := node.(*syntax.ParamExp)
+		if ok && pe.Param != nil {
+			if _, bound := bindings[pe.Param.Value]; bound {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func parseSecretUseWithBindings(tool string, contract toolcontract.Contract, args map[string]any, bindings map[string]string) (*secretUseDeclaration, error) {
 	raw, present := args["secret_use"]
 	if !present {
 		return nil, nil
@@ -192,7 +225,8 @@ func parseSecretUse(tool string, contract toolcontract.Contract, args map[string
 	if !ok || len(services) == 0 || len(services) > 8 {
 		return nil, invalid("secret_use.services requires 1 to 8 HTTP origins")
 	}
-	if !secretcap.ReferenceUseInSlots(argsWithoutSecretUse(args), nil).Complete {
+	hasSecret := secretcap.ReferenceUseInSlots(argsWithoutSecretUse(args), nil).Complete || commandUsesBoundSecretVariable(args, bindings)
+	if !hasSecret {
 		return nil, toolrejection.RejectInvalidArguments("SECRET_USE_WITHOUT_REFERENCE", map[string]any{"field": "secret_use"})
 	}
 	var recipients []secretmatch.Recipient

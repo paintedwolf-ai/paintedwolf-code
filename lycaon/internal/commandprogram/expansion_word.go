@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/expand"
 )
@@ -100,7 +101,10 @@ func (r *expansionRun) literal(ctx context.Context, text string, quote expand.Qu
 	var err error
 	expand.RemoveQuotes(text, quote, func(piece string, escaped bool) {
 		if err == nil && piece != "" {
-			err = r.emit(ctx, piece, escaped || quote != expand.UnquotedText)
+			if r.document != nil {
+				r.document.lineStart = false
+			}
+			err = r.assembly.add(piece, escaped || quote != expand.UnquotedText)
 		}
 	})
 	return err
@@ -208,12 +212,18 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		return err
 	}
 	if part.Slice != nil {
+		if secretmatch.ContainsReferenceToken(value) {
+			return opaqueSecretError(part.Span, part.Name, "slice")
+		}
 		value, err = r.sliceString(value, part.Slice, part.Span)
 		if err != nil {
 			return err
 		}
 	}
 	if part.Length && part.Name != "@" && part.Name != "*" {
+		if secretmatch.ContainsReferenceToken(value) {
+			return opaqueSecretError(part.Span, part.Name, "length")
+		}
 		value = strconv.Itoa(utf8.RuneCountInString(value))
 	}
 	return r.emit(ctx, value, quoted)
@@ -303,6 +313,9 @@ func (r *expansionRun) substitution(ctx context.Context, part commandsurface.Sub
 func (r *expansionRun) emit(ctx context.Context, value string, quoted bool) error {
 	if r.document != nil {
 		r.document.lineStart = false
+	}
+	if secretmatch.ContainsReferenceToken(value) {
+		return r.assembly.add(value, true)
 	}
 	if quoted || r.mode != modeFields {
 		return r.assembly.add(value, quoted)

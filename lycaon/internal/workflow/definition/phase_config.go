@@ -83,6 +83,7 @@ const (
 // SecretInputSpec is value-free metadata for a protected ask_user response.
 type SecretInputSpec struct {
 	Name               string `json:"name"`
+	Variable           string `json:"variable,omitempty"`
 	Purpose            string `json:"purpose,omitempty"`
 	Scope              string `json:"scope,omitempty"`
 	AgentUseTTLSeconds int64  `json:"agent_use_ttl_seconds,omitempty"`

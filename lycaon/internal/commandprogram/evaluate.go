@@ -39,6 +39,12 @@ type EvaluationPorts struct {
 	Refusals   RefusalWriter
 	// Environment is the captured child environment; its entries start exported.
 	Environment []string
+	// SecretBindings maps the calling chat's resolvable secret variable names
+	// to their managed reference tokens; entries start set and unexported.
+	SecretBindings map[string]string
+	// CredentialEnvKey reports whether a prefix-assignment name is a catalogued
+	// credential environment slot whose unset value must be refused before dispatch.
+	CredentialEnvKey func(string) bool
 	// ScratchDir is the session scratch directory used for process-substitution files.
 	ScratchDir string
 	// Clock times time reports; nil is the system clock.

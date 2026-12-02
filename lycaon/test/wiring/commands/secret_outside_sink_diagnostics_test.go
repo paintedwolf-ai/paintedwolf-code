@@ -86,6 +86,50 @@ func TestSecretOutsideSinkDiagnostics_Card02(t *testing.T) {
 		}
 	})
 
+	t.Run("curl_both_option_orders_blame_only_o_and_affirm_good_u", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			cmd  func(ref, target string) string
+		}{
+			{"u_then_o", func(ref, target string) string { return "curl -s -u admin:" + ref + " -o " + ref + " " + target + "/" }},
+			{"o_then_u", func(ref, target string) string { return "curl -s -o " + ref + " -u admin:" + ref + " " + target + "/" }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				res := runSecretUseSteps(t, func(ref, target string) []wiring.CitableStep {
+					return []wiring.CitableStep{{Tool: "command", Args: map[string]any{"command": tc.cmd(ref, target)}}}
+				})
+				if len(res.seen) != 0 {
+					t.Fatalf("expected 0 requests, got %d", len(res.seen))
+				}
+				if len(res.toolText) != 1 || !strings.Contains(res.toolText[0], "SECRET_REFERENCE_OUTSIDE_SINK") {
+					t.Fatalf("expected SECRET_REFERENCE_OUTSIDE_SINK, got %q", res.toolText)
+				}
+				text := res.toolText[0]
+				if !strings.Contains(text, "-o") || !strings.Contains(text, "path argument") {
+					t.Fatalf("expected -o path argument, got %q", text)
+				}
+				if !strings.Contains(text, "resolve normally and can stay in place") {
+					t.Fatalf("expected affirmation of good -u sink, got %q", text)
+				}
+			})
+		}
+	})
+
+	t.Run("echo_then_bad_curl_o_omits_good_reference_assurance", func(t *testing.T) {
+		res := runSecretUseSteps(t, func(ref, target string) []wiring.CitableStep {
+			return []wiring.CitableStep{{
+				Tool: "command",
+				Args: map[string]any{"command": "echo " + ref + " && curl -s -o " + ref + " " + target + "/"},
+			}}
+		})
+		if len(res.toolText) != 1 || !strings.Contains(res.toolText[0], "SECRET_REFERENCE_OUTSIDE_SINK") {
+			t.Fatalf("expected SECRET_REFERENCE_OUTSIDE_SINK, got %q", res.toolText)
+		}
+		if strings.Contains(res.toolText[0], "resolve normally and can stay in place") {
+			t.Fatalf("must not affirm non-sink curl -o as resolving: %q", res.toolText[0])
+		}
+	})
+
 	t.Run("redirect_target_refused_without_writing_file", func(t *testing.T) {
 		var dir string
 		res := runSecretUseSteps(t, func(ref, _ string) []wiring.CitableStep {

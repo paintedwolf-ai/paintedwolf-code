@@ -12,7 +12,9 @@ const (
 	codeLimitExceeded     = "COMMAND_LIMIT_EXCEEDED"
 	codeOperandInvalid    = "COMMAND_OPERAND_INVALID"
 	codeSyntaxUnsupported = "COMMAND_SYNTAX_UNSUPPORTED"
-	codeSecretOutsideSink = "SECRET_REFERENCE_OUTSIDE_SINK"
+	codeSecretOutsideSink   = "SECRET_REFERENCE_OUTSIDE_SINK"
+	codeSecretValueOpaque   = "SECRET_VALUE_OPAQUE"
+	codeSecretVariableUnset = "SECRET_VARIABLE_UNSET"
 )
 
 // ExpansionError is a typed refusal of expansion or invocation-variable state,
@@ -27,11 +29,13 @@ type ExpansionError struct {
 	Unit             string
 	Maximum          int64
 	Observed         int64
-	UnsignedObserved uint64
-	Field            string
-	SecretPlace      string
-	SecretVariable   string
-	OpaqueOperation  string
+	UnsignedObserved       uint64
+	Field                  string
+	SecretPlace            string
+	SecretVariable         string
+	OpaqueOperation        string
+	UnsetVariable          string
+	PrefixAssignmentUnseen bool
 }
 
 func (e *ExpansionError) Error() string {
@@ -120,4 +124,14 @@ func catalogExpansionLimits() (expansionLimits, error) {
 
 func invalidValue(span toolcontract.SourceSpan, expected string) *ExpansionError {
 	return &ExpansionError{Code: codeOperandInvalid, Span: span, Expected: expected}
+}
+
+func opaqueSecretError(span toolcontract.SourceSpan, variable, operation string) *ExpansionError {
+	return &ExpansionError{
+		Code:            codeSecretValueOpaque,
+		Span:            span,
+		Expected:        "expand a secret variable whole without computing on its value",
+		SecretVariable:  variable,
+		OpaqueOperation: operation,
+	}
 }

@@ -76,6 +76,29 @@ func NewVariables(ctx context.Context, memory *toolcontract.ProgramMemory, progr
 	return v, nil
 }
 
+// SeedSecrets binds managed-secret variable names to their reference tokens
+// without exporting them. Unexported variables are invisible to env, printenv,
+// export -p, and child processes unless explicitly exported or prefixed.
+func (v *Variables) SeedSecrets(ctx context.Context, bindings map[string]string) error {
+	if len(bindings) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(bindings))
+	for name := range bindings {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if !VariableName(name) || name == "IFS" || name == "PIPESTATUS" {
+			continue
+		}
+		if err := v.store(ctx, name, variable{value: bindings[name], set: true, exported: false}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // VariableName reports a name assignments and $name expansion accept.
 func VariableName(name string) bool {
 	if name == "" || !(name[0] == '_' || isLetter(name[0])) {

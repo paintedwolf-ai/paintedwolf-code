@@ -28,6 +28,10 @@ func generateSecret(ctx context.Context, service *secretcap.Service, args map[st
 	if err != nil {
 		return "", err
 	}
+	variable, err := secretGenerateString(args, "variable", true)
+	if err != nil {
+		return "", err
+	}
 	purpose, err := secretGenerateString(args, "purpose", true)
 	if err != nil {
 		return "", err
@@ -50,20 +54,32 @@ func generateSecret(ctx context.Context, service *secretcap.Service, args map[st
 	}
 	meta, err := service.Generate(ctx, secretcap.GenerateRequest{
 		ProjectID: tctx.Identity.ProjectID, ChatSessionID: tctx.ChatSessionID(), SessionID: tctx.Identity.SessionID,
-		OperationID: tctx.Identity.ToolCallID, Name: name, Purpose: purpose, Scope: scope, Format: format,
+		OperationID: tctx.Identity.ToolCallID, Name: name, Variable: variable, Purpose: purpose, Scope: scope, Format: format,
 		Bytes: byteCount, AgentUseTTL: time.Duration(agentUseTTLSeconds) * time.Second,
 	})
 	if err != nil {
 		return "", secretCapabilityFailure(err)
 	}
+	usage := "Use the reference token in a supported outbound tool field; the host substitutes it only after policy and approval checks."
+	if meta.Variable != "" {
+		usage = fmt.Sprintf("In command and verify, use \"$%s\" in a supported secret sink; in argument tools or a live terminal, pass the reference token. The host resolves it only after policy and approval checks.", meta.Variable)
+	}
 	encoded, err := surveyjson.Marshal(map[string]any{
-		"secret": meta, "created": true, "value_disclosed": false,
-		"usage": "Use the reference token in a supported outbound tool field; the host substitutes it only after policy and approval checks.",
+		"secret": meta, "variable": meta.Variable, "created": true, "value_disclosed": false,
+		"usage": usage,
 	})
 	return string(encoded), err
 }
 
 func secretCapabilityFailure(err error) error {
+	var varInvalid *secretcap.VariableInvalidError
+	if errors.As(err, &varInvalid) {
+		data := map[string]any{"field": "variable", "reason": varInvalid.Reason}
+		if varInvalid.Holder != "" {
+			data["secret_variable_holder"] = varInvalid.Holder
+		}
+		return &toolrejection.ToolReject{Code: "SECRET_VARIABLE_INVALID", Retryable: true, Data: data}
+	}
 	if errors.Is(err, secretcap.ErrInvalidReference) {
 		return &toolrejection.ToolReject{Code: "SECRET_REFERENCE_INVALID", Retryable: true}
 	}
@@ -149,12 +165,44 @@ func ListHandler(service *secretcap.Service) tools.ToolHandler {
 
 func RevokeHandler(service *secretcap.Service) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		reference, _ := args["reference"].(string)
-		meta, err := service.RevokeByAgent(ctx, tctx.Identity.ProjectID, tctx.ChatSessionID(), reference)
+		reference, hasRef := args["reference"].(string)
+		variable, hasVar := args["variable"].(string)
+		reference = strings.TrimSpace(reference)
+		variable = strings.TrimSpace(variable)
+		hasRef = hasRef && reference != ""
+		hasVar = hasVar && variable != ""
+		if hasRef == hasVar {
+			return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+				"tool":   SecretRevokeTool,
+				"reason": "pass exactly one of reference or variable",
+			})
+		}
+		var (
+			meta secretcap.Metadata
+			err  error
+		)
+		if hasVar {
+			meta, err = service.RevokeByVariable(ctx, tctx.Identity.ProjectID, tctx.ChatSessionID(), variable)
+			if errors.Is(err, secretcap.ErrVariableUnset) {
+				names, omitted, _ := service.LiveVariableNames(ctx, tctx.Identity.ProjectID, tctx.ChatSessionID())
+				data := map[string]any{
+					"unset_variable":   variable,
+					"secret_variables": names,
+				}
+				if omitted > 0 {
+					data["secret_variables_omitted"] = omitted
+				}
+				return "", &toolrejection.ToolReject{Code: "SECRET_VARIABLE_UNSET", Retryable: true, Data: data}
+			}
+		} else {
+			meta, err = service.RevokeByAgent(ctx, tctx.Identity.ProjectID, tctx.ChatSessionID(), reference)
+		}
 		if err != nil {
 			return "", secretCapabilityFailure(err)
 		}
-		encoded, err := surveyjson.Marshal(map[string]any{"secret": meta, "revoked": true, "value_disclosed": false})
+		encoded, err := surveyjson.Marshal(map[string]any{
+			"secret": meta, "variable": meta.Variable, "reference": meta.Reference, "revoked": true, "value_disclosed": false,
+		})
 		return string(encoded), err
 	}
 }
