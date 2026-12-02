@@ -70,13 +70,6 @@ func secretReferenceReject(err error) *toolrejection.ToolReject {
 		code = "SECRET_REFERENCE_UNAVAILABLE"
 	case errors.Is(err, errSecretReferenceMalformed):
 		code, retryable = "SECRET_REFERENCE_MALFORMED", true
-	case errors.Is(err, secretcap.ErrTooManyReferences):
-		code, retryable = "SECRET_REFERENCE_LIMIT", true
 	}
-	reject := &toolrejection.ToolReject{Code: code, Retryable: retryable}
-	var limit *secretcap.ReferenceLimitError
-	if errors.As(err, &limit) {
-		reject.Data = map[string]any{"secret_reference_count": limit.Count, "secret_reference_limit": limit.Limit}
-	}
-	return reject
+	return &toolrejection.ToolReject{Code: code, Retryable: retryable}
 }
