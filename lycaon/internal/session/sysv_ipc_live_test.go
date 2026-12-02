@@ -21,7 +21,6 @@ import (
 
 const (
 	sessionSysVProbeEnv    = "PW_SESSION_SYSV_PROBE"
-	sessionSysVTestFlag    = "-test.run=^TestLiveSysVIPCProbeProcess$"
 	sessionSysVPrivateBody = "paintedwolf-sysv"
 )
 
@@ -31,7 +30,7 @@ type sessionSysVPrivateResult struct {
 	SemAfter     int    `json:"sem_after"`
 }
 
-func TestLiveSysVIPCProbeProcess(t *testing.T) {
+func init() {
 	if os.Getenv(sessionSysVProbeEnv) != "private" {
 		return
 	}
@@ -144,7 +143,7 @@ func TestLiveSysVIPCPrivateObjectsEmitNoRefusalsOrCardPlans(t *testing.T) {
 	})
 	testutil.FailErr(t, "bind action", err)
 
-	cmd, cleanup, err := confinetest.Command(t.Context(), testBin, testBin, []string{sessionSysVTestFlag}, *c)
+	cmd, cleanup, err := confinetest.Command(t.Context(), testBin, testBin, []string{"-test.run=^$"}, *c)
 	testutil.FailErr(t, "build confined command", err)
 	cmd.Env = append(os.Environ(), sessionSysVProbeEnv+"=private")
 	var stderr bytes.Buffer
