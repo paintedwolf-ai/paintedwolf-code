@@ -82,7 +82,7 @@ func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
 		if err != nil {
 			return preparedHTTP{}, errors.New("invalid prepared request body")
 		}
-		if err = p.setBody(contentType, body); err != nil {
+		if err := p.setBody(contentType, body); err != nil {
 			return preparedHTTP{}, err
 		}
 	}

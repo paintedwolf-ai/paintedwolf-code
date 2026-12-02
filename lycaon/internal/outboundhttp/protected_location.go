@@ -29,15 +29,8 @@ func (t *protectedLocationTransport) RoundTrip(req *http.Request) (*http.Respons
 	return resp, nil
 }
 
-func (in Request) doHop(client *http.Client, req *http.Request) (*http.Response, error) {
-	if in.ReviewRedirect == nil {
-		return client.Do(req)
+func (t *protectedLocationTransport) restore(resp *http.Response) {
+	if t != nil && resp != nil && t.location != nil {
+		resp.Header["Location"] = t.location
 	}
-	guard := &protectedLocationTransport{base: client.Transport, review: in.ReviewRedirect}
-	client.Transport = guard
-	resp, err := client.Do(req)
-	if resp != nil && guard.location != nil {
-		resp.Header["Location"] = guard.location
-	}
-	return resp, err
 }

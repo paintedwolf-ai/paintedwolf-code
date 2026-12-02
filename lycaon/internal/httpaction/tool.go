@@ -304,29 +304,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		if spec.socket != "" && (errors.Is(err, socketref.ErrUnbound) || errors.Is(err, syscall.ECONNREFUSED)) {
 			return exchanged{}, capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveChanged, Path: spec.unixSocket, Err: err})
 		}
-		var exErr *outboundhttp.ExchangeError
-		if reject := toolrejection.AsToolReject(err); reject != nil && (!errors.As(err, &exErr) || (exErr.RequestsStarted == 0 && exErr.ResponsesReceived == 0)) &&
-			(reject.Code == toolrejection.OutboundSecretDeniedCode || reject.Code == toolrejection.OutboundSecretScreenFailedCode || toolrejection.IsSecretCapabilityCode(reject.Code)) {
-			return exchanged{}, reject
-		}
-		rejection := sendReject(ctx, err)
-		if cookieReceipt != nil {
-			if rejection.Data == nil {
-				rejection.Data = map[string]any{}
-			}
-			rejection.Data["cookies"] = cookieReceipt.facts()
-		}
-		if opts.Output != nil {
-			rejection.Data, _ = opts.Output.fact(rejection.Data).(map[string]any)
-		}
-		var redirect *outboundhttp.RedirectError
-		var routeRefused *egressgate.HostDeniedError
-		var destinationRefused *egress.DestinationDeniedError
-		var dnsFailure *net.DNSError
-		if (errors.As(err, &redirect) && redirect.ProtectedLocation) || toolrejection.AsToolReject(err) != nil || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
-			return exchanged{}, &HopRefusal{Reject: rejection, Cause: err}
-		}
-		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
+		return exchanged{}, sendFailure(ctx, err, resp, cookieReceipt, opts.Output)
 	}
 	cookies := saveCookieJar(ctx, deps, jarReq, jar)
 	if cookies != nil && !cookies.Persisted {
@@ -360,6 +338,32 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	return exchanged{cookieJarRef: cookieRef, tokenJarRef: tokenRef, spec: spec, outbound: outbound, resp: resp, finalURL: finalURL, redirects: redirects,
 		sentHeaders: sentHeaders(spec, statedHeaders(tctx, args, screened)),
 		listener:    listenerFact}, nil
+}
+
+func sendFailure(ctx context.Context, err error, resp outboundhttp.Response, cookieReceipt *cookieReceipt, output *JarOutput) error {
+	var exErr *outboundhttp.ExchangeError
+	if reject := toolrejection.AsToolReject(err); reject != nil && (!errors.As(err, &exErr) || (exErr.RequestsStarted == 0 && exErr.ResponsesReceived == 0)) &&
+		(reject.Code == toolrejection.OutboundSecretDeniedCode || reject.Code == toolrejection.OutboundSecretScreenFailedCode || toolrejection.IsSecretCapabilityCode(reject.Code)) {
+		return reject
+	}
+	rejection := sendReject(ctx, err)
+	if cookieReceipt != nil {
+		if rejection.Data == nil {
+			rejection.Data = map[string]any{}
+		}
+		rejection.Data["cookies"] = cookieReceipt.facts()
+	}
+	if output != nil {
+		rejection.Data, _ = output.fact(rejection.Data).(map[string]any)
+	}
+	var redirect *outboundhttp.RedirectError
+	var routeRefused *egressgate.HostDeniedError
+	var destinationRefused *egress.DestinationDeniedError
+	var dnsFailure *net.DNSError
+	if (errors.As(err, &redirect) && redirect.ProtectedLocation) || toolrejection.AsToolReject(err) != nil || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
+		return &HopRefusal{Reject: rejection, Cause: err}
+	}
+	return &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
 }
 
 func afterResponse(resp outboundhttp.Response, err error) error {
