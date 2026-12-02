@@ -1,0 +1,149 @@
+package commands
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+func requirePythonSecretGuest(t *testing.T, run *secretSinkRun) {
+	t.Helper()
+	if run.h.Commands.PortablePython() != nil {
+		return
+	}
+	if os.Getenv(pythonruntime.EnvEngineDir) != "" || os.Getenv(portablepython.EnvImageDir) != "" {
+		t.Fatal("staged native Python runtime did not compose")
+	}
+	t.Skip("native Python qualification requires the staged image and engine")
+}
+
+func putPythonVariable(t *testing.T, run *secretSinkRun, sess *wire.Session, name, variable, scope string) (secretcap.Metadata, error) {
+	t.Helper()
+	result, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{
+		ProjectID: sess.ProjectID, ChatSessionID: sess.ID, SessionID: sess.ID, OperationID: uuid.NewString(), Name: name, Variable: variable, Purpose: "Python environment qualification", Scope: scope, Origin: secretcap.OriginGenerated, Format: secretcap.FormatAlphanumeric, EntropyBits: 128, Value: sinkSentinel,
+	})
+	return result.Metadata, err
+}
+
+func guestStdout(t *testing.T, run *secretSinkRun, tc tools.ToolContext, code string, args ...string) string {
+	t.Helper()
+	tc.Identity.ToolCallID = uuid.NewString()
+	answer, err := run.h.ToolRegistry.Run(t.Context(), "python", map[string]any{"code": code, "args": args}, tc)
+	testutil.FailErr(t, "invoke Python", err)
+	var resp portablepython.ToolResponse
+	testutil.FailErr(t, "decode guest result", json.Unmarshal([]byte(answer), &resp))
+	if strings.Contains(answer, sinkSentinel) || resp.ExitCode != 0 || !resp.CleanCompletion {
+		t.Fatalf("guest outcome: exit %d, clean %t, stderr bytes %d", resp.ExitCode, resp.CleanCompletion, len(resp.Stderr))
+	}
+	return resp.Stdout
+}
+
+func TestPythonSecretEnvironmentP4(t *testing.T) {
+	run, sess := newSecretSinkRun(t)
+	requirePythonSecretGuest(t, run)
+	tc := run.h.CoordinatorToolContext(t, t.Context(), sess, run.dir)
+	const keys = "import os; print(sorted(os.environ))"
+	const four = "['PYTHONDONTWRITEBYTECODE', 'TEMP', 'TMP', 'TMPDIR']\n"
+	if guestStdout(t, run, tc, keys) != four {
+		t.Fatal("empty chat differs from P4 runtime names")
+	}
+	project, err := putPythonVariable(t, run, sess, "project password", "GRAFANA_PASS", secretcap.ScopeProject)
+	testutil.FailErr(t, "seed project variable", err)
+	chat, err := putPythonVariable(t, run, sess, "chat password", "GRAFANA_PASS", secretcap.ScopeChat)
+	testutil.FailErr(t, "seed chat variable", err)
+	_, err = putPythonVariable(t, run, sess, "Grafana admin password", "", secretcap.ScopeChat)
+	testutil.FailErr(t, "seed derived variable", err)
+	if got := guestStdout(t, run, tc, keys); got != "['GRAFANA_ADMIN_PASSWORD', 'GRAFANA_PASS', 'PYTHONDONTWRITEBYTECODE', 'TEMP', 'TMP', 'TMPDIR']\n" {
+		t.Fatal("stored explicit and derived names missing from guest")
+	}
+	const inspect = `import os, sys
+ref = os.environ["GRAFANA_PASS"]
+assert ref == sys.argv[1] == os.getenv("GRAFANA_PASS") == os.environ.get("GRAFANA_PASS")
+assert len(ref) == 59 and ref[:2] == "{{"
+assert os.getenv("NOPE") is None
+try:
+    os.environ["NOPE"]
+except KeyError:
+    print("OK", "GRAFANA_ADMIN_PASSWORD" in os.environ)
+`
+	if guestStdout(t, run, tc, inspect, chat.Reference) != "OK True\n" {
+		t.Fatal("chat shadowing, opacity or absent variable differs")
+	}
+	sibling, err := run.h.CreateHarnessSession(t, wire.CreateSessionRequest{}, run.dir)
+	testutil.FailErr(t, "create sibling chat", err)
+	siblingTC := run.h.CoordinatorToolContext(t, t.Context(), sibling, run.dir)
+	if guestStdout(t, run, siblingTC, inspect, project.Reference) != "OK False\n" {
+		t.Fatal("sibling saw a chat binding")
+	}
+	worker := siblingTC
+	worker.Identity.RootSessionID = sess.ID
+	worker.Identity.WorkerJobID = uuid.NewString()
+	worker.Identity.Agent = "worker"
+	if guestStdout(t, run, worker, inspect, chat.Reference) != "OK True\n" {
+		t.Fatal("worker did not inherit root chat bindings")
+	}
+	_, err = putPythonVariable(t, run, sess, "scratch", "TMPDIR", secretcap.ScopeChat)
+	if !errors.Is(err, secretcap.ErrInvalidVariable) {
+		t.Fatal("companion naming policy did not reserve TMPDIR")
+	}
+	_, err = putPythonVariable(t, run, sess, "import path", "PYTHONPATH", secretcap.ScopeChat)
+	testutil.FailErr(t, "seed runtime-owned import path", err)
+	derived, err := putPythonVariable(t, run, sess, "pythonstartup", "", secretcap.ScopeChat)
+	testutil.FailErr(t, "derive runtime-owned startup name", err)
+	if derived.Variable != "PYTHONSTARTUP" {
+		t.Fatal("fixture did not yield the stored startup name")
+	}
+	if guestStdout(t, run, tc, `import os; print("PYTHONPATH" in os.environ, "PYTHONSTARTUP" in os.environ)`) != "False False\n" {
+		t.Fatal("runtime-owned names appeared")
+	}
+	if guestStdout(t, run, tc, `import os; print(os.environ["TMPDIR"].startswith("/") and os.environ["TMPDIR"] == os.environ["TEMP"])`) != "True\n" {
+		t.Fatal("scratch environment differed")
+	}
+}
+
+func TestPythonSecretEnvironmentStartup(t *testing.T) {
+	run, sess := newSecretSinkRun(t)
+	requirePythonSecretGuest(t, run)
+	empty, err := run.h.CreateHarnessSession(t, wire.CreateSessionRequest{}, run.dir)
+	testutil.FailErr(t, "create empty chat", err)
+	tcs := []tools.ToolContext{run.h.CoordinatorToolContext(t, t.Context(), empty, run.dir), run.h.CoordinatorToolContext(t, t.Context(), sess, run.dir)}
+	for i := range 64 {
+		name := fmt.Sprintf("TOKEN_%02d", i)
+		_, err := putPythonVariable(t, run, sess, name, name, secretcap.ScopeChat)
+		testutil.FailErr(t, "seed startup measurement", err)
+	}
+	var samples [2][]time.Duration
+	for round := range 8 {
+		for n := range 2 {
+			group := (round + n) % 2
+			start := time.Now()
+			out := guestStdout(t, run, tcs[group], `print("ready")`)
+			if out != "ready\n" {
+				t.Fatal("startup probe failed")
+			}
+			if round > 0 {
+				samples[group] = append(samples[group], time.Since(start))
+			}
+		}
+	}
+	for i := range samples {
+		sort.Slice(samples[i], func(a, b int) bool { return samples[i][a] < samples[i][b] })
+	}
+	t.Logf("guest startup samples zero=%v sixty_four=%v", samples[0], samples[1])
+	if samples[1][3] > samples[0][6]+(samples[0][6]-samples[0][0]) {
+		t.Error("median startup with 64 bindings exceeds measured empty-chat variability")
+	}
+}

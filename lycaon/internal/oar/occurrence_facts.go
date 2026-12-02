@@ -96,6 +96,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"secret_refused_external", oarcore.TypeBool, FactTierHost, ""},
 	{"secret_other_references_resolve", oarcore.TypeBool, FactTierHost, ""},
 	{"secret_variable_admitted", oarcore.TypeBool, FactTierHost, ""},
+	{"secret_unresolved_places", oarcore.TypeListString, FactTierHost, ""},
 	{"secret_variables", oarcore.TypeListString, FactTierHost, ""},
 	{"secret_variables_omitted", oarcore.TypeInt, FactTierHost, ""},
 	{"unset_variable", oarcore.TypeString, FactTierHost, ""},

@@ -699,6 +699,8 @@ host_facts:
    type: bool
  - name: paintedwolf.secret_variable_admitted
    type: bool
+ - name: paintedwolf.secret_unresolved_places
+   type: list<string>
  - name: paintedwolf.secret_variables
    type: list<string>
  - name: paintedwolf.secret_variables_omitted
