@@ -10,12 +10,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
-	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 )
 
 func TestManagedRedirectRetainsValueFreeAdmissionHop(t *testing.T) {
