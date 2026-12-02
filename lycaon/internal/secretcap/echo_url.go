@@ -2,6 +2,8 @@ package secretcap
 
 import (
 	"net/url"
+	"slices"
+
 	"strings"
 )
 
@@ -24,11 +26,15 @@ func ReferenceURL(raw string, rewrite func(string) string) string {
 func (s *EchoScreen) ReferenceEchoes(text string) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.rewriteField(text, nil)
+}
+
+func (s *EchoScreen) rewriteField(text string, found map[string]bool) string {
 	if len(s.known) == 0 || text == "" {
 		return text
 	}
 	text = base64Run.ReplaceAllStringFunc(text, func(run string) string {
-		return rewriteBase64Echo(run, func(yield func(string, string) bool) {
+		return rewriteBase64Matches(run, found, func(yield func(string, string) bool) {
 			for binding := range s.known {
 				if !yield(binding.id, binding.value) {
 					return
@@ -37,7 +43,26 @@ func (s *EchoScreen) ReferenceEchoes(text string) string {
 		})
 	})
 	for _, p := range s.exact {
-		text = strings.ReplaceAll(text, p.text, p.reference)
+		if strings.Contains(text, p.text) {
+			if found != nil {
+				found[p.reference] = true
+			}
+			text = strings.ReplaceAll(text, p.text, p.reference)
+		}
 	}
 	return text
+}
+
+// ReviewURL identifies the bindings responsible for a refused destination.
+func (s *EchoScreen) ReviewURL(raw string) (string, []string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	found := make(map[string]bool)
+	safe := ReferenceURL(raw, func(field string) string { return s.rewriteField(field, found) })
+	refs := make([]string, 0, len(found))
+	for ref := range found {
+		refs = append(refs, ref)
+	}
+	slices.Sort(refs)
+	return safe, refs
 }

@@ -121,8 +121,9 @@ func TestRedirectChainRefusesAnEchoAndKeepsValueFreeHopFacts(t *testing.T) {
 		t.Fatal("refused redirect had no hop facts")
 	}
 	hop, ok := hops[0].(map[string]any)
-	if !ok || !strings.Contains(hop["url"].(string), meta.Reference) || !strings.Contains(hop["location"].(string), meta.Reference) {
-		t.Fatal("hop facts did not reference both placements")
+	refs, _ := reject.Data["redirect_secret_references"].([]string)
+	if !ok || hop["url"] != server.URL+"/start" || hop["location"] != server.URL+"/final" || len(refs) != 1 || refs[0] != meta.Reference {
+		t.Fatal("refusal did not retain exactly the two query-free URLs and the matched reference")
 	}
 	for _, field := range []string{"url", "location"} {
 		if strings.Contains(hop[field].(string), value) {

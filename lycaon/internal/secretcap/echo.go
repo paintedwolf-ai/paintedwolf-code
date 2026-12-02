@@ -38,6 +38,10 @@ func (r *Resolution) decodedEcho(run string) string {
 }
 
 func rewriteBase64Echo(run string, values iter.Seq2[string, string]) string {
+	return rewriteBase64Matches(run, nil, values)
+}
+
+func rewriteBase64Matches(run string, found map[string]bool, values iter.Seq2[string, string]) string {
 	for offset := 0; offset < 4 && len(run)-offset >= 8; offset++ {
 		decoded, ok := decodeBase64Run(run[offset:])
 		if !ok {
@@ -48,10 +52,16 @@ func rewriteBase64Echo(run string, values iter.Seq2[string, string]) string {
 			if value == "" {
 				continue
 			}
+			if !bytes.Contains(decoded, []byte(value)) {
+				continue
+			}
+			if found != nil {
+				found[secretmatch.ReferenceToken(id)] = true
+			}
 			if string(decoded) == value {
 				return run[:offset] + secretmatch.ReferenceToken(id)
 			}
-			embedded = embedded || bytes.Contains(decoded, []byte(value))
+			embedded = true
 		}
 		if embedded {
 			return run[:offset] + executionRedaction

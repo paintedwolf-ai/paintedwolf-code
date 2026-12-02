@@ -84,11 +84,12 @@ const (
 
 // TerminalStop records the latched host stop that terminated guest execution.
 type TerminalStop struct {
-	SecretRequestPosition string    `json:"secret_request_position,omitempty"`
-	Code                  StopCode  `json:"code"`
-	Reason                string    `json:"reason,omitempty"`
-	OperationID           string    `json:"operation_id,omitempty"`
-	LatchedAt             time.Time `json:"latched_at"`
+	RedirectSecretReferences []string  `json:"redirect_secret_references,omitempty"`
+	SecretRequestPosition    string    `json:"secret_request_position,omitempty"`
+	Code                     StopCode  `json:"code"`
+	Reason                   string    `json:"reason,omitempty"`
+	OperationID              string    `json:"operation_id,omitempty"`
+	LatchedAt                time.Time `json:"latched_at"`
 }
 
 // OperationDecision is returned by OperationObserver.Admit.

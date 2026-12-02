@@ -108,7 +108,7 @@ type Request struct {
 	TLS          *ClientTLS
 	AllowAddress func(netip.Addr, uint16) bool
 	// ReviewRedirect returns a safe location for diagnostics. A changed location refuses the hop.
-	ReviewRedirect   func(string) string
+	ReviewRedirect   func(string) (string, []string)
 	BeforeHop        func(context.Context, *url.URL) error
 	BeforeHopRequest func(context.Context, HopRequest) error
 	OnFirstHopConn   func(local, remote netip.AddrPort)
@@ -157,9 +157,10 @@ func (h HopRequest) FreezeCookies(cookies []*http.Cookie) bool {
 
 // Hop records a followed redirect and its destination.
 type Hop struct {
-	Status   int    `json:"status"`
-	URL      string `json:"url"`
-	Location string `json:"location"`
+	RedirectSecretReferences []string `json:"redirect_secret_references,omitempty"`
+	Status                   int      `json:"status"`
+	URL                      string   `json:"url"`
+	Location                 string   `json:"location"`
 	// Method is present only when the redirect changes it.
 	Method string     `json:"method,omitempty"`
 	Timing *HopTiming `json:"timing_ms,omitempty"`
@@ -458,9 +459,13 @@ func (in Request) processRedirect(
 		return redirectAdvance{}, &RedirectError{Reason: "redirect without a location header", Hops: hops}
 	}
 	if in.ReviewRedirect != nil {
-		if safe := in.ReviewRedirect(location); safe != location {
-			record := Hop{Status: status, URL: in.ReviewRedirect(current.String()), Location: safe, Timing: timing}
-			return redirectAdvance{}, &RedirectError{ProtectedLocation: true, Reason: "redirect location contains protected request data", Hops: append(slices.Clone(hops), record)}
+		if safe, refs := in.ReviewRedirect(location); len(refs) > 0 {
+			from, _ := in.ReviewRedirect(current.String())
+			record := Hop{Status: status, URL: from, Location: safe, Timing: timing, RedirectSecretReferences: refs}
+			if ref, err := url.Parse(safe); err == nil {
+				record.Location = current.ResolveReference(ref).String()
+			}
+			return redirectAdvance{}, protectedHop(hops, record)
 		}
 	}
 	ref, err := url.Parse(location)
@@ -477,10 +482,11 @@ func (in Request) processRedirect(
 		record.Method = nextMethod
 	}
 	if in.ReviewRedirect != nil {
-		if safe := in.ReviewRedirect(record.Location); safe != record.Location {
+		if safe, refs := in.ReviewRedirect(record.Location); len(refs) > 0 {
+			record.RedirectSecretReferences = refs
 			record.Location = safe
-			record.URL = in.ReviewRedirect(record.URL)
-			return redirectAdvance{}, &RedirectError{ProtectedLocation: true, Reason: "redirect location contains protected request data", Hops: append(slices.Clone(hops), record)}
+			record.URL, _ = in.ReviewRedirect(record.URL)
+			return redirectAdvance{}, protectedHop(hops, record)
 		}
 	}
 	newHops := append(slices.Clone(hops), record)

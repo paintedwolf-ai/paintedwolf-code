@@ -249,6 +249,19 @@ def _pw_install_http_bridge(bridge_path):
             def close(self):
                 pass
 
+        # requests rejects the colon in a reference before reaching its adapter.
+        # Preserve the original header for the host's typed position refusal.
+        import re
+        _ref_name = re.compile(r"\{\{paintedwolf-secret:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}\}")
+        _validate_header = req_mod.models.check_header_validity
+
+        def _pw_validate_header(header):
+            name, value = header
+            if isinstance(name, str):
+                name = _ref_name.sub("reference", name)
+            return _validate_header((name, value))
+
+        req_mod.models.check_header_validity = _pw_validate_header
         _orig_init = req_mod.Session.__init__
 
         def _pw_session_init(self, *args, **kwargs):
