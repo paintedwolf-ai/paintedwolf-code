@@ -123,7 +123,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 	}
 	completion, tokens, err := l.completeStream(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, func(partial *modelcall.Completion) {
 		r := st.portableRecovery()
-		if partial == nil || (r != nil && r.plan == nil) {
+		if partial == nil || (r != nil && r.actionBasis == nil) {
 			return
 		}
 		// Deltas stay private until model.output resolves.
@@ -140,7 +140,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 		if err != nil {
 			return api.Message{}, nil, withdrawFailedDraft(r.failure)
 		}
-		if r.plan == nil {
+		if r.actionBasis == nil {
 			if !r.acceptPlan(ctx, l, sess, history, completion) {
 				return api.Message{}, nil, withdrawFailedDraft(r.failure)
 			}

@@ -50,7 +50,7 @@ func (l *modelTurn) buildTurnRequest(
 	}
 	if r := st.portableRecovery(); r != nil {
 		frameValue.RequestTools = []string{}
-		if r.plan != nil {
+		if r.actionBasis != nil {
 			frameValue.RequestTools = []string{"command", "python"}
 		}
 		frame = &frameValue
@@ -102,7 +102,7 @@ func (l *modelTurn) buildTurnRequest(
 		if !r.acceptsOffer(sess, toolUse, turnTools) {
 			return coordinatorTurnRequest{}, r.failure
 		}
-		if r.plan == nil {
+		if r.actionBasis == nil {
 			turnTools = nil
 			toolUse = modelcall.ToolUseForbidden
 		} else {

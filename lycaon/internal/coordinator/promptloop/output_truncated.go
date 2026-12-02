@@ -235,6 +235,7 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		Notice:              msg.Content,
 	}
 	if r := st.output.portable; r != nil {
+		st.output.truncatedOutcome.ProgressReceiptID = r.progressReceiptID
 		st.output.truncatedOutcome.RecoveryPlan = r.planOutcome
 		st.output.truncatedOutcome.RecoveryAction = r.actionOutcome
 	}
