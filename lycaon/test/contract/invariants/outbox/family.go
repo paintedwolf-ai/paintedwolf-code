@@ -79,7 +79,6 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/turn_sql.go:TouchTurnProgress", Reason: "refreshes the running turn's progress clock for the watchdog"},
 	{Key: "internal/session/store/turn_sql_recovery.go:LinkPortableReplacement", Reason: "links the model-selected action in a private reservation before dispatch; the invocation receipt owns observable execution"},
 	{Key: "internal/session/store/turn_sql_recovery.go:ClaimPortableRecovery", Reason: "reserves a private attempt while the same turn stays running; ordinary tool receipt and turn settlement announce its eventual result"},
-	{Key: "internal/session/store/turn_sql_recovery.go:finishTurnSQL", Reason: "settles the turn and its attempt. Session lifecycle events announce session status"},
 	{Key: "internal/session/store/turn_sql_recovery.go:interruptUnpublishedAttempts", Reason: "fences private execution receipts during recovery; the interrupted-idle session transition announces the recovery after commit"},
 
 	// Session and transcript rows written beside an announced transition.
