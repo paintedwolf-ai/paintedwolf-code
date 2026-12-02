@@ -140,3 +140,33 @@ WHERE status IN ('running', 'queued') AND EXISTS (
     WHERE ts.submission_id = prompt_submissions.id AND t.session_id = prompt_submissions.session_id
       AND t.id = sqlc.arg(turn_id) AND t.active_attempt_id = sqlc.arg(attempt_id)
 );
+
+-- name: CompletedPortableFollowupReceipt :one
+-- Follow the current turn's action through progress bookkeeping, but never past
+-- another human request, substantive reply, or different tool effect.
+SELECT turn.session_id, turn.result_json, receipt.tool_name, receipt.id AS receipt_id
+FROM turns turn
+JOIN session_turn_heads head ON head.turn_id = turn.id AND head.session_id = turn.session_id
+JOIN invocation_receipts receipt ON receipt.session_id = turn.session_id
+    AND receipt.tool_call_id = json_extract(turn.result_json, '$.portable_replacement.tool_call_id')
+JOIN messages result ON result.session_id = turn.session_id AND result.role = 'tool' AND result.origin = 'tool'
+    AND json_extract(result.tool_result_json, '$.invocation.id') = receipt.id
+    AND json_extract(result.tool_result_json, '$.tool_call_id') = receipt.tool_call_id
+WHERE turn.id = sqlc.arg(turn_id) AND turn.active_attempt_id = sqlc.arg(attempt_id)
+    AND turn.origin = 'user' AND turn.status = 'running'
+    AND receipt.tool_name IN ('command', 'python') AND receipt.status = 'completed'
+    AND receipt.invoked = 1 AND receipt.failure_code = ''
+    AND NOT EXISTS (
+        SELECT 1 FROM messages next WHERE next.session_id = turn.session_id AND next.ord > result.ord
+          AND CASE next.role
+            WHEN 'user' THEN NOT (next.origin = 'host' AND next.visibility = 'internal' AND next.kind = 'coordinator_guidance')
+            WHEN 'tool' THEN COALESCE(json_extract(next.tool_result_json, '$.tool'), '') <> 'update_progress'
+            WHEN 'assistant' THEN next.draft_status <> 'withdrawn' AND NOT (
+                next.content = '' AND COALESCE(json_array_length(next.tool_calls_json), 0) > 0 AND NOT EXISTS (
+                    SELECT 1 FROM json_each(next.tool_calls_json) calls
+                    WHERE COALESCE(json_extract(calls.value, '$.name'), '') <> 'update_progress'
+                )
+            )
+            ELSE FALSE
+          END
+    );
