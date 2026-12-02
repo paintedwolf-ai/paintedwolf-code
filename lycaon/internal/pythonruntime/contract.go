@@ -224,6 +224,7 @@ type Invocation struct {
 	Script         string
 	Module         string
 	CLI            string
+	ConsoleEntry   string
 	CWD            string
 	Args           []string
 	Env            map[string]string

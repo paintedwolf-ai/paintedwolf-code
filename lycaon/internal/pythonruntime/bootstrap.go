@@ -27,6 +27,7 @@ type BootstrapConfig struct {
 	Script         string
 	Module         string
 	CLI            string
+	ConsoleEntry   string
 	CWD            string
 	Args           []string
 	PackagesMount  string
@@ -54,6 +55,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		Script:         cfg.Script,
 		Module:         cfg.Module,
 		CLI:            cfg.CLI,
+		ConsoleEntry:   cfg.ConsoleEntry,
 		CWD:            cfg.CWD,
 		Args:           cfg.Args,
 		HTTPBridgePath: cfg.HTTPBridgePath,
@@ -81,6 +83,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		Script         string   `json:"script"`
 		Module         string   `json:"module"`
 		CLI            string   `json:"cli"`
+		ConsoleEntry   string   `json:"console_entry,omitempty"`
 		CWD            string   `json:"cwd"`
 		Args           []string `json:"args"`
 		PackagesMount  string   `json:"packages_mount"`
@@ -92,6 +95,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		Script:         cfg.Script,
 		Module:         cfg.Module,
 		CLI:            cfg.CLI,
+		ConsoleEntry:   cfg.ConsoleEntry,
 		CWD:            cwd,
 		Args:           cfg.Args,
 		PackagesMount:  pkgMount,
@@ -346,7 +350,10 @@ def _pw_bootstrap():
         sys.path[:] = [script_dir] + base_path
         sys.argv = [script_path] + args
     elif mode in ("module", "cli"):
-        sys.path[:] = [cwd] + base_path
+        if mode == "cli":
+            sys.path[:] = [pkg_mount] + [p for p in base_path if p != pkg_mount]
+        else:
+            sys.path[:] = [cwd] + base_path
         mod_name = cfg["module"] if mode == "module" else cfg["cli"]
         if mod_name == "pytest":
             args = _pw_pytest_args(args)
@@ -390,9 +397,19 @@ def _pw_bootstrap():
             _main.__spec__ = None
             sys.modules["__main__"] = _main
             exec(compile(src, script_path, "exec"), _main.__dict__)
-        elif mode in ("module", "cli"):
-            mod_name = cfg["module"] if mode == "module" else cfg["cli"]
-            runpy.run_module(mod_name, run_name="__main__", alter_sys=True)
+        elif mode == "module":
+            runpy.run_module(cfg["module"], run_name="__main__", alter_sys=True)
+        elif mode == "cli":
+            import importlib
+            mod_name, attr = cfg["console_entry"].split(":")
+            module = importlib.import_module(mod_name)
+            origin = os.path.realpath(module.__file__)
+            if os.path.commonpath((pkg_mount, origin)) != pkg_mount:
+                raise ImportError("console script module is outside bundled packages")
+            entry = module
+            for part in attr.split("."):
+                entry = getattr(entry, part)
+            raise SystemExit(entry())
     except SystemExit as exc:
         if exc.code is not None and exc.code != 0:
             raise

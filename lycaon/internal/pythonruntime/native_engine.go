@@ -493,6 +493,7 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation) ([]string, er
 		Script:         inv.Script,
 		Module:         inv.Module,
 		CLI:            inv.CLI,
+		ConsoleEntry:   inv.ConsoleEntry,
 		CWD:            normalizeGuestCWD(r.workspaceMount, inv.CWD),
 		Args:           inv.Args,
 		PackagesMount:  DefaultGuestPackagesMount,
