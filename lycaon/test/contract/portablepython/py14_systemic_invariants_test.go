@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/pythonadmission/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
 	"net/http"
 	"net/http/httptest"
 	"os"

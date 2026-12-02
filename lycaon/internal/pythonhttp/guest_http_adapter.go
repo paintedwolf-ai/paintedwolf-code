@@ -1,4 +1,4 @@
-package pythonadmission
+package pythonhttp
 
 import (
 	"context"
@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -19,7 +21,6 @@ import (
 )
 
 var ErrStreamHandleNotFound = errors.New("guest HTTP stream handle not found")
-var ErrMissingObserver = errors.New("operation observer is required")
 
 type GuestHTTPRequest struct {
 	Method        string            `json:"method"`
@@ -32,13 +33,13 @@ type GuestHTTPRequest struct {
 }
 
 type GuestHTTPResponse struct {
-	StatusCode     int               `json:"status_code,omitempty"`
-	Headers        map[string]string `json:"headers,omitempty"`
-	FinalURL       string            `json:"final_url,omitempty"`
-	Redirects      []HTTPRedirectHop `json:"redirects,omitempty"`
-	StreamHandleID string            `json:"stream_handle_id,omitempty"`
-	DecodingError  bool              `json:"decoding_error,omitempty"`
-	Error          string            `json:"error,omitempty"`
+	StatusCode     int                               `json:"status_code,omitempty"`
+	Headers        map[string]string                 `json:"headers,omitempty"`
+	FinalURL       string                            `json:"final_url,omitempty"`
+	Redirects      []pythonadmission.HTTPRedirectHop `json:"redirects,omitempty"`
+	StreamHandleID string                            `json:"stream_handle_id,omitempty"`
+	DecodingError  bool                              `json:"decoding_error,omitempty"`
+	Error          string                            `json:"error,omitempty"`
 }
 
 type GuestHTTPStreamChunk struct {
@@ -62,14 +63,14 @@ type GuestHTTPAdapter struct {
 	authority           HTTPAuthority
 	executionID, callID string
 	observer            pythonruntime.OperationObserver
-	evidence            EvidenceSink
+	evidence            pythonadmission.EvidenceSink
 	latch               *pythonruntime.StopLatch
 	seq                 atomic.Uint64
 	mu                  sync.Mutex
 	streams             map[string]*guestStreamHandle
 }
 
-func NewGuestHTTPAdapter(authority HTTPAuthority, execID, callID string, observer pythonruntime.OperationObserver, evidence EvidenceSink, latch *pythonruntime.StopLatch) *GuestHTTPAdapter {
+func NewGuestHTTPAdapter(authority HTTPAuthority, execID, callID string, observer pythonruntime.OperationObserver, evidence pythonadmission.EvidenceSink, latch *pythonruntime.StopLatch) *GuestHTTPAdapter {
 	if authority.EchoScreen == nil {
 		authority.EchoScreen = &secretcap.EchoScreen{}
 	}
@@ -128,21 +129,40 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		return h.serve(ctx, body)
 	}
 	ex, err := a.performPrepared(ctx, req, opts)
-	rec := HTTPRecord{ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: a.referenceURL(req.URL), FinalURL: a.referenceURL(ex.FinalURL), Redirects: a.redirectHistory(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.SentBodyBytes, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
+	rec := pythonadmission.HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: a.referenceURL(evidenceURL(req.URL)), FinalURL: a.referenceURL(evidenceURL(ex.FinalURL)), Redirects: a.evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.SentBodyBytes, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
 	res := GuestHTTPResponse{}
 	if err != nil {
-		rec.Error = guestTransferError(err)
+		rec.Error = a.authority.EchoScreen.ReferenceEchoes(strings.TrimSpace(guestTransferError(err) + " " + evidenceURL(req.URL)))
 		res.Error = rec.Error
 		var decoding *outboundhttp.DecodingError
 		res.DecodingError = errors.As(err, &decoding)
 		var transport *httpaction.TransportFailure
 		var redirect *outboundhttp.RedirectError
+		if errors.As(err, &transport) {
+			rec.BytesReceived = transport.ResponseBytes
+			rec.BodyComplete = transport.BodyComplete
+		}
+		var progress *outboundhttp.ExchangeError
+		if errors.As(err, &progress) {
+			rec.BytesSent = progress.SentBodyBytes
+			rec.Status = progress.LastStatus
+			rec.Redirects = a.evidenceRedirects(progress.Redirects)
+		}
 		reject := toolrejection.AsToolReject(err)
 		if reject != nil && (!errors.As(err, &transport) || reject.Code != "HTTP_REQUEST_FAILED" || errors.As(err, &redirect)) {
+			rec.Decision = pythonruntime.DecisionStop
+			rec.StopCode = pythonruntime.StopCode(reject.Code)
+			if errors.As(err, &redirect) {
+				rec.Redirects = a.evidenceRedirects(redirect.Hops)
+				if n := len(rec.Redirects); n > 0 {
+					rec.Redirects[n-1].Admitted = false
+					rec.Redirects[n-1].StopCode = rec.StopCode
+				}
+			}
 			position, _ := reject.Data["secret_request_position"].(string)
 			a.latch.Trigger(pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code, SecretRequestPosition: position})
 		}
-		rec.PartialFailure = started
+		rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
 	}
 	a.evidence.RecordHTTP(rec)
 	a.observer.RecordOutcome(ctx, id, pythonruntime.OperationOutcome{Succeeded: err == nil, BytesTransferred: rec.BytesSent + rec.BytesReceived, Error: rec.Error})
@@ -151,10 +171,10 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 	}
 }
 
-func (a *GuestHTTPAdapter) redirectHistory(hops []outboundhttp.Hop) []HTTPRedirectHop {
-	var history []HTTPRedirectHop
+func (a *GuestHTTPAdapter) redirectHistory(hops []outboundhttp.Hop) []pythonadmission.HTTPRedirectHop {
+	var history []pythonadmission.HTTPRedirectHop
 	for _, hop := range hops {
-		history = append(history, HTTPRedirectHop{FromURL: a.referenceURL(hop.URL), ToURL: a.referenceURL(hop.Location), StatusCode: hop.Status, Admitted: true})
+		history = append(history, pythonadmission.HTTPRedirectHop{FromURL: a.referenceURL(hop.URL), ToURL: a.referenceURL(hop.Location), StatusCode: hop.Status, Admitted: true})
 	}
 	return history
 }
@@ -210,4 +230,21 @@ func (a *GuestHTTPAdapter) CloseAll(_ error) {
 	for _, id := range ids {
 		_ = a.CloseStream(id)
 	}
+}
+
+func evidenceURL(text string) string {
+	u, err := url.Parse(text)
+	if err != nil {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
+}
+
+func (a *GuestHTTPAdapter) evidenceRedirects(hops []outboundhttp.Hop) []pythonadmission.HTTPRedirectHop {
+	history := a.redirectHistory(hops)
+	for i := range history {
+		history[i].FromURL = evidenceURL(history[i].FromURL)
+		history[i].ToURL = evidenceURL(history[i].ToURL)
+	}
+	return history
 }

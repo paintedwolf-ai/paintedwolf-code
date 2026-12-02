@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
@@ -476,7 +477,7 @@ type ToolRequest struct {
 	Admission      AdmissionOptions
 
 	// Host-mediated HTTP configuration for requests.Session.
-	HTTP pythonadmission.HTTPAuthority
+	HTTP pythonhttp.HTTPAuthority
 
 	Limits            pythonruntime.ResourceLimits
 	InlineBudgetBytes int
@@ -630,7 +631,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS
 	}
-	guestHTTPAdapter := pythonadmission.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
+	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
 
 	guestCWD := pythonruntime.DefaultGuestWorkspaceMount

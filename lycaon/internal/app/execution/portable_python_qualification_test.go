@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/pythonadmission/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
 	"io"
 	"net"
 	"net/http"
@@ -415,7 +415,7 @@ func checkInstalledApprovalLifecycle(t *testing.T, ctx context.Context) {
 		b, _ := io.ReadAll(r.Body)
 		_, _ = w.Write([]byte("OK:" + string(b)))
 	}))
-	svc1.SetDefaultTLS(pyhttpfixture.Authority(t, srv).TLS)
+	svc1.SetDefaultTLS(pyhttpfixture.TLS(srv))
 	wsDir := t.TempDir()
 
 	waitForPendingLeaseByCall := func(b *pythonadmission.ApprovalBroker, callID string) pythonadmission.ApprovalLease {

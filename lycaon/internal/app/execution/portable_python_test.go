@@ -3,7 +3,7 @@ package execution_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/pythonadmission/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -129,7 +129,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 
 	// Trust the test TLS server's CA on the service's HTTP client while keeping
 	// production TLS enforcement and session egress policy active.
-	svc.SetDefaultTLS(pyhttpfixture.Authority(t, allowedSrv).TLS)
+	svc.SetDefaultTLS(pyhttpfixture.TLS(allowedSrv))
 
 	var resolverCalls atomic.Int32
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {

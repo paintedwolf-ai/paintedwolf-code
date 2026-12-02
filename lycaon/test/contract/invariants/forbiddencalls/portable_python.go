@@ -21,7 +21,7 @@ var portablePython = []invariants.Invariant{
 		//   - internal/portablepython.(*Service).ExecuteTool
 		//   - internal/portablepython.(*GuestHTTPBridgeFS).OpenFile
 		//   - internal/portablepython.(*httpBridgeFile).Read / Seek
-		//   - internal/pythonadmission.(*GuestHTTPAdapter).HandleJSON / ReadStreamChunk
+		//   - internal/pythonhttp.(*GuestHTTPAdapter).HandleJSON / ReadStreamChunk
 		// Approved door (traversal stops here):
 		//   - internal/httpaction.Perform
 		// Staging artifact fetch (pythonruntime.FetchEngineArtifact, image_stage)
@@ -30,7 +30,7 @@ var portablePython = []invariants.Invariant{
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/portablepython", "Service.ExecuteTool"),
 			invariants.Func("internal/portablepython", "NewGuestHTTPBridgeFS"),
-			invariants.Func("internal/pythonadmission", "GuestHTTPAdapter.HandleJSON"),
+			invariants.Func("internal/pythonhttp", "GuestHTTPAdapter.HandleJSON"),
 			invariants.Func("internal/httpaction", "Perform"),
 		},
 		Check: checkPortablePythonGuestHTTP,
@@ -219,7 +219,7 @@ func collectTypeMethods(named *types.Named, bodies map[*types.Func]typedFuncBody
 // so coverage can never silently shrink.
 func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[*types.Func]typedFuncBody) []*types.Func {
 	ppPkg := modulePath + "/internal/portablepython"
-	admPkg := modulePath + "/internal/pythonadmission"
+	admPkg := modulePath + "/internal/pythonhttp"
 
 	seen := make(map[*types.Func]bool)
 	var roots []*types.Func
