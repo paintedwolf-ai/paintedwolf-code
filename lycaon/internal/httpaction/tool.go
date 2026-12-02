@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -70,6 +71,9 @@ type requestSpec struct {
 
 // ExchangeOptions binds transfer limits, transport overrides and managed output.
 type ExchangeOptions struct {
+	// StreamBody consumes the terminal response as it arrives.
+	StreamBody        func(outboundhttp.ResponseHead, io.Reader) error
+	EchoScreen        *secretcap.EchoScreen
 	DecodeManagedBody func([]outboundhttp.Header, []byte, int64) ([]byte, error)
 	Output            *JarOutput
 	finalHop          func(requestSpec)
@@ -113,6 +117,9 @@ type Exchange struct {
 // headers, host_header, body_text or form, auth, redirects, timeout_ms and
 // unix_socket. A transport failure is a *TransportFailure.
 func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.ToolContext, opts ExchangeOptions) (Exchange, error) {
+	if opts.StreamBody != nil && (opts.DecodeManagedBody != nil || opts.Output != nil || opts.Jar != nil || args["cookie_jar"] != nil || args["token_jar"] != nil) {
+		return Exchange{}, invalid(errors.New("streamed responses cannot use a managed body decoder, managed output or a jar"))
+	}
 	if opts.Jar != nil && args["cookie_jar"] != nil {
 		return Exchange{}, invalid(errors.New("choose one cookie store"))
 	}
@@ -405,8 +412,9 @@ func send(
 	var headerDelivery, bodyDelivery *secretcap.PreparedDelivery
 	firstHopSeen := false
 	req := outboundhttp.Request{
-		Class:  egressclass.AgentHTTPRequest,
-		Method: spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
+		StreamBody: opts.streamResponse(),
+		Class:      egressclass.AgentHTTPRequest,
+		Method:     spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
 		Redirects: outboundhttp.RedirectMode(spec.redirects), AllowAddress: allowAddress,
 		UnixSocket:                  spec.socket,
 		SocketBinding:               spec.socketBinding,
