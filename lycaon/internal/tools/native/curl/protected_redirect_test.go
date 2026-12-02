@@ -25,6 +25,8 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 		crossOrigin          bool
 	}{
 		{"same-query", "/example?fixture=" + value, "/example", false},
+		{"headers-only", "/example?fixture=" + value, "/example", false},
+		{"verbose-only", "/example?fixture=" + value, "/example", false},
 		{"other-query", "/example?fixture=" + value, "/example", true},
 		{"encoded", "/example?fixture=%66" + value[1:], "/example", true},
 		{"path", "/example/" + value, "/example/REF", true},
@@ -65,15 +67,22 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 			if origin == "" {
 				origin = a.URL
 			}
-			prepared, _, err := h.prepare("-L", "-i", "-v", "-H", "X-Fixture: "+ref, a.URL+"/start")
+			flags := []string{"-L"}
+			if tc.name != "verbose-only" {
+				flags = append(flags, "-i")
+			}
+			if tc.name != "headers-only" {
+				flags = append(flags, "-v")
+			}
+			prepared, _, err := h.prepare(append(flags, "-H", "X-Fixture: "+ref, a.URL+"/start")...)
 			testutil.FailErr(t, "prepare curl", err)
 			ctx := h.tc
 			ctx.Effects.CanonicalArgs = prepared.Review.Arguments()
 			ctx.Effects.Secrets = f.Resolve(t, ctx.Effects.CanonicalArgs)
 			var output, diagnostic bytes.Buffer
 			result, err := prepared.InvokeOwner(t.Context(), ctx, commandprogram.Streams{Output: &output, Error: &diagnostic})
-			if strings.Contains(output.String()+diagnostic.String(), value) || strings.Contains(output.String()+diagnostic.String(), "%66"+value[1:]) {
-				t.Fatal("raw or verbose output retained the canary")
+			if output.Len() != 0 || diagnostic.String() != "curl: "+a.URL+"/start [HTTP_REQUEST_FAILED]\n" {
+				t.Fatal("refused redirect must emit only the original target and stop code on stderr")
 			}
 			reject := toolrejection.AsToolReject(err)
 			if initial.Load() != 1 || followed.Load() != 0 || result.StopCode != "HTTP_REQUEST_FAILED" || reject == nil {
