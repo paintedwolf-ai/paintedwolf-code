@@ -208,7 +208,10 @@ print "READY\n";
 while (my @ready = $sel->can_read()) {
     for my $srv (@ready) {
         my $client = $srv->accept() or next;
+        $client->autoflush(1);
         print $client "OK:$tag\n";
+        my $buf;
+        sysread($client, $buf, 1);
         close $client;
     }
 }
