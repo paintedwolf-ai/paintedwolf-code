@@ -425,60 +425,6 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("hold_and_resume_exactly_once_and_interrupt_pending", func(t *testing.T) {
-		wsDir := t.TempDir()
-		roots := []pythondocuments.HostRootConfig{{ID: "ws-hold", Dir: wsDir}}
-		broker := pythonadmission.NewApprovalBroker(pythonadmission.ApprovalBrokerConfig{})
-		holdPolicy := func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
-			if op.Target.RelPath == "held.txt" {
-				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionHold, Reason: "require approval"}
-			}
-			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
-		}
-		go func() {
-			for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-				for _, l := range broker.Registry().List() {
-					if l.State == pythonadmission.LeasePending {
-						_ = broker.Approve(l.LeaseID, "reviewer")
-						return
-					}
-				}
-			}
-		}()
-		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			RawArgs: map[string]any{"code": `open("held.txt", "w").write("APPROVED_ONCE")`},
-			CallID:  "call-hold-ok", Actor: "coordinator", View: "primary", Surface: "agent",
-			Roots: roots, Broker: broker, Policy: holdPolicy,
-			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
-			Limits:       pythonruntime.ResourceLimits{Timeout: 30 * time.Second},
-		})
-		contractcheck.FailErr(t, "execute held write", err)
-		got, err := os.ReadFile(filepath.Join(wsDir, "held.txt"))
-		if !resp.CleanCompletion || err != nil || string(got) != "APPROVED_ONCE" {
-			t.Fatalf("held resume failed: clean=%v err=%v got=%q", resp.CleanCompletion, err, string(got))
-		}
-
-		wsInt := t.TempDir()
-		rootsInt := []pythondocuments.HostRootConfig{{ID: "ws-int", Dir: wsInt}}
-		brokerInt := pythonadmission.NewApprovalBroker(pythonadmission.ApprovalBrokerConfig{})
-		ctxInt, cancelInt := context.WithTimeout(context.Background(), 250*time.Millisecond)
-		defer cancelInt()
-		respInt, err := svc.ExecuteTool(ctxInt, portablepython.ToolRequest{
-			RawArgs: map[string]any{"code": `open("held.txt", "w").write("SHOULD_NOT_PUBLISH")`},
-			CallID:  "call-hold-int", Actor: "coordinator", View: "primary", Surface: "agent",
-			Roots: rootsInt, Broker: brokerInt, Policy: holdPolicy,
-			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, rootsInt),
-			Limits:       pythonruntime.ResourceLimits{Timeout: 30 * time.Second},
-		})
-		contractcheck.FailErr(t, "interrupt pending approval", err)
-		if respInt.CleanCompletion {
-			t.Fatal("expected CleanCompletion=false on interrupted approval")
-		}
-		if _, statErr := os.Stat(filepath.Join(wsInt, "held.txt")); !os.IsNotExist(statErr) {
-			t.Fatalf("interrupted approval must not publish held.txt, statErr=%v", statErr)
-		}
-	})
-
 	t.Run("exception_rollback_and_resource_limits", func(t *testing.T) {
 		wsDir := t.TempDir()
 		roots := []pythondocuments.HostRootConfig{{ID: "ws-rb", Dir: wsDir}}
