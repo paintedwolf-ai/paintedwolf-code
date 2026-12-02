@@ -87,19 +87,6 @@ func Capture(path string) (*Lease, error) {
 	return registerReference(ref), nil
 }
 
-// CaptureOwned retains a destination and verifies the listener's audit token
-// on every connection instead of pinning the first observed peer.
-func CaptureOwned(path string, allowPeer func([8]uint32) bool, onRefusal func(*PeerRefusalError)) (*Lease, error) {
-	ref, err := Open(path)
-	if err != nil {
-		return nil, err
-	}
-	ref.verify = newOwnedPeerCheck(allowPeer)
-	ref.verifyPerConnection = true
-	ref.onPeerRefusal = onRefusal
-	return registerReference(ref), nil
-}
-
 func registerReference(ref *Reference) *Lease {
 	var nonce [32]byte
 	rand.Read(nonce[:])

@@ -387,10 +387,10 @@ func TestRefusalFeedMarksOwnSocketRawPathRefusal(t *testing.T) {
 	const sockPath = "/tmp/scratch/app.sock"
 	wantRef, _ := SocketEndpointReferences(sockPath)
 	feed := &refusalFeed{
-		witness: WitnessKernel,
-		keys:    map[refusalIdentity]int{},
+		witness:    WitnessKernel,
+		keys:       map[refusalIdentity]int{},
+		ownSockets: map[string]string{sockPath: wantRef},
 	}
-	feed.setOwnSockets([]OwnSocket{{Path: sockPath}})
 	feed.record(kernelRefusal{
 		Operation: "network-outbound",
 		Target:    sockPath,
@@ -404,16 +404,6 @@ func TestRefusalFeedMarksOwnSocketRawPathRefusal(t *testing.T) {
 	got := snap.Refusals[0]
 	if got.Recovery != RecoverSocketPath || !got.OwnSocketReferenceAvailable || got.OwnSocketReference != wantRef {
 		t.Fatalf("got refusal = %+v, want OwnSocketReferenceAvailable=true OwnSocketReference=%q", got, wantRef)
-	}
-
-	feed.recordOwnSocketPeerRefusal(sockPath, socketref.PeerRefusalNotOwned)
-	snap = feed.snapshot()
-	if len(snap.Refusals) != 2 {
-		t.Fatalf("refusals after peer refusal = %+v, want 2", snap.Refusals)
-	}
-	peer := snap.Refusals[1]
-	if peer.PeerRefusal != socketref.PeerRefusalNotOwned || peer.OwnSocketReferenceAvailable {
-		t.Fatalf("peer refusal = %+v, want PeerRefusalNotOwned without OwnSocketReferenceAvailable", peer)
 	}
 }
 

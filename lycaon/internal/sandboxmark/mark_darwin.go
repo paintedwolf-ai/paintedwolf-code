@@ -136,6 +136,80 @@ var current struct {
 	dir string
 }
 
+var liveLaunchMarks = struct {
+	mu      sync.RWMutex
+	byDir   map[string]Owner
+	byOwner map[Owner]map[string]struct{}
+}{
+	byDir:   make(map[string]Owner),
+	byOwner: make(map[Owner]map[string]struct{}),
+}
+
+// RegisterLaunch associates a live launch mark with its owning project and chat.
+func RegisterLaunch(owner Owner, mark Launch) {
+	if mark.dir == "" || owner.ProjectID == "" || owner.ChatID == "" {
+		return
+	}
+	liveLaunchMarks.mu.Lock()
+	defer liveLaunchMarks.mu.Unlock()
+	if prev, ok := liveLaunchMarks.byDir[mark.dir]; ok && prev != owner {
+		delete(liveLaunchMarks.byOwner[prev], mark.dir)
+		if len(liveLaunchMarks.byOwner[prev]) == 0 {
+			delete(liveLaunchMarks.byOwner, prev)
+		}
+	}
+	liveLaunchMarks.byDir[mark.dir] = owner
+	dirs := liveLaunchMarks.byOwner[owner]
+	if dirs == nil {
+		dirs = make(map[string]struct{})
+		liveLaunchMarks.byOwner[owner] = dirs
+	}
+	dirs[mark.dir] = struct{}{}
+}
+
+// UnregisterLaunch removes a launch mark from the live chat index without
+// deleting its marker files.
+func UnregisterLaunch(mark Launch) {
+	unregisterMarkDir(mark.dir)
+}
+
+// LiveMarks returns the active launch mark directories owned by owner.
+func LiveMarks(owner Owner) []string {
+	if owner.ProjectID == "" || owner.ChatID == "" {
+		return nil
+	}
+	liveLaunchMarks.mu.RLock()
+	dirs := liveLaunchMarks.byOwner[owner]
+	if len(dirs) == 0 {
+		liveLaunchMarks.mu.RUnlock()
+		return nil
+	}
+	out := make([]string, 0, len(dirs))
+	for dir := range dirs {
+		out = append(out, dir)
+	}
+	liveLaunchMarks.mu.RUnlock()
+	sort.Strings(out)
+	return out
+}
+
+func unregisterMarkDir(dir string) {
+	if dir == "" {
+		return
+	}
+	liveLaunchMarks.mu.Lock()
+	defer liveLaunchMarks.mu.Unlock()
+	owner, ok := liveLaunchMarks.byDir[dir]
+	if !ok {
+		return
+	}
+	delete(liveLaunchMarks.byDir, dir)
+	delete(liveLaunchMarks.byOwner[owner], dir)
+	if len(liveLaunchMarks.byOwner[owner]) == 0 {
+		delete(liveLaunchMarks.byOwner, owner)
+	}
+}
+
 // OwnPath is the marker every profile admits, or empty while no mark is enabled.
 func OwnPath() string {
 	current.mu.Lock()

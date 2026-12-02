@@ -5,11 +5,13 @@ package confine
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 // renderProfile is the Seatbelt profile on this platform, ending with the
@@ -48,4 +50,144 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 		return ClassifyExecError(resolved, err)
 	}
 	return nil
+}
+
+func ownSocketAllowedDirs(c Confinement) []string {
+	var dirs []string
+	if c.Workspaces.SessionScratch != "" {
+		if root := fspath.CanonicalPath(c.Workspaces.SessionScratch); root != "" && filepath.IsAbs(root) && filepath.Dir(root) != root {
+			dirs = append(dirs, root)
+		}
+	}
+	for _, root := range reviewedSocketDirectories(c) {
+		if !slices.Contains(dirs, root) {
+			dirs = append(dirs, root)
+		}
+	}
+	return dirs
+}
+
+func (l *ActionLease) bindOwnSockets(c *Confinement) {
+	if c == nil || c.HostExecution {
+		return
+	}
+	owner := sandboxmark.Owner{
+		ProjectID: c.sessionSocketOwner.projectID,
+		ChatID:    c.sessionSocketOwner.chatID,
+	}
+	if owner.ProjectID == "" || owner.ChatID == "" {
+		return
+	}
+	allowedDirs := ownSocketAllowedDirs(*c)
+	if len(allowedDirs) == 0 {
+		return
+	}
+	candidates := sandboxmark.ListeningUnixSockets(owner)
+	if len(candidates) == 0 {
+		return
+	}
+	allowPeer := func(token [8]uint32) bool {
+		return sandboxmark.AuditTokenMatchesOwner(token, owner)
+	}
+	seen := make(map[string]struct{}, len(candidates))
+	var ownSockets []OwnSocket
+	for _, raw := range candidates {
+		canonical := fspath.CanonicalPath(raw)
+		if canonical == "" || !filepath.IsAbs(canonical) || socketPathSyntaxReason(canonical) != "" {
+			continue
+		}
+		if _, dup := seen[canonical]; dup {
+			continue
+		}
+		dir := filepath.Dir(canonical)
+		if !slices.ContainsFunc(allowedDirs, func(root string) bool { return PathAtOrUnder(dir, root) }) {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		sockPath := canonical
+		onRefusal := func(peerErr *socketref.PeerRefusalError) {
+			if l.refusals != nil && peerErr != nil {
+				l.refusals.recordOwnSocketPeerRefusal(sockPath, peerErr.Reason)
+			}
+		}
+		leaseOwner, err := socketref.CaptureOwned(sockPath, allowPeer, onRefusal)
+		if err != nil {
+			continue
+		}
+		streamEndpoint, err := leaseOwner.Endpoint("unix")
+		if err != nil {
+			leaseOwner.Close()
+			continue
+		}
+		dgramEndpoint, err := leaseOwner.Endpoint("unixgram")
+		if err != nil {
+			leaseOwner.Close()
+			continue
+		}
+		if c.socketEndpoints == nil {
+			c.socketEndpoints = make(map[string]string)
+		}
+		binding := leaseOwner.Binding()
+		c.socketEndpoints[socketEndpointKey(binding, "unix")] = streamEndpoint
+		c.socketEndpoints[socketEndpointKey(binding, "unixgram")] = dgramEndpoint
+		l.socketOwners = append(l.socketOwners, leaseOwner)
+		ownSockets = append(ownSockets, OwnSocket{Path: sockPath, Binding: binding})
+	}
+	c.OwnSockets = ownSockets
+	if l.refusals != nil && len(ownSockets) > 0 {
+		l.refusals.setOwnSockets(ownSockets)
+	}
+}
+
+func (f *refusalFeed) setOwnSockets(own []OwnSocket) {
+	if f == nil || len(own) == 0 {
+		return
+	}
+	refs := make(map[string]string, len(own))
+	for _, s := range own {
+		if ref, _ := SocketEndpointReferences(s.Path); ref != "" {
+			refs[s.Path] = ref
+		}
+	}
+	f.mu.Lock()
+	f.ownSockets = refs
+	f.mu.Unlock()
+}
+
+func (f *refusalFeed) recordOwnSocketPeerRefusal(path string, reason socketref.PeerRefusalReason) {
+	if f == nil || path == "" || reason == "" {
+		return
+	}
+	key := refusalIdentity{operation: "network-outbound", target: path, peerRefusal: reason}
+	f.mu.Lock()
+	if i, seen := f.keys[key]; seen {
+		if i >= 0 {
+			f.refusals[i].Count++
+		}
+		f.mu.Unlock()
+		return
+	}
+	if len(f.refusals) >= maxActionRefusals {
+		if len(f.keys) < maxActionRefusals+maxOmittedRefusalKeys {
+			f.keys[key] = -1
+			f.omitted++
+		}
+		f.mu.Unlock()
+		return
+	}
+	refusal := SandboxRefusal{
+		Operation:   "network-outbound",
+		Target:      path,
+		Count:       1,
+		Recovery:    RecoverSocketPath,
+		Grant:       path,
+		PeerRefusal: reason,
+	}
+	f.keys[key] = len(f.refusals)
+	f.refusals = append(f.refusals, refusal)
+	listeners := append([]func(){}, f.listeners...)
+	f.mu.Unlock()
+	for _, listen := range listeners {
+		listen()
+	}
 }
