@@ -127,46 +127,58 @@ def _pw_install_http_bridge(bridge_path):
 
     def _patch_requests(req_mod):
         from requests.adapters import BaseAdapter
-        from requests.exceptions import RequestException
+        from requests.exceptions import ContentDecodingError, RequestException
         from requests.models import Response
         from requests.structures import CaseInsensitiveDict
         from requests.utils import get_encoding_from_headers
 
+        def _bridge_error(result):
+            message = result.get("error") or result.get("stop_code")
+            if message:
+                if result.get("decoding_error"):
+                    return ContentDecodingError(message)
+                return RequestException(message)
+
         class _PWStreamRaw(io.RawIOBase):
             def __init__(self, handle_id):
                 self._handle_id = handle_id
-                self._buf = bytearray()
                 self._eof = False
+                self._error = None
 
             def readable(self):
                 return True
 
+            def read1(self, size=-1):
+                if self._error:
+                    raise self._error
+                if self._eof or size == 0:
+                    return b""
+                count = 32768 if size is None or size < 0 else min(size, 32768)
+                res = _call_bridge({"action": "read_chunk", "stream_handle_id": self._handle_id, "max_bytes": count})
+                data = base64.b64decode(res.get("data_base64", ""))
+                self._eof = res.get("eof", False)
+                self._error = _bridge_error(res)
+                if self._error and not data:
+                    raise self._error
+                return data
+
+            def stream(self, amt=32768, decode_content=True):
+                while True:
+                    data = self.read1(amt)
+                    if not data:
+                        return
+                    yield data
+
             def read(self, size=-1):
                 if size is None or size < 0:
-                    chunks = []
-                    if self._buf:
-                        chunks.append(bytes(self._buf))
-                        self._buf.clear()
-                    while not self._eof:
-                        res = _call_bridge({"action": "read_chunk", "stream_handle_id": self._handle_id, "max_bytes": 32768})
-                        if res.get("error"):
-                            raise RequestException(res["error"])
-                        if res.get("data_base64"):
-                            chunks.append(base64.b64decode(res["data_base64"]))
-                        if res.get("eof"):
-                            self._eof = True
-                    return b"".join(chunks)
-                while len(self._buf) < size and not self._eof:
-                    res = _call_bridge({"action": "read_chunk", "stream_handle_id": self._handle_id, "max_bytes": max(size - len(self._buf), 4096)})
-                    if res.get("error"):
-                        raise RequestException(res["error"])
-                    if res.get("data_base64"):
-                        self._buf.extend(base64.b64decode(res["data_base64"]))
-                    if res.get("eof"):
-                        self._eof = True
-                out = bytes(self._buf[:size])
-                del self._buf[:size]
-                return out
+                    return b"".join(self.stream())
+                data = bytearray()
+                while len(data) < size:
+                    chunk = self.read1(size - len(data))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                return bytes(data)
 
             def close(self):
                 if not self.closed:
@@ -183,17 +195,15 @@ def _pw_install_http_bridge(bridge_path):
                     "url": request.url,
                     "headers": {k: str(v) for k, v in (request.headers or {}).items()},
                     "stream": bool(stream),
+                    "redirects": "safe" if getattr(request, "_pw_follow_redirects", True) else "none",
                 }
                 if request.body is not None:
                     if isinstance(request.body, bytes):
                         raw_body = request.body
                     elif isinstance(request.body, str):
                         raw_body = request.body.encode("utf-8")
-                    elif hasattr(request.body, "read"):
-                        b = request.body.read()
-                        raw_body = b.encode("utf-8") if isinstance(b, str) else b
                     else:
-                        raw_body = bytes(request.body)
+                        raise RequestException("Streamed upload bodies are not supported. Pass the body as bytes.")
                     if raw_body:
                         payload["body_base64"] = base64.b64encode(raw_body).decode("ascii")
                 if isinstance(timeout, (int, float)) and timeout > 0:
@@ -204,8 +214,9 @@ def _pw_install_http_bridge(bridge_path):
                         payload["timeout_ms"] = int(max(vals) * 1000)
 
                 resp_data = _call_bridge(payload)
-                if resp_data.get("stop_code") or resp_data.get("error"):
-                    raise RequestException(resp_data.get("error") or resp_data.get("stop_code"))
+                error = _bridge_error(resp_data)
+                if error:
+                    raise error
 
                 resp = Response()
                 resp.status_code = int(resp_data.get("status_code") or 0)
@@ -224,7 +235,7 @@ def _pw_install_http_bridge(bridge_path):
                     history.append(h)
                 resp.history = history
 
-                if stream and resp_data.get("stream_handle_id"):
+                if resp_data.get("stream_handle_id"):
                     resp.raw = _PWStreamRaw(resp_data["stream_handle_id"])
                     resp._content = False
                     resp._content_consumed = False
@@ -246,7 +257,15 @@ def _pw_install_http_bridge(bridge_path):
             self.mount("http://", adapter)
             self.mount("https://", adapter)
 
+        _orig_send = req_mod.Session.send
+
+        def _pw_send(self, request, **kwargs):
+            request._pw_follow_redirects = kwargs.get("allow_redirects", True)
+            kwargs["allow_redirects"] = False
+            return _orig_send(self, request, **kwargs)
+
         req_mod.Session.__init__ = _pw_session_init
+        req_mod.Session.send = _pw_send
 
     def _pw_import(name, globals=None, locals=None, fromlist=(), level=0):
         mod = _orig_import(name, globals, locals, fromlist, level)

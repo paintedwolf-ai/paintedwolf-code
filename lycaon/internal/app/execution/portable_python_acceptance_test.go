@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/pythonadmission/pyhttpfixture"
 	"io"
 	"io/fs"
 	"net/http"
@@ -498,7 +499,7 @@ func checkInstalledHeldApprovals(t *testing.T, ctx context.Context, rt execution
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; r = requests.post(sys.argv[1], data="payload-1"); print(r.text)`,
 		Args:        []string{srv.URL + "/hold-ok"},
-		HTTP:        portablepython.HTTPRequestOptions{Client: srv.Client()},
+		HTTP:        pyhttpfixture.Authority(t, srv),
 		Broker:      broker,
 		Policy:      holdPolicy,
 	})
@@ -528,7 +529,7 @@ func checkInstalledHeldApprovals(t *testing.T, ctx context.Context, rt execution
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; requests.post(sys.argv[1], data="payload-2")`,
 		Args:        []string{srv.URL + "/hold-deny"},
-		HTTP:        portablepython.HTTPRequestOptions{Client: srv.Client()},
+		HTTP:        pyhttpfixture.Authority(t, srv),
 		Broker:      broker,
 		Policy:      holdPolicy,
 	})

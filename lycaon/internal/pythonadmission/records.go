@@ -53,6 +53,7 @@ type HTTPRecord struct {
 	Status         int               `json:"status,omitempty"`
 	BytesSent      int64             `json:"bytes_sent,omitempty"`
 	BytesReceived  int64             `json:"bytes_received,omitempty"`
+	BodyComplete   bool              `json:"body_complete"`
 	PartialFailure bool              `json:"partial_failure,omitempty"`
 	Error          string            `json:"error,omitempty"`
 	RecordedAt     time.Time         `json:"recorded_at"`

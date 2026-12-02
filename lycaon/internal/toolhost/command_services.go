@@ -334,6 +334,11 @@ func (r *CommandServices) RecoverProgramPublications(ctx context.Context, output
 func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 	if programs := r.programs(); programs != nil {
 		programs.Executor = executor
+		if r.pythonRunner != nil {
+			r.pythonRunner.mu.Lock()
+			r.pythonRunner.http.ReviewLoopback = executor.Capabilities.ReviewHTTPPort
+			r.pythonRunner.mu.Unlock()
+		}
 		executor.SetProgramEntry("command", command.CaptureInvocation)
 		executor.SetProgramEntry("verify", nil)
 		for _, tool := range formTools {
