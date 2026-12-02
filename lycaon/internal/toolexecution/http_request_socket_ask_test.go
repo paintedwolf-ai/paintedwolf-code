@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -92,6 +93,9 @@ func TestHTTPRequestUnixSocketAsksForExactSocketAuthority(t *testing.T) {
 // plan card before execution.
 func TestOwnSocketCommandUsesZeroCardsWhileOtherChatSocketRequestsReviewCard(t *testing.T) {
 	setSocketReferenceState(t)
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
 	stageApprovals(t, settings.ApprovalEffectAsk)
 	dir, err := os.MkdirTemp("/tmp", "lyc-own-") //nolint:usetesting // Socket paths must stay short.
 	testutil.FailErr(t, "mkdir socket dir", err)
