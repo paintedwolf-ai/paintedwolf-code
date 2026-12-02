@@ -133,18 +133,8 @@ loop:
 		}
 		setup.sess = sess
 		in.ToolCtx = authority.toolContext(baseToolCtx)
-		sentBeforeCall, err := l.Inbox.takeUserSend(ctx, id, st, &userPrompt)
+		sentBeforeCall, err := l.Inbox.takeTurnInput(ctx, id, st, &userPrompt)
 		if err != nil {
-			return nil, err
-		}
-		if sentBeforeCall && st.output.portable != nil {
-			// A new human instruction supersedes the pending model-authored plan.
-			st.output.portable = nil
-		}
-		if err := l.Inbox.takePolicyFeedback(ctx, id, st); err != nil {
-			return nil, err
-		}
-		if err := l.Inbox.takePhaseGuidance(ctx, id, st); err != nil {
 			return nil, err
 		}
 		modeUpgraded := l.Context.observeModeUpgrade(sess, id, previous, authority.Mode, st.history)
@@ -277,6 +267,20 @@ loop:
 
 	closeoutCtx := hostctx.WithRoundMode(ctx, id, sess.Mode)
 	return l.finalizePromptLoopRun(closeoutCtx, sess, id, profileID, userPrompt, maxIter, closeoutNudgeSent, loopExit, in, st)
+}
+
+func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoopTurnState, userPrompt *string) (bool, error) {
+	sent, err := l.takeUserSend(ctx, id, st, userPrompt)
+	if err != nil {
+		return false, err
+	}
+	if sent {
+		st.output.portable = nil
+	}
+	if err := l.takePolicyFeedback(ctx, id, st); err != nil {
+		return sent, err
+	}
+	return sent, l.takePhaseGuidance(ctx, id, st)
 }
 
 func (l *turnInbox) takeUserSend(

@@ -416,7 +416,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		if st.portableRecovery() != nil {
 			return collected.completion, nil, collectErr
 		}
-		if !overflowRecovered && st.portableRecovery() == nil {
+		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(collectErr); ok && tooSmall != nil {
 				suppressCallFailed = true
 				history = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, surfaceID, callProvider, callModel, transcriptEstimate, tooSmall)
@@ -456,24 +456,8 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if err := l.recordUsage(ctx, sess, llmCallID, providerID, model, req, completion); err != nil {
 		slog.WarnContext(ctx, "record llm call usage", "call_id", llmCallID, "error", err)
 	}
-	outputGateStarted := time.Now()
-	reject, blocked := l.Closeout.evaluateContentAnchor(contentOutputReach(ctx, st, req), sess, oar.AnchorContentOutput, oar.ContentObservation{Segments: oarModelOutputSegments(completion.Content), TextAction: response.TextAction}, "", nil)
-	slog.InfoContext(ctx, "model output gate", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(outputGateStarted).Milliseconds(), "blocked", blocked, "selected_text_protocol", req.ToolProtocol, "text_action_tools", response.TextAction.Tools)
-	if st != nil {
-		st.output.rejection = nil
-		if !blocked {
-			st.output.recovery.Accepted()
-		}
-	}
-	if blocked {
-		if st != nil && st.portableRecovery() != nil {
-			return nil, nil, st.portableRecovery().failure
-		}
-		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != "TOOL_ACTION_IN_TEXT" {
-			return nil, nil, reject
-		}
-		st.output.rejection = reject
-		st.output.recoveryAdmitted = true
+	if stop, gateErr := l.checkModelOutput(ctx, sess, st, req, response, llmCallID, sessionID); stop {
+		return nil, nil, gateErr
 	}
 	if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
 		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
@@ -507,6 +491,29 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	completion.ProviderID = providerID
 	completion.Model = model
 	return completion, tokens, nil
+}
+
+func (l *modelTurn) checkModelOutput(ctx context.Context, sess *api.Session, st *promptLoopTurnState, req modelcall.CompletionRequest, response *llm.ToolResponse, llmCallID, sessionID string) (bool, error) {
+	outputGateStarted := time.Now()
+	reject, blocked := l.Closeout.evaluateContentAnchor(contentOutputReach(ctx, st, req), sess, oar.AnchorContentOutput, oar.ContentObservation{Segments: oarModelOutputSegments(response.Completion.Content), TextAction: response.TextAction}, "", nil)
+	slog.InfoContext(ctx, "model output gate", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(outputGateStarted).Milliseconds(), "blocked", blocked, "selected_text_protocol", req.ToolProtocol, "text_action_tools", response.TextAction.Tools)
+	if st != nil {
+		st.output.rejection = nil
+		if !blocked {
+			st.output.recovery.Accepted()
+		}
+	}
+	if blocked {
+		if st != nil && st.portableRecovery() != nil {
+			return true, st.portableRecovery().failure
+		}
+		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != "TOOL_ACTION_IN_TEXT" {
+			return true, reject
+		}
+		st.output.rejection = reject
+		st.output.recoveryAdmitted = true
+	}
+	return false, nil
 }
 
 func (l *modelTurn) streamCallFailedFunc(
