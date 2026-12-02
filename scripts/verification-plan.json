@@ -1,7 +1,4 @@
 {
-  "go_test_selectors": {
-    "portable-python-managed-secrets": "^(TestPython|TestManagedVariableCurlAndPython|TestCommandCurl(CodedEmpty|RefusesProtectedRedirect))"
-  },
   "groups": {
     "default": [
       "check-fast"
@@ -135,6 +132,9 @@
       ]
     },
     "test:wiring": {
+      "named_selectors": {
+        "portable-python-managed-secrets": "^(TestPython|TestManagedVariableCurlAndPython|TestCommandCurl(CodedEmpty|RefusesProtectedRedirect))"
+      },
       "options": [],
       "packages": [
         "./test/wiring/..."
