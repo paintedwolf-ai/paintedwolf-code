@@ -184,10 +184,21 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 			rec.Status = progress.LastStatus
 			rec.Redirects = evidenceRedirects(progress.Redirects)
 		}
+		var redirect *outboundhttp.RedirectError
+		if errors.As(err, &redirect) && len(redirect.Hops) > 0 {
+			rec.Redirects = evidenceRedirects(redirect.Hops)
+			if progress != nil && len(rec.Redirects) >= progress.RequestsStarted {
+				rec.Redirects[len(rec.Redirects)-1].Admitted = false
+			}
+		}
 		reject := toolrejection.AsToolReject(err)
 		if reject != nil && transport == nil {
 			rec.Decision = pythonruntime.DecisionStop
 			rec.StopCode = pythonruntime.StopCode(reject.Code)
+			if n := len(rec.Redirects); n > 0 && progress != nil && n >= progress.RequestsStarted {
+				rec.Redirects[n-1].Admitted = false
+				rec.Redirects[n-1].StopCode = rec.StopCode
+			}
 			port, _ := reject.Data["port"].(uint16)
 			controlledHeader, _ := reject.Data["controlled_header"].(string)
 			a.latch.Trigger(pythonruntime.TerminalStop{Port: port, ControlledHeader: controlledHeader, OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code})
