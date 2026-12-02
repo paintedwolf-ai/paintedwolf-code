@@ -168,7 +168,12 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 			if len(refs) > 0 {
 				hops, _ = reject.Data["redirects"].([]any)
 			}
-			a.latch.Trigger(pythonruntime.TerminalStop{Port: port, ControlledHeader: controlledHeader, Redirects: hops, OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code, SecretRequestPosition: position, RedirectSecretReferences: refs})
+			destination := rec.URL
+			if len(rec.Redirects) > 0 {
+				destination = rec.Redirects[len(rec.Redirects)-1].ToURL
+			}
+			reason := strings.TrimSpace(reject.Code + " " + destination)
+			a.latch.Trigger(pythonruntime.TerminalStop{Port: port, ControlledHeader: controlledHeader, Redirects: hops, OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reason, SecretRequestPosition: position, RedirectSecretReferences: refs})
 		}
 		rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
 	}

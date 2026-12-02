@@ -80,7 +80,7 @@ print("screened-location")`
 		}
 		wantURL, _, _ = strings.Cut(wantURL, "?")
 		wantURL = strings.ReplaceAll(wantURL, sinkSentinel, ref)
-		if !slices.Equal(result.Stop.RedirectSecretReferences, []string{ref}) || len(result.Stop.Redirects) != 1 {
+		if result.Stop.Reason != "HTTP_REQUEST_FAILED "+wantURL || !slices.Equal(result.Stop.RedirectSecretReferences, []string{ref}) || len(result.Stop.Redirects) != 1 {
 			t.Fatal("missing protected redirect facts")
 		}
 		hop, ok := result.Stop.Redirects[0].(map[string]any)
