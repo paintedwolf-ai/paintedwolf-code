@@ -91,3 +91,30 @@ func TestEchoScreenLongRun(t *testing.T) {
 		t.Fatal("allocations grow with body length")
 	}
 }
+
+func TestEchoScreenEncodedSegments(t *testing.T) {
+	// Adjacent standard and URL-safe encodings may each end in a partial
+	// quantum. Check decoded output as well as direct spellings.
+	raw := make([]byte, 24)
+	for i := range raw {
+		raw[i] = byte(251 + i%5)
+	}
+	for size := 4; size <= len(raw); size++ {
+		value := string(raw[:size])
+		var screen EchoScreen
+		screen.Add(&Resolution{values: map[string]resolvedValue{echoID: {value: value}}})
+		for offset := 0; offset < 3; offset++ {
+			payload := strings.Repeat("x", offset) + value
+			for _, encoding := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+				segment := encoding.EncodeToString([]byte(payload))
+				for _, suffix := range []string{"--", "//", "_/", "+-"} {
+					input := segment + suffix
+					out := readEcho(t, &screen, strings.NewReader(input))
+					if outputHoldsEcho(out, value) {
+						t.Fatalf("encoded segment remained at size %d, alignment %d", size, offset)
+					}
+				}
+			}
+		}
+	}
+}
