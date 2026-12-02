@@ -16,7 +16,7 @@ import (
 )
 
 func TestPythonAndCurlResponseCodings(t *testing.T) {
-	for _, coding := range []string{"gzip", "deflate", "br", "head"} {
+	for _, coding := range []string{"gzip", "deflate", "br", "head", "repeated"} {
 		t.Run(coding, func(t *testing.T) {
 			run, _ := newSecretSinkRun(t)
 			if run.h.Commands.PortablePython() == nil {
@@ -30,6 +30,18 @@ func TestPythonAndCurlResponseCodings(t *testing.T) {
 						t.Error("expected HEAD")
 					}
 					w.Header().Set("Content-Length", "99999999999")
+					return
+				}
+				if coding == "repeated" {
+					w.Header().Add("Set-Cookie", "z=first")
+					w.Header().Add("Set-Cookie", "a=second")
+					w.Header().Add("Content-Encoding", "gzip")
+					w.Header().Add("Content-Encoding", "deflate")
+					outer := zlib.NewWriter(w)
+					inner := gzip.NewWriter(outer)
+					io.WriteString(inner, "decoded")
+					inner.Close()
+					outer.Close()
 					return
 				}
 				w.Header().Set("Content-Encoding", coding)
@@ -58,6 +70,9 @@ func TestPythonAndCurlResponseCodings(t *testing.T) {
 			case "head":
 				code += "r=requests.head(url); assert r.status_code==200 and r.content==b''"
 				flags = "-I"
+				wantHits = 2
+			case "repeated":
+				code += "r=requests.get(url); assert r.headers['Set-Cookie']=='z=first, a=second' and r.headers['Content-Encoding']=='gzip, deflate' and r.text=='decoded'"
 				wantHits = 2
 			case "br":
 				code += "try:\n requests.get(url)\nexcept requests.exceptions.ContentDecodingError:\n pass\nelse:\n raise AssertionError('unsupported response returned')"

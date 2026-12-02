@@ -44,7 +44,11 @@ func (e *Capabilities) preflightLoopbackConnectCapability(
 // prepares its request. Only this request inherits the returned port authority.
 func (e *Capabilities) ReviewHTTPPort(ctx context.Context, tc tools.ToolContext, args map[string]any, port uint16) (tools.ToolContext, error) {
 	tc.Invocation.Contract.SecretReferenceSurface = toolcontract.SecretSurfaceHTTPRequest
-	result, err := e.reviewLoopbackPorts(ctx, "http_request", args, tc, []uint16{port})
+	tool := tc.Invocation.EntryTool
+	if tool == "" {
+		tool = tc.Invocation.ToolName
+	}
+	result, err := e.reviewLoopbackPorts(ctx, tool, args, tc, []uint16{port})
 	if err != nil {
 		return tc, err
 	}

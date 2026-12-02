@@ -56,12 +56,17 @@ func (a *GuestHTTPAdapter) referenceURL(raw string) string {
 
 func (a *GuestHTTPAdapter) responseHead(id string, head outboundhttp.ResponseHead) GuestHTTPResponse {
 	result := GuestHTTPResponse{StreamHandleID: id, StatusCode: head.Status, FinalURL: a.referenceURL(head.FinalURL), Headers: map[string]string{}, Redirects: a.redirectHistory(head.Redirects)}
+	values := map[string][]string{}
 	for _, h := range head.Headers {
 		value := a.authority.EchoScreen.ReferenceEchoes(h.Value)
 		if strings.EqualFold(h.Name, "Location") {
 			value = a.referenceURL(h.Value)
 		}
-		result.Headers[a.authority.EchoScreen.ReferenceEchoes(h.Name)] = value
+		name := a.authority.EchoScreen.ReferenceEchoes(h.Name)
+		values[name] = append(values[name], value)
+	}
+	for name, group := range values {
+		result.Headers[name] = strings.Join(group, ", ")
 	}
 	return result
 }
