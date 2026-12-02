@@ -243,3 +243,26 @@ assert requests.get(url+'/credentials',auth=('admin','fixture'),headers={'Cookie
 		t.Fatalf("hits=%d stop=%v", hits.Load(), resp.Stop)
 	}
 }
+
+func TestNativeGuestConnectionFailureAndEmptyStatus(t *testing.T) {
+	svc := newRealPortablePythonService(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/absent":
+			w.WriteHeader(http.StatusNoContent)
+		case "/cached":
+			w.Header().Set("Content-Length", "99999999999")
+			w.WriteHeader(http.StatusNotModified)
+		}
+	}))
+	runStreamingScript(t, svc, server, `for path,status in [('/absent',204),('/cached',304)]:
+ r=requests.get(url+path,stream=True)
+ assert r.status_code==status and r.raw.read()==b''`, 0, 0)
+	server.Close()
+	runStreamingScript(t, svc, server, `try:
+ requests.get(url)
+except requests.RequestException:
+ pass
+else:
+ raise AssertionError("connection failure did not raise")`, 0, 0)
+}
