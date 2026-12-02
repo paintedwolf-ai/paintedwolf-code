@@ -337,10 +337,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		if dispatch != nil && req.Body != nil && req.Body != http.NoBody {
 			req.Body = &dispatchBody{ReadCloser: req.Body, obs: dispatch}
 		}
-		addHopHeaders(req, hostHeader, prepared.HopHeaders, originHeaders, hopCookies)
-		if in.StreamBody != nil {
-			req.Header.Set("Accept-Encoding", "gzip, deflate")
-		}
+		in.addHopHeaders(req, hostHeader, prepared.HopHeaders, originHeaders, hopCookies)
 		progress.RequestsStarted++
 		resp, err := client.Do(req)
 		location.restore(resp)
@@ -840,7 +837,7 @@ func boundConnect(transport *http.Transport, timeout time.Duration) {
 }
 
 // addHopHeaders sets one hop's Host override, headers and frozen cookies.
-func addHopHeaders(req *http.Request, hostHeader string, hopHeaders, originHeaders []Header, cookies []*http.Cookie) {
+func (in Request) addHopHeaders(req *http.Request, hostHeader string, hopHeaders, originHeaders []Header, cookies []*http.Cookie) {
 	if hostHeader != "" {
 		req.Host = hostHeader
 	}
@@ -854,5 +851,8 @@ func addHopHeaders(req *http.Request, hostHeader string, hopHeaders, originHeade
 		if c != nil {
 			req.AddCookie(c)
 		}
+	}
+	if in.StreamBody != nil {
+		req.Header.Set("Accept-Encoding", "gzip, deflate")
 	}
 }
