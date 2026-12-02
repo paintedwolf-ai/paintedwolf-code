@@ -38,7 +38,7 @@ func (m *Cards) PersistCoordinatorAskAnswer(ctx context.Context, sessionID strin
 		Purpose: ask.Purpose, ResolvedBy: ask.ResolvedBy,
 	}
 	if ask.SecretVariable != "" {
-		body.Usage = "In command and verify, use \"$" + ask.SecretVariable + "\" in a supported secret sink; in argument tools or a live terminal, pass the reference token."
+		body.Usage = "Use \"$" + ask.SecretVariable + "\" in supported shell-program secret sinks, or pass the reference token in supported tool arguments; the host resolves it only after policy and approval checks."
 	}
 	if ask.AnsweredAt != nil {
 		body.AnsweredAt = ask.AnsweredAt.UTC().Format(time.RFC3339Nano)

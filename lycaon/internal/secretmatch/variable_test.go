@@ -44,6 +44,18 @@ func TestDeriveUniqueSecretVariableName(t *testing.T) {
 	if !suffixed || got != "PATH_2" {
 		t.Fatalf("reserved derivation = (%q, %v), want (PATH_2, true)", got, suffixed)
 	}
+	// Normal user label under GIT_ derives directly without looping or prefix collision.
+	got, suffixed = DeriveUniqueSecretVariableName("Git password", nil)
+	if suffixed || got != "GIT_PASSWORD" {
+		t.Fatalf("Git password derivation = (%q, %v), want (GIT_PASSWORD, false)", got, suffixed)
+	}
+	// Hostile prefix-rejecting predicate terminates cleanly via SECRET_ fallback.
+	got, suffixed = DeriveUniqueSecretVariableName("Git password", func(s string) bool {
+		return strings.HasPrefix(s, "GIT_")
+	})
+	if !suffixed || got != "SECRET_GIT_PASSWORD" {
+		t.Fatalf("prefix-rejected derivation = (%q, %v), want (SECRET_GIT_PASSWORD, true)", got, suffixed)
+	}
 }
 
 func TestValidateSecretVariable(t *testing.T) {

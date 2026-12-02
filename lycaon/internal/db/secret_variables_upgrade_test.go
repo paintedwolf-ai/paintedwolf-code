@@ -134,6 +134,7 @@ func TestSecretVariablesMigrationFromHistoricalPreFeatureMainStore(t *testing.T)
 		secA = "aaaaaaaa-1111-4111-8111-111111111111"
 		secB = "bbbbbbbb-2222-4222-8222-222222222222"
 		secR = "cccccccc-3333-4333-8333-333333333333"
+		secG = "eeeeeeee-5555-4555-8555-555555555555"
 		jarD = "dddddddd-4444-4444-8444-444444444444"
 		ts   = "2026-01-01T00:00:00.000000000Z"
 	)
@@ -148,9 +149,11 @@ func TestSecretVariablesMigrationFromHistoricalPreFeatureMainStore(t *testing.T)
 			 'project', 'Grafana admin password', 'dashboard admin 2', 'settings_entered', NULL, NULL, 'hist-b', ?),
 			(?, 'fixture-project', NULL, NULL, (SELECT id FROM people WHERE role='owner'),
 			 'project', 'Path', 'reserved label collision', 'settings_entered', NULL, NULL, 'hist-r', ?),
+			(?, 'fixture-project', NULL, NULL, (SELECT id FROM people WHERE role='owner'),
+			 'project', 'Git password', 'user git credential', 'settings_entered', NULL, NULL, 'hist-g', ?),
 			(?, 'fixture-project', 'fixture-session', 'fixture-session', NULL,
 			 'chat', 'session cookies', 'cookies', 'cookie_jar', NULL, NULL, 'hist-d', ?);
-	`, secA, ts, secB, ts, secR, ts, jarD, ts)
+	`, secA, ts, secB, ts, secR, ts, secG, ts, jarD, ts)
 	testutil.FailErr(t, "seed pre-feature main secrets", err)
 	testutil.FailErr(t, "close pre-feature main store", raw.Close())
 
@@ -171,6 +174,7 @@ func TestSecretVariablesMigrationFromHistoricalPreFeatureMainStore(t *testing.T)
 		secA: "GRAFANA_ADMIN_PASSWORD",
 		secB: "GRAFANA_ADMIN_PASSWORD_2",
 		secR: "PATH_2",
+		secG: "GIT_PASSWORD",
 		jarD: "",
 	}
 	for id, wantVar := range want {

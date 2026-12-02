@@ -5,9 +5,31 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+type lazySecretBindings struct {
+	load   func() (map[string]string, error)
+	once   sync.Once
+	values map[string]string
+	err    error
+}
+
+func (l *lazySecretBindings) lookup(name string) (string, bool) {
+	if l == nil || l.load == nil {
+		return "", false
+	}
+	l.once.Do(func() {
+		l.values, l.err = l.load()
+	})
+	if l.err != nil || len(l.values) == 0 {
+		return "", false
+	}
+	val, ok := l.values[name]
+	return val, ok
+}
 
 // variableBytes is the retained-state envelope of one entry beyond its text.
 const variableBytes = 96
@@ -32,6 +54,11 @@ type Variables struct {
 	// ifsUnset records an explicit unset IFS; until then IFS reads as its
 	// default without holding program state.
 	ifsUnset bool
+	// secretLoader lazily loads the per-program managed-secret binding snapshot
+	// on first lookup of an unassigned variable name, avoiding store reads and
+	// allocations on secret-free programs.
+	secretLoader *lazySecretBindings
+	unsetSecrets map[string]bool
 }
 
 const defaultIFS = " \t\n"
@@ -128,12 +155,36 @@ func (v *Variables) Assign(ctx context.Context, name, value string) error {
 	return v.store(ctx, name, variable{value: value, set: true, exported: v.values[name].exported})
 }
 
+// SetSecretBindingLoader attaches a lazy single-snapshot loader for managed
+// secret bindings. Secret-free programs never invoke it.
+func (v *Variables) SetSecretBindingLoader(load func() (map[string]string, error)) {
+	if load == nil {
+		return
+	}
+	v.secretLoader = &lazySecretBindings{load: load}
+}
+
+func (v *Variables) secretLookup(name string) (string, bool) {
+	if v.secretLoader == nil || !VariableName(name) || name == "IFS" || name == "PIPESTATUS" {
+		return "", false
+	}
+	if v.unsetSecrets != nil && v.unsetSecrets[name] {
+		return "", false
+	}
+	return v.secretLoader.lookup(name)
+}
+
 // Export marks a variable for child environments; an unset name stays unset.
 func (v *Variables) Export(ctx context.Context, name string) error {
 	if err := assignable(v.bounds, name, ""); err != nil {
 		return err
 	}
-	current := v.values[name]
+	current, exists := v.values[name]
+	if !exists {
+		if val, ok := v.secretLookup(name); ok {
+			current = variable{value: val, set: true}
+		}
+	}
 	current.exported = true
 	return v.store(ctx, name, current)
 }
@@ -142,6 +193,12 @@ func (v *Variables) Export(ctx context.Context, name string) error {
 func (v *Variables) Unset(name string) {
 	if name == "IFS" {
 		v.ifsUnset = true
+	}
+	if v.secretLoader != nil {
+		if v.unsetSecrets == nil {
+			v.unsetSecrets = map[string]bool{}
+		}
+		v.unsetSecrets[name] = true
 	}
 	if current, ok := v.values[name]; ok {
 		current.release()
@@ -200,7 +257,13 @@ func (v *Variables) Clone(ctx context.Context) (*Variables, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	clone := &Variables{memory: v.memory, bounds: v.bounds, values: map[string]variable{}, program: v.program, status: v.status, pipeStatus: v.pipeStatus, background: v.background, hasJob: v.hasJob, ifsUnset: v.ifsUnset}
+	clone := &Variables{memory: v.memory, bounds: v.bounds, values: map[string]variable{}, program: v.program, status: v.status, pipeStatus: v.pipeStatus, background: v.background, hasJob: v.hasJob, ifsUnset: v.ifsUnset, secretLoader: v.secretLoader}
+	if len(v.unsetSecrets) > 0 {
+		clone.unsetSecrets = make(map[string]bool, len(v.unsetSecrets))
+		for name, removed := range v.unsetSecrets {
+			clone.unsetSecrets[name] = removed
+		}
+	}
 	if err := clone.SetPositional(ctx, v.positional); err != nil {
 		return nil, err
 	}
@@ -257,8 +320,11 @@ func (v *Variables) SetBackground(job string) {
 
 func (v *Variables) Variable(name string) (string, bool) {
 	entry, ok := v.values[name]
-	if !ok && name == "IFS" && !v.ifsUnset {
-		return defaultIFS, true
+	if !ok {
+		if name == "IFS" && !v.ifsUnset {
+			return defaultIFS, true
+		}
+		return v.secretLookup(name)
 	}
 	if entry.array {
 		val, ok := entry.elements[0]

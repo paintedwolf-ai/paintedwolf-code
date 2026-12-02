@@ -117,6 +117,23 @@ func ReducedEnviron() []string {
 	return withResolvedPath(out)
 }
 
+// IsBaseLaunchEnvironmentKey reports whether name is held by the host's base
+// launch environment (ReducedEnviron entries plus host-blocked launch keys).
+func IsBaseLaunchEnvironmentKey(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, entry := range ReducedEnviron() {
+		if key, _, ok := strings.Cut(entry, "="); ok && key == name {
+			return true
+		}
+	}
+	if _, blocked := blockedEnvKeys[strings.ToUpper(name)]; blocked {
+		return true
+	}
+	return false
+}
+
 func withResolvedPath(entries []string) []string {
 	value := ResolvedPathValue()
 	if value == "" {

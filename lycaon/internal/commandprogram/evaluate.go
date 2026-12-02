@@ -42,6 +42,10 @@ type EvaluationPorts struct {
 	// SecretBindings maps the calling chat's resolvable secret variable names
 	// to their managed reference tokens; entries start set and unexported.
 	SecretBindings map[string]string
+	// SecretBindingLoader lazily loads the per-program secret binding snapshot on
+	// first lookup of an unassigned variable so secret-free programs incur zero
+	// store reads or binding allocations.
+	SecretBindingLoader func() (map[string]string, error)
 	// CredentialEnvKey reports whether a prefix-assignment or KEY=VAL argument
 	// name is a catalogued credential environment slot whose unset value must be
 	// refused before dispatch.

@@ -291,10 +291,22 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		return "", err
 	}
 	secretBindings, hasSnapshot := toolexecution.SecretBindingsFrom(ctx)
-	if !hasSnapshot && r.Executor != nil && r.Executor.Secrets != nil {
-		secretBindings, err = r.Executor.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
-		if err != nil {
-			return "", err
+	var secretBindingLoader func() (map[string]string, error)
+	if !hasSnapshot {
+		if loader, ok := toolexecution.SecretBindingLoaderFrom(ctx); ok {
+			secretBindingLoader = loader
+		} else if r.Executor != nil && r.Executor.Secrets != nil {
+			var (
+				loadOnce sync.Once
+				loaded   map[string]string
+				loadErr  error
+			)
+			secretBindingLoader = func() (map[string]string, error) {
+				loadOnce.Do(func() {
+					loaded, loadErr = r.Executor.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
+				})
+				return loaded, loadErr
+			}
 		}
 	}
 	sources := owners.sourceCapture()
@@ -308,9 +320,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		Memory:         memory,
 		Clock:          r.clock(),
 		ResourceLimits: confineLimits{},
-		Environment:       run.baseEnv,
-		SecretBindings:    secretBindings,
-		CredentialEnvKey:  defaultCredentialEnvKey,
+		Environment:         run.baseEnv,
+		SecretBindings:      secretBindings,
+		SecretBindingLoader: secretBindingLoader,
+		CredentialEnvKey:    defaultCredentialEnvKey,
 		CredentialArgFlag: defaultCredentialArgFlag,
 		ScratchDir:        tc.Host.SessionScratchDir,
 		Streams:        commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr},

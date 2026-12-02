@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/argv"
@@ -340,12 +341,26 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	}
 	var secretBindings map[string]string
 	if e.Secrets != nil {
-		var bindErr error
-		secretBindings, bindErr = e.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
-		if bindErr != nil {
-			return "", bindErr
+		var (
+			loadOnce sync.Once
+			loaded   map[string]string
+			loadErr  error
+		)
+		loader := func() (map[string]string, error) {
+			loadOnce.Do(func() {
+				loaded, loadErr = e.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
+			})
+			return loaded, loadErr
 		}
-		ctx = WithSecretBindings(ctx, secretBindings)
+		ctx = WithSecretBindingLoader(ctx, loader)
+		if _, hasSecretUse := args["secret_use"]; hasSecretUse {
+			var bindErr error
+			secretBindings, bindErr = loader()
+			if bindErr != nil {
+				return "", bindErr
+			}
+			ctx = WithSecretBindings(ctx, secretBindings)
+		}
 	}
 	secretUse, parseErr := parseSecretUseWithBindings(tool, tc.Invocation.Contract, args, secretBindings)
 	if parseErr != nil {

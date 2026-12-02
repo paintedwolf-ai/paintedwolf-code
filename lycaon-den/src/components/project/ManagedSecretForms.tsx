@@ -1,5 +1,8 @@
 import { Show, createMemo, createSignal, createUniqueId } from "solid-js";
-import { deriveSecretVariableName } from "../../api/managed-secret-reference.ts";
+import {
+  MAX_SECRET_VARIABLE_LENGTH,
+  previewDerivedSecretVariableName,
+} from "../../api/managed-secret-reference.ts";
 import {
   MANAGED_SECRETS_COPY as C,
   draftProblemMessage,
@@ -106,20 +109,29 @@ function AgentUseDeadlineField(props: {
 
 type AddFormProps = {
   busy: boolean;
+  existingVariables?: string[];
   onCancel: () => void;
   onSubmit: (draft: SecretDraft) => void;
 };
 
 export function ManagedSecretAddForm(props: AddFormProps) {
   const [name, setName] = createSignal("");
+  const [variable, setVariable] = createSignal("");
   const [purpose, setPurpose] = createSignal("");
   const [value, setValue] = createSignal("");
   const [choice, setChoice] = createSignal<AgentUseDeadlineChoice>("never");
   const [customDate, setCustomDate] = createSignal("");
   const [showProblems, setShowProblems] = createSignal(false);
 
+  const derivedPreview = createMemo(() =>
+    name().trim()
+      ? previewDerivedSecretVariableName(name(), props.existingVariables)
+      : "STRIPE_TEST_KEY",
+  );
+
   const draft = (): SecretDraft => ({
     name: name(),
+    variable: variable(),
     purpose: purpose(),
     value: value(),
     agentUseEndsAt: "",
@@ -155,11 +167,6 @@ export function ManagedSecretAddForm(props: AddFormProps) {
 
       <DenField
         label={C.addName}
-        hint={
-          name().trim()
-            ? C.addVariableHint(deriveSecretVariableName(name()))
-            : undefined
-        }
         error={problemFor(["name_missing", "name_too_long"])}
       >
         <DenInput
@@ -168,6 +175,21 @@ export function ManagedSecretAddForm(props: AddFormProps) {
           placeholder={C.addNamePlaceholder}
           value={name()}
           onInput={(event) => setName(event.currentTarget.value)}
+        />
+      </DenField>
+
+      <DenField
+        label={C.addVariable}
+        hint={C.addVariableHint(derivedPreview())}
+      >
+        <DenInput
+          data-testid="managed-secret-add-variable"
+          maxlength={MAX_SECRET_VARIABLE_LENGTH}
+          placeholder={derivedPreview()}
+          autocomplete="off"
+          spellcheck={false}
+          value={variable()}
+          onInput={(event) => setVariable(event.currentTarget.value)}
         />
       </DenField>
 

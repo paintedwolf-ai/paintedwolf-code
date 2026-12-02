@@ -24,6 +24,7 @@ func (e *Secrets) SetSecretResolver(resolver *secretcap.Service) {
 }
 
 type secretBindingsContextKey struct{}
+type secretBindingLoaderContextKey struct{}
 
 // WithSecretBindings attaches a pre-fetched secret variable snapshot to ctx so
 // declaration validation and program execution observe a single consistent view.
@@ -36,6 +37,18 @@ func WithSecretBindings(ctx context.Context, bindings map[string]string) context
 func SecretBindingsFrom(ctx context.Context) (map[string]string, bool) {
 	val, ok := ctx.Value(secretBindingsContextKey{}).(map[string]string)
 	return val, ok
+}
+
+// WithSecretBindingLoader attaches a lazy single-snapshot secret binding loader
+// to ctx so secret-free programs do not query the secret store.
+func WithSecretBindingLoader(ctx context.Context, load func() (map[string]string, error)) context.Context {
+	return context.WithValue(ctx, secretBindingLoaderContextKey{}, load)
+}
+
+// SecretBindingLoaderFrom returns the lazy secret binding loader attached to ctx.
+func SecretBindingLoaderFrom(ctx context.Context) (func() (map[string]string, error), bool) {
+	val, ok := ctx.Value(secretBindingLoaderContextKey{}).(func() (map[string]string, error))
+	return val, ok && val != nil
 }
 
 // SecretBindings returns the chat's visible secret variable -> reference map.

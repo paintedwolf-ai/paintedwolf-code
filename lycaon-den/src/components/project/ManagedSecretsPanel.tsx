@@ -441,6 +441,7 @@ export function ManagedSecretsPanel(props: Props) {
 
   const addSecret = async (draft: {
     name: string;
+    variable?: string;
     purpose: string;
     value: string;
     agentUseEndsAt: string;
@@ -449,9 +450,11 @@ export function ManagedSecretsPanel(props: Props) {
     setError(undefined);
     setNote(undefined);
     try {
+      const chosenVariable = draft.variable?.trim();
       const created = await props.client.createProjectManagedSecret(props.projectId, {
         operation_id: crypto.randomUUID(),
         name: draft.name.trim(),
+        ...(chosenVariable ? { variable: chosenVariable } : {}),
         purpose: draft.purpose.trim(),
         secret_value: draft.value,
         ...(draft.agentUseEndsAt
@@ -765,6 +768,9 @@ export function ManagedSecretsPanel(props: Props) {
               fallback={
                 <ManagedSecretAddForm
                   busy={busy()}
+                  existingVariables={items()
+                    .filter((s) => s.scope === "project" && Boolean(s.variable))
+                    .map((s) => s.variable as string)}
                   onCancel={closeDetail}
                   onSubmit={(draft) => void addSecret(draft)}
                 />

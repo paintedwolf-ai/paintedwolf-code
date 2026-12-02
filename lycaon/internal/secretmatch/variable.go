@@ -35,51 +35,52 @@ var reservedShellVariables = map[string]bool{
 }
 
 var reservedEnvironmentVariables = map[string]bool{
-	"PATH":            true,
-	"HOME":            true,
-	"USER":            true,
-	"LOGNAME":         true,
-	"SHELL":           true,
-	"TERM":            true,
-	"LANG":            true,
-	"LANGUAGE":        true,
-	"LC_ALL":          true,
-	"NO_COLOR":        true,
-	"TMPDIR":          true,
-	"TMP":             true,
-	"TEMP":            true,
-	"TZ":              true,
-	"EDITOR":          true,
-	"VISUAL":          true,
-	"PAGER":           true,
-	"XDG_CONFIG_HOME": true,
-	"XDG_DATA_HOME":   true,
-	"XDG_CACHE_HOME":  true,
-	"XDG_STATE_HOME":  true,
-	"XDG_RUNTIME_DIR": true,
-	"BASH_ENV":        true,
-	"ENV":             true,
-	"NODE_OPTIONS":    true,
-	"PERL5OPT":        true,
-	"RUBYOPT":         true,
-	"SSLKEYLOGFILE":   true,
-	"HTTP_PROXY":      true,
-	"HTTPS_PROXY":     true,
-	"ALL_PROXY":       true,
-	"NO_PROXY":        true,
-	"http_proxy":      true,
-	"https_proxy":     true,
-	"all_proxy":       true,
-	"no_proxy":        true,
-	"xcrun_db":        true,
-}
-
-var reservedEnvironmentPrefixes = []string{
-	"LC_",
-	"LD_",
-	"DYLD_",
-	"GIT_",
-	"LYCAON_",
+	"PATH":                true,
+	"HOME":                true,
+	"USER":                true,
+	"LOGNAME":             true,
+	"SHELL":               true,
+	"TERM":                true,
+	"LANG":                true,
+	"LANGUAGE":            true,
+	"LC_ALL":              true,
+	"LC_CTYPE":            true,
+	"LC_COLLATE":          true,
+	"LC_MESSAGES":         true,
+	"LC_MONETARY":         true,
+	"LC_NUMERIC":          true,
+	"LC_TIME":             true,
+	"NO_COLOR":            true,
+	"TMPDIR":              true,
+	"TMP":                 true,
+	"TEMP":                true,
+	"TZ":                  true,
+	"EDITOR":              true,
+	"VISUAL":              true,
+	"PAGER":               true,
+	"XDG_CONFIG_HOME":     true,
+	"XDG_DATA_HOME":       true,
+	"XDG_CACHE_HOME":      true,
+	"XDG_STATE_HOME":      true,
+	"XDG_RUNTIME_DIR":     true,
+	"BASH_ENV":            true,
+	"ENV":                 true,
+	"NODE_OPTIONS":        true,
+	"PERL5OPT":            true,
+	"RUBYOPT":             true,
+	"SSLKEYLOGFILE":       true,
+	"HTTP_PROXY":          true,
+	"HTTPS_PROXY":         true,
+	"ALL_PROXY":           true,
+	"NO_PROXY":            true,
+	"http_proxy":          true,
+	"https_proxy":         true,
+	"all_proxy":           true,
+	"no_proxy":            true,
+	"GIT_SSH_COMMAND":     true,
+	"GIT_TERMINAL_PROMPT": true,
+	"GIT_ASKPASS":         true,
+	"xcrun_db":            true,
 }
 
 // IsValidSecretVariableSyntax reports whether name is a valid ASCII shell
@@ -113,12 +114,6 @@ func ReservedSecretVariableHolder(name string) string {
 	}
 	if reservedEnvironmentVariables[name] {
 		return "environment"
-	}
-	upper := strings.ToUpper(name)
-	for _, prefix := range reservedEnvironmentPrefixes {
-		if strings.HasPrefix(upper, prefix) {
-			return "environment"
-		}
 	}
 	return ""
 }
@@ -185,7 +180,8 @@ func DeriveSecretVariableName(label string) string {
 
 // DeriveUniqueSecretVariableName derives a variable name from label that is not
 // reserved and not reported as occupied. Collisions get a _2, _3, ... suffix
-// while staying within MaxSecretVariableLength.
+// while staying within MaxSecretVariableLength, with a guaranteed terminating
+// fallback under SECRET_ if a prefix-like predicate rejects every stem suffix.
 func DeriveUniqueSecretVariableName(label string, occupied func(string) bool) (string, bool) {
 	base := DeriveSecretVariableName(label)
 	taken := func(name string) bool {
@@ -197,12 +193,32 @@ func DeriveUniqueSecretVariableName(label string, occupied func(string) bool) (s
 	if !taken(base) {
 		return base, false
 	}
-	for n := 2; ; n++ {
-		suffix := fmt.Sprintf("_%d", n)
-		stemLen := min(len(base), MaxSecretVariableLength-len(suffix))
-		candidate := base[:stemLen] + suffix
-		if !taken(candidate) {
-			return candidate, true
+	tryStem := func(stem string, maxN int) (string, bool) {
+		for n := 2; n <= maxN; n++ {
+			suffix := fmt.Sprintf("_%d", n)
+			stemLen := min(len(stem), MaxSecretVariableLength-len(suffix))
+			candidate := stem[:stemLen] + suffix
+			if !taken(candidate) {
+				return candidate, true
+			}
 		}
+		return "", false
 	}
+	if cand, ok := tryStem(base, 1024); ok {
+		return cand, true
+	}
+	prefixed := "SECRET_" + base
+	if len(prefixed) > MaxSecretVariableLength {
+		prefixed = strings.TrimRight(prefixed[:MaxSecretVariableLength], "_")
+	}
+	if !taken(prefixed) {
+		return prefixed, true
+	}
+	if cand, ok := tryStem(prefixed, 1024); ok {
+		return cand, true
+	}
+	if cand, ok := tryStem("SECRET", 100000); ok {
+		return cand, true
+	}
+	return "SECRET", true
 }

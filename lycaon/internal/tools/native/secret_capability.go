@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
@@ -60,15 +61,54 @@ func generateSecret(ctx context.Context, service *secretcap.Service, args map[st
 	if err != nil {
 		return "", secretCapabilityFailure(err)
 	}
-	usage := "Use the reference token in a supported outbound tool field; the host substitutes it only after policy and approval checks."
-	if meta.Variable != "" {
-		usage = fmt.Sprintf("In command and verify, use \"$%s\" in a supported secret sink; in argument tools or a live terminal, pass the reference token. The host resolves it only after policy and approval checks.", meta.Variable)
-	}
+	usage := SecretUsageForTurn(tctx, meta.Variable)
 	encoded, err := surveyjson.Marshal(map[string]any{
 		"secret": meta, "variable": meta.Variable, "created": true, "value_disclosed": false,
 		"usage": usage,
 	})
 	return string(encoded), err
+}
+
+// SecretUsageForTurn renders the secret usage hint strictly from the tools
+// offered in tctx's turn reach, never naming unoffered tools or surfaces.
+func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
+	reach := tools.TurnReach(tctx)
+	if !reach.Known() {
+		if variable != "" {
+			return fmt.Sprintf("Use \"$%s\" in a supported shell-program secret sink or pass the reference token in a supported tool field; the host resolves it only after policy and approval checks.", variable)
+		}
+		return "Use the reference token in a supported outbound tool field; the host resolves it only after policy and approval checks."
+	}
+	var varTools []string
+	for _, name := range []string{"command", "verify"} {
+		if reach.Status(name) == toolreach.Callable {
+			varTools = append(varTools, name)
+		}
+	}
+	hasTerminal := reach.Status("terminal_send") == toolreach.Callable || reach.Status("terminal_open") == toolreach.Callable
+	hasArgTool := false
+	for _, name := range []string{"edit", "write", "replace_lines", "jq_edit", "http_request"} {
+		if reach.Status(name) == toolreach.Callable {
+			hasArgTool = true
+			break
+		}
+	}
+	var parts []string
+	if variable != "" && len(varTools) > 0 {
+		parts = append(parts, fmt.Sprintf("In %s, expand \"$%s\" in a supported secret sink.", strings.Join(varTools, " and "), variable))
+	}
+	switch {
+	case hasArgTool && hasTerminal:
+		parts = append(parts, "In argument tools or a live terminal, pass the reference token.")
+	case hasArgTool:
+		parts = append(parts, "In argument tools, pass the reference token.")
+	case hasTerminal:
+		parts = append(parts, "In a live terminal, pass the reference token.")
+	case len(parts) == 0:
+		parts = append(parts, "Pass the reference token to a supported tool field.")
+	}
+	parts = append(parts, "The host resolves it only after policy and approval checks.")
+	return strings.Join(parts, " ")
 }
 
 func secretCapabilityFailure(err error) error {
