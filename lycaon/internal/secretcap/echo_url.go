@@ -58,6 +58,17 @@ func (s *EchoScreen) ReviewURL(raw string) (string, []string) {
 	defer s.mu.RUnlock()
 	found := make(map[string]bool)
 	safe := ReferenceURL(raw, func(field string) string { return s.rewriteField(field, found) })
+	// A raw plus can match one binding literally and another as a space.
+	// Rewriting the first match must not hide the second from the refusal.
+	if len(found) > 0 && len(found) < len(s.known) {
+		path := secretmatch.DecodeURLText(raw, false)
+		if path != raw {
+			s.rewriteField(path, found)
+		}
+		if query := secretmatch.DecodeURLText(raw, true); query != path {
+			s.rewriteField(query, found)
+		}
+	}
 	refs := make([]string, 0, len(found))
 	for ref := range found {
 		refs = append(refs, ref)
