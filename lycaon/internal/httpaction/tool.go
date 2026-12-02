@@ -126,6 +126,12 @@ func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.Too
 	if opts.Jar != nil && args["cookie_jar"] != nil {
 		return Exchange{}, invalid(errors.New("choose one cookie store"))
 	}
+	if opts.StreamBody != nil && tctx.Effects.Secrets.Resolved() {
+		if opts.EchoScreen == nil {
+			opts.EchoScreen = &secretcap.EchoScreen{}
+		}
+		opts.EchoScreen.Add(tctx.Effects.Secrets)
+	}
 	ex, err := exchange(ctx, deps, args, tctx, opts)
 	if err != nil {
 		return Exchange{}, opts.Output.diagnostic(err)

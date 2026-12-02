@@ -263,6 +263,10 @@ func TestStreamContentCoding(t *testing.T) {
 		want         int
 		kind         string
 	}{
+		{"empty gzip", "gzip", nil, 3 << 20, 0, ""},
+		{"empty deflate", "deflate", nil, 3 << 20, 0, ""},
+		{"invalid gzip", "gzip", []byte("plain bytes"), 3 << 20, 0, "decode"},
+		{"truncated header", "gzip", []byte{0x1f}, 3 << 20, 0, "decode"},
 		{"gzip", "gzip", gzipBody, 3 << 20, len(plain), ""},
 		{"deflate", "deflate", pack(plain, "deflate"), 3 << 20, len(plain), ""},
 		{"nested", "gzip, gzip", pack(gzipBody, "gzip"), 3 << 20, len(plain), ""},

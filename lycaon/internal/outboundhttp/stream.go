@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"time"
 
@@ -34,28 +33,34 @@ func (in Request) hopContext(ctx context.Context, remaining time.Duration) (cont
 	return ioCtx, func() { timer.Stop(); detach(); cancel(context.Canceled) }, timer
 }
 
-// Bound individual waits for incoming bytes, including inside a compressed frame.
-type idleReadConn struct {
-	net.Conn
+// The caller's wait is per response stream even on a multiplexed HTTP/2 connection.
+type idleReadBody struct {
+	io.ReadCloser
 	timeout time.Duration
+	cancel  context.CancelFunc
+	timer   *time.Timer
+	expired chan struct{}
 }
 
-func (c *idleReadConn) Read(p []byte) (int, error) {
-	if err := c.SetReadDeadline(time.Now().Add(c.timeout)); err != nil {
-		return 0, err
-	}
-	return c.Conn.Read(p)
-}
-
-func boundStreamReads(tr *http.Transport, timeout time.Duration) {
-	dial := tr.DialContext
-	tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		conn, err := dial(ctx, network, address)
-		if err != nil {
-			return nil, err
+func (b *idleReadBody) Read(p []byte) (int, error) {
+	if b.timer == nil {
+		b.expired = make(chan struct{})
+		b.timer = time.AfterFunc(b.timeout, func() { b.cancel(); close(b.expired) })
+	} else {
+		select {
+		case <-b.expired:
+			return 0, context.DeadlineExceeded
+		default:
 		}
-		return &idleReadConn{Conn: conn, timeout: timeout}, nil
+		b.timer.Reset(b.timeout)
 	}
+	n, err := b.ReadCloser.Read(p)
+	if !b.timer.Stop() {
+		// Wait for the expiry callback before returning so it cannot cancel a later read.
+		<-b.expired
+		return n, context.DeadlineExceeded
+	}
+	return n, err
 }
 
 func (in Request) streamResponse(resp *http.Response, method, finalURL string, hops []Hop, limit int64) (Response, error) {
