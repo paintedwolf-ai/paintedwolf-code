@@ -251,7 +251,7 @@ func (a *GuestHTTPAdapter) CloseStream(id string) error {
 	return nil
 }
 
-func (a *GuestHTTPAdapter) CloseAll(_ error) {
+func (a *GuestHTTPAdapter) CloseAll() {
 	a.mu.Lock()
 	ids := make([]string, 0, len(a.streams))
 	for id := range a.streams {
