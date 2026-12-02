@@ -18,14 +18,15 @@ var requestSlots = []string{"headers.[].value", "auth.username", "auth.password"
 type preparedHTTP struct {
 	args map[string]any
 	body []byte
+	form []string
 }
 
 func outsideRequestSlot(position string) error {
-	return &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK", BeforeEffect: true, Data: map[string]any{"secret_request_position": position, "python_guest": true}}
+	return &toolrejection.ToolReject{Code: toolrejection.SecretReferenceOutsideSinkCode, BeforeEffect: true, SecretRequestPosition: position, Data: map[string]any{"secret_request_position": position, "python_guest": true}}
 }
 
 func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
-	decodedURL, _ := url.PathUnescape(r.URL)
+	decodedURL := secretmatch.DecodeURLText(r.URL, false)
 	if secretmatch.ContainsReferenceToken(r.URL) || secretmatch.ContainsReferenceToken(decodedURL) {
 		return preparedHTTP{}, outsideRequestSlot("url")
 	}
@@ -66,7 +67,7 @@ func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
 					continue
 				}
 				if secretmatch.ContainsReferenceToken(value) || secretmatch.ContainsReferenceToken(string(buf)) {
-					return preparedHTTP{}, outsideRequestSlot("body")
+					return preparedHTTP{}, outsideRequestSlot("header")
 				}
 			}
 		}
@@ -102,7 +103,8 @@ func (p *preparedHTTP) setBody(contentType string, body []byte) error {
 	case contentType == "application/x-www-form-urlencoded":
 		var fields []any
 		var found, invalid bool
-		for _, pair := range strings.Split(string(body), "&") {
+		pairs := strings.Split(string(body), "&")
+		for _, pair := range pairs {
 			rawName, rawValue, _ := strings.Cut(pair, "=")
 			name, nameErr := url.QueryUnescape(rawName)
 			value, valueErr := url.QueryUnescape(rawValue)
@@ -118,6 +120,7 @@ func (p *preparedHTTP) setBody(contentType string, body []byte) error {
 				return outsideRequestSlot("body")
 			}
 			p.args["body_form"] = fields
+			p.form = pairs
 			p.body = nil
 			return nil
 		}

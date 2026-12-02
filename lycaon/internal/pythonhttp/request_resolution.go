@@ -23,7 +23,7 @@ func (a *GuestHTTPAdapter) performPrepared(ctx context.Context, req GuestHTTPReq
 	if secretcap.ReferenceUseInSlots(args, requestSlots).Complete {
 		resolve := a.authority.Deps.ResolveSecrets
 		if resolve == nil {
-			return httpaction.Exchange{}, &toolrejection.ToolReject{Code: "SECRET_REFERENCE_UNAVAILABLE"}
+			return httpaction.Exchange{}, &toolrejection.ToolReject{Code: toolrejection.SecretReferenceUnavailableCode}
 		}
 		res, err := resolve(ctx, args, secretcap.ResolveContext{
 			ProjectID: tc.Identity.ProjectID, ChatSessionID: tc.ChatSessionID(), SessionID: tc.Identity.SessionID,
@@ -33,7 +33,7 @@ func (a *GuestHTTPAdapter) performPrepared(ctx context.Context, req GuestHTTPReq
 			if reject, ok := toolrejection.SecretCapabilityReject(err); ok {
 				return httpaction.Exchange{}, reject
 			}
-			return httpaction.Exchange{}, &toolrejection.ToolReject{Code: "SECRET_REFERENCE_FAILED"}
+			return httpaction.Exchange{}, &toolrejection.ToolReject{Code: toolrejection.SecretReferenceFailedCode}
 		}
 		defer res.Finish(context.WithoutCancel(ctx))
 		tc.Effects.Secrets = res
@@ -47,6 +47,7 @@ func (a *GuestHTTPAdapter) performPrepared(ctx context.Context, req GuestHTTPReq
 	}
 	opts.EchoScreen = a.authority.EchoScreen
 	opts.PreparedBody = prepared.body
+	opts.PreparedForm = prepared.form
 	return httpaction.Perform(ctx, a.authority.Deps, args, tc, opts)
 }
 

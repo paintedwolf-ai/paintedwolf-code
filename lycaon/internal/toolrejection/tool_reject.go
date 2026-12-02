@@ -24,9 +24,11 @@ const (
 
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
-	CapabilityContract *toolcontract.ToolCapabilitySnapshot `json:"-"`
-	ArgumentValidation bool                                 `json:"-"`
-	BeforeEffect       bool                                 `json:"-"`
+	SecretRequestPosition string                               `json:"-"`
+	ProtectedRedirect     *ProtectedRedirect                   `json:"-"`
+	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
+	ArgumentValidation    bool                                 `json:"-"`
+	BeforeEffect          bool                                 `json:"-"`
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback   bool `json:"-"`
@@ -36,6 +38,12 @@ type ToolReject struct {
 	FailureClass string
 	Retryable    bool
 	OwnerRef     string
+}
+
+// ProtectedRedirect carries the already screened facts for a refused redirect.
+type ProtectedRedirect struct {
+	Hops       []any
+	References []string
 }
 
 // CompleteFailureMetadata fills invocation failure fields.

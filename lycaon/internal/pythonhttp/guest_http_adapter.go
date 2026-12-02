@@ -167,18 +167,17 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 			}
 			port, _ := reject.Data["port"].(uint16)
 			controlledHeader, _ := reject.Data["controlled_header"].(string)
-			refs, _ := reject.Data["redirect_secret_references"].([]string)
-			position, _ := reject.Data["secret_request_position"].(string)
+			var refs []string
 			var hops []any
-			if len(refs) > 0 {
-				hops, _ = reject.Data["redirects"].([]any)
+			if redirect := reject.ProtectedRedirect; redirect != nil {
+				hops, refs = redirect.Hops, redirect.References
 			}
 			destination := rec.URL
 			if len(rec.Redirects) > 0 {
 				destination = rec.Redirects[len(rec.Redirects)-1].ToURL
 			}
 			reason := strings.TrimSpace(reject.Code + " " + destination)
-			a.latch.Trigger(pythonruntime.TerminalStop{Port: port, ControlledHeader: controlledHeader, Redirects: hops, OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reason, SecretRequestPosition: position, RedirectSecretReferences: refs})
+			a.latch.Trigger(pythonruntime.TerminalStop{Port: port, ControlledHeader: controlledHeader, Redirects: hops, OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reason, SecretRequestPosition: reject.SecretRequestPosition, RedirectSecretReferences: refs})
 		}
 		rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
 	}

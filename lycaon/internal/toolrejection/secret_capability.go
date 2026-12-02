@@ -7,6 +7,9 @@ import (
 )
 
 const (
+	SecretReferenceOutsideSinkCode      = "SECRET_REFERENCE_OUTSIDE_SINK"
+	SecretReferenceUnavailableCode      = "SECRET_REFERENCE_UNAVAILABLE"
+	SecretReferenceFailedCode           = "SECRET_REFERENCE_FAILED"
 	SecretReferenceLimitCode            = "SECRET_REFERENCE_LIMIT"
 	SecretReferenceNotFoundCode         = "SECRET_REFERENCE_NOT_FOUND"
 	SecretReferenceOutOfScopeCode       = "SECRET_REFERENCE_OUT_OF_SCOPE"

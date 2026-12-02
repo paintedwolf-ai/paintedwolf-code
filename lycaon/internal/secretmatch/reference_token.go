@@ -11,7 +11,10 @@ import (
 // evidence: detectors read it masked, and no redaction may rewrite one.
 const referenceTokenPrefix = "{{paintedwolf-secret:"
 
-var referenceTokenPattern = regexp.MustCompile(`\{\{paintedwolf-secret:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}`)
+// ReferenceTokenPattern is the shared token grammar for host and guest validation.
+const ReferenceTokenPattern = `\{\{paintedwolf-secret:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}`
+
+var referenceTokenPattern = regexp.MustCompile(ReferenceTokenPattern)
 
 // ReferenceToken returns the token for a managed secret id.
 func ReferenceToken(id string) string {

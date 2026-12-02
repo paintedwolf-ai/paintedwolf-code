@@ -1,17 +1,18 @@
 package secretcap
 
 import (
-	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 // ReferenceURL checks the literal URL and both percent-decoding conventions.
 // When decoding reveals an echo, only the rewritten representation is returned.
 func ReferenceURL(raw string, rewrite func(string) string) string {
 	safe := rewrite(raw)
-	for _, unescape := range []func(string) (string, error){url.PathUnescape, url.QueryUnescape} {
-		if decoded, err := unescape(safe); err == nil && decoded != safe {
+	for _, query := range []bool{false, true} {
+		if decoded := secretmatch.DecodeURLText(safe, query); decoded != safe {
 			if screened := rewrite(decoded); screened != decoded {
 				safe = screened
 			}

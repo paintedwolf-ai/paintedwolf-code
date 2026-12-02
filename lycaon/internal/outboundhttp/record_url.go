@@ -2,15 +2,34 @@ package outboundhttp
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
+var percentEscape = regexp.MustCompile(`%([[:xdigit:]]{2})?`)
+
+// parseRecordedURL quotes stray percent signs for evidence only. The request
+// and redirect dispatch paths continue to use their normal URL parser.
+func parseRecordedURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err == nil || !strings.Contains(raw, "%") {
+		return u, err
+	}
+	safe := percentEscape.ReplaceAllStringFunc(raw, func(match string) string {
+		if len(match) == 1 {
+			return "%25"
+		}
+		return match
+	})
+	return url.Parse(safe)
+}
+
 // RecordURL keeps the origin and path. Preserve value-free reference tokens
 // in the recorded path while retaining URL escaping for other path bytes.
 func RecordURL(raw string) string {
-	u, err := url.Parse(raw)
+	u, err := parseRecordedURL(raw)
 	if err != nil {
 		return ""
 	}

@@ -75,7 +75,9 @@ type ReviewLoopbackPort func(context.Context, tools.ToolContext, map[string]any,
 
 type ExchangeOptions struct {
 	// PreparedBody carries the caller's unmodified body when it has no reference slots.
-	PreparedBody   []byte
+	PreparedBody []byte
+	// PreparedForm retains the original encoding of unchanged form pairs.
+	PreparedForm   []string
 	ReviewLoopback ReviewLoopbackPort
 	// StreamBody consumes the terminal response as it arrives.
 	StreamBody        func(outboundhttp.ResponseHead, io.Reader) error
@@ -191,7 +193,7 @@ type exchanged struct {
 // exchange is the owner's complete request lifecycle up to presentation.
 func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.ToolContext, opts ExchangeOptions) (exchanged, error) {
 	ctx = withRequestFiles(ctx)
-	spec, err := parseRequestSpec(ctx, deps.Boundary, tctx, args, opts.PreparedBody)
+	spec, err := parseRequestSpec(ctx, deps.Boundary, tctx, args, opts.PreparedBody, opts.PreparedForm)
 	if err != nil {
 		return exchanged{}, invalid(err)
 	}
@@ -366,7 +368,7 @@ func afterResponse(resp outboundhttp.Response, err error) error {
 }
 
 // parseRequestSpec validates declared fields before screening or transport.
-func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte) (requestSpec, error) {
+func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte, form []string) (requestSpec, error) {
 	method, _ := args["method"].(string)
 	method = strings.ToUpper(strings.TrimSpace(method))
 	if method == "" {
@@ -385,13 +387,13 @@ func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 		return requestSpec{}, err
 	}
 	sources := make([]headerSource, len(headers), len(headers)+2)
-	if auth, err := authHeader(args["auth"], headers); err != nil {
+	if auth, err := authHeader(args["auth"], headers, tctx.Effects.Secrets.Binds("/auth/username")); err != nil {
 		return requestSpec{}, err
 	} else if auth != nil {
 		headers = append(headers, *auth)
 		sources = append(sources, headerAuth)
 	}
-	body, err := assembleBody(ctx, boundary, tctx, args, prepared)
+	body, err := assembleBody(ctx, boundary, tctx, args, prepared, form)
 	if err != nil {
 		return requestSpec{}, err
 	}
@@ -617,10 +619,13 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	retryable := !outboundhttp.Permanent(err)
 	data := map[string]any{"reason": err.Error(), "retryable": retryable}
 	var redirect *outboundhttp.RedirectError
+	var protected *toolrejection.ProtectedRedirect
 	if errors.As(err, &redirect) && len(redirect.Hops) > 0 {
-		data["redirects"] = redirectFacts(redirect.Hops)
+		hops := redirectFacts(redirect.Hops)
+		data["redirects"] = hops
 		if refs := redirect.Hops[len(redirect.Hops)-1].RedirectSecretReferences; len(refs) > 0 {
 			data["redirect_secret_references"] = refs
+			protected = &toolrejection.ProtectedRedirect{Hops: hops, References: refs}
 		}
 	}
 	var oversized *outboundhttp.BodyTooLargeError
@@ -632,7 +637,7 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	}
 	return attach(&toolrejection.ToolReject{
 		Code: "HTTP_REQUEST_FAILED", FailureClass: api.FailureClassOwnerError,
-		Retryable: retryable, Data: data,
+		Retryable: retryable, Data: data, ProtectedRedirect: protected,
 	})
 }
 

@@ -467,7 +467,7 @@ func (in Request) processRedirect(
 		if safe, refs := in.ReviewRedirect(location); len(refs) > 0 {
 			from, _ := in.ReviewRedirect(current.String())
 			record := Hop{Status: status, URL: from, Location: safe, Timing: timing, RedirectSecretReferences: refs}
-			if ref, err := url.Parse(safe); err == nil {
+			if ref, err := parseRecordedURL(safe); err == nil {
 				record.Location = current.ResolveReference(ref).String()
 			}
 			return redirectAdvance{}, protectedHop(hops, record)
