@@ -24,6 +24,7 @@ func TestHomeStartRejectsInvalidChoicesAndPromptReplacement(t *testing.T) {
 		handler http.HandlerFunc
 		body    string
 	}{
+		{"invalid Home focus", h.HandlePrepare, `{"mode":"invalid"}`},
 		{"missing choices", h.HandlePut, "{}"},
 		{"unknown mode", h.HandlePut, `{"choices":{"mode":"invalid"}}`},
 		{"unpaired provider", h.HandlePut, `{"choices":{"provider_id":"fixture"}}`},
@@ -45,7 +46,7 @@ func TestHomeStartRejectsInvalidChoicesAndPromptReplacement(t *testing.T) {
 func TestHomeStartRejectsUnauthenticatedAccess(t *testing.T) {
 	h := &Handler{responses: &httpio.Responder{}}
 	for _, handler := range []http.HandlerFunc{
-		h.HandleGetCapabilities, h.HandleGet, h.HandlePut, h.HandleStop, h.HandleReissueFirstPrompt,
+		h.HandlePrepare, h.HandleGetCapabilities, h.HandleGet, h.HandlePut, h.HandleStop, h.HandleReissueFirstPrompt,
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/home-starts/fixture", nil)
 		res := httptest.NewRecorder()
