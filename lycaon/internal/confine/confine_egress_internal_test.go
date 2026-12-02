@@ -648,6 +648,11 @@ func TestEgressPolicyReleasePreservesReplacementDeny(t *testing.T) {
 }
 
 func TestEgressResolverNilClearsHookWithoutOwningLaterResolver(t *testing.T) {
+	hasResolver := func() bool {
+		egressBroker.mu.Lock()
+		defer egressBroker.mu.Unlock()
+		return egressBroker.resolver != nil
+	}
 	allow := func(context.Context, EgressCommand, egressproxy.Endpoint, *EgressDetectionCitation) bool {
 		return true
 	}
@@ -657,21 +662,21 @@ func TestEgressResolverNilClearsHookWithoutOwningLaterResolver(t *testing.T) {
 		return release
 	}
 	oldRelease := install(allow)
-	if !HasEgressResolver() {
+	if !hasResolver() {
 		t.Fatal("active approval hook was not reported")
 	}
 	clearRelease := install(nil)
-	if HasEgressResolver() {
+	if hasResolver() {
 		t.Fatal("clearing the approval hook left an active resolver")
 	}
 	currentRelease := install(allow)
 	testutil.FailErr(t, "drain old resolver", oldRelease(t.Context()))
 	testutil.FailErr(t, "drain clear registration", clearRelease(t.Context()))
-	if !HasEgressResolver() {
+	if !hasResolver() {
 		t.Fatal("draining earlier registrations cleared the replacement")
 	}
 	testutil.FailErr(t, "drain current resolver", currentRelease(t.Context()))
-	if HasEgressResolver() {
+	if hasResolver() {
 		t.Fatal("draining the current registration left an active resolver")
 	}
 }
