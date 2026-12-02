@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	SecretReferenceLimitCode            = "SECRET_REFERENCE_LIMIT"
 	SecretReferenceNotFoundCode         = "SECRET_REFERENCE_NOT_FOUND"
 	SecretReferenceOutOfScopeCode       = "SECRET_REFERENCE_OUT_OF_SCOPE"
 	SecretReferenceRevokedCode          = "SECRET_REFERENCE_REVOKED"
@@ -18,6 +19,13 @@ const (
 // its use. Other errors report false.
 func SecretCapabilityReject(err error) (*ToolReject, bool) {
 	switch {
+	case errors.Is(err, secretcap.ErrTooManyReferences):
+		reject := &ToolReject{Code: SecretReferenceLimitCode, Retryable: true}
+		var limit *secretcap.ReferenceLimitError
+		if errors.As(err, &limit) {
+			reject.Data = map[string]any{"secret_reference_count": limit.Count, "secret_reference_limit": limit.Limit}
+		}
+		return reject, true
 	case errors.Is(err, secretcap.ErrNotFound):
 		return &ToolReject{Code: SecretReferenceNotFoundCode, Retryable: true}, true
 	case errors.Is(err, secretcap.ErrNotVisible):
@@ -35,7 +43,7 @@ func SecretCapabilityReject(err error) (*ToolReject, bool) {
 // IsSecretCapabilityCode reports whether code is a SecretCapabilityReject code.
 func IsSecretCapabilityCode(code string) bool {
 	switch code {
-	case SecretReferenceNotFoundCode, SecretReferenceOutOfScopeCode, SecretReferenceRevokedCode,
+	case SecretReferenceLimitCode, SecretReferenceNotFoundCode, SecretReferenceOutOfScopeCode, SecretReferenceRevokedCode,
 		SecretReferenceAgentUseExpiredCode, SecretReferenceValueUnavailableCode:
 		return true
 	}
