@@ -378,7 +378,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		}
 		req.ControlCapture.Record(body)
 	}
-	resp, err := p.postWithHTTPRetry(ctx, p.streamClient, payload) //nolint:bodyclose // the forwarding goroutine below closes the body after draining the decoder
+	resp, err := p.postWithHTTPRetry(ctx, p.streamClient, payload) //nolint:bodyclose // The forwarding goroutine owns the response body.
 	if err != nil {
 		return nil, err
 	}
@@ -392,8 +392,13 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	out := make(chan modelcall.StreamChunk)
 	go func() {
 		defer close(out)
-		defer func() { _ = resp.Body.Close() }()
+		closeResponse := sync.OnceFunc(func() { _ = resp.Body.Close() })
+		defer closeResponse()
 		for chunk := range inner {
+			if chunk.Done || chunk.Err != nil {
+				// A consumer can return as soon as it receives the terminal chunk.
+				closeResponse()
+			}
 			if !modelcall.SendChunk(ctx, out, chunk) {
 				// Drain after consumer cancellation so the body can close.
 				modelcall.DrainStream(inner)
