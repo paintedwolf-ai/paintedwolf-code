@@ -5,7 +5,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/exec"
@@ -35,10 +34,10 @@ func TestCommandSubjectSurvivesProcessExit(t *testing.T) {
 			t.Errorf("wait for background command: %v", err)
 		}
 	})
-	done, err := registry.Lifecycle.Await(t.Context(), "session", handle, 5*time.Second)
-	testutil.FailErr(t, "await command", err)
-	if !done {
-		t.Fatal("command did not exit")
+	exitCode, stopped, err := registry.Lifecycle.Wait(t.Context(), "session", handle)
+	testutil.FailErr(t, "wait for command", err)
+	if exitCode != 0 || stopped {
+		t.Fatalf("command fixture did not exit normally: exit code %d, stopped %t", exitCode, stopped)
 	}
 	for _, tool := range []interface {
 		Run(context.Context, map[string]any, tools.ToolContext) (string, error)
