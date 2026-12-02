@@ -205,9 +205,7 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 				rec.Redirects[n-1].Admitted = false
 				rec.Redirects[n-1].StopCode = rec.StopCode
 			}
-			port, _ := reject.Data["port"].(uint16)
-			controlledHeader, _ := reject.Data["controlled_header"].(string)
-			a.latch.Trigger(pythonruntime.TerminalStop{Port: port, ControlledHeader: controlledHeader, OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code})
+			a.latch.Trigger(pythonruntime.TerminalStop{Port: reject.LoopbackPort, ControlledHeader: reject.ControlledHeader, OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code})
 		}
 		rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
 	}
