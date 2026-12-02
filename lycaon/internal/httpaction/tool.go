@@ -153,8 +153,11 @@ func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.Too
 // *outboundhttp.ExchangeError recording requests started and responses
 // received) for frontends that report their own status codes.
 type TransportFailure struct {
-	Reject *toolrejection.ToolReject
-	Cause  error
+	// ResponseBytes counts wire bytes received before the failure.
+	ResponseBytes int64
+	BodyComplete  bool
+	Reject        *toolrejection.ToolReject
+	Cause         error
 }
 
 func (f *TransportFailure) Error() string   { return f.Reject.Error() }
@@ -291,7 +294,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		if opts.Output != nil {
 			rejection.Data, _ = opts.Output.fact(rejection.Data).(map[string]any)
 		}
-		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err}
+		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
 	}
 	cookies := saveCookieJar(ctx, deps, jarReq, jar)
 	if cookies != nil && !cookies.Persisted {
