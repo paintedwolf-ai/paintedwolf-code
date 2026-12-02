@@ -494,6 +494,7 @@ type ToolRequest struct {
 
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
+	UnresolvedPlaces         []string                                 `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
 	EngineTag                string                                   `json:"engine_tag,omitempty"`

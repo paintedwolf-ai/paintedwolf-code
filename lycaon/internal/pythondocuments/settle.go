@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 type survivingMutation struct {
@@ -335,7 +336,12 @@ func (a *OverlayAdapter) recordPublication(parentOpID string, m survivingMutatio
 		c := *m.source
 		prevCopy = &c
 	}
+	count := 0
+	if committed != nil && !m.isDir && m.op != "delete" {
+		count = len(secretmatch.ReferenceTokenIndexes(string(m.data)))
+	}
 	a.evidence.RecordPublication(PublicationRecord{
+		ReferenceCount:    count,
 		ExecutionID:       a.executionID,
 		OperationID:       opID,
 		ParentOperationID: parentOpID,

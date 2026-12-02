@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -66,7 +67,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	})
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil)
+	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build with auto-discovered Portable Python", err)
 
 	svc := rt.Host.Commands.PortablePython()
@@ -219,4 +220,11 @@ func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *porta
 	if len(art.Data) < 80000 {
 		t.Fatalf("retained blob bytes = %d, want >= 80000", len(art.Data))
 	}
+}
+
+func pythonTestMatcher(t *testing.T) *secretmatch.Matcher {
+	t.Helper()
+	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build Python evidence matcher", err)
+	return m
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 // DenProjectionForSession projects a persisted execution for Den/Files
@@ -98,7 +99,12 @@ func (s *Service) finalizeResponse(
 		Actor:      actor,
 		View:       view,
 	}
-	s.screenResponseOutput(ctx, req, resp, scope, parentOpID)
+	scr := s.screener
+	if active, ok := scr.(*pythonevidence.HostSecretScreener); ok {
+		scr = active.ForExecution(ctx)
+	}
+	resp.UnresolvedPlaces = unresolvedPlaces(resp, memDoc, scr)
+	s.screenResponseOutput(ctx, req, resp, scope, parentOpID, scr)
 
 	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.
 	submittedSource := req.Code
@@ -122,12 +128,12 @@ func (s *Service) finalizeResponse(
 	}
 	var ledger *pythonevidence.ExecutionLedger
 	if s.receiptSink != nil {
-		if prodLedger, err := pythonevidence.NewProductionExecutionLedger(ctx, execRec, s.screener, s.receiptSink, s.clock.Now); err == nil {
+		if prodLedger, err := pythonevidence.NewProductionExecutionLedger(ctx, execRec, scr, s.receiptSink, s.clock.Now); err == nil {
 			ledger = prodLedger
 		}
 	}
 	if ledger == nil {
-		ledger = pythonevidence.NewExecutionLedger(execRec, s.screener, s.clock.Now)
+		ledger = pythonevidence.NewExecutionLedger(execRec, scr, s.clock.Now)
 	}
 
 	if memAdm != nil {
@@ -174,7 +180,7 @@ func (s *Service) finalizeResponse(
 	resp.EvidenceSummary = &proj
 }
 
-func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string) {
+func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string, scr pythonevidence.SecretScreener) {
 	budget := req.InlineBudgetBytes
 	if budget <= 0 {
 		budget = s.inlineBudget
@@ -184,13 +190,13 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	}
 	resp.InlineBudgetBytes = budget
 
-	screenedStdout, redStdout := pythonevidence.ScreenText(s.screener, resp.Stdout)
-	screenedStderr, redStderr := pythonevidence.ScreenText(s.screener, resp.Stderr)
+	screenedStdout, redStdout := pythonevidence.ScreenText(scr, resp.Stdout)
+	screenedStderr, redStderr := pythonevidence.ScreenText(scr, resp.Stderr)
 	redactedTotal := redStdout + redStderr
 
 	if resp.Stop != nil && resp.Stop.Reason != "" {
 		cp := *resp.Stop
-		screenedReason, redStop := pythonevidence.ScreenText(s.screener, cp.Reason)
+		screenedReason, redStop := pythonevidence.ScreenText(scr, cp.Reason)
 		cp.Reason = screenedReason
 		redactedTotal += redStop
 		resp.Stop = &cp
@@ -246,4 +252,22 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 		resp.Stderr = screenedStderr
 	}
 	resp.RedactedCount = redactedTotal
+}
+
+func unresolvedPlaces(resp *ToolResponse, docs *pythondocuments.EvidenceLog, scr pythonevidence.SecretScreener) []string {
+	var places []string
+	appendPlace := func(name string, count int) {
+		if count > 0 {
+			name, _ = scr.ScreenText(name)
+			places = append(places, fmt.Sprintf("%s (%d)", name, count))
+		}
+	}
+	appendPlace("stdout", len(secretmatch.ReferenceTokenIndexes(resp.Stdout)))
+	appendPlace("stderr", len(secretmatch.ReferenceTokenIndexes(resp.Stderr)))
+	if docs != nil {
+		for _, pub := range docs.Publications() {
+			appendPlace(pub.Target.RelPath, pub.ReferenceCount)
+		}
+	}
+	return places
 }

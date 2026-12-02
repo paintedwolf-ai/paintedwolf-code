@@ -26,7 +26,11 @@ func (b *serveBuilder) wireToolRuntime() error {
 	if err != nil {
 		return err
 	}
-	b.execution, err = execution.Build(b.settings.Service, b.catalog.ModuleRoot, b.catalog.Effective, b.decisions.Rerank, privateGit)
+	matcher, err := b.security.LoadMatcher(b.startup.ctx, b.startup.cfg.TestSecretMatcher)
+	if err != nil {
+		return err
+	}
+	b.execution, err = execution.Build(b.settings.Service, b.catalog.ModuleRoot, b.catalog.Effective, b.decisions.Rerank, privateGit, matcher)
 	if err != nil {
 		return err
 	}

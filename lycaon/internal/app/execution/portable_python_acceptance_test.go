@@ -59,7 +59,7 @@ func buildInstalledExecutionRuntime(t *testing.T) (execution.Runtime, string) {
 	t.Setenv(portablepython.EnvImageDir, "")
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil)
+	rt, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build with staged engine-root image", err)
 	if rt.Host.Commands.PortablePython() == nil {
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
@@ -446,7 +446,7 @@ func checkInstalledScratchIsolation(t *testing.T, ctx context.Context, rt execut
 	testutil.FailErr(t, "plant orphan scratch file", os.WriteFile(filepath.Join(orphanDir, "leftover.tmp"), []byte("stale"), 0o600))
 
 	catalog := extpackstest.StockCatalog(t)
-	restarted, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil)
+	restarted, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
 	testutil.FailErr(t, "restart execution.Build for orphan scratch sweep", err)
 	t.Cleanup(func() {
 		if svc := restarted.Host.Commands.PortablePython(); svc != nil {

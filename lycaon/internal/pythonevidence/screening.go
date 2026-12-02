@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
@@ -30,6 +31,7 @@ type SecretScreener interface {
 // production secret screening engine, layered with URL credential scrubbing.
 type HostSecretScreener struct {
 	matcher *secretmatch.Matcher
+	ctx     context.Context
 }
 
 // NewHostSecretScreener constructs a fail-closed production screener backed by
@@ -39,7 +41,12 @@ func NewHostSecretScreener(matcher *secretmatch.Matcher) (*HostSecretScreener, e
 	if matcher == nil || matcher.Inert() {
 		return nil, ErrMissingSecretScreener
 	}
-	return &HostSecretScreener{matcher: matcher}, nil
+	return &HostSecretScreener{matcher: matcher, ctx: context.Background()}, nil
+}
+
+// ForExecution pins the session's screening evidence when producing its receipts.
+func (h *HostSecretScreener) ForExecution(ctx context.Context) *HostSecretScreener {
+	return &HostSecretScreener{matcher: h.matcher, ctx: h.matcher.WithClassifications(ctx, h.matcher.ClassificationSnapshot(ctx))}
 }
 
 // ScreenText screens text through secretmatch.Matcher and URL credential rules.
@@ -53,8 +60,7 @@ func (h *HostSecretScreener) ScreenText(text string) (string, int) {
 		total += n
 		return screened
 	})
-	ctx := context.Background()
-	matches := h.matcher.ScreenContext(ctx, out)
+	matches := h.matcher.ScreenContext(h.ctx, out)
 	if len(matches) > 0 {
 		out = secretmatch.RedactMatches(out, matches)
 		total += len(matches)
@@ -202,14 +208,26 @@ func ScreenText(s SecretScreener, text string) (string, int) {
 	return effectiveScreener(s).ScreenText(text)
 }
 
-// ScreenURL screens a URL string for embedded credentials and secret query parameters.
-func ScreenURL(s SecretScreener, rawURL string) (string, int) {
-	if rawURL == "" {
+// ScreenURL retains only the recipient and escaped path of a request.
+func ScreenURL(s SecretScreener, raw string) (string, int) {
+	if raw == "" {
 		return "", 0
 	}
-	screened, n := screenRawURL(rawURL)
-	screened2, n2 := effectiveScreener(s).ScreenText(screened)
-	return screened2, n + n2
+	u, err := url.Parse(raw)
+	if err != nil {
+		return redactedMarker, 1
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	safe := u.String()
+	out, n := ScreenText(s, safe)
+	if safe != raw {
+		n++
+	}
+	return out, n
 }
 
 // ScreenArgv returns a screened copy of argv and the total redaction count.
@@ -272,8 +290,22 @@ func ScreenAdmissionRecord(s SecretScreener, rec pythonadmission.AdmissionRecord
 	var n int
 	rec.Reason, n = ScreenText(s, rec.Reason)
 	total += n
+	for _, target := range []*pythonruntime.CanonicalTarget{&rec.Target, &rec.AuthoritativeTarget} {
+		if rec.Family == pythonruntime.EffectHTTP {
+			target.RelPath, n = ScreenURL(s, target.RelPath)
+			total += n
+		}
+		for _, field := range []*string{&target.RootID, &target.Branch, &target.RelPath, &target.DocumentID, &target.EntryID} {
+			*field, n = ScreenText(s, *field)
+			total += n
+		}
+	}
 	if rec.DeclaredFrame != nil {
 		copied := *rec.DeclaredFrame
+		copied.File, n = ScreenText(s, copied.File)
+		total += n
+		copied.Function, n = ScreenText(s, copied.Function)
+		total += n
 		rec.DeclaredFrame = &copied
 	}
 	if rec.Outcome != nil {

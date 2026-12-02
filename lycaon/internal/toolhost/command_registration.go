@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -78,7 +79,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 
 	req := buildPortablePythonRequest(ctx, boundary, approvals, svc.Broker(), tc, "python", false)
 	req.RawArgs = args
-	resp, err := svc.ExecuteTool(ctx, req)
+	resp, err := executePortablePython(ctx, svc, tc, req)
 	if err != nil {
 		return "", err
 	}
@@ -137,7 +138,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		req.MutationDoor = native.NewPythonMutationDoor(cmdReq.ToolCtx, req.Roots)
 	}
 
-	resp, err := svc.ExecuteTool(ctx, req)
+	resp, err := executePortablePython(ctx, svc, cmdReq.ToolCtx, req)
 	if err != nil {
 		return command.PythonExecutionResponse{}, err
 	}
@@ -151,6 +152,15 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.StopMsg = resp.Stop.Reason
 	}
 	return out, nil
+}
+
+func executePortablePython(ctx context.Context, svc *portablepython.Service, tc tools.ToolContext, req portablepython.ToolRequest) (*portablepython.ToolResponse, error) {
+	ctx = secretmatch.WithAskAttribution(ctx, secretmatch.AskAttribution{SessionID: tc.Identity.SessionID, RootSessionID: tc.ChatSessionID(), ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID})
+	resp, err := svc.ExecuteTool(ctx, req)
+	if err == nil && tc.Effects.Out != nil && len(resp.UnresolvedPlaces) > 0 {
+		tc.Effects.Out.Facts = tc.Effects.Out.Facts.WithFeedback(toolrejection.SecretReferenceNotResolvedCode, map[string]any{"secret_unresolved_places": resp.UnresolvedPlaces}, nil)
+	}
+	return resp, err
 }
 
 func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, *settings.ApprovalStore) {

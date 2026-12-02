@@ -35,12 +35,12 @@ type Runtime struct {
 	Rejections  *guidance.StaticRejectFormatter
 }
 
-func Build(settings *settings.Service, moduleRoot string, catalog *extpacks.EffectiveCatalog, rerank decide.Reranker, privateGit *privategit.Manager) (Runtime, error) {
+func Build(settings *settings.Service, moduleRoot string, catalog *extpacks.EffectiveCatalog, rerank decide.Reranker, privateGit *privategit.Manager, matcher *secretmatch.Matcher) (Runtime, error) {
 	runtime := Runtime{PrivateGit: privateGit}
 	runtime.TurnLoads = turnload.NewLedger()
 	runtime.TurnSources = &TurnSources{}
 	var err error
-	runtime.Host, err = loadToolRuntime(settings, moduleRoot, catalog, runtime.TurnLoads, runtime.TurnSources, rerank, privateGit)
+	runtime.Host, err = loadToolRuntime(settings, moduleRoot, catalog, runtime.TurnLoads, runtime.TurnSources, rerank, privateGit, matcher)
 	if err != nil {
 		return runtime, fmt.Errorf("tool runtime: %w", err)
 	}
@@ -64,7 +64,7 @@ func (runtime *Runtime) LoadGuidance() error {
 	runtime.Registry = tools.NewExecutorRegistry(runtime.Host.Executor, runtime.Host.Registry)
 	return nil
 }
-func loadToolRuntime(settingsSvc *settings.Service, configRoot string, catalog *extpacks.EffectiveCatalog, activation tools.SchemaActivation, sources *TurnSources, rerank decide.Reranker, privateGit *privategit.Manager) (*toolhost.Runtime, error) {
+func loadToolRuntime(settingsSvc *settings.Service, configRoot string, catalog *extpacks.EffectiveCatalog, activation tools.SchemaActivation, sources *TurnSources, rerank decide.Reranker, privateGit *privategit.Manager, matcher *secretmatch.Matcher) (*toolhost.Runtime, error) {
 	cfg := toolhost.RuntimeConfig{ConfigRoot: configRoot, Catalog: catalog, Activation: activation, Rerank: rerank, RequestResolver: sources.resolve, RequestObserver: sources.record, SkillLookup: sources.lookup, PrivateGit: privateGit}
 	if settingsSvc != nil {
 		cfg.Approvals = settingsSvc.Approvals
@@ -72,7 +72,7 @@ func loadToolRuntime(settingsSvc *settings.Service, configRoot string, catalog *
 	if cfg.ConfigRoot == "" {
 		cfg.ConfigRoot = configlayout.FindModuleRoot()
 	}
-	if pySvc, pyErr := buildPortablePythonService(context.Background()); pyErr == nil {
+	if pySvc, pyErr := buildPortablePythonService(context.Background(), matcher); pyErr == nil {
 		cfg.PortablePython = pySvc
 	}
 	rt, err := toolhost.NewRuntime(cfg)
@@ -85,11 +85,7 @@ func loadToolRuntime(settingsSvc *settings.Service, configRoot string, catalog *
 // buildPortablePythonService constructs the production Portable Python service
 // with Painted Wolf's real secretmatch.Matcher screener and disk-backed
 // blobstore RetainedArtifactStore (never test defaults).
-func buildPortablePythonService(ctx context.Context) (*portablepython.Service, error) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
-	if err != nil {
-		return nil, fmt.Errorf("build secretmatch matcher: %w", err)
-	}
+func buildPortablePythonService(ctx context.Context, matcher *secretmatch.Matcher) (*portablepython.Service, error) {
 	screener, err := pythonevidence.NewHostSecretScreener(matcher)
 	if err != nil {
 		return nil, fmt.Errorf("create host secret screener: %w", err)
