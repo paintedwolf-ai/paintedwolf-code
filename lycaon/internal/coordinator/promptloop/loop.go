@@ -47,6 +47,7 @@ type PromptLoopDeps struct {
 
 type PromptRunInput struct {
 	SessionID, TurnID, AttemptID string
+	OpeningUserMessageID         string
 	Session                      *api.Session
 	History                      []api.Message
 	ProfileID, UserPrompt        string
@@ -325,7 +326,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	setup := &promptLoopSetup{
 		sess: in.Session, sessionID: in.SessionID, profileID: in.ProfileID,
 		userPrompt: in.UserPrompt, state: &promptLoopTurnState{
-			history: in.History, machine: in.Machine, turnID: in.TurnID, attemptID: in.AttemptID,
+			openingUserMessageID: in.OpeningUserMessageID, history: in.History, machine: in.Machine, turnID: in.TurnID, attemptID: in.AttemptID,
 		},
 	}
 	if err := l.Projection.seedModelIteration(ctx, in.AttemptID, setup.state); err != nil {

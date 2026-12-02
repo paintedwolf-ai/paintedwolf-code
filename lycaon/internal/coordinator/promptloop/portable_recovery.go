@@ -24,7 +24,7 @@ type portableRecovery struct {
 	failure                    *failure.ProviderOutputTruncatedError
 	target                     modelcall.RecoveryTarget
 	instruction                api.Message
-	plan                       *api.Message
+	actionBasis                *api.Message
 	progressReceiptID          string
 }
 
@@ -54,8 +54,8 @@ func (l *turnNudges) offerPortableRecovery(ctx context.Context, sess *api.Sessio
 	}
 	r := &portableRecovery{failure: fault, target: modelcall.RecoveryTarget{Provider: fault.ProviderID, Model: fault.Model, Artifact: fault.Artifact}}
 	stage := "plan"
-	if plan, receipt := settledProgressPlan(st.history, sess.ID); plan != nil && !l.Projection.storageChanges(ctx, *plan) {
-		r.plan, r.progressReceiptID, stage = plan, receipt, "act"
+	if plan, receipt := settledProgressBasis(st.history, sess.ID, st.openingUserMessageID); plan != nil && !l.Projection.storageChanges(ctx, *plan) {
+		r.actionBasis, r.progressReceiptID, stage = plan, receipt, "act"
 	}
 	instruction, ok := r.feedback(ctx, l.Model, sess, stage)
 	if !ok {
@@ -71,19 +71,18 @@ func (l *turnNudges) offerPortableRecovery(ctx context.Context, sess *api.Sessio
 	return true, nil
 }
 
-// A recovery prompt has a fresh policy projection and history. Only its screened
-// plan is carried to the action round, under model authorship.
+// Preserve the origin of the screened model plan or committed progress evidence.
 func (r *portableRecovery) messages(messages []api.Message) []api.Message {
 	messages = slices.Clone(messages)
-	if r.plan != nil {
-		messages = append(messages, *r.plan)
+	if r.actionBasis != nil {
+		messages = append(messages, *r.actionBasis)
 	}
 	return append(messages, r.instruction)
 }
 
 func (r *portableRecovery) configure(req *modelcall.CompletionRequest) {
 	limit := 64
-	if r.plan != nil {
+	if r.actionBasis != nil {
 		limit = 1536
 	}
 	req.MaxTokens = modelcall.CapOutputTokens(limit, req.MaxTokens, r.failure.MaxTokens)
@@ -111,7 +110,7 @@ func (r *portableRecovery) acceptPlan(ctx context.Context, l *modelTurn, sess *a
 	if !ok {
 		return false
 	}
-	r.plan = &msg
+	r.actionBasis = &msg
 	r.instruction = instruction
 	return true
 }
@@ -120,7 +119,7 @@ func (r *portableRecovery) acceptsRawBatch(c *modelcall.Completion) bool {
 	if c == nil {
 		return false
 	}
-	if r.plan == nil {
+	if r.actionBasis == nil {
 		return len(c.ToolCalls) == 0
 	}
 	return len(c.ToolCalls) == 1 && portableTool(c.ToolCalls[0].Name) && !c.ToolCalls[0].ArgsMalformed && !c.ToolCalls[0].ArgsTruncated
@@ -147,7 +146,7 @@ func (r *portableRecovery) recordTerminal(callID string, c *modelcall.Completion
 		fact.FinishReason = truncated.FinishReason
 		fact.CompletionTokens = truncated.CompletionTokens
 	}
-	if r.plan == nil {
+	if r.actionBasis == nil {
 		r.planOutcome = fact
 	} else {
 		r.actionOutcome = fact
