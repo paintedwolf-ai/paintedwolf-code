@@ -181,8 +181,8 @@ func TestPythonManagedRedirectTwoPortControls(t *testing.T) {
 			if accepted.Load() != 0 || curl.StopCode != tc.stop || pythonStop != tc.stop {
 				t.Fatalf("second connections=%d, curl stop=%q status=%d, Python stop=%q", accepted.Load(), curl.StopCode, curl.Status, pythonStop)
 			}
-			if tc.stop == "" && (strings.TrimSpace(python.Stdout) != "RequestException" || curl.Status == 0 || !strings.Contains(curl.Stderr, "HTTP_REQUEST_FAILED")) {
-				t.Fatalf("generic transport failure: guest exception=%q curl status=%d, failure marker=%v", strings.TrimSpace(python.Stdout), curl.Status, strings.Contains(curl.Stderr, "HTTP_REQUEST_FAILED"))
+			if tc.stop == "" && (strings.TrimSpace(python.Stdout) != "RequestException" || curl.Status != 52) {
+				t.Fatalf("generic transport failure: guest exception=%q curl status=%d", strings.TrimSpace(python.Stdout), curl.Status)
 			}
 		})
 	}
