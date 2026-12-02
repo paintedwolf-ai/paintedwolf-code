@@ -46,6 +46,12 @@ func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
 		}
 		value := r.Headers[k]
 		switch strings.ToLower(k) {
+		case "host":
+			if secretmatch.ContainsReferenceToken(value) {
+				return preparedHTTP{}, outsideRequestSlot("url")
+			}
+			args["host_header"] = value
+			continue
 		case "content-length", "accept-encoding", "connection", "transfer-encoding":
 			continue
 		case "content-type":

@@ -320,6 +320,10 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		if opts.Output != nil {
 			rejection.Data, _ = opts.Output.fact(rejection.Data).(map[string]any)
 		}
+		var redirect *outboundhttp.RedirectError
+		if errors.As(err, &redirect) && redirect.ProtectedLocation {
+			return exchanged{}, errors.Join(rejection, err)
+		}
 		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
 	}
 	cookies := saveCookieJar(ctx, deps, jarReq, jar)
