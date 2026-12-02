@@ -48,11 +48,13 @@ func (e *Capabilities) ReviewHTTPPort(ctx context.Context, tc tools.ToolContext,
 	if err != nil {
 		return tc, err
 	}
+	tc.Local.OwnedLoopbackPorts = nil
+	tc.Local.LoopbackConnectPorts = nil
+	tc.Local.LoopbackConnectGranted = !result.RequiresOwnedListener
 	if result.RequiresOwnedListener {
-		tc.Local.OwnedLoopbackPorts = append(append([]uint16(nil), tc.Local.OwnedLoopbackPorts...), port)
+		tc.Local.OwnedLoopbackPorts = []uint16{port}
 	} else {
-		tc.Local.LoopbackConnectGranted = true
-		tc.Local.LoopbackConnectPorts = append(append([]uint16(nil), tc.Local.LoopbackConnectPorts...), port)
+		tc.Local.LoopbackConnectPorts = []uint16{port}
 	}
 	return tc, nil
 }
