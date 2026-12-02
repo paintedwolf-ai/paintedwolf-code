@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 )
@@ -21,7 +22,7 @@ type guestPull struct {
 	reply chan GuestHTTPStreamChunk
 }
 
-func (h *guestStreamHandle) serve(ctx context.Context, body io.Reader) error {
+func (h *guestStreamHandle) serve(ctx context.Context, body io.Reader, target string) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -33,7 +34,7 @@ func (h *guestStreamHandle) serve(ctx context.Context, body io.Reader) error {
 			if err != nil {
 				chunk.EOF = errors.Is(err, io.EOF)
 				if !chunk.EOF {
-					chunk.Error = guestTransferError(err)
+					chunk.Error = guestTransferErrorAt(err, target)
 					chunk.PartialFailure = true
 					var decode *outboundhttp.DecodingError
 					chunk.DecodingError = errors.As(err, &decode)
@@ -48,6 +49,10 @@ func (h *guestStreamHandle) serve(ctx context.Context, body io.Reader) error {
 			}
 		}
 	}
+}
+
+func guestTransferErrorAt(err error, target string) string {
+	return strings.TrimSpace(guestTransferError(err) + " " + target)
 }
 
 func guestTransferError(err error) string {

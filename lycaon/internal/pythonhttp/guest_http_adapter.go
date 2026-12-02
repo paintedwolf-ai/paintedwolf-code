@@ -125,7 +125,7 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 		return nil, err
 	}
 	if dec.Kind != pythonruntime.DecisionAllow {
-		return nil, errors.New("HTTP admission refused")
+		return nil, fmt.Errorf("HTTP admission refused %s", evidenceURL(req.URL))
 	}
 	limit := a.authority.BufferedLimit
 	if req.Stream {
@@ -155,9 +155,11 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTTPRequest, args map[string]any, limit int64, h *guestStreamHandle, head chan<- GuestHTTPResponse) {
 	defer close(h.done)
 	started := false
+	requestTarget := evidenceURL(req.URL)
 	opts := httpaction.ExchangeOptions{MaxBodyBytes: limit, TLS: a.authority.TLS, WireHeaders: true, PreserveHeaderValues: true, ReviewLoopback: a.authority.ReviewLoopback}
 	opts.StreamBody = func(native outboundhttp.ResponseHead, body io.Reader) error {
 		started = true
+		requestTarget = evidenceURL(native.FinalURL)
 		res := GuestHTTPResponse{StreamHandleID: id, StatusCode: native.Status, FinalURL: native.FinalURL, Headers: map[string]string{}, Redirects: redirectHistory(native.Redirects)}
 		values := map[string][]string{}
 		for _, hdr := range native.Headers {
@@ -167,13 +169,13 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 			res.Headers[name] = strings.Join(group, ", ")
 		}
 		head <- res
-		return h.serve(ctx, body)
+		return h.serve(ctx, body, requestTarget)
 	}
 	ex, err := httpaction.Perform(ctx, a.authority.Deps, args, a.authority.Tool, opts)
 	rec := pythonadmission.HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: evidenceURL(req.URL), FinalURL: evidenceURL(ex.FinalURL), Redirects: evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.Response.BodyBytesSent, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
 	res := GuestHTTPResponse{}
 	if err != nil {
-		rec.Error = strings.TrimSpace(guestTransferError(err) + " " + evidenceURL(req.URL))
+		rec.Error = guestTransferErrorAt(err, requestTarget)
 		res.Error = rec.Error
 		var decoding *outboundhttp.DecodingError
 		res.DecodingError = errors.As(err, &decoding)
