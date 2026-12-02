@@ -27,6 +27,27 @@ type coordinatorTurnRequest struct {
 	ToolPlan           toolsurface.Plan
 }
 
+func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
+	if st == nil {
+		return nil
+	}
+	if r := st.portableRecovery(); r != nil {
+		frame := inject.CoordinatorTurnFrame{}
+		if st.coordinatorFrameReady {
+			frame = st.coordinatorFrame
+		}
+		frame.RequestTools = []string{}
+		if r.actionBasis != nil {
+			frame.RequestTools = []string{"command", "python"}
+		}
+		return &frame
+	}
+	if st.coordinatorFrameReady {
+		return &st.coordinatorFrame
+	}
+	return nil
+}
+
 // buildTurnRequest assembles and detaches one provider request.
 func (l *modelTurn) buildTurnRequest(
 	ctx context.Context,
@@ -42,23 +63,12 @@ func (l *modelTurn) buildTurnRequest(
 	if l.Context.Deps.BuildMessages == nil {
 		return coordinatorTurnRequest{}, fmt.Errorf("build messages not configured")
 	}
-	frameValue := inject.CoordinatorTurnFrame{}
-	var frame *inject.CoordinatorTurnFrame
-	if st != nil && st.coordinatorFrameReady {
-		frame = &st.coordinatorFrame
-		frameValue = st.coordinatorFrame
-	}
-	if r := st.portableRecovery(); r != nil {
-		frameValue.RequestTools = []string{}
-		if r.actionBasis != nil {
-			frameValue.RequestTools = []string{"command", "python"}
-		}
-		frame = &frameValue
-	}
+	frame := st.requestFrame()
 	messages, err := l.Context.Deps.BuildMessages(ctx, sess, history, frame)
 	if err != nil {
 		return coordinatorTurnRequest{}, err
 	}
+	var frameValue inject.CoordinatorTurnFrame
 	if frame != nil {
 		frameValue = *frame
 		st.coordinatorFrame = frameValue

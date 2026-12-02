@@ -30,6 +30,11 @@ func TestProfileServerRejectsNonLoopbackAndHostnames(t *testing.T) {
 		t.Run(addr, func(t *testing.T) {
 			t.Setenv(profileAddrEnv, addr)
 			app := &ServeApp{APIToken: "profile-secret", resources: newRuntimeResources()}
+			t.Cleanup(func() {
+				if err := app.Close(); err != nil {
+					t.Errorf("close profile fixture: %v", err)
+				}
+			})
 			err := app.startProfileServer(t.Context())
 			if err == nil || !strings.Contains(err.Error(), "loopback IP") {
 				t.Fatalf("startProfileServer(%q) = %v, want loopback rejection", addr, err)

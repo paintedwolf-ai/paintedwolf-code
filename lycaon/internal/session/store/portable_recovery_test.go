@@ -37,7 +37,8 @@ func TestPortableRecoveryClaimSurvivesCheckpointsAndRestart(t *testing.T) {
 		go func() { defer wg.Done(); results <- claim(exec.Attempt.ID, "failed-call") }()
 	}
 	wg.Wait()
-	if <-results == <-results {
+	firstClaim, secondClaim := <-results, <-results
+	if firstClaim == secondClaim {
 		t.Fatal("expected exactly one reservation")
 	}
 	testutil.FailErr(t, "cross model checkpoint", st.Turns.CheckpointTurn(ctx, exec.Turn.ID, exec.Attempt.ID, TurnPhaseTools, `{"model_output_id":"next"}`))
