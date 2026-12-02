@@ -233,7 +233,7 @@ func TestNativeGuestPreparedHeaders(t *testing.T) {
 assert requests.get(url, headers={'cOnNeCtIoN':'close'}).text=='ok'
 assert requests.get(url+'/credentials',auth=('admin','fixture'),headers={'Cookie':'session=plain'}).text=='ok'`, 0, 0)
 	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-		Mode: pythonruntime.ModeCode, Code: "import requests,sys; requests.get(sys.argv[1],headers={'Host':'other.invalid'})", Args: []string{server.URL}, CallID: "host-header", Actor: "implement", SessionID: "headers", View: "workspace", HTTP: pyhttpfixture.Authority(t, server),
+		Mode: pythonruntime.ModeCode, Code: "import requests,sys; requests.get(sys.argv[1],headers={'Upgrade':'other'})", Args: []string{server.URL}, CallID: "host-header", Actor: "implement", SessionID: "headers", View: "workspace", HTTP: pyhttpfixture.Authority(t, server),
 		Policy: func(context.Context, pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},
@@ -242,4 +242,27 @@ assert requests.get(url+'/credentials',auth=('admin','fixture'),headers={'Cookie
 	if hits.Load() != 3 || resp.Stop == nil || resp.Stop.Code != "HTTP_REQUEST_HEADER_CONTROLLED" {
 		t.Fatalf("hits=%d stop=%v", hits.Load(), resp.Stop)
 	}
+}
+
+func TestNativeGuestConnectionFailureAndEmptyStatus(t *testing.T) {
+	svc := newRealPortablePythonService(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/absent":
+			w.WriteHeader(http.StatusNoContent)
+		case "/cached":
+			w.Header().Set("Content-Length", "99999999999")
+			w.WriteHeader(http.StatusNotModified)
+		}
+	}))
+	runStreamingScript(t, svc, server, `for path,status in [('/absent',204),('/cached',304)]:
+ r=requests.get(url+path,stream=True)
+ assert r.status_code==status and r.raw.read()==b''`, 0, 0)
+	server.Close()
+	runStreamingScript(t, svc, server, `try:
+ requests.get(url)
+except requests.RequestException:
+ pass
+else:
+ raise AssertionError("connection failure did not raise")`, 0, 0)
 }

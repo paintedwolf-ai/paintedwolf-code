@@ -154,6 +154,9 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					t.Fatal("grant failed")
 				}
 				code := fmt.Sprintf("import requests\nr=requests.post(%q,headers={'X-Api-Key':'fixture'},data='payload',allow_redirects=%s)\nprint(r.status_code,len(r.history))", from.URL, map[bool]string{true: "True", false: "False"}[follow])
+				if follow && status != http.StatusFound {
+					code = fmt.Sprintf("import requests\ntry:\n requests.post(%q,headers={'X-Api-Key':'fixture'},data='payload')\nexcept requests.RequestException:\n print('refused redirect')\nelse:\n raise AssertionError('replayed cross-origin body')", from.URL)
+				}
 				if !follow {
 					code += fmt.Sprintf("\nassert r.headers['Location']==%q", to.URL+"/final")
 				}
@@ -162,7 +165,9 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					curl += "-L "
 				}
 				run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: curl + from.URL}}
-				promptAnsweringCards(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir}, "check redirect from Python and curl")
+				session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
+				promptAnsweringCards(t, session, "check redirect from Python and curl")
+				curlResult := session.outcome(t, "call-c")
 				res := lastPythonResponse(t, run)
 				outcomes := run.outcomes(t)
 				if len(outcomes) != 1 {
@@ -175,13 +180,13 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					return
 				}
 				if status != 302 {
-					if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_FAILED" || outcomes[0].stopCode != "HTTP_REQUEST_FAILED" || len(observed) != 0 {
+					if !res.CleanCompletion || strings.TrimSpace(res.Stdout) != "refused redirect" || curlResult.Status == 0 || curlResult.StopCode != "" || len(observed) != 0 {
 						t.Fatalf("stop=%v hits=%d curl=%v", res.Stop, len(observed), outcomes)
 					}
 					return
 				}
 				if len(observed) != 2 || <-observed != (observation{method: "GET"}) || <-observed != (observation{method: "GET"}) || strings.TrimSpace(res.Stdout) != "200 1" || outcomes[0].stopCode != "" {
-					t.Fatal("redirect did not deliver a clean GET from each caller with one guest history entry")
+					t.Fatalf("302 parity: pending receiver observations=%d python-exit=%d history=%q curl-status=%d curl-stop=%s", len(observed), res.ExitCode, strings.TrimSpace(res.Stdout), curlResult.Status, curlResult.StopCode)
 				}
 			})
 		}

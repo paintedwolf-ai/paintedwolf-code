@@ -106,6 +106,20 @@ func TestCommandProgramCurlPreservesDataAndScreensModelDelivery(t *testing.T) {
 // raises, in order, with options ("decline" refuses). A card beyond them fails.
 func promptAnsweringCards(t *testing.T, s *commandProgramSession, prompt string, options ...string) []wire.CheckpointEvent {
 	t.Helper()
+	cards := promptReviewingCards(t, s, prompt, func(i int, card wire.CheckpointEvent) string {
+		if i >= len(options) {
+			t.Fatalf("%s: unexpected approval of kind %s", prompt, card.ToolApproval.Plan.Subject.Kind)
+		}
+		return options[i]
+	})
+	if len(cards) != len(options) {
+		t.Fatalf("%s: %d cards, want %d", prompt, len(cards), len(options))
+	}
+	return cards
+}
+
+func promptReviewingCards(t *testing.T, s *commandProgramSession, prompt string, option func(int, wire.CheckpointEvent) string) []wire.CheckpointEvent {
+	t.Helper()
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, prompt)
@@ -130,18 +144,13 @@ func promptAnsweringCards(t *testing.T, s *commandProgramSession, prompt string,
 				continue
 			}
 			answered[card.ID] = true
-			if len(cards) >= len(options) {
-				t.Fatalf("%s: unexpected card: %s", prompt, cardText(t, card))
-			}
+			answer := option(len(cards), card)
 			cards = append(cards, card)
-			answerCard(t, s, card, options[len(cards)-1])
+			answerCard(t, s, card, answer)
 		}
 		return false
 	})
 	testutil.FailErr(t, prompt, runErr)
-	if len(cards) != len(options) {
-		t.Fatalf("%s: %d cards, want %d", prompt, len(cards), len(options))
-	}
 	return cards
 }
 
