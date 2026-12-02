@@ -3,12 +3,12 @@ package commands
 import (
 	"bytes"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -75,12 +75,8 @@ func TestPythonStreamThroughputLimitPlusOne(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "1073741825")
 		w.(http.Flusher).Flush()
-		select {
-		case <-r.Context().Done():
-			closed <- struct{}{}
-		case <-time.After(10 * time.Second):
-			t.Error("client kept the oversized stream open waiting for a body")
-		}
+		<-r.Context().Done()
+		closed <- struct{}{}
 	}))
 	defer server.Close()
 	port := server.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
@@ -101,9 +97,5 @@ else:
 	if !res.CleanCompletion || res.ExitCode != 0 {
 		t.Fatalf("python exit=%d clean=%t", res.ExitCode, res.CleanCompletion)
 	}
-	select {
-	case <-closed:
-	case <-time.After(10 * time.Second):
-		t.Fatal("receiver did not observe the connection close")
-	}
+	testutil.AwaitClosed(t, "receiver observes oversize stream closure", closed)
 }

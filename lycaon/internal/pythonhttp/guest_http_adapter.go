@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -21,12 +22,15 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
+var errClosedByGuest = errors.New("guest closed response")
+
 var ErrStreamHandleNotFound = errors.New("guest HTTP stream handle not found")
 
 type GuestHTTPRequest struct {
 	Method        string            `json:"method"`
 	URL           string            `json:"url"`
 	Headers       map[string]string `json:"headers"`
+	OversizedBody bool              `json:"oversized_body,omitempty"`
 	BodyBase64    string            `json:"body_base64"`
 	TimeoutMillis int64             `json:"timeout_ms"`
 	Stream        bool              `json:"stream"`
@@ -53,6 +57,7 @@ type GuestHTTPStreamChunk struct {
 
 type HTTPAuthority struct {
 	ReviewLoopback             httpaction.ReviewLoopbackPort
+	NewIdleTimer               outboundhttp.IdleTimerFactory
 	Deps                       httpaction.Deps
 	Tool                       tools.ToolContext
 	TLS                        *outboundhttp.ClientTLS
@@ -96,6 +101,9 @@ func (r GuestHTTPRequest) arguments() (map[string]any, error) {
 	if r.TimeoutMillis > 0 {
 		args["timeout_ms"] = r.TimeoutMillis
 	}
+	if r.OversizedBody {
+		return nil, &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", BeforeEffect: true, Data: map[string]any{"reason": fmt.Sprintf("request body exceeds %d bytes", limits.HTTPRequestBodyBytes), "tool": "python"}}
+	}
 	if r.BodyBase64 != "" {
 		body, err := base64.StdEncoding.DecodeString(r.BodyBase64)
 		if err != nil {
@@ -135,7 +143,7 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 		return nil, errors.New("native HTTP owner unavailable")
 	}
 	head := make(chan GuestHTTPResponse, 1)
-	exchangeCtx, cancel := context.WithCancel(ctx)
+	exchangeCtx, cancel := context.WithCancelCause(ctx)
 	h := &guestStreamHandle{pulls: make(chan guestPull), cancel: cancel, done: make(chan struct{})}
 	a.mu.Lock()
 	a.streams[id] = h
@@ -144,7 +152,7 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 	select {
 	case res := <-head:
 		if res.StreamHandleID == "" {
-			_ = a.CloseStream(id)
+			_ = a.closeStream(id, context.Canceled)
 		}
 		return json.Marshal(res)
 	case <-ctx.Done():
@@ -156,7 +164,7 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 	defer close(h.done)
 	started := false
 	requestTarget := evidenceURL(req.URL)
-	opts := httpaction.ExchangeOptions{MaxBodyBytes: limit, TLS: a.authority.TLS, WireHeaders: true, PreserveHeaderValues: true, ReviewLoopback: a.authority.ReviewLoopback}
+	opts := httpaction.ExchangeOptions{MaxBodyBytes: limit, NewIdleTimer: a.authority.NewIdleTimer, RedirectLimit: outboundhttp.MaxRedirectLimit, TLS: a.authority.TLS, WireHeaders: true, PreserveHeaderValues: true, ReviewLoopback: a.authority.ReviewLoopback}
 	opts.StreamBody = func(native outboundhttp.ResponseHead, body io.Reader) error {
 		started = true
 		requestTarget = evidenceURL(native.FinalURL)
@@ -207,7 +215,13 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 			}
 			a.latch.Trigger(pythonruntime.TerminalStop{Port: reject.LoopbackPort, ControlledHeader: reject.ControlledHeader, OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code})
 		}
-		rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
+		if transport != nil && started && errors.Is(err, context.Canceled) && errors.Is(context.Cause(ctx), errClosedByGuest) {
+			rec.ClosedByGuest = true
+			rec.Error = ""
+			err = nil
+		} else {
+			rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
+		}
 	}
 	a.evidence.RecordHTTP(rec)
 	a.observer.RecordOutcome(ctx, id, pythonruntime.OperationOutcome{Succeeded: err == nil, BytesTransferred: rec.BytesSent + rec.BytesReceived, Error: rec.Error})
@@ -246,7 +260,7 @@ func (a *GuestHTTPAdapter) ReadStreamChunk(ctx context.Context, id string, size 
 	case chunk := <-pull.reply:
 		if chunk.EOF || chunk.Error != "" {
 			<-h.done
-			_ = a.CloseStream(id)
+			_ = a.closeStream(id, context.Canceled)
 		}
 		return json.Marshal(chunk)
 	case <-ctx.Done():
@@ -255,12 +269,16 @@ func (a *GuestHTTPAdapter) ReadStreamChunk(ctx context.Context, id string, size 
 }
 
 func (a *GuestHTTPAdapter) CloseStream(id string) error {
+	return a.closeStream(id, errClosedByGuest)
+}
+
+func (a *GuestHTTPAdapter) closeStream(id string, cause error) error {
 	a.mu.Lock()
 	h := a.streams[id]
 	delete(a.streams, id)
 	a.mu.Unlock()
 	if h != nil {
-		h.cancel()
+		h.cancel(cause)
 		<-h.done
 	}
 	return nil
@@ -274,7 +292,7 @@ func (a *GuestHTTPAdapter) CloseAll() {
 	}
 	a.mu.Unlock()
 	for _, id := range ids {
-		_ = a.CloseStream(id)
+		_ = a.closeStream(id, context.Canceled)
 	}
 }
 

@@ -74,6 +74,7 @@ type ReviewLoopbackPort func(context.Context, tools.ToolContext, map[string]any,
 
 type ExchangeOptions struct {
 	ReviewLoopback ReviewLoopbackPort
+	NewIdleTimer   outboundhttp.IdleTimerFactory
 	// StreamBody consumes the terminal response as it arrives.
 	StreamBody        func(outboundhttp.ResponseHead, io.Reader) error
 	EchoScreen        *secretcap.EchoScreen
@@ -436,9 +437,9 @@ func send(
 	var headerDelivery, bodyDelivery *secretcap.PreparedDelivery
 	firstHopSeen := false
 	req := outboundhttp.Request{
-		StreamBody: opts.streamResponse(),
-		Class:      egressclass.AgentHTTPRequest,
-		Method:     spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
+		StreamBody: opts.streamResponse(), NewIdleTimer: opts.NewIdleTimer,
+		Class:  egressclass.AgentHTTPRequest,
+		Method: spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
 		Redirects: outboundhttp.RedirectMode(spec.redirects), AllowAddress: allowAddress,
 		UnixSocket:                  spec.socket,
 		SocketBinding:               spec.socketBinding,

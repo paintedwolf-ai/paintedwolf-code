@@ -118,7 +118,7 @@ type Request struct {
 	OnFirstHopBodyDispatched    func()
 	// clock measures the I/O time charged to Timeout; the wall clock when nil.
 	clock        func() time.Time
-	newIdleTimer func(time.Duration, func()) idleTimer
+	NewIdleTimer IdleTimerFactory
 }
 
 func (in Request) now() time.Time {

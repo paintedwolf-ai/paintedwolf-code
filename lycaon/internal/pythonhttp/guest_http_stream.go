@@ -13,7 +13,7 @@ import (
 // The native callback owns the response reader. Only a guest pull starts a read.
 type guestStreamHandle struct {
 	pulls  chan guestPull
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	done   chan struct{}
 }
 

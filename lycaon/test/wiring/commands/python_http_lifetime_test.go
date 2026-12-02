@@ -10,68 +10,96 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func TestPythonResponseLifetimes(t *testing.T) {
 	for _, row := range []struct {
-		name     string
-		read     string
-		interval time.Duration
-		writes   int
+		name, script string
+		timeout      time.Duration
+		writes       int
 	}{
-		{"stream progresses", "assert list(requests.get(url,timeout=2,stream=True).iter_lines())==[b'ok']*10", 500 * time.Millisecond, 10},
-		{"buffer progresses", "assert requests.get(url,timeout=2).text=='ok\\n'*10", 500 * time.Millisecond, 10},
-		{"default stream beyond 30 seconds", "assert list(requests.get(url,stream=True).iter_lines())==[b'ok']*18", 2 * time.Second, 18},
-		{"close", "r.close()", 0, 1},
-		{"abandon", "", 0, 1},
-		{"idle timeout", "try:\n r.raw.read(8)\nexcept requests.RequestException as err:\n assert url.partition('?')[0] in str(err) and 'query_marker' not in str(err)\nelse:\n raise AssertionError('stalled read returned')", 0, 1},
+		{"stream progresses", "assert list(requests.get(url,timeout=2,stream=True).iter_lines())==[b'ok']*4", 2 * time.Second, 4},
+		{"buffer progresses", "assert requests.get(url,timeout=2).text=='ok\\n'*4", 2 * time.Second, 4},
+		{"default stream beyond 30 seconds", "assert list(requests.get(url,stream=True).iter_lines())==[b'ok']*4", outboundhttp.DefaultTimeout, 4},
+		{"close", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'; r.close(); assert requests.get(url.partition('?')[0]+'/ack').status_code==204", 0, 1},
+		{"abandon", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'", 0, 1},
+		{"idle timeout", "", 2 * time.Second, 0},
+		{"coded idle timeout", "", 2 * time.Second, 0},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			run, _ := newSecretSinkRun(t)
-			requirePythonHTTPRuntime(t, run)
+			svc := requirePythonHTTPRuntime(t, run)
+			clock := pyhttpfixture.NewReadClock()
+			if row.timeout > 0 {
+				svc.SetHTTPReadTimer(clock.Start)
+			}
 			closed := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/ack") {
+					select {
+					case <-closed:
+						w.WriteHeader(http.StatusNoContent)
+					case <-r.Context().Done():
+					}
+					return
+				}
 				defer close(closed)
+				if row.name == "coded idle timeout" {
+					w.Header().Set("Content-Encoding", "gzip")
+				}
+				w.(http.Flusher).Flush()
+				if row.writes == 0 {
+					if got := clock.Advance(r.Context(), row.timeout); got != row.timeout {
+						t.Errorf("configured read timeout = %s, want %s", got, row.timeout)
+					}
+					<-r.Context().Done()
+					return
+				}
 				for range row.writes {
+					if row.timeout > 0 {
+						if got := clock.Advance(r.Context(), row.timeout*3/4); got != row.timeout {
+							t.Errorf("configured read timeout = %s, want %s", got, row.timeout)
+							return
+						}
+					}
 					if _, err := io.WriteString(w, "ok\n"); err != nil {
 						return
 					}
 					w.(http.Flusher).Flush()
-					if row.interval == 0 {
-						<-r.Context().Done()
-						return
-					}
-					select {
-					case <-r.Context().Done():
-						return
-					case <-time.After(row.interval):
-					}
+				}
+				if row.timeout == 0 {
+					<-r.Context().Done()
 				}
 			}))
+			defer server.Close()
 			defer server.CloseClientConnections()
-			t.Cleanup(server.Close)
-			port := uint16(server.Listener.Addr().(*net.TCPAddr).Port)
+			port := server.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
 			if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "lifetime", "fixture", nil) {
 				t.Fatal("loopback grant failed")
 			}
-			code := fmt.Sprintf("import requests\nurl=%q\n", server.URL+"/lifetime?query_marker=omitted")
-			if row.interval == 0 {
-				code += "r=requests.get(url,stream=True,timeout=2)\nassert r.raw.read(3)==b'ok\\n'\n"
+			script := row.script
+			if row.writes == 0 {
+				script = `try:
+ requests.get(url,stream=True,timeout=2).raw.read(8)
+except requests.RequestException as err:
+ assert not isinstance(err,requests.exceptions.ContentDecodingError)
+ assert 'timed out' in str(err) and url.partition('?')[0] in str(err) and 'query_marker' not in str(err)
+else:
+ raise AssertionError('stalled read returned')`
 			}
-			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code + row.read + "\nprint('complete')"}}}
+			code := fmt.Sprintf("import requests\nurl=%q\n%s\nprint('complete')", server.URL+"/lifetime?query_marker=omitted", script)
+			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}}
 			session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 			testutil.FailErr(t, "run script", session.prompt(t.Context()))
 			res := lastPythonResponse(t, run)
 			if !res.CleanCompletion || res.ExitCode != 0 || strings.TrimSpace(res.Stdout) != "complete" {
-				t.Fatalf("Python exit=%d stop=%v", res.ExitCode, res.Stop)
+				t.Fatalf("Python exit=%d stop=%v stderr=%s", res.ExitCode, res.Stop, res.Stderr)
 			}
-			select {
-			case <-closed:
-			case <-time.After(2 * time.Second):
-				t.Fatal("receiver still had an open response after the guest ended")
-			}
+			testutil.AwaitClosed(t, "receiver observes response closed", closed)
 		})
 	}
 }

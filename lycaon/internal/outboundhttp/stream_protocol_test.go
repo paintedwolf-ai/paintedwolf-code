@@ -26,7 +26,7 @@ type manualIdleTimer struct {
 	nextArm       chan struct{}
 }
 
-func (c *manualIdleTimer) start(after time.Duration, expire func()) idleTimer {
+func (c *manualIdleTimer) start(after time.Duration, expire func()) IdleTimer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.expire, c.deadline, c.active = expire, c.now+after, true
@@ -102,7 +102,7 @@ func TestStreamIdleMeasuresOnlyWaitsForResponseBytes(t *testing.T) {
 				req.TLS = &ClientTLS{Roots: roots}
 				req.MaxBodyBytes = 1 + (32 << 20)
 				req.Timeout = 5 * time.Second
-				req.newIdleTimer = clock.start
+				req.NewIdleTimer = clock.start
 				paused, resume := make(chan struct{}), make(chan struct{})
 				req.StreamBody = func(head ResponseHead, body io.Reader) error {
 					if !strings.HasPrefix(head.StatusLine, fmt.Sprintf("HTTP/%d.", version)) {
