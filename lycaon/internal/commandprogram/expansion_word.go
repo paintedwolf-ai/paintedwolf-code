@@ -187,6 +187,22 @@ func (r *expansionRun) onlyEmptyPositional(parts []commandsurface.WordNode) bool
 	return true
 }
 
+func checkSecretLoadError(scope ExpansionScope, span toolcontract.SourceSpan) error {
+	var err error
+	switch s := scope.(type) {
+	case *frame:
+		if s != nil && s.state != nil && s.state.vars != nil {
+			err = s.state.vars.SecretLoadError()
+		}
+	case *Variables:
+		err = s.SecretLoadError()
+	}
+	if err != nil {
+		return &ExpansionError{Code: "SECRET_STORE_UNAVAILABLE", Span: span, Expected: err.Error()}
+	}
+	return nil
+}
+
 func (r *expansionRun) parameter(ctx context.Context, part commandsurface.ParameterPart, quoted bool) error {
 	if part.Operator != "" {
 		return r.operated(ctx, part, quoted)
@@ -209,7 +225,11 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		return err
 	}
 	if part.Index == nil && part.Subscript == "" && !part.Length && part.Slice == nil && VariableName(part.Name) {
-		if _, set := r.scope.Variable(part.Name); !set {
+		_, set := r.scope.Variable(part.Name)
+		if err := checkSecretLoadError(r.scope, part.Span); err != nil {
+			return err
+		}
+		if !set {
 			if err := r.assembly.recordUnset(part.Name, part.Span); err != nil {
 				return err
 			}
@@ -217,6 +237,9 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 	}
 	value, err := r.resolveParameterValue(part)
 	if err != nil {
+		return err
+	}
+	if err := checkSecretLoadError(r.scope, part.Span); err != nil {
 		return err
 	}
 	if part.Slice != nil {
@@ -381,6 +404,9 @@ func (r *expansionRun) unbound(part commandsurface.ParameterPart) error {
 		set = true
 	case VariableName(part.Name):
 		_, set = r.scope.Variable(part.Name)
+		if err := checkSecretLoadError(r.scope, part.Span); err != nil {
+			return err
+		}
 	case positionalName(part.Name):
 		index, err := strconv.Atoi(part.Name)
 		set = err == nil && index <= len(r.scope.Positional())

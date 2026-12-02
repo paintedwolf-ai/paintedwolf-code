@@ -127,6 +127,9 @@ func (r *expansionRun) parameterState(part commandsurface.ParameterPart) (string
 		return job, set, nil
 	case VariableName(name):
 		value, set := r.scope.Variable(name)
+		if err := checkSecretLoadError(r.scope, part.Span); err != nil {
+			return "", false, err
+		}
 		return value, set, nil
 	}
 	value, err := parameterValue(r.scope, part)

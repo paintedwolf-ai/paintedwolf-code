@@ -2,10 +2,12 @@ package commandprogram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -83,6 +85,69 @@ func TestLazySecretBindingsZeroReadsOnSecretFreeProgram(t *testing.T) {
 	}
 	if storeReads.Load() != 1 {
 		t.Fatalf("expected still 1 store read after unset, got %d", storeReads.Load())
+	}
+}
+
+func TestLazySecretLoadErrorRefusesBeforeEffects(t *testing.T) {
+	ctx := context.Background()
+	mem := testMemory(t)
+	expander, _ := fixtureExpander(t, commandsurface.OSGlobFiles{Dir: t.TempDir()}, mem)
+	storeErr := errors.New("secret vault unavailable")
+
+	// 1. Direct expansion & default expression on a failing loader both refuse with SECRET_STORE_UNAVAILABLE.
+	for _, script := range []string{
+		`echo "$GRAFANA_PASS"`,
+		`echo "${GRAFANA_PASS:-fallback}"`,
+	} {
+		word := parsedWords(t, script)[1]
+		vars, err := NewVariables(ctx, mem, "test", []string{"PATH=/usr/bin"}, nil)
+		if err != nil {
+			t.Fatalf("NewVariables: %v", err)
+		}
+		vars.SetSecretBindingLoader(func() (map[string]string, error) {
+			return nil, storeErr
+		})
+		_, expandErr := expander.ExpandFields(ctx, vars, word)
+		vars.Close()
+		var expErr *ExpansionError
+		if !errors.As(expandErr, &expErr) || expErr.Code != "SECRET_STORE_UNAVAILABLE" {
+			t.Fatalf("%s: got err=%v, want ExpansionError SECRET_STORE_UNAVAILABLE", script, expandErr)
+		}
+	}
+
+	// 2. Successful lookup of a genuinely absent variable takes its default fallback.
+	wordDefault := parsedWords(t, `echo "${MISSING:-fallback}"`)[1]
+	varsOK, err := NewVariables(ctx, mem, "test", []string{"PATH=/usr/bin"}, nil)
+	if err != nil {
+		t.Fatalf("NewVariables ok: %v", err)
+	}
+	varsOK.SetSecretBindingLoader(func() (map[string]string, error) {
+		return map[string]string{"OTHER": "pwsec_other"}, nil
+	})
+	fieldsOK, err := expander.ExpandFields(ctx, varsOK, wordDefault)
+	varsOK.Close()
+	if err != nil || len(fieldsOK) != 1 || fieldsOK[0].Value != "fallback" {
+		t.Fatalf("absent default = (%v, %v), want [fallback]", fieldsOK, err)
+	}
+
+	// 3. Local-only variable never calls the failing loader.
+	var loaderCalls atomic.Int64
+	wordLocal := parsedWords(t, `echo "$LOCAL_ONLY"`)[1]
+	varsLocal, err := NewVariables(ctx, mem, "test", []string{"PATH=/usr/bin"}, nil)
+	if err != nil {
+		t.Fatalf("NewVariables local: %v", err)
+	}
+	varsLocal.SetSecretBindingLoader(func() (map[string]string, error) {
+		loaderCalls.Add(1)
+		return nil, storeErr
+	})
+	if err := varsLocal.Assign(ctx, "LOCAL_ONLY", "plain"); err != nil {
+		t.Fatalf("Assign LOCAL_ONLY: %v", err)
+	}
+	fieldsLocal, err := expander.ExpandFields(ctx, varsLocal, wordLocal)
+	varsLocal.Close()
+	if err != nil || len(fieldsLocal) != 1 || fieldsLocal[0].Value != "plain" || loaderCalls.Load() != 0 {
+		t.Fatalf("local-only = (%v, %v, calls=%d), want ([plain], nil, 0)", fieldsLocal, err, loaderCalls.Load())
 	}
 }
 

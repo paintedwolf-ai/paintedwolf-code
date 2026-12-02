@@ -129,13 +129,16 @@ export function ManagedSecretAddForm(props: AddFormProps) {
       : "STRIPE_TEST_KEY",
   );
 
-  const draft = (): SecretDraft => ({
-    name: name(),
-    variable: variable(),
-    purpose: purpose(),
-    value: value(),
-    agentUseEndsAt: "",
-  });
+  const draft = (): SecretDraft => {
+    const trimmedVar = variable().trim();
+    return {
+      name: name(),
+      ...(trimmedVar ? { variable: trimmedVar } : {}),
+      purpose: purpose(),
+      value: value(),
+      agentUseEndsAt: "",
+    };
+  };
   const problem = createMemo(() => addDraftProblem(draft()));
   const deadline = createMemo(() => resolveAgentUseDeadline(choice(), customDate(), new Date()));
   const deadlineProblem = createMemo(() => {

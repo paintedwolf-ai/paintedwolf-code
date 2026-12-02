@@ -290,25 +290,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	secretBindings, hasSnapshot := toolexecution.SecretBindingsFrom(ctx)
-	var secretBindingLoader func() (map[string]string, error)
-	if !hasSnapshot {
-		if loader, ok := toolexecution.SecretBindingLoaderFrom(ctx); ok {
-			secretBindingLoader = loader
-		} else if r.Executor != nil && r.Executor.Secrets != nil {
-			var (
-				loadOnce sync.Once
-				loaded   map[string]string
-				loadErr  error
-			)
-			secretBindingLoader = func() (map[string]string, error) {
-				loadOnce.Do(func() {
-					loaded, loadErr = r.Executor.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
-				})
-				return loaded, loadErr
-			}
-		}
-	}
+	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	sources := owners.sourceCapture()
 	ports := commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
@@ -350,6 +332,29 @@ var bundledCredentialInspector = sync.OnceValue(func() *secretmint.Inspector {
 	ins, _ := secretmint.LoadBundled()
 	return ins
 })
+
+func resolveSecretBindings(ctx context.Context, executor *toolexecution.Executor, tc tools.ToolContext) (map[string]string, func() (map[string]string, error)) {
+	if snapshot, ok := toolexecution.SecretBindingsFrom(ctx); ok {
+		return snapshot, nil
+	}
+	if loader, ok := toolexecution.SecretBindingLoaderFrom(ctx); ok {
+		return nil, loader
+	}
+	if executor == nil || executor.Secrets == nil {
+		return nil, nil
+	}
+	var (
+		loadOnce sync.Once
+		loaded   map[string]string
+		loadErr  error
+	)
+	return nil, func() (map[string]string, error) {
+		loadOnce.Do(func() {
+			loaded, loadErr = executor.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
+		})
+		return loaded, loadErr
+	}
+}
 
 func defaultCredentialEnvKey(key string) bool {
 	return bundledCredentialInspector().IsCredentialEnvKey(key)

@@ -155,6 +155,15 @@ func (v *Variables) Assign(ctx context.Context, name, value string) error {
 	return v.store(ctx, name, variable{value: value, set: true, exported: v.values[name].exported})
 }
 
+// SecretLoadError returns any store error encountered by the lazy secret
+// binding loader, or nil if no load failed.
+func (v *Variables) SecretLoadError() error {
+	if v == nil || v.secretLoader == nil {
+		return nil
+	}
+	return v.secretLoader.err
+}
+
 // SetSecretBindingLoader attaches a lazy single-snapshot loader for managed
 // secret bindings. Secret-free programs never invoke it.
 func (v *Variables) SetSecretBindingLoader(load func() (map[string]string, error)) {
@@ -183,6 +192,8 @@ func (v *Variables) Export(ctx context.Context, name string) error {
 	if !exists {
 		if val, ok := v.secretLookup(name); ok {
 			current = variable{value: val, set: true}
+		} else if err := v.SecretLoadError(); err != nil {
+			return &ExpansionError{Code: "SECRET_STORE_UNAVAILABLE", Expected: err.Error()}
 		}
 	}
 	current.exported = true
