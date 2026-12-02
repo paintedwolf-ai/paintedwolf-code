@@ -102,11 +102,12 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 		return nil, errors.New("native HTTP owner unavailable")
 	}
 	head := make(chan GuestHTTPResponse, 1)
-	h := &guestStreamHandle{pulls: make(chan guestPull), close: make(chan struct{}), done: make(chan struct{})}
+	exchangeCtx, cancel := context.WithCancel(ctx)
+	h := &guestStreamHandle{pulls: make(chan guestPull), cancel: cancel, done: make(chan struct{})}
 	a.mu.Lock()
 	a.streams[id] = h
 	a.mu.Unlock()
-	go a.exchange(ctx, id, req, limit, h, head)
+	go a.exchange(exchangeCtx, id, req, limit, h, head)
 	select {
 	case res := <-head:
 		if res.StreamHandleID == "" {
@@ -201,6 +202,7 @@ func (a *GuestHTTPAdapter) ReadStreamChunk(ctx context.Context, id string, size 
 	select {
 	case chunk := <-pull.reply:
 		if chunk.EOF || chunk.Error != "" {
+			<-h.done
 			_ = a.CloseStream(id)
 		}
 		return json.Marshal(chunk)
@@ -215,7 +217,7 @@ func (a *GuestHTTPAdapter) CloseStream(id string) error {
 	delete(a.streams, id)
 	a.mu.Unlock()
 	if h != nil {
-		close(h.close)
+		h.cancel()
 		<-h.done
 	}
 	return nil
