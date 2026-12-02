@@ -3,6 +3,7 @@ import { createEffect, flush } from "solid-js";
 import type { ComponentProps } from "@solidjs/web";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceStage } from "./WorkspaceStage.tsx";
+import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import { SURFACE_HOME, SURFACE_SETTINGS, launchSurfaceKey, stageSurfaceKey } from "../../ui/resident-surfaces.ts";
 import type { HomeView } from "../home/HomeView.tsx";
@@ -52,7 +53,7 @@ function mountStage(surfaceKey: string) {
   const homeLaunch = { submit: vi.fn(() => "launch-1"), restoredComposition: () => undefined };
   const project = { id: "project", name: "  Garden  ", roots: [{ id: "root", label: "Garden", path: "/garden" }], is_draft: false };
   const props = {
-    shell, surfaceKey, appStore: {}, projects: { byId: (id: string) => id === "draft" ? { ...project, is_draft: true } : project,
+    shell, surfaceKey, appStore: createAppStore(), projects: { byId: (id: string) => id === "draft" ? { ...project, is_draft: true } : project,
       summary: () => ({ displayName: "Garden" }), state: { projects: [project], registry: {} } }, recents: {},
     activeChat: () => ({ projectId: "project", sessionId: "session" }), attention: { state: { rows: [] } },
     homeSection: () => "recents", homeSummaries: () => [], attentionIndex: () => new Map(), providerGap: () => undefined,
@@ -70,6 +71,7 @@ beforeEach(() => vi.clearAllMocks());
 describe("workspace resident stage routing", () => {
   it("keeps Home project lifecycle and idea submission tied to the shell", async () => {
     const { callbacks, homeLaunch } = mountStage(SURFACE_HOME);
+    expect(seams.home.preparationClient).toBeNull();
     seams.home.onShowAllProjects?.(); seams.home.onOpenProviders?.(); seams.home.onOpenDiagnostics?.();
     seams.home.onOpenProject("project"); seams.home.onOpenFolder(); seams.home.onCloneRepo();
     seams.home.onToggleStar("project", true); seams.home.onRename("project", "New name");
