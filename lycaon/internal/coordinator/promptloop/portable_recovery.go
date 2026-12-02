@@ -152,12 +152,15 @@ func (r *portableRecovery) recordTerminal(callID string, c *modelcall.Completion
 // Require a named resource or task phrase in the proposed operation. Tool prose
 // is never evidence for a path; it must be a completed invocation's argument.
 func groundedRecoveryPlan(body string, history []api.Message) bool {
-	line, check, ok := strings.Cut(body, "\nCheck: ")
-	operation, labeled := strings.CutPrefix(line, "Operation: ")
-	if !ok || !labeled || strings.ContainsAny(operation+check, "\r\n") || len(strings.Fields(check)) < 3 {
+	operation, check, ok := strings.Cut(body, "\n")
+	if !ok || strings.ContainsAny(operation+check, "\r\n") {
 		return false
 	}
-	words := recoveryWords(operation)
+	check = strings.TrimSpace(strings.TrimPrefix(check, "Check:"))
+	if len(strings.Fields(check)) < 3 || !slices.ContainsFunc(recoveryWords(strings.ToLower(check)), observableCheckWord) {
+		return false
+	}
+	words := recoveryWords(strings.TrimPrefix(operation, "Operation:"))
 	if len(words) < 3 {
 		return false
 	}
@@ -169,6 +172,14 @@ func groundedRecoveryPlan(body string, history []api.Message) bool {
 		if msg.Role == api.MessageRoleUser && (msg.Origin == "" || msg.Origin == api.MessageOriginUser) {
 			return humanRecoveryTarget(msg.Content, words)
 		}
+	}
+	return false
+}
+
+func observableCheckWord(word string) bool {
+	switch word {
+	case "check", "verify", "confirm", "compare", "inspect", "read", "run", "test", "assert", "observe", "display", "output", "stdout", "stderr", "status", "exit":
+		return true
 	}
 	return false
 }
