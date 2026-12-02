@@ -14,14 +14,24 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-func TestPythonManagedRevocationDuringRecipientReview(t *testing.T) {
+func TestPythonManagedRecipientReview(t *testing.T) {
+	for _, row := range []struct {
+		name   string
+		revoke bool
+	}{{"granted", false}, {"revoked", true}} {
+		t.Run(row.name, func(t *testing.T) { checkManagedRecipientReview(t, row.revoke) })
+	}
+}
+
+func checkManagedRecipientReview(t *testing.T, revoke bool) {
+	t.Helper()
 	run, sess := newSecretSinkRun(t)
 	ref := run.generatedReference(t, sess, secretcap.ScopeProject)
 	var received atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { received.Add(1) }))
 	defer server.Close()
 	grantPythonReceiver(t, run, server)
-	code := "import requests\nrequests.get(" + strconv.Quote(server.URL) + ",headers={'X-Api-Key':" + strconv.Quote(ref) + "})"
+	code := "import requests\nrequests.get(" + strconv.Quote(server.URL) + ",headers={'X-Api-Key':" + strconv.Quote(ref) + "})\nprint('recipient-approved')"
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}}
 	done := make(chan error, 1)
 	go func() {
@@ -29,7 +39,7 @@ func TestPythonManagedRevocationDuringRecipientReview(t *testing.T) {
 		done <- err
 	}()
 	kind := wire.CheckpointKindToolApproval
-	revoked := false
+	reviewed := false
 	answered := map[string]bool{}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}
 	svc := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets
@@ -50,9 +60,11 @@ func TestPythonManagedRevocationDuringRecipientReview(t *testing.T) {
 			choice := card.ToolApproval.Plan.RecommendedOptionID
 			for _, option := range card.ToolApproval.Plan.Options {
 				if option.ID == "send_unchanged" {
-					_, err := svc.RevokeByAgent(t.Context(), sess.ProjectID, run.session, ref)
-					testutil.FailErr(t, "revoke during approval", err)
-					revoked = true
+					if revoke {
+						_, err := svc.RevokeByAgent(t.Context(), sess.ProjectID, run.session, ref)
+						testutil.FailErr(t, "revoke during approval", err)
+					}
+					reviewed = true
 					choice = option.ID
 					break
 				}
@@ -61,10 +73,24 @@ func TestPythonManagedRevocationDuringRecipientReview(t *testing.T) {
 		}
 		return false
 	})
-	assertPythonContainment(t, run, sinkSentinel, "SECRET_REFERENCE_REVOKED")
+	marker := "recipient-approved"
+	if revoke {
+		marker = "SECRET_REFERENCE_REVOKED"
+	}
+	assertPythonContainment(t, run, sinkSentinel, marker)
 	history, err := svc.Uses(t.Context(), sess.ProjectID, ref, 0)
 	testutil.FailErr(t, "read withheld delivery", err)
-	if !revoked || received.Load() != 0 || len(history.Items) != 1 || history.Items[0].Delivery != secretcap.DeliveryWithheld {
+	if !reviewed || len(history.Items) != 1 {
+		t.Fatal("expected one reviewed recipient")
+	}
+	item := history.Items[0]
+	if !revoke {
+		if item.Outcome != secretcap.UseResolved || item.Delivery != secretcap.DeliveryHandedOff || received.Load() != 1 || len(item.Recipients) != 1 || item.Recipients[0].Label != server.URL {
+			t.Fatalf("approved delivery has %d recipient labels and %d requests", len(item.Recipients), received.Load())
+		}
+		return
+	}
+	if received.Load() != 0 || item.Delivery != secretcap.DeliveryWithheld {
 		t.Fatal("recipient approval did not revalidate the reference before delivery")
 	}
 }
