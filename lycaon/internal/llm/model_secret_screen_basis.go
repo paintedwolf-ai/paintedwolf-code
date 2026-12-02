@@ -53,9 +53,9 @@ type revalidatingSecretScreen interface {
 
 // FreshBasis reports whether destination, policy, request payload, classifications,
 // capability grants, and harvested evidence remain identical after a contention wait.
-// When allowWait is false and a non-waiting evidence reader is installed, it never
-// calls the waiting evidence path and returns BasisWouldWait if the credential index
-// is not current.
+// When allowWait is false, it never calls the waiting evidence reader: if a
+// non-waiting reader is installed it returns BasisWouldWait when not current, and
+// if only the waiting reader is installed it returns BasisWouldWait immediately.
 func (s *ModelSecretScreen) FreshBasis(
 	ctx context.Context,
 	destination ScreenDestination,
@@ -88,14 +88,18 @@ func (s *ModelSecretScreen) FreshBasis(
 	})
 	var values []secretmatch.Remembered
 	if projectID != "" {
-		if !allowWait && s.evidenceIfCurrent != nil {
-			var current bool
-			var err error
-			values, current, err = s.evidenceIfCurrent(ctx, projectID, rootSessionID)
-			if err != nil {
-				return BasisChanged
-			}
-			if !current {
+		if !allowWait {
+			if s.evidenceIfCurrent != nil {
+				var current bool
+				var err error
+				values, current, err = s.evidenceIfCurrent(ctx, projectID, rootSessionID)
+				if err != nil {
+					return BasisChanged
+				}
+				if !current {
+					return BasisWouldWait
+				}
+			} else if s.evidence != nil {
 				return BasisWouldWait
 			}
 		} else if s.evidence != nil {

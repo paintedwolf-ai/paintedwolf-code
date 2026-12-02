@@ -34,6 +34,69 @@ func TestScreenBasisBindsThinkingOverrideStyle(t *testing.T) {
 	}
 }
 
+func TestFreshBasisFirstPassNeverCallsWaitingOnlyEvidenceReader(t *testing.T) {
+	destination := ScreenDestination{ID: "fixture"}
+	req := modelcall.CompletionRequest{
+		Model: "fixture",
+		Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "sess-1", RootSessionID: "sess-1"},
+	}
+
+	t.Run("waiting-only reader returns BasisWouldWait on first pass without calling it", func(t *testing.T) {
+		var waitCalls atomic.Int32
+		var changed atomic.Bool
+		screen := NewModelSecretScreen(modelScreenMatcher(t), nil)
+		screen.SetManagedSecretEvidence(func(_ context.Context, _, _ string) ([]secretmatch.Remembered, error) {
+			waitCalls.Add(1)
+			if changed.Load() {
+				return []secretmatch.Remembered{{
+					Secret: "rotated-secret-value-1122", Name: "ROTATED", RuleID: secretmatch.ManagedRuleID,
+					Reference: "{{paintedwolf-secret:rotated-ref}}", NonDisclosable: true,
+				}}, nil
+			}
+			return nil, nil
+		})
+
+		_, basis, err := screen.ScreenWithBasis(t.Context(), destination, "policy", req)
+		testutil.FailErr(t, "initial screen", err)
+		if waitCalls.Load() != 1 {
+			t.Fatalf("initial screen wait calls = %d, want 1", waitCalls.Load())
+		}
+
+		// First pass (allowWait=false) must never call the waiting reader.
+		if got := screen.FreshBasis(t.Context(), destination, "policy", req, basis, false); got != BasisWouldWait {
+			t.Fatalf("first pass with waiting-only reader = %v, want %v", got, BasisWouldWait)
+		}
+		if waitCalls.Load() != 1 {
+			t.Fatalf("first pass invoked waiting reader: total wait calls = %d, want 1", waitCalls.Load())
+		}
+
+		// Later pass (allowWait=true) invokes the waiting reader and reports unchanged/changed.
+		if got := screen.FreshBasis(t.Context(), destination, "policy", req, basis, true); got != BasisUnchanged {
+			t.Fatalf("allowWait=true unchanged = %v, want %v", got, BasisUnchanged)
+		}
+		if waitCalls.Load() != 2 {
+			t.Fatalf("allowWait=true wait calls = %d, want 2", waitCalls.Load())
+		}
+
+		changed.Store(true)
+		if got := screen.FreshBasis(t.Context(), destination, "policy", req, basis, true); got != BasisChanged {
+			t.Fatalf("allowWait=true changed = %v, want %v", got, BasisChanged)
+		}
+		if waitCalls.Load() != 3 {
+			t.Fatalf("allowWait=true changed wait calls = %d, want 3", waitCalls.Load())
+		}
+	})
+
+	t.Run("screen with neither reader retains existing behavior on first pass", func(t *testing.T) {
+		screen := &ModelSecretScreen{}
+		_, basis, err := screen.ScreenWithBasis(t.Context(), destination, "policy", req)
+		testutil.FailErr(t, "initial screen", err)
+		if got := screen.FreshBasis(t.Context(), destination, "policy", req, basis, false); got != BasisUnchanged {
+			t.Fatalf("inert screen first pass = %v, want %v", got, BasisUnchanged)
+		}
+	})
+}
+
 func TestScreenBasisRejectsUnencodablePayload(t *testing.T) {
 	for _, tc := range []struct {
 		name string
