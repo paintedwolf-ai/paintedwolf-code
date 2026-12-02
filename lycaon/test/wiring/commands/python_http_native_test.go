@@ -254,7 +254,7 @@ func TestPythonAndCurlReplaySameOrigin307(t *testing.T) {
 		}
 		hops.Add(1)
 		if r.URL.Path == "/start" {
-			http.Redirect(w, r, "/target", 307)
+			http.Redirect(w, r, "/target", http.StatusTemporaryRedirect)
 			return
 		}
 		io.WriteString(w, "replayed")

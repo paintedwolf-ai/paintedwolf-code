@@ -271,7 +271,7 @@ func TestNativeGuestAdmissionCountsSameOriginReplay(t *testing.T) {
 	svc := newRealPortablePythonService(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/start" {
-			http.Redirect(w, r, "/final", 307)
+			http.Redirect(w, r, "/final", http.StatusTemporaryRedirect)
 			return
 		}
 		io.WriteString(w, "ok")
