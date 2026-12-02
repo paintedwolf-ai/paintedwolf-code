@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
@@ -102,6 +103,9 @@ func (s *Service) finalizeResponse(
 	scr := s.screener
 	if active, ok := scr.(*pythonevidence.HostSecretScreener); ok {
 		scr = active.ForExecution(ctx)
+	}
+	if req.HTTP.EchoScreen != nil {
+		scr = runEvidenceScreen{req.HTTP.EchoScreen, scr}
 	}
 	resp.UnresolvedPlaces = unresolvedPlaces(resp, memDoc, scr)
 	s.screenResponseOutput(ctx, req, resp, scope, parentOpID, scr)
@@ -270,4 +274,18 @@ func unresolvedPlaces(resp *ToolResponse, docs *pythondocuments.EvidenceLog, scr
 		}
 	}
 	return places
+}
+
+type runEvidenceScreen struct {
+	echo    *secretcap.EchoScreen
+	durable pythonevidence.SecretScreener
+}
+
+func (s runEvidenceScreen) ScreenText(text string) (string, int) {
+	projected := s.echo.ReferenceEchoes(text)
+	out, count := s.durable.ScreenText(projected)
+	if text != projected {
+		count++
+	}
+	return out, count
 }
