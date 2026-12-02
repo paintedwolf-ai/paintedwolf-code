@@ -397,6 +397,7 @@ func writeProcessAllows(b *strings.Builder, processControl bool) {
 	b.WriteString("(allow system-info (info-type \"vfs.disk-space\"))\n")
 	b.WriteString("(allow mach-lookup)\n")
 	b.WriteString("(allow ipc-posix-shm)\n")
+	b.WriteString("(allow ipc-sysv-shm ipc-sysv-sem)\n")
 	// Interactive terminals require ioctl access to pseudo-terminals.
 	b.WriteString("(allow file-ioctl)\n")
 	b.WriteString("(allow pseudo-tty)\n")
