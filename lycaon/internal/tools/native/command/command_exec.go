@@ -51,7 +51,7 @@ type RunOutcome struct {
 	// settled after the command's own process exited.
 	SettledProcesses int
 	IO               hostcmd.IOParams
-	Terminal    *bgprocess.PTYCaptureResult
+	Terminal         *bgprocess.PTYCaptureResult
 	// Cwd is the repo-relative process Dir ("." = root).
 	Cwd string
 	// SpillPath names the complete screened output when retention succeeded.
