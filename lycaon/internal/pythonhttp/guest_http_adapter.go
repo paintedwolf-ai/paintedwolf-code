@@ -152,6 +152,7 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		if reject != nil && transport == nil {
 			rec.Decision = pythonruntime.DecisionStop
 			rec.StopCode = pythonruntime.StopCode(reject.Code)
+			var redirect *outboundhttp.RedirectError
 			if errors.As(err, &redirect) {
 				rec.Redirects = a.evidenceRedirects(redirect.Hops)
 				if n := len(rec.Redirects); n > 0 {
