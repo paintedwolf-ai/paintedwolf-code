@@ -45,3 +45,20 @@ func TestStockPlannerOperationGrounding(t *testing.T) {
 		}
 	}
 }
+
+func TestStockPlannerNaturalOperationsAndChecks(t *testing.T) {
+	for _, row := range []struct {
+		user, plan string
+		eligible   bool
+	}{
+		{"Use Python to print the literal text cedar-check to stdout.", "I will use Python to print the text \"cedar-check\" to stdout.\nI will inspect the stdout output to confirm the printed text.", true},
+		{"Use the portable command tool to write the literal word amber to note.txt.", "I will use the portable command tool to write \"amber\" to `note.txt`.\nI will then read `note.txt` and report its contents.", true},
+		{"Write amber to note.txt.", "I will write amber to note.txt.\nI will then move on.", false},
+		{"Write amber to note.txt.", "I will write amber to note.txt.\nI will read note.txt.\nThe program printed amber.", false},
+	} {
+		got := groundedRecoveryPlan(row.plan, []api.Message{{Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: row.user}})
+		if got != row.eligible {
+			t.Errorf("plan %q eligibility = %t", row.plan, got)
+		}
+	}
+}
