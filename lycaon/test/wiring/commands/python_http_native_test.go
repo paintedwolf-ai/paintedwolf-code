@@ -132,9 +132,13 @@ func lastPythonResponse(t *testing.T, run *secretSinkRun) portablepython.ToolRes
 // V5/Q3: the host alone decides which redirects to follow. The old Python
 // client followed allow_redirects=False and replayed other origin headers.
 func TestPythonNativeHTTPRedirects(t *testing.T) {
-	for _, status := range []int{302, 307, 308} {
+	for _, route := range []struct {
+		status   int
+		samePort bool
+	}{{302, false}, {302, true}, {307, false}, {308, false}} {
+		status := route.status
 		for _, follow := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%d/follow=%v", status, follow), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%d/follow=%v/same-port=%v", status, follow, route.samePort), func(t *testing.T) {
 				run, _ := newSecretSinkRun(t)
 				if run.h.Commands.PortablePython() == nil {
 					t.Skip("staged portable Python is unavailable")
@@ -147,7 +151,14 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					io.WriteString(w, "arrived")
 				}))
 				defer to.Close()
-				from := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, to.URL+"/final", status) }))
+				from := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, to.URL+"/final", status) }))
+				if route.samePort {
+					_ = from.Listener.Close()
+					listener, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(to.Listener.Addr().(*net.TCPAddr).Port)))
+					testutil.FailErr(t, "open distinct listener on the same port", err)
+					from.Listener = listener
+				}
+				from.Start()
 				defer from.Close()
 				ports := []uint16{uint16(from.Listener.Addr().(*net.TCPAddr).Port), uint16(to.Listener.Addr().(*net.TCPAddr).Port)}
 				if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, ports, "redirect", "fixture", nil) {
@@ -176,6 +187,12 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 				if !follow {
 					if !res.CleanCompletion || strings.TrimSpace(res.Stdout) != fmt.Sprintf("%d 0", status) || len(observed) != 0 || outcomes[0].stopCode != "" {
 						t.Fatalf("unexpected redirect: exit=%d hits=%d curl=%v", res.ExitCode, len(observed), outcomes)
+					}
+					return
+				}
+				if status == 302 && !route.samePort {
+					if res.Stop == nil || res.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" || curlResult.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || len(observed) != 0 {
+						t.Fatalf("cross-port stop: python=%v curl=%s hits=%d", res.Stop, curlResult.StopCode, len(observed))
 					}
 					return
 				}
