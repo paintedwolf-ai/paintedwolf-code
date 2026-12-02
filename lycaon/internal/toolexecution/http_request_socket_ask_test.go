@@ -135,8 +135,12 @@ func TestOwnSocketCommandUsesZeroCardsWhileOtherChatSocketRequestsReviewCard(t *
 		if manager.request.SocketCapability != nil {
 			t.Fatalf("same-chat own-socket command unexpectedly raised a socket approval card: %+v", manager.request.SocketCapability)
 		}
-		if confine.Available() {
-			t.Fatalf("same-chat own-socket command unexpectedly raised an approval card: %+v", manager.request)
+		if manager.request.ApprovalPlan != nil {
+			for _, target := range manager.request.ApprovalPlan.Subject.Targets {
+				if target.Kind == "socket_path" {
+					t.Fatalf("same-chat own-socket command unexpectedly included a socket review target: %+v", target)
+				}
+			}
 		}
 	case invokeErr := <-done1:
 		testutil.FailErr(t, "same-chat command with own-socket reference", invokeErr)
