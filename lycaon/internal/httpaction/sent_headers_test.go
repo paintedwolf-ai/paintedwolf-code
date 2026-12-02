@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -77,17 +78,17 @@ func TestSentHeadersStateReferencesAndSchemeNotCredentials(t *testing.T) {
 	}
 }
 
-func TestRedirectChainRecordsEachObservedHop(t *testing.T) {
+func TestRedirectChainRefusesAnEchoAndKeepsValueFreeHopFacts(t *testing.T) {
 	const value = "managed-query-credential-7741"
 	service, _ := managedRequestService(t)
 	meta := hostSecret(t, service, "create", "Key", value)
-	var landed string
+	var landed bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/start" {
 			http.Redirect(w, r, "/final?echo="+url.QueryEscape(r.URL.Query().Get("key"))+"&page=2", http.StatusFound)
 			return
 		}
-		landed = r.URL.Query().Get("echo")
+		landed = true
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
@@ -104,29 +105,28 @@ func TestRedirectChainRecordsEachObservedHop(t *testing.T) {
 	}))
 	resolved, err := service.Resolve(t.Context(), args, secretcap.ResolveContext{ProjectID: testdbseed.DefaultProjectID, ToolName: "http_request", ToolCallID: "final-url"})
 	testutil.FailErr(t, "resolve request", err)
-	out, err := registry.Run(t.Context(), "http_request", resolved.Arguments, tools.ToolContext{
+	_, err = registry.Run(t.Context(), "http_request", resolved.Arguments, tools.ToolContext{
 		Effects: tools.InvocationEffects{CanonicalArgs: args,
 			Secrets: resolved},
 	})
 	resolved.Finish(t.Context())
-	testutil.FailErr(t, "send request", err)
-
-	if landed != value {
-		t.Fatalf("server saw %q, want the resolved value to reach it", landed)
+	// Before redirect review, this request reached the second path and the hop
+	// facts contained the resolved query value on both URLs.
+	reject := toolrejection.AsToolReject(err)
+	if landed || reject == nil || reject.Code != "HTTP_REQUEST_FAILED" {
+		t.Fatal("redirect carrying a resolved value was not refused")
 	}
-	var got result
-	testutil.FailErr(t, "decode result", json.Unmarshal([]byte(out), &got))
-	// The exchange records what was sent; the command output screen keeps the
-	// value from the model when curl prints these URLs.
-	if want := server.URL + "/final?echo=" + value + "&page=2"; got.FinalURL != want {
-		t.Fatalf("final_url = %q, want %q", got.FinalURL, want)
+	hops, ok := reject.Data["redirects"].([]any)
+	if !ok || len(hops) != 1 {
+		t.Fatal("refused redirect had no hop facts")
 	}
-	if len(got.Redirects) != 1 {
-		t.Fatalf("redirects = %+v, want one observed hop", got.Redirects)
+	hop, ok := hops[0].(map[string]any)
+	if !ok || !strings.Contains(hop["url"].(string), meta.Reference) || !strings.Contains(hop["location"].(string), meta.Reference) {
+		t.Fatal("hop facts did not reference both placements")
 	}
-	hop := got.Redirects[0]
-	if hop.Status != http.StatusFound || hop.URL != server.URL+"/start?key="+value ||
-		hop.Location != server.URL+"/final?echo="+value+"&page=2" {
-		t.Fatalf("redirect hop = %+v, want the observed chain", hop)
+	for _, field := range []string{"url", "location"} {
+		if strings.Contains(hop[field].(string), value) {
+			t.Fatal("hop facts retained the value")
+		}
 	}
 }

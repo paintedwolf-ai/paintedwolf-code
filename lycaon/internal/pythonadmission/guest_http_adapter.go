@@ -2,20 +2,18 @@ package pythonadmission
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
-	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -52,6 +50,7 @@ type GuestHTTPStreamChunk struct {
 }
 
 type HTTPAuthority struct {
+	EchoScreen                 *secretcap.EchoScreen
 	ReviewLoopback             httpaction.ReviewLoopbackPort
 	Deps                       httpaction.Deps
 	Tool                       tools.ToolContext
@@ -71,47 +70,16 @@ type GuestHTTPAdapter struct {
 }
 
 func NewGuestHTTPAdapter(authority HTTPAuthority, execID, callID string, observer pythonruntime.OperationObserver, evidence EvidenceSink, latch *pythonruntime.StopLatch) *GuestHTTPAdapter {
+	if authority.EchoScreen == nil {
+		authority.EchoScreen = &secretcap.EchoScreen{}
+	}
 	return &GuestHTTPAdapter{authority: authority, executionID: execID, callID: callID, observer: observer, evidence: evidence, latch: latch, streams: make(map[string]*guestStreamHandle)}
-}
-
-func (r GuestHTTPRequest) arguments() (map[string]any, error) {
-	args := map[string]any{"url": r.URL, "method": r.Method, "redirects": r.Redirects}
-	names := make([]string, 0, len(r.Headers))
-	for k := range r.Headers {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	var headers []any
-	for _, k := range names {
-		switch strings.ToLower(k) {
-		case "content-length", "accept-encoding", "connection", "transfer-encoding":
-			continue
-		default:
-			headers = append(headers, map[string]any{"name": k, "value": r.Headers[k]})
-		}
-	}
-	args["headers"] = headers
-	if r.TimeoutMillis > 0 {
-		args["timeout_ms"] = r.TimeoutMillis
-	}
-	if r.BodyBase64 != "" {
-		body, err := base64.StdEncoding.DecodeString(r.BodyBase64)
-		if err != nil {
-			return nil, errors.New("invalid prepared request body")
-		}
-		args["body_text"] = string(body)
-	}
-	return args, nil
 }
 
 func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, error) {
 	var req GuestHTTPRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, errors.New("invalid prepared HTTP request")
-	}
-	args, err := req.arguments()
-	if err != nil {
-		return nil, err
 	}
 	target, err := url.Parse(req.URL)
 	if err != nil {
@@ -137,7 +105,7 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 	a.mu.Lock()
 	a.streams[id] = h
 	a.mu.Unlock()
-	go a.exchange(ctx, id, req, args, limit, h, head)
+	go a.exchange(ctx, id, req, limit, h, head)
 	select {
 	case res := <-head:
 		if res.StreamHandleID == "" {
@@ -149,21 +117,18 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 	}
 }
 
-func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTTPRequest, args map[string]any, limit int64, h *guestStreamHandle, head chan<- GuestHTTPResponse) {
+func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTTPRequest, limit int64, h *guestStreamHandle, head chan<- GuestHTTPResponse) {
 	defer close(h.done)
 	started := false
 	opts := httpaction.ExchangeOptions{MaxBodyBytes: limit, TLS: a.authority.TLS, WireHeaders: true, ReviewLoopback: a.authority.ReviewLoopback}
 	opts.StreamBody = func(native outboundhttp.ResponseHead, body io.Reader) error {
 		started = true
-		res := GuestHTTPResponse{StreamHandleID: id, StatusCode: native.Status, FinalURL: native.FinalURL, Headers: map[string]string{}, Redirects: redirectHistory(native.Redirects)}
-		for _, hdr := range native.Headers {
-			res.Headers[hdr.Name] = hdr.Value
-		}
+		res := a.responseHead(id, native)
 		head <- res
 		return h.serve(ctx, body)
 	}
-	ex, err := httpaction.Perform(ctx, a.authority.Deps, args, a.authority.Tool, opts)
-	rec := HTTPRecord{ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: req.URL, FinalURL: ex.FinalURL, Redirects: redirectHistory(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.SentBodyBytes, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
+	ex, err := a.performPrepared(ctx, req, opts)
+	rec := HTTPRecord{ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: a.referenceURL(req.URL), FinalURL: a.referenceURL(ex.FinalURL), Redirects: a.redirectHistory(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.SentBodyBytes, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
 	res := GuestHTTPResponse{}
 	if err != nil {
 		rec.Error = guestTransferError(err)
@@ -174,7 +139,8 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		var redirect *outboundhttp.RedirectError
 		reject := toolrejection.AsToolReject(err)
 		if reject != nil && (!errors.As(err, &transport) || reject.Code != "HTTP_REQUEST_FAILED" || errors.As(err, &redirect)) {
-			a.latch.Trigger(pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code})
+			position, _ := reject.Data["secret_request_position"].(string)
+			a.latch.Trigger(pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code, SecretRequestPosition: position})
 		}
 		rec.PartialFailure = started
 	}
@@ -185,10 +151,10 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 	}
 }
 
-func redirectHistory(hops []outboundhttp.Hop) []HTTPRedirectHop {
+func (a *GuestHTTPAdapter) redirectHistory(hops []outboundhttp.Hop) []HTTPRedirectHop {
 	var history []HTTPRedirectHop
 	for _, hop := range hops {
-		history = append(history, HTTPRedirectHop{FromURL: hop.URL, ToURL: hop.Location, StatusCode: hop.Status, Admitted: true})
+		history = append(history, HTTPRedirectHop{FromURL: a.referenceURL(hop.URL), ToURL: a.referenceURL(hop.Location), StatusCode: hop.Status, Admitted: true})
 	}
 	return history
 }
