@@ -71,7 +71,7 @@ func TestSettledProgressBasis(t *testing.T) {
 			content, err := json.Marshal(map[string]any{"added_item_ids": added, "snapshot": progress.RequestSnapshot{ScopeSessionID: scope, Rows: rows}})
 			testutil.FailErr(t, "encode committed progress", err)
 			ref.Content = string(content)
-			msg, receipt := settledProgressBasis(history, "session", opening)
+			msg, receipt, _ := settledProgressBasis(history, "session", opening)
 			if name != "unique among five" {
 				if msg != nil || receipt != "" {
 					t.Fatalf("used ineligible basis: %+v %s", msg, receipt)

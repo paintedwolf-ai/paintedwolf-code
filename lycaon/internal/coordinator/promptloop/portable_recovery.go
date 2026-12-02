@@ -26,6 +26,7 @@ type portableRecovery struct {
 	instruction                api.Message
 	actionBasis                *api.Message
 	progressReceiptID          string
+	progressStamp              string
 }
 
 func (st *promptLoopTurnState) portableRecovery() *portableRecovery {
@@ -54,8 +55,13 @@ func (l *turnNudges) offerPortableRecovery(ctx context.Context, sess *api.Sessio
 	}
 	r := &portableRecovery{failure: fault, target: modelcall.RecoveryTarget{Provider: fault.ProviderID, Model: fault.Model, Artifact: fault.Artifact}}
 	stage := "plan"
-	if plan, receipt := settledProgressBasis(st.history, sess.ID, st.openingUserMessageID); plan != nil && !l.Projection.storageChanges(ctx, *plan) {
-		r.actionBasis, r.progressReceiptID, stage = plan, receipt, "act"
+	if l.Context != nil && l.Context.Deps.ProgressSnapshot != nil {
+		if basis, receipt, rows := settledProgressBasis(st.history, sess.ID, st.openingUserMessageID); basis != nil && !l.Projection.storageChanges(ctx, *basis) {
+			live, err := l.Context.Deps.ProgressSnapshot(ctx, sess.ID)
+			if err == nil && live.CommitStamp() != "" && live.MatchesRows(rows) {
+				r.actionBasis, r.progressReceiptID, r.progressStamp, stage = basis, receipt, live.CommitStamp(), "act"
+			}
+		}
 	}
 	instruction, ok := r.feedback(ctx, l.Model, sess, stage)
 	if !ok {
@@ -132,7 +138,7 @@ func (r *portableRecovery) acceptsAction(c *modelcall.Completion) bool {
 // recordTerminal preserves a provider stop separately from the host's decision
 // to reject malformed, unscreened or irrelevant content.
 func (r *portableRecovery) replacement(toolCallID string) *promptresult.PortableReplacement {
-	return &promptresult.PortableReplacement{ProgressReceiptID: r.progressReceiptID, OriginalCallID: r.failure.CallID, Plan: r.planOutcome, Action: r.actionOutcome, ToolCallID: toolCallID}
+	return &promptresult.PortableReplacement{ProgressReceiptID: r.progressReceiptID, ProgressStamp: r.progressStamp, OriginalCallID: r.failure.CallID, Plan: r.planOutcome, Action: r.actionOutcome, ToolCallID: toolCallID}
 }
 
 func (r *portableRecovery) recordTerminal(callID string, c *modelcall.Completion, err error) {

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -54,6 +55,7 @@ type ContextDeps struct {
 
 	CompletionCues       *completioncue.Tracker
 	CompletionCueRules   func(context.Context, string) *oar.RuleSet
+	ProgressSnapshot     func(context.Context, string) (progress.Snapshot, error)
 	PendingProgressCount func(ctx context.Context, sess *api.Session) (int, bool)
 	ConfirmCheckCurrent  func(ctx context.Context, sess *api.Session, check completioncue.CheckFact) bool
 	ContextSurfaceDeps

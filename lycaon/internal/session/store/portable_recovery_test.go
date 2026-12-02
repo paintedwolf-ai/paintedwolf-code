@@ -69,7 +69,7 @@ func TestPortableReplacementSurvivesFailedCloseout(t *testing.T) {
 	testutil.FailErr(t, "session", err)
 	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
 	testutil.FailErr(t, "turn", err)
-	link := &promptresult.PortableReplacement{OriginalCallID: "original", ProgressReceiptID: "progress", ToolCallID: "normal-invocation", Action: &promptresult.RecoveryStageOutcome{CallID: "action", FinishReason: "eos", CompletionTokens: 25}}
+	link := &promptresult.PortableReplacement{OriginalCallID: "original", ProgressReceiptID: "progress", ProgressStamp: "stamp", ToolCallID: "normal-invocation", Action: &promptresult.RecoveryStageOutcome{CallID: "action", FinishReason: "eos", CompletionTokens: 25}}
 	save := func() error { return st.Turns.LinkPortableReplacement(ctx, turn.Turn.ID, turn.Attempt.ID, link) }
 	if save() == nil {
 		t.Fatal("linked without reservation")
@@ -79,6 +79,15 @@ func TestPortableReplacementSurvivesFailedCloseout(t *testing.T) {
 	if !claimed {
 		t.Fatal("expected reservation")
 	}
+	if save() == nil {
+		t.Fatal("linked after original progress disappeared")
+	}
+	_, err = st.core.db.ExecContext(ctx, "INSERT INTO session_progress(session_id,updated_at) VALUES(?,?)", sess.ID, "newer")
+	testutil.FailErr(t, "install new progress revision", err)
+	if save() == nil {
+		t.Fatal("linked against a stale progress revision")
+	}
+	link.ProgressStamp = "newer"
 	testutil.FailErr(t, "link action before dispatch", save())
 	if save() == nil {
 		t.Fatal("linked another replacement")
