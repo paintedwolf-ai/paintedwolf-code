@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -158,11 +159,17 @@ func assertPythonContainment(t *testing.T, run *secretSinkRun, value, marker str
 	if len(entries) == 0 {
 		t.Fatal("no stored receipts")
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-			testutil.FailErr(t, "read receipt", err)
-			check(string(data))
-		}
+	for _, root := range []string{dir, run.dir} {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || !entry.Type().IsRegular() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err == nil {
+				check(string(data))
+			}
+			return err
+		})
+		testutil.FailErr(t, "scan retained files", err)
 	}
 }

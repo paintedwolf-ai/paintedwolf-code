@@ -460,7 +460,7 @@ func (in Request) processRedirect(
 	if in.ReviewRedirect != nil {
 		if safe := in.ReviewRedirect(location); safe != location {
 			record := Hop{Status: status, URL: in.ReviewRedirect(current.String()), Location: safe, Timing: timing}
-			return redirectAdvance{}, &RedirectError{Reason: "redirect location contains protected request data", Hops: append(slices.Clone(hops), record)}
+			return redirectAdvance{}, &RedirectError{ProtectedLocation: true, Reason: "redirect location contains protected request data", Hops: append(slices.Clone(hops), record)}
 		}
 	}
 	ref, err := url.Parse(location)
@@ -480,7 +480,7 @@ func (in Request) processRedirect(
 		if safe := in.ReviewRedirect(record.Location); safe != record.Location {
 			record.Location = safe
 			record.URL = in.ReviewRedirect(record.URL)
-			return redirectAdvance{}, &RedirectError{Reason: "redirect location contains protected request data", Hops: append(slices.Clone(hops), record)}
+			return redirectAdvance{}, &RedirectError{ProtectedLocation: true, Reason: "redirect location contains protected request data", Hops: append(slices.Clone(hops), record)}
 		}
 	}
 	newHops := append(slices.Clone(hops), record)

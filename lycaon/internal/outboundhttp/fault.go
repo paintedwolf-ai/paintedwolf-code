@@ -177,9 +177,10 @@ func invalidRequest(format string, args ...any) *RequestInvalidError {
 
 // RedirectError records a refused redirect and the hops already followed.
 type RedirectError struct {
-	LimitExceeded bool
-	Reason        string
-	Hops          []Hop
+	ProtectedLocation bool
+	LimitExceeded     bool
+	Reason            string
+	Hops              []Hop
 }
 
 func (e *RedirectError) Error() string { return e.Reason }
