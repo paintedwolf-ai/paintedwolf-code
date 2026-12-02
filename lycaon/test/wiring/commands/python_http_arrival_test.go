@@ -18,9 +18,7 @@ func TestPythonAndCurlFlushedResponse(t *testing.T) {
 	for _, mode := range []string{"iter_content(4)", "iter_content(chunk_size=None)", "iter_lines()", "raw.read(16)"} {
 		t.Run(mode, func(t *testing.T) {
 			run, _ := newSecretSinkRun(t)
-			if run.h.Commands.PortablePython() == nil {
-				t.Skip("staged portable Python is unavailable")
-			}
+			requirePythonHTTPRuntime(t, run)
 			blocks := []string{"lineone\n", "linetwo\n", "linetre\n"}
 			read := "for part in r." + mode + ":\n seen.append(part)\n requests.get(url+'/ack')"
 			switch mode {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,18 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
+func requirePythonHTTPRuntime(t *testing.T, run *secretSinkRun) *portablepython.Service {
+	t.Helper()
+	if svc := run.h.Commands.PortablePython(); svc != nil {
+		return svc
+	}
+	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" || os.Getenv("PW_PORTABLE_PYTHON_ENGINE_DIR") != "" || os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR") != "" {
+		t.Fatal("portable Python runtime required for staged tool qualification")
+	}
+	t.Skip("staged portable Python is unavailable")
+	return nil
+}
+
 // Q1/Q2: before unification the Python client delivered to an ungranted port,
 // required TLS on granted loopback, and refused ordinary Basic credentials.
 func TestPythonNativeHTTPPortReview(t *testing.T) {
@@ -33,10 +46,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 				if grant == "none" {
 					testutil.FailErr(t, "set strict posture for first contact", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
 				}
-				svc := run.h.Commands.PortablePython()
-				if svc == nil {
-					t.Skip("staged portable Python is unavailable")
-				}
+				svc := requirePythonHTTPRuntime(t, run)
 				var mu sync.Mutex
 				hits := 0
 				receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,9 +166,7 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 		for _, follow := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%d/follow=%v/same-port=%v", status, follow, route.samePort), func(t *testing.T) {
 				run, _ := newSecretSinkRun(t)
-				if run.h.Commands.PortablePython() == nil {
-					t.Skip("staged portable Python is unavailable")
-				}
+				requirePythonHTTPRuntime(t, run)
 				type observation struct{ method, header, body string }
 				observed := make(chan observation, 3)
 				to := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -237,9 +245,7 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 
 func TestPythonAndCurlReplaySameOrigin307(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
-	if run.h.Commands.PortablePython() == nil {
-		t.Skip("staged portable Python is unavailable")
-	}
+	requirePythonHTTPRuntime(t, run)
 	var hops atomic.Int32
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)

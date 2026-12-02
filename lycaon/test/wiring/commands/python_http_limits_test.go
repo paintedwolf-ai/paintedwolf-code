@@ -14,9 +14,7 @@ import (
 
 func TestPythonAndCurlResponseSize(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
-	if run.h.Commands.PortablePython() == nil {
-		t.Skip("staged portable Python is unavailable")
-	}
+	requirePythonHTTPRuntime(t, run)
 	var pythonStreams, buffered, uploads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
