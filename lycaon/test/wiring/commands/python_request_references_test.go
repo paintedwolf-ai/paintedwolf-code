@@ -49,6 +49,8 @@ func TestPythonManagedRequestPlacements(t *testing.T) {
 		case "/basic":
 			user, pass, ok := r.BasicAuth()
 			valid = ok && user == "admin" && pass == value
+		case "/literal-user":
+			valid = r.Header.Get("Authorization") == "Basic "+base64.StdEncoding.EncodeToString([]byte("a:b:pw"))
 		case "/empty-user":
 			user, pass, ok := r.BasicAuth()
 			valid = ok && user == "" && pass == value
@@ -125,16 +127,21 @@ for stream in [False, True]:
     assert b"".join(r.iter_content(4)).decode()==token
 assert len(sys.argv[2])==59
 print("placements-complete")`
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": strings.ReplaceAll(script, "LITERAL", strconv.Quote(ref)), "args": []any{server.URL, ref}}}}
+	run.script.Steps = []wiring.CitableStep{
+		{Tool: "python", Args: map[string]any{"code": strings.ReplaceAll(script, "LITERAL", strconv.Quote(ref)), "args": []any{server.URL, ref}}},
+		{Command: "curl -s -u 'a:b:pw' " + server.URL + "/literal-user"},
+		{Command: "curl -s -u ':" + ref + "' " + server.URL + "/empty-user"},
+		{Command: "curl -s -u '" + ref + ":pw' " + server.URL + "/ref-user"},
+	}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "exercise request placements")
 	assertPythonContainment(t, run, value, "placements-complete")
-	if hits.Load() != 18 {
-		t.Fatalf("receiver got %d requests, want 18", hits.Load())
+	if hits.Load() != 21 {
+		t.Fatalf("receiver got %d requests, want 21", hits.Load())
 	}
 	history, err := svc.Uses(t.Context(), sess.ProjectID, ref, 0)
 	testutil.FailErr(t, "read uses", err)
-	if len(history.Items) != 14 {
-		t.Fatalf("use history has %d entries, want 14", len(history.Items))
+	if len(history.Items) != 16 {
+		t.Fatalf("use history has %d entries, want 16", len(history.Items))
 	}
 	for _, item := range history.Items {
 		if item.Outcome != secretcap.UseResolved || item.Delivery != secretcap.DeliveryHandedOff {
