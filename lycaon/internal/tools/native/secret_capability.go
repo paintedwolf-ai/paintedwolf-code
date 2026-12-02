@@ -85,7 +85,8 @@ func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
 			varTools = append(varTools, name)
 		}
 	}
-	hasTerminal := reach.Status("terminal_send") == toolreach.Callable || reach.Status("terminal_open") == toolreach.Callable
+	hasTerminalOpen := reach.Status("terminal_open") == toolreach.Callable
+	hasTerminalSend := reach.Status("terminal_send") == toolreach.Callable
 	hasArgTool := false
 	for _, name := range []string{"edit", "write", "replace_lines", "jq_edit", "http_request"} {
 		if reach.Status(name) == toolreach.Callable {
@@ -95,16 +96,20 @@ func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
 	}
 	var parts []string
 	if variable != "" && len(varTools) > 0 {
-		parts = append(parts, fmt.Sprintf("In %s, expand \"$%s\" in a supported secret sink.", strings.Join(varTools, " and "), variable))
+		parts = append(parts, fmt.Sprintf("In %s (no env field), expand \"$%s\" in a supported secret sink.", strings.Join(varTools, " and "), variable))
 	}
-	switch {
-	case hasArgTool && hasTerminal:
-		parts = append(parts, "In argument tools or a live terminal, pass the reference token.")
-	case hasArgTool:
+	if hasTerminalOpen {
+		envKey := variable
+		if envKey == "" {
+			envKey = "ADMIN_PASSWORD"
+		}
+		parts = append(parts, fmt.Sprintf("In terminal_open, pass the reference token in env (e.g. env: {%q: \"<reference>\"}) with argv command, not \"$%s\".", envKey, envKey))
+	} else if hasTerminalSend {
+		parts = append(parts, "In terminal_send, pass the reference token.")
+	}
+	if hasArgTool {
 		parts = append(parts, "In argument tools, pass the reference token.")
-	case hasTerminal:
-		parts = append(parts, "In a live terminal, pass the reference token.")
-	case len(parts) == 0:
+	} else if len(parts) == 0 {
 		parts = append(parts, "Pass the reference token to a supported tool field.")
 	}
 	parts = append(parts, "The host resolves it only after policy and approval checks.")
