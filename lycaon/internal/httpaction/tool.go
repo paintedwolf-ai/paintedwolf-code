@@ -317,6 +317,12 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		if opts.Output != nil {
 			rejection.Data, _ = opts.Output.fact(rejection.Data).(map[string]any)
 		}
+		var routeRefused *egressgate.HostDeniedError
+		var destinationRefused *egress.DestinationDeniedError
+		var dnsFailure *net.DNSError
+		if toolrejection.AsToolReject(err) != nil || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
+			return exchanged{}, &HopRefusal{Reject: rejection, Cause: err}
+		}
 		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
 	}
 	cookies := saveCookieJar(ctx, deps, jarReq, jar)
