@@ -104,6 +104,11 @@ func (r *echoReader) release(dst []byte) int {
 	s := r.screen
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if len(s.exact) == 0 {
+		n := copy(dst, r.buf[r.at:])
+		r.at += n
+		return n
+	}
 	written := copy(dst, r.replacement)
 	r.replacement = r.replacement[written:]
 	for r.at < len(r.buf) && written < len(dst) {

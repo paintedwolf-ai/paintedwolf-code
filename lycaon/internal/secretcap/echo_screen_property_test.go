@@ -69,14 +69,14 @@ func TestEchoScreenLongRun(t *testing.T) {
 	}
 	measure := func(src string) float64 {
 		reader := strings.NewReader(src)
-		var dst [8192]byte
+		var dst [2 * echoChunk]byte
 		return testing.AllocsPerRun(2, func() {
 			reader.Reset(src)
 			r := s.Reader(reader).(*echoReader)
 			for {
 				_, err := r.Read(dst[:])
-				if r.end == nil && r.at == len(r.buf) {
-					continue
+				if len(r.buf)-r.at > len(s.exact[0].text)+3 {
+					t.Fatal("retained tail exceeds longest spelling plus three")
 				}
 				if err == io.EOF {
 					break
