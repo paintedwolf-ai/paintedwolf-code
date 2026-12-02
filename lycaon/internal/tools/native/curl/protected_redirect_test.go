@@ -1,6 +1,7 @@
 package curl
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -30,6 +32,13 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			f := testsecret.New(t, h.tc.Identity.ProjectID, h.tc.Identity.SessionID, h.tc.Identity.SessionID)
+			matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+			testutil.FailErr(t, "build matcher", err)
+			matcher.SetFingerprinter(f.Fingerprinter)
+			h.owners.HTTP.SecretMatcher = matcher
+			h.owners.HTTP.SecretAsk = func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+				return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
+			}
 			ref := f.Put(t, "fixture", value, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 			var initial, followed atomic.Int32
 			location := tc.location
