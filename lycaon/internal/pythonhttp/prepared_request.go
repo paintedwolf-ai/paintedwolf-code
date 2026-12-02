@@ -63,7 +63,7 @@ func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
 			scheme, encoded, ok := strings.Cut(value, " ")
 			if ok && strings.EqualFold(scheme, "Basic") {
 				buf, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
-				user, password, valid := strings.Cut(string(buf), ":")
+				user, password, valid := secretmatch.CutBasicCredentials(string(buf))
 				if err == nil && valid && secretmatch.ContainsReferenceToken(string(buf)) {
 					args["auth"] = map[string]any{"scheme": "basic", "username": user, "password": password}
 					continue
