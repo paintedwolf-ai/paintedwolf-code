@@ -56,7 +56,15 @@ func TestPythonManagedRequestPlacements(t *testing.T) {
 		case "/text":
 			valid = r.Header.Get("Content-Type") == "text/plain" && string(body) == "token="+value
 		case "/form":
-			valid = string(body) == "b=2&a=1&a=&t="+url.QueryEscape(value)+"&b=3"
+			valid = r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" && string(body) == "b=2&a=1&a=&t="+url.QueryEscape(value)+"&b=3"
+		case "/form-map":
+			valid = r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" && string(body) == "token="+url.QueryEscape(value)
+		case "/nested":
+			var doc struct {
+				Token  string
+				Nested struct{ K []string }
+			}
+			valid = r.Header.Get("Content-Type") == "application/json" && json.Unmarshal(body, &doc) == nil && doc.Token == value && len(doc.Nested.K) == 1 && doc.Nested.K[0] == value
 		case "/json":
 			var doc struct {
 				A   []string
@@ -71,6 +79,8 @@ func TestPythonManagedRequestPlacements(t *testing.T) {
 			_, _ = io.WriteString(w, value)
 		case "/exact-json":
 			valid = string(body) == `{"n":1.10, "t":"é"}`
+		case "/exact-prepared-json":
+			valid = string(body) == `{"n": 1.1, "big": 12345678901234567890, "s": "\u00e9"}`
 		case "/exact-form":
 			valid = string(body) == "b=2&a=1&a=&b=%7E"
 		case "/exact-binary":
@@ -94,6 +104,9 @@ assert requests.get(url+"/bearer",headers={"Authorization":"Bearer "+token}).sta
 assert requests.get(url+"/header",headers={"X-Api-Key":LITERAL}).status_code==200
 assert requests.post(url+"/text",headers={"Content-Type":"text/plain"},data="token="+token).status_code==200
 assert requests.post(url+"/form",headers={"Content-Type":"application/x-www-form-urlencoded"},data="b=2&a=1&a=&t="+token+"&b=3").status_code==200
+assert requests.post(url+"/nested",json={"token":token,"nested":{"k":[token]}}).status_code==200
+assert requests.post(url+"/form-map",data={"token":token}).status_code==200
+assert requests.post(url+"/exact-prepared-json",json={"n":1.10,"big":12345678901234567890,"s":"é"}).status_code==200
 doc='{"n":1.10,"big":12345678901234567890,"t":"'+token+'","a":["'+token+'"]}'
 assert requests.post(url+"/json",headers={"Content-Type":"application/json"},data=doc).status_code==200
 assert requests.post(url+"/exact-json",headers={"Content-Type":"application/json"},data='{"n":1.10, "t":"é"}'.encode()).status_code==200
@@ -108,13 +121,13 @@ print("placements-complete")`
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": strings.ReplaceAll(script, "LITERAL", strconv.Quote(ref)), "args": []any{server.URL, ref}}}}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "exercise request placements")
 	assertPythonContainment(t, run, value, "placements-complete")
-	if hits.Load() != 13 {
-		t.Fatalf("receiver got %d requests, want 13", hits.Load())
+	if hits.Load() != 16 {
+		t.Fatalf("receiver got %d requests, want 16", hits.Load())
 	}
 	history, err := svc.Uses(t.Context(), sess.ProjectID, ref, 0)
 	testutil.FailErr(t, "read uses", err)
-	if len(history.Items) != 10 {
-		t.Fatalf("use history has %d entries, want 10", len(history.Items))
+	if len(history.Items) != 12 {
+		t.Fatalf("use history has %d entries, want 12", len(history.Items))
 	}
 	for _, item := range history.Items {
 		if item.Outcome != secretcap.UseResolved || item.Delivery != secretcap.DeliveryHandedOff {
