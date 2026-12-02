@@ -34,7 +34,7 @@ func TestSettledProgressBasis(t *testing.T) {
 			case "host impersonation":
 				history[1].Origin = api.MessageOriginHost
 			case "failed invocation":
-				ref.Invocation.Status = api.InvocationStatusFailed
+				ref.Invocation.Status = api.InvocationStatusError
 			case "unlinked commit":
 				ref.Invocation.Evidence.Ref = "unrelated"
 			case "cross-session":
