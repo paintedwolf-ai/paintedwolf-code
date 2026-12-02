@@ -64,9 +64,7 @@ func runTemplateSweeps(ctx context.Context, tracker *hoststate.CoverageTracker, 
 }
 
 func mergeInjectSummaries(dst *CartesianSummary, parts []CartesianSummary) {
-	for _, part := range parts {
-		dst.InjectAndGuidanceCount += part.InjectAndGuidanceCount
-		dst.WorkerArtifactCount += part.WorkerArtifactCount
-		dst.Violations = append(dst.Violations, part.Violations...)
+	for i := range parts {
+		dst.mergeAccumulated(&parts[i])
 	}
 }

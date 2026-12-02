@@ -24,6 +24,9 @@ type callAdmission struct {
 	class        UtilityClass
 	preemptable  bool
 
+	// dispatched reports that this admitted call crossed the handoff after its
+	// outbound secret screen. It is set in dispatchContext and nowhere else,
+	// once per call even when inner retry layers make several provider attempts.
 	dispatched atomic.Bool
 	preempted  atomic.Bool
 }
@@ -70,11 +73,36 @@ type secretScreenedProvider struct {
 	resolveDestination func() ScreenDestination
 	screen             OutboundSecretScreen
 	registry           *Registry
+	capacityKey        string
+	limit              int
+	capacity           *modelcall.CapacityGroup
 }
 
-func (p *secretScreenedProvider) ID() string                       { return p.inner.ID() }
-func (p *secretScreenedProvider) Models() []modelcall.ModelInfo    { return p.inner.Models() }
-func (p *secretScreenedProvider) Profile() providerprofile.Profile { return p.inner.Profile() }
+func (p *secretScreenedProvider) ID() string                          { return p.inner.ID() }
+func (p *secretScreenedProvider) Models() []modelcall.ModelInfo       { return p.inner.Models() }
+func (p *secretScreenedProvider) Profile() providerprofile.Profile    { return p.inner.Profile() }
+func (p *secretScreenedProvider) generationLimit() int                { return p.limit }
+func (p *secretScreenedProvider) CapacityGroup() *modelcall.CapacityGroup { return p.capacity }
+
+func (p *secretScreenedProvider) defaultForegroundAdmission() *callAdmission {
+	if p.registry == nil {
+		return nil
+	}
+	plane := p.registry.utilityPlane.Load()
+	if plane == nil || !plane.limited(p) {
+		return nil
+	}
+	key := p.capacityKey
+	if key == "" {
+		key = modelcall.CapacityKey(p)
+	}
+	return &callAdmission{
+		plane:        plane,
+		capacityKey:  key,
+		singleFlight: true,
+		foreground:   true,
+	}
+}
 
 func (p *secretScreenedProvider) currentDestination() ScreenDestination {
 	if p.resolveDestination != nil {
@@ -136,6 +164,9 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 	screened, basis, err := p.screenOnce(ctx, original, false)
 	if err != nil {
 		return nil, modelcall.CompletionRequest{}, nil, err
+	}
+	if adm == nil {
+		adm = p.defaultForegroundAdmission()
 	}
 	if adm == nil || adm.plane == nil || adm.plane.lanes == nil || !adm.singleFlight || adm.capacityKey == "" {
 		return ctx, screened, func() {}, nil

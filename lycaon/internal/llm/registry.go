@@ -63,6 +63,7 @@ type registryCore struct {
 type registryState struct {
 	closed         atomic.Bool
 	thinkingPolicy atomic.Pointer[PolicyStore]
+	utilityPlane   atomic.Pointer[UtilityPlane]
 	rateGate       *providerretry.ProviderRateGate
 	mutationMu     sync.Mutex
 	screenMu       sync.RWMutex
@@ -82,6 +83,15 @@ func (r *Registry) RoleExclusions() RoleExclusions {
 		return RoleExclusions{}
 	}
 	return cloneRoleExclusions(r.roleExclusions)
+}
+
+// SetUtilityPlane attaches the shared utility plane so decorated providers
+// admit unadmitted calls on limited providers as foreground work.
+func (r *Registry) SetUtilityPlane(plane *UtilityPlane) {
+	if r == nil {
+		return
+	}
+	r.utilityPlane.Store(plane)
 }
 
 // SetOutboundSecretScreen sets the final plaintext screen.
@@ -289,16 +299,19 @@ func (r *Registry) decorateProvider(snapshot *providerRegistrySnapshot, p modelc
 		}
 		return destination
 	}
+	limit := 0
+	if snapshot != nil {
+		limit = snapshot.capacityLimits[groupKey]
+	}
 	p = &secretScreenedProvider{
 		inner:              p,
 		destination:        destination,
 		resolveDestination: resolveDestination,
 		screen:             screen,
 		registry:           r,
-	}
-	limit := 0
-	if snapshot != nil {
-		limit = snapshot.capacityLimits[groupKey]
+		capacityKey:        groupKey,
+		limit:              limit,
+		capacity:           capacity,
 	}
 	return &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
 }

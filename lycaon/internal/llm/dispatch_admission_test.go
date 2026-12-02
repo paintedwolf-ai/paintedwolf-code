@@ -1,0 +1,342 @@
+package llm
+
+import (
+	"context"
+	"errors"
+	"io"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func laneClaimCount(plane *UtilityPlane, p modelcall.Provider) uint64 {
+	plane.lanes.mu.Lock()
+	defer plane.lanes.mu.Unlock()
+	lane := plane.lanes.lanes[modelcall.CapacityKey(p)]
+	if lane == nil {
+		return 0
+	}
+	return lane.generation
+}
+
+func registerProviderWithRetryEntry(t *testing.T, reg *Registry, p modelcall.Provider, retry providerretry.ProviderHTTPRetry) {
+	t.Helper()
+	testutil.FailErr(t, "register "+p.ID(), reg.Register(p))
+	reg.mutationMu.Lock()
+	defer reg.mutationMu.Unlock()
+	cur := reg.snapshot.Load()
+	entries := cur.cloneEntries()
+	entries[p.ID()] = CatalogEntry{ID: p.ID(), HTTPRetry: retry}
+	reg.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+		Providers:        cur.cloneProviders(),
+		Entries:          entries,
+		CredentialValues: cur.cloneCredentialValues(),
+		CredentialStored: cur.cloneCredentialStored(),
+		DefaultID:        cur.defaultID,
+		Configured:       cur.cloneConfigured(),
+		Readiness:        cur.cloneReadiness(),
+		Observations:     cur.cloneObservations(),
+	}))
+}
+
+func invokeAdmitted(ctx context.Context, p modelcall.Provider, req modelcall.CompletionRequest, adm *callAdmission, useStream bool) error {
+	if !useStream {
+		_, err := completeWithAdmission(ctx, p, req, adm)
+		return err
+	}
+	ch, err := streamWithAdmission(ctx, p, req, adm)
+	if err != nil {
+		return err
+	}
+	_, _, err = modelcall.CollectStream(ch)
+	return err
+}
+
+func TestDispatchAdmissionRefusedBeforeDispatch(t *testing.T) {
+	for _, useStream := range []bool{false, true} {
+		mode := "complete"
+		if useStream {
+			mode = "stream"
+		}
+		t.Run(mode+"/screen_refusal", func(t *testing.T) {
+			driver := &concurrencyTrackingProvider{id: "ollama-refuse", singleFlight: true}
+			screen := NewModelSecretScreen(modelScreenMatcher(t), func(_ context.Context, _ secretmatch.Alert) (secretmatch.Resolution, error) {
+				return secretmatch.Resolution{Decision: secretmatch.Withhold, Guidance: "keep local"}, nil
+			})
+			reg := newScreenTestRegistry(t, screen, driver)
+			plane := NewUtilityPlane()
+			reg.SetUtilityPlane(plane)
+			decorated, err := reg.Get(driver.ID())
+			testutil.FailErr(t, "get decorated", err)
+
+			var dispatches atomic.Int32
+			ctx := WithDispatchObserver(t.Context(), func() { dispatches.Add(1) })
+			adm := &callAdmission{
+				plane:        plane,
+				capacityKey:  modelcall.CapacityKey(decorated),
+				singleFlight: true,
+				foreground:   true,
+			}
+			req := modelcall.CompletionRequest{
+				Model:    "m",
+				Messages: []api.Message{{Role: api.MessageRoleUser, Content: "secret " + modelScreenGitHubToken}},
+			}
+			err = invokeAdmitted(ctx, decorated, req, adm, useStream)
+			if !errors.Is(err, ErrModelRequestSecretWithheld) {
+				t.Fatalf("err = %v, want %v", err, ErrModelRequestSecretWithheld)
+			}
+			if driver.calls.Load() != 0 {
+				t.Fatalf("driver calls = %d, want 0", driver.calls.Load())
+			}
+			if adm.Dispatched() || dispatches.Load() != 0 {
+				t.Fatalf("dispatched = %t (observer=%d), want false (0)", adm.Dispatched(), dispatches.Load())
+			}
+			if got := laneClaimCount(plane, decorated); got != 0 {
+				t.Fatalf("lane claims = %d, want 0", got)
+			}
+			if plane.Snapshot().State != SlotReady {
+				t.Fatalf("slot state = %v, want %v", plane.Snapshot().State, SlotReady)
+			}
+		})
+
+		t.Run(mode+"/canceled_while_queued", func(t *testing.T) {
+			driver := &concurrencyTrackingProvider{id: "ollama-cancel", singleFlight: true}
+			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), driver)
+			plane := NewUtilityPlane()
+			reg.SetUtilityPlane(plane)
+			decorated, err := reg.Get(driver.ID())
+			testutil.FailErr(t, "get decorated", err)
+
+			releaseLane, err := plane.acquireForeground(t.Context(), decorated)
+			testutil.FailErr(t, "hold lane", err)
+			defer releaseLane()
+
+			var dispatches atomic.Int32
+			callCtx, cancel := context.WithCancel(WithDispatchObserver(t.Context(), func() { dispatches.Add(1) }))
+			defer cancel()
+			adm := &callAdmission{
+				plane:        plane,
+				capacityKey:  modelcall.CapacityKey(decorated),
+				singleFlight: true,
+				foreground:   true,
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- invokeAdmitted(callCtx, decorated, modelcall.CompletionRequest{
+					Model:    "m",
+					Messages: []api.Message{{Role: api.MessageRoleUser, Content: "clean"}},
+				}, adm, useStream)
+			}()
+			awaitForegroundWaiter(t, plane.lanes, modelcall.CapacityKey(decorated))
+			cancel()
+
+			err = <-done
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want %v", err, context.Canceled)
+			}
+			if driver.calls.Load() != 0 {
+				t.Fatalf("driver calls = %d, want 0", driver.calls.Load())
+			}
+			if adm.Dispatched() || dispatches.Load() != 0 {
+				t.Fatalf("dispatched = %t (observer=%d), want false (0)", adm.Dispatched(), dispatches.Load())
+			}
+			if plane.Snapshot().State != SlotReady {
+				t.Fatalf("slot state = %v, want %v", plane.Snapshot().State, SlotReady)
+			}
+		})
+	}
+}
+
+func TestDispatchAdmissionOneCallOneAttempt(t *testing.T) {
+	for _, useStream := range []bool{false, true} {
+		mode := "complete"
+		if useStream {
+			mode = "stream"
+		}
+		t.Run(mode, func(t *testing.T) {
+			driver := &concurrencyTrackingProvider{id: "ollama-one", singleFlight: true}
+			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), driver)
+			plane := NewUtilityPlane()
+			reg.SetUtilityPlane(plane)
+			decorated, err := reg.Get(driver.ID())
+			testutil.FailErr(t, "get decorated", err)
+
+			var dispatches atomic.Int32
+			ctx := WithDispatchObserver(t.Context(), func() { dispatches.Add(1) })
+			adm := &callAdmission{
+				plane:        plane,
+				capacityKey:  modelcall.CapacityKey(decorated),
+				singleFlight: true,
+				foreground:   true,
+			}
+			err = invokeAdmitted(ctx, decorated, modelcall.CompletionRequest{
+				Model:    "m",
+				Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
+			}, adm, useStream)
+			testutil.FailErr(t, mode+" call", err)
+
+			if got := laneClaimCount(plane, decorated); got != 1 {
+				t.Fatalf("lane claims = %d, want 1", got)
+			}
+			if !adm.Dispatched() || dispatches.Load() != 1 {
+				t.Fatalf("dispatched = %t (observer=%d), want true (1)", adm.Dispatched(), dispatches.Load())
+			}
+			if driver.calls.Load() != 1 {
+				t.Fatalf("driver calls = %d, want 1", driver.calls.Load())
+			}
+		})
+	}
+}
+
+func TestDispatchAdmissionOneCallSeveralAttempts(t *testing.T) {
+	for _, useStream := range []bool{false, true} {
+		mode := "complete"
+		if useStream {
+			mode = "stream"
+		}
+		t.Run(mode, func(t *testing.T) {
+			var attempts atomic.Int32
+			driver := &concurrencyTrackingProvider{
+				id:           "ollama-retry-attempts",
+				singleFlight: true,
+				onCall: func(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+					if attempts.Add(1) == 1 {
+						return nil, failure.InterruptedResponse(ctx, "ollama-retry-attempts", "m", io.ErrUnexpectedEOF)
+					}
+					return okStream(), nil
+				},
+			}
+			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil))
+			registerProviderWithRetryEntry(t, reg, driver, retryInterruptedOncePolicy())
+			plane := NewUtilityPlane()
+			reg.SetUtilityPlane(plane)
+			decorated, err := reg.Get(driver.ID())
+			testutil.FailErr(t, "get decorated", err)
+
+			var dispatches atomic.Int32
+			var observedRetries atomic.Int32
+			ctx := WithDispatchObserver(t.Context(), func() { dispatches.Add(1) })
+			ctx = providerretry.WithRetryObserver(ctx, func(a providerretry.RetryAttempt) {
+				if a.Reason == providerretry.RetryReasonInterrupted {
+					observedRetries.Add(1)
+				}
+			})
+			adm := &callAdmission{
+				plane:        plane,
+				capacityKey:  modelcall.CapacityKey(decorated),
+				singleFlight: true,
+				foreground:   true,
+			}
+			err = invokeAdmitted(ctx, decorated, modelcall.CompletionRequest{
+				Model:    "m",
+				Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
+			}, adm, useStream)
+			testutil.FailErr(t, mode+" retrying call", err)
+
+			if !adm.Dispatched() || dispatches.Load() != 1 {
+				t.Fatalf("dispatched = %t (observer=%d), want true (1)", adm.Dispatched(), dispatches.Load())
+			}
+			if driver.calls.Load() != 2 {
+				t.Fatalf("driver calls = %d, want 2", driver.calls.Load())
+			}
+			if attempts.Load() != 2 || observedRetries.Load() != 1 {
+				t.Fatalf("attempts = %d (retries observed=%d), want 2 (1)", attempts.Load(), observedRetries.Load())
+			}
+			if got := laneClaimCount(plane, decorated); got != 1 {
+				t.Fatalf("lane claims = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestDispatchAdmissionNoAdmissionAttachedWaitsForLane(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call func(ctx context.Context, reg *Registry, p modelcall.Provider, req modelcall.CompletionRequest) error
+	}{
+		{
+			name: "complete",
+			call: func(ctx context.Context, _ *Registry, p modelcall.Provider, req modelcall.CompletionRequest) error {
+				_, err := p.Complete(ctx, req)
+				return err
+			},
+		},
+		{
+			name: "stream",
+			call: func(ctx context.Context, _ *Registry, p modelcall.Provider, req modelcall.CompletionRequest) error {
+				ch, err := p.Stream(ctx, req)
+				if err != nil {
+					return err
+				}
+				_, _, err = modelcall.CollectStream(ch)
+				return err
+			},
+		},
+		{
+			name: "stream_with_selection",
+			call: func(ctx context.Context, reg *Registry, p modelcall.Provider, req modelcall.CompletionRequest) error {
+				ch, err := reg.StreamWithSelection(ctx, &ModelSelection{ProviderID: p.ID(), Model: req.Model}, req)
+				if err != nil {
+					return err
+				}
+				_, _, err = modelcall.CollectStream(ch)
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reachedDriver := make(chan struct{})
+			driver := &concurrencyTrackingProvider{
+				id:           "ollama-plain-" + tc.name,
+				singleFlight: true,
+				onCall: func(_ context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+					close(reachedDriver)
+					return okStream(), nil
+				},
+			}
+			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), driver)
+			plane := NewUtilityPlane()
+			reg.SetUtilityPlane(plane)
+			decorated, err := reg.Get(driver.ID())
+			testutil.FailErr(t, "get decorated", err)
+
+			releaseLane, err := plane.acquireForeground(t.Context(), decorated)
+			testutil.FailErr(t, "hold lane", err)
+
+			done := make(chan error, 1)
+			go func() {
+				done <- tc.call(t.Context(), reg, decorated, modelcall.CompletionRequest{
+					Model:    "m",
+					Messages: []api.Message{{Role: api.MessageRoleUser, Content: "plain call"}},
+				})
+			}()
+
+			// Wait until the unadmitted call is queued on the foreground lane.
+			awaitForegroundWaiter(t, plane.lanes, modelcall.CapacityKey(decorated))
+			select {
+			case <-reachedDriver:
+				t.Fatal("unadmitted call reached driver while lane was held")
+			default:
+			}
+			if driver.calls.Load() != 0 {
+				t.Fatalf("driver calls while lane held = %d, want 0", driver.calls.Load())
+			}
+
+			releaseLane()
+			<-reachedDriver
+			testutil.FailErr(t, tc.name+" after release", <-done)
+			if driver.calls.Load() != 1 {
+				t.Fatalf("driver calls after release = %d, want 1", driver.calls.Load())
+			}
+			if got := laneClaimCount(plane, decorated); got != 2 {
+				t.Fatalf("lane claims = %d, want 2 (holder + plain call)", got)
+			}
+		})
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -292,22 +293,44 @@ func TestProtectedRefusalCancellationAndOverloadAccounting(t *testing.T) {
 
 	// Overload hold retry releases single-flight capacity during backoff so ready utility calls proceed.
 	var attempts atomic.Int32
+	var eventsMu sync.Mutex
+	var events []string
+	recordEvent := func(ev string) {
+		eventsMu.Lock()
+		events = append(events, ev)
+		eventsMu.Unlock()
+	}
+	holdEntered := make(chan struct{})
+	releaseHold := make(chan struct{})
+
 	overloaded := &concurrencyTrackingProvider{
 		id:           "ollama-retry",
 		singleFlight: true,
 		onCall: func(_ context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 			if attempts.Add(1) == 1 {
+				recordEvent("attempt1")
 				return nil, &failure.ProviderOverloadedError{ProviderID: "ollama-retry", Status: 503, Detail: "busy"}
 			}
+			recordEvent("attempt2")
 			return okStream(), nil
 		},
 	}
 	testutil.FailErr(t, "register retry provider", reg.Register(overloaded))
 	capPolicy := testCapacityPolicy()
 	capPolicy.HoldMax = 1
-	capPolicy.HoldWaitMs = []int{40}
-	capPolicy.HoldMaxWaitMs = 40
-	client := NewRoutingClient(reg, nil, nil, plane, NewCapacityGate(capPolicy), nil, func(context.Context) (*ModelSelection, error) {
+	capPolicy.HoldWaitMs = []int{1}
+	capPolicy.HoldMaxWaitMs = 1
+	gate := NewCapacityGate(capPolicy)
+	gate.wait = func(ctx context.Context, _ time.Duration) error {
+		close(holdEntered)
+		select {
+		case <-releaseHold:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	client := NewRoutingClient(reg, nil, nil, plane, gate, nil, func(context.Context) (*ModelSelection, error) {
 		return &ModelSelection{ProviderID: "ollama-retry", Model: "m"}, nil
 	})
 	retryDone := make(chan error, 1)
@@ -317,9 +340,22 @@ func TestProtectedRefusalCancellationAndOverloadAccounting(t *testing.T) {
 		})
 		retryDone <- cErr
 	}()
-	testutil.WaitFor(t, "first attempt returned 503", func() bool { return attempts.Load() == 1 })
+	<-holdEntered
 	_, relDuringBackoff, laneErr := plane.acquireLane(t.Context(), overloaded, UtilityClassOverlay)
 	testutil.FailErr(t, "overlay acquires during overload hold backoff", laneErr)
+	recordEvent("peer_acquired")
 	relDuringBackoff()
+	recordEvent("peer_released")
+	close(releaseHold)
 	testutil.FailErr(t, "retry Complete", <-retryDone)
+	if attempts.Load() != 2 {
+		t.Fatalf("provider attempts = %d, want 2", attempts.Load())
+	}
+	eventsMu.Lock()
+	gotEvents := slices.Clone(events)
+	eventsMu.Unlock()
+	wantEvents := []string{"attempt1", "peer_acquired", "peer_released", "attempt2"}
+	if !slices.Equal(gotEvents, wantEvents) {
+		t.Fatalf("overload hold event order = %v, want %v", gotEvents, wantEvents)
+	}
 }
