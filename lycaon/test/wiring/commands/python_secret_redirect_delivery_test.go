@@ -2,6 +2,7 @@ package commands
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -27,7 +28,7 @@ func TestPythonManagedDeliveryAcrossRedirects(t *testing.T) {
 				}
 			}))
 			defer b.Close()
-			a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			a := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				first.Add(1)
 				body, err := io.ReadAll(r.Body)
 				if err != nil || string(body) != "{\"t\":\""+sinkSentinel+"\"}" || r.Header.Get("X-Api-Key") != sinkSentinel {
@@ -36,8 +37,14 @@ func TestPythonManagedDeliveryAcrossRedirects(t *testing.T) {
 				w.Header().Set("Location", b.URL+"/next")
 				w.WriteHeader(status)
 			}))
+			testutil.FailErr(t, "close unused listener", a.Listener.Close())
+			port := strconv.Itoa(b.Listener.Addr().(*net.TCPAddr).Port)
+			listener, err := net.Listen("tcp6", net.JoinHostPort("::1", port))
+			testutil.FailErr(t, "open distinct origin on the same port", err)
+			a.Listener = listener
+			a.Start()
 			defer a.Close()
-			grantPythonReceiver(t, run, a, b)
+			grantPythonReceiver(t, run, a)
 			const script = `import requests,sys
 u,ref,status=sys.argv[1:]
 try:
