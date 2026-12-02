@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
-	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net"
 	"net/http"
 	"net/http/httptest"

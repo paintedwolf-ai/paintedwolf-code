@@ -3,7 +3,7 @@ package portablepython_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net/http"
 	"net/http/httptest"
 	"os"
