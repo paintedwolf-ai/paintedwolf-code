@@ -37,6 +37,9 @@ func newRealPortablePythonService(t *testing.T) *portablepython.Service {
 	t.Helper()
 	imageDir := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
 	if imageDir == "" {
+		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
+			t.Fatal("required portable Python image directory is missing")
+		}
 		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping actual end-to-end CPython/WASI vertical integration test")
 	}
 	svc, err := portablepython.NewService(context.Background(), portablepython.ServiceConfig{
