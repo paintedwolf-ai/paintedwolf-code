@@ -326,7 +326,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 				}
 			}
 		}
-		client := in.clientForHop(remaining, transport)
+		client, location := in.clientForHop(remaining, transport)
 		tracer, trace := newHopTracer(onConn, dispatch.gotConn)
 		req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ioCtx, trace), method, current.String(), bytes.NewReader(body))
 		if err != nil {
@@ -342,7 +342,8 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 			req.Header.Set("Accept-Encoding", "gzip, deflate")
 		}
 		progress.RequestsStarted++
-		resp, err := in.doHop(client, req)
+		resp, err := client.Do(req)
+		location.restore(resp)
 		progress.SentBodyBytes += tracer.sentBodyBytes(len(body))
 		if headTimer != nil {
 			headTimer.Stop()
@@ -559,7 +560,7 @@ func (in Request) addressAllowed(addr netip.Addr, port uint16) bool {
 	return egress.IPPublic(addr) || in.AllowAddress != nil && in.AllowAddress(addr, port)
 }
 
-func (in Request) clientForHop(remaining time.Duration, transport *http.Transport) *http.Client {
+func (in Request) clientForHop(remaining time.Duration, transport *http.Transport) (*http.Client, *protectedLocationTransport) {
 	class := in.Class
 	if class == "" {
 		class = egressclass.WebResearchRequest
@@ -575,7 +576,12 @@ func (in Request) clientForHop(remaining time.Duration, transport *http.Transpor
 		client = httpclient.WithTransport(httpclient.Streaming(class), transport)
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return client
+	if in.ReviewRedirect == nil {
+		return client, nil
+	}
+	guard := &protectedLocationTransport{base: client.Transport, review: in.ReviewRedirect}
+	client.Transport = guard
+	return client, guard
 }
 
 // withoutBodyHeaders drops the fields that describe a body a hop does not send.

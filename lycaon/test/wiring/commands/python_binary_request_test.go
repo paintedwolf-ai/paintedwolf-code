@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -53,7 +54,7 @@ print("binary-transferred")`
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{server.URL, hex.EncodeToString(seed)}}}}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "verify binary request bytes")
 	result := lastPythonResponse(t, run)
-	if correct.Load() != 2 || !result.CleanCompletion || !bytes.Contains([]byte(result.Stdout), []byte("binary-transferred")) {
+	if correct.Load() != 2 || !result.CleanCompletion || !strings.Contains(result.Stdout, "binary-transferred") {
 		t.Fatal("both byte-for-byte comparisons must complete")
 	}
 	check := func(data []byte) {
