@@ -257,12 +257,8 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 	}
 	current := prepared.Target
 	timeout := prepared.Timeout
-	limit := prepared.MaxBodyBytes
-	redirectMode := prepared.Redirects
-	redirectLimit := prepared.RedirectLimit
 	body := prepared.Body
 	originHeaders := prepared.OriginHeaders
-	hopHeaders := prepared.HopHeaders
 	hostHeader := in.HostHeader
 	clientTLS := in.TLS
 	var ioElapsed time.Duration
@@ -338,7 +334,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		if dispatch != nil && req.Body != nil && req.Body != http.NoBody {
 			req.Body = &dispatchBody{ReadCloser: req.Body, obs: dispatch}
 		}
-		addHopHeaders(req, hostHeader, hopHeaders, originHeaders, hopCookies)
+		addHopHeaders(req, hostHeader, prepared.HopHeaders, originHeaders, hopCookies)
 		if in.StreamBody != nil {
 			req.Header.Set("Accept-Encoding", "gzip, deflate")
 		}
@@ -369,15 +365,9 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		hopTiming := tracer.timing(ioStarted, dnsElapsed)
 		observed := tracer.observation(begun, resolved, method, req.URL.RequestURI())
 		observed.TLS = extractTLSInfo(resp.TLS)
-		if !isRedirect(resp.StatusCode) || redirectMode == RedirectNone {
-			if in.StreamBody != nil {
-				newTimer := in.newIdleTimer
-				if newTimer == nil {
-					newTimer = func(d time.Duration, expire func()) idleTimer { return time.AfterFunc(d, expire) }
-				}
-				resp.Body = &idleReadBody{ReadCloser: resp.Body, timeout: timeout, cancel: ioCancel, newTimer: newTimer}
-			}
-			res, finishErr := in.finishResponse(resp, method, current, hops, limit, hopTiming, ioStarted, ioElapsed,
+		if !isRedirect(resp.StatusCode) || prepared.Redirects == RedirectNone {
+			in.boundResponseReads(resp, timeout, ioCancel)
+			res, finishErr := in.finishResponse(resp, method, current, hops, prepared.MaxBodyBytes, hopTiming, ioStarted, ioElapsed,
 				transport, ioCancel, wire, observed, begun, firstHopLocal, firstHopPeer)
 			dispatch.finish()
 			return res, finishErr
@@ -388,7 +378,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		transport.CloseIdleConnections()
 		ioCancel()
 		dispatch.finish()
-		adv, err := in.processRedirect(resp, current, method, body, originHeaders, hostHeader, hop, redirectLimit, hops, hopTiming)
+		adv, err := in.processRedirect(resp, current, method, body, originHeaders, hostHeader, hop, prepared.RedirectLimit, hops, hopTiming)
 		if err != nil {
 			return Response{}, err
 		}

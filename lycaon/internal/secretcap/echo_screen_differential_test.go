@@ -27,7 +27,7 @@ var differentialValues = []struct{ name, first, second string }{
 func plainScreenOutput(s *EchoScreen, body string) string {
 	var out strings.Builder
 	for src := []byte(body); len(src) > 0; {
-		n, replacement := s.echoPatterns.match(src, true)
+		n, replacement := s.match(src, true)
 		if replacement == "" {
 			out.WriteByte(src[0])
 		} else {

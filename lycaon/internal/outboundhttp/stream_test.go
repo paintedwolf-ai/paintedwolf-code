@@ -60,6 +60,7 @@ func TestStreamExactLimit(t *testing.T) {
 }
 
 func TestStreamHeadAndLiveLines(t *testing.T) {
+	t.Parallel()
 	for _, version := range []int{1, 2} {
 		for _, coding := range []string{"identity", "gzip"} {
 			t.Run(fmt.Sprintf("HTTP%d/%s", version, coding), func(t *testing.T) {
@@ -202,6 +203,7 @@ func TestStreamCancellationAndEarlyReturn(t *testing.T) {
 }
 
 func TestStreamIdleTimeout(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"continuing", "stall", "buffered", "head"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()

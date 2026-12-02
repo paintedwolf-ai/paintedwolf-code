@@ -48,6 +48,17 @@ type idleReadBody struct {
 	expired  chan struct{}
 }
 
+func (in Request) boundResponseReads(resp *http.Response, timeout time.Duration, cancel context.CancelFunc) {
+	if in.StreamBody == nil {
+		return
+	}
+	newTimer := in.newIdleTimer
+	if newTimer == nil {
+		newTimer = func(d time.Duration, expire func()) idleTimer { return time.AfterFunc(d, expire) }
+	}
+	resp.Body = &idleReadBody{ReadCloser: resp.Body, timeout: timeout, cancel: cancel, newTimer: newTimer}
+}
+
 func (b *idleReadBody) Read(p []byte) (int, error) {
 	if b.timer == nil {
 		b.expired = make(chan struct{})
@@ -85,11 +96,11 @@ func (in Request) streamResponse(resp *http.Response, method, finalURL string, h
 	if err != nil {
 		return result, err
 	}
-	defer decoded.Close()
+	defer func() { _ = decoded.Close() }()
 	body := LimitBody(decoded, limit)
 	callbackErr := in.StreamBody(head, body)
 	result.BodyObserved = true
-	result.BodyComplete = body.end == io.EOF
+	result.BodyComplete = errors.Is(body.end, io.EOF)
 	result.Bytes = wire.n
 	result.SHA256 = hex.EncodeToString(hasher.Sum(nil))
 	if err := wire.Err(); err != nil {
@@ -116,7 +127,7 @@ type LimitedBody struct {
 func LimitBody(r io.Reader, limit int64) *LimitedBody { return &LimitedBody{r: r, limit: limit} }
 
 func (b *LimitedBody) Err() error {
-	if b.end == io.EOF {
+	if errors.Is(b.end, io.EOF) {
 		return nil
 	}
 	return b.end
