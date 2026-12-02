@@ -162,7 +162,7 @@ func screenRequest(ctx context.Context, deps Deps, spec requestSpec, args map[st
 		return sending, nil
 	}
 	redactedArgs := redactRequestArguments(ctx, deps.SecretMatcher, args, tc)
-	rebuilt, err := parseRequestSpec(ctx, deps.Boundary, tc, redactedArgs)
+	rebuilt, err := parseRequestSpec(ctx, deps.Boundary, tc, redactedArgs, spec.body.prepared)
 	if err != nil {
 		return outboundRequest{}, screenFaultReject(secretmatch.FaultStageRedactUnsupported)
 	}

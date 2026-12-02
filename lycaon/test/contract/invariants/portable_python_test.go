@@ -12,25 +12,23 @@ import (
 // production guest HTTP dispatch entry points and approved door, plus a
 // legitimate staging artifact fetcher unreachable from guest dispatch.
 var portablePythonHTTPBase = map[string]string{
-	"lycaon/internal/pythonadmission/http_transport.go": `package pythonadmission
+	"lycaon/internal/httpaction/action.go": `package httpaction
+
+import "net/http"
+
+func Perform(req *http.Request) { _, _ = http.DefaultClient.Do(req) }
+`,
+	"lycaon/internal/pythonadmission/guest_http_adapter.go": `package pythonadmission
 
 import (
 	"context"
-	"net/http"
+	"github.com/lycaon/lycaon/internal/httpaction"
 )
 
-type HTTPTransport struct{ client *http.Client }
-
-func NewHTTPTransport(c *http.Client) *HTTPTransport { return &HTTPTransport{client: c} }
-
-func (t *HTTPTransport) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
-	return t.client.Do(req)
-}
-
-type GuestHTTPAdapter struct{ tr *HTTPTransport }
+type GuestHTTPAdapter struct{}
 
 func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, error) {
-	_, _ = a.tr.Do(ctx, nil)
+	httpaction.Perform(nil)
 	return nil, nil
 }
 

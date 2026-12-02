@@ -14,6 +14,10 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 		"tool": "python", "runtime_kind": string(resp.Backend), "execution_id": resp.ExecutionID,
 		"stopped_operation_id": stop.OperationID, "rejection_reason": stop.Reason, "exit_code": resp.ExitCode,
 	}
+	if stop.SecretRequestPosition != "" {
+		data["secret_request_position"] = stop.SecretRequestPosition
+		data["python_guest"] = true
+	}
 	completedEffects := 0
 	if receipts := resp.AdmissionEvidence; receipts != nil {
 		for _, request := range receipts.HTTPRecords() {

@@ -18,6 +18,11 @@ func (r *Runtime) RegisterHTTP(deps httpaction.Deps) error {
 		return fmt.Errorf("HTTP registration requires a host and a sandbox boundary")
 	}
 	if r.Commands != nil {
+		if r.Commands.pythonRunner != nil {
+			if err := r.Commands.pythonRunner.registerHTTP(deps); err != nil {
+				return err
+			}
+		}
 		r.Commands.owners.http = deps
 	}
 	return nil

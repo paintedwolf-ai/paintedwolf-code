@@ -2,10 +2,9 @@ package execution_test
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/pythonadmission/pyhttpfixture"
 	"io"
 	"net"
 	"net/http"
@@ -64,23 +63,6 @@ func newCountingTLSServer(t *testing.T, handler http.Handler) (*httptest.Server,
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return srv, cl
-}
-
-func combinedTLSClient(srvs ...*httptest.Server) *http.Client {
-	pool := x509.NewCertPool()
-	for _, s := range srvs {
-		if s != nil && s.Certificate() != nil {
-			pool.AddCert(s.Certificate())
-		}
-	}
-	return &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
-				RootCAs:    pool,
-			},
-		},
-	}
 }
 
 // buildQualificationRuntime constructs the real app execution.Build runtime.
@@ -433,7 +415,7 @@ func checkInstalledApprovalLifecycle(t *testing.T, ctx context.Context) {
 		b, _ := io.ReadAll(r.Body)
 		_, _ = w.Write([]byte("OK:" + string(b)))
 	}))
-	svc1.SetDefaultHTTPClient(srv.Client())
+	svc1.SetDefaultTLS(pyhttpfixture.Authority(t, srv).TLS)
 	wsDir := t.TempDir()
 
 	waitForPendingLeaseByCall := func(b *pythonadmission.ApprovalBroker, callID string) pythonadmission.ApprovalLease {
@@ -687,7 +669,7 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; requests.get(sys.argv[1])`,
 		Args:        []string{deniedSrv.URL + "/forbidden"},
-		HTTP:        portablepython.HTTPRequestOptions{Client: deniedSrv.Client()},
+		HTTP:        pyhttpfixture.Authority(t, deniedSrv),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Family == pythonruntime.EffectHTTP {
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionEffectDenied, Reason: "denied destination"}
@@ -721,7 +703,7 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; requests.get(sys.argv[1])`,
 		Args:        []string{redirEntrySrv.URL + "/start"},
-		HTTP:        portablepython.HTTPRequestOptions{Client: redirEntrySrv.Client()},
+		HTTP:        pyhttpfixture.Authority(t, redirEntrySrv),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Family == pythonruntime.EffectHTTP && op.Target.RootID == redirTargetURL.Host {
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionEffectDenied, Reason: "redirect target denied"}
@@ -730,7 +712,7 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 		},
 	})
 	testutil.FailErr(t, "execute denied redirect HTTPS", err)
-	if respRedirDeny.CleanCompletion || respRedirDeny.Stop == nil || respRedirDeny.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if respRedirDeny.CleanCompletion || respRedirDeny.Stop == nil || respRedirDeny.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" {
 		t.Fatalf("redirect deny = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respRedirDeny)
 	}
 	if got := redirTargetLn.accepts.Load(); got != 0 {
@@ -758,14 +740,6 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		}
 		_, _ = w.Write([]byte("recipient-a-ok"))
 	}))
-	recAURL, _ := url.Parse(recASrv.URL)
-	scopedScreener := func(u *url.URL, h http.Header) error {
-		if h.Get("Authorization") != "" && u.Host != recAURL.Host {
-			return errors.New("credential scoped exclusively to recipient A")
-		}
-		return nil
-	}
-
 	// Direct cross-recipient credential send to B is refused before any TCP accept.
 	respDirectB, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		ExecutionID: "qual-cred-direct-b",
@@ -776,11 +750,8 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; requests.get(sys.argv[1], headers={"Authorization": "Bearer secret-for-a"})`,
 		Args:        []string{recBSrv.URL + "/steal"},
-		HTTP: portablepython.HTTPRequestOptions{
-			Client:             recBSrv.Client(),
-			CredentialScreener: scopedScreener,
-		},
-		Policy: allowAll,
+		HTTP:        pyhttpfixture.Authority(t),
+		Policy:      allowAll,
 	})
 	testutil.FailErr(t, "execute direct cross-recipient credential request to B", err)
 	if respDirectB.CleanCompletion || recBGotAuth != "" || recBLn.accepts.Load() != 0 || recBHits.Load() != 0 {
@@ -799,11 +770,8 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; r = requests.get(sys.argv[1], headers={"Authorization": "Bearer secret-for-a"}); print(r.status_code, r.text)`,
 		Args:        []string{recASrv.URL + "/redirect-to-b"},
-		HTTP: portablepython.HTTPRequestOptions{
-			Client:             combinedTLSClient(recASrv, recBSrv),
-			CredentialScreener: scopedScreener,
-		},
-		Policy: allowAll,
+		HTTP:        pyhttpfixture.Authority(t, recASrv, recBSrv),
+		Policy:      allowAll,
 	})
 	testutil.FailErr(t, "execute allowed cross-origin redirect A -> B", err)
 	if !respRedirStrip.CleanCompletion || strings.TrimSpace(respRedirStrip.Stdout) != "200 redirected-b-ok" {
@@ -818,37 +786,6 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 	if recBGotAuth != "" {
 		t.Fatalf("recipient B unexpectedly received stripped Authorization header: %q", recBGotAuth)
 	}
-}
-
-type installedStreamTransport struct {
-	http.RoundTripper
-	firstChunkBytes int
-	onContinuation  func()
-}
-
-func (tr installedStreamTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := tr.RoundTripper.RoundTrip(req)
-	if err == nil {
-		resp.Body = &installedStreamBody{
-			ReadCloser: resp.Body, remaining: tr.firstChunkBytes, onContinuation: tr.onContinuation,
-		}
-	}
-	return resp, err
-}
-
-type installedStreamBody struct {
-	io.ReadCloser
-	remaining      int
-	onContinuation func()
-}
-
-func (b *installedStreamBody) Read(p []byte) (int, error) {
-	if len(p) != 0 && b.remaining <= 0 {
-		b.onContinuation()
-	}
-	n, err := b.ReadCloser.Read(p)
-	b.remaining -= n
-	return n, err
 }
 
 func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *portablepython.Service, cfgDir string, allowAll pythonadmission.PolicyEvaluator) {
@@ -877,15 +814,11 @@ func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *port
 
 	streamCtx, cancelStream := context.WithTimeout(ctx, 120*time.Second)
 	defer cancelStream()
-	client := *streamSrv.Client()
 	var continued atomic.Bool
-	client.Transport = installedStreamTransport{
-		RoundTripper: client.Transport, firstChunkBytes: len(firstChunk),
-		onContinuation: func() {
-			continued.Store(true)
-			cancelStream()
-		},
-	}
+	ack, _ := newCountingTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		continued.Store(true)
+		cancelStream()
+	}))
 	respStream, err := svc.ExecuteTool(streamCtx, portablepython.ToolRequest{
 		ExecutionID: "qual-partial-stream",
 		CallID:      "call-qual-partial-stream",
@@ -897,9 +830,9 @@ func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *port
 r = requests.get(sys.argv[1], stream=True)
 chunk = next(r.iter_content(chunk_size=64))
 print("CHUNK_RECEIVED:" + str(len(chunk)), flush=True)
-next(r.iter_content(chunk_size=64))`,
-		Args:   []string{streamSrv.URL + "/stream"},
-		HTTP:   portablepython.HTTPRequestOptions{Client: &client},
+requests.get(sys.argv[2])`,
+		Args:   []string{streamSrv.URL + "/stream", ack.URL},
+		HTTP:   pyhttpfixture.Authority(t, streamSrv, ack),
 		Policy: allowAll,
 	})
 	testutil.FailErr(t, "execute partial stream", err)

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -34,11 +35,12 @@ import (
 )
 
 type Deps struct {
-	Boundary      *sandbox.Boundary
-	SecretMatcher *secretmatch.Matcher
-	SecretAsk     secretmatch.AskFunc
-	Secrets       SecretMetadata
-	Jars          *secretcap.Jars
+	Boundary       *sandbox.Boundary
+	SecretMatcher  *secretmatch.Matcher
+	SecretAsk      secretmatch.AskFunc
+	Secrets        SecretMetadata
+	ResolveSecrets func(context.Context, map[string]any, secretcap.ResolveContext) (*secretcap.Resolution, error)
+	Jars           *secretcap.Jars
 }
 
 // SecretMetadata supplies value-free identities for jar release review.
@@ -69,7 +71,15 @@ type requestSpec struct {
 }
 
 // ExchangeOptions binds transfer limits, transport overrides and managed output.
+type ReviewLoopbackPort func(context.Context, tools.ToolContext, map[string]any, uint16) (tools.ToolContext, error)
+
 type ExchangeOptions struct {
+	// PreparedBody carries the caller's unmodified body when it has no reference slots.
+	PreparedBody   []byte
+	ReviewLoopback ReviewLoopbackPort
+	// StreamBody consumes the terminal response as it arrives.
+	StreamBody        func(outboundhttp.ResponseHead, io.Reader) error
+	EchoScreen        *secretcap.EchoScreen
 	DecodeManagedBody func([]outboundhttp.Header, []byte, int64) ([]byte, error)
 	Output            *JarOutput
 	finalHop          func(requestSpec)
@@ -113,6 +123,9 @@ type Exchange struct {
 // headers, host_header, body_text or form, auth, redirects, timeout_ms and
 // unix_socket. A transport failure is a *TransportFailure.
 func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.ToolContext, opts ExchangeOptions) (Exchange, error) {
+	if opts.StreamBody != nil && (opts.DecodeManagedBody != nil || opts.Output != nil || opts.Jar != nil || args["cookie_jar"] != nil || args["token_jar"] != nil) {
+		return Exchange{}, invalid(errors.New("streamed responses cannot use a managed body decoder, managed output or a jar"))
+	}
 	if opts.Jar != nil && args["cookie_jar"] != nil {
 		return Exchange{}, invalid(errors.New("choose one cookie store"))
 	}
@@ -146,8 +159,11 @@ func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.Too
 // *outboundhttp.ExchangeError recording requests started and responses
 // received) for frontends that report their own status codes.
 type TransportFailure struct {
-	Reject *toolrejection.ToolReject
-	Cause  error
+	// ResponseBytes counts wire bytes received before the failure.
+	ResponseBytes int64
+	BodyComplete  bool
+	Reject        *toolrejection.ToolReject
+	Cause         error
 }
 
 func (f *TransportFailure) Error() string   { return f.Reject.Error() }
@@ -168,7 +184,7 @@ type exchanged struct {
 // exchange is the owner's complete request lifecycle up to presentation.
 func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.ToolContext, opts ExchangeOptions) (exchanged, error) {
 	ctx = withRequestFiles(ctx)
-	spec, err := parseRequestSpec(ctx, deps.Boundary, tctx, args)
+	spec, err := parseRequestSpec(ctx, deps.Boundary, tctx, args, opts.PreparedBody)
 	if err != nil {
 		return exchanged{}, invalid(err)
 	}
@@ -184,7 +200,21 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		return exchanged{}, reject
 	}
 	if reject := checkLoopbackAuthority(spec, allowAddress); reject != nil {
-		return exchanged{}, reject
+		if opts.ReviewLoopback == nil {
+			return exchanged{}, reject
+		}
+		_, port, _ := spec.firstHop()
+		tctx, err = opts.ReviewLoopback(ctx, tctx, args, port)
+		if err != nil {
+			return exchanged{}, err
+		}
+		allowAddress, reject = loopbackPolicy(capability, tctx)
+		if reject != nil {
+			return exchanged{}, reject
+		}
+		if reject = checkLoopbackAuthority(spec, allowAddress); reject != nil {
+			return exchanged{}, reject
+		}
 	}
 	jar, jarReq, err := openCookieJar(ctx, deps, tctx, args)
 	if err != nil {
@@ -284,7 +314,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		if opts.Output != nil {
 			rejection.Data, _ = opts.Output.fact(rejection.Data).(map[string]any)
 		}
-		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err}
+		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
 	}
 	cookies := saveCookieJar(ctx, deps, jarReq, jar)
 	if cookies != nil && !cookies.Persisted {
@@ -326,7 +356,7 @@ func afterResponse(resp outboundhttp.Response, err error) error {
 }
 
 // parseRequestSpec validates declared fields before screening or transport.
-func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any) (requestSpec, error) {
+func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte) (requestSpec, error) {
 	method, _ := args["method"].(string)
 	method = strings.ToUpper(strings.TrimSpace(method))
 	if method == "" {
@@ -351,11 +381,11 @@ func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 		headers = append(headers, *auth)
 		sources = append(sources, headerAuth)
 	}
-	body, err := assembleBody(ctx, boundary, tctx, args)
+	body, err := assembleBody(ctx, boundary, tctx, args, prepared)
 	if err != nil {
 		return requestSpec{}, err
 	}
-	if hasRequestBody(args) && (method == "GET" || method == "HEAD") {
+	if (prepared != nil || hasRequestBody(args)) && (method == "GET" || method == "HEAD") {
 		return requestSpec{}, fmt.Errorf("%s requests cannot carry a body; set an explicit body-capable method", method)
 	}
 	if body.contentType != "" && !hasHeader(headers, "content-type") {
@@ -405,8 +435,10 @@ func send(
 	var headerDelivery, bodyDelivery *secretcap.PreparedDelivery
 	firstHopSeen := false
 	req := outboundhttp.Request{
-		Class:  egressclass.AgentHTTPRequest,
-		Method: spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
+		StreamBody:     opts.streamResponse(),
+		ReviewRedirect: reviewRedirect(tctx.Effects.Secrets, opts.EchoScreen),
+		Class:          egressclass.AgentHTTPRequest,
+		Method:         spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
 		Redirects: outboundhttp.RedirectMode(spec.redirects), AllowAddress: allowAddress,
 		UnixSocket:                  spec.socket,
 		SocketBinding:               spec.socketBinding,

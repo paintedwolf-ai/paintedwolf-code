@@ -169,8 +169,8 @@ mutates_path:
 # Tools whose arguments resolve managed-secret references, and the outbound
 # screen that reviews the resolved execution copy. command and terminal screens
 # run in the executor over process arguments; http_request screens its own wire
-# copy. MCP tools carry the mcp surface on their dynamic contract. Every other
-# tool keeps a reference as literal text.
+# copy. Python keeps its arguments literal and resolves each requests call at
+# the HTTP owner. MCP tools carry the mcp surface on their dynamic contract.
 # Codegen: ./task codegen:native-tool-contracts
 secret_reference_surface:
   command: command

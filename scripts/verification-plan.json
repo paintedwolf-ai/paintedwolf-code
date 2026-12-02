@@ -1719,6 +1719,9 @@
       "./internal/scan/output": {
         "FuzzOpengrepJSONParser": 300
       },
+      "./internal/secretcap": {
+        "FuzzEchoScreen": 300
+      },
       "./internal/secretmatch": {
         "FuzzScreenBytesRedactsAcrossChunkSplits": 300
       },

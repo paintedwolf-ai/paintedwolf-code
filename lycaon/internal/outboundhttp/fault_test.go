@@ -87,7 +87,7 @@ func TestStreamAttributesATransferFailureToTheTransfer(t *testing.T) {
 	sinkFailure := errors.New("write dest: disk is on fire")
 	_, err := Do(context.Background(), Request{
 		Method: http.MethodGet, URL: server.URL, AllowAddress: allowLoopback,
-		StreamBody: func(body io.Reader) error {
+		StreamBody: func(_ ResponseHead, body io.Reader) error {
 			if _, readErr := io.Copy(io.Discard, body); readErr != nil {
 				return fmt.Errorf("write dest: %w", readErr)
 			}
@@ -115,7 +115,7 @@ func TestStreamKeepsAGenuineSinkFailure(t *testing.T) {
 	sinkFailure := errors.New("write dest: no space left on device")
 	_, err := Do(context.Background(), Request{
 		Method: http.MethodGet, URL: server.URL, AllowAddress: allowLoopback,
-		StreamBody: func(body io.Reader) error {
+		StreamBody: func(_ ResponseHead, body io.Reader) error {
 			_, _ = io.Copy(io.Discard, body)
 			return sinkFailure
 		},

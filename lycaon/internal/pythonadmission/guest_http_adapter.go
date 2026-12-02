@@ -1,281 +1,213 @@
 package pythonadmission
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"sync"
 	"sync/atomic"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
-var (
-	// ErrStreamHandleNotFound is returned when a guest references an unknown or
-	// closed HTTP stream handle.
-	ErrStreamHandleNotFound = errors.New("guest HTTP stream handle not found")
-)
+var ErrStreamHandleNotFound = errors.New("guest HTTP stream handle not found")
+var ErrMissingObserver = errors.New("operation observer is required")
 
-// GuestHTTPRequest is the JSON wire request sent by the guest Python
-// `requests.adapters.BaseAdapter` shim across the host bridge.
 type GuestHTTPRequest struct {
-	OperationID   string                       `json:"operation_id,omitempty"`
-	Method        string                       `json:"method"`
-	URL           string                       `json:"url"`
-	Params        map[string]string            `json:"params,omitempty"`
-	Headers       map[string]string            `json:"headers,omitempty"`
-	JSONBody      any                          `json:"json_body,omitempty"`
-	BodyBase64    string                       `json:"body_base64,omitempty"`
-	TimeoutMillis int64                        `json:"timeout_ms,omitempty"`
-	Stream        bool                         `json:"stream,omitempty"`
-	DeclaredFrame *pythonruntime.DeclaredFrame `json:"declared_frame,omitempty"`
+	Method        string            `json:"method"`
+	URL           string            `json:"url"`
+	Headers       map[string]string `json:"headers"`
+	BodyBase64    string            `json:"body_base64"`
+	TimeoutMillis int64             `json:"timeout_ms"`
+	Stream        bool              `json:"stream"`
+	Redirects     string            `json:"redirects"`
 }
 
-// GuestHTTPResponse is the JSON wire response returned to the guest Python
-// `requests.adapters.BaseAdapter` shim.
 type GuestHTTPResponse struct {
-	StatusCode     int                    `json:"status_code,omitempty"`
-	Headers        map[string]string      `json:"headers,omitempty"`
-	FinalURL       string                 `json:"final_url,omitempty"`
-	Redirects      []HTTPRedirectHop      `json:"redirects,omitempty"`
-	BodyBase64     string                 `json:"body_base64,omitempty"`
-	StreamHandleID string                 `json:"stream_handle_id,omitempty"`
-	BytesReceived  int64                  `json:"bytes_received,omitempty"`
-	PartialFailure bool                   `json:"partial_failure,omitempty"`
-	StopCode       pythonruntime.StopCode `json:"stop_code,omitempty"`
-	Error          string                 `json:"error,omitempty"`
+	StatusCode     int               `json:"status_code,omitempty"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	FinalURL       string            `json:"final_url,omitempty"`
+	Redirects      []HTTPRedirectHop `json:"redirects,omitempty"`
+	StreamHandleID string            `json:"stream_handle_id,omitempty"`
+	DecodingError  bool              `json:"decoding_error,omitempty"`
+	Error          string            `json:"error,omitempty"`
 }
 
-// GuestHTTPStreamChunk is returned by GuestHTTPAdapter.ReadStreamChunk for
-// streaming `requests.Session` responses.
 type GuestHTTPStreamChunk struct {
 	DataBase64     string `json:"data_base64,omitempty"`
 	EOF            bool   `json:"eof,omitempty"`
 	PartialFailure bool   `json:"partial_failure,omitempty"`
+	DecodingError  bool   `json:"decoding_error,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
 
-type guestStreamHandle struct {
-	body   io.ReadCloser
-	record *HTTPRecord
+type HTTPAuthority struct {
+	EchoScreen                 *secretcap.EchoScreen
+	ReviewLoopback             httpaction.ReviewLoopbackPort
+	Deps                       httpaction.Deps
+	Tool                       tools.ToolContext
+	TLS                        *outboundhttp.ClientTLS
+	BufferedLimit, StreamLimit int64
 }
 
-// GuestHTTPAdapter bridges guest Python `requests.adapters.BaseAdapter` JSON
-// requests into the host-mediated HTTPTransport.
 type GuestHTTPAdapter struct {
-	transport *HTTPTransport
-	seq       atomic.Uint64
-	mu        sync.Mutex
-	streams   map[string]*guestStreamHandle
+	authority           HTTPAuthority
+	executionID, callID string
+	observer            pythonruntime.OperationObserver
+	evidence            EvidenceSink
+	latch               *pythonruntime.StopLatch
+	seq                 atomic.Uint64
+	mu                  sync.Mutex
+	streams             map[string]*guestStreamHandle
 }
 
-// NewGuestHTTPAdapter constructs a GuestHTTPAdapter backed by transport.
-func NewGuestHTTPAdapter(transport *HTTPTransport) *GuestHTTPAdapter {
-	return &GuestHTTPAdapter{
-		transport: transport,
-		streams:   make(map[string]*guestStreamHandle),
+func NewGuestHTTPAdapter(authority HTTPAuthority, execID, callID string, observer pythonruntime.OperationObserver, evidence EvidenceSink, latch *pythonruntime.StopLatch) *GuestHTTPAdapter {
+	if authority.EchoScreen == nil {
+		authority.EchoScreen = &secretcap.EchoScreen{}
 	}
+	return &GuestHTTPAdapter{authority: authority, executionID: execID, callID: callID, observer: observer, evidence: evidence, latch: latch, streams: make(map[string]*guestStreamHandle)}
 }
 
-// HandleJSON decodes a GuestHTTPRequest JSON payload, executes it through
-// HTTPTransport.Do, and returns a JSON-encoded GuestHTTPResponse.
-func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, rawReq []byte) ([]byte, error) {
-	if a.transport == nil {
-		return nil, errors.New("guest HTTP adapter missing HTTPTransport")
+func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, error) {
+	var req GuestHTTPRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, errors.New("invalid prepared HTTP request")
 	}
-	var greq GuestHTTPRequest
-	if err := json.Unmarshal(rawReq, &greq); err != nil {
-		return nil, fmt.Errorf("decode guest HTTP request: %w", err)
-	}
-
-	req := HTTPRequest{
-		OperationID:   greq.OperationID,
-		Method:        greq.Method,
-		URL:           greq.URL,
-		Params:        greq.Params,
-		Headers:       greq.Headers,
-		JSONBody:      greq.JSONBody,
-		Stream:        greq.Stream,
-		DeclaredFrame: greq.DeclaredFrame,
-	}
-	if greq.TimeoutMillis > 0 {
-		req.Timeout = time.Duration(greq.TimeoutMillis) * time.Millisecond
-	}
-	if greq.BodyBase64 != "" {
-		decoded, err := base64.StdEncoding.DecodeString(greq.BodyBase64)
-		if err != nil {
-			return nil, fmt.Errorf("decode guest HTTP request body_base64: %w", err)
-		}
-		req.RawBody = bytes.NewReader(decoded)
-	}
-
-	resp, err := a.transport.Do(ctx, req)
+	target, err := url.Parse(req.URL)
 	if err != nil {
-		gresp := GuestHTTPResponse{
-			Error: err.Error(),
-		}
-		var admErr *HTTPAdmissionError
-		if errors.As(err, &admErr) {
-			if admErr.Decision.Stop != nil {
-				gresp.StopCode = admErr.Decision.Stop.Code
-			}
-			if admErr.Record != nil {
-				gresp.Redirects = admErr.Record.Redirects
-				gresp.PartialFailure = admErr.Record.PartialFailure
-				gresp.BytesReceived = admErr.Record.BytesReceived
-			}
-		} else if resp != nil && resp.Record != nil {
-			gresp.StatusCode = resp.StatusCode
-			gresp.FinalURL = resp.FinalURL
-			gresp.Redirects = resp.Redirects
-			gresp.PartialFailure = resp.Record.PartialFailure
-			gresp.BytesReceived = resp.Record.BytesReceived
-		}
-		out, encodeErr := json.Marshal(gresp)
-		if encodeErr != nil {
-			return nil, errors.Join(err, encodeErr)
-		}
-		return out, err
+		return nil, errors.New("invalid prepared request URL")
 	}
-
-	flatHeaders := make(map[string]string, len(resp.Headers))
-	for k, vals := range resp.Headers {
-		if len(vals) > 0 {
-			flatHeaders[k] = vals[0]
-		}
-	}
-
-	gresp := GuestHTTPResponse{
-		StatusCode: resp.StatusCode,
-		Headers:    flatHeaders,
-		FinalURL:   resp.FinalURL,
-		Redirects:  resp.Redirects,
-	}
-
-	if greq.Stream {
-		handleID := fmt.Sprintf("http-stream-%d", a.seq.Add(1))
-		a.mu.Lock()
-		a.streams[handleID] = &guestStreamHandle{
-			body:   resp.Body,
-			record: resp.Record,
-		}
-		a.mu.Unlock()
-		gresp.StreamHandleID = handleID
-	} else {
-		bodyBytes, readErr := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		gresp.BodyBase64 = base64.StdEncoding.EncodeToString(bodyBytes)
-		if resp.Record != nil {
-			gresp.BytesReceived = resp.Record.BytesReceived
-			gresp.PartialFailure = resp.Record.PartialFailure
-		}
-		if readErr != nil {
-			gresp.PartialFailure = true
-			gresp.Error = readErr.Error()
-		}
-	}
-
-	out, err := json.Marshal(gresp)
+	id := fmt.Sprintf("http-%s-%d", a.executionID, a.seq.Add(1))
+	dec, err := a.observer.Admit(ctx, pythonruntime.ReachedOperation{ExecutionID: a.executionID, OperationID: id, Family: pythonruntime.EffectHTTP, Operation: "http.request", Target: pythonruntime.CanonicalTarget{Namespace: "http", RootID: target.Host, RelPath: target.EscapedPath()}, Args: map[string]any{"method": req.Method}})
 	if err != nil {
-		return nil, fmt.Errorf("encode guest HTTP response: %w", err)
+		return nil, err
 	}
-	return out, nil
-}
-
-// ReadStreamChunk reads up to maxBytes from an open streaming response handle.
-// If ctx is cancelled mid-stream, the underlying body is closed immediately
-// and PartialFailure is recorded truthfully.
-func (a *GuestHTTPAdapter) ReadStreamChunk(ctx context.Context, handleID string, maxBytes int) ([]byte, error) {
+	if dec.Kind != pythonruntime.DecisionAllow {
+		return nil, errors.New("HTTP admission refused")
+	}
+	limit := a.authority.BufferedLimit
+	if req.Stream {
+		limit = a.authority.StreamLimit
+	}
+	if limit <= 0 || a.authority.Deps.Boundary == nil {
+		return nil, errors.New("native HTTP owner unavailable")
+	}
+	head := make(chan GuestHTTPResponse, 1)
+	h := &guestStreamHandle{pulls: make(chan guestPull), close: make(chan struct{}), done: make(chan struct{})}
 	a.mu.Lock()
-	handle, ok := a.streams[handleID]
+	a.streams[id] = h
 	a.mu.Unlock()
-	if !ok {
+	go a.exchange(ctx, id, req, limit, h, head)
+	select {
+	case res := <-head:
+		if res.StreamHandleID == "" {
+			_ = a.CloseStream(id)
+		}
+		return json.Marshal(res)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTTPRequest, limit int64, h *guestStreamHandle, head chan<- GuestHTTPResponse) {
+	defer close(h.done)
+	started := false
+	opts := httpaction.ExchangeOptions{MaxBodyBytes: limit, TLS: a.authority.TLS, WireHeaders: true, ReviewLoopback: a.authority.ReviewLoopback}
+	opts.StreamBody = func(native outboundhttp.ResponseHead, body io.Reader) error {
+		started = true
+		res := a.responseHead(id, native)
+		head <- res
+		return h.serve(ctx, body)
+	}
+	ex, err := a.performPrepared(ctx, req, opts)
+	rec := HTTPRecord{ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: a.referenceURL(req.URL), FinalURL: a.referenceURL(ex.FinalURL), Redirects: a.redirectHistory(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.SentBodyBytes, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
+	res := GuestHTTPResponse{}
+	if err != nil {
+		rec.Error = guestTransferError(err)
+		res.Error = rec.Error
+		var decoding *outboundhttp.DecodingError
+		res.DecodingError = errors.As(err, &decoding)
+		var transport *httpaction.TransportFailure
+		var redirect *outboundhttp.RedirectError
+		reject := toolrejection.AsToolReject(err)
+		if reject != nil && (!errors.As(err, &transport) || reject.Code != "HTTP_REQUEST_FAILED" || errors.As(err, &redirect)) {
+			position, _ := reject.Data["secret_request_position"].(string)
+			a.latch.Trigger(pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code, SecretRequestPosition: position})
+		}
+		rec.PartialFailure = started
+	}
+	a.evidence.RecordHTTP(rec)
+	a.observer.RecordOutcome(ctx, id, pythonruntime.OperationOutcome{Succeeded: err == nil, BytesTransferred: rec.BytesSent + rec.BytesReceived, Error: rec.Error})
+	if !started {
+		head <- res
+	}
+}
+
+func (a *GuestHTTPAdapter) redirectHistory(hops []outboundhttp.Hop) []HTTPRedirectHop {
+	var history []HTTPRedirectHop
+	for _, hop := range hops {
+		history = append(history, HTTPRedirectHop{FromURL: a.referenceURL(hop.URL), ToURL: a.referenceURL(hop.Location), StatusCode: hop.Status, Admitted: true})
+	}
+	return history
+}
+
+func (a *GuestHTTPAdapter) ReadStreamChunk(ctx context.Context, id string, size int) ([]byte, error) {
+	a.mu.Lock()
+	h := a.streams[id]
+	a.mu.Unlock()
+	if h == nil {
 		return nil, ErrStreamHandleNotFound
 	}
-	if maxBytes <= 0 {
-		maxBytes = 32 * 1024
+	if size <= 0 || size > 32768 {
+		size = 32768
 	}
-	if err := ctx.Err(); err != nil {
-		if tb, ok := handle.body.(*trackedHTTPBody); ok {
-			tb.MarkCancelled(err)
+	pull := guestPull{size: size, reply: make(chan GuestHTTPStreamChunk, 1)}
+	select {
+	case h.pulls <- pull:
+	case <-h.done:
+		return nil, ErrStreamHandleNotFound
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	select {
+	case chunk := <-pull.reply:
+		if chunk.EOF || chunk.Error != "" {
+			_ = a.CloseStream(id)
 		}
-		_ = a.CloseStream(handleID)
-		chunk := GuestHTTPStreamChunk{
-			PartialFailure: true,
-			Error:          err.Error(),
-		}
-		out, encodeErr := json.Marshal(chunk)
-		if encodeErr != nil {
-			return nil, errors.Join(err, encodeErr)
-		}
-		return out, err
+		return json.Marshal(chunk)
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-
-	buf := make([]byte, maxBytes)
-	n, readErr := handle.body.Read(buf)
-	chunk := GuestHTTPStreamChunk{}
-	if n > 0 {
-		chunk.DataBase64 = base64.StdEncoding.EncodeToString(buf[:n])
-	}
-	if errors.Is(readErr, io.EOF) {
-		chunk.EOF = true
-		_ = a.CloseStream(handleID)
-		out, err := json.Marshal(chunk)
-		return out, err
-	}
-	if readErr != nil {
-		chunk.PartialFailure = true
-		chunk.Error = readErr.Error()
-		_ = a.CloseStream(handleID)
-		out, encodeErr := json.Marshal(chunk)
-		if encodeErr != nil {
-			return nil, errors.Join(readErr, encodeErr)
-		}
-		return out, readErr
-	}
-	out, err := json.Marshal(chunk)
-	return out, err
 }
 
-// CloseStream closes and removes a streaming response handle.
-func (a *GuestHTTPAdapter) CloseStream(handleID string) error {
+func (a *GuestHTTPAdapter) CloseStream(id string) error {
 	a.mu.Lock()
-	handle, ok := a.streams[handleID]
-	if ok {
-		delete(a.streams, handleID)
-	}
+	h := a.streams[id]
+	delete(a.streams, id)
 	a.mu.Unlock()
-	if !ok {
-		return nil
+	if h != nil {
+		close(h.close)
+		<-h.done
 	}
-	return handle.body.Close()
+	return nil
 }
 
-// CloseAll closes every remaining open streaming response handle, marking each
-// cancelled with err when non-nil so partial byte counts and PartialFailure are
-// finalized truthfully before execution evidence is persisted.
-func (a *GuestHTTPAdapter) CloseAll(err error) {
-	if a == nil {
-		return
-	}
+func (a *GuestHTTPAdapter) CloseAll(_ error) {
 	a.mu.Lock()
-	handles := make([]*guestStreamHandle, 0, len(a.streams))
-	for id, handle := range a.streams {
-		handles = append(handles, handle)
-		delete(a.streams, id)
+	ids := make([]string, 0, len(a.streams))
+	for id := range a.streams {
+		ids = append(ids, id)
 	}
 	a.mu.Unlock()
-	for _, handle := range handles {
-		if err != nil {
-			if tb, ok := handle.body.(*trackedHTTPBody); ok {
-				tb.MarkCancelled(err)
-			}
-		}
-		_ = handle.body.Close()
+	for _, id := range ids {
+		_ = a.CloseStream(id)
 	}
 }
