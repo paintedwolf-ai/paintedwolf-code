@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 // encodeStructuredBody serializes fields after substitution so each value is
@@ -38,10 +40,10 @@ func encodeStructuredBody(kind string, value any, original []string) ([]byte, st
 		encodedName, encodedValue, hasValue := url.QueryEscape(name), url.QueryEscape(text), true
 		if original != nil {
 			rawName, rawValue, hasEquals := strings.Cut(original[i], "=")
-			if previous, err := url.QueryUnescape(rawName); err == nil && previous == name {
+			if secretmatch.DecodeURLText(rawName, true) == name {
 				encodedName = rawName
 			}
-			if previous, err := url.QueryUnescape(rawValue); err == nil && previous == text {
+			if secretmatch.DecodeURLText(rawValue, true) == text {
 				encodedValue, hasValue = rawValue, hasEquals
 			}
 		}

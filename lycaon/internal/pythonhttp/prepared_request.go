@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"mime"
-	"net/url"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -25,9 +24,12 @@ func outsideRequestSlot(position string) error {
 	return &toolrejection.ToolReject{Code: toolrejection.SecretReferenceOutsideSinkCode, BeforeEffect: true, SecretRequestPosition: position, Data: map[string]any{"secret_request_position": position, "python_guest": true}}
 }
 
+func urlHoldsReference(raw string) bool {
+	return secretmatch.ContainsReferenceToken(raw) || secretmatch.ContainsReferenceToken(secretmatch.DecodeURLText(raw, false))
+}
+
 func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
-	decodedURL := secretmatch.DecodeURLText(r.URL, false)
-	if secretmatch.ContainsReferenceToken(r.URL) || secretmatch.ContainsReferenceToken(decodedURL) {
+	if urlHoldsReference(r.URL) {
 		return preparedHTTP{}, outsideRequestSlot("url")
 	}
 	args := map[string]any{"url": r.URL, "method": r.Method, "redirects": r.Redirects}
@@ -102,23 +104,19 @@ func (p *preparedHTTP) setBody(contentType string, body []byte) error {
 		}
 	case contentType == "application/x-www-form-urlencoded":
 		var fields []any
-		var found, invalid bool
+		var found bool
 		pairs := strings.Split(string(body), "&")
 		for _, pair := range pairs {
 			rawName, rawValue, _ := strings.Cut(pair, "=")
-			name, nameErr := url.QueryUnescape(rawName)
-			value, valueErr := url.QueryUnescape(rawValue)
+			name := secretmatch.DecodeURLText(rawName, true)
+			value := secretmatch.DecodeURLText(rawValue, true)
 			if secretmatch.ContainsReferenceToken(name) {
 				return outsideRequestSlot("form_name")
 			}
-			invalid = invalid || nameErr != nil || valueErr != nil
 			found = found || secretmatch.ContainsReferenceToken(value)
 			fields = append(fields, map[string]any{"name": name, "value": value})
 		}
 		if found {
-			if invalid {
-				return outsideRequestSlot("body")
-			}
 			p.args["body_form"] = fields
 			p.form = pairs
 			p.body = nil

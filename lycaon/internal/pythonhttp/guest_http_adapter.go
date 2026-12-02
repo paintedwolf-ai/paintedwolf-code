@@ -83,6 +83,13 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 		return nil, errors.New("invalid prepared HTTP request")
 	}
 	target, err := url.Parse(req.URL)
+	if err != nil && urlHoldsReference(req.URL) {
+		// Retain the attempted admission before prepareGuestRequest returns
+		// the position-bearing refusal. Never dispatch the repaired URL.
+		if recorded := outboundhttp.RecordURL(req.URL); recorded != "" {
+			target, err = url.Parse(recorded)
+		}
+	}
 	if err != nil {
 		return nil, errors.New("invalid prepared request URL")
 	}
