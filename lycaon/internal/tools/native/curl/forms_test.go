@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
@@ -125,5 +126,34 @@ func TestCurlCompressedRefusesUnknownCoding(t *testing.T) {
 	h := newHarness(t)
 	if r := h.curl(t.Context(), "-sS", "--compressed", server.URL); r.result.Status != 61 || !contains(r.stderr, "curl: (61)") {
 		t.Fatalf("unknown coding status %d stderr %q err %v", r.result.Status, r.stderr, r.err)
+	}
+}
+
+func TestCurlEmptyCodedAndExactResponseLimit(t *testing.T) {
+	for _, coding := range []string{"gzip", "deflate"} {
+		server := fixedServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Encoding", coding)
+			w.Header().Set("Content-Length", "0")
+		})
+		r := newHarness(t).curl(t.Context(), "-sS", "--compressed", server.URL)
+		if r.err != nil || r.result.Status != 0 || r.stdout != "" {
+			t.Fatalf("empty %s: exit %d, %d bytes, error %v", coding, r.result.Status, len(r.stdout), r.err)
+		}
+	}
+	for _, size := range []int{10, 11} {
+		server := fixedServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.(http.Flusher).Flush()
+			_, _ = io.WriteString(w, strings.Repeat("x", size))
+		})
+		h := newHarness(t)
+		h.owners.limits["stream_bytes"] = 10
+		r := h.curl(t.Context(), "-sS", server.URL)
+		if size == 10 {
+			if r.err != nil || r.result.Status != 0 || r.stdout != strings.Repeat("x", 10) {
+				t.Fatalf("exact size: exit %d, %d bytes, error %v", r.result.Status, len(r.stdout), r.err)
+			}
+		} else if r.result.Status != 63 || r.stdout != "" {
+			t.Fatalf("over size: exit %d, %d bytes, error %v", r.result.Status, len(r.stdout), r.err)
+		}
 	}
 }
