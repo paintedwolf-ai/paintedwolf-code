@@ -44,7 +44,7 @@ func TestNativeGuestReviewedHostOverride(t *testing.T) {
 				if r.URL.Path == "/start" {
 					target = "/next"
 				}
-				http.Redirect(w, r, target, 302)
+				http.Redirect(w, r, target, http.StatusFound)
 			}))
 			defer from.Close()
 			routes := []*httptest.Server{from}
