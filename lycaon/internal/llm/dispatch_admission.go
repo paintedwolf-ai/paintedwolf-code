@@ -192,17 +192,17 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 		}
 	}
 
-	checkFresh := func() bool {
+	checkFresh := func(allowWait bool) BasisFreshness {
 		revScreen, ok := p.screen.(revalidatingSecretScreen)
 		if !ok {
-			return false
+			return BasisChanged
 		}
 		dest := p.currentDestination()
 		policyRev, revOK := p.currentPolicyRevision(ctx, original.Debug.ProjectDir)
 		if !revOK {
-			return false
+			return BasisChanged
 		}
-		return revScreen.FreshBasis(ctx, dest, policyRev, original, basis)
+		return revScreen.FreshBasis(ctx, dest, policyRev, original, basis, allowWait)
 	}
 	rescreen := func() error {
 		var rescreenErr error

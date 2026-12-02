@@ -430,6 +430,9 @@ func (b *serveBuilder) wireMCP() error {
 						ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
 					})
 				})
+				screen.SetManagedSecretEvidenceIfCurrent(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, bool, error) {
+					return b.security.ModelScreeningValuesIfCurrent(ctx, projectID, rootSessionID)
+				})
 				screen.SetManagedSecretAdopter(func(ctx context.Context, req llm.ManagedSecretAdoptRequest) (string, error) {
 					put, putErr := b.security.Capabilities.Put(ctx, secretcap.PutRequest{
 						ProjectID: req.ProjectID, ChatSessionID: req.RootSessionID, SessionID: req.SessionID,

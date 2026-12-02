@@ -40,7 +40,8 @@ type gatedCredentialFiles struct {
 	release chan struct{}
 }
 
-func (*gatedCredentialFiles) Start(string) {}
+func (*gatedCredentialFiles) Start(string)                                  {}
+func (*gatedCredentialFiles) Current(context.Context, string) (bool, error) { return true, nil }
 
 func (g *gatedCredentialFiles) Await(ctx context.Context, _ tools.CredentialWait) error {
 	g.mu.Lock()

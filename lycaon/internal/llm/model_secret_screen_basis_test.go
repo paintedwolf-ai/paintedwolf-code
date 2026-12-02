@@ -25,11 +25,11 @@ func TestScreenBasisBindsThinkingOverrideStyle(t *testing.T) {
 	}
 	_, basis, err := screen.ScreenWithBasis(t.Context(), destination, "policy", req)
 	testutil.FailErr(t, "screen request", err)
-	if !screen.FreshBasis(t.Context(), destination, "policy", req, basis) {
+	if screen.FreshBasis(t.Context(), destination, "policy", req, basis, false) != BasisUnchanged {
 		t.Fatal("unchanged request should remain fresh")
 	}
 	req.ThinkingOverrideStyle = modelinfo.ThinkStyleBudgetTokens
-	if screen.FreshBasis(t.Context(), destination, "policy", req, basis) {
+	if screen.FreshBasis(t.Context(), destination, "policy", req, basis, false) != BasisChanged {
 		t.Fatal("a different thinking override style must require screening again")
 	}
 }
@@ -51,12 +51,12 @@ func TestScreenBasisRejectsUnencodablePayload(t *testing.T) {
 			for _, screen := range []*ModelSecretScreen{nil, {}} {
 				_, valid, err := screen.ScreenWithBasis(t.Context(), destination, "policy", modelcall.CompletionRequest{})
 				testutil.FailErr(t, "screen encodable request", err)
-				if screen.FreshBasis(t.Context(), destination, "policy", tc.req, valid) {
+				if screen.FreshBasis(t.Context(), destination, "policy", tc.req, valid, false) != BasisChanged {
 					t.Fatal("an encoding failure must invalidate a previously screened basis")
 				}
 				_, invalid, err := screen.ScreenWithBasis(t.Context(), destination, "policy", tc.req)
 				testutil.FailErr(t, "screen unencodable request", err)
-				if invalid.valid || screen.FreshBasis(t.Context(), destination, "policy", tc.req, invalid) {
+				if invalid.valid || screen.FreshBasis(t.Context(), destination, "policy", tc.req, invalid, false) != BasisChanged {
 					t.Fatal("an unencodable request must never produce a reusable basis")
 				}
 			}

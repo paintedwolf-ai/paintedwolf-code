@@ -175,3 +175,26 @@ func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.Cr
 	}
 	return b.Capabilities.ScreeningValues(ctx, wait.ProjectID, wait.SessionID)
 }
+
+// ModelScreeningValuesIfCurrent returns project evidence without waiting for
+// the credential index. It reports current=false when any admitted root of the
+// project is not current.
+func (b *Runtime) ModelScreeningValuesIfCurrent(ctx context.Context, projectID, sessionID string) ([]secretmatch.Remembered, bool, error) {
+	if b.CredentialFiles != nil && projectID != "" {
+		current, err := b.CredentialFiles.Current(ctx, projectID)
+		if err != nil {
+			return nil, false, err
+		}
+		if !current {
+			return nil, false, nil
+		}
+	}
+	if b.Capabilities == nil {
+		return nil, true, nil
+	}
+	values, err := b.Capabilities.ScreeningValues(ctx, projectID, sessionID)
+	if err != nil {
+		return nil, false, err
+	}
+	return values, true, nil
+}
