@@ -156,11 +156,6 @@ type Confinement struct {
 	EgressOff EgressOffCause
 	// SocketGrants are exact AF_UNIX connect literals validated at the choke point.
 	SocketGrants []SocketGrant
-	// OwnSockets are Unix sockets served by live processes of the requesting chat
-	// whose folder is covered by session scratch or a current write grant. They
-	// are populated by the macOS adapter and kept separate from SocketGrants so
-	// MaxSocketGrants counts only reviewed grants.
-	OwnSockets []OwnSocket
 	// HostServicePaths are host-served sockets admitted by exact path.
 	HostServicePaths []string
 	// DroppedSocketGrants records rejected socket grants.
@@ -206,6 +201,11 @@ type Confinement struct {
 }
 
 type actionBinding struct {
+	// OwnSockets are Unix sockets served by live processes of the requesting chat
+	// whose folder is covered by session scratch or a current write grant. They
+	// are populated by the macOS adapter during BindAction and kept separate from
+	// SocketGrants so MaxSocketGrants counts only reviewed grants.
+	OwnSockets []OwnSocket
 	// socketEndpoints are compiled from retained action authority, never input.
 	socketEndpoints map[string]string
 	// lineage is the live descendant handle; BindAction opens it.
