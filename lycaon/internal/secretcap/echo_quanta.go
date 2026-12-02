@@ -53,10 +53,15 @@ func (p embeddedEcho) match(src []byte, final bool) int {
 		if kind == 4 {
 			break
 		}
-		alphabet |= kind
-		if alphabet == 3 {
+		if alphabet|kind == 3 {
+			// A following character can start a different encoding. It
+			// cannot invalidate value bits that are already complete.
+			if run >= p.required {
+				break
+			}
 			return -1
 		}
+		alphabet |= kind
 		// The leading mixed sextet is validated when its following exact
 		// sextets arrive; until then those leading characters are held.
 		if run > p.first && value&p.masks[run] != p.bits[run] {
