@@ -14,8 +14,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -28,6 +30,9 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 		for _, grant := range []string{"exact", "none", "other"} {
 			t.Run(frontend+"/"+grant, func(t *testing.T) {
 				run, _ := newSecretSinkRun(t)
+				if grant == "none" {
+					testutil.FailErr(t, "set strict posture for first contact", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+				}
 				svc := run.h.Commands.PortablePython()
 				if svc == nil {
 					t.Skip("staged portable Python is unavailable")
