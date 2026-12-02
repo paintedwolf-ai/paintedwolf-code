@@ -108,7 +108,7 @@ func TestStreamCancellationKeepsDispatchedDelivery(t *testing.T) {
 	closed := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(closed)
-		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "first")
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	}))
@@ -127,14 +127,21 @@ func TestStreamCancellationKeepsDispatchedDelivery(t *testing.T) {
 	}}
 	_, err = Perform(ctx, deps, res.Arguments, tc, ExchangeOptions{StreamBody: func(head outboundhttp.ResponseHead, r io.Reader) error {
 		ran = true
+		var first [5]byte
+		_, readErr := io.ReadFull(r, first[:])
+		testutil.FailErr(t, "read first body bytes", readErr)
 		cancel()
-		_, readErr := io.Copy(io.Discard, r)
+		_, readErr = io.Copy(io.Discard, r)
 		if !errors.Is(readErr, context.Canceled) {
 			t.Error("waiting stream did not return context cancellation")
 		}
 		return readErr
 	}})
 	res.Finish(t.Context())
+	var failure *TransportFailure
+	if !errors.As(err, &failure) || failure.ResponseBytes != 5 || failure.BodyComplete {
+		t.Error("cancelled transfer did not report five received bytes and an unfinished body")
+	}
 	if !reviewed || !ran || !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled stream reviewed=%v callback=%v cancellation=%v", reviewed, ran, errors.Is(err, context.Canceled))
 	}
