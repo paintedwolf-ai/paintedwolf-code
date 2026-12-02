@@ -110,6 +110,7 @@ var factDecls = []factDecl{
 	{"confine_signals", oarcore.TypeListString, FactTierHost, ""},
 	{"failed_stages", oarcore.TypeListString, FactTierHost, ""},
 	{"process_running", oarcore.TypeBool, FactTierHost, ""},
+	{"settled_processes", oarcore.TypeInt, FactTierHost, ""},
 	{"git_transport_cause", oarcore.TypeString, FactTierHost, ""},
 	{"git_transport_stage", oarcore.TypeString, FactTierHost, ""},
 	{"git_transport_destination", oarcore.TypeString, FactTierHost, ""},

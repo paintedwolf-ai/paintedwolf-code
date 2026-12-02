@@ -15,4 +15,4 @@ func Processes(string) []osprocess.Incarnation { return nil }
 func NewLaunch() (Launch, error) { return Launch{}, nil }
 
 // Settle has no marker work on this platform.
-func (Launch) Settle() error { return nil }
+func (Launch) Settle() (int, error) { return 0, nil }

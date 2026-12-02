@@ -49,24 +49,25 @@ func leaderAlreadyExited(pid int) bool {
 	return err != nil || info == nil || int(info.Proc.P_pid) != pid || info.Proc.P_stat == darwinZombieStat
 }
 
-func waitWithLaunchMark(cmd *exec.Cmd) error {
+func waitWithLaunchMark(cmd *exec.Cmd) (int, error) {
 	value, ok := preparedLifecycles.Load(cmd)
 	if !ok {
-		return cmd.Wait()
+		return 0, cmd.Wait()
 	}
 	mark := value.(*preparedLifecycle).launchMark
 	if mark.Path() == "" || cmd.Process == nil {
-		return cmd.Wait()
+		return 0, cmd.Wait()
 	}
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", cmd.Process.Pid)
 	if err != nil || info == nil || info.Proc.P_stat != darwinZombieStat {
 		// A failed observation cannot authorize settling a still-running launch.
 		waitErr := cmd.Wait()
-		return joinLaunchMarkError(waitErr, mark.Settle())
+		ended, markErr := mark.Settle()
+		return ended, joinLaunchMarkError(waitErr, markErr)
 	}
 	// Release inherited output descriptors before native Wait starts draining.
-	markErr := mark.Settle()
-	return joinLaunchMarkError(cmd.Wait(), markErr)
+	ended, markErr := mark.Settle()
+	return ended, joinLaunchMarkError(cmd.Wait(), markErr)
 }
 
 func joinLaunchMarkError(waitErr, markErr error) error {

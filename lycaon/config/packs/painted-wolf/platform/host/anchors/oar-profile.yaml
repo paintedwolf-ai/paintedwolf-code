@@ -231,6 +231,9 @@ host_facts:
  - name: paintedwolf.process_running
    type: bool
    observation: True when the invocation's process was still running when observed.
+ - name: paintedwolf.settled_processes
+   type: int
+   observation: Number of live processes the host ended when a confined launch settled after the command's own process exited; zero while a job runs or when none remained.
  - name: paintedwolf.refused_write_paths
    type: list<string>
    observation: Paths the kernel refused the invocation's processes for writing, at any layer; empty when none.

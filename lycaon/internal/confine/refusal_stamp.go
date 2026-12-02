@@ -27,6 +27,9 @@ type RefusalContext struct {
 	Running bool
 	// TerminationReason is the executor-observed terminal state, if known.
 	TerminationReason string
+	// SettledProcesses counts live processes the host ended when the launch
+	// settled after the command's own process exited.
+	SettledProcesses int
 	// Refusals is what the kernel reported refusing the invocation.
 	Refusals SandboxRefusals
 	// GitTransports carries host-evidenced transport outcomes for network Git executions.
@@ -53,6 +56,7 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 	out.Observation.SucceededStages = append([]string(nil), context.SucceededStages...)
 	out.Observation.Running = context.Running
 	out.Observation.TerminationReason = context.TerminationReason
+	out.Observation.SettledProcesses = context.SettledProcesses
 	out.Observation.Refusals = context.Refusals
 	if len(context.GitTransports) > 0 {
 		out.Observation.GitTransports = make([]GitTransportObservation, len(context.GitTransports))

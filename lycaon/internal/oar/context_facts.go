@@ -138,6 +138,7 @@ type ExecutionFacts struct {
 	ConfineSignals                []string
 	FailedStages                  []string
 	ProcessRunning                bool
+	SettledProcesses              int64
 	GitTransportCause             string
 	GitTransportStage             string
 	GitTransportDestination       string

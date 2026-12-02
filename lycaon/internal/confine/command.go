@@ -84,6 +84,14 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 		files = append(files, reports)
 		helperArgs = append(helperArgs, refusalFDFlag, strconv.Itoa(helperRefusalFD))
 	}
+	settleFile, settlePipe := openSettlePipe(c)
+	if settleFile != nil {
+		for len(files) < helperSettleFD-helperProfileFD {
+			files = append(files, nil)
+		}
+		files = append(files, settleFile)
+		helperArgs = append(helperArgs, settleFDFlag, strconv.Itoa(helperSettleFD))
+	}
 	files, err = appendSocketCommandFiles(files, socketFiles)
 	if err != nil {
 		if marker != nil {
@@ -92,12 +100,16 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 		_ = pr.Close()
 		_ = pw.Close()
 		closeReports()
+		if settlePipe != nil {
+			bindSettlePipe(nil, settlePipe)()
+		}
 		closeSockets()
 		return nil, func() {}, err
 	}
 	helperArgs = append(append(helperArgs, "--", name), args...)
 	cmd := exec.CommandContext(ctx, self, helperArgs...)
 	cmd.ExtraFiles = files
+	closeSettle := bindSettlePipe(cmd, settlePipe)
 	go func() {
 		defer func() { _ = pw.Close() }()
 		_, _ = io.WriteString(pw, profile)
@@ -108,6 +120,7 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 		closeSockets()
 		_ = pr.Close()
 		closeReports()
+		closeSettle()
 		if marker != nil {
 			_ = marker.Close()
 		}

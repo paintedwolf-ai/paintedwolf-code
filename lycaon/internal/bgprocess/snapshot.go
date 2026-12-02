@@ -16,6 +16,9 @@ type Snapshot struct {
 	TerminationReason TerminationReason
 	HasExit           bool
 	ExitCode          int
+	// SettledProcesses counts live processes the host ended when the launch
+	// settled after the command's own process exited.
+	SettledProcesses int
 	// Failure is the run error the exit status does not carry.
 	Failure *hostcmd.ExecFailure
 	Stages  []hostcmd.StageResult
@@ -69,6 +72,7 @@ func (r *Registry) Snapshot(ctx context.Context, sessionID, handle string, tailB
 		TerminationReason: terminationReason,
 		HasExit:           proc.hasExit,
 		ExitCode:          proc.exitCode,
+		SettledProcesses:  proc.settledProcesses,
 		Failure:           proc.failure,
 		Stages:            append([]hostcmd.StageResult(nil), proc.Stages...),
 	}
@@ -202,6 +206,7 @@ type OutputSnapshot struct {
 	TerminationReason TerminationReason
 	Output            RawOutput
 	Confinement       JobConfinement
+	SettledProcesses  int
 	// Failure is the run error the exit status does not carry.
 	Failure *hostcmd.ExecFailure
 }
@@ -215,6 +220,10 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	chunks, next, truncated := proc.buffer.ReadSince(cursor)
 	r.jobs.mu.Lock()
 	running, hasExit, exitCode, failure := proc.running, proc.hasExit, proc.exitCode, proc.failure
+	settledProcesses := 0
+	if hasExit {
+		settledProcesses = proc.settledProcesses
+	}
 	confinement := proc.confinementLocked()
 	awaiting := running && proc.personWaits > 0
 	observation, stopCode := proc.exitObservationLocked(), proc.programStopCode
@@ -236,7 +245,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	if hasExit {
 		out.ExitCode = &exitCode
 	}
-	return OutputSnapshot{Output: out, Confinement: confinement, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, Activity: activity}, nil
+	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, Activity: activity}, nil
 }
 
 // ReadOutput returns the safe Den-facing projection of the whole retained window.

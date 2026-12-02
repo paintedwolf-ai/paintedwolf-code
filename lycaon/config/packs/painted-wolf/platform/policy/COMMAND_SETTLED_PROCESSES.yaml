@@ -1,0 +1,36 @@
+spec_version: "1.0"
+id: COMMAND_SETTLED_PROCESSES
+kind: policy
+on: tool.post_invoke
+selector:
+  tools:
+    - command
+    - verify
+    - command_output
+requires_facts: [paintedwolf.confine_applied, paintedwolf.settled_processes]
+when: paintedwolf.confine_applied && paintedwolf.settled_processes > 0
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:command_settled_processes
+message: command left processes running and they were stopped with it
+what: The command left processes running ({{ paintedwolf.settled_processes }}) and they were stopped with it.
+cause: Confined commands stop any remaining processes when the command's own process exits.
+why: Processes left running by a foreground command do not outlive that command.
+fix: To keep a server running, start it as a background job in its foreground mode.
+instead: Start a long-running server as a background job in its foreground mode instead of daemonizing it from a foreground command.
+x-paintedwolf-scenarios:
+  - id: one_process_stopped
+    vars:
+      tool: command
+      confine_applied: true
+      settled_processes: 1
+  - id: multiple_processes_stopped
+    vars:
+      tool: command
+      confine_applied: true
+      settled_processes: 3
+  - id: command_output_stopped
+    vars:
+      tool: command_output
+      confine_applied: true
+      settled_processes: 1

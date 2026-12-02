@@ -280,6 +280,7 @@ func executionActivation(gc *GuardContext) map[string]any {
 		"confine_signals":                  strList(gc.Execution.ConfineSignals),
 		"failed_stages":                    strList(gc.Execution.FailedStages),
 		"process_running":                  gc.Execution.ProcessRunning,
+		"settled_processes":                gc.Execution.SettledProcesses,
 		"git_transport_cause":              gc.Execution.GitTransportCause,
 		"git_transport_stage":              gc.Execution.GitTransportStage,
 		"git_transport_destination":        gc.Execution.GitTransportDestination,

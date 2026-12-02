@@ -4,8 +4,12 @@ package confine
 
 import (
 	"bufio"
+	"encoding/binary"
 	"encoding/json"
+	"io"
 	"os"
+	"os/exec"
+	"sync"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
@@ -62,4 +66,91 @@ func helperRefusalFile() *os.File {
 	}
 	syscall.CloseOnExec(helperRefusalFDArg)
 	return os.NewFile(uintptr(helperRefusalFDArg), "refusal-report")
+}
+
+type settlementPipe struct {
+	once  sync.Once
+	read  *os.File
+	write *os.File
+}
+
+func (p *settlementPipe) closeAll() {
+	if p == nil {
+		return
+	}
+	p.once.Do(func() {
+		if p.write != nil {
+			_ = p.write.Close()
+		}
+		if p.read != nil {
+			_ = p.read.Close()
+		}
+	})
+}
+
+var settlePipes sync.Map // *exec.Cmd -> *settlementPipe
+
+func openSettlePipe(c Confinement) (*os.File, *settlementPipe) {
+	if c.HostExecution {
+		return nil, nil
+	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		return nil, nil
+	}
+	return write, &settlementPipe{read: read, write: write}
+}
+
+func bindSettlePipe(cmd *exec.Cmd, pipe *settlementPipe) func() {
+	if pipe == nil {
+		return func() {}
+	}
+	settlePipes.Store(cmd, pipe)
+	return func() {
+		settlePipes.Delete(cmd)
+		pipe.closeAll()
+	}
+}
+
+// SettledProcesses reads the count of live processes the Linux launch helper
+// ended when the launch's PID namespace tore down. Call only after cmd.Wait
+// returns so every child copy of the write end is closed.
+func SettledProcesses(cmd *exec.Cmd) int {
+	if cmd == nil {
+		return 0
+	}
+	raw, ok := settlePipes.LoadAndDelete(cmd)
+	if !ok {
+		return 0
+	}
+	pipe := raw.(*settlementPipe)
+	var count int
+	pipe.once.Do(func() {
+		if pipe.write != nil {
+			_ = pipe.write.Close()
+		}
+		if pipe.read != nil {
+			var buf [4]byte
+			if _, err := io.ReadFull(pipe.read, buf[:]); err == nil {
+				count = int(binary.LittleEndian.Uint32(buf[:]))
+			}
+			_ = pipe.read.Close()
+		}
+	})
+	return count
+}
+
+func writeSettledCount(count int) {
+	if helperSettleFDArg < 0 {
+		return
+	}
+	syscall.CloseOnExec(helperSettleFDArg)
+	f := os.NewFile(uintptr(helperSettleFDArg), "settle-report")
+	defer func() { _ = f.Close() }()
+	if count <= 0 {
+		return
+	}
+	var buf [4]byte
+	binary.LittleEndian.PutUint32(buf[:], uint32(count)) // #nosec G115 -- count > 0
+	_, _ = f.Write(buf[:])
 }

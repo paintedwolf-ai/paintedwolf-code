@@ -47,7 +47,10 @@ type RunOutcome struct {
 	Network        []confine.EgressHost
 	// LeftRunning counts descendants that outlived this command.
 	LeftRunning int
-	IO          hostcmd.IOParams
+	// SettledProcesses counts live processes the host ended when the launch
+	// settled after the command's own process exited.
+	SettledProcesses int
+	IO               hostcmd.IOParams
 	Terminal    *bgprocess.PTYCaptureResult
 	// Cwd is the repo-relative process Dir ("." = root).
 	Cwd string
@@ -276,6 +279,7 @@ func runCommandForeground(
 		out.Network = networkLife.complete(ctx)
 		out.Refusals = bound.lease.SettledRefusals(ctx)
 		out.LeftRunning = networkLife.leftBehind()
+		out.SettledProcesses = snap.SettledProcesses
 		out.SpillPath = spillCommandOutput(ctx, tctx, snap)
 		ft.record(failureAttempt, out.Snapshot.ExitCode == 0)
 		out.IndexWatch = registry.Lifecycle.TakeIndexWatch(tctx.Identity.SessionID, handle)

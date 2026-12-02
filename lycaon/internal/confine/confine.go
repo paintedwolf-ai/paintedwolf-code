@@ -32,6 +32,10 @@ const (
 	// calls on, one JSON line each.
 	refusalFDFlag   = "--refusal-fd"
 	helperRefusalFD = 5
+	// settleFDFlag names the pipe a supervising helper reports the count of
+	// live processes ended when the launch settled.
+	settleFDFlag   = "--settle-fd"
+	helperSettleFD = 6
 )
 
 // NetworkMode is the egress policy for a confined command.

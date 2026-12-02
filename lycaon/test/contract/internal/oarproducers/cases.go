@@ -93,7 +93,7 @@ var DoomFacts = []string{"paintedwolf.repeat_count", "paintedwolf.repeated_rejec
 // confined invocation's observation.
 var confineFacts = []string{
 	"paintedwolf.network_mode", "paintedwolf.denial_subject", "paintedwolf.confine_signals",
-	"paintedwolf.failed_stages", "paintedwolf.process_running",
+	"paintedwolf.failed_stages", "paintedwolf.process_running", "paintedwolf.settled_processes",
 	"paintedwolf.refused_credential_store_paths", "paintedwolf.refused_socket_paths",
 	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_signals",
 	"paintedwolf.unsandboxed_refusals", "paintedwolf.refused_terminal_write_paths",
@@ -580,6 +580,7 @@ func confineKnobs(sources []string) []casegen.Knob {
 	knobs := []casegen.Knob{
 		{Name: "confine.applied", Facts: append([]string{"paintedwolf.confine_applied"}, confineFacts...), Values: []any{true, false}},
 		{Name: "confine.running", Facts: []string{"paintedwolf.process_running"}, Values: []any{false, true}},
+		{Name: "confine.settled_processes", Facts: []string{"paintedwolf.settled_processes"}, Values: []any{0, 1}},
 		{Name: "confine.failed", Facts: []string{"paintedwolf.failed_stages"}, Values: []any{[]string{}, []string{"run"}}},
 		{Name: "confine.signals", Facts: []string{"paintedwolf.confine_signals"}, Values: signals},
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
@@ -690,6 +691,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.confine.Applied = v.(bool)
 		case name == "confine.running":
 			o.confine.Running = v.(bool)
+		case name == "confine.settled_processes":
+			o.confine.SettledProcesses = v.(int)
 		case name == "confine.failed":
 			o.confine.FailedStages = v.([]string)
 		case name == "confine.signals":

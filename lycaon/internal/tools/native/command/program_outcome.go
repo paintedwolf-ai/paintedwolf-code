@@ -52,6 +52,9 @@ type ProgramOutcome struct {
 	// SourceWindow is the observation window of a program that launched an
 	// external process.
 	SourceWindow *hostcmd.SourceWindow `json:"source_window,omitempty"`
+	// SettledProcesses counts live processes the host ended when the launch
+	// settled after the command's own process exited.
+	SettledProcesses int `json:"settled_processes,omitempty"`
 	toolcontract.LaunchDrafts
 	hasAdmittedActivity bool
 }

@@ -37,6 +37,9 @@ type StageRun struct {
 	// UserTime and SystemTime are the processor time the stage's process
 	// reported when it was reaped.
 	UserTime, SystemTime time.Duration
+	// SettledProcesses counts processes the host ended when this stage's launch
+	// settled after the stage's own process exited.
+	SettledProcesses int
 }
 
 // ExitStatus reports the stage's exit code, or -1 for a stage that never ran.
@@ -59,6 +62,9 @@ type PipelineResult struct {
 	// Stderr is separate only when requested.
 	Stderr   []byte
 	TimedOut bool
+	// SettledProcesses counts processes the host ended when the launch settled
+	// after the command's own processes exited.
+	SettledProcesses int
 }
 
 // FinalProcessEnvironment is the environment a launched program receives,

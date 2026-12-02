@@ -54,7 +54,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	}
 	out := commandOutputOf(snapshot.Output, snapshot.TerminationReason)
 	capBackgroundOutput(&out, 0)
-	payload := observeBackgroundOutput(tctx, out, snapshot.Confinement, snapshot.TerminationReason)
+	payload := observeBackgroundOutput(tctx, out, snapshot.Confinement, snapshot.TerminationReason, snapshot.SettledProcesses)
 	payload.ExecFailure = snapshot.Failure
 	payload.ProgramStopCode = snapshot.ProgramStopCode
 	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
@@ -166,9 +166,10 @@ func commandOutputOf(raw bgprocess.RawOutput, reason bgprocess.TerminationReason
 type commandOutputResult struct {
 	commandOutput
 	// ExecFailure is the run error the exit status does not carry.
-	ExecFailure     *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
-	ProgramStopCode string               `json:"program_stop_code,omitempty"`
-	Network         []confine.EgressHost `json:"network,omitempty"`
+	ExecFailure      *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
+	ProgramStopCode  string               `json:"program_stop_code,omitempty"`
+	SettledProcesses int                  `json:"settled_processes,omitempty"`
+	Network          []confine.EgressHost `json:"network,omitempty"`
 	confine.Report
 }
 
@@ -177,10 +178,14 @@ func observeBackgroundOutput(
 	out commandOutput,
 	confinement bgprocess.JobConfinement,
 	terminationReason bgprocess.TerminationReason,
+	settledProcesses int,
 ) commandOutputResult {
 	report := confinement.Report
 	network := confinement.Network()
 	refusals := confinement.Refusals()
+	if out.Running {
+		settledProcesses = 0
+	}
 	if confinement.Boundary.Applied {
 		stamped := confine.StampRefusal(
 			"command_output", tctx.Identity.SessionID, confinement.Boundary,
@@ -189,17 +194,21 @@ func observeBackgroundOutput(
 				RemotePackageExecution: report.RemotePackageExecution,
 				Running:                out.Running,
 				TerminationReason:      string(terminationReason),
+				SettledProcesses:       settledProcesses,
 				Refusals:               refusals,
 				GitTransports:          confinement.GitTransports(),
 			},
 		)
 		stamped.Observation = confinement.MergedObservation(stamped.Observation)
+		if !out.Running {
+			settledProcesses = stamped.Observation.SettledProcesses
+		}
 		report.BoundaryRefusal = string(stamped.Attribution)
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.Facts = tools.ApplyRefusalFacts(tctx.Effects.Out.Facts, stamped)
 		}
 	}
-	return commandOutputResult{commandOutput: out, Network: network, Report: report.WithSandboxRefusals(refusals)}
+	return commandOutputResult{commandOutput: out, SettledProcesses: settledProcesses, Network: network, Report: report.WithSandboxRefusals(refusals)}
 }
 
 type CommandStopTool struct {

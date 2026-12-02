@@ -15,26 +15,29 @@ import (
 func TestReadReport(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name      string
-		written   []byte
-		wantReady bool
-		want      syscall.Signal
+		name        string
+		written     []byte
+		wantReady   bool
+		want        syscall.Signal
+		wantSettled int
 	}{
-		{"ready then signal", []byte{reportReady, byte(syscall.SIGSYS)}, true, syscall.SIGSYS},
-		{"ready only", []byte{reportReady}, true, 0},
-		{"nothing written", nil, false, 0},
-		{"zero and out of range", []byte{0, 200}, false, 0},
+		{"ready then signal", []byte{reportReady, byte(syscall.SIGSYS)}, true, syscall.SIGSYS, 0},
+		{"ready then settled count", []byte{reportReady, reportSettled, 3, 0, 0, 0}, true, 0, 3},
+		{"ready then settled then signal", []byte{reportReady, reportSettled, 1, 0, 0, 0, byte(syscall.SIGTERM)}, true, syscall.SIGTERM, 1},
+		{"ready only", []byte{reportReady}, true, 0, 0},
+		{"nothing written", nil, false, 0, 0},
+		{"zero and out of range", []byte{0, 200}, false, 0, 0},
 	} {
 		ready := make(chan struct{})
-		got := readReport(bytes.NewReader(tc.written), ready)
+		got, settled := readReport(bytes.NewReader(tc.written), ready)
 		closed := false
 		select {
 		case <-ready:
 			closed = true
 		default:
 		}
-		if got != tc.want || closed != tc.wantReady {
-			t.Fatalf("%s: signal %v ready %v, want %v ready %v", tc.name, got, closed, tc.want, tc.wantReady)
+		if got != tc.want || closed != tc.wantReady || settled != tc.wantSettled {
+			t.Fatalf("%s: signal %v ready %v settled %d, want %v ready %v settled %d", tc.name, got, closed, settled, tc.want, tc.wantReady, tc.wantSettled)
 		}
 	}
 }
@@ -92,5 +95,27 @@ func TestRelayReturnsSignalsTheChildNeverTook(t *testing.T) {
 	_, sig, held := relay(child.Process.Pid, child.Wait, events, make(chan struct{}))
 	if sig != syscall.SIGKILL || len(held) != 1 || held[0] != syscall.SIGTERM {
 		t.Fatalf("sig %v held %v", sig, held)
+	}
+}
+
+func TestCountLiveNamespaceProcesses(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeStat := func(pid, line string) {
+		t.Helper()
+		dir := root + "/" + pid
+		testutil.FailErr(t, "mkdir proc entry", os.MkdirAll(dir, 0o700))
+		testutil.FailErr(t, "write proc stat", os.WriteFile(dir+"/stat", []byte(line), 0o600))
+	}
+	writeStat("1", "1 (init) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0\n")
+	writeStat("2", "2 (pw-confine-perf) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 2 0 0\n")
+	writeStat("4", "4 (exited) Z 1 4 4 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 4 0 0\n")
+	writeStat("5", "5 (worker (bg)) S 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0\n")
+	writeStat("6", "6 (dead) X 1 6 6 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 6 0 0\n")
+	if got := countLiveNamespaceProcesses(root, 2); got != 1 {
+		t.Fatalf("countLiveNamespaceProcesses = %d, want 1", got)
+	}
+	if got := countLiveNamespaceProcesses(root, 0); got != 2 {
+		t.Fatalf("countLiveNamespaceProcesses without performer exclusion = %d, want 2", got)
 	}
 }

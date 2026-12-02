@@ -254,10 +254,11 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 				_ = file.Close()
 			}
 		}()
-		code, sig, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, lineageMarkerFile(), helperRefusalFile(), inherited)
+		code, sig, ended, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, lineageMarkerFile(), helperRefusalFile(), inherited)
 		if err != nil {
 			return err
 		}
+		writeSettledCount(ended)
 		if sig != 0 {
 			linuxsandbox.ExitWithSignal(sig)
 		}
@@ -290,10 +291,11 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 			_ = syscall.Close(lineage.ChildFD)
 		}
 	}
-	code, sig, err := linuxsandbox.Supervise(resolved, target, os.Environ(), files, releaseMarker)
+	code, sig, ended, err := linuxsandbox.Supervise(resolved, target, os.Environ(), files, releaseMarker)
 	if err != nil {
 		return ClassifyExecError(resolved, err)
 	}
+	linuxsandbox.ReportSettled(ended)
 	if sig != 0 {
 		linuxsandbox.ReportSignal(sig)
 	}

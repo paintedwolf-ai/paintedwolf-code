@@ -76,29 +76,35 @@ func NewLaunch() (Launch, error) {
 	return Launch{dir: dir}, nil
 }
 
-// Settle kills only live processes with this launch's mark after its leader exits.
-func (m Launch) Settle() error {
+// Settle kills only live processes with this launch's mark after its leader exits
+// and returns the count of distinct processes ended.
+func (m Launch) Settle() (int, error) {
 	if m.dir == "" {
-		return nil
+		return 0, nil
 	}
+	seen := make(map[osprocess.Incarnation]struct{})
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		procs, err := markedProcesses(m.dir)
 		if err != nil || len(procs) == 0 {
-			return err
+			return len(seen), err
 		}
 		var signalErr error
 		for _, inc := range procs {
-			if err := osprocess.Signal(inc, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-				signalErr = errors.Join(signalErr, err)
+			if err := osprocess.Signal(inc, syscall.SIGKILL); err != nil {
+				if !errors.Is(err, syscall.ESRCH) {
+					signalErr = errors.Join(signalErr, err)
+				}
+				continue
 			}
+			seen[inc] = struct{}{}
 		}
 		if signalErr != nil {
-			return fmt.Errorf("stop marked sandbox processes: %w", signalErr)
+			return len(seen), fmt.Errorf("stop marked sandbox processes: %w", signalErr)
 		}
 		// Rescan for a child forked before the preceding signal took effect.
 		if time.Now().After(deadline) {
-			return errors.New("marked sandbox processes did not settle")
+			return len(seen), errors.New("marked sandbox processes did not settle")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

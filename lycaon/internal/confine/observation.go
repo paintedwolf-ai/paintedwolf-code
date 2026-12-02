@@ -30,6 +30,9 @@ type Observation struct {
 	Running bool
 	// TerminationReason is the executor-observed terminal state, if known.
 	TerminationReason string
+	// SettledProcesses counts live processes the host ended when the launch
+	// settled after the command's own process exited.
+	SettledProcesses int
 	// Refusals is what the kernel reported refusing the invocation.
 	Refusals SandboxRefusals
 	// GitTransports records ordered host-evidenced transport outcomes per network Git execution.
@@ -74,6 +77,7 @@ func (o Observation) Merge(other Observation) Observation {
 		}
 	}
 	merged.Running = o.Running || other.Running
+	merged.SettledProcesses = o.SettledProcesses + other.SettledProcesses
 	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != "exited") {
 		merged.TerminationReason = other.TerminationReason
 	}
