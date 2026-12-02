@@ -1,4 +1,7 @@
 {
+  "go_test_selectors": {
+    "portable-python-managed-secrets": "^(TestPython|TestManagedVariableCurlAndPython|TestCommandCurl(CodedEmpty|RefusesProtectedRedirect))"
+  },
   "groups": {
     "default": [
       "check-fast"

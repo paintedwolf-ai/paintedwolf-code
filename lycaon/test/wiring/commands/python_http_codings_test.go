@@ -19,9 +19,7 @@ func TestPythonAndCurlResponseCodings(t *testing.T) {
 	for _, coding := range []string{"gzip", "deflate", "br", "head", "repeated"} {
 		t.Run(coding, func(t *testing.T) {
 			run, _ := newSecretSinkRun(t)
-			if run.h.Commands.PortablePython() == nil {
-				t.Skip("staged portable Python is unavailable")
-			}
+			requirePythonHTTPRuntime(t, run)
 			var hits atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits.Add(1)

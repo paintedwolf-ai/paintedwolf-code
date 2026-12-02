@@ -103,6 +103,19 @@ jobs:
           ./task test:digest -- ./cmd/portable-python-artifact ./internal/app/execution ./test/contract/portablepython \
             -run '^(TestPortablePythonArtifactInstalledBundle|TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
 
+      - name: Portable Python managed secrets through the tool entries
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_QUAL_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_REQUIRE_NATIVE_QUAL: '1'
+          PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/image
+          PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
+        run: |
+          selector=$(jq -er '.go_test_selectors["portable-python-managed-secrets"]' scripts/verification-plan.json)
+          ./task test:digest -- ./test/wiring/commands -run "$selector" -count=1
+
       - name: Portable Python native runtime and protected effects
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
         timeout-minutes: 15

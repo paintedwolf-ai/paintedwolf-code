@@ -17,10 +17,7 @@ import (
 
 func TestPythonAndCurlNativeHeaderReview(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
-	svc := run.h.Commands.PortablePython()
-	if svc == nil {
-		t.Skip("staged portable Python is unavailable")
-	}
+	svc := requirePythonHTTPRuntime(t, run)
 	var mu sync.Mutex
 	hits := map[string]int{}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

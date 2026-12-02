@@ -33,19 +33,25 @@ func (in Request) hopContext(ctx context.Context, remaining time.Duration) (cont
 	return ioCtx, func() { timer.Stop(); detach(); cancel(context.Canceled) }, timer
 }
 
+type idleTimer interface {
+	Stop() bool
+	Reset(time.Duration) bool
+}
+
 // The caller's wait is per response stream even on a multiplexed HTTP/2 connection.
 type idleReadBody struct {
 	io.ReadCloser
-	timeout time.Duration
-	cancel  context.CancelFunc
-	timer   *time.Timer
-	expired chan struct{}
+	timeout  time.Duration
+	cancel   context.CancelFunc
+	timer    idleTimer
+	newTimer func(time.Duration, func()) idleTimer
+	expired  chan struct{}
 }
 
 func (b *idleReadBody) Read(p []byte) (int, error) {
 	if b.timer == nil {
 		b.expired = make(chan struct{})
-		b.timer = time.AfterFunc(b.timeout, func() { b.cancel(); close(b.expired) })
+		b.timer = b.newTimer(b.timeout, func() { b.cancel(); close(b.expired) })
 	} else {
 		select {
 		case <-b.expired:

@@ -30,9 +30,7 @@ func TestPythonResponseLifetimes(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			run, _ := newSecretSinkRun(t)
-			if run.h.Commands.PortablePython() == nil {
-				t.Skip("staged portable Python is unavailable")
-			}
+			requirePythonHTTPRuntime(t, run)
 			closed := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				defer close(closed)
