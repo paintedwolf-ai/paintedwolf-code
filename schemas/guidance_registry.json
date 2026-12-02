@@ -2766,6 +2766,11 @@
       "emit": "guard:tool",
       "summary": "{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a secret reference that was not found.{% else %}The managed secret reference was not found.{% endif %}"
     },
+    "SECRET_REFERENCE_NOT_RESOLVED": {
+      "category": "advisory",
+      "emit": "guard:python",
+      "summary": "These places hold reference tokens, with the count for each place in parentheses: {{ paintedwolf.secret_unresolved_places }}."
+    },
     "SECRET_REFERENCE_OUTSIDE_SINK": {
       "branch_instruction": "Do not put a secret in a here-document, path, redirect, or non-consuming builtin",
       "category": "recoverable",
