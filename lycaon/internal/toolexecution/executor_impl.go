@@ -339,8 +339,13 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 		}
 	}
 	var secretBindings map[string]string
-	if _, hasSecretUse := args["secret_use"]; hasSecretUse && e.Secrets != nil {
-		secretBindings, _ = e.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
+	if e.Secrets != nil {
+		var bindErr error
+		secretBindings, bindErr = e.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
+		if bindErr != nil {
+			return "", bindErr
+		}
+		ctx = WithSecretBindings(ctx, secretBindings)
 	}
 	secretUse, parseErr := parseSecretUseWithBindings(tool, tc.Invocation.Contract, args, secretBindings)
 	if parseErr != nil {

@@ -92,6 +92,9 @@ func (v *Variables) SeedSecrets(ctx context.Context, bindings map[string]string)
 		if !VariableName(name) || name == "IFS" || name == "PIPESTATUS" {
 			continue
 		}
+		if existing, exists := v.values[name]; exists && existing.set {
+			continue
+		}
 		if err := v.store(ctx, name, variable{value: bindings[name], set: true, exported: false}); err != nil {
 			return err
 		}

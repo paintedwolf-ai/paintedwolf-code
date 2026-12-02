@@ -42,7 +42,9 @@ var reservedEnvironmentVariables = map[string]bool{
 	"SHELL":           true,
 	"TERM":            true,
 	"LANG":            true,
+	"LANGUAGE":        true,
 	"LC_ALL":          true,
+	"NO_COLOR":        true,
 	"TMPDIR":          true,
 	"TMP":             true,
 	"TEMP":            true,
@@ -53,7 +55,31 @@ var reservedEnvironmentVariables = map[string]bool{
 	"XDG_CONFIG_HOME": true,
 	"XDG_DATA_HOME":   true,
 	"XDG_CACHE_HOME":  true,
+	"XDG_STATE_HOME":  true,
 	"XDG_RUNTIME_DIR": true,
+	"BASH_ENV":        true,
+	"ENV":             true,
+	"NODE_OPTIONS":    true,
+	"PERL5OPT":        true,
+	"RUBYOPT":         true,
+	"SSLKEYLOGFILE":   true,
+	"HTTP_PROXY":      true,
+	"HTTPS_PROXY":     true,
+	"ALL_PROXY":       true,
+	"NO_PROXY":        true,
+	"http_proxy":      true,
+	"https_proxy":     true,
+	"all_proxy":       true,
+	"no_proxy":        true,
+	"xcrun_db":        true,
+}
+
+var reservedEnvironmentPrefixes = []string{
+	"LC_",
+	"LD_",
+	"DYLD_",
+	"GIT_",
+	"LYCAON_",
 }
 
 // IsValidSecretVariableSyntax reports whether name is a valid ASCII shell
@@ -88,17 +114,32 @@ func ReservedSecretVariableHolder(name string) string {
 	if reservedEnvironmentVariables[name] {
 		return "environment"
 	}
+	upper := strings.ToUpper(name)
+	for _, prefix := range reservedEnvironmentPrefixes {
+		if strings.HasPrefix(upper, prefix) {
+			return "environment"
+		}
+	}
 	return ""
 }
 
 // ValidateSecretVariable checks syntax and reserved shell/environment holders.
 // It returns (reason, holder, ok).
 func ValidateSecretVariable(name string) (reason, holder string, ok bool) {
+	return ValidateSecretVariableWithBaseEnv(name, nil)
+}
+
+// ValidateSecretVariableWithBaseEnv checks syntax, reserved shell/environment
+// holders, and any additional base launch environment predicate.
+func ValidateSecretVariableWithBaseEnv(name string, inBaseEnv func(string) bool) (reason, holder string, ok bool) {
 	if !IsValidSecretVariableSyntax(name) {
 		return "variable must be 1 to 64 ASCII letters, digits, or underscores and must not start with a digit", "", false
 	}
 	if h := ReservedSecretVariableHolder(name); h != "" {
 		return fmt.Sprintf("variable %q is reserved by %s", name, h), h, false
+	}
+	if inBaseEnv != nil && inBaseEnv(name) {
+		return fmt.Sprintf("variable %q is reserved by environment", name), "environment", false
 	}
 	return "", "", true
 }

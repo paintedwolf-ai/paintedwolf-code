@@ -142,6 +142,16 @@ func (s *Service) Put(ctx context.Context, req PutRequest) (PutResult, error) {
 			}
 			continue
 		}
+		if req.OperationID != "" && isOperationIDUniqueConstraintError(createErr) {
+			existing, lookupErr := s.repository.queries.GetManagedSecretByOperation(ctx, db.GetManagedSecretByOperationParams{
+				ProjectID:   req.ProjectID,
+				OperationID: req.OperationID,
+			})
+			if lookupErr == nil {
+				meta, metaErr := s.repository.metadataRow(ctx, existing)
+				return PutResult{Metadata: meta}, metaErr
+			}
+		}
 		return PutResult{}, createErr
 	}
 	if createErr != nil {

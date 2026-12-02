@@ -36,14 +36,26 @@ func validateNativeSecretSlotsDetailed(facts toolcontract.OperationFacts, argv *
 
 func describeOutsideSink(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview, scanned map[string]any, firstPath string) map[string]any {
 	data := map[string]any{}
-	if facts.Identity == "external" {
+	isExternal := facts.Identity == "external" ||
+		facts.Contract.Owner == "processes" ||
+		(len(facts.Commands) == 1 && facts.Commands[0].Name == "external")
+	if isExternal {
 		data["secret_refused_external"] = true
 	}
 	sinkOpts := nativeSecretSinkOptions(facts, argv)
 	if len(sinkOpts) > 0 {
 		data["secret_sink_options"] = sinkOpts
 	}
-	if len(facts.Contract.SecretReferenceArgs) > 0 && secretcap.ReferenceUseInSlots(scanned, facts.Contract.SecretReferenceArgs).Complete {
+	realSinkSlots := facts.Contract.SecretReferenceArgs
+	if isExternal {
+		realSinkSlots = make([]string, 0, len(facts.Contract.SecretReferenceArgs))
+		for _, slot := range facts.Contract.SecretReferenceArgs {
+			if slot != "command" {
+				realSinkSlots = append(realSinkSlots, slot)
+			}
+		}
+	}
+	if len(realSinkSlots) > 0 && secretcap.ReferenceUseInSlots(scanned, realSinkSlots).Complete {
 		data["secret_other_references_resolve"] = true
 	}
 	place, field := classifyOutsideSinkPlace(facts, argv, sinkOpts, firstPath)

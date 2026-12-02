@@ -189,21 +189,214 @@ func commandUsesBoundSecretVariable(args map[string]any, bindings map[string]str
 	if err != nil {
 		return false
 	}
+	tainted := make(map[string]bool, len(bindings))
+	for name := range bindings {
+		tainted[name] = true
+	}
+	return stmtsUseTaintedSecret(file.Stmts, tainted)
+}
+
+func cloneTainted(src map[string]bool) map[string]bool {
+	dst := make(map[string]bool, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func mergeTainted(dst, src map[string]bool) {
+	for k, v := range src {
+		if v {
+			dst[k] = true
+		}
+	}
+}
+
+func nodeExpandsTainted(node syntax.Node, tainted map[string]bool) bool {
+	if node == nil || len(tainted) == 0 {
+		return false
+	}
 	found := false
-	syntax.Walk(file, func(node syntax.Node) bool {
+	syntax.Walk(node, func(n syntax.Node) bool {
 		if found {
 			return false
 		}
-		pe, ok := node.(*syntax.ParamExp)
-		if ok && pe.Param != nil {
-			if _, bound := bindings[pe.Param.Value]; bound {
-				found = true
-				return false
-			}
+		if pe, ok := n.(*syntax.ParamExp); ok && pe.Param != nil && tainted[pe.Param.Value] {
+			found = true
+			return false
 		}
 		return true
 	})
 	return found
+}
+
+func wordLiteral(w *syntax.Word) (string, bool) {
+	if w == nil {
+		return "", false
+	}
+	var b strings.Builder
+	for _, p := range w.Parts {
+		switch pt := p.(type) {
+		case *syntax.Lit:
+			b.WriteString(pt.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(pt.Value)
+		case *syntax.DblQuoted:
+			for _, dp := range pt.Parts {
+				lit, ok := dp.(*syntax.Lit)
+				if !ok {
+					return "", false
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
+func stmtsUseTaintedSecret(stmts []*syntax.Stmt, tainted map[string]bool) bool {
+	for _, stmt := range stmts {
+		if stmt == nil {
+			continue
+		}
+		for _, redir := range stmt.Redirs {
+			if nodeExpandsTainted(redir, tainted) {
+				return true
+			}
+		}
+		if stmt.Cmd != nil && cmdUsesTaintedSecret(stmt.Cmd, tainted) {
+			return true
+		}
+	}
+	return false
+}
+
+func cmdUsesTaintedSecret(cmd syntax.Command, tainted map[string]bool) bool {
+	switch c := cmd.(type) {
+	case *syntax.CallExpr:
+		if len(c.Args) == 0 {
+			for _, a := range c.Assigns {
+				if a.Name == nil {
+					continue
+				}
+				rhsTainted := (a.Value != nil && nodeExpandsTainted(a.Value, tainted)) ||
+					(a.Array != nil && nodeExpandsTainted(a.Array, tainted))
+				if rhsTainted {
+					tainted[a.Name.Value] = true
+				} else if !a.Append {
+					delete(tainted, a.Name.Value)
+				}
+			}
+			return false
+		}
+		head, _ := wordLiteral(c.Args[0])
+		if head == "unset" {
+			for _, arg := range c.Args[1:] {
+				if lit, ok := wordLiteral(arg); ok && !strings.HasPrefix(lit, "-") {
+					delete(tainted, lit)
+				}
+			}
+			return false
+		}
+		for _, a := range c.Assigns {
+			if (a.Value != nil && nodeExpandsTainted(a.Value, tainted)) ||
+				(a.Array != nil && nodeExpandsTainted(a.Array, tainted)) {
+				return true
+			}
+		}
+		for _, arg := range c.Args {
+			if arg != nil && nodeExpandsTainted(arg, tainted) {
+				return true
+			}
+		}
+		return false
+	case *syntax.DeclClause:
+		for _, a := range c.Args {
+			if a.Name == nil {
+				continue
+			}
+			if a.Naked {
+				continue
+			}
+			rhsTainted := (a.Value != nil && nodeExpandsTainted(a.Value, tainted)) ||
+				(a.Array != nil && nodeExpandsTainted(a.Array, tainted))
+			if rhsTainted {
+				tainted[a.Name.Value] = true
+			} else if !a.Append {
+				delete(tainted, a.Name.Value)
+			}
+		}
+		return false
+	case *syntax.BinaryCmd:
+		if c.X != nil && stmtsUseTaintedSecret([]*syntax.Stmt{c.X}, tainted) {
+			return true
+		}
+		if c.Y != nil && stmtsUseTaintedSecret([]*syntax.Stmt{c.Y}, tainted) {
+			return true
+		}
+		return false
+	case *syntax.Block:
+		return stmtsUseTaintedSecret(c.Stmts, tainted)
+	case *syntax.Subshell:
+		sub := cloneTainted(tainted)
+		return stmtsUseTaintedSecret(c.Stmts, sub)
+	case *syntax.IfClause:
+		if stmtsUseTaintedSecret(c.Cond, tainted) {
+			return true
+		}
+		thenT := cloneTainted(tainted)
+		if stmtsUseTaintedSecret(c.Then, thenT) {
+			return true
+		}
+		if c.Else != nil {
+			elseT := cloneTainted(tainted)
+			if cmdUsesTaintedSecret(c.Else, elseT) {
+				return true
+			}
+			mergeTainted(tainted, elseT)
+		}
+		mergeTainted(tainted, thenT)
+		return false
+	case *syntax.WhileClause:
+		if stmtsUseTaintedSecret(c.Cond, tainted) {
+			return true
+		}
+		bodyT := cloneTainted(tainted)
+		if stmtsUseTaintedSecret(c.Do, bodyT) {
+			return true
+		}
+		mergeTainted(tainted, bodyT)
+		return false
+	case *syntax.ForClause:
+		if c.Loop != nil && nodeExpandsTainted(c.Loop, tainted) {
+			return true
+		}
+		bodyT := cloneTainted(tainted)
+		if stmtsUseTaintedSecret(c.Do, bodyT) {
+			return true
+		}
+		mergeTainted(tainted, bodyT)
+		return false
+	case *syntax.CaseClause:
+		if c.Word != nil && nodeExpandsTainted(c.Word, tainted) {
+			return true
+		}
+		for _, item := range c.Items {
+			branchT := cloneTainted(tainted)
+			if stmtsUseTaintedSecret(item.Stmts, branchT) {
+				return true
+			}
+			mergeTainted(tainted, branchT)
+		}
+		return false
+	case *syntax.FuncDecl:
+		bodyT := cloneTainted(tainted)
+		return c.Body != nil && stmtsUseTaintedSecret([]*syntax.Stmt{c.Body}, bodyT)
+	default:
+		return nodeExpandsTainted(cmd, tainted)
+	}
 }
 
 func parseSecretUseWithBindings(tool string, contract toolcontract.Contract, args map[string]any, bindings map[string]string) (*secretUseDeclaration, error) {

@@ -1,4 +1,5 @@
 import { Show, createMemo, createSignal, createUniqueId } from "solid-js";
+import { deriveSecretVariableName } from "../../api/managed-secret-reference.ts";
 import {
   MANAGED_SECRETS_COPY as C,
   draftProblemMessage,
@@ -152,7 +153,15 @@ export function ManagedSecretAddForm(props: AddFormProps) {
         </div>
       </header>
 
-      <DenField label={C.addName} error={problemFor(["name_missing", "name_too_long"])}>
+      <DenField
+        label={C.addName}
+        hint={
+          name().trim()
+            ? C.addVariableHint(deriveSecretVariableName(name()))
+            : undefined
+        }
+        error={problemFor(["name_missing", "name_too_long"])}
+      >
         <DenInput
           data-testid="managed-secret-add-name"
           maxlength={SECRET_NAME_MAX}

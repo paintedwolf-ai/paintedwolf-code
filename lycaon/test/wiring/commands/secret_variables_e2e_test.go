@@ -137,7 +137,10 @@ func TestSecretVariables_Card03(t *testing.T) {
 			{"compare", `[[ "$GRAFANA_PASS" == *secret* ]] && echo yes`},
 			{"case_stmt", `case "$GRAFANA_PASS" in *) echo yes;; esac`},
 			{"arithmetic", `echo "$((GRAFANA_PASS + 1))"`},
+			{"array_subscript", `arr=(a b); echo "${arr[$GRAFANA_PASS]}"`},
+			{"array_assign_subscript", `arr[$GRAFANA_PASS]=x`},
 			{"read_herestring", `read -r a b <<< "$GRAFANA_PASS"`},
+			{"mapfile_herestring", `mapfile -t lines <<< "$GRAFANA_PASS"`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				res, _ := runWithCreatedSecret(t, "Grafana admin password", "GRAFANA_PASS", secretcap.ScopeChat, func(_ secretcap.Metadata, _ string, _ *secretSinkRun) []wiring.CitableStep {
@@ -186,5 +189,39 @@ func TestSecretVariables_Card03(t *testing.T) {
 			t.Fatalf("expected SECRET_USE_SERVICE_INVALID with bound variable, got %q", res.toolText)
 		}
 		_ = meta
+	})
+
+	t.Run("secret_use_rejects_unset_or_overwritten_and_allows_alias", func(t *testing.T) {
+		res, _ := runWithCreatedSecret(t, "Grafana admin password", "GRAFANA_PASS", secretcap.ScopeChat, func(_ secretcap.Metadata, target string, _ *secretSinkRun) []wiring.CitableStep {
+			return []wiring.CitableStep{
+				{Tool: "command", Args: map[string]any{
+					"command":    `unset GRAFANA_PASS; curl -s -u admin:"$GRAFANA_PASS" ` + target + "/",
+					"secret_use": map[string]any{"services": []any{target}},
+				}},
+				{Tool: "command", Args: map[string]any{
+					"command":    `GRAFANA_PASS=plain; curl -s -u admin:"$GRAFANA_PASS" ` + target + "/",
+					"secret_use": map[string]any{"services": []any{target}},
+				}},
+				{Tool: "command", Args: map[string]any{
+					"command":    `Y="$GRAFANA_PASS"; unset GRAFANA_PASS; curl -s -u admin:"$Y" ` + target + "/",
+					"secret_use": map[string]any{"services": []any{target}},
+				}},
+			}
+		})
+		if len(res.toolText) != 3 {
+			t.Fatalf("expected 3 tool results, got %d (%q)", len(res.toolText), res.toolText)
+		}
+		if !strings.Contains(res.toolText[0], "SECRET_USE_WITHOUT_REFERENCE") {
+			t.Fatalf("unset secret should fail SECRET_USE_WITHOUT_REFERENCE, got %q", res.toolText[0])
+		}
+		if !strings.Contains(res.toolText[1], "SECRET_USE_WITHOUT_REFERENCE") {
+			t.Fatalf("overwritten secret should fail SECRET_USE_WITHOUT_REFERENCE, got %q", res.toolText[1])
+		}
+		if len(res.seen) != 1 || res.seen[0] != "Basic(decoded) admin:"+sinkSentinel {
+			t.Fatalf("expected 1 delivery from alias Y, got %q; toolText=%q", res.seen, res.toolText[2])
+		}
+		if res.useCount != 1 || res.sentinelLeaks {
+			t.Fatalf("uses=%d leaks=%v", res.useCount, res.sentinelLeaks)
+		}
 	})
 }

@@ -111,6 +111,12 @@ func TestSecretOutsideSinkDiagnostics_Card02(t *testing.T) {
 				if !strings.Contains(text, "resolve normally and can stay in place") {
 					t.Fatalf("expected affirmation of good -u sink, got %q", text)
 				}
+				if !strings.Contains(text, "curl -u") && !strings.Contains(text, "-u") {
+					t.Fatalf("expected offered curl sink alternative, got %q", text)
+				}
+				if !strings.Contains(text, "line 1") && !strings.Contains(text, "1:") {
+					t.Fatalf("expected source span in mixed sink/non-sink refusal, got %q", text)
+				}
 			})
 		}
 	})
@@ -147,5 +153,21 @@ func TestSecretOutsideSinkDiagnostics_Card02(t *testing.T) {
 		}
 		_ = os.ErrNotExist
 		_ = filepath.Join
+	})
+
+	t.Run("external_process_executable_outside_sink_rejected", func(t *testing.T) {
+		res := runSecretUseSteps(t, func(ref, _ string) []wiring.CitableStep {
+			return []wiring.CitableStep{{
+				Tool: "command",
+				Args: map[string]any{"command": "external -- ./" + ref},
+			}}
+		})
+		if len(res.toolText) != 1 || !strings.Contains(res.toolText[0], "SECRET_REFERENCE_OUTSIDE_SINK") {
+			t.Fatalf("expected SECRET_REFERENCE_OUTSIDE_SINK for external executable, got %q", res.toolText)
+		}
+		text := res.toolText[0]
+		if !strings.Contains(text, "KEY=") {
+			t.Fatalf("expected env-assignment alternative for external command, got %q", text)
+		}
 	})
 }

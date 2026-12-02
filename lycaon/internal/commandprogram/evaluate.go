@@ -42,9 +42,14 @@ type EvaluationPorts struct {
 	// SecretBindings maps the calling chat's resolvable secret variable names
 	// to their managed reference tokens; entries start set and unexported.
 	SecretBindings map[string]string
-	// CredentialEnvKey reports whether a prefix-assignment name is a catalogued
-	// credential environment slot whose unset value must be refused before dispatch.
+	// CredentialEnvKey reports whether a prefix-assignment or KEY=VAL argument
+	// name is a catalogued credential environment slot whose unset value must be
+	// refused before dispatch.
 	CredentialEnvKey func(string) bool
+	// CredentialArgFlag reports whether a long flag name (without leading "--")
+	// is a catalogued external credential CLI flag whose unset value must be
+	// refused before dispatch.
+	CredentialArgFlag func(string) bool
 	// ScratchDir is the session scratch directory used for process-substitution files.
 	ScratchDir string
 	// Clock times time reports; nil is the system clock.

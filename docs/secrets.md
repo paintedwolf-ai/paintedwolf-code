@@ -158,7 +158,11 @@ An entry whose shape the vault does not recognize is refused without modificatio
 
 ## Value, metadata, and reference
 
-Protected bytes live in the encrypted vault. SQLite holds value-free identity, chat and project association, origin, scope, version, lifecycle, use, and reveal metadata. Ordinary API reads and agent tools never return a value, fragment, hash, or derived length.
+Protected bytes live in the encrypted vault. SQLite holds value-free identity, chat and project association, origin, scope, version, lifecycle, use, reveal metadata, and each non-jar secret's durable shell `variable` name. Ordinary API reads and agent tools never return a value, fragment, hash, or derived length.
+
+Every non-jar managed secret carries a shell `variable` identifier (1..64 ASCII letters, digits, or `_`, not starting with a digit, avoiding shell and base environment reservations). Callers may supply `variable` explicitly at creation (`secret_generate`, `ask_user` `secret.variable`, or settings API) or omit it to derive deterministically from `name` (uppercased, punctuation collapsed to `_`, `_2`/`_3` suffix on collision). Variable names are unique within their scope for the lifetime of the record (including after rotation or revocation); chat-scoped variables shadow project-scoped variables of the same name.
+
+In `command` and `verify` programs, every visible managed secret starts bound as an **unexported** shell variable whose value is its opaque reference token (`{{paintedwolf-secret:…}}`). Expanding `"$NAME"` passes the reference into an authorized sink (`curl -u`, `-H`, `-d`/`--data*`/`--json`, `-F`, `-b`, `--pass`, or `KEY="$NAME" ./program`) without exporting it to child processes by default. Computing on a secret variable's value (length `${#VAR}`, slice, pattern/replacement, case conversion, comparison, arithmetic, array subscript, or `read`/`mapfile`) is refused with `SECRET_VALUE_OPAQUE`; set-ness checks (`[ -n "$VAR" ]`, `${VAR:+set}`) are allowed.
 
 ```mermaid
 flowchart LR
@@ -289,7 +293,7 @@ When the image's text cannot all be read (a raster on a device without text reco
 
 A managed reference is reusable within its lifecycle scope. A separate secret-use permission approves its exact current bytes for particular receivers. Light and Balanced present the chat permission on the first review and do not promote the primary button after repeated prompts; Strict presents once. Day and project release permissions remain explicit choices. Rotation changes the keyed value identity and requires fresh permission for the new bytes.
 
-Command, verify, and terminal tools may declare `secret_use.services`, one to eight HTTP origins, alongside a managed reference; the host always includes the process receiver as well. A setup command can name `http://127.0.0.1:8080` so one review covers handing the password to the chat's processes and then using it through `http_request` at that origin. Services contain only scheme, host, and optional port. No service is inferred from command prose, secret names, or output.
+Command, verify, and terminal tools may declare `secret_use.services`, one to eight HTTP origins, alongside a managed secret variable or reference; the host always includes the process receiver as well. A setup command can name `http://127.0.0.1:8080` so one review covers handing the password to the chat's processes and then using it through `http_request` or native `curl` at that origin. Services contain only scheme, host, and optional port (`SECRET_USE_SERVICE_INVALID` refuses references, paths, or credentials in `services` before execution). No service is inferred from command prose, secret names, or output.
 
 When a socket, direct-network, listener, or local-connection capability card is needed, the managed disclosure joins that plan. Each enabled duration carries both permissions, applied together or compensated on failure; once creates no reusable permission. Explicit local service origins contribute connections on ports the selected capability option does not already cover, lasting for the chat (or less for the day choice). Saved approvals lists the secret permission and connection permission separately. Multi-recipient cards keep the broader "stop asking" choice disabled; a process-only quiet cannot authorize added service recipients. Unrelated raw detections in command arguments keep their own final-payload review.
 
@@ -461,11 +465,13 @@ The slot catalog is intentionally incomplete. It does not interpret arbitrary pr
 
 The recognition baseline is [`mint-assignments.yaml`](../lycaon/config/packs/painted-wolf/security/host/secret-mint/mint-assignments.yaml). Extensions add recognition through [credential-slot units](#credential-slot-extensions); the OAR policies consuming the observations use the [extension policy surface](extend.md#oar-policy-identities).
 
-New credentials should come from `secret_generate`; existing credentials should use a managed reference or protected `ask_user` input. File-writing tools resolve a reference only at the screened save, so the model never carries the plaintext it provisions.
+New credentials should come from `secret_generate`; existing credentials should use a secret variable (in `command`/`verify`), a managed reference, or protected `ask_user` input. File-writing tools resolve a reference only at the screened save, so the model never carries the plaintext it provisions.
+
+In `command` and `verify`, expanding an unset shell variable into a catalog-bound credential slot (native `curl` credential/header/body/part/cookie options, external credential environment assignments, or external credential flags) is refused before dispatch with `SECRET_VARIABLE_UNSET`, listing the chat's usable secret variables (capped at 16) and distinguishing same-command prefix assignments (`KEY=val cmd "$KEY"`). Explicit empty strings and parameter defaults (`${VAR:-default}`) remain allowed.
 
 ## Invariants
 
-- Agent-visible records carry references or redacted markers, never managed-secret plaintext. The canonical call is reference-bearing; only the execution owner and the outbound screen hold resolved bytes.
+- Agent-visible records carry variables, references, or redacted markers, never managed-secret plaintext. A secret variable resolves only where its reference does; only the execution owner and the outbound screen hold resolved bytes.
 - Raw protected answers bypass ordinary feedback, workflow variables, events, transcripts, and tool results.
 - Secret resolution captures a detached outbound snapshot after structural validation; only approved execution and final-payload screens consume it.
 - File-writing tools materialize a reference only at the screened save; internal-state tools never do. Every record of that write (review, receipt, recorded edit) names the value by its reference.

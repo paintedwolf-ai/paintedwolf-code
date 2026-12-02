@@ -17,4 +17,4 @@ Publishable and legacy `anon` keys are intentionally public; Postgres grants plu
 
 - The current **publishable key** (`sb_publishable_…`) is designed for public clients. The legacy `anon` JWT key is its older equivalent and is scheduled for deprecation; do not introduce the legacy key into new code when the project has migrated.
 - The current **secret key** (`sb_secret_…`) and legacy `service_role` key are backend-only credentials that authorize elevated access and bypass RLS. Never put either in client code, a committed file, or the transcript. If one appears in a public surface, report potential exposure rather than using it.
-- Local keys printed by `supabase status` are fixed development values, but the outbound screen flags JWT-shaped keys: do not print them to read them, and Protect them when flagged. Remote keys are managed references only.
+- Local keys printed by `supabase status` are fixed development values, but the outbound screen flags JWT-shaped keys: do not print them to read them, and Protect them when flagged. Remote keys are {% if runner_secret_variable_tools %}secret variables or managed references{% else %}managed references{% endif %} only.

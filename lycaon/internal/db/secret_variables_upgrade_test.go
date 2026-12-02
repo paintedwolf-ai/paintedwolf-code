@@ -2,9 +2,11 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -93,4 +95,95 @@ func TestSecretVariablesMigrationBackfillsPopulatedStoreAndMatchesFreshShape(t *
 	fresh, err := Open(freshPath)
 	testutil.FailErr(t, "open fresh store", err)
 	testutil.FailErr(t, "close fresh store", fresh.Close())
+}
+
+func TestSecretVariablesMigrationFromHistoricalPreFeatureMainStore(t *testing.T) {
+	// Construct a pre-feature main store (Revision5 + progress-verification,
+	// without managed_secrets.variable) and verify upgrading directly into
+	// secret-variables matches the fresh shape and backfills deterministically.
+	path := filepath.Join(t.TempDir(), "pre-feature-main.db")
+	source := releasedRevision4Store(t, path)
+	testutil.FailErr(t, "close rev4 source", source.Close())
+
+	prevBaseline := migrations.ProgressVerificationBaseline()
+	var released []migrations.Baseline
+	testutil.FailErr(t, "decode released baselines", json.Unmarshal(releasedBaselinesJSON, &released))
+	resultPaths := migrations.ToolResultPaths()
+	prevSteps := []migrations.Step{
+		migrations.SourceNamespace(), migrations.PresenceAuthenticators(resultPaths.From), resultPaths,
+		migrations.Revision5(migrations.ComposedRecoveryFormatSource()),
+	}
+	prevReg, err := migrations.New(migrations.ComposedRecoveryFormatSource(), released, prevSteps)
+	testutil.FailErr(t, "build base registry", err)
+	prevReg, err = prevReg.WithProgressVerification(prevBaseline)
+	testutil.FailErr(t, "with progress verification", err)
+
+	// Upgrade the revision-4 store to the exact pre-feature main shape.
+	raw, err := sql.Open("sqlite", path)
+	testutil.FailErr(t, "open rev4 for pre-feature upgrade", err)
+	plan, err := planUpgrade(t.Context(), raw, prevReg)
+	testutil.FailErr(t, "plan pre-feature main upgrade", err)
+	testutil.FailErr(t, "close rev4 reader", raw.Close())
+	testutil.FailErr(t, "execute pre-feature main upgrade", executeUpgrade(t.Context(), path, plan, nil, prevReg))
+
+	raw, err = sql.Open("sqlite", path)
+	testutil.FailErr(t, "open pre-feature main store", err)
+
+	// Seed managed_secrets on the pre-feature main store (including a reserved label "Path").
+	const (
+		secA = "aaaaaaaa-1111-4111-8111-111111111111"
+		secB = "bbbbbbbb-2222-4222-8222-222222222222"
+		secR = "cccccccc-3333-4333-8333-333333333333"
+		jarD = "dddddddd-4444-4444-8444-444444444444"
+		ts   = "2026-01-01T00:00:00.000000000Z"
+	)
+	_, err = raw.ExecContext(t.Context(), `
+		INSERT INTO managed_secrets(
+			id, project_id, chat_session_id, created_by_session_id, created_by_person_id,
+			scope, name, purpose, origin, format, entropy_bits, operation_id, created_at
+		) VALUES
+			(?, 'fixture-project', NULL, NULL, (SELECT id FROM people WHERE role='owner'),
+			 'project', 'Grafana admin password', 'dashboard admin', 'settings_entered', NULL, NULL, 'hist-a', ?),
+			(?, 'fixture-project', NULL, NULL, (SELECT id FROM people WHERE role='owner'),
+			 'project', 'Grafana admin password', 'dashboard admin 2', 'settings_entered', NULL, NULL, 'hist-b', ?),
+			(?, 'fixture-project', NULL, NULL, (SELECT id FROM people WHERE role='owner'),
+			 'project', 'Path', 'reserved label collision', 'settings_entered', NULL, NULL, 'hist-r', ?),
+			(?, 'fixture-project', 'fixture-session', 'fixture-session', NULL,
+			 'chat', 'session cookies', 'cookies', 'cookie_jar', NULL, NULL, 'hist-d', ?);
+	`, secA, ts, secB, ts, secR, ts, jarD, ts)
+	testutil.FailErr(t, "seed pre-feature main secrets", err)
+	testutil.FailErr(t, "close pre-feature main store", raw.Close())
+
+	// Upgrade directly from pre-feature main into secret-variables via production UpgradeStaged.
+	testutil.FailErr(t, "upgrade staged from pre-feature main", UpgradeStaged(t.Context(), path))
+
+	upgraded, err := sql.Open("sqlite", path)
+	testutil.FailErr(t, "open upgraded store", err)
+	defer upgraded.Close()
+
+	diff, err := BaselineShapeDiff(t.Context(), upgraded)
+	testutil.FailErr(t, "baseline shape diff", err)
+	if len(diff) != 0 {
+		t.Fatalf("upgraded pre-feature main differs from fresh shape: %v", diff)
+	}
+
+	want := map[string]string{
+		secA: "GRAFANA_ADMIN_PASSWORD",
+		secB: "GRAFANA_ADMIN_PASSWORD_2",
+		secR: "PATH_2",
+		jarD: "",
+	}
+	for id, wantVar := range want {
+		var got string
+		testutil.FailErr(t, "read backfilled variable "+id, upgraded.QueryRowContext(t.Context(), `SELECT variable FROM managed_secrets WHERE id = ?`, id).Scan(&got))
+		if got != wantVar {
+			t.Errorf("secret %s variable = %q, want %q", id, got, wantVar)
+		}
+	}
+
+	var integrity string
+	testutil.FailErr(t, "integrity check", upgraded.QueryRowContext(t.Context(), `PRAGMA integrity_check`).Scan(&integrity))
+	if integrity != "ok" {
+		t.Fatalf("PRAGMA integrity_check = %q, want ok", integrity)
+	}
 }

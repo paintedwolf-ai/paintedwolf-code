@@ -67,6 +67,15 @@ func (s *repository) scopeVariables(ctx context.Context, projectID, scope, chatS
 	return occupied, nil
 }
 
+// SetBaseEnvChecker configures an optional predicate reporting whether a
+// variable name is present in the host's base launch environment.
+func (s *Service) SetBaseEnvChecker(fn func(string) bool) {
+	if s == nil {
+		return
+	}
+	s.repository.baseEnvKey = fn
+}
+
 func (s *repository) resolveVariableForCreate(ctx context.Context, req PutRequest) (string, error) {
 	if isJarOrigin(req.Origin) {
 		return "", nil
@@ -76,7 +85,7 @@ func (s *repository) resolveVariableForCreate(ctx context.Context, req PutReques
 		return "", err
 	}
 	if req.Variable != "" {
-		if reason, holder, ok := secretmatch.ValidateSecretVariable(req.Variable); !ok {
+		if reason, holder, ok := secretmatch.ValidateSecretVariableWithBaseEnv(req.Variable, s.baseEnvKey); !ok {
 			return "", &VariableInvalidError{Variable: req.Variable, Reason: reason, Holder: holder}
 		}
 		if holderName, taken := occupied[req.Variable]; taken {
@@ -89,6 +98,9 @@ func (s *repository) resolveVariableForCreate(ctx context.Context, req PutReques
 		return req.Variable, nil
 	}
 	derived, _ := secretmatch.DeriveUniqueSecretVariableName(req.Name, func(cand string) bool {
+		if s.baseEnvKey != nil && s.baseEnvKey(cand) {
+			return true
+		}
 		_, taken := occupied[cand]
 		return taken
 	})
@@ -102,7 +114,7 @@ func (s *Service) CheckVariableAvailable(ctx context.Context, projectID, chatSes
 	if variable == "" {
 		return nil
 	}
-	if reason, holder, ok := secretmatch.ValidateSecretVariable(variable); !ok {
+	if reason, holder, ok := secretmatch.ValidateSecretVariableWithBaseEnv(variable, s.repository.baseEnvKey); !ok {
 		return &VariableInvalidError{Variable: variable, Reason: reason, Holder: holder}
 	}
 	scope = strings.TrimSpace(scope)
@@ -203,5 +215,13 @@ func isVariableUniqueConstraintError(err error) bool {
 		return false
 	}
 	msg := err.Error()
-	return strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "managed_secrets")
+	return strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "managed_secrets.variable")
+}
+
+func isOperationIDUniqueConstraintError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "managed_secrets.operation_id")
 }

@@ -23,6 +23,21 @@ func (e *Secrets) SetSecretResolver(resolver *secretcap.Service) {
 	e.secretResolver = resolver.Resolve
 }
 
+type secretBindingsContextKey struct{}
+
+// WithSecretBindings attaches a pre-fetched secret variable snapshot to ctx so
+// declaration validation and program execution observe a single consistent view.
+func WithSecretBindings(ctx context.Context, bindings map[string]string) context.Context {
+	return context.WithValue(ctx, secretBindingsContextKey{}, bindings)
+}
+
+// SecretBindingsFrom returns the pre-fetched secret variable snapshot attached
+// to ctx, if present.
+func SecretBindingsFrom(ctx context.Context) (map[string]string, bool) {
+	val, ok := ctx.Value(secretBindingsContextKey{}).(map[string]string)
+	return val, ok
+}
+
 // SecretBindings returns the chat's visible secret variable -> reference map.
 func (e *Secrets) SecretBindings(ctx context.Context, projectID, chatSessionID string) (map[string]string, error) {
 	if e == nil || e.secretService == nil || strings.TrimSpace(projectID) == "" {

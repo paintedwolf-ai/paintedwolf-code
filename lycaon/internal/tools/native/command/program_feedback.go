@@ -114,24 +114,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 	}
 
 	reject := toolrejection.AsToolReject(rejection.cause)
-	if run.tc.Source.AskMode && reject != nil {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
-		if _, ok := reject.Data[commandsurface.RejectSessionMode]; !ok {
-			reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAsk)
-		}
-		if run.sessions != nil {
-			sessionID := run.tc.ChatSessionID()
-			if sessionID == "" {
-				sessionID = run.tc.Identity.SessionID
-			}
-			if sess, sessErr := run.sessions.Get(ctx, sessionID); sessErr == nil && sess != nil && sess.Mode == api.SessionModeAgent {
-				reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-				reject.Data["mode_denied"] = true
-			}
-		}
-	}
+	annotateAskModeReject(ctx, run, reject)
 	enrichProgramReject(reject, rejection.operation.Command(), rejection.operation.Invocation().Span)
 	annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span, run.commands)
 	annotateLiveSecretVariables(ctx, reject, run)
@@ -163,6 +146,29 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		rendered = toolrejection.RenderReject(prepared.Rejection, nil)
 	}
 	return &ProgramRefusal{Code: reject.Code, Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
+}
+
+func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrejection.ToolReject) {
+	if !run.tc.Source.AskMode || reject == nil {
+		return
+	}
+	if reject.Data == nil {
+		reject.Data = map[string]any{}
+	}
+	if _, ok := reject.Data[commandsurface.RejectSessionMode]; !ok {
+		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAsk)
+	}
+	if run.sessions == nil {
+		return
+	}
+	sessionID := run.tc.ChatSessionID()
+	if sessionID == "" {
+		sessionID = run.tc.Identity.SessionID
+	}
+	if sess, sessErr := run.sessions.Get(ctx, sessionID); sessErr == nil && sess != nil && sess.Mode == api.SessionModeAgent {
+		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
+		reject.Data["mode_denied"] = true
+	}
 }
 
 func annotateLiveSecretVariables(ctx context.Context, reject *toolrejection.ToolReject, run *programRun) {

@@ -48,13 +48,16 @@ func TestSecretUnsetCredential_Card04(t *testing.T) {
 		}
 	})
 
-	t.Run("header_and_external_env_unset_refused", func(t *testing.T) {
+	t.Run("header_and_external_env_and_flag_unset_refused", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string
 			cmd  func(target string) string
 		}{
 			{"curl_header", func(target string) string { return `curl -s -H "Authorization: Bearer $NOPE" ` + target + "/" }},
+			{"curl_dynamic_flag", func(target string) string { return `FLAG=-u; curl -s "$FLAG" "admin:$NOPE" ` + target + "/" }},
 			{"external_env", func(_ string) string { return `TOKEN="$NOPE" /bin/sh -c 'exit 0'` }},
+			{"external_flag_separate", func(_ string) string { return `external -- /bin/sh -c 'exit 0' --api-token "$NOPE"` }},
+			{"external_flag_attached", func(_ string) string { return `external -- /bin/sh -c 'exit 0' --api-token="$NOPE"` }},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				res, _ := runWithCreatedSecret(t, "Grafana admin password", "GRAFANA_PASS", secretcap.ScopeChat, func(_ secretcap.Metadata, target string, _ *secretSinkRun) []wiring.CitableStep {
@@ -70,19 +73,29 @@ func TestSecretUnsetCredential_Card04(t *testing.T) {
 		}
 	})
 
-	t.Run("non_credential_unset_and_explicit_empty_string_allowed", func(t *testing.T) {
+	t.Run("non_credential_unset_prefix_control_default_and_explicit_empty_allowed", func(t *testing.T) {
 		res, _ := runWithCreatedSecret(t, "Grafana admin password", "GRAFANA_PASS", secretcap.ScopeChat, func(_ secretcap.Metadata, target string, _ *secretSinkRun) []wiring.CitableStep {
 			return []wiring.CitableStep{
 				{Tool: "command", Args: map[string]any{"command": `echo "$UNSET"`}},
+				{Tool: "command", Args: map[string]any{"command": `X=one printf '%s' "$X"`}},
 				{Tool: "command", Args: map[string]any{"command": `curl -s "` + target + `/$UNSET"`}},
 				{Tool: "command", Args: map[string]any{"command": `P=""; curl -s -u "admin:$P" ` + target + "/"}},
+				{Tool: "command", Args: map[string]any{"command": `curl -s -u "admin:${NOPE:-fallback}" ` + target + "/"}},
 			}
 		})
-		if len(res.seen) != 2 {
-			t.Fatalf("expected 2 requests (URL unset + explicit empty P), got %d (%q)", len(res.seen), res.seen)
+		for i, txt := range res.toolText {
+			if strings.Contains(txt, "SECRET_VARIABLE_UNSET") {
+				t.Fatalf("step %d unexpectedly got SECRET_VARIABLE_UNSET: %q", i, txt)
+			}
+		}
+		if len(res.seen) != 3 {
+			t.Fatalf("expected 3 requests (URL unset + explicit empty P + parameter default), got %d (%q)", len(res.seen), res.seen)
 		}
 		if res.seen[1] != "Basic(decoded) admin:" {
 			t.Fatalf("explicit empty password = %q, want Basic(decoded) admin:", res.seen[1])
+		}
+		if res.seen[2] != "Basic(decoded) admin:fallback" {
+			t.Fatalf("parameter default password = %q, want Basic(decoded) admin:fallback", res.seen[2])
 		}
 	})
 }

@@ -23,6 +23,7 @@ type repository struct {
 	values                 vaultValues
 	remember               RememberFunc
 	now                    func() time.Time
+	baseEnvKey             func(string) bool
 	onScreeningInvalidated []func(context.Context, string)
 }
 

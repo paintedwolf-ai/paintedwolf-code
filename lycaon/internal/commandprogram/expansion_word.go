@@ -18,6 +18,7 @@ type expansionPiece struct {
 	text   string
 	quoted bool
 	subst  *ProcessSubstitution
+	unset  *UnsetExpansion
 }
 
 // pieceBytes conservatively covers one piece record and its slice growth.
@@ -206,6 +207,13 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 	}
 	if err := r.unbound(part); err != nil {
 		return err
+	}
+	if part.Index == nil && part.Subscript == "" && !part.Length && part.Slice == nil && VariableName(part.Name) {
+		if _, set := r.scope.Variable(part.Name); !set {
+			if err := r.assembly.recordUnset(part.Name, part.Span); err != nil {
+				return err
+			}
+		}
 	}
 	value, err := r.resolveParameterValue(part)
 	if err != nil {

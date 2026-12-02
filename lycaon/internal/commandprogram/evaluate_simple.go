@@ -163,146 +163,128 @@ func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c comman
 	if fn, ok := f.state.functions[fields[0].Value]; ok {
 		return signal{}, f.call(ctx, s, fn, fields, assigns)
 	}
-	if err := f.checkUnsetCredentialSlots(s, c, fields); err != nil {
-		return signal{}, err
-	}
 	return signal{}, f.dispatch(ctx, s, fields, assigns)
 }
 
-func (f *frame) checkUnsetCredentialSlots(s commandsurface.Statement, c commandsurface.SimpleCommand, fields Fields) error {
-	// 1. Refuse a prefix assignment whose name the same command's words expand while unset.
-	if len(c.Assignments) > 0 && len(c.Words) > 0 {
-		prefixNames := make(map[string]bool, len(c.Assignments))
-		for _, a := range c.Assignments {
-			if a.Name != "" {
-				prefixNames[a.Name] = true
-			}
-		}
-		for _, w := range c.Words {
-			if name, span, ok := firstUnsetWordVariable(f, w, prefixNames); ok {
-				return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
-					Code:                   codeSecretVariableUnset,
-					Span:                   span,
-					Expected:               "a bound variable (prefix assignments do not apply to this command's own words)",
-					UnsetVariable:          name,
-					PrefixAssignmentUnseen: true,
-				})
-			}
+func isCredentialOptionValueRole(role string) bool {
+	switch role {
+	case "credentials", "header", "body", "data", "part", "cookie":
+		return true
+	}
+	return false
+}
+
+func prefixAssignmentNames(assigns []assignment) map[string]bool {
+	if len(assigns) == 0 {
+		return nil
+	}
+	names := make(map[string]bool, len(assigns))
+	for _, a := range assigns {
+		if a.name != "" {
+			names[a.name] = true
 		}
 	}
-	// 2. For native curl, refuse unset variables in credential-bearing option values.
-	if len(fields) > 0 && fields[0].Value == "curl" {
-		if name, span, ok := firstUnsetCurlCredential(f, c.Words[1:]); ok {
-			return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
-				Code:          codeSecretVariableUnset,
-				Span:          span,
-				Expected:      "a bound secret variable in a credential slot",
-				UnsetVariable: name,
-			})
-		}
+	return names
+}
+
+func refuseUnsetCredential(f *frame, s commandsurface.Statement, u UnsetExpansion, prefixNames map[string]bool, expected string) error {
+	prefixUnseen := prefixNames[u.Name]
+	if prefixUnseen {
+		expected = "a bound variable (prefix assignments do not apply to this command's own words)"
 	}
-	// 3. For an external process (or any command with a catalogued credential env assignment),
-	// refuse an unset variable expanded into a credential environment slot.
-	if len(c.Assignments) > 0 && f.e.ports.CredentialEnvKey != nil {
-		for _, a := range c.Assignments {
-			if !f.e.ports.CredentialEnvKey(a.Name) {
-				continue
-			}
-			if name, span, ok := firstUnsetWordVariable(f, a.Value, nil); ok {
-				return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
-					Code:          codeSecretVariableUnset,
-					Span:          span,
-					Expected:      "a bound secret variable in a credential environment slot",
-					UnsetVariable: name,
-				})
+	return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
+		Code:                   codeSecretVariableUnset,
+		Span:                   u.Span,
+		Expected:               expected,
+		UnsetVariable:          u.Name,
+		PrefixAssignmentUnseen: prefixUnseen,
+	})
+}
+
+func checkUnsetCredentialEnvAssignments(f *frame, s commandsurface.Statement, assigns []assignment, prefixNames map[string]bool) error {
+	if len(assigns) == 0 || f.e.ports.CredentialEnvKey == nil {
+		return nil
+	}
+	for _, a := range assigns {
+		if !f.e.ports.CredentialEnvKey(a.name) || len(a.unset) == 0 {
+			continue
+		}
+		return refuseUnsetCredential(f, s, a.unset[0], prefixNames, "a bound secret variable in a credential environment slot")
+	}
+	return nil
+}
+
+func checkUnsetNativeCredentialSlots(f *frame, s commandsurface.Statement, bound BoundArgv, assigns []assignment) error {
+	prefixNames := prefixAssignmentNames(assigns)
+	if err := checkUnsetCredentialEnvAssignments(f, s, assigns, prefixNames); err != nil {
+		return err
+	}
+	for _, item := range bound.Items {
+		if item.Option == nil || !isCredentialOptionValueRole(item.Option.ValueRole) {
+			continue
+		}
+		for _, val := range item.Option.Values {
+			if unset := val.UnsetExpansions(); len(unset) > 0 {
+				return refuseUnsetCredential(f, s, unset[0], prefixNames, "a bound secret variable in a credential slot")
 			}
 		}
 	}
 	return nil
 }
 
-func firstUnsetCurlCredential(f *frame, words []commandsurface.DeferredWord) (string, toolcontract.SourceSpan, bool) {
-	expectValue := false
-	for _, w := range words {
-		if expectValue {
-			expectValue = false
-			if name, span, ok := firstUnsetWordVariable(f, w, nil); ok {
-				return name, span, true
+func checkUnsetExternalCredentialSlots(f *frame, s commandsurface.Statement, fields Fields, assigns []assignment) error {
+	prefixNames := prefixAssignmentNames(assigns)
+	if err := checkUnsetCredentialEnvAssignments(f, s, assigns, prefixNames); err != nil {
+		return err
+	}
+	if len(fields) <= 1 {
+		return nil
+	}
+	args := fields[1:]
+	if len(fields) >= 2 && fields[0].Value == "external" && fields[1].Value == "--" {
+		args = fields[2:]
+		if len(args) > 0 {
+			args = args[1:]
+		}
+	}
+	for i := 0; i < len(args); i++ {
+		field := args[i]
+		val := field.Value
+		if eq := strings.IndexByte(val, '='); eq > 0 && !strings.HasPrefix(val, "-") {
+			key := val[:eq]
+			if f.e.ports.CredentialEnvKey != nil && f.e.ports.CredentialEnvKey(key) {
+				for _, u := range field.UnsetExpansions() {
+					if u.Offset >= eq+1 {
+						return refuseUnsetCredential(f, s, u, prefixNames, "a bound secret variable in a credential environment slot")
+					}
+				}
 			}
 			continue
 		}
-		lit, isLit := staticLeadingLiteral(w)
-		if !isLit || !strings.HasPrefix(lit, "-") {
+		if !strings.HasPrefix(val, "--") || val == "--" || f.e.ports.CredentialArgFlag == nil {
 			continue
 		}
-		if isCurlCredentialFlag(lit) {
-			expectValue = true
+		if eq := strings.IndexByte(val, '='); eq > 2 {
+			if f.e.ports.CredentialArgFlag(val[2:eq]) {
+				for _, u := range field.UnsetExpansions() {
+					if u.Offset >= eq+1 {
+						return refuseUnsetCredential(f, s, u, prefixNames, "a bound secret variable in a credential argument slot")
+					}
+				}
+			}
 			continue
 		}
-		if hasAttachedCurlCredentialFlag(lit) {
-			if name, span, ok := firstUnsetWordVariable(f, w, nil); ok {
-				return name, span, true
+		if !f.e.ports.CredentialArgFlag(val[2:]) {
+			continue
+		}
+		if i+1 < len(args) && !strings.HasPrefix(args[i+1].Value, "--") {
+			i++
+			if unset := args[i].UnsetExpansions(); len(unset) > 0 {
+				return refuseUnsetCredential(f, s, unset[0], prefixNames, "a bound secret variable in a credential argument slot")
 			}
 		}
 	}
-	return "", toolcontract.SourceSpan{}, false
-}
-
-func isCurlCredentialFlag(flag string) bool {
-	switch flag {
-	case "-u", "--user", "-H", "--header", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "--json", "--pass":
-		return true
-	}
-	return false
-}
-
-func hasAttachedCurlCredentialFlag(word string) bool {
-	for _, prefix := range []string{"-u", "--user=", "-H", "--header=", "-d", "--data=", "--data-raw=", "--data-binary=", "--data-urlencode=", "-F", "--form=", "--json=", "--pass="} {
-		if strings.HasPrefix(word, prefix) && len(word) > len(prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func staticLeadingLiteral(w commandsurface.DeferredWord) (string, bool) {
-	if len(w.Parts) == 0 {
-		return "", false
-	}
-	if lit, ok := w.Parts[0].(commandsurface.LiteralPart); ok {
-		return lit.Value, true
-	}
-	return "", false
-}
-
-func firstUnsetWordVariable(f *frame, w commandsurface.DeferredWord, only map[string]bool) (string, toolcontract.SourceSpan, bool) {
-	var checkParts func(parts []commandsurface.WordNode) (string, toolcontract.SourceSpan, bool)
-	checkParts = func(parts []commandsurface.WordNode) (string, toolcontract.SourceSpan, bool) {
-		for _, p := range parts {
-			switch typed := p.(type) {
-			case commandsurface.DoubleQuotedPart:
-				if name, span, ok := checkParts(typed.Parts); ok {
-					return name, span, true
-				}
-			case commandsurface.ParameterPart:
-				if !VariableName(typed.Name) {
-					continue
-				}
-				if only != nil && !only[typed.Name] {
-					continue
-				}
-				switch strings.TrimPrefix(typed.Operator, ":") {
-				case "-", "=", "+":
-					continue
-				}
-				if _, set := f.Variable(typed.Name); !set {
-					return typed.Name, typed.Span, true
-				}
-			}
-		}
-		return "", toolcontract.SourceSpan{}, false
-	}
-	return checkParts(w.Parts)
+	return nil
 }
 
 func (f *frame) predicates() PredicateRuntime {
@@ -364,6 +346,21 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	if native {
 		operation = spec.Name
 	}
+	var bound BoundArgv
+	var bindErr error
+	if native {
+		bound, bindErr = f.e.ports.Binder.Bind(spec, fields)
+		if bindErr == nil && spec.Name != "external" {
+			if unsetErr := checkUnsetNativeCredentialSlots(f, s, bound, assigns); unsetErr != nil {
+				return unsetErr
+			}
+		}
+	}
+	if !native || spec.Name == "external" {
+		if unsetErr := checkUnsetExternalCredentialSlots(f, s, fields, assigns); unsetErr != nil {
+			return unsetErr
+		}
+	}
 	if err := f.e.charge(f, s.SyntaxLocation, "child_executions", 1); err != nil {
 		return err
 	}
@@ -372,21 +369,23 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		return err
 	}
 	var gap *toolcontract.NativeGap
-	if native {
-		if _, err := f.e.ports.Binder.Bind(spec, fields); err != nil {
-			var argv *ArgvError
-			if !errors.As(err, &argv) {
-				child.close(ctx)
-				return err
-			}
-			gap = f.nativeGap(ctx, spec, argv, fields, assigns)
-			if gap == nil {
-				f.hostRefusal(spec.Name, argv.Word, argv.Expected, argv.Code)
-				child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: argv.Code, EffectCertainty: toolcontract.NoEffect}, err)
-				refusal := f.refuse(s.SyntaxLocation, argv.Code, argv.Expected, err)
-				refusal.Command, refusal.Option, refusal.Form = spec.Name, argv.Word, spec.Argv
-				return refusal
-			}
+	if native && bindErr != nil {
+		var argv *ArgvError
+		if !errors.As(bindErr, &argv) {
+			child.close(ctx)
+			return bindErr
+		}
+		gap = f.nativeGap(ctx, spec, argv, fields, assigns)
+		if gap == nil {
+			f.hostRefusal(spec.Name, argv.Word, argv.Expected, argv.Code)
+			child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: argv.Code, EffectCertainty: toolcontract.NoEffect}, bindErr)
+			refusal := f.refuse(s.SyntaxLocation, argv.Code, argv.Expected, bindErr)
+			refusal.Command, refusal.Option, refusal.Form = spec.Name, argv.Word, spec.Argv
+			return refusal
+		}
+		if unsetErr := checkUnsetExternalCredentialSlots(f, s, fields, assigns); unsetErr != nil {
+			child.close(ctx)
+			return unsetErr
 		}
 	}
 	environment, releaseEnvironment, err := f.environment(ctx, assigns)

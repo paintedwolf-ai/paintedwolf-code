@@ -2734,7 +2734,7 @@
       "branch_instruction": "Do not retry the reference without a user-authorized deadline change",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference is past its agent-use deadline."
+      "summary": "{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a secret past its agent-use deadline.{% else %}The managed secret reference is past its agent-use deadline.{% endif %}"
     },
     "SECRET_REFERENCE_FAILED": {
       "branch_instruction": "Do not reveal or reconstruct the protected value",
@@ -2764,7 +2764,7 @@
       "branch_instruction": "Do not substitute a model-generated value",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference was not found."
+      "summary": "{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a secret reference that was not found.{% else %}The managed secret reference was not found.{% endif %}"
     },
     "SECRET_REFERENCE_OUTSIDE_SINK": {
       "branch_instruction": "Do not put a secret in a here-document, path, redirect, or non-consuming builtin",
@@ -2776,13 +2776,13 @@
       "branch_instruction": "Do not copy identifiers across chat or project boundaries",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference is outside this chat's scope."
+      "summary": "{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a secret reference outside this chat's scope.{% else %}The managed secret reference is outside this chat's scope.{% endif %}"
     },
     "SECRET_REFERENCE_REVOKED": {
       "branch_instruction": "Do not retry the revoked reference",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference is revoked."
+      "summary": "{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a revoked secret.{% else %}The managed secret reference is revoked.{% endif %}"
     },
     "SECRET_REFERENCE_UNAVAILABLE": {
       "branch_instruction": "Do not reveal or reconstruct the protected value",
@@ -2822,7 +2822,7 @@
     "SECRET_USE_WITHOUT_REFERENCE": {
       "category": "recoverable",
       "emit": "guard:secret",
-      "summary": "This invocation declares secret_use but passes no managed secret reference."
+      "summary": "This invocation declares secret_use but uses no secret variable or managed reference."
     },
     "SECRET_VALUE_OPAQUE": {
       "branch_instruction": "Do not measure, slice, compare, or split a secret variable",

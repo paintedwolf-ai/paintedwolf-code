@@ -29,6 +29,12 @@ func secretVariablesSource() []byte {
 	return out
 }
 
+// ProgressVerificationBaseline returns the sealed pre-feature main baseline
+// immediately preceding secret-variables.
+func ProgressVerificationBaseline() Baseline {
+	return Baseline{Revision: 5, Shape: progressVerificationShape}
+}
+
 // WithSecretVariables extends every registered format from the sealed
 // progress-verification main shape to the secret-variables shape without
 // altering historical Revision5 checksums or routes.

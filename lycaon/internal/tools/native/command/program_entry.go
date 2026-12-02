@@ -290,8 +290,8 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	var secretBindings map[string]string
-	if r.Executor != nil && r.Executor.Secrets != nil {
+	secretBindings, hasSnapshot := toolexecution.SecretBindingsFrom(ctx)
+	if !hasSnapshot && r.Executor != nil && r.Executor.Secrets != nil {
 		secretBindings, err = r.Executor.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
 		if err != nil {
 			return "", err
@@ -308,10 +308,11 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		Memory:         memory,
 		Clock:          r.clock(),
 		ResourceLimits: confineLimits{},
-		Environment:      run.baseEnv,
-		SecretBindings:   secretBindings,
-		CredentialEnvKey: defaultCredentialEnvKey,
-		ScratchDir:       tc.Host.SessionScratchDir,
+		Environment:       run.baseEnv,
+		SecretBindings:    secretBindings,
+		CredentialEnvKey:  defaultCredentialEnvKey,
+		CredentialArgFlag: defaultCredentialArgFlag,
+		ScratchDir:        tc.Host.SessionScratchDir,
 		Streams:        commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr},
 	}
 	// Evaluation writes its effects privately. They are merged into the call
@@ -339,6 +340,10 @@ var bundledCredentialInspector = sync.OnceValue(func() *secretmint.Inspector {
 
 func defaultCredentialEnvKey(key string) bool {
 	return bundledCredentialInspector().IsCredentialEnvKey(key)
+}
+
+func defaultCredentialArgFlag(name string) bool {
+	return bundledCredentialInspector().IsCredentialFlag(name)
 }
 
 func (o ProgramOwners) sourceCapture() commandprogram.SourceCapture {

@@ -261,6 +261,7 @@ func (f *frame) environment(ctx context.Context, prefix []assignment) ([]string,
 type assignment struct {
 	loc         commandsurface.SyntaxLocation
 	name, value string
+	unset       []UnsetExpansion
 	index       int64
 	hasIndex    bool
 	appendMode  bool
