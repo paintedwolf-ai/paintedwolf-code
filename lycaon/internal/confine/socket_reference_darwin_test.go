@@ -346,9 +346,9 @@ func TestDarwinOwnSocketsSameChatByReference(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(shortTempDir(t), "state"))
 
 	for _, tc := range []struct {
-		name         string
-		useScratch   bool
-		useEnv       bool
+		name          string
+		useScratch    bool
+		useEnv        bool
 		project, chat string
 	}{
 		{"session scratch arg", true, false, "proj-own-1", "chat-a"},
