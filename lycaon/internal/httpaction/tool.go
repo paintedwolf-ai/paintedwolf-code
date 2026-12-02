@@ -614,6 +614,9 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	var redirect *outboundhttp.RedirectError
 	if errors.As(err, &redirect) && len(redirect.Hops) > 0 {
 		data["redirects"] = redirectFacts(redirect.Hops)
+		if refs := redirect.Hops[len(redirect.Hops)-1].RedirectSecretReferences; len(refs) > 0 {
+			data["redirect_secret_references"] = refs
+		}
 	}
 	var oversized *outboundhttp.BodyTooLargeError
 	if errors.As(err, &oversized) {
@@ -638,6 +641,9 @@ func redirectFacts(hops []outboundhttp.Hop) []any {
 			"status":   h.Status,
 			"url":      h.URL,
 			"location": h.Location,
+		}
+		if len(h.RedirectSecretReferences) > 0 {
+			item["redirect_secret_references"] = h.RedirectSecretReferences
 		}
 		if h.Method != "" {
 			item["method"] = h.Method

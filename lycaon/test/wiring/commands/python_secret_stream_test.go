@@ -22,6 +22,7 @@ func TestPythonSplitsAndScreensEchoesAcrossResponses(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	ref := run.generatedReference(t, sess, secretcap.ScopeChat)
 	readFirst := make(chan struct{})
+	var acked atomic.Int32
 	var firstSent, lastSent atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -29,16 +30,19 @@ func TestPythonSplitsAndScreensEchoesAcrossResponses(t *testing.T) {
 			if r.Header.Get("X-Api-Key") != sinkSentinel {
 				t.Error("stream credential was not delivered")
 			}
-			// A new resolution made by a different request must also apply to a
-			// stream whose head and public prefix were already delivered.
-			_, _ = io.WriteString(w, "public\n")
-			w.(http.Flusher).Flush()
-			select {
-			case <-readFirst:
-			case <-r.Context().Done():
-				return
+			for i, line := range []string{"public", sinkSentinel, "complete"} {
+				_, _ = io.WriteString(w, line+"\n")
+				w.(http.Flusher).Flush()
+				if i == 2 {
+					break
+				}
+				time.Sleep(1200 * time.Millisecond)
+				if acked.Load() != int32(i+1) {
+					t.Error("next line became ready before the guest observed its predecessor")
+				}
 			}
-			_, _ = io.WriteString(w, sinkSentinel+"\n")
+		case "/line-read":
+			acked.Add(1)
 		case "/open":
 			_, _ = io.WriteString(w, "ready\n")
 			w.(http.Flusher).Flush()
@@ -98,7 +102,11 @@ for name in ["aa","aaa","aaaa"]:
     body=requests.get(u+"/basic",auth=(name,ref)).text
     assert body.startswith("Basic ") and ("***" in body or ref in body)
 r=requests.get(u+"/sse",headers={"X-Api-Key":ref},stream=True)
-assert list(r.iter_lines())==[b"public",ref.encode()]
+lines=r.iter_lines()
+for want in [b"public",ref.encode()]:
+    assert next(lines)==want
+    requests.get(u+"/line-read")
+assert list(lines)==[b"complete"]
 print("screen-complete")`
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": script, "args": []any{server.URL, ref}}}}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check managed response streams")

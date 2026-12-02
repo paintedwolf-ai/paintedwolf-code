@@ -159,8 +159,9 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 					rec.Redirects[n-1].StopCode = rec.StopCode
 				}
 			}
+			refs, _ := reject.Data["redirect_secret_references"].([]string)
 			position, _ := reject.Data["secret_request_position"].(string)
-			a.latch.Trigger(pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code, SecretRequestPosition: position})
+			a.latch.Trigger(pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopCode(reject.Code), Reason: reject.Code, SecretRequestPosition: position, RedirectSecretReferences: refs})
 		}
 		rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
 	}
@@ -174,7 +175,7 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 func (a *GuestHTTPAdapter) redirectHistory(hops []outboundhttp.Hop) []pythonadmission.HTTPRedirectHop {
 	var history []pythonadmission.HTTPRedirectHop
 	for _, hop := range hops {
-		history = append(history, pythonadmission.HTTPRedirectHop{FromURL: a.referenceURL(hop.URL), ToURL: a.referenceURL(hop.Location), StatusCode: hop.Status, Admitted: true})
+		history = append(history, pythonadmission.HTTPRedirectHop{RedirectSecretReferences: hop.RedirectSecretReferences, FromURL: a.referenceURL(hop.URL), ToURL: a.referenceURL(hop.Location), StatusCode: hop.Status, Admitted: true})
 	}
 	return history
 }
@@ -233,11 +234,7 @@ func (a *GuestHTTPAdapter) CloseAll(_ error) {
 }
 
 func evidenceURL(text string) string {
-	u, err := url.Parse(text)
-	if err != nil {
-		return ""
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
+	return outboundhttp.RecordURL(text)
 }
 
 func (a *GuestHTTPAdapter) evidenceRedirects(hops []outboundhttp.Hop) []pythonadmission.HTTPRedirectHop {
