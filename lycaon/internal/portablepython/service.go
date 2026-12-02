@@ -12,8 +12,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -166,9 +166,8 @@ type ServiceConfig struct {
 	ReceiptSink pythonevidence.ReceiptSink
 	// InlineBudgetBytes caps inline stdout/stderr returned to the caller (default 65536).
 	InlineBudgetBytes int
-	// DefaultHTTPClient optionally supplies the base *http.Client for host-mediated
-	// requests.Session traffic when ToolRequest.HTTPClient is nil.
-	DefaultHTTPClient *http.Client
+	// DefaultTLS supplies request-scoped trust for a test receiver.
+	DefaultTLS *outboundhttp.ClientTLS
 }
 
 // Service owns a verified, compiled Portable Python WASI runtime and
@@ -188,7 +187,7 @@ type Service struct {
 	streamPort      pythonevidence.RetainedStreamPort
 	receiptSink     pythonevidence.ReceiptSink
 	inlineBudget    int
-	httpClient      *http.Client
+	defaultTLS      *outboundhttp.ClientTLS
 	previewMu       sync.Mutex
 	activePreviews  map[string]*pythonadmission.PreviewListener
 	execSeq         atomic.Uint64
@@ -315,7 +314,7 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		streamPort:      cfg.StreamPort,
 		receiptSink:     cfg.ReceiptSink,
 		inlineBudget:    inlineBudget,
-		httpClient:      cfg.DefaultHTTPClient,
+		defaultTLS:      cfg.DefaultTLS,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
 	}, nil
 }
@@ -358,9 +357,8 @@ func (s *Service) ReceiptSink() pythonevidence.ReceiptSink { return s.receiptSin
 // SecretScreener returns the active secret screener used by this Service.
 func (s *Service) SecretScreener() pythonevidence.SecretScreener { return s.screener }
 
-// SetDefaultHTTPClient overrides the default *http.Client used when
-// ToolRequest.HTTPClient is nil (e.g., to trust a test TLS server CA).
-func (s *Service) SetDefaultHTTPClient(c *http.Client) { s.httpClient = c }
+// SetDefaultTLS supplies the roots used by the native client for test receivers.
+func (s *Service) SetDefaultTLS(material *outboundhttp.ClientTLS) { s.defaultTLS = material }
 
 // PackageHelp renders on-demand package discovery help from the verified manifest.
 func (s *Service) PackageHelp() string {
@@ -427,14 +425,6 @@ func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
 	return pl.Stop(ctx)
 }
 
-// HTTPRequestOptions configures host-mediated HTTP overrides for one ToolRequest.
-type HTTPRequestOptions struct {
-	Client             *http.Client
-	AllowPlainHTTP     bool
-	AllowLoopbackHTTP  bool
-	CredentialScreener pythonadmission.CredentialScreener
-}
-
 // AdmissionOptions configures optional per-invocation admission and evidence
 // overrides for one ToolRequest.
 type AdmissionOptions struct {
@@ -486,7 +476,7 @@ type ToolRequest struct {
 	Admission      AdmissionOptions
 
 	// Host-mediated HTTP configuration for requests.Session.
-	HTTP HTTPRequestOptions
+	HTTP pythonadmission.HTTPAuthority
 
 	Limits            pythonruntime.ResourceLimits
 	InlineBudgetBytes int
@@ -637,27 +627,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		}
 	}
 
-	// 3. Build per-invocation fail-closed HTTPTransport + GuestHTTPAdapter + WASI bridge.
-	credScreener := req.HTTP.CredentialScreener
-	if credScreener == nil {
-		credScreener = pythonadmission.StrictCredentialScreener()
+	if req.HTTP.TLS == nil {
+		req.HTTP.TLS = s.defaultTLS
 	}
-	httpClient := req.HTTP.Client
-	if httpClient == nil {
-		httpClient = s.httpClient
-	}
-	httpTransport := pythonadmission.NewHTTPTransport(pythonadmission.HTTPTransportConfig{
-		ExecutionID:        execID,
-		CallID:             req.CallID,
-		Observer:           observer,
-		Client:             httpClient,
-		AllowPlainHTTP:     req.HTTP.AllowPlainHTTP,
-		AllowLoopbackHTTP:  req.HTTP.AllowLoopbackHTTP,
-		CredentialScreener: credScreener,
-		Clock:              s.clock,
-		Evidence:           admEvidence,
-	})
-	guestHTTPAdapter := pythonadmission.NewGuestHTTPAdapter(httpTransport)
+	guestHTTPAdapter := pythonadmission.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
 
 	guestCWD := pythonruntime.DefaultGuestWorkspaceMount

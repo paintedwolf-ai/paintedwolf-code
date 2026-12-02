@@ -37,7 +37,27 @@ func (e *Capabilities) preflightLoopbackConnectCapability(
 	if capReq == nil || capReq.LoopbackConnect == nil {
 		return nil, nil
 	}
-	ports := append([]uint16(nil), capReq.LoopbackConnect.Ports...)
+	return e.reviewLoopbackPorts(ctx, tool, args, tc, capReq.LoopbackConnect.Ports)
+}
+
+// ReviewHTTPPort applies native local-service review when a running guest
+// prepares its request. Only this request inherits the returned port authority.
+func (e *Capabilities) ReviewHTTPPort(ctx context.Context, tc tools.ToolContext, args map[string]any, port uint16) (tools.ToolContext, error) {
+	tc.Invocation.Contract.SecretReferenceSurface = toolcontract.SecretSurfaceHTTPRequest
+	result, err := e.reviewLoopbackPorts(ctx, "http_request", args, tc, []uint16{port})
+	if err != nil {
+		return tc, err
+	}
+	if result.RequiresOwnedListener {
+		tc.Local.OwnedLoopbackPorts = append(append([]uint16(nil), tc.Local.OwnedLoopbackPorts...), port)
+	} else {
+		tc.Local.LoopbackConnectGranted = true
+		tc.Local.LoopbackConnectPorts = append(append([]uint16(nil), tc.Local.LoopbackConnectPorts...), port)
+	}
+	return tc, nil
+}
+
+func (e *Capabilities) reviewLoopbackPorts(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, ports []uint16) (*tools.LoopbackConnectResult, error) {
 	if tc.Effects.Secrets.LocalConnectionsCovered(ports) {
 		return &tools.LoopbackConnectResult{Authorized: true, Ports: ports}, nil
 	}
