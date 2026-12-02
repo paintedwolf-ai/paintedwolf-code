@@ -23,8 +23,7 @@ var portablePython = []invariants.Invariant{
 		//   - internal/portablepython.(*httpBridgeFile).Read / Seek
 		//   - internal/pythonadmission.(*GuestHTTPAdapter).HandleJSON / ReadStreamChunk
 		// Approved door (traversal stops here):
-		//   - internal/pythonadmission.(*HTTPTransport).Do
-		//   - internal/pythonadmission.NewHTTPTransport
+		//   - internal/httpaction.Perform
 		// Staging artifact fetch (pythonruntime.FetchEngineArtifact, image_stage)
 		// is unreachable from guest dispatch and therefore passes cleanly.
 		Name: "portable-python-guest-http-uses-mediated-bridge",
@@ -32,7 +31,7 @@ var portablePython = []invariants.Invariant{
 			invariants.Func("internal/portablepython", "Service.ExecuteTool"),
 			invariants.Func("internal/portablepython", "NewGuestHTTPBridgeFS"),
 			invariants.Func("internal/pythonadmission", "GuestHTTPAdapter.HandleJSON"),
-			invariants.Func("internal/pythonadmission", "HTTPTransport.Do"),
+			invariants.Func("internal/httpaction", "Perform"),
 		},
 		Check: checkPortablePythonGuestHTTP,
 	},
@@ -106,10 +105,7 @@ func canonicalFuncSymbol(fn *types.Func) (pkgPath, recvType, name string) {
 
 func isApprovedGuestHTTPDoor(modulePath string, fn *types.Func) bool {
 	pkgPath, recv, name := canonicalFuncSymbol(fn)
-	if pkgPath != modulePath+"/internal/pythonadmission" {
-		return false
-	}
-	return (recv == "HTTPTransport" && name == "Do") || (recv == "" && name == "NewHTTPTransport")
+	return pkgPath == modulePath+"/internal/httpaction" && recv == "" && name == "Perform"
 }
 
 func rawGuestHTTPBypassReason(fn *types.Func) string {
@@ -118,25 +114,25 @@ func rawGuestHTTPBypassReason(fn *types.Func) string {
 	case "net/http":
 		switch {
 		case recv == "" && (name == "Get" || name == "Post" || name == "PostForm" || name == "Head"):
-			return "calls net/http." + name + " bypassing pythonadmission.HTTPTransport.Do"
+			return "calls net/http." + name + " bypassing httpaction.Perform"
 		case recv == "Client" && (name == "Do" || name == "Get" || name == "Post" || name == "PostForm" || name == "Head"):
-			return "calls (*net/http.Client)." + name + " bypassing pythonadmission.HTTPTransport.Do"
+			return "calls (*net/http.Client)." + name + " bypassing httpaction.Perform"
 		case (recv == "Transport" || recv == "RoundTripper") && name == "RoundTrip":
-			return "calls net/http." + recv + ".RoundTrip bypassing pythonadmission.HTTPTransport.Do"
+			return "calls net/http." + recv + ".RoundTrip bypassing httpaction.Perform"
 		}
 	case "net":
 		switch {
 		case recv == "" && (name == "Dial" || name == "DialTimeout" || name == "DialIP" || name == "DialTCP" || name == "DialUDP" || name == "DialUnix"):
-			return "calls net." + name + " bypassing pythonadmission.HTTPTransport.Do"
+			return "calls net." + name + " bypassing httpaction.Perform"
 		case recv == "Dialer" && (name == "Dial" || name == "DialContext"):
-			return "calls (*net.Dialer)." + name + " bypassing pythonadmission.HTTPTransport.Do"
+			return "calls (*net.Dialer)." + name + " bypassing httpaction.Perform"
 		}
 	case "crypto/tls":
 		switch {
 		case recv == "" && (name == "Dial" || name == "DialWithDialer"):
-			return "calls crypto/tls." + name + " bypassing pythonadmission.HTTPTransport.Do"
+			return "calls crypto/tls." + name + " bypassing httpaction.Perform"
 		case recv == "Dialer" && (name == "Dial" || name == "DialContext"):
-			return "calls (*crypto/tls.Dialer)." + name + " bypassing pythonadmission.HTTPTransport.Do"
+			return "calls (*crypto/tls.Dialer)." + name + " bypassing httpaction.Perform"
 		}
 	}
 	return ""
@@ -340,7 +336,7 @@ func checkPortablePythonGuestHTTP(r *invariants.Run) {
 			case *ast.SelectorExpr:
 				if obj, ok := body.pkg.Info.Uses[node.Sel].(*types.Var); ok && obj != nil && obj.Pkg() != nil {
 					if obj.Pkg().Path() == "net/http" && (obj.Name() == "DefaultClient" || obj.Name() == "DefaultTransport") {
-						r.ReportAt(node.Pos(), "%s: references net/http.%s bypassing pythonadmission.HTTPTransport.Do", cur.FullName(), obj.Name())
+						r.ReportAt(node.Pos(), "%s: references net/http.%s bypassing httpaction.Perform", cur.FullName(), obj.Name())
 					}
 				}
 			}
@@ -369,7 +365,7 @@ func checkIndirectRawHTTPCall(pkg *invariants.TypedPackage, call *ast.CallExpr) 
 	pkgPath := named.Obj().Pkg().Path()
 	typeName := named.Obj().Name()
 	if pkgPath == "net/http" && (typeName == "RoundTripper" || typeName == "Transport") && sel.Sel.Name == "RoundTrip" {
-		return "calls net/http." + typeName + ".RoundTrip bypassing pythonadmission.HTTPTransport.Do"
+		return "calls net/http." + typeName + ".RoundTrip bypassing httpaction.Perform"
 	}
 	return ""
 }

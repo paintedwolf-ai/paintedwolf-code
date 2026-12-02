@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/pythonadmission/pyhttpfixture"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -73,7 +74,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 	rt.Host.Executor = toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(rt.Host.Boundary), rt.Host.Registry, "implement")
 	installPythonStopPlane(t, rt)
 	srv, listener := newCountingTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
-	svc.SetDefaultHTTPClient(srv.Client())
+	svc.SetDefaultTLS(pyhttpfixture.Authority(t, srv).TLS)
 	root := t.TempDir()
 	path := filepath.Join(root, "shared.txt")
 	testutil.FailErr(t, "seed input", os.WriteFile(path, []byte("original"), 0600))

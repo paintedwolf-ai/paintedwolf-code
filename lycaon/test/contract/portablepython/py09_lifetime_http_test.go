@@ -3,6 +3,7 @@ package portablepython
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/pythonadmission/pyhttpfixture"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -279,8 +280,8 @@ func TestPY09_UncertainHTTPSPostAbruptCloseAndReceiptRecovery(t *testing.T) {
 	contractcheck.FailErr(t, "create FileReceiptStore", err)
 
 	svc := newPY09NativeService(t, portablepython.ServiceConfig{
-		ReceiptSink:       receiptStore,
-		DefaultHTTPClient: tlsSrv.Client(),
+		ReceiptSink: receiptStore,
+		DefaultTLS:  pyhttpfixture.Authority(t, tlsSrv).TLS,
 	})
 	defer func() { _ = svc.Close(ctx) }()
 
@@ -309,11 +310,8 @@ print("UNEXPECTED_SUCCESS", r.status_code)
 		Surface:   "implement_investigate",
 		Roots:     roots,
 		Policy:    allowPostPolicy,
-		HTTP: portablepython.HTTPRequestOptions{
-			Client:            tlsSrv.Client(),
-			AllowLoopbackHTTP: true,
-		},
-		Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		HTTP:      pyhttpfixture.Authority(t, tlsSrv),
+		Limits:    pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	contractcheck.FailErr(t, "ExecuteTool uncertain HTTPS POST", err)
 
