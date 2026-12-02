@@ -1,9 +1,16 @@
 package commands
 
 import (
+	"bytes"
+	"encoding/json"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -15,24 +22,36 @@ import (
 )
 
 func TestPythonManagedRecipientReview(t *testing.T) {
-	for _, row := range []struct {
-		name   string
-		revoke bool
-	}{{"granted", false}, {"revoked", true}} {
-		t.Run(row.name, func(t *testing.T) { checkManagedRecipientReview(t, row.revoke) })
+	for _, frontend := range []string{"python", "curl"} {
+		for _, mode := range []string{"granted", "silent"} {
+			t.Run(frontend+"/"+mode, func(t *testing.T) { checkManagedRecipientReview(t, frontend, mode) })
+		}
 	}
+	t.Run("revoked", func(t *testing.T) { checkManagedRecipientReview(t, "python", "revoked") })
 }
 
-func checkManagedRecipientReview(t *testing.T, revoke bool) {
+func checkManagedRecipientReview(t *testing.T, frontend, mode string) {
 	t.Helper()
 	run, sess := newSecretSinkRun(t)
-	ref := run.generatedReference(t, sess, secretcap.ScopeProject)
+	scope := secretcap.ScopeProject
+	if mode == "silent" {
+		scope = secretcap.ScopeChat
+	}
+	ref := run.generatedReference(t, sess, scope)
 	var received atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { received.Add(1) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") == sinkSentinel {
+			received.Add(1)
+		}
+		_, _ = io.WriteString(w, "recipient-approved")
+	}))
 	defer server.Close()
 	grantPythonReceiver(t, run, server)
-	code := "import requests\nrequests.get(" + strconv.Quote(server.URL) + ",headers={'X-Api-Key':" + strconv.Quote(ref) + "})\nprint('recipient-approved')"
+	code := "import requests\nrequests.get(" + strconv.Quote(server.URL+"/resource") + ",headers={'X-Api-Key':" + strconv.Quote(ref) + "})\nprint('recipient-approved')"
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}}
+	if frontend == "curl" {
+		run.script.Steps = []wiring.CitableStep{{Command: "curl -s -H 'X-Api-Key: " + ref + "' " + server.URL + "/resource"}}
+	}
 	done := make(chan error, 1)
 	go func() {
 		_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "review the recipient")
@@ -60,7 +79,7 @@ func checkManagedRecipientReview(t *testing.T, revoke bool) {
 			choice := card.ToolApproval.Plan.RecommendedOptionID
 			for _, option := range card.ToolApproval.Plan.Options {
 				if option.ID == "send_unchanged" {
-					if revoke {
+					if mode == "revoked" {
 						_, err := svc.RevokeByAgent(t.Context(), sess.ProjectID, run.session, ref)
 						testutil.FailErr(t, "revoke during approval", err)
 					}
@@ -74,17 +93,44 @@ func checkManagedRecipientReview(t *testing.T, revoke bool) {
 		return false
 	})
 	marker := "recipient-approved"
-	if revoke {
+	if mode == "revoked" {
 		marker = "SECRET_REFERENCE_REVOKED"
 	}
-	assertPythonContainment(t, run, sinkSentinel, marker)
+	if frontend == "python" {
+		assertPythonContainment(t, run, sinkSentinel, marker)
+	} else {
+		messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
+		testutil.FailErr(t, "read command transcript", err)
+		var text bytes.Buffer
+		for _, msg := range messages {
+			text.WriteString(msg.Content)
+			text.WriteByte(0)
+		}
+		checkGuestLifecycleSweep(t, sinkSentinel, marker, text.Bytes())
+	}
 	history, err := svc.Uses(t.Context(), sess.ProjectID, ref, 0)
 	testutil.FailErr(t, "read withheld delivery", err)
-	if !reviewed || len(history.Items) != 1 {
+	if reviewed != (mode != "silent") || len(history.Items) != 1 {
 		t.Fatal("expected one reviewed recipient")
 	}
 	item := history.Items[0]
-	if !revoke {
+	if mode == "silent" {
+		if item.Outcome != secretcap.UseResolved || item.Delivery != secretcap.DeliveryHandedOff || received.Load() != 1 || len(item.Recipients) != 0 {
+			t.Fatal("silent release requires one delivery and no reviewed recipient")
+		}
+		if frontend == "python" {
+			checkRecipientAdmission(t, server.URL)
+		} else {
+			var n int
+			err := run.h.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM authz_events WHERE session_id=? AND action='secret_chat_local_release' AND instr(detail_json,?)>0", run.session, server.URL).Scan(&n)
+			testutil.FailErr(t, "read silent release evidence", err)
+			if n == 0 {
+				t.Fatal("native release evidence lacks its destination")
+			}
+		}
+		return
+	}
+	if mode != "revoked" {
 		if item.Outcome != secretcap.UseResolved || item.Delivery != secretcap.DeliveryHandedOff || received.Load() != 1 || len(item.Recipients) != 1 || item.Recipients[0].Label != server.URL {
 			t.Fatalf("approved delivery has %d recipient labels and %d requests", len(item.Recipients), received.Load())
 		}
@@ -93,6 +139,21 @@ func checkManagedRecipientReview(t *testing.T, revoke bool) {
 	if received.Load() != 0 || item.Delivery != secretcap.DeliveryWithheld {
 		t.Fatal("recipient approval did not revalidate the reference before delivery")
 	}
+}
+
+func checkRecipientAdmission(t *testing.T, origin string) {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(os.Getenv("LYCAON_CONFIG_DIR"), "portable-python", "receipts", "admissions.jsonl"))
+	testutil.FailErr(t, "read Python admission evidence", err)
+	for _, line := range bytes.Split(bytes.TrimSpace(body), []byte{'\n'}) {
+		var row pythonevidence.LedgerAdmission
+		testutil.FailErr(t, "decode admission", json.Unmarshal(line, &row))
+		target := row.Record.Target
+		if row.Record.Operation == "http.request" && target.RootID == strings.TrimPrefix(origin, "http://") && target.RelPath == "/resource" {
+			return
+		}
+	}
+	t.Fatal("Python admission evidence lacks its destination")
 }
 
 func TestPythonManagedDeliveryBeforeBody(t *testing.T) {
