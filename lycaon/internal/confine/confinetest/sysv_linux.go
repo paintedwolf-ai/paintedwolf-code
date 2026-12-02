@@ -16,8 +16,8 @@ type linuxSembuf struct {
 	Flg int16
 }
 
-func sysvCall(call, id, arg, flags, data uintptr) (int, error) {
-	r, _, errno := unix.Syscall6(call, id, arg, flags, data, 0, 0)
+func sysvCall(call, id, arg, flags uintptr) (int, error) {
+	r, _, errno := unix.Syscall6(call, id, arg, flags, 0, 0, 0)
 	if errno != 0 {
 		return -1, errno
 	}
@@ -57,23 +57,23 @@ func SysVShmRemove(id int) error {
 
 // SysVSemCreate creates a private mode-0600 single-semaphore SysV set.
 func SysVSemCreate() (int, error) {
-	return sysvCall(unix.SYS_SEMGET, unix.IPC_PRIVATE, 1, unix.IPC_CREAT|0o600, 0)
+	return sysvCall(unix.SYS_SEMGET, unix.IPC_PRIVATE, 1, unix.IPC_CREAT|0o600)
 }
 
 // SysVSemGetVal reads semaphore 0's value via GETVAL.
 func SysVSemGetVal(id int) (int, error) {
-	return sysvCall(unix.SYS_SEMCTL, uintptr(id), 0, linuxSemGetVal, 0)
+	return sysvCall(unix.SYS_SEMCTL, uintptr(id), 0, linuxSemGetVal)
 }
 
 // SysVSemAdd applies a signed delta to semaphore 0 via semop.
 func SysVSemAdd(id int, delta int16) error {
 	op := linuxSembuf{Num: 0, Op: delta, Flg: 0}
-	_, err := sysvCall(unix.SYS_SEMOP, uintptr(id), uintptr(unsafe.Pointer(&op)), 1, 0)
+	_, err := sysvCall(unix.SYS_SEMOP, uintptr(id), uintptr(unsafe.Pointer(&op)), 1)
 	return err
 }
 
 // SysVSemRemove removes a SysV semaphore set via IPC_RMID.
 func SysVSemRemove(id int) error {
-	_, err := sysvCall(unix.SYS_SEMCTL, uintptr(id), 0, unix.IPC_RMID, 0)
+	_, err := sysvCall(unix.SYS_SEMCTL, uintptr(id), 0, unix.IPC_RMID)
 	return err
 }
