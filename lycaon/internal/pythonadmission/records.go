@@ -43,20 +43,22 @@ type HTTPRedirectHop struct {
 
 // HTTPRecord captures one host-mediated HTTP request executed for requests.Session.
 type HTTPRecord struct {
-	ExecutionID    string            `json:"execution_id"`
-	OperationID    string            `json:"operation_id"`
-	CallID         string            `json:"call_id,omitempty"`
-	Method         string            `json:"method"`
-	URL            string            `json:"url"`
-	FinalURL       string            `json:"final_url,omitempty"`
-	Redirects      []HTTPRedirectHop `json:"redirects,omitempty"`
-	Status         int               `json:"status,omitempty"`
-	BytesSent      int64             `json:"bytes_sent,omitempty"`
-	BytesReceived  int64             `json:"bytes_received,omitempty"`
-	BodyComplete   bool              `json:"body_complete"`
-	PartialFailure bool              `json:"partial_failure,omitempty"`
-	Error          string            `json:"error,omitempty"`
-	RecordedAt     time.Time         `json:"recorded_at"`
+	Decision       pythonruntime.DecisionKind `json:"decision,omitempty"`
+	StopCode       pythonruntime.StopCode     `json:"stop_code,omitempty"`
+	ExecutionID    string                     `json:"execution_id"`
+	OperationID    string                     `json:"operation_id"`
+	CallID         string                     `json:"call_id,omitempty"`
+	Method         string                     `json:"method"`
+	URL            string                     `json:"url"`
+	FinalURL       string                     `json:"final_url,omitempty"`
+	Redirects      []HTTPRedirectHop          `json:"redirects,omitempty"`
+	Status         int                        `json:"status,omitempty"`
+	BytesSent      int64                      `json:"bytes_sent,omitempty"`
+	BytesReceived  int64                      `json:"bytes_received,omitempty"`
+	BodyComplete   bool                       `json:"body_complete"`
+	PartialFailure bool                       `json:"partial_failure,omitempty"`
+	Error          string                     `json:"error,omitempty"`
+	RecordedAt     time.Time                  `json:"recorded_at"`
 }
 
 // PreviewListenerRecord captures the lifecycle and identity of a supervised

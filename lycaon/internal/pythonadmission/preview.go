@@ -18,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
+var ErrMissingObserver = errors.New("operation observer is required")
+
 var (
 	// ErrMissingWorkspace is returned when StartPreviewListener is called without a WorkspaceAdapter.
 	ErrMissingWorkspace = errors.New("preview listener requires a WorkspaceAdapter (fail closed)")

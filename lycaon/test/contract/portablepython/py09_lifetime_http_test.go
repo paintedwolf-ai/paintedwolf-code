@@ -3,7 +3,7 @@ package portablepython
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/pythonadmission/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -281,7 +281,7 @@ func TestPY09_UncertainHTTPSPostAbruptCloseAndReceiptRecovery(t *testing.T) {
 
 	svc := newPY09NativeService(t, portablepython.ServiceConfig{
 		ReceiptSink: receiptStore,
-		DefaultTLS:  pyhttpfixture.Authority(t, tlsSrv).TLS,
+		DefaultTLS:  pyhttpfixture.TLS(tlsSrv),
 	})
 	defer func() { _ = svc.Close(ctx) }()
 

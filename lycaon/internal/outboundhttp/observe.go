@@ -35,6 +35,7 @@ type hopTracer struct {
 	tcpStart, tcpDone time.Time
 	tlsStart, tlsDone time.Time
 	reqSent           time.Time
+	wroteComplete     bool
 	ttfbTime          time.Time
 	remote            netip.AddrPort
 	sent              []Header
@@ -54,7 +55,12 @@ func newHopTracer(onConn func(local, remote netip.AddrPort), onGotConn func()) (
 		ConnectDone:       func(string, string, error) { first(&t.tcpDone) },
 		TLSHandshakeStart: func() { first(&t.tlsStart) },
 		TLSHandshakeDone:  func(tls.ConnectionState, error) { first(&t.tlsDone) },
-		WroteRequest:      func(httptrace.WroteRequestInfo) { first(&t.reqSent) },
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			first(&t.reqSent)
+			t.mu.Lock()
+			t.wroteComplete = info.Err == nil
+			t.mu.Unlock()
+		},
 		GotFirstResponseByte: func() {
 			first(&t.ttfbTime)
 		},
@@ -87,6 +93,15 @@ func newHopTracer(onConn func(local, remote netip.AddrPort), onGotConn func()) (
 		},
 	}
 	return t, trace
+}
+
+func (t *hopTracer) sentBodyBytes(size int) int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.wroteComplete {
+		return 0
+	}
+	return int64(size)
 }
 
 func (t *hopTracer) timing(ioStarted time.Time, dnsElapsed int64) *HopTiming {

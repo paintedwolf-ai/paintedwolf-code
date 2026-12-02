@@ -1,0 +1,168 @@
+package commands
+
+import (
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
+)
+
+// Q1/Q2: before unification the Python client delivered to an ungranted port,
+// required TLS on granted loopback, and refused ordinary Basic credentials.
+func TestPythonNativeHTTPPortReview(t *testing.T) {
+	for _, frontend := range []string{"python", "pytest", "curl"} {
+		for _, grant := range []string{"exact", "none", "other"} {
+			t.Run(frontend+"/"+grant, func(t *testing.T) {
+				run, _ := newSecretSinkRun(t)
+				svc := run.h.Commands.PortablePython()
+				if svc == nil {
+					t.Skip("staged portable Python is unavailable")
+				}
+				var mu sync.Mutex
+				hits := 0
+				receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					mu.Lock()
+					hits++
+					mu.Unlock()
+					io.WriteString(w, "reviewed")
+				}))
+				defer receiver.Close()
+				svc.SetDefaultTLS(pyhttpfixture.TLS(receiver))
+				run.seed(t, "ca.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: receiver.Certificate().Raw})))
+				port := receiver.Listener.Addr().(*net.TCPAddr).Port
+				switch grant {
+				case "other":
+					other := httptest.NewServer(http.NotFoundHandler())
+					defer other.Close()
+					port = other.Listener.Addr().(*net.TCPAddr).Port
+					fallthrough
+				case "exact":
+					if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{uint16(port)}, "review", "fixture", nil) {
+						t.Fatal("grant failed")
+					}
+				}
+				code := "import requests\nassert requests.get(" + strconv.Quote(receiver.URL) + ").text=='reviewed'\nprint('http-complete')"
+				step := wiring.CitableStep{Tool: "python", Args: map[string]any{"code": code}}
+				if frontend == "curl" {
+					step = wiring.CitableStep{Command: "curl -s --cacert ca.pem " + receiver.URL}
+				}
+				if frontend == "pytest" {
+					run.seed(t, "test_http.py", "def test_http():\n    "+strings.ReplaceAll(code, "\n", "\n    "))
+					step = wiring.CitableStep{Command: "pytest -s -q test_http.py"}
+				}
+				run.script.Steps = []wiring.CitableStep{step}
+				s := &commandProgramSession{h: run.h, dir: run.dir, session: run.session}
+				var opts []string
+				if grant != "exact" {
+					opts = []string{"decline"}
+				}
+				cards := promptAnsweringCards(t, s, "check loopback service", opts...)
+				mu.Lock()
+				got := hits
+				mu.Unlock()
+				if grant == "exact" {
+					if got != 1 {
+						t.Fatalf("received %d requests, want 1", got)
+					}
+					if frontend == "python" {
+						resp := lastPythonResponse(t, run)
+						if !resp.CleanCompletion || strings.TrimSpace(resp.Stdout) != "http-complete" {
+							t.Fatalf("Python exit=%d, stop=%v", resp.ExitCode, resp.Stop)
+						}
+					}
+				} else {
+					if got != 0 || len(cards) != 1 || cards[0].ToolApproval.Plan.Subject.Kind == "" {
+						t.Fatalf("hits=%d cards=%d", got, len(cards))
+					}
+					if frontend == "python" {
+						resp := lastPythonResponse(t, run)
+						if resp.Stop == nil || resp.Stop.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" {
+							t.Fatalf("wrong stop: %v", resp.Stop)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func lastPythonResponse(t *testing.T, run *secretSinkRun) portablepython.ToolResponse {
+	t.Helper()
+	messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
+	testutil.FailErr(t, "read transcript", err)
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role != wire.MessageRoleTool {
+			continue
+		}
+		body := messages[i].Content
+		if pos := strings.IndexByte(body, '{'); pos >= 0 {
+			var res portablepython.ToolResponse
+			if json.NewDecoder(strings.NewReader(body[pos:])).Decode(&res) == nil && res.ExecutionID != "" {
+				return res
+			}
+		}
+	}
+	t.Fatal("missing Python response")
+	return portablepython.ToolResponse{}
+}
+
+// V5/Q3: the host alone decides which redirects to follow. The old Python
+// client followed allow_redirects=False and replayed other origin headers.
+func TestPythonNativeHTTPRedirects(t *testing.T) {
+	for _, status := range []int{302, 307, 308} {
+		for _, follow := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d/follow=%v", status, follow), func(t *testing.T) {
+				run, _ := newSecretSinkRun(t)
+				if run.h.Commands.PortablePython() == nil {
+					t.Skip("staged portable Python is unavailable")
+				}
+				type observation struct{ method, header, body string }
+				observed := make(chan observation, 3)
+				to := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					b, _ := io.ReadAll(r.Body)
+					observed <- observation{r.Method, r.Header.Get("X-Api-Key"), string(b)}
+					io.WriteString(w, "arrived")
+				}))
+				defer to.Close()
+				from := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, to.URL+"/final", status) }))
+				defer from.Close()
+				ports := []uint16{uint16(from.Listener.Addr().(*net.TCPAddr).Port), uint16(to.Listener.Addr().(*net.TCPAddr).Port)}
+				if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, ports, "redirect", "fixture", nil) {
+					t.Fatal("grant failed")
+				}
+				code := fmt.Sprintf("import requests\nr=requests.post(%q,headers={'X-Api-Key':'fixture'},data='payload',allow_redirects=%s)\nprint(r.status_code,len(r.history))", from.URL, map[bool]string{true: "True", false: "False"}[follow])
+				run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}}
+				promptAnsweringCards(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir}, "check redirect")
+				res := lastPythonResponse(t, run)
+				if !follow {
+					if strings.TrimSpace(res.Stdout) != fmt.Sprintf("%d 0", status) || len(observed) != 0 {
+						t.Fatalf("unexpected redirect: exit=%d hits=%d", res.ExitCode, len(observed))
+					}
+					return
+				}
+				if status != 302 {
+					if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_FAILED" || len(observed) != 0 {
+						t.Fatalf("stop=%v hits=%d", res.Stop, len(observed))
+					}
+					return
+				}
+				if len(observed) != 1 || <-observed != (observation{method: "GET"}) || strings.TrimSpace(res.Stdout) != "200 1" {
+					t.Fatal("redirect failed to deliver one clean GET with one history entry")
+				}
+			})
+		}
+	}
+}

@@ -1,4 +1,4 @@
-package pythonadmission
+package pythonhttp
 
 import (
 	"encoding/base64"
