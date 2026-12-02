@@ -74,7 +74,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 	defer svc.Close(t.Context())
 	// Admit the outer tool with the stock profile. The native owner reviews
 	// the exact listener when the script reaches its POST.
-	gate := &heldPythonPort{ask: make(chan tools.LoopbackConnectAsk), answer: make(chan bool)}
+	gate := &heldPythonPort{ask: make(chan tools.LoopbackConnectAsk), answer: make(chan bool), cancel: make(chan struct{})}
 	rt.Host.Executor.Capabilities.SetLoopbackConnectGate(gate)
 	testutil.FailErr(t, "register native HTTP", rt.Host.RegisterHTTP(httpaction.Deps{Boundary: rt.Host.Boundary}))
 	rt.Host.Executor = toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(rt.Host.Boundary), rt.Host.Registry, "implement")
@@ -84,12 +84,15 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "shared.txt")
 	testutil.FailErr(t, "seed input", os.WriteFile(path, []byte("original"), 0600))
-	for _, kind := range []string{"decline", "conflict"} {
+	for _, kind := range []string{"decline", "cancel", "conflict"} {
 		t.Run(kind, func(t *testing.T) {
 			tc := workspaceTC("managed-held-python", "implement", "", root)
 			tc.Identity.ToolCallID = "managed-" + kind
 			tc.Turn.TurnOfferedToolNames = []string{"python"}
 			code := "import requests, sys; requests.post(sys.argv[1], data='reviewed')"
+			if kind == "cancel" {
+				code = "import requests,sys\ntry:\n requests.post(sys.argv[1],data='reviewed')\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
+			}
 			if kind == "conflict" {
 				code = "import requests,sys; assert open('shared.txt').read()=='original'; open('shared.txt','w').write('pending'); requests.post(sys.argv[1],data='reviewed')"
 			}
@@ -109,7 +112,9 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			if listener.accepts.Load() != 0 {
 				t.Fatal("request issued before approval")
 			}
-			if kind == "decline" {
+			if kind == "cancel" {
+				gate.cancel <- struct{}{}
+			} else if kind == "decline" {
 				gate.answer <- false
 			} else {
 				testutil.FailErr(t, "concurrent source edit", os.WriteFile(path, []byte("other edit"), 0600))
@@ -123,7 +128,11 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			if !ok || typed == nil || resp.Stop == nil || refusal.Code() != string(resp.Stop.Code) {
 				t.Fatalf("settled receipt stop=%+v, refusal=%v", resp.Stop, got.err)
 			}
-			if kind == "decline" {
+			if kind == "cancel" {
+				if typed.Code != "PYTHON_CANCELLED" || resp.Stdout != "" || listener.accepts.Load() != 0 {
+					t.Fatalf("cancelled wait: code=%s stdout empty=%t connections=%d", typed.Code, resp.Stdout == "", listener.accepts.Load())
+				}
+			} else if kind == "decline" {
 				if typed.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
 					t.Fatalf("declined operation %+v", typed.Data)
 				}
@@ -141,6 +150,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 type heldPythonPort struct {
 	ask    chan tools.LoopbackConnectAsk
 	answer chan bool
+	cancel chan struct{}
 }
 
 func (g *heldPythonPort) Await(ctx context.Context, ask tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
@@ -150,6 +160,8 @@ func (g *heldPythonPort) Await(ctx context.Context, ask tools.LoopbackConnectAsk
 		return tools.LoopbackConnectResult{}, ctx.Err()
 	}
 	select {
+	case <-g.cancel:
+		return tools.LoopbackConnectResult{}, context.Canceled
 	case ok := <-g.answer:
 		if !ok {
 			return tools.LoopbackConnectResult{Raised: true, Denied: true, DenialCause: isolation.PathDenialUserDeclined}, nil

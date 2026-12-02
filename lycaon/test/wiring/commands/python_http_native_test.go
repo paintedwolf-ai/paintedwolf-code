@@ -274,3 +274,42 @@ func TestPythonAndCurlReplaySameOrigin307(t *testing.T) {
 		t.Fatalf("replay: Python exit=%d curl=%v hops=%d", res.ExitCode, outcomes, hops.Load())
 	}
 }
+
+func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	addresses, err := net.InterfaceAddrs()
+	testutil.FailErr(t, "enumerate local addresses", err)
+	var endpoint net.Listener
+	for _, addr := range addresses {
+		ip, _, err := net.ParseCIDR(addr.String())
+		if err != nil || ip.To4() == nil || !ip.IsGlobalUnicast() {
+			continue
+		}
+		endpoint, err = net.Listen("tcp4", net.JoinHostPort(ip.String(), "0"))
+		testutil.FailErr(t, "bind local first-contact receiver", err)
+		break
+	}
+	if endpoint == nil {
+		t.Fatal("first-contact test requires a non-loopback IPv4 interface")
+	}
+	var requests atomic.Int32
+	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(http.StatusNoContent) }))
+	testutil.FailErr(t, "release default test listener", receiver.Listener.Close())
+	receiver.Listener = endpoint
+	receiver.Start()
+	defer receiver.Close()
+	const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{receiver.URL + "/first"}}}}
+	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
+	cards := promptAnsweringCards(t, session, "review this first contact", "decline")
+	plan := cards[0].ToolApproval.Plan
+	if plan.Presentation.Tool != "python" || plan.Presentation.Command != "Python HTTP GET" {
+		t.Fatalf("first contact presentation: tool=%q command=%q", plan.Presentation.Tool, plan.Presentation.Command)
+	}
+	response := lastPythonResponse(t, run)
+	if response.Stop == nil || response.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || response.Stdout != "" || requests.Load() != 0 {
+		t.Fatal("first contact decline did not terminate the Python call once")
+	}
+}

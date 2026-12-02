@@ -27,8 +27,6 @@ type ToolReject struct {
 	CapabilityContract *toolcontract.ToolCapabilitySnapshot `json:"-"`
 	ArgumentValidation bool                                 `json:"-"`
 	BeforeEffect       bool                                 `json:"-"`
-	LoopbackPort       uint16                               `json:"-"`
-	ControlledHeader   string                               `json:"-"`
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback   bool `json:"-"`

@@ -312,8 +312,11 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		var routeRefused *egressgate.HostDeniedError
 		var destinationRefused *egress.DestinationDeniedError
 		var dnsFailure *net.DNSError
-		if toolrejection.AsToolReject(err) != nil || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
+		if (toolrejection.AsToolReject(err) != nil && hopRefusalCode(rejection.Code)) || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
 			return exchanged{}, &HopRefusal{Reject: rejection, Cause: err}
+		}
+		if toolrejection.AsToolReject(err) != nil {
+			return exchanged{}, err
 		}
 		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
 	}
@@ -699,7 +702,7 @@ func checkHopLoopbackAuthority(target *url.URL, resolve []outboundhttp.ResolveMa
 		return nil
 	}
 	return &toolrejection.ToolReject{
-		Code: isolation.CodeTryLoopbackConnect, LoopbackPort: port,
+		Code: isolation.CodeTryLoopbackConnect,
 		Data: map[string]any{"port": port, "url": target.String()},
 	}
 }
@@ -837,10 +840,19 @@ func declaredDirectIPMatch(raw string, addr netip.Addr, port uint16) (matched bo
 	return false, false
 }
 
+func hopRefusalCode(code string) bool {
+	switch code {
+	case "HTTP_REQUEST_HOST_DENIED", isolation.CodeTryLoopbackConnect, CookieJarFailedCode, TokenJarFailedCode, CookieNotHeldCode, toolrejection.OutboundSecretDeniedCode, toolrejection.OutboundSecretScreenFailedCode:
+		return true
+	default:
+		return toolrejection.IsSecretCapabilityCode(code)
+	}
+}
+
 func invalid(err error) *toolrejection.ToolReject {
 	var request *outboundhttp.RequestInvalidError
 	if errors.As(err, &request) && request.ControlledHeader != "" {
-		return &toolrejection.ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", ControlledHeader: request.ControlledHeader, Data: map[string]any{"controlled_header": request.ControlledHeader}, BeforeEffect: true}
+		return &toolrejection.ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", Data: map[string]any{"controlled_header": request.ControlledHeader}, BeforeEffect: true}
 	}
 	return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": err.Error(), "tool": "http_request"}}
 }
