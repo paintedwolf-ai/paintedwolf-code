@@ -3,6 +3,7 @@ package portablepython_test
 import (
 	"compress/gzip"
 	"compress/zlib"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"context"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonhttp/pyhttpfixture"
@@ -160,8 +160,8 @@ func TestNativeGuestTimeoutAndClose(t *testing.T) {
 		interval   time.Duration
 		lines      int
 	}{
-		{"buffered continues", "assert requests.get(url,timeout=1).text=='line\\n'*4", 400 * time.Millisecond, 4},
-		{"stream continues", "assert list(requests.get(url,timeout=1,stream=True).iter_lines())==[b'line']*4", 400 * time.Millisecond, 4},
+		{"buffered continues", "assert requests.get(url,timeout=2).text=='line\\n'*10", 500 * time.Millisecond, 10},
+		{"stream continues", "assert list(requests.get(url,timeout=2,stream=True).iter_lines())==[b'line']*10", 500 * time.Millisecond, 10},
 		{"default continues", "assert list(requests.get(url,stream=True).iter_lines())==[b'line']*18", 2 * time.Second, 18},
 		{"read fills", "r=requests.get(url,stream=True); assert r.raw.read(8)==b'line\\nlin' and r.raw.read()==b'e\\n'", 400 * time.Millisecond, 2},
 	} {

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -153,25 +154,70 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					t.Fatal("grant failed")
 				}
 				code := fmt.Sprintf("import requests\nr=requests.post(%q,headers={'X-Api-Key':'fixture'},data='payload',allow_redirects=%s)\nprint(r.status_code,len(r.history))", from.URL, map[bool]string{true: "True", false: "False"}[follow])
-				run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}}
-				promptAnsweringCards(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir}, "check redirect")
-				res := lastPythonResponse(t, run)
 				if !follow {
-					if strings.TrimSpace(res.Stdout) != fmt.Sprintf("%d 0", status) || len(observed) != 0 {
-						t.Fatalf("unexpected redirect: exit=%d hits=%d", res.ExitCode, len(observed))
+					code += fmt.Sprintf("\nassert r.headers['Location']==%q", to.URL+"/final")
+				}
+				curl := "curl -s -H 'X-Api-Key: fixture' -d payload "
+				if follow {
+					curl += "-L "
+				}
+				run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: curl + from.URL}}
+				promptAnsweringCards(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir}, "check redirect from Python and curl")
+				res := lastPythonResponse(t, run)
+				outcomes := run.outcomes(t)
+				if len(outcomes) != 1 {
+					t.Fatalf("expected one curl outcome, got %v", outcomes)
+				}
+				if !follow {
+					if !res.CleanCompletion || strings.TrimSpace(res.Stdout) != fmt.Sprintf("%d 0", status) || len(observed) != 0 || outcomes[0].stopCode != "" {
+						t.Fatalf("unexpected redirect: exit=%d hits=%d curl=%v", res.ExitCode, len(observed), outcomes)
 					}
 					return
 				}
 				if status != 302 {
-					if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_FAILED" || len(observed) != 0 {
-						t.Fatalf("stop=%v hits=%d", res.Stop, len(observed))
+					if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_FAILED" || outcomes[0].stopCode != "HTTP_REQUEST_FAILED" || len(observed) != 0 {
+						t.Fatalf("stop=%v hits=%d curl=%v", res.Stop, len(observed), outcomes)
 					}
 					return
 				}
-				if len(observed) != 1 || <-observed != (observation{method: "GET"}) || strings.TrimSpace(res.Stdout) != "200 1" {
-					t.Fatal("redirect failed to deliver one clean GET with one history entry")
+				if len(observed) != 2 || <-observed != (observation{method: "GET"}) || <-observed != (observation{method: "GET"}) || strings.TrimSpace(res.Stdout) != "200 1" || outcomes[0].stopCode != "" {
+					t.Fatal("redirect did not deliver a clean GET from each caller with one guest history entry")
 				}
 			})
 		}
+	}
+}
+
+func TestPythonAndCurlReplaySameOrigin307(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	if run.h.Commands.PortablePython() == nil {
+		t.Skip("staged portable Python is unavailable")
+	}
+	var hops atomic.Int32
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != "POST" || string(body) != "payload" {
+			t.Error("same-origin replay changed method or body")
+		}
+		hops.Add(1)
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/target", 307)
+			return
+		}
+		io.WriteString(w, "replayed")
+	}))
+	defer receiver.Close()
+	port := uint16(receiver.Listener.Addr().(*net.TCPAddr).Port)
+	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "replay", "fixture", nil) {
+		t.Fatal("grant failed")
+	}
+	url := receiver.URL + "/start"
+	code := fmt.Sprintf("import requests\ns=requests.Session()\nr=s.post(%q,data='payload',allow_redirects=False)\nassert r.status_code==307 and r.next is not None\nassert s.send(r.next).text=='replayed'\nr=s.post(%q,data='payload')\nassert len(r.history)==1 and r.text=='replayed'", url, url)
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -L -d payload " + url}}
+	promptAnsweringCards(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir}, "replay same origin")
+	res := lastPythonResponse(t, run)
+	outcomes := run.outcomes(t)
+	if !res.CleanCompletion || res.ExitCode != 0 || len(outcomes) != 1 || outcomes[0].stopCode != "" || hops.Load() != 6 {
+		t.Fatalf("replay: Python exit=%d curl=%v hops=%d", res.ExitCode, outcomes, hops.Load())
 	}
 }
