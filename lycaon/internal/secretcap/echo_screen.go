@@ -13,8 +13,13 @@ import (
 // EchoScreen shares the resolutions of one run across its open response bodies.
 // Its zero value is ready for use.
 type EchoScreen struct {
-	mu       sync.RWMutex
-	known    map[echoBinding]bool
+	mu    sync.RWMutex
+	known map[echoBinding]bool
+	echoPatterns
+	index *echoIndex
+}
+
+type echoPatterns struct {
 	exact    []echoSpelling
 	embedded []embeddedEcho
 }
@@ -27,7 +32,8 @@ func (*EchoScreen) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, "<echo
 // Add makes newly resolved versions visible on subsequent reads, including bytes
 // buffered while deciding a partial match.
 func (s *EchoScreen) Add(r *Resolution) {
-	if !r.Resolved() {
+	bindings := r.echoBindings()
+	if len(bindings) == 0 {
 		return
 	}
 	s.mu.Lock()
@@ -35,19 +41,22 @@ func (s *EchoScreen) Add(r *Resolution) {
 	if s.known == nil {
 		s.known = make(map[echoBinding]bool)
 	}
-	for id, value := range r.values {
-		key := echoBinding{id, value.value}
+	previous := len(s.known)
+	for _, key := range bindings {
 		if key.value == "" || s.known[key] {
 			continue
 		}
 		s.known[key] = true
-		ref := secretmatch.ReferenceToken(id)
+		ref := secretmatch.ReferenceToken(key.id)
 		for _, form := range append(secretmatch.EncodedForms(key.value), key.value) {
 			s.exact = append(s.exact, echoSpelling{form, ref})
 		}
 		for offset := 0; offset < 3; offset++ {
 			s.embedded = append(s.embedded, newEmbeddedEcho(key.value, offset))
 		}
+	}
+	if len(s.known) == previous {
+		return
 	}
 	slices.SortFunc(s.exact, func(a, b echoSpelling) int {
 		if n := len(b.text) - len(a.text); n != 0 {
@@ -56,6 +65,7 @@ func (s *EchoScreen) Add(r *Resolution) {
 		return strings.Compare(a.reference, b.reference)
 	})
 	slices.SortFunc(s.embedded, func(a, b embeddedEcho) int { return len(b.bits) - len(a.bits) })
+	s.index = indexEchoes(s.echoPatterns)
 }
 
 // Reader rewrites decoded bytes as they arrive, finishing a held prefix even
@@ -112,7 +122,18 @@ func (r *echoReader) release(dst []byte) int {
 	written := copy(dst, r.replacement)
 	r.replacement = r.replacement[written:]
 	for r.at < len(r.buf) && written < len(dst) {
-		consumed, replacement := s.match(r.buf[r.at:], r.end != nil)
+		src := r.buf[r.at:]
+		candidates := &s.echoPatterns
+		if len(src) >= 4 && s.index != nil {
+			literal := s.index.literalPrefix(src, len(dst)-written)
+			if literal > 0 {
+				written += copy(dst[written:], src[:literal])
+				r.at += literal
+				continue
+			}
+			candidates = s.index.candidates[echoPair(src[2], src[3])]
+		}
+		consumed, replacement := candidates.match(src, r.end != nil)
 		if consumed == 0 {
 			break
 		}
@@ -129,7 +150,7 @@ func (r *echoReader) release(dst []byte) int {
 	return written
 }
 
-func (s *EchoScreen) match(src []byte, final bool) (int, string) {
+func (s *echoPatterns) match(src []byte, final bool) (int, string) {
 	for _, p := range s.exact {
 		n := min(len(src), len(p.text))
 		if string(src[:n]) != p.text[:n] {
