@@ -175,18 +175,21 @@ func TestOptionalProtectedReadNoticePreservesSuccessfulCommand(t *testing.T) {
 func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	mgr := newPostToolGuidanceManager(t)
-	checkpoints := &recordingCapabilityCheckpoints{}
-	broker := &WriteRootCheckpointBroker{Checkpoints: checkpoints}
+	f := newCapabilityReviewFixture(t, false)
+	broker := &WriteRootCheckpointBroker{Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read}
 	const sockPath = "/tmp/scratch/app.sock"
 	wantRef, wantURL := confine.SocketEndpointReferences(sockPath)
 
 	// Same-chat own-socket access with zero refusals produces zero cards and zero recovery codes.
 	okObs := confine.Observation{Applied: true}
 	broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
-		SessionID: "chat-a", ToolCallID: "call-ok", ToolName: "command", Command: "curl", Observation: okObs,
+		SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+			SessionID: "chat-a", ToolCallID: "call-ok", ToolName: "command", Command: "curl",
+		},
+		Observation: okObs,
 	})
-	if len(checkpoints.requests) != 0 {
-		t.Fatalf("same-chat own-socket success raised %d review cards", len(checkpoints.requests))
+	if len(f.checkpoints.requests) != 0 {
+		t.Fatalf("same-chat own-socket success raised %d review cards", len(f.checkpoints.requests))
 	}
 	_, okFacts := mgr.ToolPolicy.AfterTool(
 		toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
@@ -215,10 +218,13 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		},
 	}
 	broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
-		SessionID: "chat-a", ToolCallID: "call-own-raw", ToolName: "command", Command: "curl", Observation: ownObs,
+		SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+			SessionID: "chat-a", ToolCallID: "call-own-raw", ToolName: "command", Command: "curl",
+		},
+		Observation: ownObs,
 	})
-	if len(checkpoints.requests) != 0 {
-		t.Fatalf("own-socket raw-path refusal raised %d review cards", len(checkpoints.requests))
+	if len(f.checkpoints.requests) != 0 {
+		t.Fatalf("own-socket raw-path refusal raised %d review cards", len(f.checkpoints.requests))
 	}
 	out, facts := mgr.ToolPolicy.AfterTool(
 		toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
