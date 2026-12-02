@@ -10,6 +10,10 @@ import (
 // kernel report names the action whose profile refused the operation.
 const refusalTagPrefix = "pwc1 "
 
+// refusalDirectoryMarker follows the action tag on directory-typed
+// file-write-create deny rules so macOS reports identify refused mkdir calls.
+const refusalDirectoryMarker = "dir"
+
 // refusalMarkPrefix leads the host's own marker messages in the stream.
 const refusalMarkPrefix = "pwc1-mark "
 
@@ -34,7 +38,7 @@ type kernelRefusal struct {
 	Operation string
 	Target    string
 	Count     int
-	// CreatesDirectory is supplied by the Linux syscall supervisor.
+	// CreatesDirectory records whether the refused creation targeted a directory.
 	CreatesDirectory bool
 	// Truncated reports a target the kernel cut short.
 	Truncated bool
@@ -95,9 +99,19 @@ func parseKernelRefusal(message string) (kernelRefusal, bool) {
 	report, ruleMessage, found := strings.Cut(message, "\n")
 	switch {
 	case found:
-		tag, ok := strings.CutPrefix(strings.TrimSpace(ruleMessage), refusalTagPrefix)
-		if !ok || !validRefusalTag(tag) {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(ruleMessage), refusalTagPrefix)
+		if !ok {
 			return kernelRefusal{}, false
+		}
+		tag, marker, hasMarker := strings.Cut(rest, " ")
+		if !validRefusalTag(tag) {
+			return kernelRefusal{}, false
+		}
+		if hasMarker {
+			if marker != refusalDirectoryMarker {
+				return kernelRefusal{}, false
+			}
+			out.CreatesDirectory = true
 		}
 		out.Tag = tag
 	case strings.HasSuffix(message, truncatedReportSuffix):

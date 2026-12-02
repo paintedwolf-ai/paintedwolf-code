@@ -356,13 +356,14 @@ func renderSeatbeltProfile(c Confinement) (string, error) {
 	}
 	var b strings.Builder
 	deny := denyReport(c.refusalTag)
+	denyDir := denyDirectoryReport(c.refusalTag)
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default" + deny + ")\n")
 	writeProcessAllows(&b, c.ProcessControl)
 	if c.Browser {
 		writeBrowserAllows(&b)
 	}
-	if err := writeFilesystemRules(&b, c, deny); err != nil {
+	if err := writeFilesystemRules(&b, c, deny, denyDir); err != nil {
 		return "", err
 	}
 	if err := writeNetworkRules(&b, c); err != nil {
@@ -380,6 +381,15 @@ func denyReport(tag string) string {
 		return ""
 	}
 	return " (with message " + sbplString(refusalTagPrefix+tag) + ")"
+}
+
+// denyDirectoryReport tags directory-typed file-write-create deny rules so
+// kernel reports identify refused folder creation.
+func denyDirectoryReport(tag string) string {
+	if tag == "" {
+		return ""
+	}
+	return " (with message " + sbplString(refusalTagPrefix+tag+" "+refusalDirectoryMarker) + ")"
 }
 
 func writeProcessAllows(b *strings.Builder, processControl bool) {
@@ -422,12 +432,12 @@ func writeBrowserAllows(b *strings.Builder) {
 	b.WriteString("(allow device-camera)\n")
 }
 
-func writeFilesystemRules(b *strings.Builder, c Confinement, deny string) error {
+func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir string) error {
 	rules, err := filesystemRules(c)
 	if err != nil {
 		return err
 	}
-	rules.render(b, deny)
+	rules.render(b, deny, denyDir)
 	return nil
 }
 
