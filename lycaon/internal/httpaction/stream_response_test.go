@@ -3,6 +3,7 @@ package httpaction
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -112,5 +114,51 @@ func TestStreamDecodedEchoAndReleasedByteLimit(t *testing.T) {
 		if string(body) != want {
 			t.Fatalf("expected the first %d screened bytes, got %d bytes", limit, len(body))
 		}
+	}
+}
+
+// Perform attaches the request's resolution before giving a response to the
+// callback. Supplying an empty shared screen and omitting it are both safe.
+func TestStreamScreensResolvedHeaderEchoByDefault(t *testing.T) {
+	service, _ := managedRequestService(t)
+	value := strings.Repeat("echo-", 4)
+	meta := hostSecret(t, service, "echo-header", "Echoed header", value)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get("X-Api-Key")
+		if header != value {
+			t.Error("receiver did not receive resolved header")
+		}
+		_, _ = io.WriteString(w, header)
+	}))
+	defer server.Close()
+	deps := Deps{Boundary: testBoundary(), SecretMatcher: testSecretMatcher(t), SecretAsk: func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
+	}}
+	for _, tc := range []struct {
+		name   string
+		screen *secretcap.EchoScreen
+	}{{"absent", nil}, {"empty", &secretcap.EchoScreen{}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{"url": server.URL, "capability_request": loopbackCapability(t, server.URL), "headers": []any{map[string]any{"name": "X-Api-Key", "value": meta.Reference}}}
+			tool := sessionContext(t.TempDir(), tc.name)
+			res, err := service.Resolve(t.Context(), args, secretcap.ResolveContext{ProjectID: testdbseed.DefaultProjectID, ToolName: "http_request", ToolCallID: tc.name})
+			testutil.FailErr(t, "resolve header", err)
+			defer res.Finish(t.Context())
+			tool.Effects.CanonicalArgs, tool.Effects.Secrets = args, res
+			calls := 0
+			opts := ExchangeOptions{EchoScreen: tc.screen, StreamBody: func(_ outboundhttp.ResponseHead, r io.Reader) error {
+				calls++
+				body, readErr := io.ReadAll(r)
+				if string(body) != meta.Reference {
+					t.Error("echo did not arrive as its reference")
+				}
+				return readErr
+			}}
+			_, err = Perform(secretcap.WithResolution(t.Context(), res), deps, res.Arguments, tool, opts)
+			testutil.FailErr(t, "stream resolved request", err)
+			if calls != 1 {
+				t.Fatalf("callback count=%d", calls)
+			}
+		})
 	}
 }
