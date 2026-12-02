@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -301,18 +302,20 @@ func (t *sqlTurns) ClaimPortableRecovery(ctx context.Context, turnID, attemptID,
 	return n == 1, err
 }
 
+var ErrPortableRecoveryChanged = errors.New("portable recovery reservation or progress changed")
+
 // LinkPortableReplacement fences the selected call before the ordinary tool path can execute it.
 func (t *sqlTurns) LinkPortableReplacement(ctx context.Context, turnID, attemptID string, link *promptresult.PortableReplacement) error {
-	if link == nil || link.ToolCallID == "" || link.Action == nil || link.Action.CallID == "" {
+	if link == nil || link.ToolCallID == "" || link.Action == nil || link.Action.CallID == "" || (link.ProgressReceiptID == "") != (link.ProgressStamp == "") {
 		return fmt.Errorf("incomplete portable replacement")
 	}
 	body, err := json.Marshal(link)
 	if err != nil {
 		return err
 	}
-	n, err := t.core.queries.LinkPortableReplacement(ctx, db.LinkPortableReplacementParams{TurnID: turnID, AttemptID: db.NullString(attemptID), CallID: link.OriginalCallID, Replacement: string(body)})
+	n, err := t.core.queries.LinkPortableReplacement(ctx, db.LinkPortableReplacementParams{TurnID: turnID, AttemptID: db.NullString(attemptID), CallID: link.OriginalCallID, Replacement: string(body), ProgressStamp: link.ProgressStamp})
 	if err == nil && n != 1 {
-		return fmt.Errorf("portable recovery claim lost")
+		return ErrPortableRecoveryChanged
 	}
 	return err
 }

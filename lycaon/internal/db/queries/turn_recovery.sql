@@ -93,7 +93,10 @@ UPDATE turns SET result_json = json_set(result_json, '$.portable_replacement', j
     revision = revision + 1
 WHERE id = sqlc.arg(turn_id) AND active_attempt_id = sqlc.arg(attempt_id) AND status = 'running'
   AND json_extract(result_json, '$.portable_recovery_call') = CAST(sqlc.arg(call_id) AS TEXT)
-  AND json_type(result_json, '$.portable_replacement') IS NULL;
+  AND json_type(result_json, '$.portable_replacement') IS NULL
+  AND (CAST(sqlc.arg(progress_stamp) AS TEXT) = '' OR EXISTS (
+    SELECT 1 FROM session_progress p WHERE p.session_id = turns.session_id AND p.updated_at = CAST(sqlc.arg(progress_stamp) AS TEXT)
+  ));
 
 -- name: ListUnpublishedTurnAttempts :many
 -- Boot and explicitly fenced single-session repair share this query.

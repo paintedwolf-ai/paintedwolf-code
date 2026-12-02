@@ -217,6 +217,9 @@ func (m *Context) Build() promptloop.ContextDeps {
 		deps.PromptSurface = m.PromptSurface
 	}
 
+	if m.Progress != nil {
+		deps.ProgressSnapshot = m.Progress.Snapshot
+	}
 	return deps
 }
 

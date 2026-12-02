@@ -231,13 +231,17 @@ UPDATE turns SET result_json = json_set(result_json, '$.portable_replacement', j
 WHERE id = ?2 AND active_attempt_id = ?3 AND status = 'running'
   AND json_extract(result_json, '$.portable_recovery_call') = CAST(?4 AS TEXT)
   AND json_type(result_json, '$.portable_replacement') IS NULL
+  AND (CAST(?5 AS TEXT) = '' OR EXISTS (
+    SELECT 1 FROM session_progress p WHERE p.session_id = turns.session_id AND p.updated_at = CAST(?5 AS TEXT)
+  ))
 `
 
 type LinkPortableReplacementParams struct {
-	Replacement string         `json:"replacement"`
-	TurnID      string         `json:"turn_id"`
-	AttemptID   sql.NullString `json:"attempt_id"`
-	CallID      string         `json:"call_id"`
+	Replacement   string         `json:"replacement"`
+	TurnID        string         `json:"turn_id"`
+	AttemptID     sql.NullString `json:"attempt_id"`
+	CallID        string         `json:"call_id"`
+	ProgressStamp string         `json:"progress_stamp"`
 }
 
 // Link a screened tool call before dispatch. Its independent receipt owns invocation and effects.
@@ -247,6 +251,7 @@ func (q *Queries) LinkPortableReplacement(ctx context.Context, arg LinkPortableR
 		arg.TurnID,
 		arg.AttemptID,
 		arg.CallID,
+		arg.ProgressStamp,
 	)
 	if err != nil {
 		return 0, err

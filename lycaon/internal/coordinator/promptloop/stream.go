@@ -151,6 +151,9 @@ func (l *modelTurn) runAssistantStreamTurn(
 		}
 		link := r.replacement(completion.ToolCalls[0].ID)
 		if err := l.Projection.Deps.LinkPortableReplacement(ctx, st.turnID, st.attemptID, link); err != nil {
+			if errors.Is(err, store.ErrPortableRecoveryChanged) {
+				return api.Message{}, nil, withdrawFailedDraft(r.failure)
+			}
 			return api.Message{}, nil, withdrawFailedDraft(err)
 		}
 		st.output.portableReplacement = link

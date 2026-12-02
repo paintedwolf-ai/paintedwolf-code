@@ -28,6 +28,7 @@ type RecoveryStageOutcome struct {
 // PortableReplacement links a completed model call with its original failed
 // attempt. The ordinary invocation receipt records whether the tool ran.
 type PortableReplacement struct {
+	ProgressStamp     string                `json:"progress_stamp,omitempty"`
 	ProgressReceiptID string                `json:"progress_receipt_id,omitempty"`
 	OriginalCallID    string                `json:"original_call_id"`
 	Plan              *RecoveryStageOutcome `json:"plan,omitempty"`
