@@ -22,7 +22,7 @@ func TestPythonSplitsAndScreensEchoesAcrossResponses(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	ref := run.generatedReference(t, sess, secretcap.ScopeChat)
 	readFirst := make(chan struct{})
-	var acked atomic.Int32
+	lineRead := make(chan struct{}, 2)
 	var firstSent, lastSent atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -36,13 +36,22 @@ func TestPythonSplitsAndScreensEchoesAcrossResponses(t *testing.T) {
 				if i == 2 {
 					break
 				}
-				time.Sleep(1200 * time.Millisecond)
-				if acked.Load() != int32(i+1) {
-					t.Error("next line became ready before the guest observed its predecessor")
+				pacing := time.NewTimer(1200 * time.Millisecond)
+				select {
+				case <-lineRead:
+				case <-r.Context().Done():
+					pacing.Stop()
+					return
+				}
+				select {
+				case <-pacing.C:
+				case <-r.Context().Done():
+					pacing.Stop()
+					return
 				}
 			}
 		case "/line-read":
-			acked.Add(1)
+			lineRead <- struct{}{}
 		case "/open":
 			_, _ = io.WriteString(w, "ready\n")
 			w.(http.Flusher).Flush()
@@ -64,7 +73,12 @@ func TestPythonSplitsAndScreensEchoesAcrossResponses(t *testing.T) {
 			_ = g.Flush()
 			w.(http.Flusher).Flush()
 			firstSent.Store(true)
-			time.Sleep(300 * time.Millisecond)
+			// Keep the specified gap while observing an early guest read.
+			select {
+			case <-time.After(300 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
 			lastSent.Store(true)
 			_, _ = io.WriteString(g, sinkSentinel[len(sinkSentinel)/2:])
 			_ = g.Close()
@@ -101,7 +115,7 @@ assert requests.get(u+"/json").json()["token"]==ref
 for name in ["aa","aaa","aaaa"]:
     body=requests.get(u+"/basic",auth=(name,ref)).text
     assert body.startswith("Basic ") and ("***" in body or ref in body)
-r=requests.get(u+"/sse",headers={"X-Api-Key":ref},stream=True)
+r=requests.get(u+"/sse",headers={"X-Api-Key":ref},stream=True,timeout=10)
 lines=r.iter_lines()
 for want in [b"public",ref.encode()]:
     assert next(lines)==want

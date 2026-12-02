@@ -35,14 +35,16 @@ func runManagedRedirectCase(t *testing.T, location string, follow, crossOrigin b
 	return runManagedRedirectFixture(t, location, sinkSentinel, follow, crossOrigin)
 }
 
+var malformedLocationCases = []struct{ name, value, query, path string }{
+	{"after", "sample-Q7fk", "?k=s%61mple-Q7fk&bad=%zz", "/landed"},
+	{"before", "sample-Q7fk", "?bad=%zz&k=s%61mple-Q7fk", "/landed"},
+	{"path", "per%cent-Q7fk", "?k=per%25c%65nt-Q7fk", "/bad%zz"},
+	{"punctuation", "p@ss:w\"or\\d&é", "?bad=%zz&k=" + url.QueryEscape("p@ss:w\"or\\d&é"), "/landed"},
+}
+
 func TestPythonManagedMalformedLocation(t *testing.T) {
-	for i, tc := range []struct{ value, query, path string }{
-		{"sample", "?k=s%61mple&bad=%zz", "/landed"},
-		{"sample", "?bad=%zz&k=s%61mple", "/landed"},
-		{"per%cent", "?k=per%25c%65nt", "/bad%zz"},
-		{"p@ss:w\"or\\d&é", "?bad=%zz&k=" + url.QueryEscape("p@ss:w\"or\\d&é"), "/landed"},
-	} {
-		t.Run([]string{"after", "before", "path", "punctuation"}[i], func(t *testing.T) {
+	for _, tc := range malformedLocationCases {
+		t.Run(tc.name, func(t *testing.T) {
 			runManagedRedirectFixture(t, tc.path+tc.query, tc.value, true, true)
 		})
 	}
