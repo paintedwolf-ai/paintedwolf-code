@@ -46,11 +46,8 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 			var initial, followed atomic.Int32
 			location := tc.location
 			origin := ""
-			if strings.HasPrefix(tc.name, "invalid-") {
-				origin = "http://127.0.0.1:0"
-				location = origin + location
-			} else if tc.crossOrigin {
-				b := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed.Add(1) }))
+			if tc.crossOrigin {
+				b := testutil.CountConnections(&followed)
 				defer b.Close()
 				origin = b.URL
 				location = origin + location

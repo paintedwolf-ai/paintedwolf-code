@@ -32,11 +32,9 @@ func TestPythonManagedRedirectLocations(t *testing.T) {
 
 func runManagedRedirectCase(t *testing.T, location string, follow, crossOrigin bool) (string, string, string) {
 	t.Helper()
-	return runManagedRedirectFixture(t, location, sinkSentinel, "", follow, crossOrigin)
+	return runManagedRedirectFixture(t, location, sinkSentinel, follow, crossOrigin)
 }
 
-// A port of zero guarantees the protected second hop cannot deliver any bytes,
-// independently of the rule under test.
 func TestPythonManagedMalformedLocation(t *testing.T) {
 	for i, tc := range []struct{ value, query, path string }{
 		{"sample", "?k=s%61mple&bad=%zz", "/landed"},
@@ -45,12 +43,12 @@ func TestPythonManagedMalformedLocation(t *testing.T) {
 		{"p@ss:w\"or\\d&é", "?bad=%zz&k=" + url.QueryEscape("p@ss:w\"or\\d&é"), "/landed"},
 	} {
 		t.Run([]string{"after", "before", "path", "punctuation"}[i], func(t *testing.T) {
-			runManagedRedirectFixture(t, tc.path+tc.query, tc.value, "http://127.0.0.1:0", true, true)
+			runManagedRedirectFixture(t, tc.path+tc.query, tc.value, true, true)
 		})
 	}
 }
 
-func runManagedRedirectFixture(t *testing.T, location, value, closedOrigin string, follow, crossOrigin bool) (string, string, string) {
+func runManagedRedirectFixture(t *testing.T, location, value string, follow, crossOrigin bool) (string, string, string) {
 	t.Helper()
 	run, sess := newSecretSinkRun(t)
 	put, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{ProjectID: sess.ProjectID, ChatSessionID: run.session, SessionID: run.session, OperationID: "redirect", Name: "redirect fixture", Scope: secretcap.ScopeChat, Origin: secretcap.OriginGenerated, Value: value, Format: secretcap.FormatBase64URL, EntropyBits: 128})
@@ -58,10 +56,8 @@ func runManagedRedirectFixture(t *testing.T, location, value, closedOrigin strin
 	ref := put.Metadata.Reference
 	var initial, followed atomic.Int32
 	var listeners []*httptest.Server
-	if closedOrigin != "" {
-		location = closedOrigin + location
-	} else if crossOrigin {
-		second := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed.Add(1) }))
+	if crossOrigin {
+		second := testutil.CountConnections(&followed)
 		defer second.Close()
 		listeners = append(listeners, second)
 		location = second.URL + location
