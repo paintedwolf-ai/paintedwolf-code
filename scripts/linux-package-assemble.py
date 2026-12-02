@@ -42,6 +42,7 @@ PACKAGE_NAME = "painted-wolf-code"
 BOOTSTRAP = load_payload()["setuid_bootstrap"]
 BOOTSTRAP_DIR = Path(BOOTSTRAP["path"].lstrip("/")).parent.as_posix()
 OWNED_ROOT = "opt/painted-wolf-code"
+PORTABLE_PYTHON_ROOT = f"{OWNED_ROOT}/engine-root/portable-python"
 DEB_ARCHES = {"x86_64": "amd64", "aarch64": "arm64"}
 DEB_COMPRESSION = ("xz", "6")
 DEB_SCRIPTS = ("preinst", "postinst", "prerm", "postrm")
@@ -210,6 +211,11 @@ def rpm_file_list(tree: Path) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(tree):
         dirnames.sort()
         relative_dir = Path(dirpath).relative_to(tree).as_posix()
+        if relative_dir == PORTABLE_PYTHON_ROOT:
+            # Let RPM inventory the pinned image's literal filenames, including [Content_Types].xml.
+            lines.append(rpm_quote(relative_dir))
+            dirnames.clear()
+            continue
         if relative_dir == OWNED_ROOT or relative_dir.startswith(f"{OWNED_ROOT}/") or relative_dir == BOOTSTRAP_DIR:
             lines.append(f"%dir {rpm_quote(relative_dir)}")
         for name in sorted(filenames + [d for d in dirnames if (Path(dirpath) / d).is_symlink()]):
