@@ -44,7 +44,7 @@ func (p *Provider) PrepareContext(ctx context.Context, req modelcall.CompletionR
 	}
 	// Only a capacity refusal earns a second attempt. Wait without the device
 	// or runtime gate; foreground and disappearing views can cancel this work.
-	if err = p.runtime.waitForLiveMemory(ctx, attempt.selection, capacity, time.Now().Add(foregroundMemoryWait), nil); err != nil {
+	if err := p.runtime.waitForLiveMemory(ctx, attempt.selection, capacity, time.Now().Add(foregroundMemoryWait), nil); err != nil {
 		return modelcall.ContextPreparation{}, err
 	}
 	return p.prepareResident(ctx, req, &attempt)
