@@ -1,9 +1,11 @@
 package store
 
 import (
+	"encoding/json"
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -57,5 +59,35 @@ func TestPortableRecoveryClaimSurvivesCheckpointsAndRestart(t *testing.T) {
 	testutil.FailErr(t, "claim new request", err)
 	if !ok {
 		t.Fatal("separate new request cannot recover")
+	}
+}
+
+func TestPortableReplacementSurvivesFailedCloseout(t *testing.T) {
+	ctx := t.Context()
+	st := openTurnSQLStore(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "session", err)
+	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	testutil.FailErr(t, "turn", err)
+	link := &promptresult.PortableReplacement{OriginalCallID: "original", ProgressReceiptID: "progress", ToolCallID: "normal-invocation", Action: &promptresult.RecoveryStageOutcome{CallID: "action", FinishReason: "eos", CompletionTokens: 25}}
+	save := func() error { return st.Turns.LinkPortableReplacement(ctx, turn.Turn.ID, turn.Attempt.ID, link) }
+	if save() == nil {
+		t.Fatal("linked without reservation")
+	}
+	claimed, err := st.Turns.ClaimPortableRecovery(ctx, turn.Turn.ID, turn.Attempt.ID, "original")
+	testutil.FailErr(t, "claim", err)
+	if !claimed {
+		t.Fatal("expected reservation")
+	}
+	testutil.FailErr(t, "link action before dispatch", save())
+	if save() == nil {
+		t.Fatal("linked another replacement")
+	}
+	settled, err := st.Turns.FinishTurn(ctx, turn.Turn.ID, turn.Attempt.ID, TurnStatusFailed, "", "", "closeout unavailable")
+	testutil.FailErr(t, "settle failed continuation", err)
+	var out promptresult.Result
+	testutil.FailErr(t, "read failure evidence", json.Unmarshal([]byte(settled.ResultJSON), &out))
+	if out.PortableReplacement == nil || out.PortableReplacement.ProgressReceiptID != "progress" || out.PortableReplacement.ToolCallID != "normal-invocation" || out.PortableReplacement.Plan != nil {
+		t.Fatalf("lost direct action evidence: %s", settled.ResultJSON)
 	}
 }

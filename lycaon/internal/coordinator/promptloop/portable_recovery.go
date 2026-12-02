@@ -49,7 +49,7 @@ func (r *portableRecovery) feedback(ctx context.Context, l *modelTurn, sess *api
 func (l *turnNudges) offerPortableRecovery(ctx context.Context, sess *api.Session, st *promptLoopTurnState, fault *failure.ProviderOutputTruncatedError) (bool, error) {
 	if st.output.truncatedRetries != 0 || ctx.Err() != nil || sess == nil || sess.Mode != api.SessionModeAgent || sess.IsWorkerChild() ||
 		!fault.NoAutomaticRetry || !fault.NoCallsReleased || !fault.ToolCallTruncated || !portableTool(fault.ToolName) || !slices.Contains(st.offeredToolNames, fault.ToolName) ||
-		fault.Artifact == "" || fault.ModelTier == "" || fault.Model == "" || fault.ProviderID == "" || fault.CallID == "" || st.turnID == "" || st.attemptID == "" || l.Projection == nil || l.Projection.Deps.ClaimPortableRecovery == nil {
+		fault.Artifact == "" || fault.ModelTier == "" || fault.Model == "" || fault.ProviderID == "" || fault.CallID == "" || st.turnID == "" || st.attemptID == "" || l.Projection == nil || l.Projection.Deps.ClaimPortableRecovery == nil || l.Projection.Deps.LinkPortableReplacement == nil {
 		return false, nil
 	}
 	r := &portableRecovery{failure: fault, target: modelcall.RecoveryTarget{Provider: fault.ProviderID, Model: fault.Model, Artifact: fault.Artifact}}
