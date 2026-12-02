@@ -2,11 +2,14 @@ package store
 
 import (
 	"context"
+
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
@@ -296,4 +299,20 @@ func (t *sqlTurns) ClaimPortableRecovery(ctx context.Context, turnID, attemptID,
 		CallID: callID, TurnID: turnID, AttemptID: db.NullString(attemptID),
 	})
 	return n == 1, err
+}
+
+// LinkPortableReplacement fences the selected call before the ordinary tool path can execute it.
+func (t *sqlTurns) LinkPortableReplacement(ctx context.Context, turnID, attemptID string, link *promptresult.PortableReplacement) error {
+	if link == nil || link.ToolCallID == "" || link.Action == nil || link.Action.CallID == "" {
+		return fmt.Errorf("incomplete portable replacement")
+	}
+	body, err := json.Marshal(link)
+	if err != nil {
+		return err
+	}
+	n, err := t.core.queries.LinkPortableReplacement(ctx, db.LinkPortableReplacementParams{TurnID: turnID, AttemptID: db.NullString(attemptID), CallID: link.OriginalCallID, Replacement: string(body)})
+	if err == nil && n != 1 {
+		return fmt.Errorf("portable recovery claim lost")
+	}
+	return err
 }

@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+
 	"fmt"
 	"strings"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/loading"
@@ -52,6 +54,7 @@ type Transcript interface {
 }
 
 type Turns interface {
+	LinkPortableReplacement(ctx context.Context, turnID, attemptID string, link *promptresult.PortableReplacement) error
 	ClaimPortableRecovery(ctx context.Context, turnID, attemptID, callID string) (bool, error)
 	AdmitModelResponse(ctx context.Context, sessionID, attemptID string) error
 	CheckpointTurn(ctx context.Context, turnID, attemptID string, phase store.TurnPhase, checkpointJSON string) error

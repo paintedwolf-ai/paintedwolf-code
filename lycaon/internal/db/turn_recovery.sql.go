@@ -225,6 +225,35 @@ func (q *Queries) InterruptUnpublishedTurn(ctx context.Context, arg InterruptUnp
 	return result.RowsAffected()
 }
 
+const linkPortableReplacement = `-- name: LinkPortableReplacement :execrows
+UPDATE turns SET result_json = json_set(result_json, '$.portable_replacement', json(CAST(?1 AS TEXT))),
+    revision = revision + 1
+WHERE id = ?2 AND active_attempt_id = ?3 AND status = 'running'
+  AND json_extract(result_json, '$.portable_recovery_call') = CAST(?4 AS TEXT)
+  AND json_type(result_json, '$.portable_replacement') IS NULL
+`
+
+type LinkPortableReplacementParams struct {
+	Replacement string         `json:"replacement"`
+	TurnID      string         `json:"turn_id"`
+	AttemptID   sql.NullString `json:"attempt_id"`
+	CallID      string         `json:"call_id"`
+}
+
+// Link a screened tool call before dispatch. Its independent receipt owns invocation and effects.
+func (q *Queries) LinkPortableReplacement(ctx context.Context, arg LinkPortableReplacementParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, linkPortableReplacement,
+		arg.Replacement,
+		arg.TurnID,
+		arg.AttemptID,
+		arg.CallID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const listRecoveringTurnsForSession = `-- name: ListRecoveringTurnsForSession :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,

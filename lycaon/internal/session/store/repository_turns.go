@@ -2,13 +2,16 @@ package store
 
 import (
 	"context"
+
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/promptresult"
 )
 
 // TurnRepository persists turn execution, model output and progress records.
 type TurnRepository interface {
+	LinkPortableReplacement(ctx context.Context, turnID, attemptID string, link *promptresult.PortableReplacement) error
 	ClaimPortableRecovery(ctx context.Context, turnID, attemptID, callID string) (bool, error)
 	AdmitModelResponse(ctx context.Context, sessionID, attemptID string) error
 	BeginTurn(ctx context.Context, in TurnStart) (TurnExecution, error)

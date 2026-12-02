@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -147,6 +149,7 @@ type ProjectionDeps struct {
 	OnToolReject                func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
 	AnnouncePendingToolAsk      func(ctx context.Context, sessionID string)
 	UpdateMessage               func(ctx context.Context, sessionID, messageID string, msg api.Message) error
+	LinkPortableReplacement     func(ctx context.Context, turnID, attemptID string, link *promptresult.PortableReplacement) error
 	ClaimPortableRecovery       func(ctx context.Context, turnID, attemptID, callID string) (bool, error)
 	AdmitModelResponse          func(ctx context.Context, sessionID, attemptID string) error
 	SettledModelOutputIteration func(ctx context.Context, attemptID string) (int, error)

@@ -87,6 +87,14 @@ WHERE id = sqlc.arg(turn_id) AND active_attempt_id = sqlc.arg(attempt_id)
              AND r.lifecycle NOT IN ('read_only', 'ephemeral_control') AND r.settled_at >= turns.created_at))
   );
 
+-- name: LinkPortableReplacement :execrows
+-- Link a screened tool call before dispatch. Its independent receipt owns invocation and effects.
+UPDATE turns SET result_json = json_set(result_json, '$.portable_replacement', json(CAST(sqlc.arg(replacement) AS TEXT))),
+    revision = revision + 1
+WHERE id = sqlc.arg(turn_id) AND active_attempt_id = sqlc.arg(attempt_id) AND status = 'running'
+  AND json_extract(result_json, '$.portable_recovery_call') = CAST(sqlc.arg(call_id) AS TEXT)
+  AND json_type(result_json, '$.portable_replacement') IS NULL;
+
 -- name: ListUnpublishedTurnAttempts :many
 -- Boot and explicitly fenced single-session repair share this query.
 SELECT t.id AS turn_id, a.id AS attempt_id,

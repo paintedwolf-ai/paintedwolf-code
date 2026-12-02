@@ -149,7 +149,11 @@ func (l *modelTurn) runAssistantStreamTurn(
 		if !r.acceptsAction(completion) {
 			return api.Message{}, nil, withdrawFailedDraft(r.failure)
 		}
-		st.output.portableReplacement = r.replacement(completion.ToolCalls[0].ID)
+		link := r.replacement(completion.ToolCalls[0].ID)
+		if err := l.Projection.Deps.LinkPortableReplacement(ctx, st.turnID, st.attemptID, link); err != nil {
+			return api.Message{}, nil, withdrawFailedDraft(err)
+		}
+		st.output.portableReplacement = link
 		st.output.portable = nil
 	}
 	if err != nil {

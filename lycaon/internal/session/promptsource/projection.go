@@ -85,6 +85,7 @@ func (m *Projection) Build() promptloop.ProjectionDeps {
 		return m.TurnStore.MarkModelOutputProjected(ctx, outputID)
 	}
 	if m != nil && m.TurnStore != nil {
+		deps.LinkPortableReplacement = m.TurnStore.LinkPortableReplacement
 		deps.ClaimPortableRecovery = m.TurnStore.ClaimPortableRecovery
 	}
 	deps.CheckpointTurn = func(ctx context.Context, turnID, attemptID string, phase store.TurnPhase, checkpointJSON string) error {

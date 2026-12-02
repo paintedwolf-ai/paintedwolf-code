@@ -92,6 +92,7 @@ func TestPortableRecoveryExecution(t *testing.T) {
 			deps := promptloop.StoreDeps(st)
 			deps.Model.LLM = client
 			deps.Context.Tools = registry
+			deps.Projection.LinkPortableReplacement = st.Turns.LinkPortableReplacement
 			deps.Projection.ClaimPortableRecovery = st.Turns.ClaimPortableRecovery
 			deps.Closeout.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, _ string, obs oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
 				r := obs.PortableRecovery
