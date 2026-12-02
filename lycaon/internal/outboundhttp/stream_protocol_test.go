@@ -160,3 +160,29 @@ func TestStreamIdleMeasuresOnlyWaitsForResponseBytes(t *testing.T) {
 		}
 	}
 }
+
+// With no injected clock the real read timer cancels a stalled response.
+func TestStreamDefaultReadTimerExpires(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	req := streamRequest(server)
+	req.Timeout = time.Second
+	entered := false
+	req.StreamBody = func(_ ResponseHead, body io.Reader) error {
+		entered = true
+		_, err := body.Read(make([]byte, 1))
+		return err
+	}
+	_, err := Do(t.Context(), req)
+	if !entered || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("reader entered=%t, transfer error=%v", entered, err)
+	}
+}
