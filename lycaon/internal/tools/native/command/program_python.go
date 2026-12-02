@@ -35,6 +35,7 @@ type PythonExecutionRequest struct {
 
 // PythonExecutionResponse carries the outcome of a managed Portable Python run.
 type PythonExecutionResponse struct {
+	Port                     uint16
 	ControlledHeader         string
 	Redirects                []any
 	ExitCode                 int
@@ -176,6 +177,9 @@ func runManagedPython(
 			"python_guest": true,
 			"command":      cmdName,
 			"reason":       resp.StopMsg,
+		}
+		if resp.Port != 0 {
+			facts["port"] = resp.Port
 		}
 		if resp.ControlledHeader != "" {
 			facts["controlled_header"] = resp.ControlledHeader
