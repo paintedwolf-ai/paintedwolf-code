@@ -82,11 +82,11 @@ func TestActivatablePowerProviderIsDiscoveredWithoutStartingAndAcquiredOnDemand(
 		t.Fatalf("discovery started a service: %v", err)
 	}
 	// Without a session layer, the lock-semantics probe starts the login manager.
-	testutil.FailErr(t, "availability through an activatable login manager", layers.availability())
+	testutil.FailErr(t, "availability through an activatable login manager", layers.availability(t.Context()))
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("lock-semantics probe did not start the login manager: %v", err)
 	}
-	held, err := layers.acquire()
+	held, err := layers.acquire(t.Context())
 	testutil.FailErr(t, "acquire lazily activated provider", err)
 	defer func() { _ = held.Release() }()
 	state, err = linuxbus.DiscoverName(t.Context(), bus, linuxbus.Login1Name)
@@ -123,7 +123,7 @@ func TestPowerInvocationRetainsPermissionDenialAfterSuccessfulDiscovery(t *testi
 	layers := layersOn(path)
 	testutil.FailErr(t, "discover denied provider", layers.system.Check(t.Context()))
 	// A served layer that refuses ends the attempt before any other is held.
-	held, err := layers.acquire()
+	held, err := layers.acquire(t.Context())
 	var unavailable *UnavailableError
 	var remote dbus.Error
 	if held != nil || !errors.As(err, &unavailable) || len(unavailable.Reasons) != 1 || unavailable.Reasons[0].Code != ReasonPermissionDenied || !errors.As(err, &remote) {

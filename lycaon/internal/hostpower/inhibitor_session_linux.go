@@ -125,7 +125,7 @@ func (p portalProvider) Check(ctx context.Context) error {
 	return p.attribute(ctx, bus, portalName)
 }
 
-func (p portalProvider) Acquire(ctx context.Context) (lease, error) {
+func (p portalProvider) Acquire(ctx context.Context) (Lease, error) {
 	service, err := openSessionService(ctx, p.connect, portalName)
 	if err != nil {
 		return nil, fmt.Errorf("connect to desktop portal: %w", err)

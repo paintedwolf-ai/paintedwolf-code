@@ -26,15 +26,19 @@ static int release_sleep_assertion(IOPMAssertionID assertion_id) {
 import "C"
 
 import (
+	"context"
 	"fmt"
 	"sync"
 )
 
 type platformInhibitor struct{}
 
-func (platformInhibitor) Availability() error { return nil }
+func (platformInhibitor) Availability(context.Context) error { return nil }
 
-func (platformInhibitor) Acquire() (lease, error) {
+func (platformInhibitor) Acquire(ctx context.Context) (Lease, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var assertionID C.IOPMAssertionID
 	ret := C.create_sleep_assertion(&assertionID)
 	if ret != C.kIOReturnSuccess {
