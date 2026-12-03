@@ -1,4 +1,4 @@
-package testutil
+package pyhttpfixture
 
 import (
 	"net"

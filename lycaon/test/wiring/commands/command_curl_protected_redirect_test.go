@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -36,7 +37,7 @@ func checkCurlProtectedRedirect(t *testing.T, value, location string, other bool
 	var first, followed atomic.Int32
 	var receivers []*httptest.Server
 	if other {
-		second := testutil.CountConnections(&followed)
+		second := pyhttpfixture.CountConnections(&followed)
 		defer second.Close()
 		receivers = append(receivers, second)
 		location = second.URL + location
@@ -159,7 +160,7 @@ func TestPythonManagedRedirectTwoPortControls(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var accepted atomic.Int32
-			to := testutil.CountConnections(&accepted)
+			to := pyhttpfixture.CountConnections(&accepted)
 			defer to.Close()
 			from := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Location", to.URL+tc.tail)

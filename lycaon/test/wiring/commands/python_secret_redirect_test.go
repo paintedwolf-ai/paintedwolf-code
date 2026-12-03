@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -59,7 +60,7 @@ func runManagedRedirectFixture(t *testing.T, location, value string, follow, cro
 	var initial, followed atomic.Int32
 	var listeners []*httptest.Server
 	if crossOrigin {
-		second := testutil.CountConnections(&followed)
+		second := pyhttpfixture.CountConnections(&followed)
 		defer second.Close()
 		listeners = append(listeners, second)
 		location = second.URL + location

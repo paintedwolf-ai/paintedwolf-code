@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -49,7 +50,7 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 			location := tc.location
 			origin := ""
 			if tc.crossOrigin {
-				b := testutil.CountConnections(&followed)
+				b := pyhttpfixture.CountConnections(&followed)
 				defer b.Close()
 				origin = b.URL
 				location = origin + location
