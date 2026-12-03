@@ -747,3 +747,61 @@ fn external_reference_accepts_long_absolute_paths_within_transport_budget() {
         Some(long_win.as_str())
     );
 }
+
+#[test]
+fn merge_attachments_distinguishes_restored_wire_path_from_fresh_literal_at_path() {
+    let mut documents = HashMap::new();
+    let restored_secondary = attachment(serde_json::json!({
+        "id": "restored-secondary",
+        "kind": "path-file",
+        "name": "notes.txt",
+        "projectId": "project-1",
+        "rootId": "rootB",
+        "path": "@assets/notes.txt",
+        "preserveWirePath": true
+    }));
+    let fresh_literal = attachment(serde_json::json!({
+        "id": "fresh-literal",
+        "kind": "path-file",
+        "name": "notes.txt",
+        "projectId": "project-1",
+        "rootId": "rootB",
+        "path": "@assets/notes.txt"
+    }));
+    let fresh_literal_dup = attachment(serde_json::json!({
+        "id": "fresh-literal-dup",
+        "kind": "path-file",
+        "name": "notes.txt",
+        "projectId": "project-1",
+        "rootId": "rootB",
+        "path": "@assets/notes.txt"
+    }));
+    let restored_escaped = attachment(serde_json::json!({
+        "id": "restored-escaped",
+        "kind": "path-file",
+        "name": "notes.txt",
+        "projectId": "project-1",
+        "rootId": "rootB",
+        "path": "./@assets/notes.txt",
+        "preserveWirePath": true
+    }));
+
+    let updated = apply_mutation_in_map(
+        &mut documents,
+        seed("session-wire"),
+        vec![
+            restored_secondary,
+            fresh_literal,
+            fresh_literal_dup,
+            restored_escaped,
+        ],
+        None,
+    )
+    .unwrap();
+    let ids = updated
+        .attachments
+        .iter()
+        .map(|a| a.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["restored-secondary", "fresh-literal"]);
+}
