@@ -80,9 +80,17 @@ func (b *LoopbackCheckpointBroker) Await(ctx context.Context, in tools.LoopbackC
 const loopbackOnceOption = "approve_loopback_connect_once"
 
 func (b *LoopbackCheckpointBroker) raise(ctx context.Context, in tools.LoopbackConnectAsk, invokingSessionID, rootSessionID string, ports []uint16) (tools.LoopbackConnectResult, error) {
+	key := in.SecretPermission.Key(loopbackAxisKey)
+	var reservation string
+	var reviewKeys []string
+	if in.ReviewExecutionID != "" {
+		reviewKeys = []string{"sandbox:" + authzledger.AskFamilyLoopbackConnect + ":" + key}
+		reservation = in.ReviewExecutionID + ":" + approvalstate.PortGrantKey(ports) + ":" + key
+		key = reservation
+	}
 	resolved, err := awaitSandboxAsk(ctx, sandboxAskRequest{
 		Gate: b.Runtime, Checkpoints: b.Checkpoints, Authz: b.Authz,
-		InvokingSessionID: invokingSessionID, Key: in.SecretPermission.Key(loopbackAxisKey), ToolCallID: in.ToolCallID,
+		InvokingSessionID: invokingSessionID, Key: key, ToolCallID: in.ToolCallID, ReservationID: reservation, ReviewKeys: reviewKeys,
 		ProjectID: in.ProjectID, Tool: "loopback_connect",
 		AskFamily: authzledger.AskFamilyLoopbackConnect, CheckpointLabel: "loopback-connect",
 		BuildCard: func() (sandboxAskCard, error) { return b.buildCard(ctx, in, invokingSessionID, rootSessionID, ports) },
