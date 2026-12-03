@@ -46,7 +46,7 @@ func (e *Capabilities) ReviewHTTPPort(ctx context.Context, tc tools.ToolContext,
 	cardTool := cmp.Or(tc.Invocation.EntryTool, tc.Invocation.ToolName)
 	line := "Python HTTP request"
 	if attribution := egressgate.From(ctx); attribution != nil {
-		tool = attribution.Command.ToolName
+		cardTool = cmp.Or(attribution.Command.ToolName, cardTool)
 		line = attribution.Command.CommandLine
 	}
 	// Reached request arguments belong to the native HTTP policy contract.

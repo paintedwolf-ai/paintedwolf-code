@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -65,13 +67,20 @@ func TestLoopbackConnectRequestRequiresApprovalBroker(t *testing.T) {
 func TestReachedHTTPPortReviewKeepsCallerAndLimitsAuthority(t *testing.T) {
 	const port uint16 = 8123
 	for _, tc := range []struct {
-		name       string
-		invocation tools.Invocation
-		cardTool   string
-		owned      bool
+		name        string
+		invocation  tools.Invocation
+		attribution confine.EgressCommand
+		cardTool    string
+		cardCommand string
+		owned       bool
 	}{
-		{"entry tool", tools.Invocation{EntryTool: "verify", ToolName: "command"}, "verify", true},
-		{"direct tool", tools.Invocation{ToolName: "command"}, "command", false},
+		{name: "entry tool", invocation: tools.Invocation{EntryTool: "verify", ToolName: "command"},
+			cardTool: "verify", cardCommand: "Python HTTP request", owned: true},
+		{name: "direct tool", invocation: tools.Invocation{ToolName: "command"},
+			cardTool: "command", cardCommand: "Python HTTP request"},
+		{name: "reached tool", invocation: tools.Invocation{EntryTool: "verify", ToolName: "command"},
+			attribution: confine.EgressCommand{ToolName: "command", CommandLine: "python -c ..."},
+			cardTool:    "command", cardCommand: "python -c ..."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			executor := NewExecutor(nil, nil, "")
@@ -89,10 +98,14 @@ func TestReachedHTTPPortReviewKeepsCallerAndLimitsAuthority(t *testing.T) {
 					LoopbackConnectGranted: true,
 				},
 			}
-			reviewed, err := executor.Capabilities.ReviewHTTPPort(t.Context(), original, nil, port)
+			ctx := t.Context()
+			if tc.attribution.ToolName != "" {
+				ctx = egressgate.WithAttribution(ctx, tc.attribution)
+			}
+			reviewed, err := executor.Capabilities.ReviewHTTPPort(ctx, original, nil, port)
 			testutil.FailErr(t, "review reached HTTP port", err)
-			if ask.ToolName != tc.cardTool || !slices.Equal(ask.Ports, []uint16{port}) {
-				t.Fatalf("review attribution or requested ports: tool=%q ports=%v", ask.ToolName, ask.Ports)
+			if ask.ToolName != tc.cardTool || ask.Command != tc.cardCommand || !slices.Equal(ask.Ports, []uint16{port}) {
+				t.Fatalf("review attribution or requested ports: tool=%q command=%q ports=%v", ask.ToolName, ask.Command, ask.Ports)
 			}
 			var granted, owned []uint16
 			if tc.owned {
