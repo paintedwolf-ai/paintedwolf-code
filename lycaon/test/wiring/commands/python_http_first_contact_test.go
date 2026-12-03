@@ -3,7 +3,6 @@ package commands
 import (
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -19,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
+const firstContactFixtureAddress = "93.184.216.34"
+
 // The fixture serves the reviewed destination inside the proxy, without an
 // external connection. This exercises the public route on private CI subnets.
 func firstContactProxy(t *testing.T, expectOverride bool) *atomic.Int32 {
@@ -26,10 +27,9 @@ func firstContactProxy(t *testing.T, expectOverride bool) *atomic.Int32 {
 	isFixtureHost := func(host string) bool {
 		return host == "first.python.invalid" || host == "second.python.invalid" || host == "curl.python.invalid"
 	}
-	const address = "93.184.216.34"
 	hits := new(atomic.Int32)
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect || r.Host != address+":80" {
+		if r.Method != http.MethodConnect || r.Host != firstContactFixtureAddress+":80" {
 			t.Error("unexpected fixture proxy destination")
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -69,53 +69,24 @@ func firstContactProxy(t *testing.T, expectOverride bool) *atomic.Int32 {
 	t.Setenv("NO_PROXY", "localhost,127.0.0.1,::1")
 	dns.Install(t, func(name string) []netip.Addr {
 		if isFixtureHost(name) {
-			return []netip.Addr{netip.MustParseAddr(address)}
+			return []netip.Addr{netip.MustParseAddr(firstContactFixtureAddress)}
 		}
 		return nil
 	})
 	return hits
 }
 
-func firstContactReceiver(t *testing.T) (*httptest.Server, *atomic.Int32) {
-	t.Helper()
-	addresses, err := net.InterfaceAddrs()
-	testutil.FailErr(t, "enumerate local addresses", err)
-	var endpoint net.Listener
-	for _, addr := range addresses {
-		ip, _, err := net.ParseCIDR(addr.String())
-		if err != nil || ip.To4() == nil || !ip.IsGlobalUnicast() {
-			continue
-		}
-		endpoint, err = net.Listen("tcp4", net.JoinHostPort(ip.String(), "0"))
-		testutil.FailErr(t, "bind local first-contact receiver", err)
-		break
-	}
-	if endpoint == nil {
-		t.Fatal("native first-contact qualification requires a non-loopback IPv4 interface, as provided by the hosted runners")
-	}
-	requests := new(atomic.Int32)
-	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	testutil.FailErr(t, "release default test listener", receiver.Listener.Close())
-	receiver.Listener = endpoint
-	receiver.Start()
-	t.Cleanup(receiver.Close)
-	return receiver, requests
-}
-
 func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
-	receiver, requests := firstContactReceiver(t)
+	requests := firstContactProxy(t, false)
 	const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{receiver.URL + "/first"}}}}
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{"http://" + firstContactFixtureAddress + "/first"}}}}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	cards := promptAnsweringCards(t, session, "review this first contact", "decline")
 	plan := cards[0].ToolApproval.Plan
-	if plan.Presentation.Tool != "python" || plan.Presentation.Command != "Python HTTP GET" || !strings.Contains(cardText(t, cards[0]), receiver.Listener.Addr().(*net.TCPAddr).IP.String()) {
+	if plan.Presentation.Tool != "python" || plan.Presentation.Command != "Python HTTP GET" || !strings.Contains(cardText(t, cards[0]), firstContactFixtureAddress) {
 		t.Fatalf("first contact presentation: tool=%q command=%q", plan.Presentation.Tool, plan.Presentation.Command)
 	}
 	response := lastPythonResponse(t, run)
