@@ -231,6 +231,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 			Script:         inv.Script,
 			Module:         inv.Module,
 			CLI:            inv.CLI,
+			ConsoleEntry:   inv.ConsoleEntry,
 			CWD:            cwd,
 			Args:           inv.Args,
 			PackagesMount:  DefaultGuestPackagesMount,

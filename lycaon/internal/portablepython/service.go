@@ -462,15 +462,16 @@ type ToolRequest struct {
 	InitiatingTool string
 	ReadOnly       bool
 
-	Mode   pythonruntime.ExecutionMode
-	Code   string
-	Script string
-	Module string
-	CLI    string
-	CWD    string
-	Args   []string
-	Env    map[string]string
-	Stdin  io.Reader
+	Mode         pythonruntime.ExecutionMode
+	Code         string
+	Script       string
+	Module       string
+	CLI          string
+	consoleEntry string
+	CWD          string
+	Args         []string
+	Env          map[string]string
+	Stdin        io.Reader
 
 	// Workspace backing: supply either Store (+ RootSpecs) or Roots (+ optional Editor / MutationDoor).
 	Store        pythondocuments.DocumentStore
@@ -567,6 +568,20 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		}, nil
 	}
 
+	if req.Mode == pythonruntime.ModeCLI {
+		root, err := os.OpenRoot(filepath.Join(s.imageDir, s.catalogManifest.PackagesRoot))
+		if err != nil {
+			return nil, fmt.Errorf("open verified Python packages: %w", err)
+		}
+		entry, diagnostic := s.catalogManifest.ConsoleEntry(root.FS(), req.CLI)
+		if err := root.Close(); err != nil {
+			return nil, fmt.Errorf("close verified Python packages: %w", err)
+		}
+		if diagnostic != nil {
+			return &ToolResponse{ExecutionID: execID, ExitCode: 1, Diagnostic: diagnostic, Stderr: diagnostic.Format(), Stop: &pythonruntime.TerminalStop{Code: "COMMAND_OPERAND_INVALID", Reason: diagnostic.Message}}, nil
+		}
+		req.consoleEntry = entry
+	}
 	return s.executeToolInvocation(ctx, req, execID)
 }
 
@@ -667,25 +682,26 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	res, err := s.runtime.Execute(execCtx, pythonruntime.Invocation{
-		ExecutionID: execID,
-		Actor:       req.Actor,
-		View:        req.View,
-		Surface:     req.Surface,
-		Mode:        req.Mode,
-		Code:        req.Code,
-		Script:      req.Script,
-		Module:      req.Module,
-		CLI:         req.CLI,
-		CWD:         guestCWD,
-		Args:        req.Args,
-		Env:         req.Env,
-		Stdin:       req.Stdin,
-		Stdout:      &stdoutBuf,
-		Stderr:      &stderrBuf,
-		Limits:      limits,
-		Workspace:   overlay,
-		Observer:    observer,
-		StopLatch:   stopLatch,
+		ExecutionID:  execID,
+		Actor:        req.Actor,
+		View:         req.View,
+		Surface:      req.Surface,
+		Mode:         req.Mode,
+		Code:         req.Code,
+		Script:       req.Script,
+		Module:       req.Module,
+		CLI:          req.CLI,
+		ConsoleEntry: req.consoleEntry,
+		CWD:          guestCWD,
+		Args:         req.Args,
+		Env:          req.Env,
+		Stdin:        req.Stdin,
+		Stdout:       &stdoutBuf,
+		Stderr:       &stderrBuf,
+		Limits:       limits,
+		Workspace:    overlay,
+		Observer:     observer,
+		StopLatch:    stopLatch,
 		ExtraSysMounts: map[string]experimentalsys.FS{
 			GuestHTTPBridgeMount: httpBridgeFS,
 		},
