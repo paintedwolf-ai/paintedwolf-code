@@ -17,7 +17,7 @@ import (
 type WorkerCycleLister interface {
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
-	Get(jobID string) (*api.WorkerTask, bool)
+	workerworkspace.Tasks
 }
 
 // SetWorkerRounds sets the policy that bounds worker rounds and their notices.

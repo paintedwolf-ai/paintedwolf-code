@@ -230,6 +230,11 @@ type decisionWorkerJobs struct {
 	job *api.WorkerTask
 }
 
+func (q decisionWorkerJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := q.Get(id)
+	return task, found, nil
+}
+
 func (q decisionWorkerJobs) Get(id string) (*api.WorkerTask, bool) {
 	return q.job, q.job != nil && q.job.ID == id
 }

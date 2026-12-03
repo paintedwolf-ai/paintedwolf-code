@@ -24,6 +24,11 @@ type enrichmentJobs struct {
 	claims    int
 }
 
+func (q *enrichmentJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := q.Get(id)
+	return task, found, nil
+}
+
 func (j *enrichmentJobs) Get(id string) (*api.WorkerTask, bool) {
 	return j.task, j.task != nil && id == j.task.ID
 }
@@ -55,6 +60,25 @@ func TestReadWorkerEnrichmentKeepsProjectSourcesAndContextIdentity(t *testing.T)
 	_, err = service.Enrich(t.Context(), child, input)
 	if err == nil {
 		t.Fatal("child worker accepted missing job identity")
+	}
+}
+
+func TestWorkerWorkspaceUnavailableForKnownJob(t *testing.T) {
+	ctx := workercontext.WithJob(t.Context(), "read-job")
+	service := New(nil, nil, nil)
+	t.Cleanup(service.Close)
+	input := tools.ToolContext{Identity: tools.InvocationIdentity{RootSessionID: "root"}}
+	child := &api.Session{ParentSessionID: "parent"}
+	for _, tasks := range []Tasks{nil, &enrichmentJobs{}} {
+		service.SetTasks(tasks)
+		out, err := service.Enrich(ctx, child, input)
+		if !errors.Is(err, ErrTaskUnavailable) || !reflect.DeepEqual(out, input) {
+			t.Fatalf("unavailable worker task: context=%+v err=%v", out, err)
+		}
+	}
+	root, err := service.Enrich(ctx, &api.Session{ID: "parent"}, input)
+	if err != nil || !reflect.DeepEqual(root, input) {
+		t.Fatalf("coordinator context=%+v err=%v", root, err)
 	}
 }
 

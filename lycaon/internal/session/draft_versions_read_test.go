@@ -199,6 +199,11 @@ type stubWorkerCycleLister struct {
 	tasks map[string]*api.WorkerTask
 }
 
+func (q *stubWorkerCycleLister) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := q.Get(id)
+	return task, found, nil
+}
+
 func (s *stubWorkerCycleLister) Get(jobID string) (*api.WorkerTask, bool) {
 	t, ok := s.tasks[jobID]
 	if !ok {

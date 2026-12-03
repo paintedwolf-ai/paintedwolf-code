@@ -2,6 +2,7 @@ package workerworkspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
@@ -24,15 +25,15 @@ func (m *Service) SetCalls(cm call.CallManager) {
 	m.calls = cm
 }
 
+// ErrTaskUnavailable stops a worker whose confinement could not be established.
+var ErrTaskUnavailable = errors.New("worker task unavailable")
+
 // Enrich binds child-session worker state.
 func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.ToolContext) (tools.ToolContext, error) {
-	if m == nil || sess == nil {
+	if !sess.IsWorkerChild() {
 		return tctx, nil
 	}
 	parentID := strings.TrimSpace(sess.ParentSessionID)
-	if parentID == "" || m.tasks == nil {
-		return tctx, nil
-	}
 	jobID := strings.TrimSpace(tctx.Identity.WorkerJobID)
 	if jobID == "" {
 		jobID = workercontext.Job(ctx)
@@ -40,9 +41,15 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	if jobID == "" {
 		return tctx, fmt.Errorf("worker job id required")
 	}
-	task, ok := m.tasks.Get(jobID)
-	if !ok || task == nil {
-		return tctx, nil
+	if m == nil || m.tasks == nil {
+		return tctx, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
+	}
+	task, found, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+	}
+	if !found || task == nil {
+		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
 	}
 	// A write worker claims its branch; a reviewer its view of the subject.
 	if strings.TrimSpace(task.WorkspaceRoot) == "" && (task.EffectiveScope().IsWrite() || (m.branches != nil && m.branches.ReviewsWorker(ctx, task))) {

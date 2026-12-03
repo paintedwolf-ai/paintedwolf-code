@@ -40,6 +40,11 @@ func (fixedJobs) ListBySession(context.Context, string, string, ...api.WorkerSta
 
 func (fixedJobs) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) { return nil, nil }
 
+func (q fixedJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := q.Get(id)
+	return task, found, nil
+}
+
 func (j fixedJobs) Get(jobID string) (*api.WorkerTask, bool) {
 	task, ok := j[jobID]
 	return task, ok

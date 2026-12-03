@@ -247,6 +247,11 @@ func (s *stubProjectWorkerLister) List(_ context.Context, projectID string, stat
 	return out, nil
 }
 
+func (q *stubProjectWorkerLister) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := q.Get(id)
+	return task, found, nil
+}
+
 func (s *stubProjectWorkerLister) Get(jobID string) (*api.WorkerTask, bool) {
 	for i := range s.tasks {
 		if s.tasks[i].ID == jobID {
