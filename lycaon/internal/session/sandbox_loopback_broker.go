@@ -77,6 +77,8 @@ func (b *LoopbackCheckpointBroker) Await(ctx context.Context, in tools.LoopbackC
 	return b.raise(ctx, in, invokingSessionID, rootSessionID, ports)
 }
 
+const loopbackOnceOption = "approve_loopback_connect_once"
+
 func (b *LoopbackCheckpointBroker) raise(ctx context.Context, in tools.LoopbackConnectAsk, invokingSessionID, rootSessionID string, ports []uint16) (tools.LoopbackConnectResult, error) {
 	resolved, err := awaitSandboxAsk(ctx, sandboxAskRequest{
 		Gate: b.Runtime, Checkpoints: b.Checkpoints, Authz: b.Authz,
@@ -89,7 +91,8 @@ func (b *LoopbackCheckpointBroker) raise(ctx context.Context, in tools.LoopbackC
 		return tools.LoopbackConnectResult{}, err
 	}
 	return tools.LoopbackConnectResult{
-		Raised: resolved.Raised, Authorized: resolved.Authorized, Denied: resolved.Denied,
+		InvocationOnly: resolved.OptionID == loopbackOnceOption,
+		Raised:         resolved.Raised, Authorized: resolved.Authorized, Denied: resolved.Denied,
 		DenialCause: resolved.DenialCause, ApprovalResolvedBy: resolved.ResolvedBy,
 		SecretApproved: resolved.Authorized && in.SecretPermission != nil,
 		Ports:          ports, UserGuidance: resolved.UserGuidance,
@@ -119,7 +122,7 @@ func (b *LoopbackCheckpointBroker) buildCard(ctx context.Context, in tools.Loopb
 	}
 	grant := loopbackChatGrant(action)
 	options := portAuthorityLadder(
-		"approve_loopback_connect_once",
+		loopbackOnceOption,
 		"only this invocation",
 		"a later action needs local client authority",
 		hitl.AuthorityLoopbackConnectChat, grant, rootSessionID, false,

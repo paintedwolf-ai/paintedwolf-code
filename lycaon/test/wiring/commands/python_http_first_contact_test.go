@@ -72,7 +72,7 @@ func firstContactProxy(t *testing.T) *atomic.Int32 {
 	return hits
 }
 
-func firstContactReceiver(t *testing.T) (*httptest.Server, *atomic.Int32) {
+func firstContactReceiver(t *testing.T, observe func(*http.Request)) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	addresses, err := net.InterfaceAddrs()
 	testutil.FailErr(t, "enumerate local addresses", err)
@@ -90,7 +90,13 @@ func firstContactReceiver(t *testing.T) (*httptest.Server, *atomic.Int32) {
 		t.Fatal("native first-contact qualification requires a non-loopback IPv4 interface, as provided by the hosted runners")
 	}
 	requests := new(atomic.Int32)
-	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(http.StatusNoContent) }))
+	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if observe != nil {
+			observe(r)
+		}
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	testutil.FailErr(t, "release default test listener", receiver.Listener.Close())
 	receiver.Listener = endpoint
 	receiver.Start()
@@ -102,7 +108,7 @@ func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
-	receiver, requests := firstContactReceiver(t)
+	receiver, requests := firstContactReceiver(t, nil)
 	const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{receiver.URL + "/first"}}}}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
@@ -161,14 +167,36 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
-	receiver, hits := firstContactReceiver(t)
+	receiver, hits := firstContactReceiver(t, func(r *http.Request) {
+		if r.Host != "virtual.example" {
+			t.Error("receiver did not see the reviewed Host override")
+		}
+	})
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	code := fmt.Sprintf("import requests\nrequests.get(%q, headers={'Host':'virtual.example'})", receiver.URL)
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -H 'Host: virtual.example' " + receiver.URL}}
+	steps := []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -H 'Host: virtual.example' " + receiver.URL}}
+	run.script.Steps = steps
 	cards := promptReviewingCards(t, session, "decline the route for Python and curl", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
 	res := lastPythonResponse(t, run)
 	curl := session.outcome(t, "call-c")
 	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(cards) == 0 || curl.Status != 7 || curl.StopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
 		t.Fatalf("declined route: Python stop=%v curl exit=%d stop=%s receiver requests=%d", res.Stop, curl.Status, curl.StopCode, hits.Load())
 	}
+	for _, card := range cards {
+		if !strings.Contains(cardText(t, card), receiver.Listener.Addr().(*net.TCPAddr).IP.String()) {
+			t.Fatal("decline card did not identify the reviewed receiver")
+		}
+	}
+	// Issue the identical tool arguments to a new chat and approve the route.
+	// Both requests must deliver the override checked by the receiver.
+	approved, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, approved)
+	testutil.FailErr(t, "set strict posture for approved route", approved.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	approved.script.Steps = steps
+	allowed := &commandProgramSession{h: approved.h, session: approved.session, dir: approved.dir}
+	granted := promptReviewingCards(t, allowed, "approve the same requests", func(_ int, _ wire.CheckpointEvent) string { return "approve_current_action" })
+	if len(granted) == 0 || !lastPythonResponse(t, approved).CleanCompletion || allowed.outcome(t, "call-c").Status != 0 || hits.Load() != 2 {
+		t.Fatal("both approved requests must reach the reviewed route")
+	}
+
 }
