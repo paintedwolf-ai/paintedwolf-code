@@ -410,7 +410,7 @@ func (h *confinedServerHandle) stop(ctx context.Context) {
 		_ = h.cmd.Process.Kill()
 		_ = h.cmd.Wait()
 	}
-	_ = h.mark.Settle()
+	_, _ = h.mark.Settle()
 	h.mark.Remove()
 	if h.cleanup != nil {
 		h.cleanup()
@@ -477,7 +477,7 @@ func runConfinedSocketClient(t *testing.T, self string, c *confine.Confinement, 
 	mark, err := sandboxmark.NewLaunch()
 	testutil.FailErr(t, "create client launch mark", err)
 	defer func() {
-		_ = mark.Settle()
+		_, _ = mark.Settle()
 		mark.Remove()
 	}()
 	cmd, cleanup, err := confine.CommandWithLaunchMark(t.Context(), self, "/usr/bin/perl", resolvedArgs, *c, mark)
