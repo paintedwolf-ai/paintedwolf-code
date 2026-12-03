@@ -153,13 +153,29 @@ func TestSessionToolListProfileSnapshot(t *testing.T) {
 	})
 	t.Run("project settings", func(t *testing.T) {
 		store := h.h.Server.Admin.Settings.Service.Approvals
+		// Select an admitted ordinary tool before varying its real project rule.
+		var eval platform.PolicyContext
+		for _, meta := range agent {
+			candidate := platform.PolicyContext{ProfileID: "coordinator", ToolName: meta.Name, ToolAccess: sandbox.ToolAccessProfile,
+				ApprovalCategory: meta.ApprovalCategory, ApprovalSubject: meta.ApprovalSubject,
+				ProjectID: s.project, ProjectDir: s.dir, SessionID: s.session}
+			decision, err := f.policy.Evaluate(invokeCtx, candidate)
+			testutil.FailErr(t, "evaluate offered tool", err)
+			if decision.Allowed {
+				eval = candidate
+				break
+			}
+		}
+		if eval.ToolName == "" {
+			t.Fatal("no offered tool admitted by the project defaults")
+		}
+		t.Logf("checking project approval rules for registered tool %s", eval.ToolName)
 		for _, effect := range []settings.ApprovalEffect{"", settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
-			cfg := settings.ApprovalConfig{Posture: gate.PostureLight}
+			cfg := settings.ApprovalConfig{Posture: gate.DefaultPosture}
 			if effect != "" {
-				cfg.Rules = []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "command", Effect: effect}}
+				cfg.Rules = []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: eval.ToolName, Effect: effect}}
 			}
 			testutil.FailErr(t, "set project approval rule", store.PutProject(s.dir, cfg))
-			eval := platform.PolicyContext{ProfileID: "coordinator", ToolName: "command", ToolAccess: sandbox.ToolAccessProfile, ToolArgs: map[string]any{"command": "echo fresh"}, ProjectID: s.project, ProjectDir: s.dir, SessionID: s.session}
 			before, err := f.policy.Evaluate(invokeCtx, eval)
 			testutil.FailErr(t, "evaluate command before list", err)
 			f.boundary.checks = map[string]int{}
