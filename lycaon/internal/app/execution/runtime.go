@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -71,9 +72,11 @@ func loadToolRuntime(settingsSvc *settings.Service, configRoot string, catalog *
 	if cfg.ConfigRoot == "" {
 		cfg.ConfigRoot = configlayout.FindModuleRoot()
 	}
-	if pySvc, pyErr := buildPortablePythonService(context.Background()); pyErr == nil {
-		cfg.PortablePython = pySvc
+	pySvc, pyErr := buildPortablePythonService(context.Background())
+	if pyErr != nil {
+		slog.Warn("portable Python service unavailable", "error", pyErr)
 	}
+	cfg.PortablePython = pySvc
 	rt, err := toolhost.NewRuntime(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("native tool runtime: %w", err)

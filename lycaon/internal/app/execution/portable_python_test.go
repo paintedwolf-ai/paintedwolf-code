@@ -1,11 +1,12 @@
 package execution_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/httpaction"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,12 +23,14 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -71,6 +74,9 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil)
 	testutil.FailErr(t, "execution.Build with auto-discovered Portable Python", err)
 
+	if !rt.Host.Commands.PortablePythonAvailable() {
+		t.Fatal("discovered runtime was reported unavailable")
+	}
 	svc := rt.Host.Commands.PortablePython()
 	if svc == nil {
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
@@ -222,5 +228,43 @@ func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *porta
 	}
 	if len(art.Data) < 80000 {
 		t.Fatalf("retained blob bytes = %d, want >= 80000", len(art.Data))
+	}
+}
+
+func TestMissingPortablePythonReportsStartupCause(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	missing := t.TempDir()
+	t.Setenv(portablepython.EnvImageDir, missing)
+
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), decide.Reranker{}, nil)
+	testutil.FailErr(t, "start host with missing image", err)
+	for range 2 {
+		if rt.Host.Commands.PortablePythonAvailable() {
+			t.Fatal("missing runtime reported available")
+		}
+	}
+	want := fmt.Sprintf("%s=%q does not contain image-manifest.json", portablepython.EnvImageDir, missing)
+	count := 0
+	for _, line := range bytes.Split(bytes.TrimSpace(log.Bytes()), []byte("\n")) {
+		var record struct {
+			Message string `json:"msg"`
+			Level   string `json:"level"`
+			Error   string `json:"error"`
+		}
+		testutil.FailErr(t, "decode startup event", json.Unmarshal(line, &record))
+		if record.Message == "portable Python service unavailable" {
+			count++
+			if record.Level != "WARN" || record.Error != want {
+				t.Fatal("startup warning lost the constructor cause")
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("startup warnings = %d, want 1", count)
 	}
 }
