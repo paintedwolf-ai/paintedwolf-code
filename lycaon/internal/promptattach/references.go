@@ -201,6 +201,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 		name = rel
 	}
 	location.EntryKind = api.NavigationEntryKindFile
+	partPath := canonicalLocationPath(location.Path, rel)
 
 	// If the file is an image, load it for visual perception.
 	if deps.ReadImage != nil {
@@ -211,7 +212,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 				Fence:         FormatFence(name, mime, hint, false),
 				Source:        rel,
 				MediaType:     mime,
-				Path:          rel,
+				Path:          partPath,
 				RootID:        location.RootID,
 				SizeBytes:     int64(len(imgBytes)),
 				ReferenceKind: api.MessageReferenceKindPathFile,
@@ -226,7 +227,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 		Fence:         FormatFence(name, "text/plain", hint, false),
 		Source:        rel,
 		MediaType:     "text/plain",
-		Path:          rel,
+		Path:          partPath,
 		RootID:        location.RootID,
 		ReferenceKind: api.MessageReferenceKindPathFile,
 	}
@@ -439,10 +440,21 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 		Fence:         FormatFence(name, "text/plain", PathFolderHintPrefix+rel+"]", false),
 		Source:        rel,
 		MediaType:     "text/plain",
-		Path:          rel,
+		Path:          canonicalLocationPath(location.Path, rel),
 		RootID:        location.RootID,
 		ReferenceKind: api.MessageReferenceKindPathFolder,
 	}, nil
+}
+
+// canonicalLocationPath preserves the literal root-relative path from the
+// navigation target so restored chips never confuse a literal @dir with a
+// display @label/ prefix.
+func canonicalLocationPath(locationPath, fallbackRel string) string {
+	cleaned := strings.TrimSpace(locationPath)
+	if cleaned == "" {
+		return fallbackRel
+	}
+	return path.Clean(strings.ReplaceAll(cleaned, "\\", "/"))
 }
 
 func ingestArtifactRef(deps ReferenceDeps, i int, ref api.PromptReferenceArtifactPart) (string, error) {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Project } from "../../api/types.ts";
 import { mockAttachmentCapabilities } from "../../api/mocks/fixtures.ts";
 import { setPreflightReport } from "../../platform/persistence/preflight-report.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
@@ -357,8 +358,8 @@ describe("live file references", () => {
     expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
       attachments: [{ blob_id: "a".repeat(64) }, { blob_id: "b".repeat(64) }],
       references: [
-        { kind: "path-file", project_id: "project", root_id: "root-a", path: "@assets/deck.pptx" },
-        { kind: "path-file", project_id: "project", root_id: "root-a", path: "@notes/deck.pptx" },
+        { kind: "path-file", project_id: "project", root_id: "root-a", path: "./@assets/deck.pptx" },
+        { kind: "path-file", project_id: "project", root_id: "root-a", path: "./@notes/deck.pptx" },
       ],
       secrets: [],
     });
@@ -404,5 +405,41 @@ describe("live file references", () => {
     expect(readPathBytes).not.toHaveBeenCalled();
     expect(upload).not.toHaveBeenCalled();
     expect(pendingAttachmentsForSession("chat-escape")).toEqual([]);
+  });
+
+  it("restores and re-encodes simultaneously present root and @label-named files in the same secondary root", () => {
+    const project = {
+      id: "project",
+      name: "Project",
+      roots: [
+        { id: "root-a", label: "main", path: "/repo-a", is_primary: true, kind: "attached", added_at: "2026-01-01T00:00:00Z" },
+        { id: "root-b", label: "assets", path: "/repo-b", is_primary: false, kind: "attached", added_at: "2026-01-01T00:00:00Z" },
+      ],
+    } as unknown as Project;
+    const parts = [
+      {
+        content: "B/notes.txt",
+        origin: "retrieval" as const,
+        authority: "none" as const,
+        trust_tier: "untrusted" as const,
+        reference_kind: "path_file" as const,
+        root_id: "root-b",
+        path: "notes.txt",
+      },
+      {
+        content: "B/@assets/notes.txt",
+        origin: "retrieval" as const,
+        authority: "none" as const,
+        trust_tier: "untrusted" as const,
+        reference_kind: "path_file" as const,
+        root_id: "root-b",
+        path: "@assets/notes.txt",
+      },
+    ];
+    const restored = pendingAttachmentsFromRestore({ ...destination, project, contentParts: parts });
+    expect(promptPartsFromPendingAttachments(restored).references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-b", path: "notes.txt" },
+      { kind: "path-file", project_id: "project", root_id: "root-b", path: "./@assets/notes.txt" },
+    ]);
   });
 });

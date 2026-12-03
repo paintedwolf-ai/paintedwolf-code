@@ -116,7 +116,7 @@ func makeSyntheticPPTX(t *testing.T, slide1, slide2 string) []byte {
 	return buf.Bytes()
 }
 
-func TestReferenceDepsResolveStructuredRootLiterallyAcrossPathLinesAndImages(t *testing.T) {
+func TestReferenceDepsResolveLiteralAndQualifiedPathsDeterministically(t *testing.T) {
 	caps, err := promptattach.LoadCaps()
 	testutil.FailErr(t, "load bundled caps", err)
 
@@ -125,22 +125,26 @@ func TestReferenceDepsResolveStructuredRootLiterallyAcrossPathLinesAndImages(t *
 	rootBDir := filepath.Join(base, "assets")
 	testutil.FailErr(t, "mkdir rootA @assets", os.MkdirAll(filepath.Join(rootADir, "@assets"), 0o755))
 	testutil.FailErr(t, "mkdir rootA @notes", os.MkdirAll(filepath.Join(rootADir, "@notes"), 0o755))
-	testutil.FailErr(t, "mkdir rootB", os.MkdirAll(rootBDir, 0o755))
+	testutil.FailErr(t, "mkdir rootB @assets", os.MkdirAll(filepath.Join(rootBDir, "@assets"), 0o755))
 
 	const pptxMIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 	pptxA := makeSyntheticPPTX(t, "Root A Slide 1", "SLIDE2_ROOT_A_AT_ASSETS_UNIQUE")
 	pptxB := makeSyntheticPPTX(t, "Root B Slide 1", "SLIDE2_ROOT_B_ASSETS_UNIQUE")
 	pngA := makePNGBytes(t, color.RGBA{R: 255, G: 0, B: 0, A: 255})
-	pngB := makePNGBytes(t, color.RGBA{R: 0, G: 0, B: 255, A: 255})
+	pngBRoot := makePNGBytes(t, color.RGBA{R: 0, G: 0, B: 255, A: 255})
+	pngBAtAssets := makePNGBytes(t, color.RGBA{R: 0, G: 255, B: 0, A: 255})
 
 	testutil.FailErr(t, "write rootA deck", os.WriteFile(filepath.Join(rootADir, "@assets", "deck.pptx"), pptxA, 0o644))
 	testutil.FailErr(t, "write rootA notes", os.WriteFile(filepath.Join(rootADir, "@assets", "notes.txt"), []byte("line1-A\nline2-A-unique\n"), 0o644))
 	testutil.FailErr(t, "write rootA pic", os.WriteFile(filepath.Join(rootADir, "@assets", "pic.png"), pngA, 0o644))
 	testutil.FailErr(t, "write rootA @notes deck", os.WriteFile(filepath.Join(rootADir, "@notes", "deck.pptx"), pptxA, 0o644))
 
+	// Secondary root B (labeled "assets") simultaneously holds B/notes.txt and B/@assets/notes.txt.
 	testutil.FailErr(t, "write rootB deck", os.WriteFile(filepath.Join(rootBDir, "deck.pptx"), pptxB, 0o644))
-	testutil.FailErr(t, "write rootB notes", os.WriteFile(filepath.Join(rootBDir, "notes.txt"), []byte("line1-B\nline2-B-unique\n"), 0o644))
-	testutil.FailErr(t, "write rootB pic", os.WriteFile(filepath.Join(rootBDir, "pic.png"), pngB, 0o644))
+	testutil.FailErr(t, "write rootB notes", os.WriteFile(filepath.Join(rootBDir, "notes.txt"), []byte("line1-B-root\nline2-B-root-unique\n"), 0o644))
+	testutil.FailErr(t, "write rootB pic", os.WriteFile(filepath.Join(rootBDir, "pic.png"), pngBRoot, 0o644))
+	testutil.FailErr(t, "write rootB @assets notes", os.WriteFile(filepath.Join(rootBDir, "@assets", "notes.txt"), []byte("line1-B-at\nline2-B-at-assets-unique\n"), 0o644))
+	testutil.FailErr(t, "write rootB @assets pic", os.WriteFile(filepath.Join(rootBDir, "@assets", "pic.png"), pngBAtAssets, 0o644))
 
 	registry := projecttest.NewRegistry(t)
 	primary := true
@@ -150,13 +154,14 @@ func TestReferenceDepsResolveStructuredRootLiterallyAcrossPathLinesAndImages(t *
 	}})
 	testutil.FailErr(t, "create multi-root project", err)
 
-	var rootAID, rootBID string
+	var rootAID, rootBID, rootBPath string
 	for _, root := range p.SourceRoots() {
 		switch root.Label {
 		case "main":
 			rootAID = root.ID
 		case "assets":
 			rootBID = root.ID
+			rootBPath = root.Path
 		}
 	}
 	if rootAID == "" || rootBID == "" {
@@ -167,7 +172,7 @@ func TestReferenceDepsResolveStructuredRootLiterallyAcrossPathLinesAndImages(t *
 	sess := &wire.Session{ID: "sess-1", ProjectID: p.ID, WorkspaceRootID: rootAID}
 	deps := refs.ReferenceDeps(t.Context(), sess)
 
-	// 1. Colliding-label structured reference + uploaded PPTX from root A.
+	// 1. Colliding-label across roots: root A "./@assets/deck.pptx" + uploaded PPTX from root A.
 	store := blobstore.Store{Root: t.TempDir(), Dir: tooloutput.AttachmentSpillDir}
 	receipt, err := promptattach.Upload(t.Context(), store, caps, nil, "deck.pptx", pptxMIME, bytes.NewReader(pptxA))
 	testutil.FailErr(t, "upload rootA deck", err)
@@ -180,10 +185,10 @@ func TestReferenceDepsResolveStructuredRootLiterallyAcrossPathLinesAndImages(t *
 		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
 			ProjectID: p.ID,
 			RootID:    rootAID,
-			Path:      "@assets/deck.pptx",
+			Path:      "./@assets/deck.pptx",
 		}),
 	})
-	testutil.FailErr(t, "ingest colliding-label structured ref", err)
+	testutil.FailErr(t, "ingest colliding-label literal ref", err)
 
 	modelInput := promptattach.JoinUserText("Check slide 2.", ingested.Fences())
 	modelInput = promptattach.JoinUserText(modelInput, refResult.Fences())
@@ -198,96 +203,86 @@ func TestReferenceDepsResolveStructuredRootLiterallyAcrossPathLinesAndImages(t *
 		t.Fatalf("navigation target = %+v, want root %q path @assets/deck.pptx", sc, rootAID)
 	}
 
-	// 2. ReadLines agrees on root A's literal @assets/notes.txt.
-	linesResult, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
+	// 2. Simultaneously present B/notes.txt and B/@assets/notes.txt in secondary root B (label "assets"):
+	//    - "./@assets/notes.txt" deterministically targets B/@assets/notes.txt
+	//    - "notes.txt" and legacy "@assets/notes.txt" BOTH deterministically target B/notes.txt
+	bAtLines, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
 		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
 			ProjectID: p.ID,
-			RootID:    rootAID,
-			Path:      "@assets/notes.txt",
+			RootID:    rootBID,
+			Path:      "./@assets/notes.txt",
 			StartLine: 2,
 			EndLine:   2,
 		}),
 	})
-	testutil.FailErr(t, "ingest colliding-label ranged ref", err)
-	if len(linesResult.Fences()) != 1 || !strings.Contains(linesResult.Fences()[0], "line2-A-unique") || strings.Contains(linesResult.Fences()[0], "line2-B-unique") {
-		t.Fatalf("ranged fence read wrong root:\n%v", linesResult.Fences())
+	testutil.FailErr(t, "ingest B/@assets/notes.txt", err)
+	if len(bAtLines.Fences()) != 1 || !strings.Contains(bAtLines.Fences()[0], "line2-B-at-assets-unique") {
+		t.Fatalf("B/@assets/notes.txt fence = %v", bAtLines.Fences())
+	}
+	if bAtLines.Parts[0].RootID != rootBID || bAtLines.Parts[0].Path != "@assets/notes.txt" {
+		t.Fatalf("B/@assets/notes.txt canonical part = %+v", bAtLines.Parts[0])
 	}
 
-	// 3. ReadImage agrees on root A's literal @assets/pic.png.
-	imgResult, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
+	bAtImg, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
 		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
 			ProjectID: p.ID,
-			RootID:    rootAID,
-			Path:      "@assets/pic.png",
+			RootID:    rootBID,
+			Path:      "./@assets/pic.png",
 		}),
 	})
-	testutil.FailErr(t, "ingest colliding-label image ref", err)
-	if len(imgResult.Images) != 1 || !bytes.Equal(imgResult.Images[0].Bytes, pngA) {
-		t.Fatalf("image bytes did not match root A pic.png (got %d bytes)", len(imgResult.Images))
+	testutil.FailErr(t, "ingest B/@assets/pic.png", err)
+	if len(bAtImg.Images) != 1 || !bytes.Equal(bAtImg.Images[0].Bytes, pngBAtAssets) {
+		t.Fatalf("B/@assets/pic.png bytes did not match")
 	}
 
-	// 4. Unmatched literal @directory (@notes/deck.pptx) succeeds in root A.
+	for _, wirePath := range []string{"notes.txt", "@assets/notes.txt"} {
+		bRootLines, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
+			apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
+				ProjectID: p.ID,
+				RootID:    rootBID,
+				Path:      wirePath,
+				StartLine: 2,
+				EndLine:   2,
+			}),
+		})
+		testutil.FailErr(t, "ingest B/notes.txt via "+wirePath, err)
+		if len(bRootLines.Fences()) != 1 || !strings.Contains(bRootLines.Fences()[0], "line2-B-root-unique") {
+			t.Fatalf("B/notes.txt via %q fence = %v", wirePath, bRootLines.Fences())
+		}
+		if bRootLines.Parts[0].RootID != rootBID || bRootLines.Parts[0].Path != "notes.txt" {
+			t.Fatalf("B/notes.txt via %q canonical part = %+v", wirePath, bRootLines.Parts[0])
+		}
+	}
+
+	// 3. Unmatched literal @directory ("./@notes/deck.pptx") succeeds in root A.
 	unmatchedResult, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
 		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
 			ProjectID: p.ID,
 			RootID:    rootAID,
-			Path:      "@notes/deck.pptx",
+			Path:      "./@notes/deck.pptx",
 		}),
 	})
-	testutil.FailErr(t, "ingest unmatched @notes structured ref", err)
+	testutil.FailErr(t, "ingest unmatched ./@notes/deck.pptx", err)
 	if len(unmatchedResult.Parts) != 1 || unmatchedResult.Parts[0].RootID != rootAID || unmatchedResult.Parts[0].Path != "@notes/deck.pptx" {
 		t.Fatalf("unmatched @notes part = %+v", unmatchedResult.Parts)
 	}
 
-	// 5. Secondary-root send/restore round trip: sending {rootID: rootB, path: "notes.txt"}
-	// stamps qualified display path "@assets/notes.txt" alongside rootB; restoring and
-	// re-submitting {rootID: rootB, path: "@assets/notes.txt"} still resolves to rootB.
-	firstSecondary, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
+	// 4. Legacy absolute path with stamped rootID still resolves.
+	absResult, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
 		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
 			ProjectID: p.ID,
-			RootID:    rootBID,
-			Path:      "notes.txt",
+			RootID:    rootAID,
+			Path:      filepath.Join(rootBPath, "notes.txt"),
 			StartLine: 2,
 			EndLine:   2,
 		}),
 	})
-	testutil.FailErr(t, "ingest initial secondary-root ref", err)
-	if len(firstSecondary.Parts) != 1 || firstSecondary.Parts[0].RootID != rootBID || firstSecondary.Parts[0].Path != "@assets/notes.txt" {
-		t.Fatalf("initial secondary-root part = %+v", firstSecondary.Parts)
-	}
-	restoredSecondary, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
-		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
-			ProjectID: p.ID,
-			RootID:    firstSecondary.Parts[0].RootID,
-			Path:      firstSecondary.Parts[0].Path,
-			StartLine: 2,
-			EndLine:   2,
-		}),
-	})
-	testutil.FailErr(t, "ingest restored secondary-root ref", err)
-	if len(restoredSecondary.Fences()) != 1 || !strings.Contains(restoredSecondary.Fences()[0], "line2-B-unique") {
-		t.Fatalf("restored secondary-root fence = %v, want line2-B-unique", restoredSecondary.Fences())
-	}
-	restoredLoc := restoredSecondary.SourceContext().Locations[0]
-	if restoredLoc.RootID != rootBID || restoredLoc.Path != "notes.txt" {
-		t.Fatalf("restored secondary-root location = %+v, want root %q path notes.txt", restoredLoc, rootBID)
+	testutil.FailErr(t, "ingest legacy absolute ref with stamped rootID", err)
+	if len(absResult.Fences()) != 1 || !strings.Contains(absResult.Fences()[0], "line2-B-root-unique") {
+		t.Fatalf("legacy absolute ref fence = %v", absResult.Fences())
 	}
 
-	// 6. Legacy unqualified @assets/deck.pptx (empty root_id) still resolves to root B.
-	legacyResult, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
-		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
-			ProjectID: p.ID,
-			RootID:    "",
-			Path:      "@assets/deck.pptx",
-		}),
-	})
-	testutil.FailErr(t, "ingest legacy qualified ref", err)
-	legacyLoc := legacyResult.SourceContext().Locations[0]
-	if legacyLoc.RootID != rootBID || legacyLoc.Path != "deck.pptx" {
-		t.Fatalf("legacy qualified ref = %+v, want root %q path deck.pptx", legacyLoc, rootBID)
-	}
-
-	// 7. Traversal escaping root A is rejected.
+	// 5. Traversal escaping root A is rejected.
 	_, err = promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
 		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
 			ProjectID: p.ID,
