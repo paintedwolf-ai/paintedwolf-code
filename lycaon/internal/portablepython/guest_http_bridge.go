@@ -220,10 +220,9 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 	case "read_chunk":
 		out, err = f.parent.adapter.ReadStreamChunk(f.parent.ctx, ctrl.StreamHandleID, ctrl.MaxBytes)
 	case "close_stream":
-		err = f.parent.adapter.CloseStream(ctrl.StreamHandleID)
-		if err == nil {
-			out = []byte(`{}`)
-		}
+		out, err = json.Marshal(struct {
+			WireBytes int64 `json:"wire_bytes"`
+		}{f.parent.adapter.CloseStream(ctrl.StreamHandleID)})
 	default:
 		out, err = f.parent.adapter.HandleJSON(f.parent.ctx, raw)
 	}

@@ -134,7 +134,7 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) (result [
 	select {
 	case res := <-head:
 		if res.StreamHandleID == "" {
-			_ = a.closeStream(id, context.Canceled)
+			a.closeStream(id, context.Canceled)
 		}
 		return json.Marshal(res)
 	case <-ctx.Done():
@@ -224,6 +224,7 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 			rec.PartialFailure = started || rec.BytesSent > 0 || rec.Status > 0
 		}
 	}
+	h.wireBytes = rec.BytesReceived
 	a.evidence.RecordHTTP(rec)
 	a.observer.RecordOutcome(ctx, id, pythonruntime.OperationOutcome{Succeeded: err == nil, BytesTransferred: rec.BytesSent + rec.BytesReceived, Error: rec.Error})
 	if !started {
@@ -291,7 +292,7 @@ func (a *GuestHTTPAdapter) ReadStreamChunk(ctx context.Context, id string, size 
 	case chunk := <-pull.reply:
 		if chunk.EOF || chunk.Error != "" {
 			<-h.done
-			_ = a.closeStream(id, context.Canceled)
+			a.closeStream(id, context.Canceled)
 		}
 		return json.Marshal(chunk)
 	case <-ctx.Done():
@@ -299,11 +300,11 @@ func (a *GuestHTTPAdapter) ReadStreamChunk(ctx context.Context, id string, size 
 	}
 }
 
-func (a *GuestHTTPAdapter) CloseStream(id string) error {
+func (a *GuestHTTPAdapter) CloseStream(id string) int64 {
 	return a.closeStream(id, errClosedByGuest)
 }
 
-func (a *GuestHTTPAdapter) closeStream(id string, cause error) error {
+func (a *GuestHTTPAdapter) closeStream(id string, cause error) int64 {
 	a.mu.Lock()
 	h := a.streams[id]
 	delete(a.streams, id)
@@ -311,8 +312,9 @@ func (a *GuestHTTPAdapter) closeStream(id string, cause error) error {
 	if h != nil {
 		h.cancel(cause)
 		<-h.done
+		return h.wireBytes
 	}
-	return nil
+	return 0
 }
 
 func (a *GuestHTTPAdapter) CloseAll() {
@@ -323,7 +325,7 @@ func (a *GuestHTTPAdapter) CloseAll() {
 	}
 	a.mu.Unlock()
 	for _, id := range ids {
-		_ = a.closeStream(id, context.Canceled)
+		a.closeStream(id, context.Canceled)
 	}
 	confine.ForgetEgressAction(a.authority.Tool.Identity.SessionID, a.executionID)
 }
