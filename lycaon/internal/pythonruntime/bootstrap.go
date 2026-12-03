@@ -133,7 +133,7 @@ def _pw_install_http_bridge(bridge_path):
         from requests.utils import get_encoding_from_headers
 
         def _bridge_error(result):
-            message = result.get("error") or result.get("stop_code")
+            message = result.get("error")
             if message:
                 if result.get("decoding_error"):
                     return ContentDecodingError(message)
@@ -235,15 +235,9 @@ def _pw_install_http_bridge(bridge_path):
                     history.append(h)
                 resp.history = history
 
-                if resp_data.get("stream_handle_id"):
-                    resp.raw = _PWStreamRaw(resp_data["stream_handle_id"])
-                    resp._content = False
-                    resp._content_consumed = False
-                else:
-                    body_bytes = base64.b64decode(resp_data["body_base64"]) if resp_data.get("body_base64") else b""
-                    resp.raw = io.BytesIO(body_bytes)
-                    resp._content = body_bytes
-                    resp._content_consumed = True
+                resp.raw = _PWStreamRaw(resp_data["stream_handle_id"])
+                resp._content = False
+                resp._content_consumed = False
                 return resp
 
             def close(self):
