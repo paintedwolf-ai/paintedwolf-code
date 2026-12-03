@@ -142,10 +142,19 @@ func TestPythonHTTPRequestBodyRefusalParity(t *testing.T) {
 			run.script.Steps = []wiring.CitableStep{{Command: curl}, {Tool: "python", Args: map[string]any{"code": code}}}
 			session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 			promptAnsweringCards(t, session, "check native and Python upload refusal")
+			var status int
+			var nativeStop string
+			err := run.h.DB.QueryRowContext(t.Context(), `SELECT p.status_code, p.stop_code
+FROM invocation_programs p JOIN invocation_receipts r ON r.id = p.parent_receipt_id
+WHERE r.session_id = ? AND r.tool_call_id = 'call-b'`, run.session).Scan(&status, &nativeStop)
+			testutil.FailErr(t, "load settled curl refusal", err)
 			native := session.outcome(t, "call-b")
+			if native.Status != status || native.State != "rejected" || native.StopCode != nativeStop || native.Refusal == nil || native.Refusal.Code != nativeStop || !strings.Contains(native.Refusal.Feedback, reason) {
+				t.Error("curl result lost the settled status, refusal code or body constraint")
+			}
 			res := lastPythonResponse(t, run)
-			if native.Status != 2 || native.StopCode != "TOOL_ARGS_INVALID" || hits.Load() != 0 {
-				t.Errorf("native exit=%d stop=%s receiver count=%d", native.Status, native.StopCode, hits.Load())
+			if status != 2 || nativeStop != "TOOL_ARGS_INVALID" || hits.Load() != 0 {
+				t.Errorf("native exit=%d stop=%s receiver count=%d", status, nativeStop, hits.Load())
 			}
 			if res.Stop == nil || res.Stop.Code != "TOOL_ARGS_INVALID" || res.Stop.Reason != reason {
 				t.Errorf("Python stop=%v, want %q", res.Stop, reason)
