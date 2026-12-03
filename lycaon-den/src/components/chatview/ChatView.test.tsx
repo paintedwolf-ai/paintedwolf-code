@@ -334,6 +334,32 @@ describe("ChatView composer", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("answers a secure question from the composer with protected field filled=%s", async (filled) => {
+    const resolveWorkflowFeedback = vi.fn(async () => ({}));
+    const resolveWorkflowSecret = vi.fn(async () => ({}));
+    const { composer, onSend, setWorkflows } = mountChat({ client: { resolveWorkflowFeedback, resolveWorkflowSecret } });
+    setWorkflows({ active: workflowRun({
+      phase_id: "ask-secure", prompt: "Provide access", response_type: "secret",
+      secret: { name: "Access", scope: "chat" },
+    }) });
+    const field = await screen.findByLabelText("Access");
+    const ordinary = "Use public data instead.";
+    if (filled) fireEvent.input(field, { target: { value: crypto.randomUUID() } });
+    await sendDraft(composer(), ordinary);
+    if (filled) {
+      await waitFor(() => expect(resolveWorkflowSecret.mock.calls.length).toBe(1));
+      expect(resolveWorkflowFeedback.mock.calls.length).toBe(0);
+      expect(composer().value).toBe(ordinary);
+    } else {
+      await waitFor(() => expect(resolveWorkflowFeedback).toHaveBeenCalledWith("run-1", "ask-secure", {
+        expected_revision: 3, response: ordinary, secrets: undefined,
+      }));
+      expect(resolveWorkflowSecret.mock.calls.length).toBe(0);
+      await waitFor(() => expect(composer().value).toBe(""));
+    }
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   it("presents the session queue and sends it on request", async () => {
     const updateSessionQueue = vi.fn(async () => ({ queue_items: [], hold: false, sending: true, revision: 2 }));
     const { appStore } = mountChat({ client: { updateSessionQueue } });

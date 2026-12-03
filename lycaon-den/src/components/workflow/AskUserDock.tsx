@@ -24,7 +24,7 @@ import { isImeComposition } from "../../platform/interaction/ime-composition.ts"
 export type AskUserDockSubmitFn = (
   composerText: string,
   secrets?: PromptSecretReferencePart[],
-) => Promise<boolean>;
+) => Promise<boolean | "keep-draft">;
 
 type Props = {
   meta: WorkflowFeedbackMeta;
@@ -265,15 +265,18 @@ export function AskUserDock(props: Props) {
   };
 
   const submitFromComposer: AskUserDockSubmitFn = async (composerText, secrets) => {
+    const submittedProtectedField = isSecret() && secretDraft.length > 0;
     const ok = await submitAnswer(composerText, secrets);
     // Reveal incomplete answers.
     if (!ok && collapse.minimized()) collapse.setMinimized(false);
-    return ok;
+    return ok && submittedProtectedField ? "keep-draft" : ok;
   };
 
   const submitAnswer: AskUserDockSubmitFn = async (composerText, secrets) => {
     const rt = responseType();
-    if (isSecret()) return resolveSecret();
+    if (isSecret()) {
+      return secretDraft.length > 0 ? resolveSecret() : resolveWith("text", composerText, []);
+    }
     // Multi-choice includes typed text as an additional choice.
     if (isMulti()) {
       return resolveWith(rt, composerText, composedChoices(composerText), secrets);
@@ -310,7 +313,7 @@ export function AskUserDock(props: Props) {
   onCleanup(() => untrack(() => props.onAnswerReadyChange?.(false), false));
 
   const hint = createMemo(() => {
-    if (isSecret()) return "The agent receives only a managed reference, never this value.";
+    if (isSecret()) return "Use the protected field to share a secret, or reply in the composer with an ordinary message.";
     if (isText()) return undefined;
     const send = bindingForHandler("composer.send");
     if (answerReady()) return `Press ${send} to submit your answer`;
