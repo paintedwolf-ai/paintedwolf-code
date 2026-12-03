@@ -27,27 +27,35 @@ function createFocusTrap(
   open: Accessor<boolean>,
   container: Accessor<HTMLElement | undefined | null>,
   options: SolidTrapOptions,
+  resolveInertTarget: (element: HTMLElement) => HTMLElement | HTMLElement[] | null = () =>
+    options.inertTarget?.() ?? null,
+  claimScope?: () => () => void,
 ): void {
   const interactive = useResidentInteractive();
   createEffect(() => {
-    if (!open() || !interactive()) return;
-    return { element: container(), inertTarget: options.inertTarget?.() ?? null };
-  }, (target) => {
-    if (!target) return;
-    // A plain JSX ref may be assigned between the compute and the DOM commit.
-    const element = target.element ?? untrack(container);
-    if (!element) return;
+    if (!open() || !interactive()) return undefined;
+    // Track reactive container refs (e.g. signal refs in portals or keyed swaps)
+    // while always resolving the committed connected element after DOM commit.
+    return container() ?? true;
+  }, (active) => {
+    if (!active) return;
+    const element = untrack(container);
+    if (!element?.isConnected) return;
+    const releaseScope = claimScope?.();
     const handle = activateFocusTrap(element, {
       onEscape: options.onEscape,
       returnFocus: options.returnFocus,
       fallbackFocus: options.fallbackFocus,
       initialFocus: options.initialFocus,
       autoFocus: options.autoFocus,
-      inertTarget: target.element ? target.inertTarget : untrack(() => options.inertTarget?.() ?? null),
+      inertTarget: untrack(() => resolveInertTarget(element)),
     });
-    return () => handle.deactivate({
-      restoreFocus: untrack(() => interactive() && (options.restoreFocus?.() ?? true)),
-    });
+    return () => {
+      releaseScope?.();
+      handle.deactivate({
+        restoreFocus: untrack(() => interactive() && (options.restoreFocus?.() ?? true)),
+      });
+    };
   }, { schedule: true });
 }
 
@@ -67,8 +75,7 @@ export function createOverlayScopeFocusTrap(
   container: Accessor<HTMLElement | undefined | null>,
   options: SolidTrapOptions = {},
 ): void {
-  createOverlayShortcutScope(open);
-  createFocusTrap(open, container, options);
+  createFocusTrap(open, container, options, undefined, claimOverlayScope);
 }
 
 /** Manages focus for a non-modal anchored popover. */
@@ -79,16 +86,16 @@ export function createAnchoredPopoverFocus(
 ): void {
   const interactive = useResidentInteractive();
   createEffect(() => {
-    if (!open() || !interactive()) return;
-    return { element: container(), trigger: options.trigger() };
-  }, (target) => {
-    if (!target) return;
-    const element = target.element ?? untrack(container);
-    if (!element) return;
-    const trigger = target.trigger ?? untrack(options.trigger);
-    let active = true;
+    if (!open() || !interactive()) return undefined;
+    return container() ?? true;
+  }, (active) => {
+    if (!active) return;
+    const element = untrack(container);
+    if (!element?.isConnected) return;
+    const trigger = untrack(options.trigger);
+    let trapActive = true;
     const focusInitial = () => {
-      if (!active) return;
+      if (!trapActive || !element.isConnected) return;
       const preferred = options.initialFocus?.();
       if (preferred && element.contains(preferred)) {
         preferred.focus({ preventScroll: true });
@@ -113,7 +120,7 @@ export function createAnchoredPopoverFocus(
     queueMicrotask(focusInitial);
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
-      active = false;
+      trapActive = false;
       document.removeEventListener("keydown", onKeyDown, true);
       if (untrack(interactive) && trigger?.isConnected) trigger.focus({ preventScroll: true });
     };
@@ -126,20 +133,12 @@ export function createModalFocusTrap(
   container: Accessor<HTMLElement | undefined | null>,
   options: SolidTrapOptions = {},
 ): void {
-  const interactive = useResidentInteractive();
-  const inertTarget =
-    options.inertTarget ??
-    (() => {
-      const appRoot = document.getElementById("root");
-      const modal = container();
-      return appRoot && modal && !appRoot.contains(modal) ? appRoot : null;
-    });
-  createFocusTrap(open, container, { ...options, inertTarget });
-  createEffect(
-    () => open() && interactive() ? { element: container() } : undefined,
-    (target) => target && (target.element ?? untrack(container)) ? claimShortcutBoundary() : undefined,
-    { schedule: true },
-  );
+  const resolveInertTarget = (modal: HTMLElement): HTMLElement | HTMLElement[] | null => {
+    if (options.inertTarget) return options.inertTarget() ?? null;
+    const appRoot = document.getElementById("root");
+    return appRoot && modal.isConnected && !appRoot.contains(modal) ? appRoot : null;
+  };
+  createFocusTrap(open, container, options, resolveInertTarget, claimShortcutBoundary);
 }
 
 export function shellChromeInertTargets(): HTMLElement[] {

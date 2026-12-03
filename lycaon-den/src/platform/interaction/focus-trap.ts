@@ -46,11 +46,15 @@ const inertClaims = new WeakMap<HTMLElement, InertClaimState>();
 
 function claimInert(
   targets: HTMLElement | HTMLElement[] | null | undefined,
+  container: HTMLElement,
 ): () => void {
   if (!targets) return () => {};
-  const list = Array.isArray(targets) ? targets : [targets];
+  const list = (Array.isArray(targets) ? targets : [targets]).filter(
+    (el): el is HTMLElement =>
+      Boolean(el && el !== container && !el.contains(container)),
+  );
+  if (list.length === 0) return () => {};
   for (const el of list) {
-    if (!el) continue;
     const current = inertClaims.get(el);
     if (current) {
       current.count += 1;
@@ -64,7 +68,6 @@ function claimInert(
     if (released) return;
     released = true;
     for (const el of list) {
-      if (!el) continue;
       const current = inertClaims.get(el);
       if (!current) continue;
       current.count -= 1;
@@ -84,11 +87,11 @@ export function activateFocusTrap(
     (document.activeElement instanceof HTMLElement ? document.activeElement : null);
 
   const inertTarget = options.inertTarget ?? null;
-  const releaseInert = claimInert(inertTarget);
+  const releaseInert = claimInert(inertTarget, container);
   let active = true;
 
   const focusInitial = () => {
-    if (!active) return;
+    if (!active || !container.isConnected) return;
     const preferred = options.initialFocus;
     if (preferred && container.contains(preferred) && isFocusable(preferred)) {
       preferred.focus({ preventScroll: true });
