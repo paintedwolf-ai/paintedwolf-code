@@ -48,7 +48,7 @@ func DecodeContent(headers []Header, source io.Reader, maximum int64) (io.ReadCl
 	}
 	d := &decodedBody{Reader: source}
 	for i := len(codings) - 1; i >= 0; i-- {
-		layer := &codingReader{source: d.Reader, coding: codings[i]}
+		layer := &codingReader{source: codingInput{Reader: d.Reader}, coding: codings[i]}
 		d.layers = append(d.layers, layer)
 		d.Reader = LimitBody(layer, maximum)
 	}
@@ -71,28 +71,49 @@ func (d *decodedBody) Close() error {
 }
 
 type codingReader struct {
-	source  io.Reader
+	source  codingInput
 	coding  string
 	decoder io.ReadCloser
+}
+
+// Keep an underlying transfer failure distinct from malformed encoded data.
+type codingInput struct {
+	io.Reader
+	failure error
+}
+
+func (r *codingInput) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		r.failure = err
+	}
+	return n, err
+}
+
+func (c *codingReader) classify(err error) error {
+	if c.source.failure != nil && errors.Is(err, c.source.failure) {
+		return c.source.failure
+	}
+	return &DecodingError{Coding: c.coding, Err: err}
 }
 
 func (c *codingReader) Read(p []byte) (int, error) {
 	if c.decoder == nil {
 		decoder, err := c.open()
 		if err != nil {
-			return 0, &DecodingError{Coding: c.coding, Err: err}
+			return 0, c.classify(err)
 		}
 		c.decoder = decoder
 	}
 	n, err := c.decoder.Read(p)
 	if err != nil && err != io.EOF {
-		err = &DecodingError{Coding: c.coding, Err: err}
+		err = c.classify(err)
 	}
 	return n, err
 }
 
 func (c *codingReader) open() (io.ReadCloser, error) {
-	r := bufio.NewReader(c.source)
+	r := bufio.NewReader(&c.source)
 	if _, err := r.Peek(1); err != nil {
 		if err == io.EOF {
 			return http.NoBody, nil

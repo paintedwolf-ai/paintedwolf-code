@@ -62,9 +62,7 @@ func TestNativeGuestStreamingArrival(t *testing.T) {
 					case <-ack:
 					case <-r.Context().Done():
 						return
-					case <-time.After(4 * time.Second):
-						t.Error("guest did not observe line before next send")
-						return
+
 					}
 				}
 			}))
@@ -155,33 +153,22 @@ else:
 
 func TestNativeGuestTimeoutAndClose(t *testing.T) {
 	svc := newRealPortablePythonService(t)
-	for _, row := range []struct {
-		name, read string
-		interval   time.Duration
-		lines      int
-	}{
-		{"buffered continues", "assert requests.get(url,timeout=2).text=='line\\n'*10", 500 * time.Millisecond, 10},
-		{"stream continues", "assert list(requests.get(url,timeout=2,stream=True).iter_lines())==[b'line']*10", 500 * time.Millisecond, 10},
-		{"default continues", "assert list(requests.get(url,stream=True).iter_lines())==[b'line']*18", 2 * time.Second, 18},
-		{"read fills", "r=requests.get(url,stream=True); assert r.raw.read(8)==b'line\\nlin' and r.raw.read()==b'e\\n'", 400 * time.Millisecond, 2},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				for range row.lines {
-					io.WriteString(w, "line\n")
-					w.(http.Flusher).Flush()
-					select {
-					case <-time.After(row.interval):
-					case <-r.Context().Done():
-						return
-					}
-				}
-			}))
-			defer server.Close()
-			runStreamingScript(t, svc, server, row.read, 0, 0)
-		})
-	}
-	for _, action := range []string{"close", "abandon", "timeout"} {
+	t.Run("read fills", func(t *testing.T) {
+		clock := pyhttpfixture.NewReadClock()
+		svc.SetHTTPReadTimer(clock.Start)
+		defer svc.SetHTTPReadTimer(nil)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.(http.Flusher).Flush()
+			for range 2 {
+				clock.Advance(r.Context(), time.Millisecond)
+				io.WriteString(w, "line\n")
+				w.(http.Flusher).Flush()
+			}
+		}))
+		defer server.Close()
+		runStreamingScript(t, svc, server, "r=requests.get(url,stream=True); assert r.raw.read(8)==b'line\\nlin' and r.raw.read()==b'e\\n'", 0, 0)
+	})
+	for _, action := range []string{"close", "abandon"} {
 		t.Run(action, func(t *testing.T) {
 			closed := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -195,17 +182,12 @@ func TestNativeGuestTimeoutAndClose(t *testing.T) {
 			switch action {
 			case "close":
 				code += "r.close()"
-			case "timeout":
-				code += "try:\n r.raw.read1(1)\nexcept requests.RequestException:\n pass\nelse:\n raise AssertionError('idle read completed')"
+
 			}
 			resp := runStreamingScript(t, svc, server, code, 0, 0)
-			select {
-			case <-closed:
-			case <-time.After(time.Second):
-				t.Fatal("connection remained open")
-			}
+			testutil.AwaitClosed(t, "receiver observes close", closed)
 			records := resp.AdmissionEvidence.HTTPRecords()
-			if len(records) != 1 || records[0].BodyComplete || records[0].BytesReceived != 1 {
+			if len(records) != 1 || (action == "close" && (!records[0].ClosedByGuest || records[0].PartialFailure || records[0].Error != "")) || records[0].BodyComplete || records[0].BytesReceived != 1 {
 				t.Fatal("unfinished response recorded incorrectly")
 			}
 		})

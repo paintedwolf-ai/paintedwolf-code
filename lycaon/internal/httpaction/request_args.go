@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -22,7 +23,7 @@ import (
 
 const (
 	// maxRequestBody bounds in-memory or form-assembled bodies.
-	maxRequestBody = 32 << 20
+	maxRequestBody = limits.HTTPRequestBodyBytes
 	maxFormParts   = 64
 	maxQueryParams = 64
 )

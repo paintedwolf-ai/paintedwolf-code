@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
@@ -175,7 +176,16 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					io.WriteString(w, "arrived")
 				}))
 				defer to.Close()
-				from := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, to.URL+"/final", status) }))
+				first := make(chan observation, 4)
+				from := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					b, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Error("failed to read first-hop body")
+						return
+					}
+					first <- observation{r.Method, r.Header.Get("X-Api-Key"), string(b)}
+					http.Redirect(w, r, to.URL+"/final", status)
+				}))
 				if route.samePort {
 					_ = from.Listener.Close()
 					listener, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(to.Listener.Addr().(*net.TCPAddr).Port)))
@@ -207,6 +217,32 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 				outcomes := run.outcomes(t)
 				if len(outcomes) != 1 {
 					t.Fatalf("expected one curl outcome, got %v", outcomes)
+				}
+				if len(first) != 2 {
+					t.Fatalf("first-hop POST count = %d, want one per frontend", len(first))
+				}
+				for range 2 {
+					if got := <-first; got != (observation{"POST", "fixture", "payload"}) {
+						t.Fatalf("unexpected first-hop request: %+v", got)
+					}
+				}
+				if follow && (status == 307 || status == 308) {
+					scope := pythonevidence.ViewerScope{Role: pythonevidence.RoleCoordinator, SessionID: run.session, Actor: "agent", View: "workspace"}
+					svc := requirePythonHTTPRuntime(t, run)
+					admissions, err := svc.PersistedAdmissionsForExecution(res.ExecutionID, scope)
+					testutil.FailErr(t, "read first-hop durable admission", err)
+					n := 0
+					for _, a := range admissions {
+						if a.Record.Operation == "http.request" {
+							n++
+							if a.Record.Outcome == nil || a.Record.Outcome.BytesTransferred != int64(len("payload")) {
+								t.Fatalf("first-hop persisted outcome = %+v", a.Record.Outcome)
+							}
+						}
+					}
+					if n != 1 {
+						t.Fatalf("first-hop durable admissions = %d, want 1", n)
+					}
 				}
 				if !follow {
 					if !res.CleanCompletion || strings.TrimSpace(res.Stdout) != fmt.Sprintf("%d 0", status) || len(observed) != 0 || outcomes[0].stopCode != "" {
