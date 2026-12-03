@@ -179,10 +179,8 @@ func TestNativeGuestTimeoutAndClose(t *testing.T) {
 			}))
 			defer server.Close()
 			code := "r=requests.get(url,timeout=1,stream=True); assert r.raw.read1(1)==b'a'\n"
-			switch action {
-			case "close":
+			if action == "close" {
 				code += "r.close()"
-
 			}
 			resp := runStreamingScript(t, svc, server, code, 0, 0)
 			testutil.AwaitClosed(t, "receiver observes close", closed)
