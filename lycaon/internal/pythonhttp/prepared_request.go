@@ -3,7 +3,6 @@ package pythonhttp
 import (
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"mime"
 	"sort"
 	"strings"
@@ -127,6 +126,8 @@ func (p *preparedHTTP) setBody(contentType string, body []byte) error {
 // Ordinary forms retain their prepared bytes and use only the HTTP body limit.
 const maxReferenceFormPairs = 1024
 
+const referenceFormPairLimitReason = "managed_reference_form_pair_limit"
+
 func (p *preparedHTTP) setForm(body []byte) error {
 	raw := string(body)
 	// A complete token cannot cross a literal form delimiter. Plus decodes
@@ -137,7 +138,7 @@ func (p *preparedHTTP) setForm(body []byte) error {
 	}
 	if strings.Count(raw, "&") >= maxReferenceFormPairs {
 		return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", BeforeEffect: true,
-			Data: map[string]any{"tool": "python", "reason": fmt.Sprintf("a form containing a managed reference supports at most %d pairs", maxReferenceFormPairs)}}
+			Data: map[string]any{"tool": "python", "reason": referenceFormPairLimitReason}}
 	}
 	pairs := strings.Split(raw, "&")
 	fields := make([]any, 0, len(pairs))

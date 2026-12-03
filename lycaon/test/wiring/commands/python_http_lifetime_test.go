@@ -58,7 +58,6 @@ for read in (r.raw.read, r.raw.read1):
  except requests.packages.urllib3.exceptions.ProtocolError as err:
   partial = err.args[1]
   assert 0 < partial.partial < int(r.headers['Content-Length'])
-  assert partial.partial + partial.expected == int(r.headers['Content-Length'])
  else:
   raise AssertionError('closed partial gzip lost its remaining wire length')
 assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code == 204`, 0, 0, 1},

@@ -134,13 +134,15 @@
     "test:wiring": {
       "named_selectors": {
         "portable-python-managed-secrets": {
-          "minimum_outcomes": 164,
+          "minimum_outcomes": 168,
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestCommandCurlManagedDeliveryAcross307And308",
             "TestCommandCurlRefusesProtectedRedirect",
             "TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall",
             "TestManagedRedirectRetainsValueFreeAdmissionHop",
+            "TestPreparedReferenceFormPairLimit",
+            "TestPythonOnceReviewsRepeatedManagedLoopback",
             "TestNativeGuestAdmissionCountsSameOriginReplay",
             "TestNativeGuestBodyLimits",
             "TestNativeGuestConnectionFailureAndEmptyStatus",
