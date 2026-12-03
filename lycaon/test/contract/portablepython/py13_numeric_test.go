@@ -120,6 +120,8 @@ func TestPY13NumericQualification(t *testing.T) {
 	receiptDir := t.TempDir()
 	svc := newPY13Service(t, receiptDir)
 	info := svc.RuntimeInfo()
+	image, err := portablepython.DiscoverImageDir()
+	contractcheck.FailErr(t, "locate the verified image", err)
 
 	type qualSummary struct {
 		GOOS                 string  `json:"goos"`
@@ -452,22 +454,14 @@ while True:
 			t.Fatalf("expected ValidateBundledEngineManifest to refuse PY10 engine + PY13 image stale pair")
 		}
 
-		// Also verify live staged directory refusal when image-manifest.json is swapped to a stale PY10 image_id
-		stageRoot := os.Getenv("LYCAON_ENGINE_ROOT")
-		if stageRoot != "" {
-			if err := pythonruntime.VerifyStagedImageDir(&staleImgManifest, pythonruntime.StagedImageDir(stageRoot)); err == nil {
-				t.Fatalf("expected VerifyStagedImageDir to refuse mismatched PY13 staged image against PY10 manifest")
-			}
+		if err := pythonruntime.VerifyStagedImageDir(&staleImgManifest, image); err == nil {
+			t.Fatal("expected the staged PY13 image to refuse the PY10 manifest")
 		}
 		summary.StalePairRefusedBoth = true
 	})
 
 	t.Run("05_zero_host_binaries_in_staged_image", func(t *testing.T) {
-		stageRoot := os.Getenv("LYCAON_ENGINE_ROOT")
-		if stageRoot == "" {
-			t.Skip("LYCAON_ENGINE_ROOT not set")
-		}
-		pkgsDir := filepath.Join(pythonruntime.StagedImageDir(stageRoot), "packages")
+		pkgsDir := filepath.Join(image, "packages")
 		forbidden := []string{".so", ".dylib", ".pyd", ".dll"}
 		err := filepath.WalkDir(pkgsDir, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil || d.IsDir() {

@@ -64,30 +64,11 @@ func newCountingTLSServer(t *testing.T, handler http.Handler) (*httptest.Server,
 	return srv, cl
 }
 
-// buildQualificationRuntime constructs the real app execution.Build runtime.
-// When LYCAON_ENGINE_ROOT already contains a staged distribution (from
-// scripts/stage-engine.sh) and PW_PORTABLE_PYTHON_IMAGE_DIR is unset, it uses
-// that real staged distribution directly with zero test symlink helpers.
+// buildQualificationRuntime constructs execution.Build with the installed image.
 func buildQualificationRuntime(t *testing.T, cfgDir string) (execution.Runtime, *settings.ApprovalStore) {
 	t.Helper()
-	if root := os.Getenv("PW_QUAL_ENGINE_ROOT"); root != "" {
-		t.Setenv(configlayout.EnvEngineRoot, root)
-	}
-	existingEngineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
-	hasStagedDist := existingEngineRoot != "" && fileExists(filepath.Join(existingEngineRoot, "portable-python", "image", "image-manifest.json"))
-	if !hasStagedDist {
-		sourceImageDir := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
-		if sourceImageDir == "" {
-			t.Skip("neither staged LYCAON_ENGINE_ROOT nor PW_PORTABLE_PYTHON_IMAGE_DIR is set; skipping qualification test")
-		}
-		engineRoot := t.TempDir()
-		stagedParent := filepath.Join(engineRoot, "portable-python")
-		testutil.FailErr(t, "mkdir staged engine-root", os.MkdirAll(stagedParent, 0o755))
-		testutil.FailErr(t, "symlink verified image", os.Symlink(sourceImageDir, filepath.Join(stagedParent, "image")))
-		t.Setenv(configlayout.EnvEngineRoot, engineRoot)
-	}
+	stageExecutionPythonImage(t)
 	t.Setenv(configdir.EnvConfigDir, cfgDir)
-	t.Setenv(portablepython.EnvImageDir, "")
 
 	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(cfgDir, "approvals.yaml"))
 	testutil.FailErr(t, "create persisted approval store", err)
@@ -102,6 +83,26 @@ func buildQualificationRuntime(t *testing.T, cfgDir string) (execution.Runtime, 
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
 	}
 	return rt, approvalStore
+}
+
+// stageExecutionPythonImage leaves the real installed image discoverable by Build.
+func stageExecutionPythonImage(t *testing.T) {
+	t.Helper()
+	if root := os.Getenv("PW_QUAL_ENGINE_ROOT"); root != "" {
+		t.Setenv(configlayout.EnvEngineRoot, root)
+	}
+	root := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
+	if root == "" || !fileExists(filepath.Join(root, "portable-python", "image", "image-manifest.json")) {
+		image := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
+		if image == "" {
+			t.Skip("neither staged LYCAON_ENGINE_ROOT nor PW_PORTABLE_PYTHON_IMAGE_DIR is set")
+		}
+		root = t.TempDir()
+		installed := filepath.Join(root, "portable-python", "image")
+		testutil.FailErr(t, "copy staged Python image", os.CopyFS(installed, os.DirFS(image)))
+		t.Setenv(configlayout.EnvEngineRoot, root)
+	}
+	t.Setenv(portablepython.EnvImageDir, "")
 }
 
 func fileExists(p string) bool {
