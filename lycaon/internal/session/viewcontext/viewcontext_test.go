@@ -142,23 +142,43 @@ func TestRecordDisplaysPathsRelativeToSessionFolder(t *testing.T) {
 	}
 }
 
-func TestRecordLeavesOutWhatLiesOutsideTheSessionRoots(t *testing.T) {
-	f := newFixture(report("window:a", api.ReplaceProjectViewRequest{
-		Editor: &api.ViewReportEditor{DocumentID: "doc-out"},
-		Diff:   &api.ViewReportPath{RootID: outside, Path: "x.go"},
-		Folder: &api.ViewReportPath{RootID: outside, Path: "x"},
-		Search: &api.ViewReportSearch{Query: "q", Hit: &api.ViewReportLocation{RootID: outside, Path: "x.go"}},
-	}))
-	f.editors.byDocument["doc-out"] = api.ViewEditor{RootID: outside, Path: "x.go"}
-	f.m.Record(t.Context(), coordinator(), scope, "u1", []api.Message{prompt("u1", "alex", nil)})
-	want := noView()
-	want.Search = &api.ViewSearch{Query: "q"}
-	if got := f.store.patched["u1"]; !reflect.DeepEqual(got, want) {
-		t.Fatalf("recorded %+v; want only the query", got)
+func TestRecordKeepsTheRootsTheSessionCanName(t *testing.T) {
+	withOutside := scope
+	withOutside.Outside = projectroot.OutsideRef(outside)
+	cases := []struct {
+		name  string
+		scope Scope
+		want  func(*api.ViewContext)
+	}{
+		{"files beyond every root", withOutside, func(v *api.ViewContext) {
+			v.Editors = []api.ViewEditor{{RootID: outside, Path: "notes/x.go", DisplayPath: projectroot.OutsideAbs("notes/x.go")}}
+			v.Diffs = []api.ViewPath{{RootID: outside, Path: "notes/y.go", DisplayPath: projectroot.OutsideAbs("notes/y.go")}}
+			v.Folder = &api.ViewPath{RootID: outside, Path: "notes", DisplayPath: projectroot.OutsideAbs("notes")}
+			v.Search.Hit = &api.ViewLocation{RootID: outside, Path: "notes/z.go", DisplayPath: projectroot.OutsideAbs("notes/z.go")}
+		}},
+		{"a root the session lacks", scope, func(*api.ViewContext) {}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(report("window:a", api.ReplaceProjectViewRequest{
+				Editor: &api.ViewReportEditor{DocumentID: "doc-out"},
+				Diff:   &api.ViewReportPath{RootID: outside, Path: "notes/y.go"},
+				Folder: &api.ViewReportPath{RootID: outside, Path: "notes"},
+				Search: &api.ViewReportSearch{Query: "q", Hit: &api.ViewReportLocation{RootID: outside, Path: "notes/z.go"}},
+			}))
+			f.editors.byDocument["doc-out"] = api.ViewEditor{RootID: outside, Path: "notes/x.go"}
+			f.m.Record(t.Context(), coordinator(), tc.scope, "u1", []api.Message{prompt("u1", "alex", nil)})
+			want := noView()
+			want.Search = &api.ViewSearch{Query: "q"}
+			tc.want(&want)
+			if got := f.store.patched["u1"]; !reflect.DeepEqual(got, want) {
+				t.Fatalf("recorded %+v\nwant     %+v", got, want)
+			}
+		})
 	}
 }
 
-func TestRecordStoresOnlyChangedViews(t *testing.T) {
+func TestRecordKeepsEveryViewAndTheEndOfOne(t *testing.T) {
 	folder := viewstate.Report{ClientID: "w", View: api.ReplaceProjectViewRequest{ClientID: "w", Folder: &api.ViewReportPath{RootID: primary, Path: "a"}}}
 	shown := noView()
 	shown.Folder = &api.ViewPath{RootID: primary, Path: "a", DisplayPath: "a"}
@@ -170,8 +190,8 @@ func TestRecordStoresOnlyChangedViews(t *testing.T) {
 		want     *api.ViewContext
 	}{
 		{"nothing in view, nothing seen", nil, nil, nil},
-		{"unchanged", &shown, []viewstate.Report{folder}, nil},
-		{"cleared after a delivered view", &shown, nil, &nothing},
+		{"unchanged", &shown, []viewstate.Report{folder}, &shown},
+		{"cleared after a recorded view", &shown, nil, &nothing},
 		{"still clear", &nothing, nil, nil},
 		{"shown after clearing", &nothing, []viewstate.Report{folder}, &shown},
 	}

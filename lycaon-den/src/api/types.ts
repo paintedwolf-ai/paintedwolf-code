@@ -8192,7 +8192,7 @@ export interface components {
             /** Format: date-time */
             compacted_at: string;
         };
-        /** @description What the sender had in view when this prompt opened a turn, across their visible windows, most recently focused first. Recorded only when it differs from the last view still in the agent's history; empty lists and no folder or search mean nothing was in view. */
+        /** @description What the sender had in view when this prompt opened a turn, across their visible windows, most recently focused first. The agent is told it only when it differs from the view before it in the agent's history. Empty lists and no folder or search mean nothing was in view; that is recorded only to end an earlier view. */
         ViewContext: {
             /** @description Files shown in a visible editor, with that editor's selection. */
             editors: components["schemas"]["ViewEditor"][];
