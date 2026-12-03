@@ -216,19 +216,24 @@ func TestPeerRefusalErrorAndDialVerifyCallback(t *testing.T) {
 	}()
 
 	var observed *PeerRefusalError
-	ref, err := Capture(sockPath)
-	testutil.FailErr(t, "capture unix socket", err)
-	t.Cleanup(func() { _ = ref.Close() })
-	ref.verifyPerConnection = true
-	ref.verify = func(net.Conn) error {
-		return &PeerRefusalError{Reason: PeerRefusalNotOwned}
+	placeholder, err := os.Open(root)
+	testutil.FailErr(t, "open fixture dir", err)
+	t.Cleanup(func() { _ = placeholder.Close() })
+	ref := &Reference{
+		file:                placeholder,
+		path:                sockPath,
+		address:             sockPath,
+		verifyPerConnection: true,
+		verify: func(net.Conn) error {
+			return &PeerRefusalError{Reason: PeerRefusalNotOwned}
+		},
+		onPeerRefusal: func(e *PeerRefusalError) { observed = e },
 	}
-	ref.onPeerRefusal = func(e *PeerRefusalError) { observed = e }
 	if _, err := ref.DialContext(context.Background()); !errors.Is(err, ErrUnbound) {
 		t.Fatalf("per-connection peer refusal err = %v, want ErrUnbound", err)
 	}
-	if observed == nil || observed.Path != ref.path || observed.Reason != PeerRefusalNotOwned {
-		t.Fatalf("onPeerRefusal observed = %+v, want path %q and reason %q", observed, ref.path, PeerRefusalNotOwned)
+	if observed == nil || observed.Path != sockPath || observed.Reason != PeerRefusalNotOwned {
+		t.Fatalf("onPeerRefusal observed = %+v, want path %q and reason %q", observed, sockPath, PeerRefusalNotOwned)
 	}
 	if ref.invalid.Load() {
 		t.Fatal("verifyPerConnection=true must not permanently invalidate reference")
