@@ -69,6 +69,10 @@ func TestWorkerWorkspaceUnavailableForKnownJob(t *testing.T) {
 	t.Cleanup(service.Close)
 	input := tools.ToolContext{Identity: tools.InvocationIdentity{RootSessionID: "root"}}
 	child := &api.Session{ParentSessionID: "parent"}
+	unbound, err := service.Enrich(t.Context(), child, input)
+	if err != nil || !reflect.DeepEqual(unbound, input) {
+		t.Fatalf("unbound child context=%+v err=%v", unbound, err)
+	}
 	for _, tasks := range []Tasks{nil, &enrichmentJobs{}} {
 		service.SetTasks(tasks)
 		out, err := service.Enrich(ctx, child, input)
