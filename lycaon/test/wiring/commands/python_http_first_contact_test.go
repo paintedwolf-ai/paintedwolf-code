@@ -180,9 +180,30 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(cards) == 0 || curl.Status != 7 || curl.StopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
 		t.Fatalf("declined route: Python stop=%v curl exit=%d stop=%s receiver requests=%d", res.Stop, curl.Status, curl.StopCode, hits.Load())
 	}
-	for _, card := range cards {
-		if !strings.Contains(cardText(t, card), "first.python.invalid") {
-			t.Fatal("decline card did not identify the reviewed receiver")
+	// A rejected route persists for this chat. Use a fresh chat to observe a
+	// first-contact card from curl itself rather than the previous Python denial.
+	native, _ := newSecretSinkRun(t)
+	testutil.FailErr(t, "set strict native posture", native.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	native.script.Steps = []wiring.CitableStep{steps[1]}
+	nativeSession := &commandProgramSession{h: native.h, session: native.session, dir: native.dir}
+	nativeCards := promptReviewingCards(t, nativeSession, "decline native first contact", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
+	if len(nativeCards) != 1 || nativeSession.outcome(t, "call-b").Status != 7 || hits.Load() != 0 {
+		t.Fatal("native first-contact refusal did not stop the request")
+	}
+	if len(cards) != 1 {
+		t.Fatalf("expected one Python first-contact review, got %d", len(cards))
+	}
+	for i, card := range []wire.CheckpointEvent{cards[0], nativeCards[0]} {
+		text := cardText(t, card)
+		plan := card.ToolApproval.Plan
+		if plan.Presentation.Gate != wire.GateFirstHost || !strings.Contains(text, "first.python.invalid") {
+			t.Fatal("first-contact card did not identify the reviewed route")
+		}
+		if i == 0 && (plan.Presentation.Command != "Python HTTP GET" || strings.Contains(text, "virtual.example")) {
+			t.Fatal("Python first-contact attribution did not preserve the method and destination projection")
+		}
+		if i == 1 && !strings.Contains(plan.Presentation.Command, "Host: virtual.example") {
+			t.Fatal("native first-contact card omitted the explicitly submitted curl override")
 		}
 	}
 	// Issue the identical tool arguments to a new chat and approve the route.

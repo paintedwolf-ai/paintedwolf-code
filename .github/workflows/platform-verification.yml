@@ -117,7 +117,7 @@ jobs:
           plan=$(jq -ce '.go["test:wiring"].named_selectors["portable-python-managed-secrets"]' scripts/verification-plan.json)
           export PW_ARTIFACT_ROOT
           PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/python-wiring.XXXXXX")
-          ./task test:digest -- ./test/wiring/commands ./internal/portablepython ./internal/app/execution --named-tests test:wiring/portable-python-managed-secrets -count=1
+          ./task test:digest -- ./test/wiring/commands ./internal/portablepython ./internal/app/execution ./internal/pythonhttp --named-tests test:wiring/portable-python-managed-secrets -count=1
           jq -es --argjson plan "$plan" '
             [.[] | select(.Test and .Action == "pass") | .Test] as $passed |
             ($plan.tests - $passed) as $missing |

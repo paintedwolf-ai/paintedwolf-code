@@ -75,7 +75,7 @@ func TestPreparedReferenceFormPairLimit(t *testing.T) {
 	}
 	p = preparedHTTP{args: map[string]any{}}
 	err := p.setBody("application/x-www-form-urlencoded", []byte(form+"&extra=1"))
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_ARGS_INVALID" || !reject.BeforeEffect || len(p.args) != 0 || len(p.form) != 0 {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["reason"] != referenceFormPairLimitReason || !reject.BeforeEffect || len(p.args) != 0 || len(p.form) != 0 {
 		t.Fatal("form above the pair limit was not refused before expansion")
 	}
 }

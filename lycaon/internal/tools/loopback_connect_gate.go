@@ -59,12 +59,11 @@ func (r *InvocationPortReviews) Await(ctx context.Context, gate LoopbackConnectG
 		return gate.Await(ctx, ask)
 	}
 	ask.ReviewExecutionID = r.ExecutionID
-	if ask.SecretPermission != nil {
-		return gate.Await(ctx, ask)
-	}
 	port := ask.Ports[0]
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// The invocation remembers only local port access. Secret approval belongs
+	// to the request whose release was reviewed on the compound card.
 	if r.approved[port] {
 		return LoopbackConnectResult{Authorized: true, Ports: []uint16{port}}, nil
 	}
