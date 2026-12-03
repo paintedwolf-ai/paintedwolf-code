@@ -149,8 +149,6 @@ type ServiceConfig struct {
 	Clock pythonruntime.Clock
 	// Entropy supplies randomness to WASI guests.
 	Entropy pythonruntime.Entropy
-	// ParkedBudget caps aggregate parked-guest resources awaiting approval.
-	ParkedBudget pythonruntime.ParkedGuestBudget
 	// JobRegistry is the default SessionJobRegistry for preview listeners.
 	JobRegistry pythonadmission.SessionJobRegistry
 	// SecretScreener screens stdout/stderr/HTTP/evidence before returning or storing.
@@ -270,7 +268,6 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		DefaultMemoryLimitPages: defaultMemPages,
 		Clock:                   clk,
 		Entropy:                 ent,
-		ParkedBudget:            cfg.ParkedBudget,
 	})
 	if err != nil {
 		if ownedScratch != "" {

@@ -244,3 +244,17 @@ func TestFileReceiptStoreReopensScopedRetainedBytes(t *testing.T) {
 		t.Fatalf("ambiguous retained output check returned bytes=%t, error %v", got != nil, err)
 	}
 }
+
+func TestFileReceiptStoreReopensHistoricalApprovalLease(t *testing.T) {
+	dir := t.TempDir()
+	const row = `{"record":{"execution_id":"historical","operation_id":"write","decision":"stop","stop_code":"PYTHON_CANCELLED","approval_lease_id":"old-review"}}`
+	testutil.FailErr(t, "seed historical admission", os.WriteFile(filepath.Join(dir, "admissions.jsonl"), []byte(row+"\n"), 0o600))
+	store, err := portablepython.NewFileReceiptStore(dir)
+	testutil.FailErr(t, "reopen historical receipt store", err)
+	admissions, err := store.LoadAdmissions("historical")
+	testutil.FailErr(t, "read historical admission", err)
+	if len(admissions) != 1 || admissions[0].Record.HistoricalApprovalLeaseID != "old-review" ||
+		admissions[0].Record.Decision != pythonruntime.DecisionStop || admissions[0].Record.StopCode != pythonruntime.StopCancelled {
+		t.Fatal("historical admission lost its approval identifier or recorded stop")
+	}
+}
