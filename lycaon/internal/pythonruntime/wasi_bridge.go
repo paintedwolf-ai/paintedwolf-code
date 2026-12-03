@@ -296,7 +296,7 @@ func (w *WorkspaceSysFS) admit(family EffectFamily, operation, relPath string, a
 		}
 		return opID, experimentalsys.EACCES
 	default:
-		// Unresolved hold or unknown decision fails closed.
+		// Unknown decisions fail closed.
 		return opID, experimentalsys.EACCES
 	}
 }
