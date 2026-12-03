@@ -35,7 +35,7 @@ type platformInhibitor struct{}
 
 func (platformInhibitor) Availability(context.Context) error { return nil }
 
-func (platformInhibitor) Acquire(ctx context.Context) (lease, error) {
+func (platformInhibitor) Acquire(ctx context.Context) (Lease, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Each demand outlives duplicate and overlapping events. Its channel closes
+// Each demand outlives duplicate and overlapping events. Its context is canceled
 // when settings, the first or last work edge, or a retry invalidates it.
 type demand struct {
 	ctx    context.Context
@@ -18,8 +18,10 @@ type demand struct {
 func (c *Controller) demand() demand {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	check := c.check
+	c.check = false
 	return demand{
-		ctx: c.ctx, check: c.check,
+		ctx: c.ctx, check: check,
 		want: c.enabled && len(c.active) > 0 && !c.closed, closed: c.closed,
 	}
 }
@@ -38,15 +40,16 @@ func (c *Controller) run() {
 			c.mu.Unlock()
 			return
 		}
-		var held lease
+		var held Lease
 		var failure error
 		if next.check {
 			held, failure = c.checkAndAcquire(next)
 		}
-		failure = errors.Join(releaseErr, failure)
 		var provider string
 		if held != nil {
 			provider = held.Provider()
+		} else {
+			failure = errors.Join(releaseErr, failure)
 		}
 		c.mu.Lock()
 		current := next.ctx == c.ctx
@@ -77,7 +80,7 @@ func (c *Controller) available(next demand) bool {
 	return unavailable == nil
 }
 
-func (c *Controller) checkAndAcquire(next demand) (lease, error) {
+func (c *Controller) checkAndAcquire(next demand) (Lease, error) {
 	if !c.available(next) || !next.want {
 		return nil, nil
 	}
@@ -88,57 +91,74 @@ func (c *Controller) checkAndAcquire(next demand) (lease, error) {
 	return held, err
 }
 
-func (c *Controller) retire(next demand, held lease, current bool) error {
+func (c *Controller) retire(next demand, held Lease, current bool) error {
+	var ended error
+	var lost bool
+	if current {
+		ended, lost = c.wait(next, held)
+	}
 	if held == nil {
-		if current {
-			c.awaitRetry(next)
-		}
 		return nil
 	}
-	if !current {
-		return held.Release()
-	}
-	select {
-	case <-next.ctx.Done():
-		return held.Release()
-	case err := <-held.Done():
-		releaseErr := held.Release()
-		if err == nil {
-			err = releaseErr
+	releaseErr := held.Release()
+	if lost {
+		if ended == nil {
+			ended = releaseErr
 		}
-		if err == nil {
-			err = errors.New("idle-sleep assertion exited unexpectedly")
+		if ended == nil {
+			ended = errors.New("idle-sleep assertion exited unexpectedly")
 		}
 		c.mu.Lock()
-		c.provider = ""
-		c.lastError = err.Error()
+		c.finishLocked("", ended)
 		c.mu.Unlock()
-		c.awaitRetry(next)
-		return releaseErr
+		c.wait(next, nil)
+	}
+	return releaseErr
+}
+
+// wait serves Settings reads without disturbing a lease or postponing a retry.
+func (c *Controller) wait(next demand, held Lease) (error, bool) {
+	var ended <-chan error
+	var retry <-chan time.Time
+	if held != nil {
+		ended = held.Done()
+	} else if next.want {
+		retry = time.After(c.retryDelay)
+	}
+	for {
+		select {
+		case <-next.ctx.Done():
+			return nil, false
+		case err := <-ended:
+			return err, true
+		case <-retry:
+			c.mu.Lock()
+			if next.ctx == c.ctx {
+				c.requestLocked(true)
+			}
+			c.mu.Unlock()
+			return nil, false
+		case reply := <-c.snapshots:
+			c.replySnapshot(next, held, reply)
+		}
 	}
 }
 
-func (c *Controller) awaitRetry(next demand) {
-	if !next.want {
-		<-next.ctx.Done()
-		return
+func (c *Controller) replySnapshot(next demand, held Lease, reply chan<- Status) {
+	defer close(reply)
+	if held == nil && next.ctx.Err() == nil {
+		c.available(next)
 	}
-	select {
-	case <-next.ctx.Done():
-	case <-time.After(c.retryDelay):
-		c.mu.Lock()
-		if next.ctx == c.ctx {
-			c.requestLocked(true)
-		}
-		c.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ctx == next.ctx {
+		reply <- c.statusLocked()
 	}
 }
 
 func (c *Controller) finishLocked(provider string, err error) {
-	c.pending = false
 	c.provider = provider
 	c.lastError = errorText(err)
-	c.settled.Broadcast()
 }
 
 func errorText(err error) string {

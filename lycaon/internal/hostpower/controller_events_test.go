@@ -3,13 +3,10 @@ package hostpower
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // gatedInhibitor models a platform probe with a deadline the test controls.
@@ -35,62 +32,13 @@ func (p *gatedInhibitor) Availability(context.Context) error {
 	return p.ctx.Err()
 }
 
-func TestActivityPublisherDoesNotWaitForUnavailableProvider(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, endProbe := context.WithCancel(t.Context())
-		provider := &gatedInhibitor{ctx: ctx, started: make(chan struct{}, 1)}
-		controller := newController(true, provider)
-		defer func() {
-			endProbe()
-			_ = controller.Close()
-		}()
-		probeStarted := make(chan struct{})
-		published := make(chan struct{})
-		go func() {
-			for i := range 100 {
-				if i == 1 {
-					<-probeStarted
-				}
-				controller.ObserveActivity(api.ActivityEvent{
-					ActivityID: fmt.Sprintf("work-%d", i%2), Status: api.ActivityStatusActive,
-				})
-			}
-			close(published)
-		}()
-		<-provider.started
-		close(probeStarted)
-		synctest.Wait()
-		select {
-		case <-published:
-		default:
-			t.Fatal("an activity publisher waited for the provider")
-		}
-		if checks := provider.checks.Load(); checks != 1 {
-			t.Fatalf("checks with first probe pending = %d, want 1", checks)
-		}
-		endProbe()
-		synctest.Wait()
-		controller.ObserveTurnClock(api.TurnClock{SessionID: "root", Running: true})
-		status := controller.Snapshot()
-		if status.Supported || status.ActiveWorkCount != 3 || provider.checks.Load() != 1 {
-			t.Fatalf("cached unavailable status = %+v, checks = %d", status, provider.checks.Load())
-		}
-		start := time.Now()
-		<-provider.started
-		synctest.Wait()
-		if delay := time.Since(start); delay != retryDelay || provider.checks.Load() != 2 {
-			t.Fatalf("second probe after %v of virtual time, checks = %d", delay, provider.checks.Load())
-		}
-	})
-}
-
 func TestControllerInvalidatesPendingAvailability(t *testing.T) {
 	for _, change := range []string{"idle", "disable", "shutdown"} {
 		t.Run(change, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, endProbe := context.WithCancel(t.Context())
 				provider := &gatedInhibitor{ctx: ctx, started: make(chan struct{}, 1), lateOK: true}
-				controller := newController(true, provider)
+				controller := NewWithInhibitor(true, provider)
 				defer func() {
 					endProbe()
 					_ = controller.Close()
@@ -121,7 +69,7 @@ type slowAcquire struct {
 	started chan struct{}
 }
 
-func (p *slowAcquire) Acquire(ctx context.Context) (lease, error) {
+func (p *slowAcquire) Acquire(ctx context.Context) (Lease, error) {
 	close(p.started)
 	<-ctx.Done()
 	// A provider can finish granting a lease just as it receives cancellation.
@@ -131,7 +79,7 @@ func (p *slowAcquire) Acquire(ctx context.Context) (lease, error) {
 func TestControllerReleasesLeaseGrantedWhileWorkEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		provider := &slowAcquire{started: make(chan struct{})}
-		controller := newController(true, provider)
+		controller := NewWithInhibitor(true, provider)
 		defer func() { _ = controller.Close() }()
 		controller.SetActive("turn", true)
 		<-provider.started
@@ -150,19 +98,19 @@ type releaseFailureInhibitor struct {
 	fakeInhibitor
 }
 
-func (p *releaseFailureInhibitor) Acquire(ctx context.Context) (lease, error) {
+func (p *releaseFailureInhibitor) Acquire(ctx context.Context) (Lease, error) {
 	held, err := p.fakeInhibitor.Acquire(ctx)
 	return releaseFailureLease{held}, err
 }
 
-type releaseFailureLease struct{ lease }
+type releaseFailureLease struct{ Lease }
 
 func (l releaseFailureLease) Release() error {
-	return errors.Join(l.lease.Release(), errors.New("release failed"))
+	return errors.Join(l.Lease.Release(), errors.New("release failed"))
 }
 
 func TestControllerReportsReleaseFailureWhenDisabled(t *testing.T) {
-	controller := newController(true, &releaseFailureInhibitor{})
+	controller := NewWithInhibitor(true, &releaseFailureInhibitor{})
 	defer func() { _ = controller.Close() }()
 	controller.SetActive("turn", true)
 	if !controller.Snapshot().Inhibiting {
@@ -172,4 +120,81 @@ func TestControllerReportsReleaseFailureWhenDisabled(t *testing.T) {
 	if got := controller.Snapshot(); got.Inhibiting || got.LastError != "release failed" {
 		t.Fatalf("status after failed release = %+v", got)
 	}
+}
+
+func TestDisabledActivityEdgesDoNotProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, finish := context.WithCancel(t.Context())
+		finish()
+		p := &gatedInhibitor{ctx: ctx, lateOK: true}
+		c := NewWithInhibitor(false, p)
+		defer func() { _ = c.Close() }()
+		c.SetActive("work", true)
+		synctest.Wait()
+		c.SetActive("work", false)
+		synctest.Wait()
+		if p.checks.Load() != 0 || p.acquireCount() != 0 {
+			t.Fatalf("disabled events checked %d and acquired %d times", p.checks.Load(), p.acquireCount())
+		}
+	})
+}
+
+func TestIdleSnapshotsRefreshPlatformAvailability(t *testing.T) {
+	p := &fakeInhibitor{unsupported: true}
+	c := NewWithInhibitor(true, p)
+	defer func() { _ = c.Close() }()
+	if s := c.Snapshot(); s.Supported || s.Unavailable == "" {
+		t.Fatalf("before service startup: %+v", s)
+	}
+	p.mu.Lock()
+	p.unsupported = false
+	p.mu.Unlock()
+	if s := c.Snapshot(); !s.Supported || s.Unavailable != "" || s.Inhibiting {
+		t.Fatalf("after service startup: %+v", s)
+	}
+}
+
+func TestHealthyReplacementClearsReleaseError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &releaseFailureInhibitor{}
+		c := NewWithInhibitor(true, p)
+		defer func() { _ = c.Close() }()
+		c.SetActive("turn", true)
+		if !c.Snapshot().Inhibiting {
+			t.Fatal("initial lease was not held")
+		}
+		p.leases[0].finish(nil)
+		synctest.Wait()
+		if s := c.Snapshot(); s.Inhibiting || s.LastError != "release failed" {
+			t.Fatalf("after losing the lease: %+v", s)
+		}
+		<-time.After(retryDelay)
+		synctest.Wait()
+		if s := c.Snapshot(); !s.Inhibiting || s.LastError != "" || p.acquireCount() != 2 {
+			t.Fatalf("after acquiring the replacement: %+v", s)
+		}
+		if err := c.Close(); err == nil || err.Error() != "release failed" {
+			t.Fatalf("shutdown release error = %v", err)
+		}
+	})
+}
+
+func TestPendingSettingsProbeSurvivesLastActivity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, finish := context.WithCancel(t.Context())
+		p := &gatedInhibitor{ctx: ctx, started: make(chan struct{}, 1), lateOK: true}
+		c := NewWithInhibitor(false, p)
+		defer func() { finish(); _ = c.Close() }()
+		c.SetActive("turn", true)
+		c.SetEnabled(true)
+		<-p.started
+		c.SetEnabled(false)
+		c.SetEnabled(true)
+		c.SetActive("turn", false)
+		finish()
+		synctest.Wait()
+		if p.checks.Load() != 2 || p.acquireCount() != 0 {
+			t.Fatalf("coalesced settings and idle edges checked %d and acquired %d times", p.checks.Load(), p.acquireCount())
+		}
+	})
 }

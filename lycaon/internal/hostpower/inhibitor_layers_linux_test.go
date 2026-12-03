@@ -16,10 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-type staticInhibitor struct{ held lease }
+type staticInhibitor struct{ held Lease }
 
 func (staticInhibitor) Availability(context.Context) error        { return nil }
-func (s *staticInhibitor) Acquire(context.Context) (lease, error) { return s.held, nil }
+func (s *staticInhibitor) Acquire(context.Context) (Lease, error) { return s.held, nil }
 
 // descriptorsClosed reports whether every inhibitor descriptor the login
 // manager fixture handed out has been closed, once the fixture drops its own.
@@ -66,7 +66,7 @@ func TestLegacyLoginManagerHoldsTheSessionSuspendLayerToo(t *testing.T) {
 	if flags != portalFlagSuspend || !slices.Equal(modes(logind.recorded()), []string{"block"}) {
 		t.Fatalf("portal flags %d, login manager modes %v", flags, modes(logind.recorded()))
 	}
-	controller := newController(true, &staticInhibitor{held: held})
+	controller := NewWithInhibitor(true, &staticInhibitor{held: held})
 	controller.SetActive("work", true)
 	if status := controller.Snapshot(); !status.Inhibiting || status.Provider != "login1+portal" {
 		t.Fatalf("status = %+v", status)

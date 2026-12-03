@@ -15,7 +15,7 @@ import (
 )
 
 type portalAcquisition struct {
-	held lease
+	held Lease
 	err  error
 }
 

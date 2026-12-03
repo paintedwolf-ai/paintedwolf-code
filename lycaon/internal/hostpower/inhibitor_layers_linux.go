@@ -103,7 +103,7 @@ func callErrorName(err error) string {
 // layeredLease holds every inhibitor layer as one assertion: when any layer
 // ends, the rest are released so the controller reacquires the whole set.
 type layeredLease struct {
-	parts        []lease
+	parts        []Lease
 	done         chan error
 	stop         chan struct{}
 	stopped      chan struct{}
@@ -111,7 +111,7 @@ type layeredLease struct {
 	releaseError error
 }
 
-func layered(parts []lease) lease {
+func layered(parts []Lease) Lease {
 	if len(parts) == 1 {
 		return parts[0]
 	}
@@ -162,7 +162,7 @@ func (l *layeredLease) Release() error {
 	return l.releaseError
 }
 
-func releaseAll(parts []lease) error {
+func releaseAll(parts []Lease) error {
 	var failures []error
 	for _, part := range parts {
 		if err := part.Release(); err != nil {

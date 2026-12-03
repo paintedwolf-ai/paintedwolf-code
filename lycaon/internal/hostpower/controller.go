@@ -14,17 +14,19 @@ import (
 
 const retryDelay = 5 * time.Second
 
-type lease interface {
+// Lease is a held operating-system sleep assertion.
+type Lease interface {
 	Release() error
 	Done() <-chan error
 	// Provider names the operating-system protocol holding the assertion.
 	Provider() string
 }
 
-type inhibitor interface {
+// Inhibitor discovers and acquires sleep assertions from the platform.
+type Inhibitor interface {
 	// Availability is nil when an assertion can be requested, otherwise the reason it cannot.
 	Availability(context.Context) error
-	Acquire(context.Context) (lease, error)
+	Acquire(context.Context) (Lease, error)
 }
 
 // ProviderReasonCode classifies why an inhibition protocol cannot be used.
@@ -101,14 +103,13 @@ type Status struct {
 // Controller holds one assertion while work is active.
 type Controller struct {
 	mu          sync.Mutex
-	inhibitor   inhibitor
+	inhibitor   Inhibitor
 	enabled     bool
 	active      map[string]struct{}
 	ctx         context.Context
 	cancel      context.CancelFunc
-	settled     *sync.Cond
+	snapshots   chan chan Status
 	running     bool
-	pending     bool
 	check       bool
 	known       bool
 	unavailable string
@@ -122,19 +123,19 @@ type Controller struct {
 
 // New creates the platform controller.
 func New(enabled bool) *Controller {
-	return newController(enabled, platformInhibitor{})
+	return NewWithInhibitor(enabled, platformInhibitor{})
 }
 
-func newController(enabled bool, inhibitor inhibitor) *Controller {
-	c := &Controller{
+// NewWithInhibitor creates a controller for the supplied platform.
+func NewWithInhibitor(enabled bool, inhibitor Inhibitor) *Controller {
+	return &Controller{
+		snapshots:  make(chan chan Status),
 		inhibitor:  inhibitor,
 		enabled:    enabled,
 		active:     make(map[string]struct{}),
 		done:       make(chan struct{}),
 		retryDelay: retryDelay,
 	}
-	c.settled = sync.NewCond(&c.mu)
-	return c
 }
 
 // SetEnabled applies the device preference immediately.
@@ -168,7 +169,7 @@ func (c *Controller) SetActive(key string, active bool) {
 	} else {
 		delete(c.active, key)
 	}
-	if wasActive != (len(c.active) > 0) {
+	if c.enabled && wasActive != (len(c.active) > 0) {
 		c.requestLocked(!wasActive)
 	}
 	c.mu.Unlock()
@@ -218,13 +219,26 @@ func (c *Controller) Snapshot() Status {
 		return Status{}
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	for c.pending || (!c.closed && !c.known) {
-		if !c.pending {
-			c.requestLocked(true)
-		}
-		c.settled.Wait()
+	if !c.running {
+		c.requestLocked(false)
 	}
+	c.mu.Unlock()
+	for {
+		reply := make(chan Status, 1)
+		select {
+		case <-c.done:
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return c.statusLocked()
+		case c.snapshots <- reply:
+			if status, current := <-reply; current {
+				return status
+			}
+		}
+	}
+}
+
+func (c *Controller) statusLocked() Status {
 	return Status{
 		Enabled:         c.enabled,
 		Supported:       c.known && c.unavailable == "",
@@ -242,8 +256,7 @@ func (c *Controller) requestLocked(check bool) {
 		c.cancel()
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
-	c.check = check
-	c.pending = true
+	c.check = c.check || check
 	if !c.running {
 		c.running = true
 		go c.run()
