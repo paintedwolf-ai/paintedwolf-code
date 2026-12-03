@@ -138,3 +138,25 @@ print('ordinary-bodies-complete')`
 		t.Fatal("both exact ordinary prepared bodies must reach the receiver")
 	}
 }
+
+func TestPythonPreparesMalformedPercentInRequestURL(t *testing.T) {
+	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	var hits atomic.Int32
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path != "/ordinary%zz" || r.URL.Query().Get("part") != "%zz" {
+			t.Error("prepared URL changed the literal percent text")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+	grantPythonReceiver(t, run, receiver)
+	const code = "import requests,sys\nr=requests.get(sys.argv[1]+'/ordinary%zz?part=%zz')\nassert r.status_code==204\nprint('percent-complete')"
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{receiver.URL}}}}
+	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check literal percent text in a request")
+	out := lastPythonResponse(t, run)
+	if hits.Load() != 1 || !out.CleanCompletion || strings.TrimSpace(out.Stdout) != "percent-complete" {
+		t.Fatal("ordinary percent input did not complete once")
+	}
+}
