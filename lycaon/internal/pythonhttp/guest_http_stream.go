@@ -12,9 +12,11 @@ import (
 
 // The native callback owns the response reader. Only a guest pull starts a read.
 type guestStreamHandle struct {
-	pulls  chan guestPull
-	cancel context.CancelCauseFunc
-	done   chan struct{}
+	// The exchange publishes its final wire count before closing done.
+	wireBytes int64
+	pulls     chan guestPull
+	cancel    context.CancelCauseFunc
+	done      chan struct{}
 }
 
 type guestPull struct {

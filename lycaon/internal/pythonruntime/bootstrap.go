@@ -151,7 +151,7 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
             def __init__(self, handle_id, length):
                 self._handle_id = handle_id
                 self._length = int(length) if length and length.isascii() and length.isdecimal() else 0
-                self._bytes_read = 0
+                self._wire_bytes = 0
                 self._eof = False
                 self._error = None
 
@@ -160,8 +160,8 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
 
             def read1(self, size=-1):
                 if self.closed:
-                    if size is not None and size > 0 and not self._eof and self._bytes_read < self._length:
-                        error = IncompleteRead(self._bytes_read, self._length - self._bytes_read)
+                    if size is not None and size > 0 and not self._eof and self._wire_bytes < self._length:
+                        error = IncompleteRead(self._wire_bytes, self._length - self._wire_bytes)
                         raise ProtocolError(f"Connection broken: {error!r}", error) from error
                     return b""
                 if self._error:
@@ -171,7 +171,6 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
                 count = 32768 if size is None or size < 0 else min(size, 32768)
                 res = _call_bridge({"action": "read_chunk", "stream_handle_id": self._handle_id, "max_bytes": count})
                 data = base64.b64decode(res.get("data_base64", ""))
-                self._bytes_read += len(data)
                 self._eof = res.get("eof", False)
                 self._error = _bridge_error(res)
                 if self._error and not data:
@@ -204,7 +203,8 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
             def close(self):
                 if not self.closed:
                     try:
-                        _call_bridge({"action": "close_stream", "stream_handle_id": self._handle_id})
+                        result = _call_bridge({"action": "close_stream", "stream_handle_id": self._handle_id})
+                        self._wire_bytes = result.get("wire_bytes", 0)
                     except Exception:
                         pass
                     super().close()
