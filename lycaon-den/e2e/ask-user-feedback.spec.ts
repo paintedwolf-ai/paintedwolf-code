@@ -297,7 +297,6 @@ webE2e(
   },
 );
 
-
 webE2e("den:harness — ordinary composer reply to a secure question", async ({ page, request }) => {
   await seedAppState(page, { debug: { verboseMode: true } });
   await page.goto("/");
@@ -306,25 +305,42 @@ webE2e("den:harness — ordinary composer reply to a secure question", async ({ 
   await activateProject(page, project.id);
   const dock = page.getByTestId("ask-user-dock");
   const composer = liveChatStage(page).getByTestId("chat-composer");
-    const sessionId = await openNewChatSession(page);
-    const run = await waitActiveWorkflowRun(request, sessionId);
-    const phase = await injectAskUser(request, {
-      session_id: sessionId,
-      prompt: "Which access should we use?",
-      response_type: "secret",
-      secret: { name: "Protected input", scope: "chat" },
-    });
-    const ordinaryAnswer = "Use the public example instead.";
-    await expect(dock).toBeVisible();
-    await expect(dock.getByLabel("Protected input", { exact: true })).toHaveAttribute("type", "password");
-    await expect(composer).toHaveAttribute("placeholder", "Reply without sharing a secret…");
-    await composer.fill(ordinaryAnswer);
-    await composer.press("Enter");
-    await expect(dock).toHaveCount(0);
-    await expect(composer).toHaveValue("");
-    await expectToolResultResponse(request, sessionId, ordinaryAnswer, 30_000, "text");
-    await expect.poll(async () => (await sessionMessages(request, sessionId))?.some(
-      (row) => row.workflow_feedback?.phase_id === phase && row.workflow_feedback.answer === ordinaryAnswer,
-    )).toBe(true);
-    expect((await waitActiveWorkflowRun(request, sessionId)).id).toBe(run.id);
+  const sessionId = await openNewChatSession(page);
+  const run = await waitActiveWorkflowRun(request, sessionId);
+  const phase = await injectAskUser(request, {
+    session_id: sessionId,
+    prompt: "Which access should we use?",
+    response_type: "secret",
+    secret: { name: "Protected input", scope: "chat" },
+  });
+  const ordinaryAnswer = "Use the public example instead.";
+  await expect(dock).toBeVisible();
+  await expect(dock.getByLabel("Protected input", { exact: true })).toHaveAttribute("type", "password");
+  await expect(composer).toHaveAttribute("placeholder", "Reply without sharing a secret…");
+  await composer.fill(ordinaryAnswer);
+  await composer.press("Enter");
+  await expect(dock).toHaveCount(0);
+  await expect(composer).toHaveValue("");
+  await expectToolResultResponse(request, sessionId, ordinaryAnswer, 30_000, "text");
+  await expect.poll(async () => (await sessionMessages(request, sessionId))?.some(
+    (row) => row.workflow_feedback?.phase_id === phase && row.workflow_feedback.answer === ordinaryAnswer,
+  )).toBe(true);
+  expect((await waitActiveWorkflowRun(request, sessionId)).id).toBe(run.id);
+  const secondPrompt = "Which public source should we use?";
+  const secondPhase = await injectAskUser(request, {
+    session_id: sessionId,
+    prompt: secondPrompt,
+    response_type: "text",
+  });
+  expect(secondPhase).not.toBe(phase);
+  await expect(dock).toHaveAttribute("data-phase-id", secondPhase);
+  await expect(dock).toContainText(secondPrompt);
+  const secondAnswer = "Use the public guide.";
+  await composer.fill(secondAnswer);
+  await composer.press("Enter");
+  await expect(dock).toHaveCount(0);
+  const answered = page.locator(`[data-testid="workflow-feedback-chicklet"][data-phase-id="${secondPhase}"]`);
+  await expect(answered).toHaveAttribute("data-card-state", "answered");
+  await expect(answered).toContainText(secondAnswer);
+  await expectToolResultResponse(request, sessionId, secondAnswer, 30_000, "text");
 });
