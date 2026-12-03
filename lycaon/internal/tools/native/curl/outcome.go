@@ -167,7 +167,8 @@ func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
 	var transport *httpaction.TransportFailure
 	var failure *curlFailure
 	var exchange *outboundhttp.ExchangeError
-	if !errors.As(err, &transport) && !errors.As(err, &failure) && !errors.As(err, &exchange) {
+	var settlement *httpaction.ResponseSettlementError
+	if !errors.As(err, &transport) && !errors.As(err, &failure) && (!errors.As(err, &exchange) || errors.As(err, &settlement)) {
 		var pathErr *projectpaths.PathError
 		if toolrejection.AsToolReject(err) != nil || errors.As(err, &pathErr) {
 			return inv.refused(err, 2)
