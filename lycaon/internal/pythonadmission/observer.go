@@ -127,7 +127,7 @@ func (o *AdmissionObserver) Admit(ctx context.Context, op pythonruntime.ReachedO
 	}
 
 	if err := ctx.Err(); err != nil {
-		dec := o.triggerConditionStop(op, ConditionApprovalCancelled, err.Error())
+		dec := o.triggerConditionStop(op, ConditionCancelled, err.Error())
 		o.recordAdmission(op, op.Target, dec)
 		return dec, nil
 	}
@@ -350,7 +350,6 @@ func (o *AdmissionObserver) recordAdmission(op pythonruntime.ReachedOperation, a
 		Decision:            dec.Kind,
 		Errno:               dec.Errno,
 		StopCode:            stopCode,
-		ApprovalLeaseID:     dec.ApprovalLeaseID,
 		DeclaredFrame:       op.DeclaredFrame,
 		Reason:              dec.Reason,
 		RecordedAt:          o.clock.Now().UTC(),

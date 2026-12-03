@@ -24,11 +24,13 @@ type AdmissionRecord struct {
 	Decision            pythonruntime.DecisionKind      `json:"decision"`
 	Errno               pythonruntime.Errno             `json:"errno,omitempty"`
 	StopCode            pythonruntime.StopCode          `json:"stop_code,omitempty"`
-	ApprovalLeaseID     string                          `json:"approval_lease_id,omitempty"`
 	DeclaredFrame       *pythonruntime.DeclaredFrame    `json:"declared_frame,omitempty"`
 	Outcome             *pythonruntime.OperationOutcome `json:"outcome,omitempty"`
 	Reason              string                          `json:"reason,omitempty"`
 	RecordedAt          time.Time                       `json:"recorded_at"`
+
+	// HistoricalApprovalLeaseID preserves the identifier in retained admission receipts.
+	HistoricalApprovalLeaseID string `json:"approval_lease_id,omitempty"`
 }
 
 // HTTPRedirectHop records one redirect step evaluated at destination admission.

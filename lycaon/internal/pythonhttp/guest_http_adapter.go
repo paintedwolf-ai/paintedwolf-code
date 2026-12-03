@@ -169,10 +169,9 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 	}
 	ctx = egressgate.WithAttribution(ctx, confine.EgressCommand{
 		SessionID: tc.Identity.SessionID, RootSessionID: tc.ChatSessionID(), ProjectID: tc.Identity.ProjectID,
-		ProjectDir: tc.ActiveRootPath(), ToolCallID: tc.Identity.ToolCallID, ActionID: id,
+		ProjectDir: tc.ActiveRootPath(), ToolCallID: tc.Identity.ToolCallID, ActionID: a.executionID,
 		Image: "python", ToolName: tool, CommandLine: description,
 	})
-	defer confine.ForgetEgressAction(tc.Identity.SessionID, id)
 	ex, err := a.performPrepared(ctx, req, opts)
 	rec := pythonadmission.HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: a.referenceURL(evidenceURL(req.URL)), FinalURL: a.referenceURL(evidenceURL(ex.FinalURL)), Redirects: a.evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.Response.BodyBytesSent, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
 	res := GuestHTTPResponse{}
@@ -251,8 +250,8 @@ func httpStop(id string, err error) pythonruntime.TerminalStop {
 		}
 		if reject.Code == "TOOL_ARGS_INVALID" {
 			stop.Reason = "The prepared request failed native HTTP argument validation"
-			if reject.HTTPBodyError != nil {
-				stop.Reason = reject.HTTPBodyError.Error()
+			if facts.Body != nil {
+				stop.Reason = facts.Body.Error()
 			}
 		}
 	} else if errors.Is(err, context.Canceled) {
@@ -326,6 +325,7 @@ func (a *GuestHTTPAdapter) CloseAll() {
 	for _, id := range ids {
 		_ = a.closeStream(id, context.Canceled)
 	}
+	confine.ForgetEgressAction(a.authority.Tool.Identity.SessionID, a.executionID)
 }
 
 func evidenceURL(text string) string {

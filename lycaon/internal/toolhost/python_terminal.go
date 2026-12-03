@@ -39,10 +39,6 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 		for _, record := range receipts.Admissions() {
 			if record.OperationID == stop.OperationID {
 				data["stopped_operation"] = record.Operation
-				if record.ApprovalLeaseID != "" {
-					// This synchronous call has already left the approval broker.
-					data["approval_lease_id"] = record.ApprovalLeaseID
-				}
 				break
 			}
 		}
