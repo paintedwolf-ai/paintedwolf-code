@@ -107,7 +107,7 @@ func (r GuestHTTPRequest) arguments() (map[string]any, error) {
 		args["timeout_ms"] = r.TimeoutMillis
 	}
 	if r.OversizedBody {
-		return nil, &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", BeforeEffect: true, Data: map[string]any{"reason": fmt.Sprintf("request body exceeds %d bytes", limits.HTTPRequestBodyBytes), "tool": "python"}}
+		return nil, toolrejection.BodyTooLarge(limits.HTTPRequestBodyBytes).Reject("python")
 	}
 	if r.BodyBase64 != "" {
 		body, err := base64.StdEncoding.DecodeString(r.BodyBase64)
