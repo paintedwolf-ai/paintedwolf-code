@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net"
@@ -12,7 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testsetup/dns"
@@ -141,12 +139,8 @@ func TestPythonStrictFirstContactOncePerCall(t *testing.T) {
 	call("first.python.invalid", 6)
 	call("second.python.invalid", 9, once)
 	// A host rule continues to require a decision for every new action.
-	t.Cleanup(confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleResult {
-		if host == "first.python.invalid" {
-			return confine.EgressRuleResult{Effect: confine.EgressRuleAsk, Pattern: host}
-		}
-		return confine.EgressRuleResult{}
-	}))
+	rule := settings.ApprovalRule{Category: settings.ApprovalCategoryHost, Pattern: "first.python.invalid", Effect: settings.ApprovalEffectAsk}
+	testutil.FailErr(t, "require review on each action", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict, Rules: []settings.ApprovalRule{rule}}))
 	call("first.python.invalid", 12, once)
 	call("first.python.invalid", 15, once)
 	// Native curl reaches a new host under the same posture and proxy fixture.
@@ -173,8 +167,8 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -H 'Host: virtual.example' " + receiver.URL}}
 	cards := promptReviewingCards(t, session, "decline the route for Python and curl", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
 	res := lastPythonResponse(t, run)
-	curl := run.outcomes(t)
-	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(cards) == 0 || len(curl) != 1 || curl[0].stopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
-		t.Fatalf("declined route: Python stop=%v curl=%v receiver requests=%d", res.Stop, curl, hits.Load())
+	curl := session.outcome(t, "call-c")
+	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(cards) == 0 || curl.Status != 2 || curl.StopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
+		t.Fatalf("declined route: Python stop=%v curl exit=%d stop=%s receiver requests=%d", res.Stop, curl.Status, curl.StopCode, hits.Load())
 	}
 }
