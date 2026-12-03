@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"compress/gzip"
 	"fmt"
 	"io"
 	"net"
@@ -53,6 +54,24 @@ func TestPythonResponseLifetimes(t *testing.T) {
 				}
 				w.(http.Flusher).Flush()
 				if row.writes == 0 {
+					if got := clock.Advance(r.Context(), row.timeout/2); got != row.timeout {
+						t.Errorf("first read timeout = %s, want %s", got, row.timeout)
+						return
+					}
+					if row.name == "coded idle timeout" {
+						writer := gzip.NewWriter(w)
+						if _, err := io.WriteString(writer, "ok\n"); err != nil {
+							t.Error("write encoded fixture")
+							return
+						}
+						if err := writer.Flush(); err != nil {
+							t.Error("flush encoded fixture")
+							return
+						}
+					} else if _, err := io.WriteString(w, "ok\n"); err != nil {
+						return
+					}
+					w.(http.Flusher).Flush()
 					if got := clock.Advance(r.Context(), row.timeout); got != row.timeout {
 						t.Errorf("configured read timeout = %s, want %s", got, row.timeout)
 					}
@@ -83,8 +102,10 @@ func TestPythonResponseLifetimes(t *testing.T) {
 			}
 			script := row.script
 			if row.writes == 0 {
-				script = `try:
- requests.get(url,stream=True,timeout=2).raw.read(8)
+				script = `r=requests.get(url,stream=True,timeout=2)
+assert r.raw.read(3)==b'ok\n'
+try:
+ r.raw.read(8)
 except requests.Timeout as err:
  assert 'timed out' in str(err) and url.partition('?')[0] in str(err) and 'query_marker' not in str(err)
 else:
@@ -96,7 +117,7 @@ else:
 			testutil.FailErr(t, "run script", session.prompt(t.Context()))
 			res := lastPythonResponse(t, run)
 			if !res.CleanCompletion || res.ExitCode != 0 || strings.TrimSpace(res.Stdout) != "complete" {
-				t.Fatalf("Python exit=%d stop=%v stderr=%s", res.ExitCode, res.Stop, res.Stderr)
+				t.Fatalf("Python exit=%d stop=%v", res.ExitCode, res.Stop)
 			}
 			testutil.AwaitClosed(t, "receiver observes response closed", closed)
 		})
