@@ -99,3 +99,42 @@ WHERE messages.session_id = ? AND json_extract(call.value, '$.name') = 'python'`
 		t.Fatal("the stored source and both admitted inputs must be observed")
 	}
 }
+
+func TestPythonOrdinaryPreparedFormsAndJSONKeepWireBytes(t *testing.T) {
+	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	form := bytes.Repeat([]byte("device=desk%2f01&name=A+B&&"), 8192)
+	doc := []byte("[" + strings.Repeat("1.00, ", 32768) + `"\u0061"]`)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want := form
+		if r.URL.Path == "/json" {
+			want = doc
+		}
+		actual, err := io.ReadAll(r.Body)
+		if err != nil || !bytes.Equal(actual, want) {
+			t.Error("ordinary prepared bytes changed at the receiver")
+			return
+		}
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	port := uint16(srv.Listener.Addr().(*net.TCPAddr).Port)
+	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "prepared-body", "fixture", nil) {
+		t.Fatal("granting the prepared-body receiver failed")
+	}
+	const code = `import requests,sys
+u=sys.argv[1]
+form='device=desk%2f01&name=A+B&&'*8192
+doc='['+'1.00, '*32768+r'"\u0061"]'
+assert requests.post(u+'/form',data=form,headers={'Content-Type':'application/x-www-form-urlencoded'}).status_code==204
+assert requests.post(u+'/json',data=doc,headers={'Content-Type':'application/json'}).status_code==204
+print('ordinary-bodies-complete')`
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{srv.URL}}}}
+	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "verify ordinary prepared request bytes")
+	out := lastPythonResponse(t, run)
+	if hits.Load() != 2 || !out.CleanCompletion || !strings.Contains(out.Stdout, "ordinary-bodies-complete") {
+		t.Fatal("both exact ordinary prepared bodies must reach the receiver")
+	}
+}
