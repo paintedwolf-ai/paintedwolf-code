@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -660,24 +661,28 @@ func TestCPythonWASIInterruptibleSleep(t *testing.T) {
 	})
 
 	t.Run("long time.sleep interrupted promptly on cancellation", func(t *testing.T) {
-		start := time.Now()
-		res, err := rt.Execute(ctx, Invocation{
-			ExecutionID: "sleep-cancel",
-			Mode:        ModeCode,
-			Code:        "import time\ntime.sleep(30)\n",
-			Workspace:   newMemWorkspaceAdapter(nil),
-			Limits:      ResourceLimits{Timeout: 400 * time.Millisecond},
-		})
-		elapsed := time.Since(start)
-		testutil.FailErr(t, "execute interrupted sleep", err)
-		if res.CleanCompletion {
-			t.Fatal("interrupted sleep must NOT report CleanCompletion=true")
-		}
-		if res.Stop == nil || res.Stop.Code != StopCancelled {
-			t.Fatalf("expected StopCancelled, got %+v", res.Stop)
-		}
-		if elapsed > 5*time.Second {
-			t.Fatalf("interrupted sleep took %v, expected prompt cancellation", elapsed)
+		for trial := range 12 {
+			t.Run(strconv.Itoa(trial+1), func(t *testing.T) {
+				start := time.Now()
+				res, err := rt.Execute(ctx, Invocation{
+					ExecutionID: "sleep-cancel",
+					Mode:        ModeCode,
+					Code:        "import time\ntime.sleep(30)\n",
+					Workspace:   newMemWorkspaceAdapter(nil),
+					Limits:      ResourceLimits{Timeout: 400 * time.Millisecond},
+				})
+				elapsed := time.Since(start)
+				testutil.FailErr(t, "execute interrupted sleep", err)
+				if res.CleanCompletion {
+					t.Fatal("interrupted sleep must NOT report CleanCompletion=true")
+				}
+				if res.Stop == nil || res.Stop.Code != StopCancelled {
+					t.Fatalf("expected StopCancelled, got %+v", res.Stop)
+				}
+				if elapsed > 5*time.Second {
+					t.Fatalf("interrupted sleep took %v, expected prompt cancellation", elapsed)
+				}
+			})
 		}
 	})
 }
