@@ -9883,7 +9883,9 @@ type ViewContext struct {
 
 // ViewEditor
 type ViewEditor struct {
-	RootID      string         `json:"root_id"`
+	RootID string `json:"root_id"`
+	// Opens a file beyond every attached folder, which its path alone cannot.
+	FileID      string         `json:"file_id,omitempty"`
 	Path        string         `json:"path"`
 	DisplayPath string         `json:"display_path"`
 	Unsaved     bool           `json:"unsaved"`

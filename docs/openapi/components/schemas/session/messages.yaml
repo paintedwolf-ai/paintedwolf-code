@@ -125,6 +125,10 @@ components:
         root_id:
           type: string
           format: uuid
+        file_id:
+          type: string
+          format: uuid
+          description: Opens a file beyond every attached folder, which its path alone cannot.
         path:
           type: string
           minLength: 1

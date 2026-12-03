@@ -8221,6 +8221,11 @@ export interface components {
         ViewEditor: {
             /** Format: uuid */
             root_id: string;
+            /**
+             * Format: uuid
+             * @description Opens a file beyond every attached folder, which its path alone cannot.
+             */
+            file_id?: string;
             path: string;
             display_path: string;
             unsaved: boolean;

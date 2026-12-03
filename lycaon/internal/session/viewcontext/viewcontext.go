@@ -141,6 +141,10 @@ func (m *Service) build(ctx context.Context, projectID, person string, scope Sco
 		if !in(e.RootID) || len(out.Editors) == MaxItems {
 			continue
 		}
+		// Attached files open by path; only outside files need their identity.
+		if e.RootID != scope.Outside.ID {
+			e.FileID = ""
+		}
 		e.DisplayPath = projectroot.DisplayPath(roots, scope.ActiveRootID, e.RootID, e.Path)
 		if !slices.ContainsFunc(out.Editors, func(f api.ViewEditor) bool { return f.RootID == e.RootID && f.Path == e.Path }) {
 			out.Editors = append(out.Editors, e)

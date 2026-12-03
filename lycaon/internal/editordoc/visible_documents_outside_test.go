@@ -31,7 +31,7 @@ func TestVisibleDocumentsIncludeFilesBeyondEveryRoot(t *testing.T) {
 	testutil.FailErr(t, "open outside file", err)
 
 	got := visible(t, f, uuid.NewString(), EditorShown{ClientID: "window:main", DocumentID: d.ID})
-	if len(got) != 1 || got[0].RootID != rootID || got[0].Path != rel {
+	if len(got) != 1 || got[0].RootID != rootID || got[0].FileID != d.FileID || got[0].Path != rel {
 		t.Fatalf("visible documents = %+v; want %s in the outside namespace", got, rel)
 	}
 }

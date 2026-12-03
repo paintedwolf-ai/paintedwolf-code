@@ -101,7 +101,7 @@ func TestRecordGathersEveryVisibleSurfaceInWindowOrder(t *testing.T) {
 			Findings: []api.ViewReportFinding{{Fingerprint: "fp", RuleID: "go.sqli", Level: api.FindingLevelHigh, Location: &api.ViewReportLocation{RootID: primary, Path: "db.go", Line: 3}}},
 		}),
 	)
-	f.editors.byDocument["doc-guide"] = api.ViewEditor{RootID: docs, Path: "guide.md", Unsaved: true, Selection: selection}
+	f.editors.byDocument["doc-guide"] = api.ViewEditor{FileID: "file-guide", RootID: docs, Path: "guide.md", Unsaved: true, Selection: selection}
 
 	got := f.m.Record(t.Context(), coordinator(), scope, "u1", []api.Message{prompt("u1", "alex", nil)})
 
@@ -151,7 +151,7 @@ func TestRecordKeepsTheRootsTheSessionCanName(t *testing.T) {
 		want  func(*api.ViewContext)
 	}{
 		{"files beyond every root", withOutside, func(v *api.ViewContext) {
-			v.Editors = []api.ViewEditor{{RootID: outside, Path: "notes/x.go", DisplayPath: projectroot.OutsideAbs("notes/x.go")}}
+			v.Editors = []api.ViewEditor{{FileID: "file-out", RootID: outside, Path: "notes/x.go", DisplayPath: projectroot.OutsideAbs("notes/x.go")}}
 			v.Diffs = []api.ViewPath{{RootID: outside, Path: "notes/y.go", DisplayPath: projectroot.OutsideAbs("notes/y.go")}}
 			v.Folder = &api.ViewPath{RootID: outside, Path: "notes", DisplayPath: projectroot.OutsideAbs("notes")}
 			v.Search.Hit = &api.ViewLocation{RootID: outside, Path: "notes/z.go", DisplayPath: projectroot.OutsideAbs("notes/z.go")}
@@ -166,7 +166,7 @@ func TestRecordKeepsTheRootsTheSessionCanName(t *testing.T) {
 				Folder: &api.ViewReportPath{RootID: outside, Path: "notes"},
 				Search: &api.ViewReportSearch{Query: "q", Hit: &api.ViewReportLocation{RootID: outside, Path: "notes/z.go"}},
 			}))
-			f.editors.byDocument["doc-out"] = api.ViewEditor{RootID: outside, Path: "notes/x.go"}
+			f.editors.byDocument["doc-out"] = api.ViewEditor{FileID: "file-out", RootID: outside, Path: "notes/x.go"}
 			f.m.Record(t.Context(), coordinator(), tc.scope, "u1", []api.Message{prompt("u1", "alex", nil)})
 			want := noView()
 			want.Search = &api.ViewSearch{Query: "q"}
