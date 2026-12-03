@@ -20,10 +20,17 @@ type preparedJSON struct {
 func requestJSON(body []byte) (any, bool, string) {
 	// Valid uses the standard library's iterative scanner and 10,000-level
 	// limit before we construct the recursive representation.
+	literal := secretmatch.ContainsReferenceToken(string(body))
+	if !literal && !bytes.Contains(body, []byte(`\u`)) {
+		return nil, false, ""
+	}
 	if !json.Valid(body) {
-		if secretmatch.ContainsReferenceToken(string(body)) {
+		if literal {
 			return nil, false, "body"
 		}
+		return nil, false, ""
+	}
+	if !literal && !escapedJSONReference(body) {
 		return nil, false, ""
 	}
 	p := preparedJSON{decoder: json.NewDecoder(bytes.NewReader(body))}
@@ -43,6 +50,34 @@ func requestJSON(body []byte) (any, bool, string) {
 		return nil, false, "json_key"
 	}
 	return doc, p.valueRef, ""
+}
+
+// The document is valid JSON. Only Unicode escapes can contribute ASCII
+// reference characters that are absent from the raw token. Decode one string
+// at a time, leaving arrays, objects and numeric tokens unmaterialized.
+func escapedJSONReference(body []byte) bool {
+	for {
+		start := bytes.IndexByte(body, '"')
+		if start < 0 {
+			return false
+		}
+		end := start + 1
+		escaped := false
+		for body[end] != '"' {
+			if body[end] == '\\' {
+				end++
+				escaped = escaped || body[end] == 'u'
+			}
+			end++
+		}
+		if escaped {
+			var decoded string
+			if json.Unmarshal(body[start:end+1], &decoded) == nil && secretmatch.ContainsReferenceToken(decoded) {
+				return true
+			}
+		}
+		body = body[end+1:]
+	}
 }
 
 func (p *preparedJSON) value() (any, error) {

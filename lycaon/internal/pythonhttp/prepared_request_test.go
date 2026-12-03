@@ -60,3 +60,39 @@ func TestPreparedRequestKeepsExactOpaqueBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestPreparedReferenceFormPairLimit(t *testing.T) {
+	ref := secretmatch.ReferenceToken("00000000-0000-4000-8000-000000000001")
+	prefix := strings.Repeat("k=%7e&", maxReferenceFormPairs-1)
+	form := prefix + "last=" + url.QueryEscape(ref)
+	p := preparedHTTP{args: map[string]any{}}
+	if err := p.setBody("application/x-www-form-urlencoded", []byte(form)); err != nil {
+		t.Fatal("valid form at the pair limit was rejected")
+	}
+	fields, ok := p.args["body_form"].([]any)
+	if !ok || len(fields) != maxReferenceFormPairs || fields[len(fields)-1].(map[string]any)["value"] != ref || strings.Join(p.form, "&") != form {
+		t.Fatal("bounded reference form lost a field or changed its original spelling")
+	}
+	p = preparedHTTP{args: map[string]any{}}
+	err := p.setBody("application/x-www-form-urlencoded", []byte(form+"&extra=1"))
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_ARGS_INVALID" || !reject.BeforeEffect || len(p.args) != 0 || len(p.form) != 0 {
+		t.Fatal("form above the pair limit was not refused before expansion")
+	}
+}
+
+func TestPreparedJSONScansEscapedStringsBeforeBuilding(t *testing.T) {
+	ref := secretmatch.ReferenceToken("00000000-0000-4000-8000-000000000001")
+	escaped := strings.Replace(ref, "{", `\u007b`, 2)
+	doc, found, position := requestJSON([]byte(`[0,{"value":"` + escaped + `"}]`))
+	if doc == nil || !found || position != "" {
+		t.Fatal("Unicode-escaped value reference was not selected")
+	}
+	_, _, position = requestJSON([]byte(`{"` + escaped + `":0}`))
+	if position != "json_key" {
+		t.Fatal("Unicode-escaped key reference was not refused")
+	}
+	ordinary := `[0,{"v":"\\u007b","v":"escaped quote: \" and \u007b"}]`
+	if doc, found, pos := requestJSON([]byte(ordinary)); doc != nil || found || pos != "" {
+		t.Fatal("ordinary escaped strings were materialized")
+	}
+}
