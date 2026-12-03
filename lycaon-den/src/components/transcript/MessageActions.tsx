@@ -11,6 +11,8 @@ import type { IconSlot } from "../../contributions/theme-vocabulary.generated.ts
 import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { MessageTime } from "./TranscriptTimeRows.tsx";
+import { MessageViewSegment, VIEW_SEGMENT_ID } from "./MessageViewSegment.tsx";
+import type { ViewPlace, ViewPlaceTarget } from "./view-places.ts";
 
 export type MessageActionAlignment = "start" | "end";
 
@@ -42,6 +44,8 @@ export type MessageActionItem = {
 export type MessageActionsProps = {
   /** Message timestamp rendered as relative "time ago" ahead of the buttons. */
   ts?: string;
+  /** What the sender had in view, ahead of the time. */
+  view?: { places: readonly ViewPlace[]; onOpen: (target: ViewPlaceTarget) => void };
   /** Horizontal anchor under the message: `"end"` (bottom-right) or `"start"` (bottom-left). */
   align?: MessageActionAlignment;
   /** Relevant action buttons for this message, rendered in order. */
@@ -188,10 +192,12 @@ function MessageActionButton(props: {
 
 export function MessageActions(props: MessageActionsProps) {
   const [activeAction, setActiveAction] = createSignal<string | undefined>(undefined);
+  const [listOpen, setListOpen] = createSignal(false);
+  const view = () => (props.view && props.view.places.length > 0 ? props.view : undefined);
   const selectedActionId = () => {
+    const ids = [...(view() ? [VIEW_SEGMENT_ID] : []), ...props.actions.map((item) => item.id)];
     const current = activeAction();
-    if (current && props.actions.some((item) => item.id === current)) return current;
-    return props.actions[0]?.id;
+    return current && ids.includes(current) ? current : ids[0];
   };
 
   const validTimestamp = createMemo(() => {
@@ -201,10 +207,11 @@ export function MessageActions(props: MessageActionsProps) {
   const align = () => props.align ?? "end";
 
   return (
-    <Show when={props.actions.length > 0 || validTimestamp() !== undefined}>
+    <Show when={props.actions.length > 0 || validTimestamp() !== undefined || view()}>
       <div
         class={["den-msg-actions", { "den-msg-actions--start": align() === "start" }]}
         data-align={align()}
+        data-list-open={listOpen() ? "" : undefined}
         role="toolbar"
         aria-label="Message actions"
         data-testid="message-actions"
@@ -224,6 +231,19 @@ export function MessageActions(props: MessageActionsProps) {
           }
         }}
       >
+        <Show when={view()}>
+          {(current) => (
+            <MessageViewSegment
+              places={current().places}
+              selected={selectedActionId() === VIEW_SEGMENT_ID}
+              onOpen={(target) => current().onOpen(target)}
+              onListChange={setListOpen}
+            />
+          )}
+        </Show>
+        <Show when={view() && (validTimestamp() !== undefined || props.actions.length > 0)}>
+          <span class="den-msg-actions__sep" aria-hidden="true" />
+        </Show>
         <Show when={validTimestamp()} keyed>
           {(ts) => <MessageTime ts={ts} placement="toolbar" />}
         </Show>

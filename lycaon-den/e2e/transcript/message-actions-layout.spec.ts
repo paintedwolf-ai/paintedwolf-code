@@ -110,24 +110,25 @@ test.describe("message actions layout", () => {
     const u2Row = stage.locator(`.transcript-viewport-row[data-msg-id="${u2}"]`);
     const a2Row = stage.locator(`.transcript-viewport-row[data-msg-id="${a2}"]`);
 
-    await expect(u1Row.getByTestId("transcript-view-context")).toBeVisible({ timeout: 30_000 });
+    await expect(u1Row.getByTestId("message-view")).toBeAttached({ timeout: 30_000 });
     await expect(a1Row.getByTestId("citation-evidence-chicklet")).toBeVisible({ timeout: 30_000 });
     await expect(a2Row.getByTestId("transcript-article-assistant")).toBeVisible({ timeout: 30_000 });
 
-    // 1. User row in "hover" mode: toolbar clears bubble, ViewContextLine, and following row.
+    // 1. User row in "hover" mode: toolbar holds the view and clears the bubble and following row.
     await u1Row.getByTestId("transcript-article-user").hover();
     const u1Toolbar = u1Row.getByTestId("message-actions");
     await waitToolbarVisible(u1Row);
     await expect(u1Toolbar).toHaveAttribute("data-align", "end");
     const [u1BubbleBox, u1ViewBox, u1ToolbarBox, a1RowBox] = await Promise.all([
       rectOf(u1Row.getByTestId("transcript-article-user")),
-      rectOf(u1Row.getByTestId("transcript-view-context")),
+      rectOf(u1Row.getByTestId("message-view")),
       rectOf(u1Toolbar),
       rectOf(a1Row),
     ]);
     expect(boxesOverlap(u1ToolbarBox, u1BubbleBox)).toBe(false);
-    expect(boxesOverlap(u1ToolbarBox, u1ViewBox)).toBe(false);
-    expect(u1ToolbarBox.top).toBeGreaterThanOrEqual(u1ViewBox.bottom - 0.5);
+    expect(u1ViewBox.left).toBeGreaterThanOrEqual(u1ToolbarBox.left);
+    expect(u1ViewBox.right).toBeLessThanOrEqual(u1ToolbarBox.right);
+    expect(u1ViewBox.bottom).toBeLessThanOrEqual(u1ToolbarBox.bottom);
     expect(boxesOverlap(u1ToolbarBox, a1RowBox)).toBe(false);
 
     // 2. User row in "always" mode: toolbar sits beside below-time without covering it.
@@ -136,13 +137,11 @@ test.describe("message actions layout", () => {
     await expect(u1BelowTime).toBeVisible();
     await u1Row.getByTestId("transcript-article-user").hover();
     await waitToolbarVisible(u1Row);
-    const [u1ToolbarAlwaysBox, u1BelowTimeBox, u1ViewAlwaysBox] = await Promise.all([
+    const [u1ToolbarAlwaysBox, u1BelowTimeBox] = await Promise.all([
       rectOf(u1Toolbar),
       rectOf(u1BelowTime),
-      rectOf(u1Row.getByTestId("transcript-view-context")),
     ]);
     expect(boxesOverlap(u1ToolbarAlwaysBox, u1BelowTimeBox)).toBe(false);
-    expect(boxesOverlap(u1ToolbarAlwaysBox, u1ViewAlwaysBox)).toBe(false);
 
     // 3. Assistant row: toolbar clears prose, CitationEvidenceChicklet, and next row; chicklet stays clickable.
     await a1Row.locator(".bubble--assistant").hover();
@@ -180,6 +179,51 @@ test.describe("message actions layout", () => {
     ]);
     expect(a2ToolbarBox.bottom).toBeLessThanOrEqual(streamBox.bottom + 0.5);
     expect(a2ToolbarBox.bottom).toBeLessThanOrEqual(composerBox.top + 0.5);
+  });
+
+  test("keeps a long name's ending and holds the bar while its list is open", async ({ page, request }) => {
+    await bootstrapChatSession(page, request);
+    const sessionId = await settledChatSessionId(page);
+    const id = crypto.randomUUID();
+    const name = "workspace-notification-preferences-controller.integration.test.tsx";
+    const editor = (path: string) => ({ root_id: "root-1", path, display_path: path, unsaved: false });
+    await apiSeedSessionTranscript(
+      request,
+      sessionId,
+      transcriptMessages([
+        {
+          id,
+          role: "user",
+          content: "Do these two agree?",
+          created_at: "2026-07-23T20:00:00Z",
+          seq: 1,
+          ord: 1,
+          source_context: {
+            locations: [],
+            truncated: false,
+            view: { editors: [editor(`web/settings/${name}`), editor("internal/config/config.go")], diffs: [], findings: [] },
+          },
+        },
+      ]),
+    );
+    const row = liveChatStage(page).locator(`.transcript-viewport-row[data-msg-id="${id}"]`);
+    const bar = row.getByTestId("message-actions");
+    const view = row.getByTestId("message-view");
+    await row.getByTestId("transcript-article-user").hover();
+    await waitToolbarVisible(row);
+    const shown = view.locator(".den-msg-actions__view-name > span");
+    await expect(shown).toHaveText(/^workspace.*…test\.tsx$/);
+    expect(await bar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await shown.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+    await view.click();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name })).toBeVisible();
+    await menu.hover();
+    await waitToolbarVisible(row);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(view).toBeFocused();
   });
 
   test("matches unmounted row-height estimates and preserves scroll and layout at narrow widths", async ({
