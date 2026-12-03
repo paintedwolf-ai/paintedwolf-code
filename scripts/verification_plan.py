@@ -198,6 +198,19 @@ def valid_fuzz(fuzz):
                     for package, targets in fuzz["targets"].items()))
 
 
+def named_test_pattern(reference):
+    """Resolve a recipe's named test list for both execution and tier coverage."""
+    recipe, _, selection = reference.partition("/")
+    recipes = json.loads(CATALOG.read_text())["go"]
+    declared = recipes.get(recipe, {}).get("named_selectors", {}).get(selection, {})
+    tests = declared.get("tests")
+    if (not isinstance(tests, list) or not tests
+            or not all(isinstance(test, str) and re.fullmatch(r"Test[A-Za-z0-9_]+", test) for test in tests)
+            or len(tests) != len(set(tests))):
+        raise ValueError(f"{reference!r} must name a selection of distinct top-level Go tests")
+    return "^(" + "|".join(tests) + ")$"
+
+
 def go_selection(arguments, target):
     """Validate flags; `shareable` records whether the package outcomes can serve other requests in a batch."""
     packages, flags = [], []
@@ -211,7 +224,10 @@ def go_selection(arguments, target):
             packages.append(arg)
         else:
             name = arg.partition("=")[0]
-            if name in VALUE_FLAGS or name in EXCLUSIVE_GO_FLAGS - {"-failfast"}:
+            if name == "--named-tests":
+                index, reference = flag_value(arguments, index, target)
+                flags.append("-run=" + named_test_pattern(reference))
+            elif name in VALUE_FLAGS or name in EXCLUSIVE_GO_FLAGS - {"-failfast"}:
                 index, value = flag_value(arguments, index, target)
                 if name in GO_VALUES and not GO_VALUES[name][0].fullmatch(value):
                     raise ValueError(f"{target}: {name} requires {GO_VALUES[name][1]}, not {value!r}. "
@@ -220,7 +236,7 @@ def go_selection(arguments, target):
             elif name in BOOL_FLAGS | {"-failfast"}:
                 flags.append(arg)
             else:
-                unknown_flag(target, arg, VALUE_FLAGS | BOOL_FLAGS | EXCLUSIVE_GO_FLAGS)
+                unknown_flag(target, arg, VALUE_FLAGS | BOOL_FLAGS | EXCLUSIVE_GO_FLAGS | {"--named-tests"})
             if name in EXCLUSIVE_GO_FLAGS:
                 shareable = False
         index += 1

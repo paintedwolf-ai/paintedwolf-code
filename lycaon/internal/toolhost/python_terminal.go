@@ -14,6 +14,12 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 		"tool": "python", "runtime_kind": string(resp.Backend), "execution_id": resp.ExecutionID,
 		"stopped_operation_id": stop.OperationID, "rejection_reason": stop.Reason, "exit_code": resp.ExitCode,
 	}
+	if stop.Port != 0 {
+		data["port"] = stop.Port
+	}
+	if stop.ControlledHeader != "" {
+		data["controlled_header"] = stop.ControlledHeader
+	}
 	completedEffects := 0
 	if receipts := resp.AdmissionEvidence; receipts != nil {
 		for _, request := range receipts.HTTPRecords() {
@@ -24,10 +30,6 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 		for _, record := range receipts.Admissions() {
 			if record.OperationID == stop.OperationID {
 				data["stopped_operation"] = record.Operation
-				if record.ApprovalLeaseID != "" {
-					// This synchronous call has already left the approval broker.
-					data["approval_lease_id"] = record.ApprovalLeaseID
-				}
 				break
 			}
 		}

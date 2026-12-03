@@ -101,7 +101,31 @@ jobs:
           PW_REQUIRE_NATIVE_QUAL: '1'
         run: |
           ./task test:digest -- ./cmd/portable-python-artifact ./internal/app/execution ./test/contract/portablepython \
-            -run '^(TestPortablePythonArtifactInstalledBundle|TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
+            -run '^(TestPortablePythonArtifactInstalledBundle|TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestInstalledPythonOnlyProfileLoopbackReview|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
+
+      - name: Native HTTP from portable Python through the tool entries
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_QUAL_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_REQUIRE_NATIVE_QUAL: '1'
+          PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/image
+          PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
+        run: |
+          set -euo pipefail
+          plan=$(jq -ce '.go["test:wiring"].named_selectors["portable-python-native-http"]' scripts/verification-plan.json)
+          export PW_ARTIFACT_ROOT
+          PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/python-wiring.XXXXXX")
+          ./task test:digest -- ./test/wiring/commands ./internal/portablepython --named-tests test:wiring/portable-python-native-http -count=1
+          jq -es --argjson plan "$plan" '
+            [.[] | select(.Test and .Action == "pass") | .Test] as $passed |
+            ($plan.tests - $passed) as $missing |
+            if ($missing | length) > 0 then error("Missing test passes: " + ($missing | join(", ")))
+            elif ($passed | unique | length) < $plan.minimum_outcomes then error("Too few passing test cases")
+            elif any(.[]; .Test and .Action == "skip") then error("A selected test skipped")
+            else true end
+          ' "$PW_ARTIFACT_ROOT/last-run/go-test.json"
 
       - name: Portable Python native runtime and protected effects
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}

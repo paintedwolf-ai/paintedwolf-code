@@ -3,6 +3,7 @@ package portablepython
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -46,10 +47,10 @@ func newPY09NativeService(t *testing.T, cfg portablepython.ServiceConfig) *porta
 
 // TestPY09_NativeLifetimeCloseDuringHeldHostCallAndFreshService verifies PY09
 // Boundary 3 (Native lifetime):
-//  1. A native-aot invocation reaches a host call held in ApprovalBroker and
-//     signals synchronization deterministically via OnHoldCreated.
+//  1. A native-aot invocation reaches a host call blocked in the filesystem policy and
+//     signals synchronization deterministically at the callback.
 //  2. Service.Close(ctx) is called while the host call is held; it cancels,
-//     drains, releases parked resources, and records a clean terminal stop
+//     drains the invocation, and records a clean terminal stop
 //     reason and effect count without hanging or leaking.
 //  3. Immediately constructing a fresh portablepython.Service on the same staged
 //     native-aot bundle succeeds and executes cleanly.
@@ -58,32 +59,19 @@ func TestPY09_NativeLifetimeCloseDuringHeldHostCallAndFreshService(t *testing.T)
 	receiptDir := t.TempDir()
 	wsDir := t.TempDir()
 
-	holdCh := make(chan pythonadmission.ApprovalLease, 1)
-	broker := pythonadmission.NewApprovalBroker(pythonadmission.ApprovalBrokerConfig{
-		OnHoldCreated: func(lease pythonadmission.ApprovalLease) {
-			select {
-			case holdCh <- lease:
-			default:
-			}
-		},
-	})
-
 	receiptStore, err := portablepython.NewFileReceiptStore(receiptDir)
 	contractcheck.FailErr(t, "create FileReceiptStore", err)
 
 	svc := newPY09NativeService(t, portablepython.ServiceConfig{
-		Broker:      broker,
 		ReceiptSink: receiptStore,
 	})
 
-	// Policy requires approval on workspace writes so the guest deterministically
-	// parks inside ApprovalBroker.WaitForApproval during its write syscall.
-	holdWritePolicy := func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+	entered := make(chan struct{})
+	holdWritePolicy := func(ctx context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		if op.Family == pythonruntime.EffectFilesystemWrite {
-			return pythonadmission.PolicyDecision{
-				Kind:   pythonruntime.DecisionHold,
-				Reason: "PY09 deterministic hold on workspace write",
-			}
+			close(entered)
+			<-ctx.Done()
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionCancelled, Reason: ctx.Err().Error()}
 		}
 		return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 	}
@@ -113,24 +101,16 @@ print("SHOULD_NOT_COMPLETE")
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Policy:       holdWritePolicy,
-			Broker:       broker,
 			Limits:       pythonruntime.ResourceLimits{Timeout: 30 * time.Second},
 		})
 	}()
 
 	// Wait deterministically on the boundary channel until the host call is held.
-	var heldLease pythonadmission.ApprovalLease
 	select {
-	case heldLease = <-holdCh:
-		t.Logf("boundary synchronized: host call parked on lease %s (exec=%s op=%s)", heldLease.LeaseID, heldLease.ExecutionID, heldLease.OperationID)
+	case <-entered:
 	case <-time.After(15 * time.Second):
 		_ = svc.Close(ctx)
-		t.Fatal("timed out waiting for guest write to enter ApprovalBroker hold")
-	}
-
-	// Verify parked-guest tracker reflects the held call before Close.
-	if snap := svc.Runtime().ParkedGuests().Snapshot(); snap.ParkedGuests < 0 {
-		t.Fatalf("unexpected negative parked guest count: %+v", snap)
+		t.Fatal("timed out waiting for the host write callback")
 	}
 
 	// Close the service while the host call is actively held.
@@ -183,11 +163,6 @@ print("SHOULD_NOT_COMPLETE")
 	}
 	if writeEffects == 0 {
 		t.Fatalf("expected >= 1 recorded write effect admission in receipts, got %d (total admissions=%d)", writeEffects, len(adms))
-	}
-
-	// Confirm parked guest resources were fully released.
-	if snap := svc.Runtime().ParkedGuests().Snapshot(); snap.ParkedGuests != 0 || snap.ReviewLeases != 0 {
-		t.Fatalf("parked guest resources leaked after Close: %+v", snap)
 	}
 
 	// Immediately construct a fresh Service on the same staged native-aot bundle
@@ -279,8 +254,8 @@ func TestPY09_UncertainHTTPSPostAbruptCloseAndReceiptRecovery(t *testing.T) {
 	contractcheck.FailErr(t, "create FileReceiptStore", err)
 
 	svc := newPY09NativeService(t, portablepython.ServiceConfig{
-		ReceiptSink:       receiptStore,
-		DefaultHTTPClient: tlsSrv.Client(),
+		ReceiptSink: receiptStore,
+		DefaultTLS:  pyhttpfixture.TLS(tlsSrv),
 	})
 	defer func() { _ = svc.Close(ctx) }()
 
@@ -309,11 +284,8 @@ print("UNEXPECTED_SUCCESS", r.status_code)
 		Surface:   "implement_investigate",
 		Roots:     roots,
 		Policy:    allowPostPolicy,
-		HTTP: portablepython.HTTPRequestOptions{
-			Client:            tlsSrv.Client(),
-			AllowLoopbackHTTP: true,
-		},
-		Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		HTTP:      pyhttpfixture.Authority(t, tlsSrv),
+		Limits:    pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	contractcheck.FailErr(t, "ExecuteTool uncertain HTTPS POST", err)
 

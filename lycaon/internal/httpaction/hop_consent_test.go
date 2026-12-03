@@ -2,8 +2,13 @@ package httpaction
 
 import (
 	"context"
+	"errors"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"net/url"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -55,5 +60,46 @@ func TestCookieApprovalConsentsToItsConnection(t *testing.T) {
 		if len(consented) != 1 || consented[0] != want {
 			t.Fatalf("%v: connection consent %v, want %v", decision, consented, want)
 		}
+	}
+}
+
+func TestSecondHopAdmissionFailureStaysOutsideTransport(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fault   error
+		refusal bool
+	}{
+		{"untyped refresh failure", errors.New("refresh unavailable"), false},
+		{"invalid jar argument", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID"}, false},
+		{"policy refusal", &toolrejection.ToolReject{Code: CookieJarFailedCode}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits atomic.Int32
+			receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				http.Redirect(w, r, "/next", http.StatusFound)
+			}))
+			defer receiver.Close()
+			u, err := url.Parse(receiver.URL)
+			testutil.FailErr(t, "parse test recipient", err)
+			spec := requestSpec{target: u, method: "GET", redirects: "safe"}
+			out := outboundRequest{url: receiver.URL, beforeCookieHop: func(_ context.Context, hop outboundhttp.HopRequest) error {
+				if hop.URL.Path == "/next" {
+					return tc.fault
+				}
+				return nil
+			}}
+			resp, _, err := send(t.Context(), Deps{}, tools.ToolContext{}, spec, out, nil, nil, secretcap.TokenJarRequest{}, func(netip.Addr, uint16) bool { return true }, 0, ExchangeOptions{})
+			if !errors.Is(err, tc.fault) {
+				t.Fatalf("wrong failure at second admission: %v", err)
+			}
+			failure := classifySendFailure(err, sendReject(t.Context(), err), resp)
+			var hop *HopRefusal
+			var transport *TransportFailure
+			var progress *outboundhttp.ExchangeError
+			if errors.As(failure, &transport) || errors.As(failure, &hop) != tc.refusal || !errors.As(failure, &progress) || progress.RequestsStarted != 1 || hits.Load() != 1 {
+				t.Fatal("second hop lost authority classification or transfer progress")
+			}
+		})
 	}
 }

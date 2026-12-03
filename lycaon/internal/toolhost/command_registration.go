@@ -10,18 +10,18 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -34,10 +34,10 @@ import (
 // portablePythonRunner holds an optional live portablepython.Service for the
 // direct `python` tool handler.
 type portablePythonRunner struct {
-	mu        sync.RWMutex
-	service   *portablepython.Service
-	boundary  *sandbox.Boundary
-	approvals *settings.ApprovalStore
+	mu       sync.RWMutex
+	service  *portablepython.Service
+	boundary *sandbox.Boundary
+	http     pythonhttp.HTTPAuthority
 }
 
 func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
@@ -49,13 +49,28 @@ func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
 	p.mu.Unlock()
 }
 
-func (p *portablePythonRunner) SetApprovals(store *settings.ApprovalStore) {
-	if p == nil {
-		return
+func (p *portablePythonRunner) registerHTTP(deps httpaction.Deps) error {
+	catalog, err := toolcontract.LanguageV1()
+	if err != nil {
+		return err
+	}
+	authority := pythonhttp.HTTPAuthority{Deps: deps}
+	for _, limit := range catalog.Language.Limits {
+		switch limit.ID {
+		case "stream_bytes":
+			authority.BufferedLimit = limit.Maximum
+		case "stream_throughput_bytes":
+			authority.StreamLimit = limit.Maximum
+		}
+	}
+	if authority.BufferedLimit <= 0 || authority.StreamLimit <= 0 {
+		return errors.New("missing HTTP response limits")
 	}
 	p.mu.Lock()
-	p.approvals = store
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	authority.ReviewLoopback = p.http.ReviewLoopback
+	p.http = authority
+	return nil
 }
 
 func (p *portablePythonRunner) Service() *portablepython.Service {
@@ -71,12 +86,12 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	if _, err := pythoncatalog.ValidateDirectToolArgs(args); err != nil {
 		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
 	}
-	svc, boundary, approvals := p.snapshot()
+	svc, boundary, http := p.snapshot()
 	if svc == nil {
 		return "", errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, approvals, svc.Broker(), tc, "python", false)
+	req := buildPortablePythonRequest(ctx, boundary, http, tc, "python", false)
 	req.RawArgs = args
 	resp, err := svc.ExecuteTool(ctx, req)
 	if err != nil {
@@ -98,12 +113,12 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 // mutation door, and egress/approval policy while recording "command" as the
 // initiating tool separately from Surface.
 func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
-	svc, boundary, approvals := p.snapshot()
+	svc, boundary, http := p.snapshot()
 	if svc == nil {
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, approvals, svc.Broker(), cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	req := buildPortablePythonRequest(ctx, boundary, http, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
@@ -147,19 +162,21 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		Stderr:   resp.Stderr,
 	}
 	if resp.Stop != nil {
+		out.Port = resp.Stop.Port
+		out.ControlledHeader = resp.Stop.ControlledHeader
 		out.StopCode = string(resp.Stop.Code)
 		out.StopMsg = resp.Stop.Reason
 	}
 	return out, nil
 }
 
-func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, *settings.ApprovalStore) {
+func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority) {
 	if p == nil {
-		return nil, nil, nil
+		return nil, nil, pythonhttp.HTTPAuthority{}
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.service, p.boundary, p.approvals
+	return p.service, p.boundary, p.http
 }
 
 // buildPortablePythonRequest is the single common trusted invocation builder
@@ -167,8 +184,7 @@ func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Bou
 func buildPortablePythonRequest(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
-	approvals *settings.ApprovalStore,
-	broker *pythonadmission.ApprovalBroker,
+	http pythonhttp.HTTPAuthority,
 	tc tools.ToolContext,
 	initiatingTool string,
 	readOnly bool,
@@ -190,7 +206,9 @@ func buildPortablePythonRequest(
 	}
 	editorBridge := newEditorDocumentsBridge(tc)
 
+	http.Tool = tc
 	return portablepython.ToolRequest{
+		HTTP:           http,
 		CallID:         tc.Identity.ToolCallID,
 		SessionID:      tc.Identity.SessionID,
 		Actor:          tc.Identity.Agent,
@@ -199,7 +217,7 @@ func buildPortablePythonRequest(
 		InitiatingTool: initiatingTool,
 		ReadOnly:       readOnly,
 		AllowedEffects: allowedEffects,
-		Policy:         buildPythonSessionPolicy(tc, approvals, broker, readOnly),
+		Policy:         buildPythonSessionPolicy(tc, readOnly),
 		Roots:          roots,
 		RootSpecs:      rootSpecs,
 		Editor:         editorBridge,
@@ -207,76 +225,9 @@ func buildPortablePythonRequest(
 	}
 }
 
-// buildPythonSessionPolicy wires Painted Wolf's session egress destination
-// policy and approval broker into Portable Python's OperationObserver.
-// Sensitive effects fail closed whenever session identity or destination
-// approval is missing; under PostureAsk/PostureStrict without a synchronous
-// egress resolver, outbound HTTP holds in the composed durable ApprovalBroker.
-func buildPythonSessionPolicy(
-	tc tools.ToolContext,
-	approvals *settings.ApprovalStore,
-	broker *pythonadmission.ApprovalBroker,
-	readOnly bool,
-) pythonadmission.PolicyEvaluator {
-	return func(ctx context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {
+	return func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		switch op.Family {
-		case pythonruntime.EffectHTTP:
-			host := strings.TrimSpace(op.Target.RootID)
-			if host == "" || strings.TrimSpace(tc.Identity.SessionID) == "" {
-				return pythonadmission.PolicyDecision{
-					Kind:      pythonruntime.DecisionStop,
-					Condition: pythonadmission.ConditionEffectDenied,
-					Reason:    "outbound HTTP blocked: missing session identity or destination host",
-				}
-			}
-			method := ""
-			if m, ok := op.Args["method"].(string); ok {
-				method = m
-			}
-			cmd := confine.EgressCommand{
-				SessionID:     tc.Identity.SessionID,
-				RootSessionID: tc.Identity.RootSessionID,
-				ProjectID:     tc.Identity.ProjectID,
-				ProjectDir:    tc.ActiveRootPath(),
-				ToolCallID:    tc.Identity.ToolCallID,
-				ToolName:      "python",
-				DeclaredHosts: []string{host},
-			}
-			if approvals != nil {
-				ref := settings.ProjectRef{ID: cmd.ProjectID, Dir: cmd.ProjectDir}
-				if rule, ok := settings.EvaluateHostRule(approvals.EffectiveConfig(ref).Rules, host); ok {
-					switch rule.Effect {
-					case settings.ApprovalEffectDeny:
-						return pythonadmission.PolicyDecision{
-							Kind:      pythonruntime.DecisionStop,
-							Condition: pythonadmission.ConditionEffectDenied,
-							Reason:    fmt.Sprintf("outbound HTTP to %s denied by host approval rule", host),
-						}
-					case settings.ApprovalEffectAsk:
-						if broker != nil && !confine.HasEgressResolver() {
-							return pythonadmission.PolicyDecision{
-								Kind:   pythonruntime.DecisionHold,
-								Reason: fmt.Sprintf("outbound HTTP %s to %s requires session approval", method, host),
-							}
-						}
-					}
-				}
-			}
-			if !confine.HasEgressResolver() && confine.EffectivePosture(cmd) == confine.PostureAsk && broker != nil {
-				return pythonadmission.PolicyDecision{
-					Kind:   pythonruntime.DecisionHold,
-					Reason: fmt.Sprintf("outbound HTTP %s to %s requires session approval", method, host),
-				}
-			}
-			if !confine.DecideAttributedHTTPRequest(ctx, cmd, host, method, op.Target.RelPath) {
-				return pythonadmission.PolicyDecision{
-					Kind:      pythonruntime.DecisionStop,
-					Condition: pythonadmission.ConditionEffectDenied,
-					Reason:    fmt.Sprintf("outbound HTTP to %s denied by session egress policy", host),
-				}
-			}
-			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
-
 		case pythonruntime.EffectPreviewListener:
 			if strings.TrimSpace(tc.Identity.SessionID) == "" || readOnly {
 				return pythonadmission.PolicyDecision{

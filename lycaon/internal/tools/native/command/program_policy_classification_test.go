@@ -125,6 +125,35 @@ func (s *fileStage) Publish(context.Context) (commandprogram.OutputPublished, er
 
 func (s *fileStage) Abandon(context.Context) error { return nil }
 
+func TestManagedPytestPortAndHeaderRefusals(t *testing.T) {
+	for _, stop := range []command.PythonExecutionResponse{
+		{StopCode: "SANDBOX_TRY_LOOPBACK_CONNECT", Port: 7413},
+		{StopCode: "HTTP_REQUEST_HEADER_CONTROLLED", ControlledHeader: "Upgrade"},
+	} {
+		t.Run(stop.StopCode, func(t *testing.T) {
+			runner := &recordingPythonRunner{fn: func(context.Context, command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
+				return stop, nil
+			}}
+			fx := newPythonCommandFixture(t, runner)
+			raw, err := fx.Call(t, t.Context(), "pytest -q")
+			testutil.FailErr(t, "invoke managed pytest", err)
+			var out command.ProgramOutcome
+			testutil.FailErr(t, "decode pytest refusal", json.Unmarshal([]byte(raw), &out))
+			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != stop.StopCode {
+				t.Fatal("pytest did not preserve the native stop")
+			}
+			port, hasPort := out.Refusal.Details["port"]
+			if hasPort != (stop.Port != 0) || (hasPort && port != float64(stop.Port)) {
+				t.Fatalf("refusal port = %v, present = %t", port, hasPort)
+			}
+			header, hasHeader := out.Refusal.Details["controlled_header"]
+			if hasHeader != (stop.ControlledHeader != "") || (hasHeader && header != stop.ControlledHeader) {
+				t.Fatalf("refusal header = %v, present = %t", header, hasHeader)
+			}
+		})
+	}
+}
+
 func TestCommandPythonUsesAuthorizedEnvironment(t *testing.T) {
 	interpreter, err := exec.LookPath("python3")
 	testutil.FailErr(t, "locate test interpreter", err)

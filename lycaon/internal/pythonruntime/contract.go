@@ -10,18 +10,9 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
-)
-
-var (
-	// ErrParkedBudgetExceeded is returned when parking a guest awaiting
-	// approval would exceed aggregate parked-guest admission limits.
-	ErrParkedBudgetExceeded = errors.New("parked guest aggregate budget exceeded")
-	// ErrGuestAlreadyParked is returned when the same execution ID is parked twice.
-	ErrGuestAlreadyParked = errors.New("execution already parked")
 )
 
 // Clock supplies wall and monotonic time to WASI guests.
@@ -96,121 +87,6 @@ type ResourceUsage struct {
 	StderrBytes     int64         `json:"stderr_bytes,omitempty"`
 	StagedBytes     int64         `json:"staged_bytes,omitempty"`
 	Duration        time.Duration `json:"duration"`
-}
-
-// ParkedGuestBudget caps aggregate resources retained by guests suspended
-// awaiting human approval.
-type ParkedGuestBudget struct {
-	MaxParkedGuests        int   `json:"max_parked_guests,omitempty"`
-	MaxRetainedMemoryBytes int64 `json:"max_retained_memory_bytes,omitempty"`
-	MaxStagedBytes         int64 `json:"max_staged_bytes,omitempty"`
-	MaxOpenDescriptors     int   `json:"max_open_descriptors,omitempty"`
-	MaxReviewLeases        int   `json:"max_review_leases,omitempty"`
-}
-
-// ParkedGuestReservation describes the resources retained by one parked guest.
-type ParkedGuestReservation struct {
-	ExecutionID         string
-	RetainedMemoryBytes int64
-	StagedBytes         int64
-	OpenDescriptors     int
-	ReviewLeases        int
-}
-
-// ParkedGuestSnapshot reports current aggregate parked-guest resource usage.
-type ParkedGuestSnapshot struct {
-	ParkedGuests        int
-	RetainedMemoryBytes int64
-	StagedBytes         int64
-	OpenDescriptors     int
-	ReviewLeases        int
-}
-
-// ParkedGuestTracker accounts for retained module memory, staged bytes, open
-// descriptors, and review leases while guests are suspended awaiting approval.
-type ParkedGuestTracker struct {
-	budget ParkedGuestBudget
-	mu     sync.Mutex
-	active map[string]ParkedGuestReservation
-	usage  ParkedGuestSnapshot
-}
-
-// NewParkedGuestTracker constructs a tracker enforcing budget.
-func NewParkedGuestTracker(budget ParkedGuestBudget) *ParkedGuestTracker {
-	return &ParkedGuestTracker{
-		budget: budget,
-		active: make(map[string]ParkedGuestReservation),
-	}
-}
-
-// Park reserves aggregate resources for a suspended guest.
-func (t *ParkedGuestTracker) Park(res ParkedGuestReservation) error {
-	if strings.TrimSpace(res.ExecutionID) == "" {
-		return errors.New("parked guest reservation missing execution_id")
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if _, exists := t.active[res.ExecutionID]; exists {
-		return ErrGuestAlreadyParked
-	}
-	if t.budget.MaxParkedGuests > 0 && t.usage.ParkedGuests+1 > t.budget.MaxParkedGuests {
-		return fmt.Errorf("%w: parked guests %d > %d", ErrParkedBudgetExceeded, t.usage.ParkedGuests+1, t.budget.MaxParkedGuests)
-	}
-	if t.budget.MaxRetainedMemoryBytes > 0 && t.usage.RetainedMemoryBytes+res.RetainedMemoryBytes > t.budget.MaxRetainedMemoryBytes {
-		return fmt.Errorf("%w: retained memory %d > %d", ErrParkedBudgetExceeded, t.usage.RetainedMemoryBytes+res.RetainedMemoryBytes, t.budget.MaxRetainedMemoryBytes)
-	}
-	if t.budget.MaxStagedBytes > 0 && t.usage.StagedBytes+res.StagedBytes > t.budget.MaxStagedBytes {
-		return fmt.Errorf("%w: staged bytes %d > %d", ErrParkedBudgetExceeded, t.usage.StagedBytes+res.StagedBytes, t.budget.MaxStagedBytes)
-	}
-	if t.budget.MaxOpenDescriptors > 0 && t.usage.OpenDescriptors+res.OpenDescriptors > t.budget.MaxOpenDescriptors {
-		return fmt.Errorf("%w: open descriptors %d > %d", ErrParkedBudgetExceeded, t.usage.OpenDescriptors+res.OpenDescriptors, t.budget.MaxOpenDescriptors)
-	}
-	if t.budget.MaxReviewLeases > 0 && t.usage.ReviewLeases+res.ReviewLeases > t.budget.MaxReviewLeases {
-		return fmt.Errorf("%w: review leases %d > %d", ErrParkedBudgetExceeded, t.usage.ReviewLeases+res.ReviewLeases, t.budget.MaxReviewLeases)
-	}
-
-	t.active[res.ExecutionID] = res
-	t.usage.ParkedGuests++
-	t.usage.RetainedMemoryBytes += res.RetainedMemoryBytes
-	t.usage.StagedBytes += res.StagedBytes
-	t.usage.OpenDescriptors += res.OpenDescriptors
-	t.usage.ReviewLeases += res.ReviewLeases
-	return nil
-}
-
-// Release deterministically releases a parked guest's reservation on
-// settlement, cancellation, or restart.
-func (t *ParkedGuestTracker) Release(executionID string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	res, ok := t.active[executionID]
-	if !ok {
-		return false
-	}
-	delete(t.active, executionID)
-	t.usage.ParkedGuests--
-	t.usage.RetainedMemoryBytes -= res.RetainedMemoryBytes
-	t.usage.StagedBytes -= res.StagedBytes
-	t.usage.OpenDescriptors -= res.OpenDescriptors
-	t.usage.ReviewLeases -= res.ReviewLeases
-	return true
-}
-
-// ReleaseAll clears all parked reservations (e.g. on host restart or shutdown).
-func (t *ParkedGuestTracker) ReleaseAll() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	n := len(t.active)
-	clear(t.active)
-	t.usage = ParkedGuestSnapshot{}
-	return n
-}
-
-// Snapshot returns current aggregate parked-guest usage.
-func (t *ParkedGuestTracker) Snapshot() ParkedGuestSnapshot {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.usage
 }
 
 // Invocation configures one fresh guest execution.
@@ -310,7 +186,6 @@ type Runtime interface {
 	Info() RuntimeInfo
 	Manifest() *ImageManifest
 	ImportAudit() *ImportAuditReport
-	ParkedGuests() *ParkedGuestTracker
 	Close(ctx context.Context) error
 }
 
@@ -331,7 +206,6 @@ type RuntimeConfig struct {
 	DefaultMemoryLimitPages uint32
 	Clock                   Clock
 	Entropy                 Entropy
-	ParkedBudget            ParkedGuestBudget
 }
 
 // CleanOrphanedScratchDirs removes any leftover per-invocation scratch

@@ -2,11 +2,9 @@ package execution_test
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"io"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -66,23 +64,6 @@ func newCountingTLSServer(t *testing.T, handler http.Handler) (*httptest.Server,
 	return srv, cl
 }
 
-func combinedTLSClient(srvs ...*httptest.Server) *http.Client {
-	pool := x509.NewCertPool()
-	for _, s := range srvs {
-		if s != nil && s.Certificate() != nil {
-			pool.AddCert(s.Certificate())
-		}
-	}
-	return &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
-				RootCAs:    pool,
-			},
-		},
-	}
-}
-
 // buildQualificationRuntime constructs the real app execution.Build runtime.
 // When LYCAON_ENGINE_ROOT already contains a staged distribution (from
 // scripts/stage-engine.sh) and PW_PORTABLE_PYTHON_IMAGE_DIR is unset, it uses
@@ -137,13 +118,6 @@ func TestPortablePythonFinalQualification(t *testing.T) {
 	// isolation, and partial streamed delivery.
 	t.Run("tcp zero-accept denied connections, cross-recipient credential isolation, and partial stream", func(t *testing.T) {
 		checkInstalledNetworkAndStreaming(t, ctx)
-	})
-
-	// 2. Durable persisted approvals across Approval (dedup), Decline, Cancel, and
-	// Restart (reopen) exercised through the composed registered `python` tool
-	// (`rt.Host.Registry.Run`), NOT direct `svc.ExecuteTool` with supplied policy.
-	t.Run("durable persisted approvals across approve, decline, cancel, and host restart", func(t *testing.T) {
-		checkInstalledApprovalLifecycle(t, ctx)
 	})
 
 	// 3. PY05 Files/Den/Session Reopen Binding & Cross-Session/Worker Isolation
@@ -442,140 +416,6 @@ func checkInstalledNetworkAndStreaming(t *testing.T, ctx context.Context) {
 
 }
 
-func checkInstalledApprovalLifecycle(t *testing.T, ctx context.Context) {
-	t.Helper()
-	cfgDir := t.TempDir()
-	rt1, _ := buildQualificationRuntime(t, cfgDir)
-	svc1 := rt1.Host.Commands.PortablePython()
-	broker1 := svc1.Broker()
-	if broker1 == nil {
-		t.Fatal("expected execution.Build to wire durable ApprovalBroker on Service")
-	}
-
-	var bodyCount atomic.Int32
-	srv, srvLn := newCountingTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		bodyCount.Add(1)
-		b, _ := io.ReadAll(r.Body)
-		_, _ = w.Write([]byte("OK:" + string(b)))
-	}))
-	svc1.SetDefaultHTTPClient(srv.Client())
-	wsDir := t.TempDir()
-
-	waitForPendingLeaseByCall := func(b *pythonadmission.ApprovalBroker, callID string) pythonadmission.ApprovalLease {
-		deadline := time.Now().Add(120 * time.Second)
-		for time.Now().Before(deadline) {
-			for _, l := range b.Registry().List() {
-				if l.CallID == callID && l.State == pythonadmission.LeasePending {
-					return l
-				}
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-		t.Fatalf("timed out waiting for pending lease for call %s", callID)
-		return pythonadmission.ApprovalLease{}
-	}
-	holdTC := func(callID string) tools.ToolContext {
-		tc := workspaceTC("sess-qual-hold", "implement", "", wsDir)
-		tc.Identity.ToolCallID = callID
-		return tc
-	}
-
-	// 2a. Approve once through rt1.Host.Registry.Run("python") (and repeat same approval -> error, still 1 body).
-	var approvedLeaseID string
-	approveDone := make(chan struct{})
-	go func() {
-		defer close(approveDone)
-		l := waitForPendingLeaseByCall(broker1, "call-qual-hold-approve")
-		approvedLeaseID = l.LeaseID
-		_ = broker1.Approve(l.LeaseID, "approved once")
-	}()
-	respApp := runInstalledPython(t, ctx, rt1, map[string]any{
-		"code": `import requests, sys; r = requests.post(sys.argv[1], data="once"); print(r.text)`,
-		"args": []any{srv.URL + "/approve"},
-	}, holdTC("call-qual-hold-approve"))
-	<-approveDone
-	if !respApp.CleanCompletion || strings.TrimSpace(respApp.Stdout) != "OK:once" || bodyCount.Load() != 1 {
-		t.Fatalf("approve once mismatch: resp=%+v stop=%+v bodies=%d", respApp, respApp.Stop, bodyCount.Load())
-	}
-	if dupErr := broker1.Approve(approvedLeaseID, "duplicate approve"); dupErr == nil {
-		t.Fatal("expected duplicate Approve on consumed lease to fail")
-	}
-	if bodyCount.Load() != 1 {
-		t.Fatalf("duplicate approval caused extra body delivery: %d", bodyCount.Load())
-	}
-
-	// 2b. Decline through rt1.Host.Registry.Run("python") -> 0 additional bodies, 0 additional TCP accepts.
-	acceptsBeforeDecline := srvLn.accepts.Load()
-	declineDone := make(chan struct{})
-	go func() {
-		defer close(declineDone)
-		l := waitForPendingLeaseByCall(broker1, "call-qual-hold-decline")
-		_ = broker1.Decline(l.LeaseID, "declined")
-	}()
-	respDec := runInstalledPython(t, ctx, rt1, map[string]any{
-		"code": `import requests, sys; requests.post(sys.argv[1], data="declined")`,
-		"args": []any{srv.URL + "/decline"},
-	}, holdTC("call-qual-hold-decline"))
-	<-declineDone
-	if respDec.CleanCompletion || respDec.Stop == nil || respDec.Stop.Code != pythonruntime.StopEffectNotAllowed {
-		t.Fatalf("decline = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respDec)
-	}
-	if bodyCount.Load() != 1 || srvLn.accepts.Load() != acceptsBeforeDecline {
-		t.Fatalf("declined POST connected: bodies=%d accepts=%d (before=%d)", bodyCount.Load(), srvLn.accepts.Load(), acceptsBeforeDecline)
-	}
-
-	// Cancel the held call through the Python tool without connecting to the receiver.
-	acceptsBeforeCancel := srvLn.accepts.Load()
-	cancelCtx, cancelHold := context.WithCancel(ctx)
-	cancelDone := make(chan struct{})
-	go func() {
-		defer close(cancelDone)
-		_ = waitForPendingLeaseByCall(broker1, "call-qual-hold-cancel")
-		cancelHold()
-	}()
-	respCan := runInstalledPython(t, cancelCtx, rt1, map[string]any{
-		"code": `import requests, sys; requests.post(sys.argv[1], data="cancelled")`,
-		"args": []any{srv.URL + "/cancel"},
-	}, holdTC("call-qual-hold-cancel"))
-	<-cancelDone
-	if respCan.CleanCompletion || bodyCount.Load() != 1 || srvLn.accepts.Load() != acceptsBeforeCancel {
-		t.Fatalf("cancelled hold unexpected state: clean=%v bodies=%d accepts=%d", respCan.CleanCompletion, bodyCount.Load(), srvLn.accepts.Load())
-	}
-
-	// 2d. Host restart while held -> close rt1/svc1, reopen rt2 from disk ->
-	// startup ReconcileOnStartup settles lost lease; stale approval rejected; 0 bodies delivered!
-	acceptsBeforeRestart := srvLn.accepts.Load()
-	restartCtx, cancelRestart := context.WithCancel(ctx)
-	restartExecDone := make(chan struct{})
-	go func() {
-		defer close(restartExecDone)
-		_, _ = rt1.Host.Registry.Run(restartCtx, "python", map[string]any{
-			"code": `import requests, sys; requests.post(sys.argv[1], data="lost-on-restart")`,
-			"args": []any{srv.URL + "/restart"},
-		}, holdTC("call-qual-hold-restart"))
-	}()
-	lostLease := waitForPendingLeaseByCall(broker1, "call-qual-hold-restart")
-	// Reopen the same configuration before cancelling the old call to simulate a restart.
-	rt2, _ := buildQualificationRuntime(t, cfgDir)
-	svc2 := rt2.Host.Commands.PortablePython()
-	defer func() { _ = svc2.Close(ctx) }()
-	cancelRestart()
-	<-restartExecDone
-	_ = svc1.Close(ctx)
-
-	broker2 := svc2.Broker()
-	reconciled, ok := broker2.Registry().Get(lostLease.LeaseID)
-	if !ok || reconciled.State != pythonadmission.LeaseLostOnRestart {
-		t.Fatalf("expected lease %s to be LeaseLostOnRestart after restart reopen, got ok=%v lease=%+v", lostLease.LeaseID, ok, reconciled)
-	}
-	if staleErr := broker2.Approve(lostLease.LeaseID, "stale approval after restart"); !errors.Is(staleErr, pythonadmission.ErrStaleApprovalAfterRestart) {
-		t.Fatalf("stale approval err = %v, want ErrStaleApprovalAfterRestart", staleErr)
-	}
-	if bodyCount.Load() != 1 || srvLn.accepts.Load() != acceptsBeforeRestart {
-		t.Fatalf("restarted/stale approval delivered request: bodies=%d accepts=%d", bodyCount.Load(), srvLn.accepts.Load())
-	}
-}
-
 func checkInstalledEvidenceIsolation(t *testing.T, ctx context.Context) {
 	t.Helper()
 	cfgDir := t.TempDir()
@@ -712,7 +552,7 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; requests.get(sys.argv[1])`,
 		Args:        []string{deniedSrv.URL + "/forbidden"},
-		HTTP:        portablepython.HTTPRequestOptions{Client: deniedSrv.Client()},
+		HTTP:        pyhttpfixture.Authority(t, deniedSrv),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Family == pythonruntime.EffectHTTP {
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionEffectDenied, Reason: "denied destination"}
@@ -746,7 +586,7 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; requests.get(sys.argv[1])`,
 		Args:        []string{redirEntrySrv.URL + "/start"},
-		HTTP:        portablepython.HTTPRequestOptions{Client: redirEntrySrv.Client()},
+		HTTP:        pyhttpfixture.Authority(t, redirEntrySrv),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Family == pythonruntime.EffectHTTP && op.Target.RootID == redirTargetURL.Host {
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionEffectDenied, Reason: "redirect target denied"}
@@ -755,7 +595,7 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 		},
 	})
 	testutil.FailErr(t, "execute denied redirect HTTPS", err)
-	if respRedirDeny.CleanCompletion || respRedirDeny.Stop == nil || respRedirDeny.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if respRedirDeny.CleanCompletion || respRedirDeny.Stop == nil || respRedirDeny.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" {
 		t.Fatalf("redirect deny = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respRedirDeny)
 	}
 	if got := redirTargetLn.accepts.Load(); got != 0 {
@@ -783,15 +623,9 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		}
 		_, _ = w.Write([]byte("recipient-a-ok"))
 	}))
-	recAURL, _ := url.Parse(recASrv.URL)
-	scopedScreener := func(u *url.URL, h http.Header) error {
-		if h.Get("Authorization") != "" && u.Host != recAURL.Host {
-			return errors.New("credential scoped exclusively to recipient A")
-		}
-		return nil
-	}
-
-	// Direct cross-recipient credential send to B is refused before any TCP accept.
+	// The loopback grant covers B, but the egress resolver admits only A.
+	authority := pyhttpfixture.Authority(t, recASrv)
+	authority.Tool.Local.LoopbackConnectPorts = append(authority.Tool.Local.LoopbackConnectPorts, uint16(recBSrv.Listener.Addr().(*net.TCPAddr).Port))
 	respDirectB, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		ExecutionID: "qual-cred-direct-b",
 		CallID:      "call-qual-cred-direct-b",
@@ -801,15 +635,12 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; requests.get(sys.argv[1], headers={"Authorization": "Bearer secret-for-a"})`,
 		Args:        []string{recBSrv.URL + "/steal"},
-		HTTP: portablepython.HTTPRequestOptions{
-			Client:             recBSrv.Client(),
-			CredentialScreener: scopedScreener,
-		},
-		Policy: allowAll,
+		HTTP:        authority,
+		Policy:      allowAll,
 	})
 	testutil.FailErr(t, "execute direct cross-recipient credential request to B", err)
-	if respDirectB.CleanCompletion || recBGotAuth != "" || recBLn.accepts.Load() != 0 || recBHits.Load() != 0 {
-		t.Fatalf("direct B leaked credential or connected: clean=%v auth=%q tcpAccepts=%d hits=%d", respDirectB.CleanCompletion, recBGotAuth, recBLn.accepts.Load(), recBHits.Load())
+	if respDirectB.CleanCompletion || respDirectB.Stop == nil || respDirectB.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || recBGotAuth != "" || recBLn.accepts.Load() != 0 || recBHits.Load() != 0 {
+		t.Fatalf("direct B leaked credential or connected: clean=%v stop=%v tcpAccepts=%d hits=%d", respDirectB.CleanCompletion, respDirectB.Stop, recBLn.accepts.Load(), recBHits.Load())
 	}
 
 	// Allowed redirect A -> B (both authorized): A receives Bearer token,
@@ -824,56 +655,22 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; r = requests.get(sys.argv[1], headers={"Authorization": "Bearer secret-for-a"}); print(r.status_code, r.text)`,
 		Args:        []string{recASrv.URL + "/redirect-to-b"},
-		HTTP: portablepython.HTTPRequestOptions{
-			Client:             combinedTLSClient(recASrv, recBSrv),
-			CredentialScreener: scopedScreener,
-		},
-		Policy: allowAll,
+		HTTP:        pyhttpfixture.Authority(t, recASrv, recBSrv),
+		Policy:      allowAll,
 	})
 	testutil.FailErr(t, "execute allowed cross-origin redirect A -> B", err)
 	if !respRedirStrip.CleanCompletion || strings.TrimSpace(respRedirStrip.Stdout) != "200 redirected-b-ok" {
 		t.Fatalf("allowed redirect A -> B failed: resp=%+v stop=%+v", respRedirStrip, respRedirStrip.Stop)
 	}
 	if recAGotAuth != "Bearer secret-for-a" {
-		t.Fatalf("recipient A auth = %q, want %q", recAGotAuth, "Bearer secret-for-a")
+		t.Fatal("recipient A did not receive the prepared authorization header")
 	}
 	if recBHits.Load() != 1 || recBLn.accepts.Load() != 1 {
 		t.Fatalf("recipient B did not actually receive redirected request: hits=%d tcpAccepts=%d", recBHits.Load(), recBLn.accepts.Load())
 	}
 	if recBGotAuth != "" {
-		t.Fatalf("recipient B unexpectedly received stripped Authorization header: %q", recBGotAuth)
+		t.Fatal("recipient B unexpectedly received an authorization header")
 	}
-}
-
-type installedStreamTransport struct {
-	http.RoundTripper
-	firstChunkBytes int
-	onContinuation  func()
-}
-
-func (tr installedStreamTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := tr.RoundTripper.RoundTrip(req)
-	if err == nil {
-		resp.Body = &installedStreamBody{
-			ReadCloser: resp.Body, remaining: tr.firstChunkBytes, onContinuation: tr.onContinuation,
-		}
-	}
-	return resp, err
-}
-
-type installedStreamBody struct {
-	io.ReadCloser
-	remaining      int
-	onContinuation func()
-}
-
-func (b *installedStreamBody) Read(p []byte) (int, error) {
-	if len(p) != 0 && b.remaining <= 0 {
-		b.onContinuation()
-	}
-	n, err := b.ReadCloser.Read(p)
-	b.remaining -= n
-	return n, err
 }
 
 func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *portablepython.Service, cfgDir string, allowAll pythonadmission.PolicyEvaluator) {
@@ -902,15 +699,11 @@ func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *port
 
 	streamCtx, cancelStream := context.WithTimeout(ctx, 120*time.Second)
 	defer cancelStream()
-	client := *streamSrv.Client()
 	var continued atomic.Bool
-	client.Transport = installedStreamTransport{
-		RoundTripper: client.Transport, firstChunkBytes: len(firstChunk),
-		onContinuation: func() {
-			continued.Store(true)
-			cancelStream()
-		},
-	}
+	ack, _ := newCountingTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		continued.Store(true)
+		cancelStream()
+	}))
 	respStream, err := svc.ExecuteTool(streamCtx, portablepython.ToolRequest{
 		ExecutionID: "qual-partial-stream",
 		CallID:      "call-qual-partial-stream",
@@ -922,9 +715,9 @@ func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *port
 r = requests.get(sys.argv[1], stream=True)
 chunk = next(r.iter_content(chunk_size=64))
 print("CHUNK_RECEIVED:" + str(len(chunk)), flush=True)
-next(r.iter_content(chunk_size=64))`,
-		Args:   []string{streamSrv.URL + "/stream"},
-		HTTP:   portablepython.HTTPRequestOptions{Client: &client},
+requests.get(sys.argv[2])`,
+		Args:   []string{streamSrv.URL + "/stream", ack.URL},
+		HTTP:   pyhttpfixture.Authority(t, streamSrv, ack),
 		Policy: allowAll,
 	})
 	testutil.FailErr(t, "execute partial stream", err)

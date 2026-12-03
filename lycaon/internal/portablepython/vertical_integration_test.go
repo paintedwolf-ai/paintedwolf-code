@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,9 @@ func newRealPortablePythonService(t *testing.T) *portablepython.Service {
 	t.Helper()
 	imageDir := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
 	if imageDir == "" {
+		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
+			t.Fatal("required portable Python image directory is missing")
+		}
 		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping actual end-to-end CPython/WASI vertical integration test")
 	}
 	svc, err := portablepython.NewService(context.Background(), portablepython.ServiceConfig{
@@ -250,7 +254,7 @@ func TestEndToEndCPythonWASI_GuestRequestsSessionThroughHost(t *testing.T) {
 	})
 
 	t.Run("actual end-to-end CPython/WASI allowed redirect records hop", func(t *testing.T) {
-		checkPythonAllowedRedirect(t, svc, ctx, roots, policy, allowedSrv)
+		checkPythonAllowedRedirect(t, svc, ctx, roots, policy, allowedSrv, allowedTargetSrv)
 	})
 
 	t.Run("actual end-to-end CPython/WASI refused redirect blocked before connecting (0 hits)", func(t *testing.T) {
@@ -794,7 +798,7 @@ print(json.dumps({"status": r.status_code, "body": data}))
 		Surface: "agent",
 		Roots:   roots,
 		Policy:  policy,
-		HTTP:    portablepython.HTTPRequestOptions{AllowLoopbackHTTP: true},
+		HTTP:    pyhttpfixture.Authority(t, allowedSrv),
 		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute guest requests accepted destination", err)
@@ -810,7 +814,7 @@ print(json.dumps({"status": r.status_code, "body": data}))
 	}
 }
 
-func checkPythonAllowedRedirect(t *testing.T, svc *portablepython.Service, ctx context.Context, roots []pythondocuments.HostRootConfig, policy pythonadmission.PolicyEvaluator, allowedSrv *httptest.Server) {
+func checkPythonAllowedRedirect(t *testing.T, svc *portablepython.Service, ctx context.Context, roots []pythondocuments.HostRootConfig, policy pythonadmission.PolicyEvaluator, allowedSrv, allowedTargetSrv *httptest.Server) {
 	t.Helper()
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		RawArgs: map[string]any{
@@ -832,7 +836,7 @@ print("REDIR_OK", r.url, r.text)
 		Surface: "agent",
 		Roots:   roots,
 		Policy:  policy,
-		HTTP:    portablepython.HTTPRequestOptions{AllowLoopbackHTTP: true},
+		HTTP:    pyhttpfixture.Authority(t, allowedSrv, allowedTargetSrv),
 		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute guest requests allowed redirect", err)
@@ -866,7 +870,7 @@ print("SHOULD_NOT_PRINT")
 		Surface: "agent",
 		Roots:   roots,
 		Policy:  policy,
-		HTTP:    portablepython.HTTPRequestOptions{AllowLoopbackHTTP: true},
+		HTTP:    pyhttpfixture.Authority(t, allowedSrv),
 		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute guest requests refused redirect", err)
@@ -876,7 +880,7 @@ print("SHOULD_NOT_PRINT")
 	if resp.CleanCompletion {
 		t.Fatal("expected CleanCompletion=false when redirect is refused")
 	}
-	if resp.Stop == nil || resp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if resp.Stop == nil || resp.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" {
 		t.Fatalf("expected StopEffectNotAllowed, got %+v (stderr=%q)", resp.Stop, resp.Stderr)
 	}
 	if strings.Contains(resp.Stdout, "SHOULD_NOT_PRINT") {
@@ -901,7 +905,7 @@ requests.get(sys.argv[1])
 		Surface: "agent",
 		Roots:   roots,
 		Policy:  policy,
-		HTTP:    portablepython.HTTPRequestOptions{AllowLoopbackHTTP: true},
+		HTTP:    pyhttpfixture.Authority(t),
 		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute guest requests refused direct destination", err)

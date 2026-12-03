@@ -7,14 +7,12 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -235,11 +232,6 @@ func TestInstalledSessionAcceptanceSuite(t *testing.T) {
 	// 5. Per-call /tmp scratch isolation + orphaned scratch recovery on restart.
 	t.Run("per-call /tmp isolation and orphaned scratch cleanup on restart", func(t *testing.T) {
 		checkInstalledScratchIsolation(t, ctx, rt, cfgDir)
-	})
-
-	// 6. Held approval (approved once delivers 1 body; declined once delivers 0 bodies).
-	t.Run("held approval approved once and declined once", func(t *testing.T) {
-		checkInstalledHeldApprovals(t, ctx, rt)
 	})
 
 	// 7. Supervised preview lifecycle (start via registered python tool, fetch, track, stop via job controls).
@@ -455,89 +447,6 @@ func checkInstalledScratchIsolation(t *testing.T, ctx context.Context, rt execut
 	})
 	if _, err := os.Stat(orphanDir); !os.IsNotExist(err) {
 		t.Fatalf("orphaned scratch dir %s was not swept on restart: err=%v", orphanDir, err)
-	}
-}
-
-func checkInstalledHeldApprovals(t *testing.T, ctx context.Context, rt execution.Runtime) {
-	t.Helper()
-	var hits atomic.Int32
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		body, _ := io.ReadAll(r.Body)
-		_, _ = w.Write([]byte("ECHO:" + string(body)))
-	}))
-	defer srv.Close()
-
-	svc := rt.Host.Commands.PortablePython()
-	broker := pythonadmission.NewApprovalBroker(pythonadmission.ApprovalBrokerConfig{})
-	holdPolicy := func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
-		if op.Family == pythonruntime.EffectHTTP {
-			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionHold, Reason: "review outbound POST"}
-		}
-		return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
-	}
-
-	// 6a. Approve once -> 1 body delivered.
-	go func() {
-		for range 200 {
-			for _, l := range broker.Registry().List() {
-				if l.State == pythonadmission.LeasePending {
-					_ = broker.Approve(l.LeaseID, "approved once")
-					return
-				}
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-	}()
-	respOk, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		ExecutionID: "exec-hold-approve",
-		CallID:      "call-hold-approve",
-		SessionID:   "sess-hold",
-		Actor:       "implement",
-		View:        "workspace",
-		Mode:        pythonruntime.ModeCode,
-		Code:        `import requests, sys; r = requests.post(sys.argv[1], data="payload-1"); print(r.text)`,
-		Args:        []string{srv.URL + "/hold-ok"},
-		HTTP:        portablepython.HTTPRequestOptions{Client: srv.Client()},
-		Broker:      broker,
-		Policy:      holdPolicy,
-	})
-	testutil.FailErr(t, "held approval approved execution", err)
-	if !respOk.CleanCompletion || strings.TrimSpace(respOk.Stdout) != "ECHO:payload-1" || hits.Load() != 1 {
-		t.Fatalf("approved hold result mismatch: resp=%+v hits=%d", respOk, hits.Load())
-	}
-
-	// 6b. Decline once -> 0 additional bodies delivered + COMMAND_EFFECT_NOT_ALLOWED.
-	go func() {
-		for range 200 {
-			for _, l := range broker.Registry().List() {
-				if l.State == pythonadmission.LeasePending {
-					_ = broker.Decline(l.LeaseID, "declined by reviewer")
-					return
-				}
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-	}()
-	respDeny, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		ExecutionID: "exec-hold-decline",
-		CallID:      "call-hold-decline",
-		SessionID:   "sess-hold",
-		Actor:       "implement",
-		View:        "workspace",
-		Mode:        pythonruntime.ModeCode,
-		Code:        `import requests, sys; requests.post(sys.argv[1], data="payload-2")`,
-		Args:        []string{srv.URL + "/hold-deny"},
-		HTTP:        portablepython.HTTPRequestOptions{Client: srv.Client()},
-		Broker:      broker,
-		Policy:      holdPolicy,
-	})
-	testutil.FailErr(t, "held approval declined execution", err)
-	if respDeny.CleanCompletion || respDeny.Stop == nil || respDeny.Stop.Code != pythonruntime.StopEffectNotAllowed {
-		t.Fatalf("declined hold = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respDeny)
-	}
-	if hits.Load() != 1 {
-		t.Fatalf("declined hold delivered request to server: hits=%d, want 1", hits.Load())
 	}
 }
 

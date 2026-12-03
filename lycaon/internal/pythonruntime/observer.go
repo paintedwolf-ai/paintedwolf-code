@@ -66,7 +66,6 @@ type DecisionKind string
 const (
 	DecisionAllow DecisionKind = "allow"
 	DecisionDeny  DecisionKind = "deny"
-	DecisionHold  DecisionKind = "hold"
 	DecisionStop  DecisionKind = "stop"
 )
 
@@ -84,19 +83,20 @@ const (
 
 // TerminalStop records the latched host stop that terminated guest execution.
 type TerminalStop struct {
-	Code        StopCode  `json:"code"`
-	Reason      string    `json:"reason,omitempty"`
-	OperationID string    `json:"operation_id,omitempty"`
-	LatchedAt   time.Time `json:"latched_at"`
+	Port             uint16    `json:"port,omitempty"`
+	ControlledHeader string    `json:"controlled_header,omitempty"`
+	Code             StopCode  `json:"code"`
+	Reason           string    `json:"reason,omitempty"`
+	OperationID      string    `json:"operation_id,omitempty"`
+	LatchedAt        time.Time `json:"latched_at"`
 }
 
 // OperationDecision is returned by OperationObserver.Admit.
 type OperationDecision struct {
-	Kind            DecisionKind  `json:"kind"`
-	Errno           Errno         `json:"errno,omitempty"`
-	Stop            *TerminalStop `json:"stop,omitempty"`
-	ApprovalLeaseID string        `json:"approval_lease_id,omitempty"`
-	Reason          string        `json:"reason,omitempty"`
+	Kind   DecisionKind  `json:"kind"`
+	Errno  Errno         `json:"errno,omitempty"`
+	Stop   *TerminalStop `json:"stop,omitempty"`
+	Reason string        `json:"reason,omitempty"`
 }
 
 // OperationOutcome records the observed result of an admitted host operation.

@@ -589,6 +589,12 @@ To recover, make a private copy of the reported file, remove only the affected `
 
 ## Ephemeral data
 
+Portable Python's former `portable-python/approvals/continuation.json` is ephemeral.
+Its entries described approvals for guests in a running host process. Upgrades
+discard that state and ignore any leftover file. The file can be deleted.
+Historical `approval_lease_id` values in retained admission receipts remain
+readable as identifiers for the original decisions.
+
 Search indexes, web indexes, source-observation indexes, model and pricing feeds, downloaded extension bodies, browser cache, debug logs, scan scratch, sealed worker branch trees, and unclaimed staging data can be cleared and rebuilt. A worker branch tree is rebuildable only once its overlay is sealed at completion; the baseline and overlay manifests that rebuild it are source history, not scratch. Retained project attachments, artifacts, tool-result spills, and source history are not scratch. The local-data API defines the closed bucket inventory; Den projects it rather than carrying a duplicate list.
 
 Session scratch (`session_scratch`) is clearable chat working data, not a cache: nothing rebuilds it, and transcripts may name its files. Every chat and worker has a private folder under the host's scratch root. A folder lives until its chat is deleted or a person clears the bucket; clearing keeps the folder of any chat with a turn or process in flight. Scratch is excluded from backups and removed with a store reset.

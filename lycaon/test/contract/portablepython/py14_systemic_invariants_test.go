@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -236,10 +237,7 @@ print("OPENPYXL_OFFLINE_OK")
 				}
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 			},
-			HTTP: portablepython.HTTPRequestOptions{
-				Client:             tlsSrv.Client(),
-				CredentialScreener: pythonadmission.StrictCredentialScreener(),
-			},
+			HTTP: pyhttpfixture.Authority(t, tlsSrv),
 		})
 		contractcheck.FailErr(t, "execute supported HTTPS requests.Session", err)
 		if !resp.CleanCompletion || resp.ExitCode != 0 {

@@ -41,7 +41,6 @@ type NativeEngineRuntime struct {
 	audit               *ImportAuditReport
 	clock               Clock
 	entropy             Entropy
-	parked              *ParkedGuestTracker
 	memLimitPgs         uint32
 }
 
@@ -194,7 +193,6 @@ func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *veri
 		audit:               audit,
 		clock:               clk,
 		entropy:             ent,
-		parked:              NewParkedGuestTracker(cfg.ParkedBudget),
 		memLimitPgs:         cfg.DefaultMemoryLimitPages,
 	}, nil
 }
@@ -218,9 +216,8 @@ func nativeIdentityToGo(id *pythonnative.Identity) *NativeEngineIdentity {
 	}
 }
 
-func (r *NativeEngineRuntime) Manifest() *ImageManifest          { return r.manifest }
-func (r *NativeEngineRuntime) ImportAudit() *ImportAuditReport   { return r.audit }
-func (r *NativeEngineRuntime) ParkedGuests() *ParkedGuestTracker { return r.parked }
+func (r *NativeEngineRuntime) Manifest() *ImageManifest        { return r.manifest }
+func (r *NativeEngineRuntime) ImportAudit() *ImportAuditReport { return r.audit }
 
 func (r *NativeEngineRuntime) Info() RuntimeInfo {
 	id := r.identity
@@ -255,7 +252,6 @@ func (r *NativeEngineRuntime) Close(_ context.Context) error {
 	// goroutine and pw_py_instance_free) before unloading the native library.
 	r.activeWG.Wait()
 
-	r.parked.ReleaseAll()
 	if lib != nil {
 		lib.Close()
 	}
@@ -403,10 +399,6 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 		preopens,
 	)
 	defer wasiHost.closeAll()
-
-	if inv.ExecutionID != "" {
-		defer r.parked.Release(inv.ExecutionID)
-	}
 
 	maxPages := inv.Limits.MaxMemoryPages
 	if maxPages == 0 {

@@ -37,12 +37,9 @@ func TestErrnoOutcomeTableDistinguishesRecoverableAndTerminal(t *testing.T) {
 		ConditionOutOfScopePath:        pythonruntime.StopEffectNotAllowed,
 		ConditionProtectedSink:         pythonruntime.StopEffectNotAllowed,
 		ConditionEffectDenied:          pythonruntime.StopEffectNotAllowed,
-		ConditionApprovalDeclined:      pythonruntime.StopEffectNotAllowed,
-		ConditionApprovalCancelled:     pythonruntime.StopCancelled,
-		ConditionHostRestart:           pythonruntime.StopCancelled,
+		ConditionCancelled:             pythonruntime.StopCancelled,
 		ConditionRevisionConflict:      pythonruntime.StopRevisionConflict,
 		ConditionWorkLimitExceeded:     pythonruntime.StopWorkLimitExceeded,
-		ConditionParkedBudgetExceeded:  pythonruntime.StopWorkLimitExceeded,
 		ConditionUnsupportedSharedView: pythonruntime.StopEffectNotAllowed,
 	}
 	for cond, wantStop := range terminal {
