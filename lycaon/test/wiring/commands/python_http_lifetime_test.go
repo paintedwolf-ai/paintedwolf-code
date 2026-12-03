@@ -19,17 +19,17 @@ import (
 
 func TestPythonResponseLifetimes(t *testing.T) {
 	for _, row := range []struct {
-		name, script string
-		timeout      time.Duration
-		writes       int
+		name, script      string
+		timeout, interval time.Duration
+		writes            int
 	}{
-		{"stream progresses", "assert list(requests.get(url,timeout=2,stream=True).iter_lines())==[b'ok']*4", 2 * time.Second, 4},
-		{"buffer progresses", "assert requests.get(url,timeout=2).text=='ok\\n'*4", 2 * time.Second, 4},
-		{"default stream beyond 30 seconds", "assert list(requests.get(url,stream=True).iter_lines())==[b'ok']*4", outboundhttp.DefaultTimeout, 4},
-		{"close", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'; r.close(); assert requests.get(url.partition('?')[0]+'/ack').status_code==204", 0, 1},
-		{"abandon", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'", 0, 1},
-		{"idle timeout", "", 2 * time.Second, 0},
-		{"coded idle timeout", "", 2 * time.Second, 0},
+		{"stream progresses", "assert list(requests.get(url,timeout=2,stream=True).iter_lines())==[b'ok']*10", 2 * time.Second, 500 * time.Millisecond, 10},
+		{"buffer progresses", "assert requests.get(url,timeout=2).text=='ok\\n'*10", 2 * time.Second, 500 * time.Millisecond, 10},
+		{"default stream beyond 30 seconds", "assert list(requests.get(url,stream=True).iter_lines())==[b'ok']*18", outboundhttp.DefaultTimeout, 2 * time.Second, 18},
+		{"close", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'; r.close(); assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code==204", 0, 0, 1},
+		{"abandon", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'", 0, 0, 1},
+		{"idle timeout", "", 2 * time.Second, 0, 0},
+		{"coded idle timeout", "", 2 * time.Second, 0, 0},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			run, _ := newSecretSinkRun(t)
@@ -80,7 +80,7 @@ func TestPythonResponseLifetimes(t *testing.T) {
 				}
 				for range row.writes {
 					if row.timeout > 0 {
-						if got := clock.Advance(r.Context(), row.timeout*3/4); got != row.timeout {
+						if got := clock.Advance(r.Context(), row.interval); got != row.timeout {
 							t.Errorf("configured read timeout = %s, want %s", got, row.timeout)
 							return
 						}
