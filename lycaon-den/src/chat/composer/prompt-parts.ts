@@ -9,6 +9,11 @@ type PromptParts = {
   secrets: PromptSecretReferencePart[];
 };
 
+/** Disambiguate a literal root-relative `@...` path from `@label/...` syntax on the wire. */
+function encodeRootRelativeWirePath(path: string): string {
+  return path.startsWith("@") ? `./${path}` : path;
+}
+
 export function promptPartsFromPendingAttachments(
   pending: readonly ComposerPendingAttachment[],
 ): PromptParts {
@@ -25,7 +30,7 @@ export function promptPartsFromPendingAttachments(
           kind: "path-file",
           project_id: a.projectId,
           root_id: a.rootId,
-          path: a.path,
+          path: encodeRootRelativeWirePath(a.path),
           ...(a.startLine != null ? { start_line: a.startLine } : {}),
           ...(a.endLine != null ? { end_line: a.endLine } : {}),
         },
@@ -37,7 +42,7 @@ export function promptPartsFromPendingAttachments(
           kind: "path-folder",
           project_id: a.projectId,
           root_id: a.rootId,
-          path: a.path,
+          path: encodeRootRelativeWirePath(a.path),
         },
       ];
     }
