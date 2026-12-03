@@ -150,6 +150,7 @@ jobs:
           set -euo pipefail
           engine_root="$RUNNER_TEMP/paintedwolf-native-portable-python"
           bash scripts/portable-python/stage-bundled.sh --root "$engine_root"
+          printf 'root=%s\n' "$engine_root" >> "$GITHUB_OUTPUT"
           printf 'image=%s/portable-python/image\n' "$engine_root" >> "$GITHUB_OUTPUT"
           printf 'engine=%s/portable-python/engine\n' "$engine_root" >> "$GITHUB_OUTPUT"
 
@@ -199,6 +200,8 @@ jobs:
           PW_PREPARED_DECIDE_IMAGE: ${{ steps.prepared-bialy.outputs.image }}
           PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.native-python.outputs.image }}
           PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.native-python.outputs.engine }}
+          # The behavior wrapper exposes the scanner stage as the installed engine root.
+          OPENGREP_STAGE_DIR: ${{ matrix.lane == 'behavior' && steps.native-python.outputs.root || '' }}
           LYCAON_BROWSER_REQUIRED: ${{ matrix.managed_browser && '1' || '' }}
           # Admission runs with loopback networking only, where the runner can isolate it.
           OFFLINE: ${{ (inputs.profile == 'fast' || inputs.profile == 'integration') && runner.os == 'Linux' }}
