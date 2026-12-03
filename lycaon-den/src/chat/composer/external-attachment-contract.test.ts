@@ -421,4 +421,53 @@ describe("desktop external attachment contract", () => {
       "range-2",
     ]);
   });
+
+  it("keeps restored @label/path distinct from fresh literal @-prefixed path while deduplicating ordinary repeats", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-wire-id" };
+    const restoredSecondary = {
+      id: "restored-secondary",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "rootB",
+      path: "@assets/notes.txt",
+      name: "notes.txt",
+      preserveWirePath: true,
+    };
+    const freshLiteral = {
+      id: "fresh-literal",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "rootB",
+      path: "@assets/notes.txt",
+      name: "notes.txt",
+    };
+    const freshLiteralRepeat = {
+      id: "fresh-literal-dup",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "rootB",
+      path: "@assets/notes.txt",
+      name: "notes.txt",
+    };
+    const restoredLiteralEscaped = {
+      id: "restored-literal-escaped",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "rootB",
+      path: "./@assets/notes.txt",
+      name: "notes.txt",
+      preserveWirePath: true,
+    };
+
+    const result = await stageComposerMutation(destination, [
+      restoredSecondary as never,
+      freshLiteral,
+      freshLiteralRepeat,
+      restoredLiteralEscaped as never,
+    ]);
+    expect(result).toEqual({ ok: true });
+    expect(
+      pendingAttachmentsForSession(destination.sessionId).map((a) => a.id),
+    ).toEqual(["restored-secondary", "fresh-literal"]);
+  });
 });

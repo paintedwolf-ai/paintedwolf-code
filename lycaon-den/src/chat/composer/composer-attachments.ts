@@ -4,7 +4,11 @@ import { readClipboardImage } from "../../utils/clipboard.ts";
 import type { AttachmentCapabilities, AttachmentUploadResponse, AttachmentVideoFacts, ManagedSecret } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { preflightReport } from "../../platform/persistence/preflight-report.ts";
-import { normalizeLineRange, pathFileChipLabel } from "./path-file-ref.ts";
+import {
+  effectiveRootRelativeWirePath,
+  normalizeLineRange,
+  pathFileChipLabel,
+} from "./path-file-ref.ts";
 
 export function composerAttachmentCapabilities(): AttachmentCapabilities | undefined {
   return preflightReport()?.attachment_capabilities;
@@ -266,7 +270,8 @@ export function sameComposerAttachment(a: ComposerPendingAttachment, b: Composer
     return (
       a.projectId.trim() === b.projectId.trim() &&
       a.rootId.trim() === b.rootId.trim() &&
-      a.path === b.path &&
+      effectiveRootRelativeWirePath(a.path, (a as { preserveWirePath?: boolean }).preserveWirePath) ===
+        effectiveRootRelativeWirePath(b.path, (b as { preserveWirePath?: boolean }).preserveWirePath) &&
       sameNormalizedLineRange(a, b)
     );
   }
@@ -281,7 +286,8 @@ export function sameComposerAttachment(a: ComposerPendingAttachment, b: Composer
     return (
       a.projectId.trim() === b.projectId.trim() &&
       a.rootId.trim() === b.rootId.trim() &&
-      a.path === b.path
+      effectiveRootRelativeWirePath(a.path, (a as { preserveWirePath?: boolean }).preserveWirePath) ===
+        effectiveRootRelativeWirePath(b.path, (b as { preserveWirePath?: boolean }).preserveWirePath)
     );
   }
   if (a.kind === "external-folder" && b.kind === "external-folder") {

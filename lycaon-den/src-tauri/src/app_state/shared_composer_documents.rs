@@ -1,5 +1,6 @@
 //! Pending composer state shared by workspace views.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
@@ -38,13 +39,13 @@ enum ReferenceIdentity<'a> {
     PathFile {
         project_id: &'a str,
         root_id: &'a str,
-        path: &'a str,
+        path: Cow<'a, str>,
         lines: Option<(u64, u64)>,
     },
     PathFolder {
         project_id: &'a str,
         root_id: &'a str,
-        path: &'a str,
+        path: Cow<'a, str>,
     },
     ExternalFile {
         project_id: &'a str,
@@ -55,6 +56,14 @@ enum ReferenceIdentity<'a> {
         project_id: &'a str,
         path: &'a str,
     },
+}
+
+fn effective_root_relative_wire_path<'a>(path: &'a str, preserve_wire_path: bool) -> Cow<'a, str> {
+    if !preserve_wire_path && path.starts_with('@') {
+        Cow::Owned(format!("./{path}"))
+    } else {
+        Cow::Borrowed(path)
+    }
 }
 
 fn positive_line_number(value: Option<&Value>) -> Option<u64> {
@@ -115,6 +124,11 @@ impl ComposerAttachment {
         if project_id.is_empty() || path.is_empty() {
             return None;
         }
+        let preserve_wire_path = self
+            .fields
+            .get("preserveWirePath")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         match self.kind {
             ComposerAttachmentKind::PathFile => Some(ReferenceIdentity::PathFile {
                 project_id,
@@ -124,7 +138,7 @@ impl ComposerAttachment {
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .unwrap_or(""),
-                path,
+                path: effective_root_relative_wire_path(path, preserve_wire_path),
                 lines: normalized_line_range(&self.fields),
             }),
             ComposerAttachmentKind::PathFolder => Some(ReferenceIdentity::PathFolder {
@@ -135,7 +149,7 @@ impl ComposerAttachment {
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .unwrap_or(""),
-                path,
+                path: effective_root_relative_wire_path(path, preserve_wire_path),
             }),
             ComposerAttachmentKind::ExternalFile => Some(ReferenceIdentity::ExternalFile {
                 project_id,
