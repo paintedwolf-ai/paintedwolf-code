@@ -35,13 +35,16 @@ type PythonExecutionRequest struct {
 
 // PythonExecutionResponse carries the outcome of a managed Portable Python run.
 type PythonExecutionResponse struct {
-	Port             uint16
-	ExitCode         int
-	Stdout           string
-	Stderr           string
-	ControlledHeader string
-	StopCode         string
-	StopMsg          string
+	Port                     uint16
+	ControlledHeader         string
+	Redirects                []any
+	ExitCode                 int
+	Stdout                   string
+	Stderr                   string
+	StopCode                 string
+	StopMsg                  string
+	RedirectSecretReferences []string
+	SecretRequestPosition    string
 }
 
 // PythonRunner executes managed pytest and markdown-it forms in the curated WASI image.
@@ -170,12 +173,25 @@ func runManagedPython(
 		}
 	}
 	if resp.StopCode != "" {
-		facts := map[string]any{"command": cmdName, "reason": resp.StopMsg}
+		facts := map[string]any{
+			"python_guest": true,
+			"command":      cmdName,
+			"reason":       resp.StopMsg,
+		}
 		if resp.Port != 0 {
 			facts["port"] = resp.Port
 		}
 		if resp.ControlledHeader != "" {
 			facts["controlled_header"] = resp.ControlledHeader
+		}
+		if len(resp.Redirects) > 0 {
+			facts["redirects"] = resp.Redirects
+		}
+		if len(resp.RedirectSecretReferences) > 0 {
+			facts["redirect_secret_references"] = resp.RedirectSecretReferences
+		}
+		if resp.SecretRequestPosition != "" {
+			facts["secret_request_position"] = resp.SecretRequestPosition
 		}
 		return refusedResult(resp.StopCode), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
 	}

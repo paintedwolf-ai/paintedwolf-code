@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -130,7 +131,7 @@ func (inv *invocation) buildRequestArgs(cookieHeader string) (map[string]any, er
 		args["headers"] = headers
 	}
 	if o.user != "" {
-		name, password, ok := strings.Cut(o.user, ":")
+		name, password, ok := secretmatch.CutBasicCredentials(o.user)
 		if !ok {
 			return nil, usage(o.user, "USER:PASSWORD; curl does not prompt")
 		}

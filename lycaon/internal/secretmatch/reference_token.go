@@ -11,7 +11,10 @@ import (
 // evidence: detectors read it masked, and no redaction may rewrite one.
 const referenceTokenPrefix = "{{paintedwolf-secret:"
 
-var referenceTokenPattern = regexp.MustCompile(`\{\{paintedwolf-secret:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}`)
+// ReferenceTokenPattern is the shared token grammar for host and guest validation.
+const ReferenceTokenPattern = `\{\{paintedwolf-secret:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}`
+
+var referenceTokenPattern = regexp.MustCompile(ReferenceTokenPattern)
 
 // ReferenceToken returns the token for a managed secret id.
 func ReferenceToken(id string) string {
@@ -37,6 +40,22 @@ func ContainsReferenceToken(text string) bool {
 // id's byte span, as regexp submatch indexes.
 func ReferenceTokenIndexes(text string) [][]int {
 	return referenceTokenPattern.FindAllStringSubmatchIndex(text, -1)
+}
+
+// CutBasicCredentials splits at the first colon outside a complete reference.
+// A token in the username carries its own colon, which is host grammar.
+func CutBasicCredentials(text string) (username, password string, ok bool) {
+	start := 0
+	for _, span := range referenceTokenPattern.FindAllStringIndex(text, -1) {
+		if i := strings.IndexByte(text[start:span[0]], ':'); i >= 0 {
+			return text[:start+i], text[start+i+1:], true
+		}
+		start = span[1]
+	}
+	if i := strings.IndexByte(text[start:], ':'); i >= 0 {
+		return text[:start+i], text[start+i+1:], true
+	}
+	return text, "", false
 }
 
 // ReplaceReferenceTokens rewrites each complete token through replace, which

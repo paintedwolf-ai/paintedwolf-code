@@ -35,12 +35,13 @@ type AdmissionRecord struct {
 
 // HTTPRedirectHop records one redirect step evaluated at destination admission.
 type HTTPRedirectHop struct {
-	FromURL    string                 `json:"from_url"`
-	ToURL      string                 `json:"to_url"`
-	StatusCode int                    `json:"status_code"`
-	Admitted   bool                   `json:"admitted"`
-	StopCode   pythonruntime.StopCode `json:"stop_code,omitempty"`
-	Reason     string                 `json:"reason,omitempty"`
+	RedirectSecretReferences []string               `json:"redirect_secret_references,omitempty"`
+	FromURL                  string                 `json:"from_url"`
+	ToURL                    string                 `json:"to_url"`
+	StatusCode               int                    `json:"status_code"`
+	Admitted                 bool                   `json:"admitted"`
+	StopCode                 pythonruntime.StopCode `json:"stop_code,omitempty"`
+	Reason                   string                 `json:"reason,omitempty"`
 }
 
 // HTTPRecord captures one host-mediated HTTP request executed for requests.Session.

@@ -107,8 +107,10 @@ type Request struct {
 	// PreserveHeaderValues keeps repeated values in arrival order on the stream head.
 	PreserveHeaderValues bool
 	// TLS adds this request's trust and client identity to every TLS hop.
-	TLS              *ClientTLS
-	AllowAddress     func(netip.Addr, uint16) bool
+	TLS          *ClientTLS
+	AllowAddress func(netip.Addr, uint16) bool
+	// ReviewRedirect returns a safe location for diagnostics. A changed location refuses the hop.
+	ReviewRedirect   func(string) (string, []string)
 	BeforeHop        func(context.Context, *url.URL) error
 	BeforeHopRequest func(context.Context, HopRequest) error
 	OnFirstHopConn   func(local, remote netip.AddrPort)
@@ -158,9 +160,10 @@ func (h HopRequest) FreezeCookies(cookies []*http.Cookie) bool {
 
 // Hop records a followed redirect and its destination.
 type Hop struct {
-	Status   int    `json:"status"`
-	URL      string `json:"url"`
-	Location string `json:"location"`
+	RedirectSecretReferences []string `json:"redirect_secret_references,omitempty"`
+	Status                   int      `json:"status"`
+	URL                      string   `json:"url"`
+	Location                 string   `json:"location"`
 	// Method is present only when the redirect changes it.
 	Method string     `json:"method,omitempty"`
 	Timing *HopTiming `json:"timing_ms,omitempty"`
@@ -323,7 +326,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 				}
 			}
 		}
-		client := in.clientForHop(remaining, transport)
+		client, location := in.clientForHop(remaining, transport)
 		tracer, trace := newHopTracer(onConn, dispatch.gotConn)
 		req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ioCtx, trace), method, current.String(), bytes.NewReader(body))
 		if err != nil {
@@ -334,12 +337,10 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		if dispatch != nil && req.Body != nil && req.Body != http.NoBody {
 			req.Body = &dispatchBody{ReadCloser: req.Body, obs: dispatch}
 		}
-		addHopHeaders(req, hostHeader, prepared.HopHeaders, originHeaders, hopCookies)
-		if in.StreamBody != nil {
-			req.Header.Set("Accept-Encoding", "gzip, deflate")
-		}
+		in.addHopHeaders(req, hostHeader, prepared.HopHeaders, originHeaders, hopCookies)
 		progress.RequestsStarted++
 		resp, err := client.Do(req)
+		location.restore(resp)
 		progress.SentBodyBytes += tracer.sentBodyBytes(len(body))
 		if headTimer != nil {
 			headTimer.Stop()
@@ -455,6 +456,16 @@ func (in Request) processRedirect(
 	if location == "" {
 		return redirectAdvance{}, &RedirectError{Reason: "redirect without a location header", Hops: hops}
 	}
+	if in.ReviewRedirect != nil {
+		if safe, refs := in.ReviewRedirect(location); len(refs) > 0 {
+			from, _ := in.ReviewRedirect(current.String())
+			record := Hop{Status: status, URL: from, Location: safe, Timing: timing, RedirectSecretReferences: refs}
+			if ref, err := parseRecordedURL(safe); err == nil {
+				record.Location = current.ResolveReference(ref).String()
+			}
+			return redirectAdvance{}, protectedHop(hops, record)
+		}
+	}
 	ref, err := url.Parse(location)
 	if err != nil {
 		return redirectAdvance{}, &RedirectError{Reason: "invalid redirect location: " + err.Error(), Hops: hops}
@@ -467,6 +478,14 @@ func (in Request) processRedirect(
 	record := Hop{Status: status, URL: current.String(), Location: next.String(), Timing: timing}
 	if nextMethod != method {
 		record.Method = nextMethod
+	}
+	if in.ReviewRedirect != nil {
+		if safe, refs := in.ReviewRedirect(record.Location); len(refs) > 0 {
+			record.RedirectSecretReferences = refs
+			record.Location = safe
+			record.URL, _ = in.ReviewRedirect(record.URL)
+			return redirectAdvance{}, protectedHop(hops, record)
+		}
 	}
 	newHops := append(slices.Clone(hops), record)
 	if !sameOrigin(current, next) {
@@ -538,7 +557,7 @@ func (in Request) addressAllowed(addr netip.Addr, port uint16) bool {
 	return egress.IPPublic(addr) || in.AllowAddress != nil && in.AllowAddress(addr, port)
 }
 
-func (in Request) clientForHop(remaining time.Duration, transport *http.Transport) *http.Client {
+func (in Request) clientForHop(remaining time.Duration, transport *http.Transport) (*http.Client, *protectedLocationTransport) {
 	class := in.Class
 	if class == "" {
 		class = egressclass.WebResearchRequest
@@ -554,7 +573,12 @@ func (in Request) clientForHop(remaining time.Duration, transport *http.Transpor
 		client = httpclient.WithTransport(httpclient.Streaming(class), transport)
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return client
+	if in.ReviewRedirect == nil {
+		return client, nil
+	}
+	guard := &protectedLocationTransport{base: client.Transport, review: in.ReviewRedirect}
+	client.Transport = guard
+	return client, guard
 }
 
 // withoutBodyHeaders drops the fields that describe a body a hop does not send.
@@ -813,7 +837,7 @@ func boundConnect(transport *http.Transport, timeout time.Duration) {
 }
 
 // addHopHeaders sets one hop's Host override, headers and frozen cookies.
-func addHopHeaders(req *http.Request, hostHeader string, hopHeaders, originHeaders []Header, cookies []*http.Cookie) {
+func (in Request) addHopHeaders(req *http.Request, hostHeader string, hopHeaders, originHeaders []Header, cookies []*http.Cookie) {
 	if hostHeader != "" {
 		req.Host = hostHeader
 	}
@@ -827,5 +851,8 @@ func addHopHeaders(req *http.Request, hostHeader string, hopHeaders, originHeade
 		if c != nil {
 			req.AddCookie(c)
 		}
+	}
+	if in.StreamBody != nil {
+		req.Header.Set("Accept-Encoding", "gzip, deflate")
 	}
 }

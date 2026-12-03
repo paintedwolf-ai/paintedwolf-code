@@ -45,7 +45,7 @@ func requestRecord(o options) (record map[string]any, represented map[string]boo
 		}
 		represented["-H"] = true
 	}
-	if name, password, ok := strings.Cut(o.user, ":"); ok {
+	if name, password, ok := secretmatch.CutBasicCredentials(o.user); ok {
 		record["auth"] = map[string]any{"scheme": "basic", "username": name, "password": password}
 		represented["-u"] = true
 	}

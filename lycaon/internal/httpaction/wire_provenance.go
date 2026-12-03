@@ -37,6 +37,13 @@ func wireProvenance(args map[string]any, resolution *secretcap.Resolution, sendi
 			}
 		case "host_header":
 			protected[host] = append(protected[host], value)
+		case "body_form":
+			protected[body] = append(protected[body], url.QueryEscape(value))
+		case "body_json":
+			encoded, _, err := encodeStructuredBody("body_json", value, nil)
+			if err == nil {
+				protected[body] = append(protected[body], string(encoded[1:len(encoded)-1]))
+			}
 		case "body_text":
 			protected[body] = append(protected[body], value)
 		case "form":

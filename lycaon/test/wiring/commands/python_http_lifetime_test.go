@@ -1,12 +1,14 @@
 package commands
 
 import (
+	"bytes"
 	"compress/gzip"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +48,19 @@ for read in (r.raw.read, r.raw.read1):
   raise AssertionError('sized read accepted incomplete fixed-length response')
 assert r.text == ''
 assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code == 204`, 0, 0, 1},
+		{"closed partial gzip", `r=requests.get(url,stream=True)
+assert r.raw.read(4096) == b'x'*4096
+assert int(r.headers['Content-Length']) < 4096
+r.close()
+for read in (r.raw.read, r.raw.read1):
+ try:
+  read(1)
+ except requests.packages.urllib3.exceptions.ProtocolError as err:
+  partial = err.args[1]
+  assert 0 < partial.partial < int(r.headers['Content-Length'])
+ else:
+  raise AssertionError('closed partial gzip lost its remaining wire length')
+assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code == 204`, 0, 0, 1},
 		{"abandon", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'", 0, 0, 1},
 		{"idle timeout", "", 2 * time.Second, 0, 0},
 		{"coded idle timeout", "", 2 * time.Second, 0, 0},
@@ -77,6 +92,25 @@ assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code == 204`,
 					return
 				}
 				defer close(closed)
+				if row.name == "closed partial gzip" {
+					var wire bytes.Buffer
+					gz := gzip.NewWriter(&wire)
+					_, err := io.WriteString(gz, strings.Repeat("x", 4096))
+					testutil.FailErr(t, "encode gzip prefix", err)
+					testutil.FailErr(t, "flush gzip prefix", gz.Flush())
+					prefix := wire.Len()
+					_, err = io.WriteString(gz, "end")
+					testutil.FailErr(t, "encode gzip tail", err)
+					testutil.FailErr(t, "close gzip fixture", gz.Close())
+					w.Header().Set("Content-Encoding", "gzip")
+					w.Header().Set("Content-Length", strconv.Itoa(wire.Len()))
+					if _, err := w.Write(wire.Bytes()[:prefix]); err != nil {
+						return
+					}
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+					return
+				}
 				if row.name == "closed fixed length" {
 					w.Header().Set("Content-Length", "6")
 				}

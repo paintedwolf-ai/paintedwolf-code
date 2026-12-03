@@ -39,7 +39,7 @@ func plainScreenOutput(s *EchoScreen, body string) string {
 }
 
 func differentialPiece(r *rand.Rand, value string) string {
-	switch r.Intn(12) {
+	switch r.Intn(13) {
 	case 0:
 		return value
 	case 1:
@@ -71,6 +71,9 @@ func differentialPiece(r *rand.Rand, value string) string {
 	case 10:
 		encoded := base64.RawStdEncoding.EncodeToString([]byte("xx" + value + "yy"))
 		return encoded[:r.Intn(len(encoded)+1)]
+	case 11:
+		invalid := []string{"%", "%A", "%zz"}
+		return invalid[r.Intn(len(invalid))] + value + invalid[r.Intn(len(invalid))]
 	default:
 		return string(rune('a' + r.Intn(26)))
 	}

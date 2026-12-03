@@ -59,6 +59,7 @@ type sandboxAskRequest struct {
 
 // sandboxAskResolution is the capability-neutral answer to one ask.
 type sandboxAskResolution struct {
+	OptionID string
 	// Answered reports whether the request reached a terminal answer.
 	Answered      bool
 	Raised        bool
@@ -237,7 +238,12 @@ func sandboxAskAnswer(final *hitl.CheckpointResponse) sandboxAskResolution {
 	if humanDeclined {
 		guidance = resolvedUserGuidance(final)
 	}
+	option := ""
+	if authorized {
+		option = final.Result.OptionID
+	}
 	return sandboxAskResolution{
+		OptionID:      option,
 		Answered:      true,
 		Raised:        true,
 		Authorized:    authorized,

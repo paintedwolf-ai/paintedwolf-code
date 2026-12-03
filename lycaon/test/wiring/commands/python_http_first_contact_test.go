@@ -21,7 +21,7 @@ import (
 
 // The fixture serves the reviewed destination inside the proxy, without an
 // external connection. This exercises the public route on private CI subnets.
-func firstContactProxy(t *testing.T) *atomic.Int32 {
+func firstContactProxy(t *testing.T, expectOverride bool) *atomic.Int32 {
 	t.Helper()
 	isFixtureHost := func(host string) bool {
 		return host == "first.python.invalid" || host == "second.python.invalid" || host == "curl.python.invalid"
@@ -50,7 +50,11 @@ func firstContactProxy(t *testing.T) *atomic.Int32 {
 			return
 		}
 		defer func() { _ = request.Body.Close() }()
-		if request.Method != http.MethodGet || !isFixtureHost(request.Host) {
+		validHost := isFixtureHost(request.Host)
+		if expectOverride {
+			validHost = request.Host == "virtual.example"
+		}
+		if request.Method != http.MethodGet || !validHost {
 			t.Error("unexpected request in fixture tunnel")
 			return
 		}
@@ -90,7 +94,10 @@ func firstContactReceiver(t *testing.T) (*httptest.Server, *atomic.Int32) {
 		t.Fatal("native first-contact qualification requires a non-loopback IPv4 interface, as provided by the hosted runners")
 	}
 	requests := new(atomic.Int32)
-	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(http.StatusNoContent) }))
+	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	testutil.FailErr(t, "release default test listener", receiver.Listener.Close())
 	receiver.Listener = endpoint
 	receiver.Start()
@@ -121,7 +128,7 @@ func TestPythonStrictFirstContactOncePerCall(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
-	hits := firstContactProxy(t)
+	hits := firstContactProxy(t, false)
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	call := func(host string, want int32, answers ...string) {
 		t.Helper()
@@ -161,14 +168,54 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
-	receiver, hits := firstContactReceiver(t)
+	hits := firstContactProxy(t, true)
+	const endpoint = "http://first.python.invalid"
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
-	code := fmt.Sprintf("import requests\nrequests.get(%q, headers={'Host':'virtual.example'})", receiver.URL)
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -H 'Host: virtual.example' " + receiver.URL}}
+	code := fmt.Sprintf("import requests\nrequests.get(%q, headers={'Host':'virtual.example'})", endpoint)
+	steps := []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -H 'Host: virtual.example' " + endpoint}}
+	run.script.Steps = steps
 	cards := promptReviewingCards(t, session, "decline the route for Python and curl", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
 	res := lastPythonResponse(t, run)
 	curl := session.outcome(t, "call-c")
 	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(cards) == 0 || curl.Status != 7 || curl.StopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
 		t.Fatalf("declined route: Python stop=%v curl exit=%d stop=%s receiver requests=%d", res.Stop, curl.Status, curl.StopCode, hits.Load())
 	}
+	// A rejected route persists for this chat. Use a fresh chat to observe a
+	// first-contact card from curl itself rather than the previous Python denial.
+	native, _ := newSecretSinkRun(t)
+	testutil.FailErr(t, "set strict native posture", native.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	native.script.Steps = []wiring.CitableStep{steps[1]}
+	nativeSession := &commandProgramSession{h: native.h, session: native.session, dir: native.dir}
+	nativeCards := promptReviewingCards(t, nativeSession, "decline native first contact", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
+	if len(nativeCards) != 1 || nativeSession.outcome(t, "call-b").Status != 7 || hits.Load() != 0 {
+		t.Fatal("native first-contact refusal did not stop the request")
+	}
+	if len(cards) != 1 {
+		t.Fatalf("expected one Python first-contact review, got %d", len(cards))
+	}
+	for i, card := range []wire.CheckpointEvent{cards[0], nativeCards[0]} {
+		text := cardText(t, card)
+		plan := card.ToolApproval.Plan
+		if plan.Presentation.Gate != wire.GateFirstHost || !strings.Contains(text, "first.python.invalid") {
+			t.Fatal("first-contact card did not identify the reviewed route")
+		}
+		if i == 0 && (plan.Presentation.Command != "Python HTTP GET" || strings.Contains(text, "virtual.example")) {
+			t.Fatal("Python first-contact attribution did not preserve the method and destination projection")
+		}
+		if i == 1 && !strings.Contains(plan.Presentation.Command, "Host: virtual.example") {
+			t.Fatal("native first-contact card omitted the explicitly submitted curl override")
+		}
+	}
+	// Issue the identical tool arguments to a new chat and approve the route.
+	// Both requests must deliver the override checked by the receiver.
+	approved, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, approved)
+	testutil.FailErr(t, "set strict posture for approved route", approved.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	approved.script.Steps = steps
+	allowed := &commandProgramSession{h: approved.h, session: approved.session, dir: approved.dir}
+	granted := promptReviewingCards(t, allowed, "approve the same requests", func(_ int, _ wire.CheckpointEvent) string { return "approve_current_action" })
+	if len(granted) == 0 || !lastPythonResponse(t, approved).CleanCompletion || allowed.outcome(t, "call-c").Status != 0 || hits.Load() != 2 {
+		t.Fatalf("approved cards=%d python completed=%t curl status=%d receiver hits=%d", len(granted), lastPythonResponse(t, approved).CleanCompletion, allowed.outcome(t, "call-c").Status, hits.Load())
+	}
+
 }

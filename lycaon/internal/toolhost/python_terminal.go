@@ -11,7 +11,7 @@ import (
 func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.ToolReject {
 	stop := resp.Stop
 	data := map[string]any{
-		"tool": "python", "runtime_kind": string(resp.Backend), "execution_id": resp.ExecutionID,
+		"tool": "python", "python_guest": true, "runtime_kind": string(resp.Backend), "execution_id": resp.ExecutionID,
 		"stopped_operation_id": stop.OperationID, "rejection_reason": stop.Reason, "exit_code": resp.ExitCode,
 	}
 	if stop.Port != 0 {
@@ -19,6 +19,15 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 	}
 	if stop.ControlledHeader != "" {
 		data["controlled_header"] = stop.ControlledHeader
+	}
+	if len(stop.Redirects) > 0 {
+		data["redirects"] = stop.Redirects
+	}
+	if len(stop.RedirectSecretReferences) > 0 {
+		data["redirect_secret_references"] = stop.RedirectSecretReferences
+	}
+	if stop.SecretRequestPosition != "" {
+		data["secret_request_position"] = stop.SecretRequestPosition
 	}
 	completedEffects := 0
 	if receipts := resp.AdmissionEvidence; receipts != nil {

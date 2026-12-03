@@ -384,6 +384,7 @@ type InvocationExecution struct {
 
 // InvocationLocal carries local network grants and audit.
 type InvocationLocal struct {
+	PortReviews *InvocationPortReviews
 	// OwnedLoopbackPorts requires fresh exact listener proof at every mediated write.
 	OwnedLoopbackPorts []uint16
 	// LoopbackObserver reads current host-observed listener facts.

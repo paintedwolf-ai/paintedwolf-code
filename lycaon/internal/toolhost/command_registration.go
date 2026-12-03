@@ -166,6 +166,9 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.ControlledHeader = resp.Stop.ControlledHeader
 		out.StopCode = string(resp.Stop.Code)
 		out.StopMsg = resp.Stop.Reason
+		out.Redirects = resp.Stop.Redirects
+		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
+		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
 	}
 	return out, nil
 }
