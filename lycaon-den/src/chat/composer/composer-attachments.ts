@@ -4,7 +4,7 @@ import { readClipboardImage } from "../../utils/clipboard.ts";
 import type { AttachmentCapabilities, AttachmentUploadResponse, AttachmentVideoFacts, ManagedSecret } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { preflightReport } from "../../platform/persistence/preflight-report.ts";
-import { pathFileChipLabel } from "./path-file-ref.ts";
+import { normalizeLineRange, pathFileChipLabel } from "./path-file-ref.ts";
 
 export function composerAttachmentCapabilities(): AttachmentCapabilities | undefined {
   return preflightReport()?.attachment_capabilities;
@@ -241,9 +241,49 @@ export function isPayloadAttachment(
   return isPayloadKind(att.kind);
 }
 
+function sameNormalizedLineRange(
+  a: { startLine?: number | null; endLine?: number | null },
+  b: { startLine?: number | null; endLine?: number | null },
+): boolean {
+  const ar = normalizeLineRange(a.startLine, a.endLine);
+  const br = normalizeLineRange(b.startLine, b.endLine);
+  if (!ar && !br) return true;
+  if (!ar || !br) return false;
+  return ar.startLine === br.startLine && ar.endLine === br.endLine;
+}
+
 export function sameComposerAttachment(a: ComposerPendingAttachment, b: ComposerPendingAttachment): boolean {
-  return a.id === b.id ||
-    (isPayloadAttachment(a) && isPayloadAttachment(b) && Boolean(a.blobId) && a.blobId === b.blobId);
+  if (a.id === b.id) return true;
+  if (isPayloadAttachment(a) && isPayloadAttachment(b)) {
+    return Boolean(a.blobId) && a.blobId === b.blobId;
+  }
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "path-file" && b.kind === "path-file") {
+    return (
+      a.projectId.trim() === b.projectId.trim() &&
+      a.rootId.trim() === b.rootId.trim() &&
+      a.path === b.path &&
+      sameNormalizedLineRange(a, b)
+    );
+  }
+  if (a.kind === "external-file" && b.kind === "external-file") {
+    return (
+      a.projectId.trim() === b.projectId.trim() &&
+      a.path === b.path &&
+      sameNormalizedLineRange(a, b)
+    );
+  }
+  if (a.kind === "path-folder" && b.kind === "path-folder") {
+    return (
+      a.projectId.trim() === b.projectId.trim() &&
+      a.rootId.trim() === b.rootId.trim() &&
+      a.path === b.path
+    );
+  }
+  if (a.kind === "external-folder" && b.kind === "external-folder") {
+    return a.projectId.trim() === b.projectId.trim() && a.path === b.path;
+  }
+  return false;
 }
 
 /** True when the chip carries payload bytes, or was refused as a payload. */
