@@ -10,7 +10,7 @@ export function managedSecretId(reference: string): string | null {
  * Derives a deterministic ASCII shell variable name from a secret label.
  * Matches backend secretmatch.DeriveSecretVariableName exactly.
  */
-export function deriveSecretVariableName(label: string): string {
+function deriveSecretVariableName(label: string): string {
   let out = "";
   let lastUnderscore = false;
   for (const ch of label) {

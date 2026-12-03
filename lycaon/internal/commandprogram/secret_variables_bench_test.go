@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -163,13 +164,9 @@ func BenchmarkSecretFreeCommandWith64Secrets(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1 << 20, State: 64 << 20})
-			if err != nil {
-				b.Fatal(err)
-			}
+			testutil.FailErr(b, "NewProgramMemory", err)
 			vars, err := NewVariables(ctx, mem, "bench", env, nil)
-			if err != nil {
-				b.Fatal(err)
-			}
+			testutil.FailErr(b, "NewVariables", err)
 			_ = vars.Assign(ctx, "X", "literal")
 			_, _ = vars.Variable("X")
 			vars.Close()
@@ -185,13 +182,9 @@ func BenchmarkSecretFreeCommandWith64Secrets(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1 << 20, State: 64 << 20})
-			if err != nil {
-				b.Fatal(err)
-			}
+			testutil.FailErr(b, "NewProgramMemory", err)
 			vars, err := NewVariables(ctx, mem, "bench", env, nil)
-			if err != nil {
-				b.Fatal(err)
-			}
+			testutil.FailErr(b, "NewVariables", err)
 			vars.SetSecretBindingLoader(loader)
 			_ = vars.Assign(ctx, "X", "literal")
 			_, _ = vars.Variable("X")

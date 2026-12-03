@@ -483,7 +483,7 @@ func validateGenerate(req GenerateRequest) error {
 	}
 	probe := PutRequest{
 		ProjectID: req.ProjectID, ChatSessionID: req.ChatSessionID, SessionID: req.SessionID,
-		OperationID: req.OperationID, Name: req.Name, Purpose: req.Purpose, Scope: req.Scope,
+		OperationID: req.OperationID, Name: req.Name, Variable: req.Variable, Purpose: req.Purpose, Scope: req.Scope,
 		Origin: OriginGenerated, Value: "generated-value-probe", AgentUseTTL: req.AgentUseTTL,
 		Format: req.Format, EntropyBits: int64(req.Bytes * 8),
 	}

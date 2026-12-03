@@ -105,7 +105,10 @@ func TestSecretVariablesMigrationFromHistoricalPreFeatureMainStore(t *testing.T)
 	source := releasedRevision4Store(t, path)
 	testutil.FailErr(t, "close rev4 source", source.Close())
 
-	prevBaseline := migrations.ProgressVerificationBaseline()
+	prevBaseline := migrations.Baseline{
+		Revision: 5,
+		Shape:    "08f4fd44abb9a8f5b415abb7be514907da02647c43ad9ca59928174c0356dc5b",
+	}
 	var released []migrations.Baseline
 	testutil.FailErr(t, "decode released baselines", json.Unmarshal(releasedBaselinesJSON, &released))
 	resultPaths := migrations.ToolResultPaths()
@@ -189,5 +192,26 @@ func TestSecretVariablesMigrationFromHistoricalPreFeatureMainStore(t *testing.T)
 	testutil.FailErr(t, "integrity check", upgraded.QueryRowContext(t.Context(), `PRAGMA integrity_check`).Scan(&integrity))
 	if integrity != "ok" {
 		t.Fatalf("PRAGMA integrity_check = %q, want ok", integrity)
+	}
+}
+
+func TestSecretVariablesMigrationRejectsMismatchedDestination(t *testing.T) {
+	var released []migrations.Baseline
+	testutil.FailErr(t, "decode released baselines", json.Unmarshal(releasedBaselinesJSON, &released))
+	resultPaths := migrations.ToolResultPaths()
+	steps := []migrations.Step{
+		migrations.SourceNamespace(), migrations.PresenceAuthenticators(resultPaths.From), resultPaths,
+		migrations.Revision5(migrations.ComposedRecoveryFormatSource()),
+	}
+	baseReg, err := migrations.New(migrations.ComposedRecoveryFormatSource(), released, steps)
+	testutil.FailErr(t, "build base registry", err)
+
+	for _, bad := range []migrations.Baseline{
+		{Revision: 5, Shape: "0000000000000000000000000000000000000000000000000000000000000000"},
+		{Revision: 6, Shape: "44499f5760a2548dfa57b5c1c50735ecc55d764a11f2d22cd59021f9741e3f98"},
+	} {
+		if _, err := baseReg.WithSecretVariables(bad); err == nil {
+			t.Fatalf("WithSecretVariables(%+v) succeeded, want error for mismatched destination", bad)
+		}
 	}
 }

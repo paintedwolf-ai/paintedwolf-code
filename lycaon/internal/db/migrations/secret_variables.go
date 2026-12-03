@@ -6,8 +6,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
-
-	"github.com/lycaon/lycaon/internal/secretmatch"
+	"strings"
 )
 
 //go:embed secret_variables.sql
@@ -22,6 +21,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_secrets_variable_chat
     WHERE scope = 'chat' AND variable <> '';
 `
 
+const secretVariablesShape = "44499f5760a2548dfa57b5c1c50735ecc55d764a11f2d22cd59021f9741e3f98"
+
+var secretVariablesStep = Step{
+	ID:       "secret-variables",
+	From:     Baseline{Revision: 5, Shape: progressVerificationShape},
+	To:       Baseline{Revision: 5, Shape: secretVariablesShape},
+	Checksum: "443f419ab37484c319604e3464a443ec441b296eb2ea95dfd948e6036fadcf7d",
+}
+
 func secretVariablesSource() []byte {
 	out := make([]byte, 0, len(secretVariablesSQL)+len(secretVariablesIndexesSQL))
 	out = append(out, secretVariablesSQL...)
@@ -29,29 +37,20 @@ func secretVariablesSource() []byte {
 	return out
 }
 
-// ProgressVerificationBaseline returns the sealed pre-feature main baseline
-// immediately preceding secret-variables.
-func ProgressVerificationBaseline() Baseline {
-	return Baseline{Revision: 5, Shape: progressVerificationShape}
-}
-
 // WithSecretVariables extends every registered format from the sealed
 // progress-verification main shape to the secret-variables shape without
 // altering historical Revision5 checksums or routes.
 func (r *Registry) WithSecretVariables(target Baseline) (*Registry, error) {
-	previous := Baseline{Revision: 5, Shape: progressVerificationShape}
+	previous := secretVariablesStep.From
 	sealed, err := r.WithProgressVerification(previous)
 	if err != nil {
 		return nil, err
 	}
 	part := SecretVariables()
-	step := Step{
-		ID:       "secret-variables",
-		From:     previous,
-		To:       target,
-		Checksum: fmt.Sprintf("%x", sha256.Sum256(part.Source)),
+	if target != secretVariablesStep.To || fmt.Sprintf("%x", sha256.Sum256(part.Source)) != secretVariablesStep.Checksum {
+		return nil, fmt.Errorf("unrecognized secret variables storage format")
 	}
-	sealed.formatSteps[previous] = composeStep(step, part)
+	sealed.formatSteps[previous] = composeStep(secretVariablesStep, part)
 	sealed.current = target
 	return sealed, nil
 }
@@ -99,11 +98,11 @@ ORDER BY created_at ASC, id ASC`)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	var records []row
 	for rows.Next() {
 		var r row
 		if err := rows.Scan(&r.id, &r.projectID, &r.scope, &r.chatSessionID, &r.name); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		records = append(records, r)
@@ -127,9 +126,7 @@ ORDER BY created_at ASC, id ASC`)
 			seen = map[string]bool{}
 			occupied[key] = seen
 		}
-		variable, _ := secretmatch.DeriveUniqueSecretVariableName(r.name, func(cand string) bool {
-			return seen[cand]
-		})
+		variable := deriveMigrationSecretVariable(r.name, seen)
 		seen[variable] = true
 		if _, err := tx.ExecContext(ctx, `UPDATE managed_secrets SET variable = ? WHERE id = ?`, variable, r.id); err != nil {
 			return err
@@ -137,4 +134,97 @@ ORDER BY created_at ASC, id ASC`)
 	}
 	_, err = tx.ExecContext(ctx, secretVariablesIndexesSQL)
 	return err
+}
+
+const maxMigrationSecretVariableLength = 64
+
+var migrationReservedSecretVariables = map[string]bool{
+	"IFS": true, "OPTIND": true, "OPTARG": true, "OPTERR": true,
+	"PIPESTATUS": true, "RANDOM": true, "LINENO": true, "SECONDS": true,
+	"BASH": true, "BASH_VERSION": true, "SHLVL": true, "PPID": true,
+	"UID": true, "EUID": true, "GROUPS": true, "HOSTNAME": true,
+	"HOSTTYPE": true, "OSTYPE": true, "MACHTYPE": true, "REPLY": true,
+	"PWD": true, "OLDPWD": true, "_": true,
+	"PATH": true, "HOME": true, "USER": true, "LOGNAME": true,
+	"SHELL": true, "TERM": true, "LANG": true, "LANGUAGE": true,
+	"LC_ALL": true, "LC_CTYPE": true, "LC_COLLATE": true, "LC_MESSAGES": true,
+	"LC_MONETARY": true, "LC_NUMERIC": true, "LC_TIME": true, "NO_COLOR": true,
+	"TMPDIR": true, "TMP": true, "TEMP": true, "TZ": true,
+	"EDITOR": true, "VISUAL": true, "PAGER": true,
+	"XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true, "XDG_CACHE_HOME": true,
+	"XDG_STATE_HOME": true, "XDG_RUNTIME_DIR": true,
+	"BASH_ENV": true, "ENV": true, "NODE_OPTIONS": true,
+	"PERL5OPT": true, "RUBYOPT": true, "SSLKEYLOGFILE": true,
+	"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true, "NO_PROXY": true,
+	"http_proxy": true, "https_proxy": true, "all_proxy": true, "no_proxy": true,
+	"GIT_SSH_COMMAND": true, "GIT_TERMINAL_PROMPT": true, "GIT_ASKPASS": true,
+	"xcrun_db": true,
+}
+
+func deriveMigrationSecretVariable(label string, occupied map[string]bool) string {
+	var b strings.Builder
+	b.Grow(len(label))
+	lastUnderscore := false
+	for _, r := range label {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			b.WriteRune(r)
+			lastUnderscore = false
+		case r >= 'a' && r <= 'z':
+			b.WriteRune(r - ('a' - 'A'))
+			lastUnderscore = false
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+			lastUnderscore = false
+		default:
+			if !lastUnderscore && b.Len() > 0 {
+				b.WriteByte('_')
+				lastUnderscore = true
+			}
+		}
+	}
+	stem := strings.Trim(b.String(), "_")
+	if stem == "" {
+		stem = "SECRET"
+	}
+	if stem[0] >= '0' && stem[0] <= '9' {
+		stem = "_" + stem
+	}
+	if len(stem) > maxMigrationSecretVariableLength {
+		stem = stem[:maxMigrationSecretVariableLength]
+	}
+	taken := func(name string) bool {
+		return migrationReservedSecretVariables[name] || occupied[name]
+	}
+	if !taken(stem) {
+		return stem
+	}
+	tryStem := func(base string, maxN int) (string, bool) {
+		for n := 2; n <= maxN; n++ {
+			suffix := fmt.Sprintf("_%d", n)
+			stemLen := min(len(base), maxMigrationSecretVariableLength-len(suffix))
+			cand := base[:stemLen] + suffix
+			if !taken(cand) {
+				return cand, true
+			}
+		}
+		return "", false
+	}
+	if cand, ok := tryStem(stem, 1024); ok {
+		return cand
+	}
+	prefixed := "SECRET_" + stem
+	if len(prefixed) > maxMigrationSecretVariableLength {
+		prefixed = strings.TrimRight(prefixed[:maxMigrationSecretVariableLength], "_")
+	}
+	if !taken(prefixed) {
+		return prefixed
+	}
+	if cand, ok := tryStem(prefixed, 1024); ok {
+		return cand
+	}
+	if cand, ok := tryStem("SECRET", 100000); ok {
+		return cand
+	}
+	return "SECRET"
 }

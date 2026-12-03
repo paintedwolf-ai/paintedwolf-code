@@ -2,11 +2,12 @@ package contract
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -26,6 +27,12 @@ func TestSecretVariablesFactsDeclared_Card05(t *testing.T) {
 			t.Errorf("reader fact %q is not declared in reader-facts.yaml", fact)
 		}
 	}
+	factsFile := filepath.Join(contractcheck.RepoRoot(t), "lycaon", "internal", "oar", "occurrence_facts.go")
+	factsSource, err := os.ReadFile(factsFile)
+	if err != nil {
+		t.Fatalf("read OAR occurrence_facts.go: %v", err)
+	}
+	factsText := string(factsSource)
 	for _, fact := range []string{
 		"secret_variable_admitted",
 		"secret_variables",
@@ -42,8 +49,8 @@ func TestSecretVariablesFactsDeclared_Card05(t *testing.T) {
 		"opaque_operation",
 		"secret_variable_holder",
 	} {
-		if !oar.IsDeclaredFact(fact) {
-			t.Errorf("host fact %q is not declared in OAR host_facts", fact)
+		if !strings.Contains(factsText, `"`+fact+`"`) {
+			t.Errorf("host fact %q is not declared in OAR occurrence_facts.go", fact)
 		}
 	}
 }
@@ -165,7 +172,7 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 				"profile_has_secret_generate":  true,
 				"runner_secret_use_tools":      []string{},
 			},
-			wantContains:   []string{`"$NAME"`, `curl -u`},
+			wantContains:   []string{`"$NAME"`, `auth/header/data flags`},
 			wantNotContain: []string{`KEY="$NAME"`, `secret.variable`, `ask_user`},
 		},
 		{

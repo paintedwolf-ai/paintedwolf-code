@@ -367,20 +367,20 @@ func (m *Asks) sessionProjectID(ctx context.Context, sessionID string) string {
 // Return only the field identity; protected values never enter recovery facts.
 
 type Asks struct {
-	Runs            runstate.RunsRepository
-	SessionStore    Sessions
-	TranscriptStore Transcript
-	Vars            *runstate.Variables
-	Publication     *publication.Runs
-	Cards           *Cards
-	Artifacts       visual.Store
+	Runs                runstate.RunsRepository
+	SessionStore        Sessions
+	TranscriptStore     Transcript
+	Vars                *runstate.Variables
+	Publication         *publication.Runs
+	Cards               *Cards
+	Artifacts           visual.Store
 	RootSessionID       func(context.Context, string) string
 	SecretCapture       SecretCapture
 	SecretVariableCheck SecretVariableCheck
 	Approvals           AskApprovals
-	Feedback        *Feedback
-	OnToolAskOpened func(context.Context, string, string)
-	guards          sync.Map
+	Feedback            *Feedback
+	OnToolAskOpened     func(context.Context, string, string)
+	guards              sync.Map
 }
 
 func (m *Asks) Guard(sessionID string) *sync.Mutex {

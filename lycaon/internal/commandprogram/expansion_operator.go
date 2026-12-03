@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/secretmatch"
 	"mvdan.cc/sh/v3/expand"
 )
 
@@ -50,7 +49,7 @@ func (r *expansionRun) operated(ctx context.Context, part commandsurface.Paramet
 		}
 		return invalidValue(part.Span, part.Name+": "+message)
 	case "^", "^^", ",", ",,":
-		if secretmatch.ContainsReferenceToken(value) {
+		if containsSecretReferenceToken(value) {
 			return opaqueSecretError(part.Span, part.Name, "case")
 		}
 		size := caseSize(value, part.Operator)

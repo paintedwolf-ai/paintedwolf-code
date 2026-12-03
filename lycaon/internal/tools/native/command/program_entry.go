@@ -292,24 +292,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	sources := owners.sourceCapture()
-	ports := commandprogram.EvaluationPorts{
-		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
-		Publication: publication, Input: dispatcher.wrapInputRedirection(owners.Input, paths), Sources: sources,
-		DocumentUnresolvable: func(body string) bool {
-			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
-		},
-		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: r.Supervisor, run: run}, Predicates: commandprogram.PredicateRuntime{Patterns: commandprogram.NativePredicatePatterns{Memory: memory}},
-		Memory:         memory,
-		Clock:          r.clock(),
-		ResourceLimits: confineLimits{},
-		Environment:         run.baseEnv,
-		SecretBindings:      secretBindings,
-		SecretBindingLoader: secretBindingLoader,
-		CredentialEnvKey:    defaultCredentialEnvKey,
-		CredentialArgFlag: defaultCredentialArgFlag,
-		ScratchDir:        tc.Host.SessionScratchDir,
-		Streams:        commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr},
-	}
+	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, owners, paths, dispatcher, publication, sources, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
 	// Evaluation writes its effects privately. They are merged into the call
 	// when it returns; a detached program's later file edits go to Effects.
 	callTC := tc
@@ -325,7 +308,41 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
 		paths: paths, verification: verification, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
+}
 
+func buildProgramEvaluationPorts(
+	supervisor *ProgramSupervisor,
+	clock commandprogram.Clock,
+	run *programRun,
+	owners ProgramOwners,
+	paths *projectpaths.ProgramPaths,
+	dispatcher *ProgramDispatcher,
+	publication commandprogram.OutputPublication,
+	sources commandprogram.SourceCapture,
+	memory *toolcontract.ProgramMemory,
+	secretBindings map[string]string,
+	secretBindingLoader func() (map[string]string, error),
+	tc tools.ToolContext,
+	stdout, stderr io.Writer,
+) commandprogram.EvaluationPorts {
+	return commandprogram.EvaluationPorts{
+		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
+		Publication: publication, Input: dispatcher.wrapInputRedirection(owners.Input, paths), Sources: sources,
+		DocumentUnresolvable: func(body string) bool {
+			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
+		},
+		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run}, Predicates: commandprogram.PredicateRuntime{Patterns: commandprogram.NativePredicatePatterns{Memory: memory}},
+		Memory:              memory,
+		Clock:               clock,
+		ResourceLimits:      confineLimits{},
+		Environment:         run.baseEnv,
+		SecretBindings:      secretBindings,
+		SecretBindingLoader: secretBindingLoader,
+		CredentialEnvKey:    defaultCredentialEnvKey,
+		CredentialArgFlag:   defaultCredentialArgFlag,
+		ScratchDir:          tc.Host.SessionScratchDir,
+		Streams:             commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr},
+	}
 }
 
 var bundledCredentialInspector = sync.OnceValue(func() *secretmint.Inspector {

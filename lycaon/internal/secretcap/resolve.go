@@ -102,12 +102,6 @@ func ReferenceUseInSlots(value any, slots []string) ReferenceUse {
 	return referenceUseSelected(value, slots, false)
 }
 
-// ReferenceUseOutsideSlots identifies opaque references outside explicitly
-// declared native sinks. It shares the retained reference grammar and walker.
-func ReferenceUseOutsideSlots(value any, slots []string) ReferenceUse {
-	return referenceUseSelected(value, slots, true)
-}
-
 // FirstReferencePathOutsideSlots returns the first JSON pointer path outside
 // slots holding a complete or malformed reference token, along with the
 // aggregate ReferenceUse. When slots is empty, every value path is outside.

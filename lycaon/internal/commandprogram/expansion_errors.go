@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	codeLimitExceeded     = "COMMAND_LIMIT_EXCEEDED"
-	codeOperandInvalid    = "COMMAND_OPERAND_INVALID"
-	codeSyntaxUnsupported = "COMMAND_SYNTAX_UNSUPPORTED"
+	codeLimitExceeded       = "COMMAND_LIMIT_EXCEEDED"
+	codeOperandInvalid      = "COMMAND_OPERAND_INVALID"
+	codeSyntaxUnsupported   = "COMMAND_SYNTAX_UNSUPPORTED"
 	codeSecretOutsideSink   = "SECRET_REFERENCE_OUTSIDE_SINK"
 	codeSecretValueOpaque   = "SECRET_VALUE_OPAQUE"
 	codeSecretVariableUnset = "SECRET_VARIABLE_UNSET"
@@ -22,13 +22,13 @@ const (
 // Limit, Unit, Maximum and Observed describe an exceeded catalog ceiling.
 // The containing command never dispatches after one.
 type ExpansionError struct {
-	Code             string
-	Span             toolcontract.SourceSpan
-	Expected         string
-	Limit            string
-	Unit             string
-	Maximum          int64
-	Observed         int64
+	Code                   string
+	Span                   toolcontract.SourceSpan
+	Expected               string
+	Limit                  string
+	Unit                   string
+	Maximum                int64
+	Observed               int64
 	UnsignedObserved       uint64
 	Field                  string
 	SecretPlace            string

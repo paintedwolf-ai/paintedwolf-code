@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestSecretVariables_NamingShadowingLifetimeAndConcurrency(t *testing.T) {
+func TestSecretVariables_NamingAndShadowing(t *testing.T) {
 	service, _, _ := testService(t)
 	owner := testOwner(t, service)
 
@@ -108,6 +108,11 @@ func TestSecretVariables_NamingShadowingLifetimeAndConcurrency(t *testing.T) {
 			t.Fatalf("sibling chat must still see live project DB_PASS: %v", liveSibling)
 		}
 	})
+}
+
+func TestSecretVariables_ConcurrencyAndBaseEnv(t *testing.T) {
+	service, _, _ := testService(t)
+	owner := testOwner(t, service)
 
 	t.Run("concurrent_project_scope_creates_and_idempotent_replay", func(t *testing.T) {
 		const workers = 6

@@ -255,15 +255,9 @@ func buildReaderFacts(
 		host, rawCanRequest["command"], canGitRead, canGitCommit, canGitBisect, loadableHeld,
 	)
 
-	runnerSecretVariableTools := make([]string, 0, 2)
-	for _, tool := range offered {
-		if tool == "command" || tool == "verify" {
-			runnerSecretVariableTools = append(runnerSecretVariableTools, tool)
-		}
-	}
-	canNameSecretVariable := (offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]) && toolschema.SchemaAcceptsField(effectiveSchemas["ask_user"], "secret.variable")) ||
-		(offeredSet["secret_generate"] && toolschema.SchemaAcceptsField(effectiveSchemas["secret_generate"], "variable"))
-	secretProcessEnvAdmitted := len(runnerSecretVariableTools) > 0 && command.externalExec
+	runnerSecretVariableTools, canNameSecretVariable, secretProcessEnvAdmitted := secretVariableReaderFacts(
+		offered, offeredSet, effectiveSchemas, command.externalExec,
+	)
 
 	f := ReaderFacts{
 		CanAnyGitRead:                 canAnyGitRead,
@@ -353,6 +347,24 @@ func buildReaderFacts(
 		return nil, nil, err
 	}
 	return f.Map(), effectiveSchemas, nil
+}
+
+func secretVariableReaderFacts(
+	offered []string,
+	offeredSet map[string]bool,
+	effectiveSchemas map[string]map[string]any,
+	externalExec bool,
+) ([]string, bool, bool) {
+	runnerSecretVariableTools := make([]string, 0, 2)
+	for _, tool := range offered {
+		if tool == "command" || tool == "verify" {
+			runnerSecretVariableTools = append(runnerSecretVariableTools, tool)
+		}
+	}
+	canNameSecretVariable := (offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]) && toolschema.SchemaAcceptsField(effectiveSchemas["ask_user"], "secret.variable")) ||
+		(offeredSet["secret_generate"] && toolschema.SchemaAcceptsField(effectiveSchemas["secret_generate"], "variable"))
+	secretProcessEnvAdmitted := len(runnerSecretVariableTools) > 0 && externalExec
+	return runnerSecretVariableTools, canNameSecretVariable, secretProcessEnvAdmitted
 }
 
 func populateReaderFamilyMaps(

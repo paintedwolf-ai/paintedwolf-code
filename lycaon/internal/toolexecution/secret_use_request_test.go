@@ -73,7 +73,8 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 	if dynCredReject.Data["secret_use_origin_example"] != "http://127.0.0.1:3000" {
 		t.Fatalf("dynamic cred option origin example = %v, want http://127.0.0.1:3000", dynCredReject.Data["secret_use_origin_example"])
 	}
-	// URLs mentioned only in comments, echo messages, or mixed with unresolved/multiple targets must not become the origin example.
+	// URLs in comments, echo output, or mixed with unresolved/multiple targets
+	// must not become the origin example.
 	for _, cmd := range []string{
 		"# http://comment.example:3000\necho http://log.example:3000 && TOKEN='" + reference + "' ./app",
 		"curl -s -u admin:" + reference + " http://127.0.0.1:3000/ && curl -s http://127.0.0.1:4000/",

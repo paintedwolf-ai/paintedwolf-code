@@ -45,18 +45,6 @@ func init() {
 	}
 }
 
-// IsDeclaredFact reports whether name (with or without paintedwolf. prefix) is
-// declared in the OAR catalogue or copy-only occurrence slots.
-func IsDeclaredFact(name string) bool {
-	found := false
-	eachDeclaredFact(func(d factDecl) {
-		if d.name == name || publishedName(d.name, d.tier) == name {
-			found = true
-		}
-	})
-	return found
-}
-
 // eachDeclaredFact visits catalogue facts and copy-only occurrence slots
 // ([OAR-FACT-9], [OAR-FACT-2]).
 func eachDeclaredFact(fn func(factDecl)) {

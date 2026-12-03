@@ -14,10 +14,6 @@ import (
 // Native reference sinks are explicit immutable operation metadata. The retained
 // structured interface's nil-slot whole-argument convention does not make an
 // executable name, embedded program or computed destination a disclosure sink.
-func validateNativeSecretSlots(contract toolcontract.Contract, args map[string]any) error {
-	return validateNativeSecretSlotsDetailed(toolcontract.OperationFacts{Contract: contract}, nil, args)
-}
-
 func validateNativeSecretSlotsDetailed(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview, args map[string]any) error {
 	if !facts.Contract.AcceptsSecretReferences() {
 		return nil
