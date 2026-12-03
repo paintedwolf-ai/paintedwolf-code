@@ -42,9 +42,10 @@ components:
       additionalProperties: false
       description: >-
         What the sender had in view when this prompt opened a turn, across
-        their visible windows, most recently focused first. Recorded only when
-        it differs from the last view still in the agent's history; empty lists
-        and no folder or search mean nothing was in view.
+        their visible windows, most recently focused first. The agent is told
+        it only when it differs from the view before it in the agent's history.
+        Empty lists and no folder or search mean nothing was in view; that is
+        recorded only to end an earlier view.
       properties:
         editors:
           type: array
@@ -124,6 +125,10 @@ components:
         root_id:
           type: string
           format: uuid
+        file_id:
+          type: string
+          format: uuid
+          description: Opens a file beyond every attached folder, which its path alone cannot.
         path:
           type: string
           minLength: 1

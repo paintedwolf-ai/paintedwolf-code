@@ -9,4 +9,4 @@ when: 'true'
 invariants:
   trigger_class: assembly_inject
   fires_in:
-  - coordinator assembly before a prompt that recorded what its sender had in view
+  - coordinator assembly before a prompt whose recorded view differs from the one before it

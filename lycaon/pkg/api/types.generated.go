@@ -9869,7 +9869,7 @@ type VersionComparisonSource struct {
 	VersionID string `json:"version_id"`
 }
 
-// ViewContext What the sender had in view when this prompt opened a turn, across their visible windows, most recently focused first. Recorded only when it differs from the last view still in the agent's history; empty lists and no folder or search mean nothing was in view.
+// ViewContext What the sender had in view when this prompt opened a turn, across their visible windows, most recently focused first. The agent is told it only when it differs from the view before it in the agent's history. Empty lists and no folder or search mean nothing was in view; that is recorded only to end an earlier view.
 type ViewContext struct {
 	// Files shown in a visible editor, with that editor's selection.
 	Editors []ViewEditor `json:"editors"`
@@ -9883,7 +9883,9 @@ type ViewContext struct {
 
 // ViewEditor
 type ViewEditor struct {
-	RootID      string         `json:"root_id"`
+	RootID string `json:"root_id"`
+	// Opens a file beyond every attached folder, which its path alone cannot.
+	FileID      string         `json:"file_id,omitempty"`
 	Path        string         `json:"path"`
 	DisplayPath string         `json:"display_path"`
 	Unsaved     bool           `json:"unsaved"`
