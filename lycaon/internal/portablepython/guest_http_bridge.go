@@ -141,8 +141,8 @@ func (f *httpBridgeFile) Write(p []byte) (int, experimentalsys.Errno) {
 	if f.executed {
 		return 0, experimentalsys.EINVAL
 	}
-	if f.reqBuf.Len()+len(p) > maxBridgeRequestBytes {
-		return 0, experimentalsys.EINVAL
+	if len(p) > maxBridgeRequestBytes-f.reqBuf.Len() {
+		return 0, f.stopBridge("Prepared HTTP request exceeds the bridge frame limit")
 	}
 	f.reqBuf.Write(p)
 	return len(p), 0
