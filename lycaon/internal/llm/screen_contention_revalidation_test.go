@@ -646,169 +646,174 @@ func TestRecheckAtHeadBusyIndexDoesNotHoldLane(t *testing.T) {
 }
 
 func TestRecheckAtHeadPreservesOrderWithCurrentIndex(t *testing.T) {
-	t.Run("arrival order for three waiters", func(t *testing.T) {
-		idx := newFakeCredentialIndex()
-		screen := newObservingRevalidatingScreen(t, idx)
+	t.Run("arrival order for three waiters", testRecheckAtHeadArrivalOrder)
+	t.Run("foreground waiter after background waiters pins class order", testRecheckAtHeadForegroundPriority)
+}
 
-		holdEntered := make(chan struct{})
-		releaseHold := make(chan struct{})
-		var holdOnce sync.Once
-		var orderMu sync.Mutex
-		var order []string
+func testRecheckAtHeadArrivalOrder(t *testing.T) {
+	t.Helper()
+	idx := newFakeCredentialIndex()
+	screen := newObservingRevalidatingScreen(t, idx)
 
-		provider := &concurrencyTrackingProvider{
-			id:           "ollama",
-			singleFlight: true,
-			onCall: func(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-				tag := requestTag(req)
-				orderMu.Lock()
-				order = append(order, tag)
-				orderMu.Unlock()
-				if tag == "hold" {
-					holdOnce.Do(func() {
-						close(holdEntered)
-						<-releaseHold
-					})
-				}
-				return okStream(), nil
-			},
-		}
+	holdEntered := make(chan struct{})
+	releaseHold := make(chan struct{})
+	var holdOnce sync.Once
+	var orderMu sync.Mutex
+	var order []string
 
-		reg := newScreenTestRegistry(t, screen, provider)
-		plane := NewUtilityPlane()
-		policy := newPolicyFixture(t, ModelPolicy{Lite: ModelRef{ProviderID: "ollama", Model: "m"}})
-		capKey := modelcall.CapacityKey(provider)
-		sum := &RegistrySummarizer{Registry: reg, Policy: policy, Plane: plane, Scope: SettingsScopeGlobal, ProjectID: "proj-1", Class: UtilityClassRequested}
+	provider := &concurrencyTrackingProvider{
+		id:           "ollama",
+		singleFlight: true,
+		onCall: func(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+			tag := requestTag(req)
+			orderMu.Lock()
+			order = append(order, tag)
+			orderMu.Unlock()
+			if tag == "hold" {
+				holdOnce.Do(func() {
+					close(holdEntered)
+					<-releaseHold
+				})
+			}
+			return okStream(), nil
+		},
+	}
 
-		var wg sync.WaitGroup
+	reg := newScreenTestRegistry(t, screen, provider)
+	plane := NewUtilityPlane()
+	policy := newPolicyFixture(t, ModelPolicy{Lite: ModelRef{ProviderID: "ollama", Model: "m"}})
+	capKey := modelcall.CapacityKey(provider)
+	sum := &RegistrySummarizer{Registry: reg, Policy: policy, Plane: plane, Scope: SettingsScopeGlobal, ProjectID: "proj-1", Class: UtilityClassRequested}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, err := sum.SummarizeRequired(t.Context(), "sys", "tag:hold", 32)
+		testutil.FailErr(t, "hold", err)
+	}()
+	<-holdEntered
+
+	for i, tag := range []string{"w1", "w2", "w3"} {
 		wg.Add(1)
-		go func() {
+		go func(tag string) {
 			defer wg.Done()
-			_, err := sum.SummarizeRequired(t.Context(), "sys", "tag:hold", 32)
-			testutil.FailErr(t, "hold", err)
-		}()
-		<-holdEntered
+			_, err := sum.SummarizeRequired(t.Context(), "sys", "tag:"+tag, 32)
+			testutil.FailErr(t, tag, err)
+		}(tag)
+		waitForBackgroundQueueLen(t, plane.lanes, capKey, i+1)
+	}
 
-		for i, tag := range []string{"w1", "w2", "w3"} {
-			wg.Add(1)
-			go func(tag string) {
-				defer wg.Done()
-				_, err := sum.SummarizeRequired(t.Context(), "sys", "tag:"+tag, 32)
-				testutil.FailErr(t, tag, err)
-			}(tag)
-			waitForBackgroundQueueLen(t, plane.lanes, capKey, i+1)
+	close(releaseHold)
+	wg.Wait()
+
+	orderMu.Lock()
+	gotOrder := slices.Clone(order)
+	orderMu.Unlock()
+	if !slices.Equal(gotOrder, []string{"hold", "w1", "w2", "w3"}) {
+		t.Fatalf("dispatch order = %v, want [hold w1 w2 w3]", gotOrder)
+	}
+	for _, tag := range []string{"w1", "w2", "w3"} {
+		if got := screen.screenCount(tag); got != 1 {
+			t.Fatalf("%s screen count = %d, want 1", tag, got)
 		}
-
-		close(releaseHold)
-		wg.Wait()
-
-		orderMu.Lock()
-		gotOrder := slices.Clone(order)
-		orderMu.Unlock()
-		if !slices.Equal(gotOrder, []string{"hold", "w1", "w2", "w3"}) {
-			t.Fatalf("dispatch order = %v, want [hold w1 w2 w3]", gotOrder)
+		if hist := screen.freshnessHistory(tag); !slices.Equal(hist, []BasisFreshness{BasisUnchanged}) {
+			t.Fatalf("%s freshness history = %v, want [%v]", tag, hist, BasisUnchanged)
 		}
-		for _, tag := range []string{"w1", "w2", "w3"} {
-			if got := screen.screenCount(tag); got != 1 {
-				t.Fatalf("%s screen count = %d, want 1", tag, got)
+	}
+	if got := idx.headWaitCalls.Load(); got != 0 {
+		t.Fatalf("waiting calls made from head = %d, want 0", got)
+	}
+}
+
+func testRecheckAtHeadForegroundPriority(t *testing.T) {
+	t.Helper()
+	idx := newFakeCredentialIndex()
+	screen := newObservingRevalidatingScreen(t, idx)
+
+	holdEntered := make(chan struct{})
+	releaseHold := make(chan struct{})
+	var holdOnce sync.Once
+	var orderMu sync.Mutex
+	var order []string
+
+	provider := &concurrencyTrackingProvider{
+		id:           "ollama",
+		singleFlight: true,
+		onCall: func(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+			tag := requestTag(req)
+			orderMu.Lock()
+			order = append(order, tag)
+			orderMu.Unlock()
+			if tag == "hold" {
+				holdOnce.Do(func() {
+					close(holdEntered)
+					<-releaseHold
+				})
 			}
-			if hist := screen.freshnessHistory(tag); !slices.Equal(hist, []BasisFreshness{BasisUnchanged}) {
-				t.Fatalf("%s freshness history = %v, want [%v]", tag, hist, BasisUnchanged)
-			}
-		}
-		if got := idx.headWaitCalls.Load(); got != 0 {
-			t.Fatalf("waiting calls made from head = %d, want 0", got)
-		}
+			return okStream(), nil
+		},
+	}
+
+	reg := newScreenTestRegistry(t, screen, provider)
+	plane := NewUtilityPlane()
+	policy := newPolicyFixture(t, ModelPolicy{
+		Lite:        ModelRef{ProviderID: "ollama", Model: "m"},
+		Coordinator: ModelRef{ProviderID: "ollama", Model: "m"},
+	})
+	capKey := modelcall.CapacityKey(provider)
+	sum := &RegistrySummarizer{Registry: reg, Policy: policy, Plane: plane, Scope: SettingsScopeGlobal, ProjectID: "proj-bg", Class: UtilityClassRequested}
+	fgClient := NewRoutingClient(reg, nil, nil, plane, nil, nil, func(context.Context) (*ModelSelection, error) {
+		return &ModelSelection{ProviderID: "ollama", Model: "m"}, nil
 	})
 
-	t.Run("foreground waiter after background waiters pins class order", func(t *testing.T) {
-		idx := newFakeCredentialIndex()
-		screen := newObservingRevalidatingScreen(t, idx)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, err := sum.SummarizeRequired(t.Context(), "sys", "tag:hold", 32)
+		testutil.FailErr(t, "hold", err)
+	}()
+	<-holdEntered
 
-		holdEntered := make(chan struct{})
-		releaseHold := make(chan struct{})
-		var holdOnce sync.Once
-		var orderMu sync.Mutex
-		var order []string
-
-		provider := &concurrencyTrackingProvider{
-			id:           "ollama",
-			singleFlight: true,
-			onCall: func(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-				tag := requestTag(req)
-				orderMu.Lock()
-				order = append(order, tag)
-				orderMu.Unlock()
-				if tag == "hold" {
-					holdOnce.Do(func() {
-						close(holdEntered)
-						<-releaseHold
-					})
-				}
-				return okStream(), nil
-			},
-		}
-
-		reg := newScreenTestRegistry(t, screen, provider)
-		plane := NewUtilityPlane()
-		policy := newPolicyFixture(t, ModelPolicy{
-			Lite:        ModelRef{ProviderID: "ollama", Model: "m"},
-			Coordinator: ModelRef{ProviderID: "ollama", Model: "m"},
-		})
-		capKey := modelcall.CapacityKey(provider)
-		sum := &RegistrySummarizer{Registry: reg, Policy: policy, Plane: plane, Scope: SettingsScopeGlobal, ProjectID: "proj-bg", Class: UtilityClassRequested}
-		fgClient := NewRoutingClient(reg, nil, nil, plane, nil, nil, func(context.Context) (*ModelSelection, error) {
-			return &ModelSelection{ProviderID: "ollama", Model: "m"}, nil
-		})
-
-		var wg sync.WaitGroup
+	for i, tag := range []string{"w1", "w2"} {
 		wg.Add(1)
-		go func() {
+		go func(tag string) {
 			defer wg.Done()
-			_, err := sum.SummarizeRequired(t.Context(), "sys", "tag:hold", 32)
-			testutil.FailErr(t, "hold", err)
-		}()
-		<-holdEntered
+			_, err := sum.SummarizeRequired(t.Context(), "sys", "tag:"+tag, 32)
+			testutil.FailErr(t, tag, err)
+		}(tag)
+		waitForBackgroundQueueLen(t, plane.lanes, capKey, i+1)
+	}
 
-		for i, tag := range []string{"w1", "w2"} {
-			wg.Add(1)
-			go func(tag string) {
-				defer wg.Done()
-				_, err := sum.SummarizeRequired(t.Context(), "sys", "tag:"+tag, 32)
-				testutil.FailErr(t, tag, err)
-			}(tag)
-			waitForBackgroundQueueLen(t, plane.lanes, capKey, i+1)
-		}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: "fg-sess", ProjectID: "proj-fg"})
+		_, err := fgClient.Complete(ctx, modelcall.CompletionRequest{
+			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "tag:fg"}},
+		})
+		testutil.FailErr(t, "fg", err)
+	}()
+	awaitForegroundWaiter(t, plane.lanes, capKey)
 
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: "fg-sess", ProjectID: "proj-fg"})
-			_, err := fgClient.Complete(ctx, modelcall.CompletionRequest{
-				Messages: []api.Message{{Role: api.MessageRoleUser, Content: "tag:fg"}},
-			})
-			testutil.FailErr(t, "fg", err)
-		}()
-		awaitForegroundWaiter(t, plane.lanes, capKey)
+	close(releaseHold)
+	wg.Wait()
 
-		close(releaseHold)
-		wg.Wait()
-
-		orderMu.Lock()
-		gotOrder := slices.Clone(order)
-		orderMu.Unlock()
-		if !slices.Equal(gotOrder, []string{"hold", "fg", "w1", "w2"}) {
-			t.Fatalf("dispatch order = %v, want [hold fg w1 w2]", gotOrder)
+	orderMu.Lock()
+	gotOrder := slices.Clone(order)
+	orderMu.Unlock()
+	if !slices.Equal(gotOrder, []string{"hold", "fg", "w1", "w2"}) {
+		t.Fatalf("dispatch order = %v, want [hold fg w1 w2]", gotOrder)
+	}
+	for _, tag := range []string{"fg", "w1", "w2"} {
+		if got := screen.screenCount(tag); got != 1 {
+			t.Fatalf("%s screen count = %d, want 1", tag, got)
 		}
-		for _, tag := range []string{"fg", "w1", "w2"} {
-			if got := screen.screenCount(tag); got != 1 {
-				t.Fatalf("%s screen count = %d, want 1", tag, got)
-			}
-		}
-		if got := idx.headWaitCalls.Load(); got != 0 {
-			t.Fatalf("waiting calls made from head = %d, want 0", got)
-		}
-	})
+	}
+	if got := idx.headWaitCalls.Load(); got != 0 {
+		t.Fatalf("waiting calls made from head = %d, want 0", got)
+	}
 }
 
 func TestRecheckAtHeadLateArrivalDoesNotPassReadyWaiter(t *testing.T) {
