@@ -126,7 +126,7 @@ jobs:
             elif ($passed | unique | length) < $plan.minimum_outcomes then error("Too few passing test cases")
             elif any(.[]; .Test and .Action == "skip") then error("A selected test skipped")
             else true end
-          ' "$PW_ARTIFACT_ROOT"/verification/*/stage-*-go.json
+          ' "$PW_ARTIFACT_ROOT/last-run/go-test.json"
 
       - name: Portable Python native runtime and protected effects
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
