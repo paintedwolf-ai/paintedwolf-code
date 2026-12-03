@@ -19,6 +19,12 @@ const (
 // DirectoryName is the private configuration subdirectory for sandbox marks.
 const DirectoryName = "sandbox-marks"
 
+// Owner identifies the project and chat that owns a live launch mark.
+type Owner struct {
+	ProjectID string
+	ChatID    string
+}
+
 // Launch names one command's independent sandbox mark.
 type Launch struct{ dir string }
 
@@ -31,10 +37,14 @@ func (m Launch) Path() string {
 }
 
 // Remove releases the marker after its launch has settled.
-func (m Launch) Remove() { removeMarker(m.dir) }
+func (m Launch) Remove() {
+	unregisterMarkDir(m.dir)
+	removeMarker(m.dir)
+}
 
 // Remove deletes a mark's markers once nothing can run under them.
 func Remove(dir string) {
+	unregisterMarkDir(dir)
 	if removeMarker(dir) {
 		// The shared parent goes only once no other marks remain in it.
 		_ = os.Remove(filepath.Dir(dir))

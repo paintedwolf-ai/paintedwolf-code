@@ -201,6 +201,11 @@ type Confinement struct {
 }
 
 type actionBinding struct {
+	// OwnSockets are Unix sockets served by live processes of the requesting chat
+	// whose folder is covered by session scratch or a current write grant. They
+	// are populated by the macOS adapter during BindAction and kept separate from
+	// SocketGrants so MaxSocketGrants counts only reviewed grants.
+	OwnSockets []OwnSocket
 	// socketEndpoints are compiled from retained action authority, never input.
 	socketEndpoints map[string]string
 	// lineage is the live descendant handle; BindAction opens it.
@@ -215,6 +220,13 @@ type actionBinding struct {
 type sessionSocketOwner struct {
 	projectID string
 	chatID    string
+}
+
+// OwnSocket is a Unix socket served by a live process under the requesting
+// chat's launch marks, reachable by reference without review.
+type OwnSocket struct {
+	Path    string
+	Binding socketref.Binding
 }
 
 // DefaultConfinement builds the boundary for a valid rooted request.
@@ -349,6 +361,11 @@ func renderSeatbeltProfile(c Confinement) (string, error) {
 		for _, grant := range c.SocketGrants {
 			if c.socketEndpoints[socketEndpointKey(grant.Binding, "unix")] == "" || c.socketEndpoints[socketEndpointKey(grant.Binding, "unixgram")] == "" {
 				return "", &SocketResolveError{Code: SocketResolveChanged, Path: grant.ApprovedPath, Err: socketref.ErrUnbound}
+			}
+		}
+		for _, own := range c.OwnSockets {
+			if own.Binding.Mode() != socketref.RetainedObject || c.socketEndpoints[socketEndpointKey(own.Binding, "unix")] == "" || c.socketEndpoints[socketEndpointKey(own.Binding, "unixgram")] == "" {
+				return "", &SocketResolveError{Code: SocketResolveChanged, Path: own.Path, Err: socketref.ErrUnbound}
 			}
 		}
 	} else if err := validateSocketRealization(c.SocketGrants, socketref.KernelPathname); err != nil {

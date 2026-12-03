@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 const (
@@ -370,14 +372,15 @@ func newRefusalNonce() string {
 
 type refusalFeed struct {
 	// reports counts launch report pipes still open.
-	reports   sync.WaitGroup
-	mu        sync.Mutex
-	rules     FilesystemRules
-	witness   RefusalWitness
-	refusals  []SandboxRefusal
-	keys      map[refusalIdentity]int
-	omitted   int
-	listeners []func()
+	reports    sync.WaitGroup
+	mu         sync.Mutex
+	rules      FilesystemRules
+	ownSockets map[string]string
+	witness    RefusalWitness
+	refusals   []SandboxRefusal
+	keys       map[refusalIdentity]int
+	omitted    int
+	listeners  []func()
 	// lineage is the action's descendant lineage, once bound.
 	lineage string
 }
@@ -385,6 +388,7 @@ type refusalFeed struct {
 type refusalIdentity struct {
 	operation, target string
 	createsDirectory  bool
+	peerRefusal       socketref.PeerRefusalReason
 }
 
 // record folds one report into the feed; listeners hear each new refusal.
@@ -393,7 +397,7 @@ func (f *refusalFeed) record(k kernelRefusal) {
 		return
 	}
 	createsDirectory := k.CreatesDirectory && k.Operation == fileWriteCreateOperation
-	key := refusalIdentity{k.Operation, k.Target, createsDirectory}
+	key := refusalIdentity{operation: k.Operation, target: k.Target, createsDirectory: createsDirectory}
 	f.mu.Lock()
 	if i, seen := f.keys[key]; seen {
 		if i >= 0 {
@@ -415,6 +419,18 @@ func (f *refusalFeed) record(k kernelRefusal) {
 	refusal.CreatesDirectory = createsDirectory
 	if refusal.ReviewsDirectoryCreation() {
 		refusal.Grant = refusal.Target
+	}
+	if refusal.Recovery == RecoverSocketPath && !k.Truncated && len(f.ownSockets) > 0 {
+		ref, ok := f.ownSockets[k.Target]
+		if !ok {
+			if canonical := fspath.CanonicalPath(k.Target); canonical != "" {
+				ref, ok = f.ownSockets[canonical]
+			}
+		}
+		if ok {
+			refusal.OwnSocketReferenceAvailable = true
+			refusal.OwnSocketReference = ref
+		}
 	}
 	f.keys[key] = len(f.refusals)
 	f.refusals = append(f.refusals, refusal)

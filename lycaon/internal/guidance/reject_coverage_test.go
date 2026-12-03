@@ -95,7 +95,12 @@ func TestEveryRejectCodeHasScenario(t *testing.T) {
 
 				// Bound endpoint references are literal command syntax.
 				facts := oarcopy.FactsFromData(vars)
-				for _, key := range []string{"paintedwolf.socket_path_references", "paintedwolf.socket_url_references"} {
+				for _, key := range []string{
+					"paintedwolf.socket_path_references",
+					"paintedwolf.socket_url_references",
+					"paintedwolf.own_socket_path_references",
+					"paintedwolf.own_socket_url_references",
+				} {
 					if refs, ok := facts[key].(string); ok && refs != "" {
 						raw = strings.ReplaceAll(raw, refs, "socket-reference")
 					}

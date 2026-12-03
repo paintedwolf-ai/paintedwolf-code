@@ -170,6 +170,11 @@ type RefusalsFacts struct {
 	RefusedTerminalReadPaths    []string
 	RefusedTerminalWritePaths   []string
 	RefusedSocketPaths          []string
+	// RefusedOwnSocketPaths are chat-owned sockets refused by raw path that are
+	// reachable by reference without review.
+	RefusedOwnSocketPaths       []string
+	OwnSocketReferences         []string
+	OwnSocketReferenceAvailable bool
 	// RefusedSocketHostResources are available resources whose local service a refused socket is.
 	RefusedSocketHostResources []string
 	RefusedConnectPorts        []string
