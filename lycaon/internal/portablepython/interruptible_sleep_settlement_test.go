@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
-func TestGuestSleepDeadlineDiscardsStagedWrite(t *testing.T) {
+func TestCPythonWASISleepDeadlineDiscardsStagedWrite(t *testing.T) {
 	image, engine := requireLiveNativeEngineEnv(t)
 	for _, backend := range []pythonruntime.BackendKind{pythonruntime.BackendWazeroCompiler, pythonruntime.BackendNativeAOT} {
 		t.Run(string(backend), func(t *testing.T) {
