@@ -134,7 +134,7 @@
     "test:wiring": {
       "named_selectors": {
         "portable-python-native-http": {
-          "minimum_outcomes": 87,
+          "minimum_outcomes": 89,
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestNativeGuestAdmissionCountsSameOriginReplay",

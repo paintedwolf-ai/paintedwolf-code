@@ -1,0 +1,180 @@
+package commands
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testsetup/dns"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
+)
+
+// The fixture serves the reviewed destination inside the proxy, without an
+// external connection. This exercises the public route on private CI subnets.
+func firstContactProxy(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	isFixtureHost := func(host string) bool {
+		return host == "first.python.invalid" || host == "second.python.invalid" || host == "curl.python.invalid"
+	}
+	const address = "93.184.216.34"
+	hits := new(atomic.Int32)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != address+":80" {
+			t.Error("unexpected fixture proxy destination")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+			t.Error(err)
+			return
+		}
+		request, err := http.ReadRequest(rw.Reader)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = request.Body.Close() }()
+		if request.Method != http.MethodGet || !isFixtureHost(request.Host) {
+			t.Error("unexpected request in fixture tunnel")
+			return
+		}
+		hits.Add(1)
+		_, err = io.WriteString(conn, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+		if err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(proxy.Close)
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("NO_PROXY", "localhost,127.0.0.1,::1")
+	dns.Install(t, func(name string) []netip.Addr {
+		if isFixtureHost(name) {
+			return []netip.Addr{netip.MustParseAddr(address)}
+		}
+		return nil
+	})
+	return hits
+}
+
+func firstContactReceiver(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	addresses, err := net.InterfaceAddrs()
+	testutil.FailErr(t, "enumerate local addresses", err)
+	var endpoint net.Listener
+	for _, addr := range addresses {
+		ip, _, err := net.ParseCIDR(addr.String())
+		if err != nil || ip.To4() == nil || !ip.IsGlobalUnicast() {
+			continue
+		}
+		endpoint, err = net.Listen("tcp4", net.JoinHostPort(ip.String(), "0"))
+		testutil.FailErr(t, "bind local first-contact receiver", err)
+		break
+	}
+	if endpoint == nil {
+		t.Fatal("native first-contact qualification requires a non-loopback IPv4 interface, as provided by the hosted runners")
+	}
+	requests := new(atomic.Int32)
+	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(http.StatusNoContent) }))
+	testutil.FailErr(t, "release default test listener", receiver.Listener.Close())
+	receiver.Listener = endpoint
+	receiver.Start()
+	t.Cleanup(receiver.Close)
+	return receiver, requests
+}
+
+func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	receiver, requests := firstContactReceiver(t)
+	const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{receiver.URL + "/first"}}}}
+	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
+	cards := promptAnsweringCards(t, session, "review this first contact", "decline")
+	plan := cards[0].ToolApproval.Plan
+	if plan.Presentation.Tool != "python" || plan.Presentation.Command != "Python HTTP GET" || !strings.Contains(cardText(t, cards[0]), receiver.Listener.Addr().(*net.TCPAddr).IP.String()) {
+		t.Fatalf("first contact presentation: tool=%q command=%q", plan.Presentation.Tool, plan.Presentation.Command)
+	}
+	response := lastPythonResponse(t, run)
+	if response.Stop == nil || response.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || response.Stdout != "" || requests.Load() != 0 {
+		t.Fatal("first contact decline did not terminate the Python call once")
+	}
+}
+
+func TestPythonStrictFirstContactOncePerCall(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	hits := firstContactProxy(t)
+	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
+	call := func(host string, want int32, answers ...string) {
+		t.Helper()
+		code := fmt.Sprintf("import requests\nfor _ in range(3):\n assert requests.get(%q).status_code == 204", "http://"+host)
+		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Tool: "python", Args: map[string]any{"code": code}})
+		promptAnsweringCards(t, session, fmt.Sprintf("make the next three requests to %s", host), answers...)
+		res := lastPythonResponse(t, run)
+		if !res.CleanCompletion || res.ExitCode != 0 || hits.Load() != want {
+			t.Fatalf("exit=%d requests=%d want=%d", res.ExitCode, hits.Load(), want)
+		}
+	}
+	const once = "approve_current_action"
+	call("first.python.invalid", 3, once)
+	// A reviewed first contact is familiar to the next call in this chat.
+	call("first.python.invalid", 6)
+	call("second.python.invalid", 9, once)
+	// A host rule continues to require a decision for every new action.
+	t.Cleanup(confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleResult {
+		if host == "first.python.invalid" {
+			return confine.EgressRuleResult{Effect: confine.EgressRuleAsk, Pattern: host}
+		}
+		return confine.EgressRuleResult{}
+	}))
+	call("first.python.invalid", 12, once)
+	call("first.python.invalid", 15, once)
+	// Native curl reaches a new host under the same posture and proxy fixture.
+	for i := 0; i < 2; i++ {
+		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: "curl -s http://curl.python.invalid"})
+		var answers []string
+		if i == 0 {
+			answers = []string{once}
+		}
+		promptAnsweringCards(t, session, "make the next native request", answers...)
+		if hits.Load() != int32(16+i) {
+			t.Fatalf("native curl call %d receiver requests=%d", i+1, hits.Load())
+		}
+	}
+}
+
+func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	receiver, hits := firstContactReceiver(t)
+	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
+	code := fmt.Sprintf("import requests\nrequests.get(%q, headers={'Host':'virtual.example'})", receiver.URL)
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -H 'Host: virtual.example' " + receiver.URL}}
+	cards := promptReviewingCards(t, session, "decline the route for Python and curl", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
+	res := lastPythonResponse(t, run)
+	curl := run.outcomes(t)
+	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(cards) == 0 || len(curl) != 1 || curl[0].stopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
+		t.Fatalf("declined route: Python stop=%v curl=%v receiver requests=%d", res.Stop, curl, hits.Load())
+	}
+}
