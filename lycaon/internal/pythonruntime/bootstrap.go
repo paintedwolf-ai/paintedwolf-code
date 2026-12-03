@@ -413,6 +413,8 @@ def _pw_bootstrap():
             owner_file = getattr(owner, "__file__", None)
             if not owner_file or os.path.commonpath((pkg_mount, os.path.realpath(owner_file))) != pkg_mount:
                 raise ImportError("console script callable is outside bundled packages")
+            # Resolve and verify the bundled entry before making project imports available.
+            sys.path[:] = [cwd] + base_path
             raise SystemExit(entry())
     except SystemExit as exc:
         if exc.code is not None and exc.code != 0:

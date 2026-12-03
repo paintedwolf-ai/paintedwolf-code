@@ -63,3 +63,35 @@ func TestPythonBundledPytestConsoleScript(t *testing.T) {
 		t.Fatalf("pytest console script exited %d, clean=%t", out.ExitCode, out.CleanCompletion)
 	}
 }
+
+func TestPythonPytestImportsWorkspacePackage(t *testing.T) {
+	host := newProgramHost(t)
+	stagedConsoleService(t, host)
+	for _, tc := range []struct{ name, path, localModule string }{
+		{"nested", "tests/test_pkg.py", ""},
+		{"root", "test_pkg.py", ""},
+		{"workspace_pytest_module", "tests/test_pkg.py", "pytest.py"},
+		{"workspace_pytest_package", "tests/test_pkg.py", "_pytest/__init__.py"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := host.program(t, "pytest -q", "")
+			files := map[string]string{"pkg/__init__.py": "answer = 42\n", tc.path: "import pkg\n\ndef test_answer():\n    assert pkg.answer == 42\n"}
+			if tc.localModule != "" {
+				files[tc.localModule] = "# Project-local module.\n"
+			}
+			for name, body := range files {
+				path := filepath.Join(session.dir, name)
+				testutil.FailErr(t, "create package directory", os.MkdirAll(filepath.Dir(path), 0700))
+				testutil.FailErr(t, "seed workspace", os.WriteFile(path, []byte(body), 0600))
+			}
+			testutil.FailErr(t, "run pytest command", session.prompt(t.Context()))
+			out := session.outcome(t, "program-1")
+			passed := strings.Contains(out.Stdout, "1 passed")
+			missing := strings.Contains(out.Stdout+out.Stderr, "No module named 'pkg'")
+			t.Logf("PYTEST_IMPORT status=%d passed=%t missing_project_package=%t", out.Status, passed, missing)
+			if out.Status != 0 || !passed {
+				t.Error("pytest did not collect and run the workspace package test")
+			}
+		})
+	}
+}
