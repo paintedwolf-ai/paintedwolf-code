@@ -277,8 +277,8 @@ func httpStop(id string, err error) pythonruntime.TerminalStop {
 		}
 		if reject.Code == "TOOL_ARGS_INVALID" {
 			stop.Reason = "The prepared request failed native HTTP argument validation"
-			if reject.HTTPBodyError != nil {
-				stop.Reason = reject.HTTPBodyError.Error()
+			if facts.Body != nil {
+				stop.Reason = facts.Body.Error()
 			}
 		}
 	} else if errors.Is(err, context.Canceled) {

@@ -349,9 +349,14 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		listener:    listenerFact}, nil
 }
 
+// ResponseSettlementError reports a local failure processing a completed response.
+type ResponseSettlementError struct{ *outboundhttp.ExchangeError }
+
+func (e *ResponseSettlementError) Unwrap() error { return e.ExchangeError }
+
 func afterResponse(resp outboundhttp.Response, err error) error {
 	hops := len(resp.Redirects) + 1
-	return &outboundhttp.ExchangeError{RequestsStarted: hops, ResponsesReceived: hops, LastStatus: resp.Status, Err: err}
+	return &ResponseSettlementError{&outboundhttp.ExchangeError{RequestsStarted: hops, ResponsesReceived: hops, LastStatus: resp.Status, Err: err}}
 }
 
 // parseRequestSpec validates declared fields before screening or transport.
