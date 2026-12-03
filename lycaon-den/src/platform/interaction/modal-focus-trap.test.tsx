@@ -429,4 +429,97 @@ describe("modal focus traps", () => {
       expect(document.activeElement).toBe(trigger);
     }
   });
+
+  it("updates background inertness when an explicit inertTarget changes while the modal stays open", async () => {
+    const [open, setOpen] = createSignal(false);
+    const [activeBg, setActiveBg] = createSignal<"a" | "b">("a");
+
+    function Harness() {
+      let bgA: HTMLDivElement | undefined;
+      let bgB: HTMLDivElement | undefined;
+      let dialog: HTMLDivElement | undefined;
+      createModalFocusTrap(open, () => dialog, {
+        inertTarget: () => (activeBg() === "a" ? bgA : bgB),
+      });
+      return (
+        <>
+          <div ref={bgA} data-testid="bg-a"><button type="button">A</button></div>
+          <div ref={bgB} data-testid="bg-b"><button type="button">B</button></div>
+          <Show when={open()}>
+            <div ref={dialog} role="dialog" aria-modal="true">
+              <button type="button">Dialog control</button>
+            </div>
+          </Show>
+        </>
+      );
+    }
+
+    const view = render(() => <Harness />);
+    const bgA = view.getByTestId("bg-a");
+    const bgB = view.getByTestId("bg-b");
+
+    setOpen(true);
+    await waitFor(() => expect(bgA.hasAttribute("inert")).toBe(true));
+    expect(bgB.hasAttribute("inert")).toBe(false);
+
+    // Switch explicit inertTarget while modal stays open
+    setActiveBg("b");
+    await waitFor(() => expect(bgB.hasAttribute("inert")).toBe(true));
+    expect(bgA.hasAttribute("inert")).toBe(false);
+
+    // Closing releases the latest inertTarget
+    setOpen(false);
+    await waitFor(() => expect(bgB.hasAttribute("inert")).toBe(false));
+    expect(bgA.hasAttribute("inert")).toBe(false);
+  });
+
+  it("rebinds anchored popover focus and return trigger when switching directly from chip A to chip B without closing", async () => {
+    const [activeChip, setActiveChip] = createSignal<"a" | "b" | null>(null);
+
+    function Harness() {
+      let triggerA: HTMLButtonElement | undefined;
+      let triggerB: HTMLButtonElement | undefined;
+      let popoverEl: HTMLDivElement | undefined;
+      createAnchoredPopoverFocus(
+        () => activeChip() != null,
+        () => popoverEl,
+        {
+          trigger: () => (activeChip() === "a" ? triggerA : activeChip() === "b" ? triggerB : undefined),
+          onEscape: () => setActiveChip(null),
+        },
+      );
+      return (
+        <>
+          <button ref={triggerA} type="button" onClick={() => setActiveChip("a")}>Chip A</button>
+          <button ref={triggerB} type="button" onClick={() => setActiveChip("b")}>Chip B</button>
+          <Show when={activeChip()} keyed>
+            {(chip) => (
+              <div ref={popoverEl} data-testid={`popover-${chip}`}>
+                <button type="button">{chip === "a" ? "Action A" : "Action B"}</button>
+              </div>
+            )}
+          </Show>
+        </>
+      );
+    }
+
+    const view = render(() => <Harness />);
+    const chipA = view.getByRole("button", { name: "Chip A" });
+    const chipB = view.getByRole("button", { name: "Chip B" });
+
+    // Open chip A
+    fireEvent.click(chipA);
+    const actionA = await view.findByRole("button", { name: "Action A" });
+    await waitFor(() => expect(document.activeElement).toBe(actionA));
+
+    // Switch directly to chip B without closing
+    fireEvent.click(chipB);
+    const actionB = await view.findByRole("button", { name: "Action B" });
+    await waitFor(() => expect(document.activeElement).toBe(actionB));
+
+    // Dismissing chip B restores focus to chip B's trigger
+    fireEvent.keyDown(actionB, { key: "Escape" });
+    await waitFor(() => expect(view.queryByTestId("popover-b")).toBeNull());
+    expect(document.activeElement).toBe(chipB);
+  });
 });

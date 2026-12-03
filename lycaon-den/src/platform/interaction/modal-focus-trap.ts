@@ -34,11 +34,15 @@ function createFocusTrap(
   const interactive = useResidentInteractive();
   createEffect(() => {
     if (!open() || !interactive()) return undefined;
-    // Track reactive container refs (e.g. signal refs in portals or keyed swaps)
-    // while always resolving the committed connected element after DOM commit.
-    return container() ?? true;
-  }, (active) => {
-    if (!active) return;
+    // Track reactive container and explicit inertTarget inputs in compute
+    // while always resolving the committed connected element and live inert
+    // targets after DOM commit.
+    return {
+      element: container(),
+      inertTarget: options.inertTarget?.() ?? null,
+    };
+  }, (target) => {
+    if (!target) return;
     const element = untrack(container);
     if (!element?.isConnected) return;
     const releaseScope = claimScope?.();
@@ -87,9 +91,15 @@ export function createAnchoredPopoverFocus(
   const interactive = useResidentInteractive();
   createEffect(() => {
     if (!open() || !interactive()) return undefined;
-    return container() ?? true;
-  }, (active) => {
-    if (!active) return;
+    // Track reactive container and trigger inputs (e.g. switching directly
+    // between sibling triggers without closing) while resolving live connected
+    // nodes after DOM commit.
+    return {
+      element: container(),
+      trigger: options.trigger(),
+    };
+  }, (target) => {
+    if (!target) return;
     const element = untrack(container);
     if (!element?.isConnected) return;
     const trigger = untrack(options.trigger);
