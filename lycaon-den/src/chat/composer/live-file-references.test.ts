@@ -266,8 +266,8 @@ describe("live file references", () => {
       { destination, roots },
     );
 
-    expect(readPathBytes).toHaveBeenNthCalledWith(1, "/repo-a/slides/deck.pptx", ["/repo-a", "/repo-b"], mockAttachmentCapabilities.max_upload_bytes);
-    expect(readPathBytes).toHaveBeenNthCalledWith(2, "/repo-b/slides/deck.pptx", ["/repo-a", "/repo-b"], mockAttachmentCapabilities.max_upload_bytes);
+    expect(readPathBytes).toHaveBeenNthCalledWith(1, "/repo-a/slides/deck.pptx", ["/repo-a"], mockAttachmentCapabilities.max_upload_bytes);
+    expect(readPathBytes).toHaveBeenNthCalledWith(2, "/repo-b/slides/deck.pptx", ["/repo-b"], mockAttachmentCapabilities.max_upload_bytes);
     expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
       attachments: [{ blob_id: "1".repeat(64) }, { blob_id: "2".repeat(64) }],
       references: [
@@ -299,30 +299,78 @@ describe("live file references", () => {
     expect(pendingAttachmentsForSession("chat-b")).toEqual([]);
   });
 
-  it("derives read path and staged root/path from one resolved location and ignores foreign sink roots", async () => {
+  it("resolves literal @directories against the selected root, preserves selected rootId in nested roots, and blocks traversal", async () => {
     registerComposerAttachmentSink({
       sessionId: () => "other-chat",
       blockReason: () => null,
       projectId: () => "other-project",
-      projectRoots: () => [{ id: "root-parent", path: "/foreign-repo" }],
+      projectRoots: () => [{ id: "root-a", path: "/foreign-repo" }],
       reveal: () => {},
     });
     // Without explicit roots, a sink belonging to another project must not supply roots.
     const foreignSinkResult = await addToChat(
-      { kind: "path-file", projectId: "project", rootId: "root-parent", path: "slides/deck.pptx", name: "deck.pptx" },
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "slides/deck.pptx", name: "deck.pptx" },
       { destination },
     );
     expect(foreignSinkResult).toEqual({ ok: false, reason: "Attachment storage is unavailable — try again" });
     expect(readPathBytes).not.toHaveBeenCalled();
     expect(upload).not.toHaveBeenCalled();
 
-    // Nested roots: read location and staged root/path both resolve to the most specific root.
+    // Colliding-label case: root A has literal "@assets/deck.pptx" while root B is labeled "assets".
+    const collidingRoots = [
+      { id: "root-a", label: "main", path: "/repo-a" },
+      { id: "root-b", label: "assets", path: "/repo-b" },
+    ];
+    const bytesA = new TextEncoder().encode("PK\x03\x04root-a-literal-at-assets");
+    const bytesNotes = new TextEncoder().encode("PK\x03\x04root-a-literal-at-notes");
+    vi.mocked(readPathBytes).mockImplementation(async (absPath) => {
+      if (absPath === "/repo-a/@assets/deck.pptx") return bytesA;
+      if (absPath === "/repo-a/@notes/deck.pptx") return bytesNotes;
+      throw new Error(`unexpected path: ${absPath}`);
+    });
+    upload.mockImplementation(async (_projectId, filename, _mime, file: File) => {
+      const text = await file.text();
+      return {
+        blob_id: text.includes("at-assets") ? "a".repeat(64) : "b".repeat(64),
+        filename,
+        kind: "document",
+        mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        bytes: file.size,
+      };
+    });
+
+    const colliding = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "@assets/deck.pptx", name: "deck.pptx" },
+      { destination, roots: collidingRoots },
+    );
+    expect(colliding).toEqual({ ok: true, destination });
+    expect(readPathBytes).toHaveBeenCalledWith("/repo-a/@assets/deck.pptx", ["/repo-a"], mockAttachmentCapabilities.max_upload_bytes);
+
+    // Literal @directory without any matching root label.
+    const unlabeledAtDir = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "@notes/deck.pptx", name: "deck.pptx" },
+      { destination, roots: collidingRoots },
+    );
+    expect(unlabeledAtDir).toEqual({ ok: true, destination });
+    expect(readPathBytes).toHaveBeenCalledWith("/repo-a/@notes/deck.pptx", ["/repo-a"], mockAttachmentCapabilities.max_upload_bytes);
+
+    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
+      attachments: [{ blob_id: "a".repeat(64) }, { blob_id: "b".repeat(64) }],
+      references: [
+        { kind: "path-file", project_id: "project", root_id: "root-a", path: "@assets/deck.pptx" },
+        { kind: "path-file", project_id: "project", root_id: "root-a", path: "@notes/deck.pptx" },
+      ],
+      secrets: [],
+    });
+
+    // Nested roots: keep the selected rootId and literal path without silently switching roots.
+    const nestedDest = { projectId: "project", sessionId: "chat-nested" };
     const nestedRoots = [
       { id: "root-parent", path: "/repo" },
       { id: "root-nested", path: "/repo/packages/sub" },
     ];
-    vi.mocked(readPathBytes).mockResolvedValue(new TextEncoder().encode("PK\x03\x04nested-deck"));
-    upload.mockResolvedValue({
+    vi.mocked(readPathBytes).mockResolvedValueOnce(new TextEncoder().encode("PK\x03\x04nested-deck"));
+    upload.mockResolvedValueOnce({
       blob_id: "f".repeat(64),
       filename: "deck.pptx",
       kind: "document",
@@ -331,18 +379,30 @@ describe("live file references", () => {
     });
     const nestedResult = await addToChat(
       { kind: "path-file", projectId: "project", rootId: "root-parent", path: "packages/sub/slides/deck.pptx", name: "deck.pptx" },
-      { destination, roots: nestedRoots },
+      { destination: nestedDest, roots: nestedRoots },
     );
-    expect(nestedResult).toEqual({ ok: true, destination });
+    expect(nestedResult).toEqual({ ok: true, destination: nestedDest });
     expect(readPathBytes).toHaveBeenCalledWith(
       "/repo/packages/sub/slides/deck.pptx",
-      ["/repo", "/repo/packages/sub"],
+      ["/repo"],
       mockAttachmentCapabilities.max_upload_bytes,
     );
-    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
+    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat-nested"))).toEqual({
       attachments: [{ blob_id: "f".repeat(64) }],
-      references: [{ kind: "path-file", project_id: "project", root_id: "root-nested", path: "slides/deck.pptx" }],
+      references: [{ kind: "path-file", project_id: "project", root_id: "root-parent", path: "packages/sub/slides/deck.pptx" }],
       secrets: [],
     });
+
+    // Containment check: traversal escaping the selected root is rejected with zero reads or uploads.
+    vi.mocked(readPathBytes).mockClear();
+    upload.mockClear();
+    const escapeResult = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "../escape.pptx", name: "escape.pptx" },
+      { destination: { projectId: "project", sessionId: "chat-escape" }, roots: collidingRoots },
+    );
+    expect(escapeResult).toEqual({ ok: false, reason: "Attachment storage is unavailable — try again" });
+    expect(readPathBytes).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(pendingAttachmentsForSession("chat-escape")).toEqual([]);
   });
 });

@@ -40,7 +40,11 @@ import { basenameOfPath, relativeUnderRoot } from "../../api/project-path.ts";
 import { pathKind } from "../../platform/files/path-kind.ts";
 import { importPathKind, readPathBytes } from "../../platform/files/read-path-bytes.ts";
 import { importExternalAttachment } from "../../platform/files/external-attachment-import.ts";
-import { pathIsUnderProjectRoots } from "../../platform/files/reveal-in-file-manager.ts";
+import {
+  isAbsolutePath,
+  normalizePathForJail,
+  pathIsUnderProjectRoots,
+} from "../../platform/files/reveal-in-file-manager.ts";
 import { tauriPlatform } from "../../platform/runtime.ts";
 import {
   longestMatchingRoot,
@@ -213,6 +217,30 @@ export async function addToChat(
   return { ok: true, destination };
 }
 
+/** Resolves a literal root-relative path against one selected root without `@label` parsing. */
+function resolveLiteralRootFile(
+  rootPath: string,
+  relPath: string,
+  platform = tauriPlatform(),
+): { absolutePath: string; relPath: string } | null {
+  const raw = relPath.trim();
+  if (!raw || isAbsolutePath(raw, platform) || raw.startsWith("/") || raw.startsWith("\\")) {
+    return null;
+  }
+  const normalizedRel = raw.replace(/\\/g, "/");
+  if (normalizedRel.split("/").includes("..")) return null;
+  const rootN = normalizePathForJail(rootPath, platform);
+  if (!rootN || !isAbsolutePath(rootN, platform)) return null;
+  const windows = platform === "windows";
+  const sep = windows ? "\\" : "/";
+  const relOs = windows ? normalizedRel.replace(/\//g, "\\") : normalizedRel;
+  const base = rootN.endsWith(sep) ? rootN.slice(0, -1) : rootN;
+  const candidate = normalizePathForJail(`${base}${sep}${relOs}`, platform);
+  const relative = relativeUnderRoot(candidate, rootN, platform);
+  if (!relative || relative === ".") return null;
+  return { absolutePath: candidate, relPath: relative };
+}
+
 /** One project-scoped whole-file intake path for Files actions and native drops. */
 async function stageProjectFile(
   ref: Omit<ComposerPendingPathFile, "id">,
@@ -235,24 +263,22 @@ async function stageProjectFile(
       ? attachmentSink.projectRoots()
       : [];
   const roots = options.roots ?? sinkRoots;
-  const rootPaths = (
-    options.rootPaths ?? roots.map((root) => root.path)
-  ).filter((path) => path.trim());
+  const rootId = ref.rootId.trim();
+  const selectedRoot = roots.find((root) => root.id === rootId && root.path.trim());
 
-  let rootId = ref.rootId.trim();
   let absolutePath = options.absolutePath?.trim() || undefined;
-  if (!absolutePath && roots.length > 0 && roots.some((root) => root.id === rootId)) {
-    const resolved = resolveProjectFile({ roots, activeRootId: rootId }, relPath);
-    if (!("error" in resolved)) {
-      absolutePath = resolved.absolutePath;
-      rootId = resolved.rootId;
-      const containingRoot = roots.find((root) => root.id === resolved.rootId);
-      const relative = containingRoot
-        ? relativeUnderRoot(resolved.absolutePath, containingRoot.path)
-        : null;
-      if (relative != null && relative !== ".") relPath = relative;
+  if (!absolutePath && selectedRoot) {
+    const resolved = resolveLiteralRootFile(selectedRoot.path, relPath);
+    if (!resolved) {
+      return { ok: false, reason: rejectMessageForCode("attachment_unavailable") };
     }
+    absolutePath = resolved.absolutePath;
+    relPath = resolved.relPath;
   }
+
+  const rootPaths = (
+    options.rootPaths ?? (selectedRoot ? [selectedRoot.path] : roots.map((root) => root.path))
+  ).filter((path) => path.trim());
 
   const name = ref.name.trim() || basenameOfPath(relPath);
   const projectionMime = nativeProjectionMimeFromPath(absolutePath ?? relPath);
