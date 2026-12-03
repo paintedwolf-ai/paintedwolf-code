@@ -42,7 +42,7 @@ func (e *Capabilities) preflightLoopbackConnectCapability(
 }
 
 // ReviewHTTPPort applies native local-service review when a running guest
-// prepares its request. Only this request inherits the returned port authority.
+// prepares its request. The returned context grants only the reviewed port.
 func (e *Capabilities) ReviewHTTPPort(ctx context.Context, tc tools.ToolContext, args map[string]any, port uint16) (tools.ToolContext, error) {
 	tool := tc.Invocation.EntryTool
 	if tool == "" {
@@ -90,7 +90,7 @@ func (e *Capabilities) reviewLoopbackPorts(ctx context.Context, tool string, arg
 	if prepareErr != nil {
 		return nil, prepareErr
 	}
-	result, err := e.loopbackConnectGate.Await(ctx, tools.LoopbackConnectAsk{
+	result, err := tc.Local.PortReviews.Await(ctx, e.loopbackConnectGate, tools.LoopbackConnectAsk{
 		SecretPermission: permission,
 		SessionID:        tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 		ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID,
