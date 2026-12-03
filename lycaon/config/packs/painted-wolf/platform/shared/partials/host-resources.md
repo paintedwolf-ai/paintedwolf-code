@@ -1,6 +1,6 @@
 ## Host resources
 
-Observed on this device. This list does not give access and may omit installed programs.{% if runner_host_resources_tools %} When starting a process with {% for tool in runner_host_resources_tools %}{% if not forloop.First %}{% if forloop.Last %} or {% else %}, {% endif %}{% endif %}`{{ tool }}`{% endfor %} that uses one, include its id in `capability_request.host_resources`.{% if host_unconfined %} This device has no process sandbox, so commands run only with `capability_request.host_execution`.{% endif %}{% endif %}
+Partial device inventory. Access requires approval where indicated.{% if runner_host_resources_tools %} On {% for tool in runner_host_resources_tools %}{% if not forloop.First %}{% if forloop.Last %} or {% else %}, {% endif %}{% endif %}`{{ tool }}`{% endfor %} declare only resources the process uses in `capability_request.host_resources`. Omit it for a standalone app with no listed dependency.{% if host_unconfined %} This device has no process sandbox, so commands run only with `capability_request.host_execution`.{% endif %}{% endif %}
 
 {% for g in agent_host_resources %}- {% if g.category %}{{ g.category }}: {% endif %}{% for c in g.resources %}{{ c.id }}{% if c.access != "allow" %} {{ c.access }}{% endif %}{% if c.access == "deny" %} (blocked){% elif c.guidance == "avoid" %} (avoid unless the user opts in){% elif c.access == "ask" %} (ask){% endif %}{% if not forloop.Last %}, {% endif %}{% endfor %}
 {% endfor %}{% if agent_host_resource_uses %}
