@@ -113,9 +113,15 @@ class GoRetryTests(unittest.TestCase):
                 self.assertFalse(download.call_args.kwargs["cwd"].exists())
                 self.assertEqual(manifest.read_text(), new_manifest)
 
+                scope["base"] = ""
+                with patch.dict(os.environ, {"PW_CHANGE_BASE": base}):
+                    go_retry.download_comparison_base(module)
+                self.assertEqual(download.call_count, 2)
+
+                scope["base"] = base
                 scope["paths"] = ["lycaon/internal/app/app.go"]
                 go_retry.download_comparison_base(module)
-                download.assert_called_once()
+                self.assertEqual(download.call_count, 2)
 
     def test_failed_download_retries_then_succeeds(self):
         command = ["go", "mod", "download"]

@@ -22,30 +22,26 @@ def run_go(command, *, cwd, env=None, attempts=3, delay_seconds=2):
 
 
 def download_comparison_base(module_root):
+    from arch_lint_changes import comparison_tree
+    from change_report import Scope, resolve
     from ci_policy.impact import ROOT, change
 
-    scope = change()
+    affected = change()
+    scope = Scope(affected["base"], "hosted change base", affected["paths"]) if affected["base"] else resolve(ROOT)
+    if scope is None:
+        return
     module_path = module_root.resolve().relative_to(ROOT.resolve())
     lockfiles = {str(module_path / name) for name in ("go.mod", "go.sum")}
-    changed_module_inputs = any(
+    if not any(
         path in lockfiles or (path.startswith("third_party/") and Path(path).name in {"go.mod", "go.sum"})
-        for path in scope["paths"]
-    )
-    if not scope["base"] or not changed_module_inputs:
+        for path in scope.paths
+    ):
         return
 
     # Architecture lint runs offline and loads both revisions' module graphs.
     with tempfile.TemporaryDirectory(prefix="go-comparison-base-") as temporary:
-        base_tree = Path(temporary) / "base"
-        subprocess.run(
-            ["git", "worktree", "add", "--quiet", "--detach", str(base_tree), scope["base"]],
-            cwd=ROOT,
-            check=True,
-        )
-        try:
+        with comparison_tree(ROOT, scope.base, Path(temporary)) as base_tree:
             run_go(["go", "mod", "download"], cwd=base_tree / module_path)
-        finally:
-            subprocess.run(["git", "worktree", "remove", "--force", str(base_tree)], cwd=ROOT, check=True)
 
 
 def main():
