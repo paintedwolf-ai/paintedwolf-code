@@ -14,17 +14,19 @@ import (
 
 const retryDelay = 5 * time.Second
 
-type lease interface {
+// Lease is a held operating-system sleep assertion.
+type Lease interface {
 	Release() error
 	Done() <-chan error
 	// Provider names the operating-system protocol holding the assertion.
 	Provider() string
 }
 
-type inhibitor interface {
+// Inhibitor discovers and acquires sleep assertions from the platform.
+type Inhibitor interface {
 	// Availability is nil when an assertion can be requested, otherwise the reason it cannot.
-	Availability() error
-	Acquire() (lease, error)
+	Availability(context.Context) error
+	Acquire(context.Context) (Lease, error)
 }
 
 // ProviderReasonCode classifies why an inhibition protocol cannot be used.
@@ -100,33 +102,39 @@ type Status struct {
 
 // Controller holds one assertion while work is active.
 type Controller struct {
-	mu             sync.Mutex
-	inhibitor      inhibitor
-	enabled        bool
-	active         map[string]struct{}
-	lease          lease
-	lastError      string
-	retryScheduled bool
-	retryDelay     time.Duration
-	closed         bool
-	ctx            context.Context
-	cancel         context.CancelFunc
+	mu          sync.Mutex
+	inhibitor   Inhibitor
+	enabled     bool
+	active      map[string]struct{}
+	ctx         context.Context
+	cancel      context.CancelFunc
+	snapshots   chan chan Status
+	running     bool
+	check       bool
+	known       bool
+	unavailable string
+	provider    string
+	lastError   string
+	retryDelay  time.Duration
+	closed      bool
+	done        chan struct{}
+	closeErr    error
 }
 
 // New creates the platform controller.
 func New(enabled bool) *Controller {
-	return newController(enabled, platformInhibitor{})
+	return NewWithInhibitor(enabled, platformInhibitor{})
 }
 
-func newController(enabled bool, inhibitor inhibitor) *Controller {
-	ctx, cancel := context.WithCancel(context.Background())
+// NewWithInhibitor creates a controller for the supplied platform.
+func NewWithInhibitor(enabled bool, inhibitor Inhibitor) *Controller {
 	return &Controller{
+		snapshots:  make(chan chan Status),
 		inhibitor:  inhibitor,
 		enabled:    enabled,
 		active:     make(map[string]struct{}),
+		done:       make(chan struct{}),
 		retryDelay: retryDelay,
-		ctx:        ctx,
-		cancel:     cancel,
 	}
 }
 
@@ -136,12 +144,12 @@ func (c *Controller) SetEnabled(enabled bool) {
 		return
 	}
 	c.mu.Lock()
-	if c.closed {
+	if c.closed || c.enabled == enabled {
 		c.mu.Unlock()
 		return
 	}
 	c.enabled = enabled
-	c.reconcileLocked()
+	c.requestLocked(true)
 	c.mu.Unlock()
 }
 
@@ -155,12 +163,15 @@ func (c *Controller) SetActive(key string, active bool) {
 		c.mu.Unlock()
 		return
 	}
+	wasActive := len(c.active) > 0
 	if active {
 		c.active[key] = struct{}{}
 	} else {
 		delete(c.active, key)
 	}
-	c.reconcileLocked()
+	if c.enabled && wasActive != (len(c.active) > 0) {
+		c.requestLocked(!wasActive)
+	}
 	c.mu.Unlock()
 }
 
@@ -208,106 +219,49 @@ func (c *Controller) Snapshot() Status {
 		return Status{}
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	unavailable := c.availabilityLocked()
-	status := Status{
+	if !c.running {
+		c.requestLocked(false)
+	}
+	c.mu.Unlock()
+	for {
+		reply := make(chan Status, 1)
+		select {
+		case <-c.done:
+			c.mu.Lock()
+			status := c.statusLocked()
+			c.mu.Unlock()
+			return status
+		case c.snapshots <- reply:
+			if status, current := <-reply; current {
+				return status
+			}
+		}
+	}
+}
+
+func (c *Controller) statusLocked() Status {
+	return Status{
 		Enabled:         c.enabled,
-		Supported:       unavailable == nil,
-		Inhibiting:      c.lease != nil,
+		Supported:       c.known && c.unavailable == "",
+		Unavailable:     c.unavailable,
+		Inhibiting:      c.provider != "",
+		Provider:        c.provider,
 		ActiveWorkCount: len(c.active),
 		LastError:       c.lastError,
 	}
-	if unavailable != nil {
-		status.Unavailable = unavailable.Error()
-	}
-	if c.lease != nil {
-		status.Provider = c.lease.Provider()
-	}
-	return status
 }
 
-func (c *Controller) availabilityLocked() error {
-	if c.inhibitor == nil {
-		return &UnavailableError{}
+// requestLocked invalidates all work belonging to the previous demand.
+func (c *Controller) requestLocked(check bool) {
+	if c.cancel != nil {
+		c.cancel()
 	}
-	return c.inhibitor.Availability()
-}
-
-func (c *Controller) reconcileLocked() {
-	active := c.enabled && len(c.active) > 0 && c.inhibitor != nil
-	want := active && c.inhibitor.Availability() == nil
-	if !want {
-		c.lastError = ""
-		if c.lease != nil {
-			lease := c.lease
-			c.lease = nil
-			if err := lease.Release(); err != nil {
-				c.lastError = err.Error()
-			}
-		}
-		if active {
-			c.scheduleRetryLocked()
-		}
-		return
+	c.ctx, c.cancel = context.WithCancel(context.Background())
+	c.check = c.check || check
+	if !c.running {
+		c.running = true
+		go c.run()
 	}
-	if c.lease != nil {
-		return
-	}
-	lease, err := c.inhibitor.Acquire()
-	if err != nil {
-		c.lastError = err.Error()
-		c.scheduleRetryLocked()
-		return
-	}
-	if lease == nil {
-		c.lastError = "idle-sleep assertion was not acquired"
-		c.scheduleRetryLocked()
-		return
-	}
-	c.lease = lease
-	c.lastError = ""
-	go c.watch(lease)
-}
-
-func (c *Controller) watch(lease lease) {
-	err, ok := <-lease.Done()
-	if !ok {
-		err = nil
-	}
-	if releaseErr := lease.Release(); err == nil {
-		err = releaseErr
-	}
-	c.mu.Lock()
-	if c.lease == lease {
-		c.lease = nil
-		if err != nil {
-			c.lastError = err.Error()
-		} else {
-			c.lastError = "idle-sleep assertion exited unexpectedly"
-		}
-		c.scheduleRetryLocked()
-	}
-	c.mu.Unlock()
-}
-
-func (c *Controller) scheduleRetryLocked() {
-	if c.retryScheduled || c.closed || !c.enabled || len(c.active) == 0 {
-		return
-	}
-	c.retryScheduled = true
-	go func() {
-		timer := time.NewTimer(c.retryDelay)
-		defer timer.Stop()
-		select {
-		case <-c.ctx.Done():
-			return
-		case <-timer.C:
-		}
-		c.mu.Lock()
-		c.retryScheduled = false
-		c.reconcileLocked()
-		c.mu.Unlock()
-	}()
 }
 
 // Close releases the assertion held by this controller.
@@ -315,14 +269,12 @@ func (c *Controller) Close() error {
 	if c == nil {
 		return nil
 	}
-	c.cancel()
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.closed = true
-	if c.lease == nil {
-		return nil
+	if !c.closed {
+		c.closed = true
+		c.requestLocked(false)
 	}
-	lease := c.lease
-	c.lease = nil
-	return lease.Release()
+	c.mu.Unlock()
+	<-c.done
+	return c.closeErr
 }

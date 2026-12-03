@@ -215,16 +215,16 @@ func TestPlatformInhibitorReservesCapacityForTheNativeLease(t *testing.T) {
 	adapter := platformInhibitor{}
 
 	var unavailable *UnavailableError
-	held, err := adapter.Acquire()
+	held, err := adapter.Acquire(t.Context())
 	if held != nil || !errors.As(err, &unavailable) || reserved() != baseline {
 		t.Fatalf("unavailable provider yielded lease %v, error %v and %d reserved slots, want none and %d", held, err, reserved(), baseline)
 	}
 	fixture, _ := serveLogind(t, path, false)
-	testutil.FailErr(t, "discover login manager through the platform adapter", adapter.Availability())
+	testutil.FailErr(t, "discover login manager through the platform adapter", adapter.Availability(t.Context()))
 	if got := reserved(); got != baseline {
 		t.Fatalf("availability retained %d slots, want %d", got, baseline)
 	}
-	held, err = adapter.Acquire()
+	held, err = adapter.Acquire(t.Context())
 	testutil.FailErr(t, "acquire the platform inhibitor", err)
 	t.Cleanup(func() { _ = held.Release() })
 	if got := reserved(); got != baseline+inhibitorSlots || held.Provider() != "login1" {
@@ -243,10 +243,10 @@ func TestPlatformInhibitorReservesCapacityForTheNativeLease(t *testing.T) {
 		t.Cleanup(charge.Release)
 	}
 	calls := len(fixture.recorded())
-	if err := adapter.Availability(); !errors.Is(err, descriptors.ErrCapacity) {
+	if err := adapter.Availability(t.Context()); !errors.Is(err, descriptors.ErrCapacity) {
 		t.Fatalf("availability at descriptor capacity = %v", err)
 	}
-	if held, err := adapter.Acquire(); held != nil || !errors.Is(err, descriptors.ErrCapacity) {
+	if held, err := adapter.Acquire(t.Context()); held != nil || !errors.Is(err, descriptors.ErrCapacity) {
 		t.Fatalf("acquisition at descriptor capacity = %v, %v", held, err)
 	}
 	if got := len(fixture.recorded()); got != calls {
@@ -258,7 +258,7 @@ func TestMissingServicesAdvertiseNoProviderAndAcquireNothing(t *testing.T) {
 	path := fixtureBus(t)
 	layers := layersOn(path)
 	var unavailable *UnavailableError
-	if err := layers.availability(); !errors.As(err, &unavailable) {
+	if err := layers.availability(t.Context()); !errors.As(err, &unavailable) {
 		t.Fatalf("missing services availability = %v", err)
 	}
 	want := []ProviderReason{
@@ -268,7 +268,7 @@ func TestMissingServicesAdvertiseNoProviderAndAcquireNothing(t *testing.T) {
 	if !slices.Equal(unavailable.Reasons, want) {
 		t.Fatalf("missing service reasons = %+v, want %+v", unavailable.Reasons, want)
 	}
-	if held, err := layers.acquire(); held != nil || !errors.As(err, &unavailable) || !slices.Equal(unavailable.Reasons, want) {
+	if held, err := layers.acquire(t.Context()); held != nil || !errors.As(err, &unavailable) || !slices.Equal(unavailable.Reasons, want) {
 		t.Fatalf("missing services lease=%v error=%v", held, err)
 	}
 	client, err := linuxbus.Connect(t.Context(), path)

@@ -26,7 +26,7 @@ type provider interface {
 	Name() string
 	// Check is nil when the protocol is served, otherwise why it cannot be used.
 	Check(ctx context.Context) error
-	Acquire(ctx context.Context) (lease, error)
+	Acquire(ctx context.Context) (Lease, error)
 }
 
 type busConnector func(context.Context) (*dbus.Conn, error)
@@ -42,21 +42,21 @@ type platformInhibitor struct{}
 // inhibitor descriptor while obtaining the layered assertion.
 const inhibitorSlots = 6
 
-func (platformInhibitor) Availability() error {
+func (platformInhibitor) Availability(ctx context.Context) error {
 	charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, inhibitorSlots)
 	if !ok {
 		return descriptors.ErrCapacity
 	}
 	defer charge.Release()
-	return linuxLayers.availability()
+	return linuxLayers.availability(ctx)
 }
 
-func (platformInhibitor) Acquire() (lease, error) {
+func (platformInhibitor) Acquire(ctx context.Context) (Lease, error) {
 	charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, inhibitorSlots)
 	if !ok {
 		return nil, descriptors.ErrCapacity
 	}
-	held, err := linuxLayers.acquire()
+	held, err := linuxLayers.acquire(ctx)
 	if err != nil {
 		charge.Release()
 		return nil, err
@@ -65,12 +65,12 @@ func (platformInhibitor) Acquire() (lease, error) {
 }
 
 type chargedInhibitor struct {
-	lease
+	Lease
 	charge *descriptors.Lease
 }
 
 func (l *chargedInhibitor) Release() error {
-	err := l.lease.Release()
+	err := l.Lease.Release()
 	l.charge.Release()
 	return err
 }
@@ -88,8 +88,8 @@ type sleepLayers struct {
 	session provider
 }
 
-func (l sleepLayers) availability() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*busDeadline)
+func (l sleepLayers) availability(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, 2*busDeadline)
 	defer cancel()
 	refused := &UnavailableError{}
 	systemErr := l.system.Check(ctx)
@@ -115,11 +115,11 @@ func (l sleepLayers) availability() error {
 // the login manager's lock also binds the person's own desktop. A refusal
 // carries each consulted layer's reason and native cause; a served system
 // layer that refuses ends the attempt.
-func (l sleepLayers) acquire() (lease, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*busDeadline)
+func (l sleepLayers) acquire(parent context.Context) (Lease, error) {
+	ctx, cancel := context.WithTimeout(parent, 4*busDeadline)
 	defer cancel()
 	refused := &UnavailableError{}
-	var parts []lease
+	var parts []Lease
 	systemErr := l.system.Check(ctx)
 	if systemErr == nil {
 		held, err := l.system.Acquire(ctx)
@@ -211,7 +211,7 @@ func (p login1Provider) Check(ctx context.Context) error {
 	return logindAvailability(ctx, bus)
 }
 
-func (p login1Provider) Acquire(ctx context.Context) (lease, error) {
+func (p login1Provider) Acquire(ctx context.Context) (Lease, error) {
 	bus, err := p.connect(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("connect to login manager: %w", err)
@@ -238,7 +238,7 @@ func nameAvailableOn(ctx context.Context, bus *dbus.Conn, name string) error {
 	return nil
 }
 
-func acquireLogindLease(ctx context.Context, bus *dbus.Conn) (lease, error) {
+func acquireLogindLease(ctx context.Context, bus *dbus.Conn) (Lease, error) {
 	if err := logindAvailability(ctx, bus); err != nil {
 		return nil, fmt.Errorf("login manager is unavailable: %w", err)
 	}
