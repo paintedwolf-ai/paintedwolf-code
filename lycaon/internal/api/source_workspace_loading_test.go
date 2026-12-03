@@ -4,9 +4,11 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type workspaceInventoryService struct {
@@ -27,19 +29,32 @@ func TestSourceWatchActivationReconcilesInventory(t *testing.T) {
 		d.Source.SourceInventory = inventory
 	})
 	p := createProjectForTest(t, srv, t.TempDir())
-	srv.background.Wait(context.Background())
 	t.Cleanup(func() { sourcefeed.StopProjectWatch(context.Background(), p.ID) })
-	setupStarts := len(inventory.snapshot())
+	drainBackground(t, srv)
 	inventory.state = sourceledger.InventoryState{
 		Phase: sourceledger.InventoryReady, RequestedGeneration: p.RootsGeneration,
 		CompletedGeneration: p.RootsGeneration, Complete: true,
 	}
-	for attempt := range 2 {
-		sourcefeed.StopProjectWatch(context.Background(), p.ID)
+	root := p.Roots[0]
+	for attempt := 1; attempt <= 2; attempt++ {
+		testutil.FailErr(t, "park project watch", sourcefeed.StopProjectWatch(t.Context(), p.ID))
+		drainBackground(t, srv)
+		before := len(inventory.snapshot())
 		srv.Sources.Watch.ScheduleSourceWatch(t.Context(), p.ID)
-		srv.background.Wait(context.Background())
-		if got := len(inventory.snapshot()) - setupStarts; got != attempt+1 {
-			t.Fatalf("inventory starts after watch binding = %d, want %d", got, attempt+1)
+		drainBackground(t, srv)
+		if !repochange.Coverage(root.Path).Watching {
+			t.Fatalf("activation %d did not rebind the root watch", attempt)
+		}
+		// A new watch may also request inventory through its asynchronous resync.
+		requests := inventory.snapshot()[before:]
+		if len(requests) == 0 {
+			t.Fatalf("activation %d did not reconcile the inventory", attempt)
+		}
+		for _, request := range requests {
+			if request.ProjectID != p.ID || request.RootsGeneration != p.RootsGeneration ||
+				len(request.Roots) != 1 || request.Roots[0].ID != root.ID || request.Roots[0].Path != root.Path {
+				t.Fatalf("activation %d reconciled the wrong inventory: %+v", attempt, request)
+			}
 		}
 	}
 }
