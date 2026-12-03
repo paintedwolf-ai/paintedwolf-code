@@ -1,15 +1,16 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestParseLoopbackConnectShapes(t *testing.T) {
@@ -58,5 +59,52 @@ func TestLoopbackConnectRequestRequiresApprovalBroker(t *testing.T) {
 	var reject *toolrejection.ToolReject
 	if result != nil || !errors.As(err, &reject) || reject.Code != "SANDBOX_APPROVAL_UNAVAILABLE" {
 		t.Fatalf("result=%+v error=%v", result, err)
+	}
+}
+
+func TestReachedHTTPPortReviewKeepsCallerAndLimitsAuthority(t *testing.T) {
+	const port uint16 = 8123
+	for _, tc := range []struct {
+		name       string
+		invocation tools.Invocation
+		cardTool   string
+		owned      bool
+	}{
+		{"entry tool", tools.Invocation{EntryTool: "verify", ToolName: "command"}, "verify", true},
+		{"direct tool", tools.Invocation{ToolName: "command"}, "command", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executor := NewExecutor(nil, nil, "")
+			var ask tools.LoopbackConnectAsk
+			executor.Capabilities.SetLoopbackConnectGate(answeringLoopbackGate{
+				result: tools.LoopbackConnectResult{
+					Authorized: true, RequiresOwnedListener: tc.owned, Ports: []uint16{port},
+				},
+				ask: &ask,
+			})
+			original := tools.ToolContext{
+				Invocation: tc.invocation,
+				Local: tools.InvocationLocal{
+					OwnedLoopbackPorts: []uint16{7000}, LoopbackConnectPorts: []uint16{8000},
+					LoopbackConnectGranted: true,
+				},
+			}
+			reviewed, err := executor.Capabilities.ReviewHTTPPort(t.Context(), original, nil, port)
+			testutil.FailErr(t, "review reached HTTP port", err)
+			if ask.ToolName != tc.cardTool || !slices.Equal(ask.Ports, []uint16{port}) {
+				t.Fatalf("review attribution or requested ports: tool=%q ports=%v", ask.ToolName, ask.Ports)
+			}
+			var granted, owned []uint16
+			if tc.owned {
+				owned = []uint16{port}
+			} else {
+				granted = []uint16{port}
+			}
+			if reviewed.Local.LoopbackConnectGranted == tc.owned ||
+				!slices.Equal(reviewed.Local.LoopbackConnectPorts, granted) ||
+				!slices.Equal(reviewed.Local.OwnedLoopbackPorts, owned) {
+				t.Fatalf("review carried authority outside the selected port: %+v", reviewed.Local)
+			}
+		})
 	}
 }
