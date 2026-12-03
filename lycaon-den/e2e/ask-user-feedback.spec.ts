@@ -44,7 +44,7 @@ async function sessionMessages(
 async function injectAskUser(
   request: APIRequestContext,
   data: Record<string, unknown>,
-): Promise<string> {
+) {
   const { apiUrl } = apiConfig();
   const inject = await request.post(`${apiUrl}/harness/ask_user`, {
     headers: { ...authHeaders(), "Content-Type": "application/json" },
@@ -54,7 +54,9 @@ async function injectAskUser(
   expect(inject.ok(), `harness ask_user: ${JSON.stringify(injectBody)}`).toBeTruthy();
   const phaseId = String((injectBody as { phase_id?: string }).phase_id ?? "").trim();
   expect(phaseId.startsWith("ask-"), `phase_id=${phaseId}`).toBeTruthy();
-  return phaseId;
+  const toolCallId = String(injectBody.tool_call_id ?? "");
+  expect(toolCallId).toBeTruthy();
+  return { phaseId, toolCallId };
 }
 
 async function createVisualFixture(
@@ -130,7 +132,7 @@ webE2e(
 
     await test.step("free text answer through the composer", async () => {
       const sessionId = await openNewChatSession(page);
-      const phaseId = await injectAskUser(request, {
+      const { phaseId, toolCallId } = await injectAskUser(request, {
         session_id: sessionId,
         prompt: "REST or GraphQL?",
       });
@@ -152,6 +154,12 @@ webE2e(
       await expect(dock).toBeVisible({ timeout: 30_000 });
       await expect(dock).toContainText("REST or GraphQL?");
       await expect(page.getByTestId("workflow-feedback-open-marker")).toBeVisible();
+      await expect(composer).toBeFocused({ timeout: 30_000 });
+      const activity = page.locator(`[data-testid="activity-span-card"][data-tool-call-ids~="${toolCallId}"]`);
+      await expect(activity).toBeVisible();
+      if (await activity.getAttribute("data-expanded") !== "true") {
+        await activity.locator(":scope > .den-transcript-disclosure-header").click();
+      }
       // Append order keeps the marker after its ask_user chip.
       await expect
         .poll(async () =>
@@ -169,7 +177,6 @@ webE2e(
         )
         .toBe("after");
       await expect(page.getByTestId("workflow-feedback-remaining")).toHaveCount(0);
-      await expect(composer).toBeFocused({ timeout: 30_000 });
       await composer.fill("REST");
       await composer.press("Enter");
 
@@ -264,7 +271,7 @@ webE2e(
     await test.step("visual review approves the artifact", async () => {
       const sessionId = await openNewChatSession(page);
       const artifactId = await createVisualFixture(request, sessionId, "layout preview");
-      const phaseId = await injectAskUser(request, {
+      const { phaseId } = await injectAskUser(request, {
         session_id: sessionId,
         prompt: "Approve this layout?",
         artifacts: [artifactId],
@@ -307,7 +314,7 @@ webE2e("den:harness — ordinary composer reply to a secure question", async ({ 
   const composer = liveChatStage(page).getByTestId("chat-composer");
   const sessionId = await openNewChatSession(page);
   const run = await waitActiveWorkflowRun(request, sessionId);
-  const phase = await injectAskUser(request, {
+  const { phaseId: phase } = await injectAskUser(request, {
     session_id: sessionId,
     prompt: "Which access should we use?",
     response_type: "secret",
@@ -327,7 +334,7 @@ webE2e("den:harness — ordinary composer reply to a secure question", async ({ 
   )).toBe(true);
   expect((await waitActiveWorkflowRun(request, sessionId)).id).toBe(run.id);
   const secondPrompt = "Which public source should we use?";
-  const secondPhase = await injectAskUser(request, {
+  const { phaseId: secondPhase } = await injectAskUser(request, {
     session_id: sessionId,
     prompt: secondPrompt,
     response_type: "text",
