@@ -156,21 +156,21 @@ func TestSessionToolListProfileSnapshot(t *testing.T) {
 		for _, effect := range []settings.ApprovalEffect{"", settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
 			cfg := settings.ApprovalConfig{Posture: gate.PostureLight}
 			if effect != "" {
-				cfg.Rules = []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: effect}}
+				cfg.Rules = []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "command", Effect: effect}}
 			}
 			testutil.FailErr(t, "set project approval rule", store.PutProject(s.dir, cfg))
-			eval := platform.PolicyContext{ProfileID: "coordinator", ToolName: "read", ProjectID: s.project, ProjectDir: s.dir, SessionID: s.session}
+			eval := platform.PolicyContext{ProfileID: "coordinator", ToolName: "command", ToolAccess: sandbox.ToolAccessProfile, ToolArgs: map[string]any{"command": "echo fresh"}, ProjectID: s.project, ProjectDir: s.dir, SessionID: s.session}
 			before, err := f.policy.Evaluate(invokeCtx, eval)
-			testutil.FailErr(t, "evaluate read before list", err)
+			testutil.FailErr(t, "evaluate command before list", err)
 			f.boundary.checks = map[string]int{}
 			f.compare(t, ctx, sess, "coordinator")
 			after, err := f.policy.Evaluate(invokeCtx, eval)
-			testutil.FailErr(t, "evaluate read after list", err)
+			testutil.FailErr(t, "evaluate command after list", err)
 			if before.Allowed != after.Allowed || before.Blocked != after.Blocked || before.RequiresApproval != after.RequiresApproval {
 				t.Fatalf("listing changed the %s approval decision", effect)
 			}
 			if !(effect == "" && after.Allowed || effect == "ask" && after.RequiresApproval || effect == "deny" && after.Blocked) {
-				t.Fatalf("%s rule gave allowed=%t blocked=%t ask=%t", effect, after.Allowed, after.Blocked, after.RequiresApproval)
+				t.Fatalf("%s rule gave allowed=%t blocked=%t ask=%t code=%s", effect, after.Allowed, after.Blocked, after.RequiresApproval, after.RejectCode)
 			}
 		}
 	})
