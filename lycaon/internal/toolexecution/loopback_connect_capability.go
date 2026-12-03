@@ -1,18 +1,17 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-	"github.com/lycaon/lycaon/internal/egressgate"
-
+	"cmp"
 	"context"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // SetLoopbackConnectGate wires pre-spawn local connection review.
@@ -44,17 +43,14 @@ func (e *Capabilities) preflightLoopbackConnectCapability(
 // ReviewHTTPPort applies native local-service review when a running guest
 // prepares its request. Only this request inherits the returned port authority.
 func (e *Capabilities) ReviewHTTPPort(ctx context.Context, tc tools.ToolContext, args map[string]any, port uint16) (tools.ToolContext, error) {
-	tool := tc.Invocation.EntryTool
-	if tool == "" {
-		tool = tc.Invocation.ToolName
-	}
+	cardTool := cmp.Or(tc.Invocation.EntryTool, tc.Invocation.ToolName)
 	line := "Python HTTP request"
 	if attribution := egressgate.From(ctx); attribution != nil {
 		line = attribution.Command.CommandLine
 	}
 	// Reached request arguments belong to the native HTTP policy contract.
 	// The approval card identifies the tool the person actually invoked.
-	result, err := e.reviewLoopbackPorts(ctx, "http_request", args, tc, []uint16{port}, tool, line)
+	result, err := e.reviewLoopbackPorts(ctx, "http_request", args, tc, []uint16{port}, cardTool, line)
 	if err != nil {
 		return tc, err
 	}
