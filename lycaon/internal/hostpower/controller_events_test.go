@@ -2,6 +2,7 @@ package hostpower
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -138,4 +139,32 @@ func TestControllerReleasesLeaseGrantedWhileWorkEnds(t *testing.T) {
 			t.Fatal("idle controller left the stale grant held")
 		}
 	})
+}
+
+type releaseFailureInhibitor struct {
+	fakeInhibitor
+}
+
+func (p *releaseFailureInhibitor) Acquire(ctx context.Context) (lease, error) {
+	held, err := p.fakeInhibitor.Acquire(ctx)
+	return releaseFailureLease{held}, err
+}
+
+type releaseFailureLease struct{ lease }
+
+func (l releaseFailureLease) Release() error {
+	return errors.Join(l.lease.Release(), errors.New("release failed"))
+}
+
+func TestControllerReportsReleaseFailureWhenDisabled(t *testing.T) {
+	controller := newController(true, &releaseFailureInhibitor{})
+	defer func() { _ = controller.Close() }()
+	controller.SetActive("turn", true)
+	if !controller.Snapshot().Inhibiting {
+		t.Fatal("expected a held assertion before turning keep-awake off")
+	}
+	controller.SetEnabled(false)
+	if got := controller.Snapshot(); got.Inhibiting || got.LastError != "release failed" {
+		t.Fatalf("status after failed release = %+v", got)
+	}
 }

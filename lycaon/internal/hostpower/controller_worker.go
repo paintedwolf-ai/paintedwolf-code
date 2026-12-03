@@ -39,10 +39,11 @@ func (c *Controller) run() {
 			return
 		}
 		var held lease
-		failure := releaseErr
+		var failure error
 		if next.check {
 			held, failure = c.checkAndAcquire(next)
 		}
+		failure = errors.Join(releaseErr, failure)
 		var provider string
 		if held != nil {
 			provider = held.Provider()

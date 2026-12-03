@@ -168,7 +168,7 @@ func (c *Controller) SetActive(key string, active bool) {
 	} else {
 		delete(c.active, key)
 	}
-	if c.enabled && wasActive != (len(c.active) > 0) {
+	if wasActive != (len(c.active) > 0) {
 		c.requestLocked(!wasActive)
 	}
 	c.mu.Unlock()
