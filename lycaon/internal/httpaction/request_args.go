@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -32,19 +33,6 @@ type requestBody struct {
 	bytes       []byte
 	sourcePath  string
 	contentType string
-}
-
-// SafeArgumentReason returns host-authored validation text suitable for a
-// terminal record. Other validation messages can include request operands.
-func SafeArgumentReason(reason string) string {
-	switch reason {
-	case "GET requests cannot carry a body; set an explicit body-capable method",
-		"HEAD requests cannot carry a body; set an explicit body-capable method",
-		"GET requests cannot carry a body", "HEAD requests cannot carry a body",
-		fmt.Sprintf("request body exceeds %d bytes", maxRequestBody):
-		return reason
-	}
-	return "The prepared request failed native HTTP argument validation"
 }
 
 func parseHeaders(raw any) ([]outboundhttp.Header, error) {
@@ -146,7 +134,7 @@ func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.To
 		out.bytes, out.contentType, out.sourcePath = body, contentType, sourcePath
 	}
 	if len(out.bytes) > maxRequestBody {
-		return requestBody{}, fmt.Errorf("request body exceeds %d bytes", maxRequestBody)
+		return requestBody{}, toolrejection.BodyTooLarge(maxRequestBody)
 	}
 	return out, nil
 }
@@ -182,7 +170,7 @@ func assembleForm(ctx context.Context, boundary *sandbox.Boundary, tctx tools.To
 				return nil, "", "", err
 			}
 			if buf.Len() > maxRequestBody {
-				return nil, "", "", fmt.Errorf("request body exceeds %d bytes", maxRequestBody)
+				return nil, "", "", toolrejection.BodyTooLarge(maxRequestBody)
 			}
 			continue
 		}
@@ -211,7 +199,7 @@ func assembleForm(ctx context.Context, boundary *sandbox.Boundary, tctx tools.To
 			return nil, "", "", err
 		}
 		if buf.Len() > maxRequestBody {
-			return nil, "", "", fmt.Errorf("request body exceeds %d bytes", maxRequestBody)
+			return nil, "", "", toolrejection.BodyTooLarge(maxRequestBody)
 		}
 	}
 	if err := writer.Close(); err != nil {
@@ -236,7 +224,7 @@ func readProjectFile(ctx context.Context, boundary *sandbox.Boundary, tctx tools
 	data, err := resolved.ReadBounded(maxRequestBody)
 	var tooLarge *projectpaths.FileTooLargeError
 	if errors.As(err, &tooLarge) {
-		return nil, "", fmt.Errorf("request body exceeds %d bytes", maxRequestBody)
+		return nil, "", toolrejection.BodyTooLarge(maxRequestBody)
 	}
 	if err != nil {
 		return nil, "", err
