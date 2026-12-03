@@ -334,7 +334,10 @@ describe("ChatView composer", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("answers a secure question from the composer with protected field filled=%s", async (filled) => {
+  it.each([
+    { name: "sends an ordinary composer answer when the protected field is empty", filled: false },
+    { name: "submits only the filled protected field and keeps the composer draft", filled: true },
+  ])("$name", async ({ filled }) => {
     const resolveWorkflowFeedback = vi.fn(async () => ({}));
     const resolveWorkflowSecret = vi.fn(async () => ({}));
     const { composer, onSend, setWorkflows } = mountChat({ client: { resolveWorkflowFeedback, resolveWorkflowSecret } });
