@@ -2,7 +2,9 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -36,6 +38,41 @@ func TestSQLQueueEnqueueReturnsJobID(t *testing.T) {
 	got, ok := q.Get(id)
 	if !ok || got.ID != id {
 		t.Fatalf("Get(%q) = %#v ok=%v", id, got, ok)
+	}
+}
+
+func TestReadTaskSeparatesAbsentRowFromReadFailure(t *testing.T) {
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID)
+	task, found, err := q.ReadTask(t.Context(), "absent")
+	if err != nil || found || task != nil {
+		t.Fatalf("absent task=%v found=%t err=%v", task, found, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	task, found, err = q.ReadTask(ctx, "absent")
+	if !errors.Is(err, context.Canceled) || found || task != nil {
+		t.Fatalf("canceled task=%v found=%t err=%v", task, found, err)
+	}
+}
+
+func TestReadTaskPreservesHydrationFailure(t *testing.T) {
+	project := testdbseed.DefaultProjectID
+	q := newTestQueue(t, 1, project, "parent")
+	id, err := q.EnqueueWithProjectID(t.Context(), project, api.WorkerTask{
+		ParentSessionID: "parent", AgentType: "code-reviewer", Prompt: "Review.", Brief: "Review.",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue review job", err)
+	task, found, err := q.ReadTask(t.Context(), id)
+	if err != nil || !found || task == nil || task.ID != id || task.EffectiveScope().IsWrite() {
+		t.Fatalf("persisted review task found=%t err=%v", found, err)
+	}
+	_, err = q.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET created_at = ? WHERE id = ?", "invalid timestamp", id)
+	testutil.FailErr(t, "set unreadable creation time", err)
+	task, found, err = q.ReadTask(t.Context(), id)
+	var parseErr *time.ParseError
+	if !errors.As(err, &parseErr) || found || task != nil {
+		t.Fatalf("task with unreadable timestamp found=%t err=%v", found, err)
 	}
 }
 

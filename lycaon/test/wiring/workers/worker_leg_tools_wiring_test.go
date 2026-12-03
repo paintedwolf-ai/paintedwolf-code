@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -59,7 +58,7 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 			if (agentType == orchestration.ProfileImplementer || agentType == orchestration.ProfilePathExplorer) && !slices.Contains(idle, "command") {
 				t.Fatalf("%s LegTools missing command: %v", agentType, idle)
 			}
-			jobID := "leg-tools-" + agentType
+			jobID := bindLegToolsJob(t, h, child, agentType, dir)
 			jobCtx := workercontext.WithJob(t.Context(), jobID)
 			checkLegTools := func(stage string, want []string) {
 				t.Helper()
@@ -72,9 +71,6 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 				}
 			}
 			checkLegTools("idle", idle)
-			testdbseed.InsertWorkerJob(t, h.DB, jobID, child.ID)
-			_, err = h.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = ? WHERE id = ?`, sess.ID, jobID)
-			testutil.FailErr(t, "bind worker job to its parent session", err)
 			owner := watch.Owner{ProjectID: child.ProjectID, SessionID: child.ID, WorkerJobID: jobID}
 			registered, err := watches.Register(t.Context(), watch.RegisterRequest{
 				Owner:        owner,
@@ -122,7 +118,8 @@ func TestImplementerLegToolsMatchImplementProfile(t *testing.T) {
 	if !slices.Equal(schema, want) {
 		t.Fatalf("schema %v != fixture want %v", schema, want)
 	}
-	legCtx := workercontext.WithJob(ctx, "implementer-leg-tools")
+	jobID := bindLegToolsJob(t, h, child, fixture.AgentType, dir)
+	legCtx := workercontext.WithJob(ctx, jobID)
 	leg, err := h.Workers.ContextLoader.BuildWorkerPromptContext(legCtx, child.ID, child)
 	testutil.FailErr(t, "BuildWorkerPromptContext", err)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
@@ -140,4 +137,19 @@ func TestImplementerLegToolsMatchImplementProfile(t *testing.T) {
 	if strings.Contains(block, "## Assignment tools (allowlisted)\n(none)") {
 		t.Fatalf("assignment tools block must not show (none): %q", block)
 	}
+}
+
+func bindLegToolsJob(t *testing.T, h *wiring.Harness, child *api.Session, agentType, dir string) string {
+	t.Helper()
+	mode := api.TaskScopeModeRead
+	if agentType == orchestration.ProfileImplementer {
+		mode = api.TaskScopeModeWrite
+	}
+	jobID, err := h.Workers.Queue.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: child.ProjectID, ParentSessionID: child.ParentSessionID, ChildSessionID: child.ID,
+		WorkspacePath: dir, AgentType: agentType, Scope: &api.TaskScope{Mode: mode, Paths: []string{"."}},
+		Prompt: "Inspect the offered tools.", Brief: "Worker tool catalog fixture.",
+	})
+	testutil.FailErr(t, "bind worker tool catalog job", err)
+	return jobID
 }

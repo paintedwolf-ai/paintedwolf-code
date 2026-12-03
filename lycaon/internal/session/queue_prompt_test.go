@@ -89,6 +89,11 @@ func (q *queueRoundWorkerQueue) ListBySession(_ context.Context, projectID, sess
 	return out, nil
 }
 
+func (q *queueRoundWorkerQueue) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := q.Get(id)
+	return task, found, nil
+}
+
 func (q *queueRoundWorkerQueue) Get(jobID string) (*api.WorkerTask, bool) {
 	for _, job := range q.jobs {
 		if job.ID == jobID {

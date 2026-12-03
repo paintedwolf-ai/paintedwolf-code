@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerprogress"
@@ -156,7 +157,7 @@ func ExecuteFailureCode(err error) string {
 	if errors.Is(err, workspace.ErrWorkspaceStorageExhausted) {
 		return "worker_workspace_disk_full"
 	}
-	if errors.Is(err, ErrWorkerBranchClaimFailed) {
+	if errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
 		return "worker_workspace_unavailable"
 	}
 	if errors.Is(err, promptloop.ErrOwnerUnsettled) {
@@ -247,6 +248,7 @@ func workerAttemptRetryable(task *api.WorkerTask, err error) bool {
 		errors.Is(err, failure.ErrProviderToolCallsInProse),
 		errors.Is(err, workspace.ErrWorkspaceStorageExhausted),
 		errors.Is(err, ErrWorkerBranchClaimFailed),
+		errors.Is(err, workerworkspace.ErrTaskUnavailable),
 		errors.Is(err, promptloop.ErrOwnerUnsettled):
 		return false
 	default:
