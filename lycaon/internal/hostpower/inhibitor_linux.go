@@ -42,21 +42,21 @@ type platformInhibitor struct{}
 // inhibitor descriptor while obtaining the layered assertion.
 const inhibitorSlots = 6
 
-func (platformInhibitor) Availability() error {
+func (platformInhibitor) Availability(ctx context.Context) error {
 	charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, inhibitorSlots)
 	if !ok {
 		return descriptors.ErrCapacity
 	}
 	defer charge.Release()
-	return linuxLayers.availability()
+	return linuxLayers.availability(ctx)
 }
 
-func (platformInhibitor) Acquire() (lease, error) {
+func (platformInhibitor) Acquire(ctx context.Context) (lease, error) {
 	charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, inhibitorSlots)
 	if !ok {
 		return nil, descriptors.ErrCapacity
 	}
-	held, err := linuxLayers.acquire()
+	held, err := linuxLayers.acquire(ctx)
 	if err != nil {
 		charge.Release()
 		return nil, err
@@ -88,8 +88,8 @@ type sleepLayers struct {
 	session provider
 }
 
-func (l sleepLayers) availability() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*busDeadline)
+func (l sleepLayers) availability(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, 2*busDeadline)
 	defer cancel()
 	refused := &UnavailableError{}
 	systemErr := l.system.Check(ctx)
@@ -115,8 +115,8 @@ func (l sleepLayers) availability() error {
 // the login manager's lock also binds the person's own desktop. A refusal
 // carries each consulted layer's reason and native cause; a served system
 // layer that refuses ends the attempt.
-func (l sleepLayers) acquire() (lease, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*busDeadline)
+func (l sleepLayers) acquire(parent context.Context) (lease, error) {
+	ctx, cancel := context.WithTimeout(parent, 4*busDeadline)
 	defer cancel()
 	refused := &UnavailableError{}
 	var parts []lease

@@ -2,12 +2,15 @@
 
 package hostpower
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 type platformInhibitor struct{}
 
-func (platformInhibitor) Availability() error { return &UnavailableError{} }
+func (platformInhibitor) Availability(context.Context) error { return &UnavailableError{} }
 
-func (platformInhibitor) Acquire() (lease, error) {
+func (platformInhibitor) Acquire(context.Context) (lease, error) {
 	return nil, errors.New("idle-sleep assertions are unavailable")
 }

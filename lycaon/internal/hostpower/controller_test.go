@@ -1,6 +1,7 @@
 package hostpower
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -18,7 +19,7 @@ type fakeInhibitor struct {
 	unsupported bool
 }
 
-func (f *fakeInhibitor) Availability() error {
+func (f *fakeInhibitor) Availability(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.unsupported {
@@ -27,7 +28,7 @@ func (f *fakeInhibitor) Availability() error {
 	return nil
 }
 
-func (f *fakeInhibitor) Acquire() (lease, error) {
+func (f *fakeInhibitor) Acquire(context.Context) (lease, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.acquires++
@@ -180,6 +181,7 @@ func TestControllerReacquiresAfterUnexpectedExit(t *testing.T) {
 		defer func() { _ = controller.Close() }()
 
 		controller.SetActive("worker:one", true)
+		synctest.Wait()
 		inhibitor.mu.Lock()
 		first := inhibitor.leases[0]
 		inhibitor.mu.Unlock()
@@ -202,6 +204,9 @@ func TestControllerCloseIsTerminal(t *testing.T) {
 	inhibitor := &fakeInhibitor{}
 	controller := newController(true, inhibitor)
 	controller.SetActive("worker:one", true)
+	if !controller.Snapshot().Inhibiting {
+		t.Fatal("expected a held lease before shutdown")
+	}
 	if err := controller.Close(); err != nil {
 		t.Fatalf("close controller: %v", err)
 	}

@@ -3,6 +3,7 @@
 package hostpower
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -17,8 +18,8 @@ import (
 
 type staticInhibitor struct{ held lease }
 
-func (staticInhibitor) Availability() error        { return nil }
-func (s *staticInhibitor) Acquire() (lease, error) { return s.held, nil }
+func (staticInhibitor) Availability(context.Context) error        { return nil }
+func (s *staticInhibitor) Acquire(context.Context) (lease, error) { return s.held, nil }
 
 // descriptorsClosed reports whether every inhibitor descriptor the login
 // manager fixture handed out has been closed, once the fixture drops its own.
@@ -53,8 +54,8 @@ func TestLegacyLoginManagerHoldsTheSessionSuspendLayerToo(t *testing.T) {
 	logind, reader := serveLogind(t, path, true)
 	portal := servePortal(t, path, false)
 	layers := layersOn(path)
-	testutil.FailErr(t, "availability with a session layer", layers.availability())
-	held, err := layers.acquire()
+	testutil.FailErr(t, "availability with a session layer", layers.availability(t.Context()))
+	held, err := layers.acquire(t.Context())
 	testutil.FailErr(t, "acquire both layers", err)
 	if held.Provider() != "login1+portal" {
 		t.Fatalf("provider = %q", held.Provider())
@@ -102,7 +103,7 @@ func TestLegacyLoginManagerAloneCannotKeepTheDesktopFromSuspending(t *testing.T)
 	logind, reader := serveLogind(t, path, true)
 	layers := layersOn(path)
 	var unavailableErr *UnavailableError
-	if err := layers.availability(); !errors.As(err, &unavailableErr) {
+	if err := layers.availability(t.Context()); !errors.As(err, &unavailableErr) {
 		t.Fatalf("availability = %v", err)
 	}
 	codes := []ProviderReasonCode{}
@@ -112,7 +113,7 @@ func TestLegacyLoginManagerAloneCannotKeepTheDesktopFromSuspending(t *testing.T)
 	if !slices.Equal(codes, []ProviderReasonCode{ReasonNotServed, ReasonOwnUserOverride}) {
 		t.Fatalf("reasons = %+v", unavailableErr.Reasons)
 	}
-	held, err := layers.acquire()
+	held, err := layers.acquire(t.Context())
 	if held != nil || err == nil || !strings.Contains(err.Error(), "override sleep locks") {
 		t.Fatalf("legacy login manager alone lease=%v error=%v", held, err)
 	}
@@ -125,9 +126,9 @@ func TestBindingLoginManagerHoldsAloneAndProbesOncePerInstance(t *testing.T) {
 	path := fixtureBus(t)
 	logind, reader := serveLogind(t, path, false)
 	layers := layersOn(path)
-	testutil.FailErr(t, "first availability", layers.availability())
-	testutil.FailErr(t, "second availability", layers.availability())
-	held, err := layers.acquire()
+	testutil.FailErr(t, "first availability", layers.availability(t.Context()))
+	testutil.FailErr(t, "second availability", layers.availability(t.Context()))
+	held, err := layers.acquire(t.Context())
 	testutil.FailErr(t, "acquire the system layer", err)
 	if held.Provider() != "login1" {
 		t.Fatalf("provider = %q", held.Provider())
@@ -146,7 +147,7 @@ func TestRefusedSessionLayerFallsBackOnlyToABindingLoginManager(t *testing.T) {
 		path := fixtureBus(t)
 		logind, reader := serveLogind(t, path, legacy)
 		servePortal(t, path, true)
-		held, err := layersOn(path).acquire()
+		held, err := layersOn(path).acquire(t.Context())
 		if legacy {
 			if held != nil || err == nil || !strings.Contains(err.Error(), "inhibit denied") {
 				t.Fatalf("legacy with refused portal lease=%v error=%v", held, err)
@@ -168,7 +169,7 @@ func TestLosingOneLayerReleasesTheWholeAssertion(t *testing.T) {
 	path := fixtureBus(t)
 	logind, reader := serveLogind(t, path, true)
 	portal := servePortal(t, path, false)
-	held, err := layersOn(path).acquire()
+	held, err := layersOn(path).acquire(t.Context())
 	testutil.FailErr(t, "acquire both layers", err)
 	portal.mu.Lock()
 	request := portal.request

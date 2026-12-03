@@ -14,14 +14,14 @@ import (
 
 type providerInhibitor struct{ provider provider }
 
-func (p providerInhibitor) Availability() error {
-	ctx, cancel := context.WithTimeout(context.Background(), busDeadline)
+func (p providerInhibitor) Availability(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, busDeadline)
 	defer cancel()
 	return p.provider.Check(ctx)
 }
 
-func (p providerInhibitor) Acquire() (lease, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), busDeadline)
+func (p providerInhibitor) Acquire(parent context.Context) (lease, error) {
+	ctx, cancel := context.WithTimeout(parent, busDeadline)
 	defer cancel()
 	return p.provider.Acquire(ctx)
 }

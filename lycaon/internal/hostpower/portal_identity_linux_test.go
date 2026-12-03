@@ -93,8 +93,8 @@ func TestPortalWithoutRegistryEntersApplicationScopeOnceWhenUnscoped(t *testing.
 		system:  login1Provider{connect: connectTo(path), semantics: &lockSemantics{}},
 		session: portalProvider{connect: connectTo(path), appID: testAppID, unitAppID: manager.currentUnit},
 	}
-	testutil.FailErr(t, "availability with unscoped process", layers.availability())
-	held, err := layers.acquire()
+	testutil.FailErr(t, "availability with unscoped process", layers.availability(t.Context()))
+	held, err := layers.acquire(t.Context())
 	testutil.FailErr(t, "acquire both layers after scope migration", err)
 	if held.Provider() != "login1+portal" {
 		t.Fatalf("provider = %q", held.Provider())
