@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -437,6 +438,8 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"text_action_loadable_tools contains only targets with Status == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_COMMAND_OPERATION", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.command_operation_reachable requires ObserveCommandOperationReach() to verify command is Callable/Loadable with >=1 admitted program form, which structurally implies Sequence(command) == true")
+	tracker.ExpectZeroRuleBranch(isolation.CodeTerminalOperationRefused, "steps[0].reach", hoststate.ExpectedZeroFalse,
+		"command_external_reachable requires ProgramMode(external, dispatch), which requires command to be Callable or Loadable; the bare command step has no arguments that Sequence can reject")
 }
 
 type namedWorkerResolver struct {

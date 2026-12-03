@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -368,7 +369,14 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 	for idx, cell := range cells {
 		hasCapRunner := cell.Reach.AcceptsField("command", "capability_request") || cell.Reach.AcceptsField("verify", "capability_request")
 		hasCmd := slices.Contains(cell.Auth.Offered, "command")
-		if !hasCapRunner && !hasCmd && !cell.IsBoundary {
+		terminalTool := ""
+		for _, tool := range []string{"terminal_read", "terminal_send", "terminal_open", "terminal_snapshot", "terminal_close"} {
+			if cell.Reach.Status(tool) == toolreach.Callable {
+				terminalTool = tool
+				break
+			}
+		}
+		if !hasCapRunner && !hasCmd && terminalTool == "" && !cell.IsBoundary {
 			continue
 		}
 		sessID := fmt.Sprintf("post-%d", idx)
@@ -382,6 +390,19 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			})
 			h.EvalCount++
 			_ = h.takeAdvisories()
+		}
+		if terminalTool != "" {
+			for _, refs := range [][]confine.SandboxRefusal{nil, refusalSets[0], refusalSets[3]} {
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, terminalTool, nil, "ok", 1, guidance.ToolResultFacts{
+					Confine: confine.Observation{
+						Applied: true, Running: true,
+						Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: refs},
+					},
+				})
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+terminalTool, cell, true)
+			}
 		}
 		if hasCapRunner || cell.IsBoundary {
 			for rIdx, refs := range refusalSets {
