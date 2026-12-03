@@ -79,6 +79,7 @@ type GuestHTTPAdapter struct {
 }
 
 func NewGuestHTTPAdapter(authority HTTPAuthority, execID, callID string, observer pythonruntime.OperationObserver, evidence pythonadmission.EvidenceSink, latch *pythonruntime.StopLatch) *GuestHTTPAdapter {
+	authority.Tool.Local.PortReviews = &tools.InvocationPortReviews{ExecutionID: execID}
 	if authority.EchoScreen == nil {
 		authority.EchoScreen = &secretcap.EchoScreen{}
 	}
