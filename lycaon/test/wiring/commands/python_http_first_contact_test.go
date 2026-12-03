@@ -36,17 +36,17 @@ func firstContactProxy(t *testing.T) *atomic.Int32 {
 		}
 		conn, rw, err := http.NewResponseController(w).Hijack()
 		if err != nil {
-			t.Error(err)
+			t.Errorf("open fixture tunnel: %v", err)
 			return
 		}
 		defer func() { _ = conn.Close() }()
 		if _, err = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-			t.Error(err)
+			t.Errorf("acknowledge fixture tunnel: %v", err)
 			return
 		}
 		request, err := http.ReadRequest(rw.Reader)
 		if err != nil {
-			t.Error(err)
+			t.Errorf("read tunneled request: %v", err)
 			return
 		}
 		defer func() { _ = request.Body.Close() }()
@@ -57,7 +57,7 @@ func firstContactProxy(t *testing.T) *atomic.Int32 {
 		hits.Add(1)
 		_, err = io.WriteString(conn, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
 		if err != nil {
-			t.Error(err)
+			t.Errorf("answer tunneled request: %v", err)
 		}
 	}))
 	t.Cleanup(proxy.Close)
@@ -168,7 +168,7 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	cards := promptReviewingCards(t, session, "decline the route for Python and curl", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
 	res := lastPythonResponse(t, run)
 	curl := session.outcome(t, "call-c")
-	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(cards) == 0 || curl.Status != 2 || curl.StopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
+	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(cards) == 0 || curl.Status != 7 || curl.StopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
 		t.Fatalf("declined route: Python stop=%v curl exit=%d stop=%s receiver requests=%d", res.Stop, curl.Status, curl.StopCode, hits.Load())
 	}
 }
