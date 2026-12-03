@@ -195,17 +195,29 @@ func TestReferenceDepsResolveLiteralAndQualifiedPathsDeterministically(t *testin
 	if !strings.Contains(modelInput, "SLIDE2_ROOT_A_AT_ASSETS_UNIQUE") || strings.Contains(modelInput, "SLIDE2_ROOT_B_ASSETS_UNIQUE") {
 		t.Fatalf("model input has wrong slide 2 content:\n%s", modelInput)
 	}
-	if len(refResult.Parts) != 1 || refResult.Parts[0].RootID != rootAID || refResult.Parts[0].Path != "@assets/deck.pptx" {
-		t.Fatalf("structured colliding-label part = %+v, want root %q path @assets/deck.pptx", refResult.Parts, rootAID)
+	if len(refResult.Parts) != 1 || refResult.Parts[0].RootID != rootAID || refResult.Parts[0].Path != "./@assets/deck.pptx" {
+		t.Fatalf("structured colliding-label part = %+v, want root %q path ./@assets/deck.pptx", refResult.Parts, rootAID)
 	}
 	sc := refResult.SourceContext()
 	if sc == nil || len(sc.Locations) != 1 || sc.Locations[0].RootID != rootAID || sc.Locations[0].Path != "@assets/deck.pptx" {
 		t.Fatalf("navigation target = %+v, want root %q path @assets/deck.pptx", sc, rootAID)
 	}
+	// Replaying active-root FramedPart.Path ("./@assets/deck.pptx") resolves back to root A.
+	replayedA, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
+		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
+			ProjectID: p.ID,
+			RootID:    refResult.Parts[0].RootID,
+			Path:      refResult.Parts[0].Path,
+		}),
+	})
+	testutil.FailErr(t, "replay active-root @assets/deck.pptx", err)
+	if replayedLoc := replayedA.SourceContext().Locations[0]; replayedLoc.RootID != rootAID || replayedLoc.Path != "@assets/deck.pptx" {
+		t.Fatalf("replayed root A location = %+v, want root %q path @assets/deck.pptx", replayedLoc, rootAID)
+	}
 
 	// 2. Simultaneously present B/notes.txt and B/@assets/notes.txt in secondary root B (label "assets"):
-	//    - "./@assets/notes.txt" deterministically targets B/@assets/notes.txt
-	//    - "notes.txt" and legacy "@assets/notes.txt" BOTH deterministically target B/notes.txt
+	//    - Fresh "./@assets/notes.txt" -> FramedPart.Path "@assets/@assets/notes.txt" -> replay still hits B/@assets/notes.txt
+	//    - Fresh "notes.txt" AND released-format historic "@assets/notes.txt" BOTH -> FramedPart.Path "@assets/notes.txt" -> B/notes.txt
 	bAtLines, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
 		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
 			ProjectID: p.ID,
@@ -219,8 +231,21 @@ func TestReferenceDepsResolveLiteralAndQualifiedPathsDeterministically(t *testin
 	if len(bAtLines.Fences()) != 1 || !strings.Contains(bAtLines.Fences()[0], "line2-B-at-assets-unique") {
 		t.Fatalf("B/@assets/notes.txt fence = %v", bAtLines.Fences())
 	}
-	if bAtLines.Parts[0].RootID != rootBID || bAtLines.Parts[0].Path != "@assets/notes.txt" {
-		t.Fatalf("B/@assets/notes.txt canonical part = %+v", bAtLines.Parts[0])
+	if bAtLines.Parts[0].RootID != rootBID || bAtLines.Parts[0].Path != "@assets/@assets/notes.txt" {
+		t.Fatalf("B/@assets/notes.txt display part = %+v, want @assets/@assets/notes.txt", bAtLines.Parts[0])
+	}
+	bAtReplayed, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
+		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
+			ProjectID: p.ID,
+			RootID:    bAtLines.Parts[0].RootID,
+			Path:      bAtLines.Parts[0].Path,
+			StartLine: 2,
+			EndLine:   2,
+		}),
+	})
+	testutil.FailErr(t, "replay B/@assets/notes.txt via @assets/@assets/notes.txt", err)
+	if len(bAtReplayed.Fences()) != 1 || !strings.Contains(bAtReplayed.Fences()[0], "line2-B-at-assets-unique") {
+		t.Fatalf("replayed B/@assets/notes.txt fence = %v", bAtReplayed.Fences())
 	}
 
 	bAtImg, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
@@ -249,8 +274,11 @@ func TestReferenceDepsResolveLiteralAndQualifiedPathsDeterministically(t *testin
 		if len(bRootLines.Fences()) != 1 || !strings.Contains(bRootLines.Fences()[0], "line2-B-root-unique") {
 			t.Fatalf("B/notes.txt via %q fence = %v", wirePath, bRootLines.Fences())
 		}
-		if bRootLines.Parts[0].RootID != rootBID || bRootLines.Parts[0].Path != "notes.txt" {
-			t.Fatalf("B/notes.txt via %q canonical part = %+v", wirePath, bRootLines.Parts[0])
+		if bRootLines.Parts[0].RootID != rootBID || bRootLines.Parts[0].Path != "@assets/notes.txt" {
+			t.Fatalf("B/notes.txt via %q display part = %+v, want @assets/notes.txt", wirePath, bRootLines.Parts[0])
+		}
+		if loc := bRootLines.SourceContext().Locations[0]; loc.RootID != rootBID || loc.Path != "notes.txt" {
+			t.Fatalf("B/notes.txt via %q location = %+v, want notes.txt", wirePath, loc)
 		}
 	}
 
@@ -263,7 +291,7 @@ func TestReferenceDepsResolveLiteralAndQualifiedPathsDeterministically(t *testin
 		}),
 	})
 	testutil.FailErr(t, "ingest unmatched ./@notes/deck.pptx", err)
-	if len(unmatchedResult.Parts) != 1 || unmatchedResult.Parts[0].RootID != rootAID || unmatchedResult.Parts[0].Path != "@notes/deck.pptx" {
+	if len(unmatchedResult.Parts) != 1 || unmatchedResult.Parts[0].RootID != rootAID || unmatchedResult.Parts[0].Path != "./@notes/deck.pptx" {
 		t.Fatalf("unmatched @notes part = %+v", unmatchedResult.Parts)
 	}
 
