@@ -2,10 +2,12 @@ package assembly
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -64,5 +66,53 @@ func TestViewContextSitsDirectlyBeforeItsPrompt(t *testing.T) {
 			}
 		}
 		previous = msgs
+	}
+}
+
+// Every prompt can carry a view, but the agent is told one only when it differs
+// from the view before it, and learns it again once that prompt leaves history.
+func TestViewContextIsToldOnlyWhenItChanges(t *testing.T) {
+	eng := prefixStabilityEngine(t)
+	eng.SetDeps(withTestTurnReader(eng.deps()))
+	sess := &api.Session{ID: "view-changes", AgentType: orchestration.ProfileCoordinator, WorkspacePath: t.TempDir()}
+	eng.BeginPromptTurn(sess.ID, "")
+	prompt := func(id string, editors ...string) api.Message {
+		view := &api.ViewContext{Editors: []api.ViewEditor{}, Diffs: []api.ViewPath{}, Findings: []api.ViewFinding{}}
+		for _, path := range editors {
+			view.Editors = append(view.Editors, api.ViewEditor{RootID: "r", Path: path, DisplayPath: path})
+		}
+		return api.Message{ID: id, Role: api.MessageRoleUser, Content: id, SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{}, View: view}}
+	}
+	history := []api.Message{
+		prompt("u1", "a.go"),
+		prompt("u2", "a.go"),
+		{ID: "u3", Role: api.MessageRoleUser, Content: "host follow-up"},
+		prompt("u4", "a.go"),
+		prompt("u5", "b.go"),
+		prompt("u6"),
+		prompt("u7", "b.go"),
+	}
+	cases := []struct {
+		name    string
+		history []api.Message
+		told    []string
+	}{
+		{"whole history", history, []string{"u1", "u5", "u6", "u7"}},
+		{"first prompt gone", history[1:], []string{"u2", "u5", "u6", "u7"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs, err := eng.BuildCompletionMessages(t.Context(), sess, tc.history, nil)
+			testutil.FailErr(t, "assemble", err)
+			var told []string
+			for _, msg := range msgs {
+				if id, ok := strings.CutPrefix(msg.ID, hostmarker.ViewContextBlockPrefix); ok {
+					told = append(told, id)
+				}
+			}
+			if !slices.Equal(told, tc.told) {
+				t.Fatalf("told before %v; want %v", told, tc.told)
+			}
+		})
 	}
 }

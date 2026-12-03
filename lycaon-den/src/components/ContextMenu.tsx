@@ -80,6 +80,8 @@ type Props = {
   retainFocus?: boolean;
   /** Opened from the keyboard, like a menu bar: the focused row shows as current from the start. */
   keyboard?: boolean;
+  /** Long labels wrap within the menu's width instead of being cut. */
+  wrapLabels?: boolean;
   onDismiss: () => void;
 };
 
@@ -294,6 +296,7 @@ function ContextMenuSurface(props: SurfaceProps) {
         // The placed surface is the scrollport frame.
         element.setAttribute(DEN_SCROLLPORT_AXIS_ATTR, "y");
         element.toggleAttribute("data-keyboard-open", props.keyboard === true);
+        element.toggleAttribute("data-wrap-labels", props.wrapLabels === true);
         menuEl = element;
         props.surfaceRef?.(element);
       }}

@@ -16,8 +16,8 @@ type EditorShown struct {
 
 // VisibleDocument is a shown document with that window's selection.
 type VisibleDocument struct {
-	RootID, Path string
-	Unsaved      bool
+	FileID, RootID, Path string
+	Unsaved              bool
 	// Selection is nil until the window's editor reports one.
 	Selection *LineSelection
 }
@@ -54,7 +54,7 @@ func (s *Service) VisibleDocuments(ctx context.Context, projectID string, branch
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, VisibleDocument{RootID: d.RootID, Path: d.Path, Unsaved: d.Dirty, Selection: selection})
+		out = append(out, VisibleDocument{FileID: d.FileID, RootID: d.RootID, Path: d.Path, Unsaved: d.Dirty, Selection: selection})
 	}
 	return out, nil
 }

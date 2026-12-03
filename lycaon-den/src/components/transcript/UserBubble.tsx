@@ -16,7 +16,7 @@ import { ContextMenu } from "../ContextMenu.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { MessageActions, buildUserMessageActions } from "./MessageActions.tsx";
 import { VisualPresentBlock } from "./VisualPresentBlock.tsx";
-import { ViewContextLine } from "./ViewContextLine.tsx";
+import { viewPlaces, type ViewPlaceTarget } from "./view-places.ts";
 import { messageTimesPref } from "../../settings/chat/chat-prefs.ts";
 import { MessageTime } from "./TranscriptTimeRows.tsx";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
@@ -84,16 +84,16 @@ export function UserBubble(props: {
     hasActionSlot() || Boolean(props.ts && messageTimesPref() === "always");
   const chipNotices = useNoticesOptional();
   const [pathMenu, setPathMenu] = createSignal<ReturnType<typeof markdownProjectPathLinkContextMenu>>(null);
-  const openChipPath = (chip: TranscriptAttachmentChip) => {
+  const openPath = (target: Partial<ViewPlaceTarget> & { path: string }) => {
     const projectId = props.projectId?.trim();
-    const target = transcriptChipTarget(chip);
-    if (!projectId || !target) return;
+    if (!projectId) return;
     void openSourceLocation({
       intent: "permanent",
       projectId,
       rootId: target.rootId,
       activeRootId: props.activeRootId,
       path: target.path,
+      fileId: target.fileId,
       entryKind: target.entryKind,
       line: target.startLine,
       endLine: target.endLine,
@@ -106,6 +106,11 @@ export function UserBubble(props: {
       });
     });
   };
+  const openChipPath = (chip: TranscriptAttachmentChip) => {
+    const target = transcriptChipTarget(chip);
+    if (target) openPath(target);
+  };
+  const places = createMemo(() => (props.viewContext ? viewPlaces(props.viewContext) : []));
   return (
     <div class="user-turn">
       <article
@@ -228,9 +233,6 @@ export function UserBubble(props: {
         </Show>
         <Show when={pathMenu()} keyed>{(menu) => <ContextMenu anchor={menu.anchor} items={menu.items} onDismiss={() => setPathMenu(null)} />}</Show>
       </article>
-      <Show when={props.viewContext} keyed>
-        {(view) => <ViewContextLine view={view} projectId={props.projectId} />}
-      </Show>
       <Show when={showFooter()}>
         <div
           class={["den-user-msg-footer", { "den-user-msg-footer--actions": hasActionSlot() }]}
@@ -240,6 +242,7 @@ export function UserBubble(props: {
               align="end"
               ts={messageTimesPref() === "hover" ? props.ts : undefined}
               actions={actions()}
+              view={{ places: places(), onOpen: openPath }}
             />
           </Show>
           <Show when={props.ts && messageTimesPref() === "always" ? props.ts : undefined} keyed>

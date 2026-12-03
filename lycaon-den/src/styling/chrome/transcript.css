@@ -207,6 +207,73 @@
   cursor: default;
 }
 
+/* Gives way before the time does, down to its icon. */
+.den-msg-actions__view {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 1000 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 28px;
+  max-width: 15rem;
+  height: 1.5rem;
+  padding-inline: 7px;
+  overflow: hidden;
+  border-radius: 5px;
+  color: var(--den-text-muted);
+  font-size: var(--text-den-caption);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.den-msg-actions__view:hover:not([aria-disabled="true"]),
+.den-msg-actions__view[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--den-text) 7%, transparent);
+  color: var(--den-text);
+}
+
+.den-msg-actions__view[aria-disabled="true"] {
+  cursor: default;
+}
+
+.den-msg-actions__view > svg {
+  flex: none;
+}
+
+/* The whole name sizes the box under the text that shows. */
+.den-msg-actions__view-name {
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-align: start;
+}
+
+.den-msg-actions__view-name::before {
+  content: attr(data-name);
+  visibility: hidden;
+}
+
+.den-msg-actions__view-name::before,
+.den-msg-actions__view-name > span {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.den-msg-actions__view-lines,
+.den-msg-actions__view-more {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.den-msg-actions__view-lines {
+  margin-inline-start: -5px;
+}
+
 .den-msg-actions__sep {
   flex-shrink: 0;
   width: 1px;
@@ -224,26 +291,6 @@
   font-size: var(--text-den-caption);
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
-}
-
-/* What the agent was told the person had in view, under their message. */
-.den-view-context {
-  align-self: flex-end;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 2px 8px;
-  max-width: var(--transcript-user-width);
-  margin: calc(var(--transcript-message-time-gap) - var(--transcript-part-gap)) 0 0;
-  padding-inline-end: 4px;
-  color: color-mix(in srgb, var(--den-text-muted) 78%, transparent);
-  font-size: var(--text-den-caption);
-  line-height: 1.4;
-}
-
-.den-view-context__item {
-  font-family: var(--den-font-mono);
-  overflow-wrap: anywhere;
 }
 
 .user-turn {
@@ -335,13 +382,13 @@
 }
 
 .bubble--user:hover ~ .den-user-msg-footer > .den-msg-actions,
-.den-view-context:hover ~ .den-user-msg-footer > .den-msg-actions,
 .den-user-msg-footer:hover > .den-msg-actions,
 .den-user-msg-footer:focus-within > .den-msg-actions,
 .assistant-turn:hover > .den-msg-actions,
 .assistant-turn:focus-within > .den-msg-actions,
 .den-msg-actions:hover,
-.den-msg-actions:focus-within {
+.den-msg-actions:focus-within,
+.den-msg-actions[data-list-open] {
   opacity: 1;
   pointer-events: auto;
   transition: opacity 80ms ease 0ms;
@@ -435,7 +482,6 @@
   margin-left: auto;
 }
 
-:root[data-den-webkit-atspi-workaround] .den-view-context,
 :root[data-den-webkit-atspi-workaround] .den-user-msg-footer {
   width: fit-content;
   margin: var(--transcript-message-time-gap) 0 0 auto;
