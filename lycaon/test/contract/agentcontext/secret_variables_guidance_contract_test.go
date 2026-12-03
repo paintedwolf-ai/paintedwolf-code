@@ -91,6 +91,31 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 		byID[p.ID] = p
 	}
 
+	// Assert projected secret_use.services descriptions across all four tools retain
+	// a concrete HTTP origin example (Card 05 / Decision 037), and terminal_open.env
+	// preserves the reference-vs-$NAME distinction.
+	for _, toolName := range []string{"command", "verify", "terminal_open", "terminal_send"} {
+		sc, ok := schemas.Tools[toolName]
+		if !ok {
+			t.Fatalf("schema %q missing from catalog", toolName)
+		}
+		props, _ := sc.Schema["properties"].(map[string]any)
+		su, _ := props["secret_use"].(map[string]any)
+		suProps, _ := su["properties"].(map[string]any)
+		svcs, _ := suProps["services"].(map[string]any)
+		desc, _ := svcs["description"].(string)
+		if !strings.Contains(desc, "http://") {
+			t.Errorf("%s secret_use.services description must include a concrete origin example, got %q", toolName, desc)
+		}
+		if toolName == "terminal_open" {
+			envProp, _ := props["env"].(map[string]any)
+			envDesc, _ := envProp["description"].(string)
+			if !strings.Contains(envDesc, "{{paintedwolf-secret:") || !strings.Contains(envDesc, "$NAME") {
+				t.Errorf("terminal_open.env description must preserve reference vs $NAME distinction, got %q", envDesc)
+			}
+		}
+	}
+
 	// Assert required shipped profiles all exist and render cleanly without skipping errors.
 	requiredProfiles := []string{"coordinator", "implement", "plan_write_only"}
 	for _, id := range requiredProfiles {
@@ -191,6 +216,7 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rendered, err := engine.Render(context.Background(), "units/managed-secret-tools", tc.vars)
 			contractcheck.FailErr(t, "render "+tc.name, err)
 			for _, want := range tc.wantContains {

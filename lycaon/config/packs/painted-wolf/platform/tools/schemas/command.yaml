@@ -16,7 +16,7 @@ description_effects:
 schema:
   type: object
   properties:
-    secret_use: {type: object, additionalProperties: false, required: [services], description: "Services that may receive the call's secrets.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "HTTP origins, e.g. `http://127.0.0.1:8080`.", items: {type: string, maxLength: 1024}}}}
+    secret_use: {type: object, additionalProperties: false, required: [services], description: "Handoff.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
     verification: {type: boolean, default: false, description: Whole-program verdict.}
     until_complete: {type: boolean, default: false, description: "Park the turn if the foreground budget expires and resume with the terminal result."}
     command: {type: string, description: Bash source.}

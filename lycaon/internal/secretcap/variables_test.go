@@ -178,6 +178,11 @@ func TestSecretVariables_ConcurrencyAndBaseEnv(t *testing.T) {
 			t.Fatalf("explicit project race: winners=%d rejected=%d, want 1/3", winners, rejected)
 		}
 	})
+}
+
+func TestSecretVariables_BaseEnvAndIsolation(t *testing.T) {
+	service, _, _ := testService(t)
+	owner := testOwner(t, service)
 
 	t.Run("non_default_base_env_collision_and_operation_id_idempotency", func(t *testing.T) {
 		for _, reserved := range []string{"NO_COLOR", "LC_CTYPE", "XDG_STATE_HOME", "HTTP_PROXY", "GIT_SSH_COMMAND"} {

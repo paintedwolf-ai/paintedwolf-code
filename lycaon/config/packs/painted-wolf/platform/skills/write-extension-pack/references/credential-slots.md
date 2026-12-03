@@ -43,7 +43,7 @@ errors. Wildcards and regular expressions are unsupported.
 Definitions cannot change exclusions, SQL parsing, password lists, inspection
 limits or managed-reference handling. Matching produces a possible credential
 observation; it neither establishes a secret nor proves unrecognized values
-safe. In `command` and `verify`, the host also uses catalogued credential
+safe. In shell command programs, the host also uses catalogued credential
 environment keys and flags to refuse unset shell variables (`SECRET_VARIABLE_UNSET`)
 before dispatch so a misspelled or missing credential never leaves blank. OAR rules own warning conditions, counters and copy.
 
