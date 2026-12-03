@@ -23,16 +23,14 @@ const (
 
 	// Terminal host policy/resource conditions -> DecisionStop + TerminalStop
 	// which latches StopLatch, seals stdout/stderr, and aborts the guest.
-	ConditionReadOnlyWrite         AdmissionCondition = "read_only_write"
-	ConditionOutOfScopePath        AdmissionCondition = "out_of_scope_path"
-	ConditionProtectedSink         AdmissionCondition = "protected_sink"
-	ConditionEffectDenied          AdmissionCondition = "effect_denied"
-	ConditionApprovalDeclined      AdmissionCondition = "approval_declined"
-	ConditionApprovalCancelled     AdmissionCondition = "approval_cancelled"
-	ConditionHostRestart           AdmissionCondition = "host_restart"
-	ConditionRevisionConflict      AdmissionCondition = "revision_conflict"
-	ConditionWorkLimitExceeded     AdmissionCondition = "work_limit_exceeded"
-	ConditionParkedBudgetExceeded  AdmissionCondition = "parked_budget_exceeded"
+	ConditionReadOnlyWrite     AdmissionCondition = "read_only_write"
+	ConditionOutOfScopePath    AdmissionCondition = "out_of_scope_path"
+	ConditionProtectedSink     AdmissionCondition = "protected_sink"
+	ConditionEffectDenied      AdmissionCondition = "effect_denied"
+	ConditionCancelled         AdmissionCondition = "cancelled"
+	ConditionRevisionConflict  AdmissionCondition = "revision_conflict"
+	ConditionWorkLimitExceeded AdmissionCondition = "work_limit_exceeded"
+
 	ConditionUnsupportedSharedView AdmissionCondition = "unsupported_shared_view"
 )
 
@@ -146,25 +144,11 @@ func buildErrnoOutcomeIndex() map[AdmissionCondition]ErrnoOutcomeEntry {
 			Summary:     "Policy-refused effect latches COMMAND_EFFECT_NOT_ALLOWED",
 		},
 		{
-			Condition:   ConditionApprovalDeclined,
-			Disposition: DispositionTerminalStop,
-			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopEffectNotAllowed,
-			Summary:     "Human-declined held operation latches COMMAND_EFFECT_NOT_ALLOWED",
-		},
-		{
-			Condition:   ConditionApprovalCancelled,
+			Condition:   ConditionCancelled,
 			Disposition: DispositionTerminalStop,
 			Decision:    pythonruntime.DecisionStop,
 			StopCode:    pythonruntime.StopCancelled,
-			Summary:     "Cancelled held operation latches PYTHON_CANCELLED",
-		},
-		{
-			Condition:   ConditionHostRestart,
-			Disposition: DispositionTerminalStop,
-			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopCancelled,
-			Summary:     "Host restart settles interrupted guest with PYTHON_CANCELLED",
+			Summary:     "Cancelled operation latches PYTHON_CANCELLED",
 		},
 		{
 			Condition:   ConditionRevisionConflict,
@@ -179,13 +163,6 @@ func buildErrnoOutcomeIndex() map[AdmissionCondition]ErrnoOutcomeEntry {
 			Decision:    pythonruntime.DecisionStop,
 			StopCode:    pythonruntime.StopWorkLimitExceeded,
 			Summary:     "Host work limit exhaustion latches PYTHON_WORK_LIMIT_EXCEEDED",
-		},
-		{
-			Condition:   ConditionParkedBudgetExceeded,
-			Disposition: DispositionTerminalStop,
-			Decision:    pythonruntime.DecisionStop,
-			StopCode:    pythonruntime.StopWorkLimitExceeded,
-			Summary:     "Aggregate parked-guest budget exhaustion latches PYTHON_WORK_LIMIT_EXCEEDED",
 		},
 		{
 			Condition:   ConditionUnsupportedSharedView,
