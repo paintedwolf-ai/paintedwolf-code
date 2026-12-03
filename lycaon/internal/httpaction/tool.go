@@ -391,7 +391,7 @@ func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 		return requestSpec{}, err
 	}
 	if hasRequestBody(args) && (method == "GET" || method == "HEAD") {
-		return requestSpec{}, fmt.Errorf("%s requests cannot carry a body; set an explicit body-capable method", method)
+		return requestSpec{}, toolrejection.BodyNotAllowed(method)
 	}
 	if body.contentType != "" && !hasHeader(headers, "content-type") {
 		headers = append(headers, outboundhttp.Header{Name: "Content-Type", Value: body.contentType})
@@ -848,6 +848,10 @@ func hopRefusalCode(code string) bool {
 }
 
 func invalid(err error) *toolrejection.ToolReject {
+	var body *toolrejection.HTTPBodyError
+	if errors.As(err, &body) {
+		return body.Reject("http_request")
+	}
 	var request *outboundhttp.RequestInvalidError
 	if errors.As(err, &request) && request.ControlledHeader != "" {
 		return toolrejection.RefuseControlledHeader(request.ControlledHeader)
