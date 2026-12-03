@@ -130,7 +130,7 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
 
     def _patch_requests(req_mod):
         from requests.adapters import BaseAdapter
-        from requests.exceptions import ContentDecodingError, RequestException
+        from requests.exceptions import ContentDecodingError, RequestException, Timeout
         from requests.models import Response
         from requests.structures import CaseInsensitiveDict
         from requests.utils import get_encoding_from_headers
@@ -138,6 +138,8 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
         def _bridge_error(result):
             message = result.get("error") or result.get("stop_code")
             if message:
+                if result.get("timeout"):
+                    return Timeout(message)
                 if result.get("decoding_error"):
                     return ContentDecodingError(message)
                 return RequestException(message)

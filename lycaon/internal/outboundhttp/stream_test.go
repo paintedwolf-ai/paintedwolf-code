@@ -17,7 +17,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/egressclass"
@@ -332,5 +334,28 @@ func TestStreamContentCoding(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGzipKeepsTransportFailure(t *testing.T) {
+	var encoded bytes.Buffer
+	writer := gzip.NewWriter(&encoded)
+	_, err := writer.Write([]byte("decoded"))
+	testutil.FailErr(t, "write gzip fixture", err)
+	testutil.FailErr(t, "close gzip fixture", writer.Close())
+	for _, failure := range []error{context.DeadlineExceeded, syscall.ECONNRESET} {
+		for _, cut := range []int{0, encoded.Len() - 4} {
+			t.Run(fmt.Sprintf("%s/cut=%d", failure, cut), func(t *testing.T) {
+				source := io.MultiReader(bytes.NewReader(encoded.Bytes()[:cut]), iotest.ErrReader(failure))
+				decoded, err := DecodeContent([]Header{{Name: "Content-Encoding", Value: "gzip"}}, source, 1024)
+				testutil.FailErr(t, "prepare gzip reader", err)
+				defer decoded.Close()
+				_, err = io.ReadAll(decoded)
+				var coding *DecodingError
+				if !errors.Is(err, failure) || errors.As(err, &coding) {
+					t.Fatalf("read error = %v, want transfer failure %v", err, failure)
+				}
+			})
+		}
 	}
 }

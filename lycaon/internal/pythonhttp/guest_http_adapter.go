@@ -43,6 +43,7 @@ type GuestHTTPResponse struct {
 	FinalURL       string                            `json:"final_url,omitempty"`
 	Redirects      []pythonadmission.HTTPRedirectHop `json:"redirects,omitempty"`
 	StreamHandleID string                            `json:"stream_handle_id,omitempty"`
+	Timeout        bool                              `json:"timeout,omitempty"`
 	DecodingError  bool                              `json:"decoding_error,omitempty"`
 	Error          string                            `json:"error,omitempty"`
 }
@@ -51,6 +52,7 @@ type GuestHTTPStreamChunk struct {
 	DataBase64     string `json:"data_base64,omitempty"`
 	EOF            bool   `json:"eof,omitempty"`
 	PartialFailure bool   `json:"partial_failure,omitempty"`
+	Timeout        bool   `json:"timeout,omitempty"`
 	DecodingError  bool   `json:"decoding_error,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
@@ -186,7 +188,8 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		rec.Error = guestTransferErrorAt(err, requestTarget)
 		res.Error = rec.Error
 		var decoding *outboundhttp.DecodingError
-		res.DecodingError = errors.As(err, &decoding)
+		res.Timeout = errors.Is(err, context.DeadlineExceeded)
+		res.DecodingError = !res.Timeout && errors.As(err, &decoding)
 		var transport *httpaction.TransportFailure
 		if errors.As(err, &transport) {
 			rec.BytesReceived = transport.ResponseBytes

@@ -85,8 +85,7 @@ func TestPythonResponseLifetimes(t *testing.T) {
 			if row.writes == 0 {
 				script = `try:
  requests.get(url,stream=True,timeout=2).raw.read(8)
-except requests.RequestException as err:
- assert not isinstance(err,requests.exceptions.ContentDecodingError)
+except requests.Timeout as err:
  assert 'timed out' in str(err) and url.partition('?')[0] in str(err) and 'query_marker' not in str(err)
 else:
  raise AssertionError('stalled read returned')`
