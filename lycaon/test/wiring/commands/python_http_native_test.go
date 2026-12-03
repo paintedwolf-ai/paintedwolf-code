@@ -311,10 +311,8 @@ func TestPythonAndCurlReplaySameOrigin307(t *testing.T) {
 	}
 }
 
-func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
-	run, _ := newSecretSinkRun(t)
-	requirePythonHTTPRuntime(t, run)
-	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+func firstContactReceiver(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
 	addresses, err := net.InterfaceAddrs()
 	testutil.FailErr(t, "enumerate local addresses", err)
 	var endpoint net.Listener
@@ -328,24 +326,65 @@ func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
 		break
 	}
 	if endpoint == nil {
-		t.Fatal("first-contact test requires a non-loopback IPv4 interface")
+		t.Fatal("native first-contact qualification requires a non-loopback IPv4 interface, as provided by the hosted runners")
 	}
-	var requests atomic.Int32
+	requests := new(atomic.Int32)
 	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(http.StatusNoContent) }))
 	testutil.FailErr(t, "release default test listener", receiver.Listener.Close())
 	receiver.Listener = endpoint
 	receiver.Start()
-	defer receiver.Close()
+	t.Cleanup(receiver.Close)
+	return receiver, requests
+}
+
+func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	receiver, requests := firstContactReceiver(t)
 	const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{receiver.URL + "/first"}}}}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	cards := promptAnsweringCards(t, session, "review this first contact", "decline")
 	plan := cards[0].ToolApproval.Plan
-	if plan.Presentation.Tool != "python" || plan.Presentation.Command != "Python HTTP GET" || !strings.Contains(cardText(t, cards[0]), endpoint.Addr().(*net.TCPAddr).IP.String()) {
+	if plan.Presentation.Tool != "python" || plan.Presentation.Command != "Python HTTP GET" || !strings.Contains(cardText(t, cards[0]), receiver.Listener.Addr().(*net.TCPAddr).IP.String()) {
 		t.Fatalf("first contact presentation: tool=%q command=%q", plan.Presentation.Tool, plan.Presentation.Command)
 	}
 	response := lastPythonResponse(t, run)
 	if response.Stop == nil || response.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || response.Stdout != "" || requests.Load() != 0 {
 		t.Fatal("first contact decline did not terminate the Python call once")
+	}
+}
+
+func TestPythonStrictFirstContactOncePerCall(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	receiver, hits := firstContactReceiver(t)
+	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
+	code := fmt.Sprintf("import requests\nfor _ in range(3):\n assert requests.get(%q).status_code == 204", receiver.URL)
+	for i := 1; i <= 2; i++ {
+		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Tool: "python", Args: map[string]any{"code": code}})
+		promptAnsweringCards(t, session, fmt.Sprintf("contact the receiver in call %d", i), "approve_current_action")
+		res := lastPythonResponse(t, run)
+		if !res.CleanCompletion || res.ExitCode != 0 || hits.Load() != int32(i*3) {
+			t.Fatalf("call %d: exit=%d receiver requests=%d", i, res.ExitCode, hits.Load())
+		}
+	}
+}
+
+func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	receiver, hits := firstContactReceiver(t)
+	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
+	code := fmt.Sprintf("import requests\nrequests.get(%q, headers={'Host':'virtual.example'})", receiver.URL)
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -H 'Host: virtual.example' " + receiver.URL}}
+	promptAnsweringCards(t, session, "decline the route for Python and curl", "decline", "decline")
+	res := lastPythonResponse(t, run)
+	curl := run.outcomes(t)
+	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(curl) != 1 || curl[0].stopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
+		t.Fatalf("declined route: Python stop=%v curl=%v receiver requests=%d", res.Stop, curl, hits.Load())
 	}
 }

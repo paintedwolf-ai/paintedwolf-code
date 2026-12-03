@@ -204,6 +204,9 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	if reject != nil {
 		return exchanged{}, reject
 	}
+	// A local service needs a port grant in addition to the HTTP request checks.
+	// Review can supply that grant when Python reaches the request. Every route
+	// still passes screenRequest before dispatch and egress review at each hop.
 	if _, port, local := spec.firstHop(); local && opts.ReviewLoopback != nil {
 		tctx, err = opts.ReviewLoopback(ctx, tctx, args, port)
 		if err != nil {

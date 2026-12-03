@@ -133,8 +133,8 @@
     },
     "test:wiring": {
       "named_selectors": {
-        "portable-python-managed-secrets": {
-          "minimum_outcomes": 85,
+        "portable-python-native-http": {
+          "minimum_outcomes": 87,
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestNativeGuestAdmissionCountsSameOriginReplay",
@@ -160,6 +160,8 @@
             "TestPythonNativeHTTPRedirects",
             "TestPythonResponseLifetimes",
             "TestPythonStreamThroughputLimitPlusOne",
+            "TestPythonAndCurlHostOverrideOnDeclinedFirstContact",
+            "TestPythonStrictFirstContactOncePerCall",
             "TestPythonStrictFirstContactNamesTheInvokingTool"
           ]
         }

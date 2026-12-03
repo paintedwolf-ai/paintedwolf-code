@@ -208,10 +208,9 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 	}
 	ctx = egressgate.WithAttribution(ctx, confine.EgressCommand{
 		SessionID: tc.Identity.SessionID, RootSessionID: tc.ChatSessionID(), ProjectID: tc.Identity.ProjectID,
-		ProjectDir: tc.ActiveRootPath(), ToolCallID: tc.Identity.ToolCallID, ActionID: id,
+		ProjectDir: tc.ActiveRootPath(), ToolCallID: tc.Identity.ToolCallID, ActionID: a.executionID,
 		Image: "python", ToolName: tool, CommandLine: description,
 	})
-	defer confine.ForgetEgressAction(tc.Identity.SessionID, id)
 	ex, err := httpaction.Perform(ctx, a.authority.Deps, args, tc, opts)
 	rec := pythonadmission.HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: req.Method, URL: evidenceURL(req.URL), FinalURL: evidenceURL(ex.FinalURL), Redirects: evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.Response.BodyBytesSent, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
 	res := GuestHTTPResponse{}
@@ -353,6 +352,7 @@ func (a *GuestHTTPAdapter) CloseAll() {
 	for _, id := range ids {
 		_ = a.closeStream(id, context.Canceled)
 	}
+	confine.ForgetEgressAction(a.authority.Tool.Identity.SessionID, a.executionID)
 }
 
 func evidenceURL(text string) string {
