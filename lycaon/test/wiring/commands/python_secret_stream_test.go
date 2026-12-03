@@ -4,9 +4,11 @@ import (
 	"compress/gzip"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -160,5 +162,72 @@ func TestPythonManagedReferenceThroughPytest(t *testing.T) {
 	testutil.FailErr(t, "read pytest history", err)
 	if len(history.Items) != 1 || history.Items[0].Delivery != secretcap.DeliveryHandedOff || strings.TrimSpace(history.Items[0].ToolCallID) == "" {
 		t.Error("pytest delivery did not retain the command call identity")
+	}
+}
+
+func TestPythonManagedPytestRefusalProjection(t *testing.T) {
+	for _, kind := range []string{"outside slot", "protected redirect"} {
+		t.Run(kind, func(t *testing.T) {
+			run, sess := newSecretSinkRun(t)
+			requirePythonHTTPRuntime(t, run)
+			ref := run.generatedReference(t, sess, secretcap.ScopeChat)
+			const next = "https://follow.invalid/landing"
+			var calls atomic.Int32
+			receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.URL.Path != "/start" || r.Header.Get("X-Fixture") != sinkSentinel {
+					t.Error("approved receiver did not get the intended request")
+				}
+				w.Header().Set("Location", next+"?fixture="+sinkSentinel)
+				w.WriteHeader(http.StatusFound)
+			}))
+			defer receiver.Close()
+			grantPythonReceiver(t, run, receiver)
+			url := receiver.URL + "/start"
+			statement := "requests.get(" + strconv.Quote(url) + ",headers={'X-Fixture':ref})"
+			wantCode := "HTTP_REQUEST_FAILED"
+			if kind == "outside slot" {
+				statement = "requests.post(" + strconv.Quote(url) + ",json={ref:'ordinary'})"
+				wantCode = "SECRET_REFERENCE_OUTSIDE_SINK"
+			}
+			run.seed(t, "test_refusal.py", "import os, requests\ndef test_request():\n    ref=os.environ['FIXTURE']\n    "+statement+"\n")
+			run.script.Steps = []wiring.CitableStep{{Command: "FIXTURE='" + ref + "' pytest -q test_refusal.py"}}
+			session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}
+			promptApprovingRecommended(t, session, "run the managed pytest request")
+			outcome := session.outcome(t, "call-b")
+			if outcome.Refusal == nil || outcome.Refusal.Code != wantCode {
+				t.Fatalf("managed pytest lost its typed refusal; observed code %q", outcome.StopCode)
+			}
+			data, err := json.Marshal(outcome.Refusal.Details)
+			testutil.FailErr(t, "read settled command refusal facts", err)
+			var facts struct {
+				PythonGuest bool     `json:"python_guest"`
+				Position    string   `json:"secret_request_position"`
+				Refs        []string `json:"redirect_secret_references"`
+				Hops        []struct {
+					URL      string   `json:"url"`
+					Location string   `json:"location"`
+					Status   int      `json:"status"`
+					Refs     []string `json:"redirect_secret_references"`
+				} `json:"redirects"`
+			}
+			testutil.FailErr(t, "decode settled command refusal facts", json.Unmarshal(data, &facts))
+			if !facts.PythonGuest {
+				t.Fatal("missing Python provenance")
+			}
+			if kind == "outside slot" {
+				if calls.Load() != 0 || facts.Position != "json_key" || len(facts.Refs) != 0 || len(facts.Hops) != 0 {
+					t.Fatal("outside-slot pytest refusal lost its placement or reached the receiver")
+				}
+				return
+			}
+			if calls.Load() != 1 || facts.Position != "" || !slices.Equal(facts.Refs, []string{ref}) || len(facts.Hops) != 1 {
+				t.Fatal("pytest redirect refusal lost its reference or its single hop")
+			}
+			h := facts.Hops[0]
+			if h.Status != http.StatusFound || h.URL != url || h.Location != next || !slices.Equal(h.Refs, []string{ref}) {
+				t.Fatal("pytest refused hop lost its safe recipient, status or references")
+			}
+		})
 	}
 }
