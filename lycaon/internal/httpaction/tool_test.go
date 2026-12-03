@@ -106,7 +106,7 @@ func TestHTTPRequestRejectsImplicitGETBodyAsInvalidArguments(t *testing.T) {
 	}
 	const want = "GET requests cannot carry a body; set an explicit body-capable method"
 	facts, ok := reject.HTTPFacts()
-	if reject.BeforeEffect || !ok || facts.Body == nil || facts.Body.Error() != want {
+	if reject.BeforeEffect || !ok || facts.BodyReason != want || reject.Data["reason"] != want {
 		t.Fatal("native body refusal changed its effect boundary or lost its typed reason")
 	}
 	raw, err := json.Marshal(reject.Data)
