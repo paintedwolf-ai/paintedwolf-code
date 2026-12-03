@@ -27,6 +27,25 @@ func TestPythonResponseLifetimes(t *testing.T) {
 		{"buffer progresses", "assert requests.get(url,timeout=2).text=='ok\\n'*10", 2 * time.Second, 500 * time.Millisecond, 10},
 		{"default stream beyond 30 seconds", "assert list(requests.get(url,stream=True).iter_lines())==[b'ok']*18", outboundhttp.DefaultTimeout, 2 * time.Second, 18},
 		{"close", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'; assert requests.get(url.partition('?')[0]+'/status').status_code==409; r.close(); assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code==204", 0, 0, 1},
+		{"closed response", `with requests.get(url,stream=True) as r:
+ pass
+assert r.text == '' and r.content == b''
+assert list(r.iter_content(2)) == [] and list(r.iter_lines()) == []
+assert r.raw.read(2) == b'' and r.raw.read1(2) == b''
+assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code == 204`, 0, 0, 1},
+		{"closed fixed length", `r=requests.get(url,stream=True)
+assert r.raw.read(1) == b'o'
+r.close()
+assert r.raw.read() == b'' and r.raw.read1() == b''
+for read in (r.raw.read, r.raw.read1):
+ try:
+  read(2)
+ except requests.packages.urllib3.exceptions.ProtocolError:
+  pass
+ else:
+  raise AssertionError('sized read accepted incomplete fixed-length response')
+assert r.text == ''
+assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code == 204`, 0, 0, 1},
 		{"abandon", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'", 0, 0, 1},
 		{"idle timeout", "", 2 * time.Second, 0, 0},
 		{"coded idle timeout", "", 2 * time.Second, 0, 0},
@@ -58,6 +77,9 @@ func TestPythonResponseLifetimes(t *testing.T) {
 					return
 				}
 				defer close(closed)
+				if row.name == "closed fixed length" {
+					w.Header().Set("Content-Length", "6")
+				}
 				if row.name == "coded idle timeout" {
 					w.Header().Set("Content-Encoding", "gzip")
 				}
