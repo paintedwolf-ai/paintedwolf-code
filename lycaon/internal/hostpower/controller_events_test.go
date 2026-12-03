@@ -44,9 +44,13 @@ func TestActivityPublisherDoesNotWaitForUnavailableProvider(t *testing.T) {
 			endProbe()
 			_ = controller.Close()
 		}()
+		probeStarted := make(chan struct{})
 		published := make(chan struct{})
 		go func() {
 			for i := range 100 {
+				if i == 1 {
+					<-probeStarted
+				}
 				controller.ObserveActivity(api.ActivityEvent{
 					ActivityID: fmt.Sprintf("work-%d", i%2), Status: api.ActivityStatusActive,
 				})
@@ -54,6 +58,7 @@ func TestActivityPublisherDoesNotWaitForUnavailableProvider(t *testing.T) {
 			close(published)
 		}()
 		<-provider.started
+		close(probeStarted)
 		synctest.Wait()
 		select {
 		case <-published:

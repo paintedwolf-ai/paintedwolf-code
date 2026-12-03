@@ -58,7 +58,9 @@ func (c *Controller) run() {
 	}
 }
 
-func (c *Controller) checkAndAcquire(next demand) (lease, error) {
+// available records the platform's answer for Settings only while the probe
+// still belongs to current demand. Acquisition failures have their own status.
+func (c *Controller) available(next demand) bool {
 	var unavailable error
 	if c.inhibitor == nil {
 		unavailable = &UnavailableError{}
@@ -66,14 +68,17 @@ func (c *Controller) checkAndAcquire(next demand) (lease, error) {
 		unavailable = c.inhibitor.Availability(next.ctx)
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if next.ctx != c.ctx {
-		c.mu.Unlock()
-		return nil, nil
+		return false
 	}
 	c.known = true
 	c.unavailable = errorText(unavailable)
-	c.mu.Unlock()
-	if unavailable != nil || !next.want {
+	return unavailable == nil
+}
+
+func (c *Controller) checkAndAcquire(next demand) (lease, error) {
+	if !c.available(next) || !next.want {
 		return nil, nil
 	}
 	held, err := c.inhibitor.Acquire(next.ctx)
