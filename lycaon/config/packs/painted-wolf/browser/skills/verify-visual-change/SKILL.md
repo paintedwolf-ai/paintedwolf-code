@@ -5,6 +5,8 @@ description: Inspect the running UI and capture grounded artifacts for visible c
 
 # Verify a visual change
 
+For a native GUI, build from the manifest directory. See [native app evidence](references/native-app-evidence.md) for the app's snapshot hook.{% if profile_has_command and profile_command_external_exec %} Run the built executable directly with `command` and `snapshot_capture: {}`. The host sets `APP_SNAPSHOT`; the app renders to that path and exits. Inspect the capture before closing verification.{% else %}Inspect an existing app-produced PNG; launching the binary requires external execution.{% endif %}
+
 1. Confirm this is a page/UI task or a requested visual receipt. If it is not, do not read this skill just because browser tools exist.
 2. Choose `project_dir` only for a static or built export; choose the project's own loopback `url` for bundler, development-server, SSR, authenticated, or running-app behavior. The managed browser can reach that host-local port and cannot open public hosts. Never start a generic static server to manufacture evidence.
 3. For layout intent before implementation, read the `mock-before-build` skill. A render is design intent, not evidence of a running page.
@@ -16,7 +18,6 @@ description: Inspect the running UI and capture grounded artifacts for visible c
    - A user sent a screen recording: `view_video` at the moments in question.
 6. For numeric layout, visibility, alignment, gap, size, position, overlap, or contrast claims, use `measure_page`. After a `page_open` / `page_act` flow, pass its page `id` so geometry is read from the exact driven state. Do not estimate geometry from a screenshot.
 7. If a static capture has critical asset failures, switch to the project's running server. If live capture is unavailable, use `render_view` only as a clearly-labelled fallback and report runtime behavior as unverified. For standalone image files (.svg, raster), mockups, or visual handles, inspect them directly with `view_image`.
-8. For native GUI apps (Swift, Flutter, Qt), equip the app entry point with a headless snapshot hook on `APP_SNAPSHOT`. Render the view hierarchy offscreen to that file path and terminate immediately (`NSApp.terminate(nil)` / `exit(0)`).{% if profile_has_command and profile_command_external_exec %} Run with `command` using `snapshot_capture: {}` (or standalone `APP_SNAPSHOT` + `view_image`).{% else %} Inspect an existing `APP_SNAPSHOT` output with `view_image`; running the binary requires external command execution.{% endif %} Never use OS desktop screenshot utilities like `screencapture`, which require permission grants and capture desktop clutter. See [native app evidence](references/native-app-evidence.md).
-9. Stop a background project server with its process handle when the task is complete. Present user-facing producer artifact ids with `[artifact:<uuid>]` in your final answer; never embed them as Markdown image URLs.
+8. Stop a background project server with its process handle when the task is complete. Present user-facing producer artifact ids with `[artifact:<uuid>]` in your final answer; never embed them as Markdown image URLs.
 
 See [page evidence](references/page-evidence.md) and [native app evidence](references/native-app-evidence.md) for capture binding, evidence distinctions, and framework patterns. A screenshot alone does not prove behavior.

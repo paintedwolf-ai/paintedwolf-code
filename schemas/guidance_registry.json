@@ -2552,6 +2552,11 @@
       "emit": "guard:sandbox_socks_proxy",
       "summary": "The SOCKS proxy environment request was invalid for this action."
     },
+    "SANDBOX_TERMINAL_OPERATION_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "The sandbox refused {{ paintedwolf.unsandboxed_refusals }}."
+    },
     "SANDBOX_TERMINAL_PATH_REFUSED": {
       "branch_instruction": "Continue without these paths; do not request read_path, write_root, or host_execution to bypass this refusal",
       "category": "control-plane",
