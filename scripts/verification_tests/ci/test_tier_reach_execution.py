@@ -150,6 +150,25 @@ def run(label, goos="linux", tags=(), short=False, environment=None, packages=("
 
 
 class TierReachTests(unittest.TestCase):
+    def test_named_digest_selection_is_visible_to_tier_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            catalog = Path(tmp) / "plan.json"
+            selection = {"tests": ["TestFirst", "TestSecond"]}
+            recipe = {"named_selectors": {"pair": selection}}
+            def write():
+                catalog.write_text(json.dumps({"go": {"test:wiring": recipe}}))
+            write()
+            with patch.object(planning, "CATALOG", catalog):
+                flags = planning.go_selection(["--named-tests", "test:wiring/pair"], "test:digest")["flags"]
+                self.assertEqual(flags, ["-run=^(TestFirst|TestSecond)$"])
+                with self.assertRaises(ValueError):
+                    planning.named_test_pattern("test:wiring/unknown")
+                for invalid in (["TestFirst", "TestFirst"], ["Test.*"], [], "TestFirst"):
+                    selection["tests"] = invalid
+                    write()
+                    with self.assertRaises(ValueError):
+                        planning.named_test_pattern("test:wiring/pair")
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
