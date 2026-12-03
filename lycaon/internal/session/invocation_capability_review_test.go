@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -515,17 +514,19 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 
 type controllablePendingCheckpoints struct {
 	cannedWriteRootCheckpoints
-	mu            sync.Mutex
-	requests      []hitl.CheckpointRequest
-	states        map[string]*hitl.CheckpointResponse
-	onRequest     func(req hitl.CheckpointRequest)
-	pollErrors    map[string]int
+	mu         sync.Mutex
+	requests   []hitl.CheckpointRequest
+	states     map[string]*hitl.CheckpointResponse
+	onRequest  func(req hitl.CheckpointRequest)
+	pollErrors map[string]int
+	polls      map[string]int
 }
 
 func newControllablePendingCheckpoints() *controllablePendingCheckpoints {
 	return &controllablePendingCheckpoints{
 		states:     make(map[string]*hitl.CheckpointResponse),
 		pollErrors: make(map[string]int),
+		polls:      make(map[string]int),
 	}
 }
 
@@ -548,6 +549,7 @@ func (c *controllablePendingCheckpoints) RequestCheckpoint(_ context.Context, re
 func (c *controllablePendingCheckpoints) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.polls[checkpointID]++
 	if remaining := c.pollErrors[checkpointID]; remaining > 0 {
 		c.pollErrors[checkpointID] = remaining - 1
 		return nil, fmt.Errorf("transient lookup error")
@@ -557,6 +559,12 @@ func (c *controllablePendingCheckpoints) PollCheckpoint(_ context.Context, check
 		return &cp, nil
 	}
 	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusRejected}, nil
+}
+
+func (c *controllablePendingCheckpoints) pollCount(checkpointID string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.polls[checkpointID]
 }
 
 func (c *controllablePendingCheckpoints) resolve(checkpointID string, resp *hitl.CheckpointResponse) {
@@ -617,7 +625,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		time.Sleep(30 * time.Millisecond)
+		testutil.WaitFor(t, "joined authorize polls cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
 		if cp.count() != 1 {
 			t.Fatalf("equivalent Authorize minted duplicate card: checkpoints = %d, want 1", cp.count())
 		}
@@ -660,7 +668,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		time.Sleep(30 * time.Millisecond)
+		testutil.WaitFor(t, "joined authorize polls cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
 		if cp.count() != 1 {
 			t.Fatalf("equivalent Authorize minted duplicate card: checkpoints = %d, want 1", cp.count())
 		}
@@ -702,10 +710,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		deadline := time.Now().Add(time.Second)
-		for cp.count() < 2 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+		testutil.WaitFor(t, "distinct authorize mints cp-2", func() bool { return cp.count() >= 2 })
 		if cp.count() != 2 {
 			t.Fatalf("directory-creation vs write-only checkpoints = %d, want 2 distinct cards", cp.count())
 		}
@@ -732,10 +737,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		deadline := time.Now().Add(time.Second)
-		for cp.count() < 1 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+		testutil.WaitFor(t, "authorize mints cp-1", func() bool { return cp.count() >= 1 })
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
@@ -791,10 +793,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		deadline := time.Now().Add(time.Second)
-		for cp.count() < 2 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+		testutil.WaitFor(t, "expired review replaced with cp-2", func() bool { return cp.count() >= 2 })
 		if cp.count() != 2 {
 			t.Fatalf("expired review was not replaced: checkpoints = %d, want 2", cp.count())
 		}
@@ -837,8 +836,10 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			})
 		}()
 		<-entered
+		authStarted := make(chan struct{})
 		authDone := make(chan command.SandboxWriteRootResult, 1)
 		go func() {
+			close(authStarted)
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
@@ -849,10 +850,10 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			authDone <- res
 		}()
-		time.Sleep(30 * time.Millisecond)
+		<-authStarted
 		close(release)
 		<-reviewDone
-		time.Sleep(30 * time.Millisecond)
+		testutil.WaitFor(t, "overlapping authorize polls cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
 		if cp.count() != 1 {
 			t.Fatalf("overlapping publication minted %d cards, want 1", cp.count())
 		}
@@ -896,7 +897,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		time.Sleep(30 * time.Millisecond)
+		testutil.WaitFor(t, "authorize polls cp-1 after transient error", func() bool { return cp.pollCount("cp-1") >= 1 })
 		if cp.count() != 1 {
 			t.Fatalf("transient PollCheckpoint error discarded live card: checkpoints = %d, want 1", cp.count())
 		}
@@ -963,10 +964,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done1 <- res
 		}()
-		deadline := time.Now().Add(time.Second)
-		for cp.count() < 1 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+		testutil.WaitFor(t, "authorize mints cp-1", func() bool { return cp.count() >= 1 })
 		// Re-delivery of the same invocation ID must be suppressed without minting a second card.
 		dupRes, err := awaitSandboxAsk(t.Context(), mkReq("call-1"))
 		if err != nil {
@@ -987,10 +985,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done2 <- res
 		}()
-		deadline = time.Now().Add(time.Second)
-		for cp.count() < 2 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+		testutil.WaitFor(t, "distinct single-use call-2 mints cp-2", func() bool { return cp.count() >= 2 })
 		if cp.count() != 2 {
 			t.Fatalf("distinct single-use call-2 did not get its own card: checkpoints = %d, want 2", cp.count())
 		}
