@@ -159,8 +159,18 @@ func TestProfileIsNotStagedInAFile(t *testing.T) {
 			t.Fatalf("profile passed as a file path: %v", cmd.Args)
 		}
 	}
-	if len(cmd.ExtraFiles) != 1 {
-		t.Fatalf("profile must travel over one inherited pipe, got %d extra files", len(cmd.ExtraFiles))
+	if len(cmd.ExtraFiles) < 1 || cmd.ExtraFiles[0] == nil {
+		t.Fatalf("profile must travel over an inherited pipe, got %d extra files", len(cmd.ExtraFiles))
+	}
+	for i, f := range cmd.ExtraFiles {
+		if f == nil {
+			continue
+		}
+		st, err := f.Stat()
+		testutil.FailErr(t, "stat extra file", err)
+		if st.Mode()&os.ModeNamedPipe == 0 {
+			t.Fatalf("extra file %d must be an inherited pipe, got mode %v", i, st.Mode())
+		}
 	}
 	after, err := os.ReadDir(tmp)
 	testutil.FailErr(t, "read temporary folder", err)

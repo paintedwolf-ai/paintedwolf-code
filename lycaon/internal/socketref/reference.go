@@ -5,6 +5,7 @@ package socketref
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"net"
 	"os"
@@ -18,18 +19,53 @@ var ErrUnbound = errors.New("local service reference is unavailable; approve the
 // ErrUnsupported names a platform with no object-bound local-service realization.
 var ErrUnsupported = errors.New("this platform cannot retain a local-service recipient; use a separately approved service endpoint")
 
+// PeerRefusalReason classifies why a retained socket refused a peer connection.
+type PeerRefusalReason string
+
+const (
+	PeerRefusalNotOwned       PeerRefusalReason = "peer_not_owned"
+	PeerRefusalIdentityAbsent PeerRefusalReason = "peer_identity_unavailable"
+	PeerRefusalChanged        PeerRefusalReason = "peer_changed"
+)
+
+// PeerRefusalError reports a typed refusal from a retained socket's peer check.
+type PeerRefusalError struct {
+	Reason PeerRefusalReason
+	Path   string
+	Err    error
+}
+
+func (e *PeerRefusalError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Err != nil {
+		return fmt.Sprintf("socket peer refused (%s): %v", e.Reason, e.Err)
+	}
+	return fmt.Sprintf("socket peer refused (%s)", e.Reason)
+}
+
+func (e *PeerRefusalError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return errors.Join(ErrUnbound, e.Err)
+}
+
 // Reference holds one destination until all operations have released it.
 type Reference struct {
-	mu         sync.RWMutex
-	file       *os.File
-	resource   *descriptors.Lease
-	path       string
-	address    string
-	release    func() error
-	verify     func(net.Conn) error
-	invalid    atomic.Bool
-	endpointMu sync.Mutex
-	endpoints  map[string]serviceEndpoint
+	mu                  sync.RWMutex
+	file                *os.File
+	resource            *descriptors.Lease
+	path                string
+	address             string
+	release             func() error
+	verify              func(net.Conn) error
+	verifyPerConnection bool
+	onPeerRefusal       func(*PeerRefusalError)
+	invalid             atomic.Bool
+	endpointMu          sync.Mutex
+	endpoints           map[string]serviceEndpoint
 }
 
 type serviceEndpoint interface {
@@ -101,8 +137,20 @@ func (r *Reference) dialNative(ctx context.Context, network, local string) (net.
 	}
 	if r.verify != nil {
 		if err := r.verify(conn); err != nil {
-			r.invalid.Store(true)
+			if !r.verifyPerConnection {
+				r.invalid.Store(true)
+			}
 			_ = conn.Close()
+			var peerErr *PeerRefusalError
+			if errors.As(err, &peerErr) {
+				if peerErr.Path == "" {
+					peerErr.Path = r.path
+				}
+				if r.onPeerRefusal != nil {
+					r.onPeerRefusal(peerErr)
+				}
+				return nil, peerErr
+			}
 			return nil, errors.Join(ErrUnbound, err)
 		}
 	}

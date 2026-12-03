@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -88,6 +89,12 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		run.tc.Effects.Out.CommandProgram = &receipt
 		run.tc.Effects.Out.CommandStarted = projection.StartedChildren > 0
 	}
+	var settledProcesses int
+	if run.tc.Effects.Out != nil {
+		run.tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+			settledProcesses = o.Facts.Confine.SettledProcesses
+		})
+	}
 	out := ProgramOutcome{
 		ProgramID:                programID,
 		hasAdmittedActivity:      projection.HasAdmittedActivity,
@@ -101,6 +108,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		NativeGaps:               projection.NativeGaps,
 		OmittedNonzeroExecutions: projection.OmittedNonzero,
 		ProgressUpdate:           run.progressOutcome,
+		SettledProcesses:         settledProcesses,
 	}
 
 	for _, child := range projection.Nonzero {

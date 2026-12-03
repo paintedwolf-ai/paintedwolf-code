@@ -58,8 +58,9 @@ type unixGuard struct {
 	mu sync.Mutex
 	// reaped is set under mu after surviving session members are snapshotted and
 	// before cmd.Wait collects the leader.
-	reaped   bool
-	snapshot []osprocess.Incarnation
+	reaped       bool
+	settledCount int
+	snapshot     []osprocess.Incarnation
 	// terminated marks a tree that was asked to exit; release then sweeps
 	// whatever outlived the leader.
 	terminated bool
@@ -170,7 +171,17 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	g.mu.Lock()
 	g.snapshotBeforeReapLocked()
 	g.mu.Unlock()
-	return waitWithLaunchMark(cmd)
+	ended, err := waitWithLaunchMark(cmd)
+	g.mu.Lock()
+	g.settledCount = ended
+	g.mu.Unlock()
+	return err
+}
+
+func (g *unixGuard) settledProcesses() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.settledCount
 }
 
 func (g *unixGuard) snapshotBeforeReapLocked() {

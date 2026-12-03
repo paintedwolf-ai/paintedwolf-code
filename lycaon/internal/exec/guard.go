@@ -19,6 +19,9 @@ type runGuard interface {
 	onStarted(*exec.Cmd) error
 	// wait snapshots surviving session members before reaping the leader.
 	wait(*exec.Cmd) error
+	// settledProcesses reports how many processes the host ended when the
+	// launch settled after the command's own process exited.
+	settledProcesses() int
 	// terminate asks the whole tree to exit and kills whatever remains after
 	// TerminateGrace.
 	terminate(*exec.Cmd)

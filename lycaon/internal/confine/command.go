@@ -22,6 +22,12 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 	extra := c.Process.arguments()
 	var profile string
 	var err error
+	registeredMark := false
+	defer func() {
+		if registeredMark {
+			sandboxmark.UnregisterLaunch(mark)
+		}
+	}()
 	if !c.HostExecution {
 		c, err = validateProfileInputs(c)
 		if err != nil {
@@ -44,6 +50,13 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 			return nil, func() {}, err
 		}
 		profile += sandboxMarkerRule(mark.Path())
+		if mark.Path() != "" && c.sessionSocketOwner.projectID != "" && c.sessionSocketOwner.chatID != "" {
+			sandboxmark.RegisterLaunch(sandboxmark.Owner{
+				ProjectID: c.sessionSocketOwner.projectID,
+				ChatID:    c.sessionSocketOwner.chatID,
+			}, mark)
+			registeredMark = true
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, func() {}, err
 		}
@@ -84,6 +97,14 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 		files = append(files, reports)
 		helperArgs = append(helperArgs, refusalFDFlag, strconv.Itoa(helperRefusalFD))
 	}
+	settleFile, settlePipe := openSettlePipe(c)
+	if settleFile != nil {
+		for len(files) < helperSettleFD-helperProfileFD {
+			files = append(files, nil)
+		}
+		files = append(files, settleFile)
+		helperArgs = append(helperArgs, settleFDFlag, strconv.Itoa(helperSettleFD))
+	}
 	files, err = appendSocketCommandFiles(files, socketFiles)
 	if err != nil {
 		if marker != nil {
@@ -92,12 +113,16 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 		_ = pr.Close()
 		_ = pw.Close()
 		closeReports()
+		if settlePipe != nil {
+			bindSettlePipe(nil, settlePipe)()
+		}
 		closeSockets()
 		return nil, func() {}, err
 	}
 	helperArgs = append(append(helperArgs, "--", name), args...)
 	cmd := exec.CommandContext(ctx, self, helperArgs...)
 	cmd.ExtraFiles = files
+	closeSettle := bindSettlePipe(cmd, settlePipe)
 	go func() {
 		defer func() { _ = pw.Close() }()
 		_, _ = io.WriteString(pw, profile)
@@ -108,10 +133,12 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 		closeSockets()
 		_ = pr.Close()
 		closeReports()
+		closeSettle()
 		if marker != nil {
 			_ = marker.Close()
 		}
 	}
+	registeredMark = false
 	return cmd, cleanup, nil
 }
 

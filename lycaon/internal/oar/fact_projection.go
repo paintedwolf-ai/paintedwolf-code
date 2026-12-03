@@ -71,6 +71,9 @@ func activation(gc *GuardContext) map[string]any {
 		if len(gc.Refusals.RefusedSocketPaths) > 0 {
 			oarcopy.PublishSocketReferences(out, gc.Refusals.RefusedSocketPaths)
 		}
+		if len(gc.Refusals.RefusedOwnSocketPaths) > 0 || len(gc.Refusals.OwnSocketReferences) > 0 {
+			oarcopy.PublishOwnSocketReferences(out, gc.Refusals.RefusedOwnSocketPaths, gc.Refusals.OwnSocketReferences)
+		}
 
 		// Occurrence data never replaces the counts the engine maintains.
 		out["fire_count"], out["breaker_count"], out["paintedwolf.anchor"] = gc.Counters.FireCount, gc.Counters.BreakerCount, gc.Anchor
@@ -173,6 +176,8 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"refused_terminal_read_paths":         strList(gc.Refusals.RefusedTerminalReadPaths),
 		"refused_terminal_write_paths":        strList(gc.Refusals.RefusedTerminalWritePaths),
 		"refused_socket_paths":                strList(gc.Refusals.RefusedSocketPaths),
+		"own_socket_reference_available":      gc.Refusals.OwnSocketReferenceAvailable,
+		"refused_own_socket_paths":            strList(gc.Refusals.RefusedOwnSocketPaths),
 		"refused_socket_host_resources":       strList(gc.Refusals.RefusedSocketHostResources),
 		"refused_connect_ports":               strList(gc.Refusals.RefusedConnectPorts),
 		"refused_listen_ports":                strList(gc.Refusals.RefusedListenPorts),
@@ -280,6 +285,7 @@ func executionActivation(gc *GuardContext) map[string]any {
 		"confine_signals":                  strList(gc.Execution.ConfineSignals),
 		"failed_stages":                    strList(gc.Execution.FailedStages),
 		"process_running":                  gc.Execution.ProcessRunning,
+		"settled_processes":                gc.Execution.SettledProcesses,
 		"git_transport_cause":              gc.Execution.GitTransportCause,
 		"git_transport_stage":              gc.Execution.GitTransportStage,
 		"git_transport_destination":        gc.Execution.GitTransportDestination,

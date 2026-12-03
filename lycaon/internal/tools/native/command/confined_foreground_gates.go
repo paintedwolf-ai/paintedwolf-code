@@ -19,6 +19,7 @@ func appendBoundaryNotes(toolName, sessionID string, outcome RunOutcome, res *ho
 			RemotePackageExecution: res.RemotePackageExecution,
 			FailedStages:           hostcmd.FailedStages(res.Stages, res.ExitCode),
 			TerminationReason:      res.TerminationReason,
+			SettledProcesses:       outcome.SettledProcesses,
 			Refusals:               outcome.Refusals,
 		},
 	)

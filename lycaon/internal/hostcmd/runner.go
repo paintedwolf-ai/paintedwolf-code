@@ -145,6 +145,9 @@ type Result struct {
 	Cwd string `json:"cwd,omitempty"`
 	// LeftRunning counts processes remaining after command termination.
 	LeftRunning int `json:"left_running,omitempty"`
+	// SettledProcesses counts live processes the host ended when the launch
+	// settled after the command's own process exited.
+	SettledProcesses int `json:"settled_processes,omitempty"`
 	// SourceWindow is present when a window observed the command.
 	SourceWindow *SourceWindow `json:"source_window,omitempty"`
 	toolcontract.LaunchDrafts

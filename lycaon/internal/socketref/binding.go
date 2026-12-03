@@ -84,13 +84,17 @@ func Capture(path string) (*Lease, error) {
 	if err != nil {
 		return nil, err
 	}
+	return registerReference(ref), nil
+}
+
+func registerReference(ref *Reference) *Lease {
 	var nonce [32]byte
 	rand.Read(nonce[:])
 	id := hex.EncodeToString(nonce[:])
 	bindings.Lock()
 	bindings.refs[id] = &bindingEntry{reference: ref, owners: 1}
 	bindings.Unlock()
-	return newLease(Binding{ID: id, Enforcement: RetainedObject}), nil
+	return newLease(Binding{ID: id, Enforcement: RetainedObject})
 }
 
 func newLease(binding Binding) *Lease {

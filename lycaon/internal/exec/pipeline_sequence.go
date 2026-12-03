@@ -33,6 +33,7 @@ type sequenceRun struct {
 	waitErrs []error
 	// cpu is each waited stage's user and system processor time.
 	cpu     [][2]time.Duration
+	settled []int
 	skipped []bool
 	started time.Time
 	timeout *TimeoutError
@@ -62,6 +63,7 @@ func newSequenceRun(
 		waitDelay: waitDelay,
 		waitErrs:  make([]error, len(stages)),
 		cpu:       make([][2]time.Duration, len(stages)),
+		settled:   make([]int, len(stages)),
 		skipped:   skipped,
 	}
 }
@@ -211,6 +213,9 @@ func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 		if state := stage.cmd.ProcessState; state != nil {
 			s.cpu[group.Start+i] = [2]time.Duration{state.UserTime(), state.SystemTime()}
 		}
+		if stage.guard != nil {
+			s.settled[group.Start+i] = stage.guard.settledProcesses()
+		}
 	}
 	if timedOut {
 		s.timeout = commandTimeout(ctx, s.started)
@@ -343,16 +348,22 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 				}
 				stageRuns[i].ExitCode = &code
 				stageRuns[i].UserTime, stageRuns[i].SystemTime = s.cpu[i][0], s.cpu[i][1]
+				stageRuns[i].SettledProcesses = s.settled[i]
 				stageRuns[i].Failed = s.stageFailed(group, i)
 				stageRuns[i].expectedConsumerClosure = s.expectedConsumerClosure(group, i)
 			}
 		}
 	}
+	var settledTotal int
+	for _, stage := range stageRuns {
+		settledTotal += stage.SettledProcesses
+	}
 	res := &PipelineResult{
-		Stages:   stageRuns,
-		ExitCode: s.lastExit,
-		Output:   buf,
-		TimedOut: s.timeout != nil,
+		Stages:           stageRuns,
+		ExitCode:         s.lastExit,
+		Output:           buf,
+		TimedOut:         s.timeout != nil,
+		SettledProcesses: settledTotal,
 	}
 	if s.timeout != nil {
 		return res, s.timeout
