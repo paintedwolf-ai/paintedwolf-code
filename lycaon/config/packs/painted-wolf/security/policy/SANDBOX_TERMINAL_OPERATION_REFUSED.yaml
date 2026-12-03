@@ -4,14 +4,14 @@ kind: policy
 on: tool.post_invoke
 selector:
   tools: [terminal_open, terminal_send, terminal_read, terminal_snapshot, terminal_close]
-requires_facts: [paintedwolf.command_external_reachable, paintedwolf.confine_applied, paintedwolf.next_steps, paintedwolf.unsandboxed_refusals]
+requires_facts: [paintedwolf.command_external_reachable, paintedwolf.confine_applied, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.unsandboxed_refusals]
 when: >-
-  paintedwolf.confine_applied && size(paintedwolf.unsandboxed_refusals) > 0
+  paintedwolf.confine_applied && (size(paintedwolf.unsandboxed_refusals) > 0 || size(paintedwolf.ordinary_write_grants) > 0)
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
 message: the terminal encountered a sandbox refusal
-what: The sandbox refused {{ paintedwolf.unsandboxed_refusals }}.
+what: 'The terminal encountered a sandbox refusal.{% if paintedwolf.unsandboxed_refusals %} Refused operations: {{ paintedwolf.unsandboxed_refusals }}.{% endif %}{% if paintedwolf.ordinary_write_grants %} Requestable write roots: {{ paintedwolf.ordinary_write_grants }}.{% endif %}'
 cause: ''
 why: ''
 fix: 'Check whether the operation inside the terminal finished.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'

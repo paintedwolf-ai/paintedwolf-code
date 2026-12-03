@@ -2555,7 +2555,7 @@
     "SANDBOX_TERMINAL_OPERATION_REFUSED": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "The sandbox refused {{ paintedwolf.unsandboxed_refusals }}."
+      "summary": "The terminal encountered a sandbox refusal.{% if paintedwolf.unsandboxed_refusals %} Refused operations: {{ paintedwolf.unsandboxed_refusals }}.{% endif %}{% if paintedwolf.ordinary_write_grants %} Requestable write roots: {{ paintedwolf.ordinary_write_grants }}.{% endif %}"
     },
     "SANDBOX_TERMINAL_PATH_REFUSED": {
       "branch_instruction": "Continue without these paths; do not request read_path, write_root, or host_execution to bypass this refusal",
