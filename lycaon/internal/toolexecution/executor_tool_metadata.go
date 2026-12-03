@@ -17,6 +17,11 @@ func (e *Metadata) SetToolSchemas(cfg *toolschema.Config) {
 	}
 }
 
+// SetListingProfile wires the session's profile snapshot for one metadata listing.
+func (e *Metadata) SetListingProfile(pin func(context.Context, string) context.Context) {
+	e.listingProfile = pin
+}
+
 // SetToolSchemaSource installs a per-session schema resolver. Nil clears it.
 func (e *Metadata) SetToolSchemaSource(fn func(ctx context.Context, sessionID string) *toolschema.Config) {
 	if e != nil {
@@ -66,6 +71,9 @@ func (e *Metadata) List(ctx context.Context, filter platform.ToolFilter) ([]tool
 	all := e.registry.List()
 	if filter.ProfileID == "" {
 		return all, nil
+	}
+	if e.listingProfile != nil {
+		ctx = e.listingProfile(ctx, filter.ProfileID)
 	}
 	out := make([]tools.ToolMeta, 0, len(all))
 	for _, meta := range all {

@@ -188,6 +188,7 @@ func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResou
 			return mgr.Profiles.ConstrainCommandProfiles(ctx, sessionID, view.ToolProfiles)
 		})
 		if host.Executor != nil {
+			host.Executor.Metadata.SetListingProfile(host.Boundary.WithListingProfile)
 			host.Executor.Metadata.SetToolSchemaSource(func(ctx context.Context, sessionID string) *toolschema.Config {
 				view := mgr.Catalog.ViewForSessionID(ctx, sessionID)
 				if view == nil {
