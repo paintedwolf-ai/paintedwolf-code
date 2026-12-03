@@ -11,14 +11,15 @@ import (
 // LoopbackConnectAsk is the input for a chat-scoped approval to connect to a
 // TCP or UDP service on this machine.
 type LoopbackConnectAsk struct {
-	SecretPermission *hitl.SecretPermission
-	SessionID        string
-	ParentSessionID  string
-	ProjectID        string
-	ToolCallID       string
-	ProjectDir       string
-	ToolName         string
-	Command          string
+	ReviewExecutionID string
+	SecretPermission  *hitl.SecretPermission
+	SessionID         string
+	ParentSessionID   string
+	ProjectID         string
+	ToolCallID        string
+	ProjectDir        string
+	ToolName          string
+	Command           string
 	// Ports narrows local destination ports; empty asks for any.
 	Ports []uint16
 }
@@ -48,12 +49,17 @@ type LoopbackConnectGate interface {
 
 // InvocationPortReviews keeps explicit, single-port approvals for one guest execution.
 type InvocationPortReviews struct {
-	mu       sync.Mutex
-	approved map[uint16]bool
+	ExecutionID string
+	mu          sync.Mutex
+	approved    map[uint16]bool
 }
 
 func (r *InvocationPortReviews) Await(ctx context.Context, gate LoopbackConnectGate, ask LoopbackConnectAsk) (LoopbackConnectResult, error) {
-	if r == nil || len(ask.Ports) != 1 || ask.SecretPermission != nil {
+	if r == nil || len(ask.Ports) != 1 {
+		return gate.Await(ctx, ask)
+	}
+	ask.ReviewExecutionID = r.ExecutionID
+	if ask.SecretPermission != nil {
 		return gate.Await(ctx, ask)
 	}
 	port := ask.Ports[0]
