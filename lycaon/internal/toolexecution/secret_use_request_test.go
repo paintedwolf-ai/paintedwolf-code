@@ -2,11 +2,22 @@ package toolexecution
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
@@ -168,4 +179,191 @@ func invalidArguments(err error) string {
 	}
 	tool, _ := reject.Data["tool"].(string)
 	return tool
+}
+
+func TestCommandUsesBoundSecretVariableTaintMatrix(t *testing.T) {
+	t.Parallel()
+
+	bindings := map[string]string{"DB_PASS": "{{paintedwolf-secret:9451ac87-2ef0-4647-b55d-92fda6921ec9}}"}
+	if commandUsesBoundSecretVariable(map[string]any{"command": "echo $DB_PASS"}, nil) {
+		t.Fatal("nil bindings must return false")
+	}
+	if commandUsesBoundSecretVariable(map[string]any{"command": "   "}, bindings) {
+		t.Fatal("blank command must return false")
+	}
+	if commandUsesBoundSecretVariable(map[string]any{"command": "if then ("}, bindings) {
+		t.Fatal("unparseable command must return false")
+	}
+
+	// wordLiteral edge cases.
+	if _, ok := wordLiteral(nil); ok {
+		t.Fatal("nil word must not be literal")
+	}
+	parseWord := func(src string) *syntax.Word {
+		f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+		testutil.FailErr(t, "parse "+src, err)
+		return f.Stmts[0].Cmd.(*syntax.CallExpr).Args[0]
+	}
+	if got, ok := wordLiteral(parseWord(`'sgl'`)); !ok || got != "sgl" {
+		t.Fatalf("sgl = (%q, %v)", got, ok)
+	}
+	if got, ok := wordLiteral(parseWord(`"dbl"`)); !ok || got != "dbl" {
+		t.Fatalf("dbl = (%q, %v)", got, ok)
+	}
+	if _, ok := wordLiteral(parseWord(`"x$Y"`)); ok {
+		t.Fatal("dynamic dbl must not be literal")
+	}
+	if _, ok := wordLiteral(parseWord(`$(echo x)`)); ok {
+		t.Fatal("cmd subst must not be literal")
+	}
+
+	cases := []struct {
+		name string
+		cmd  string
+		want bool
+	}{
+		{"direct_arg", `curl -u admin:"$DB_PASS" http://localhost:3000`, true},
+		{"prefix_assign", `PASS="$DB_PASS" ./app`, true},
+		{"taint_and_use", `COPY="$DB_PASS"; ./app "$COPY"`, true},
+		{"taint_then_overwrite", `DB_PASS=plain; ./app "$DB_PASS"`, false},
+		{"unset_clears_taint", `unset -v DB_PASS; ./app "$DB_PASS"`, false},
+		{"export_decl_taint", `export COPY="$DB_PASS"; ./app "$COPY"`, true},
+		{"export_decl_clear", `export DB_PASS=plain; ./app "$DB_PASS"`, false},
+		{"export_naked", `export DB_PASS; ./app "$DB_PASS"`, true},
+		{"binary_cmd_rhs", `true && ./app "$DB_PASS"`, true},
+		{"block_stmt", `{ ./app "$DB_PASS"; }`, true},
+		{"subshell_stmt", `( ./app "$DB_PASS" )`, true},
+		{"if_then_else_cond", `if true; then echo ok; else ./app "$DB_PASS"; fi`, true},
+		{"if_no_use", `if true; then X="$DB_PASS"; else Y=1; fi; echo plain`, false},
+		{"while_loop", `while false; do ./app "$DB_PASS"; done`, true},
+		{"for_loop_word", `for x in "$DB_PASS"; do echo "$x"; done`, true},
+		{"for_loop_body", `for x in a b; do ./app "$DB_PASS"; done`, true},
+		{"case_word", `case "$DB_PASS" in *) echo ok;; esac`, true},
+		{"case_body", `case a in a) ./app "$DB_PASS";; esac`, true},
+		{"func_decl", `f() { ./app "$DB_PASS"; }`, true},
+		{"redir_expansion", `echo hi > "$DB_PASS"`, true},
+		{"test_clause_default", `[[ -n "$DB_PASS" ]]`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := commandUsesBoundSecretVariable(map[string]any{"command": tc.cmd}, bindings)
+			if got != tc.want {
+				t.Fatalf("cmd %q = %v, want %v", tc.cmd, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDescribeOutsideSinkAndClassifyPlace(t *testing.T) {
+	t.Parallel()
+
+	const ref = "{{paintedwolf-secret:9451ac87-2ef0-4647-b55d-92fda6921ec9}}"
+	curlFacts := toolcontract.OperationFacts{
+		Identity: "curl",
+		Contract: toolcontract.Contract{SecretReferenceArgs: []string{"headers"}},
+		Commands: []toolcontract.CommandSpecification{{
+			Name: "curl",
+			Forms: []toolcontract.OptionForm{
+				{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"},
+				{Spellings: []string{"--custom-path"}, Arity: 1, ValueRole: "path"},
+			},
+		}},
+	}
+	argv := &commandprogram.ArgvReview{
+		Command:    "curl",
+		ValueSinks: map[string]string{"-H": "header"},
+		PairSinks:  map[string]string{"--arg": "value"},
+		Options: []commandprogram.ReviewedOption{
+			{Option: "-H", Values: []string{ref}},
+			{Option: "-o", Values: []string{ref}},
+		},
+	}
+	data := describeOutsideSink(curlFacts, argv, map[string]any{"headers": ref, "output": ref}, "/output")
+	if data["secret_place"] != "path" || data["field"] != "-o" {
+		t.Fatalf("path option data = %+v", data)
+	}
+	if other, _ := data["secret_other_references_resolve"].(bool); !other {
+		t.Fatalf("expected secret_other_references_resolve=true, got %+v", data)
+	}
+
+	// Non-sink option & custom path option.
+	argvNonSink := &commandprogram.ArgvReview{
+		Command: "curl",
+		Options: []commandprogram.ReviewedOption{{Option: "--user-agent", Values: []string{ref}}},
+	}
+	if place, field := classifyOutsideSinkPlace(curlFacts, argvNonSink, []string{"-H"}, ""); place != "non_sink_option" || field != "--user-agent" {
+		t.Fatalf("non_sink_option = (%q, %q)", place, field)
+	}
+	if !isPathOption(curlFacts, "--custom-path") || isPathOption(curlFacts, "--user-agent") {
+		t.Fatal("isPathOption catalog check failed")
+	}
+
+	// PathTargets branch.
+	argvPathTarget := &commandprogram.ArgvReview{
+		Command:     "cat",
+		PathTargets: []commandprogram.PathTarget{{Path: ref}},
+	}
+	if place, field := classifyOutsideSinkPlace(curlFacts, argvPathTarget, nil, ""); place != "path" || field != "path" {
+		t.Fatalf("path target = (%q, %q)", place, field)
+	}
+
+	// External & builtin fallbacks.
+	extFacts := toolcontract.OperationFacts{
+		Identity: "external",
+		Contract: toolcontract.Contract{Owner: "processes", SecretReferenceArgs: []string{"command", "env"}},
+	}
+	extData := describeOutsideSink(extFacts, nil, map[string]any{"env": ref, "command": ref}, "")
+	if extData["secret_refused_external"] != true || extData["secret_place"] != "non_sink_option" || extData["field"] != "command" {
+		t.Fatalf("external data = %+v", extData)
+	}
+	builtinFacts := toolcontract.OperationFacts{Identity: "printf"}
+	if place, field := classifyOutsideSinkPlace(builtinFacts, nil, nil, ""); place != "builtin_argument" || field != "printf" {
+		t.Fatalf("builtin = (%q, %q)", place, field)
+	}
+	if place, field := classifyOutsideSinkPlace(curlFacts, nil, nil, "/target_file"); place != "path" || field != "target_file" {
+		t.Fatalf("clean path fallback = (%q, %q)", place, field)
+	}
+}
+
+func TestSecretsBindingsAndLiveVariables(t *testing.T) {
+	var nilSecrets *Secrets
+	if b, err := nilSecrets.SecretBindings(t.Context(), "p", "c"); err != nil || b != nil {
+		t.Fatalf("nil SecretBindings = (%v, %v)", b, err)
+	}
+	if n, o, err := nilSecrets.LiveSecretVariables(t.Context(), "p", "c"); err != nil || n != nil || o != 0 {
+		t.Fatalf("nil LiveSecretVariables = (%v, %d, %v)", n, o, err)
+	}
+
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, database, "bind-chat", testdbseed.DefaultProjectID)
+	values := credentialstoretest.Open(t, credentialstore.Slot{
+		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
+		Namespace: credentialstore.NamespaceManagedSecrets,
+		Context:   "test managed secret",
+	}, func(id string) bool { _, err := uuid.Parse(id); return err == nil })
+	svc := secretcap.NewWithStore(database, values, nil)
+	s := &Secrets{}
+	s.SetSecretResolver(svc)
+
+	// Empty bindings before mint.
+	if b, err := s.SecretBindings(t.Context(), testdbseed.DefaultProjectID, "bind-chat"); err != nil || b != nil {
+		t.Fatalf("empty SecretBindings = (%v, %v)", b, err)
+	}
+	meta, err := svc.Generate(t.Context(), secretcap.GenerateRequest{
+		ProjectID: testdbseed.DefaultProjectID, ChatSessionID: "bind-chat", SessionID: "bind-chat",
+		OperationID: "bind-op-1", Name: "Bind Key", Variable: "BIND_KEY", Purpose: "test",
+	})
+	testutil.FailErr(t, "generate bind key", err)
+	bindings, err := s.SecretBindings(t.Context(), testdbseed.DefaultProjectID, "bind-chat")
+	testutil.FailErr(t, "SecretBindings", err)
+	if bindings["BIND_KEY"] != meta.Reference {
+		t.Fatalf("bindings[BIND_KEY] = %q, want %q", bindings["BIND_KEY"], meta.Reference)
+	}
+	names, omitted, err := s.LiveSecretVariables(t.Context(), testdbseed.DefaultProjectID, "bind-chat")
+	testutil.FailErr(t, "LiveSecretVariables", err)
+	if len(names) != 1 || names[0] != "BIND_KEY" || omitted != 0 {
+		t.Fatalf("LiveSecretVariables = (%v, %d)", names, omitted)
+	}
+	s.SetSecretResolver(nil)
 }
