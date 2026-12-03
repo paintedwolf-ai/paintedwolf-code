@@ -84,7 +84,7 @@ type codingInput struct {
 
 func (r *codingInput) Read(p []byte) (int, error) {
 	n, err := r.Reader.Read(p)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		r.failure = err
 	}
 	return n, err
@@ -106,7 +106,7 @@ func (c *codingReader) Read(p []byte) (int, error) {
 		c.decoder = decoder
 	}
 	n, err := c.decoder.Read(p)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		err = c.classify(err)
 	}
 	return n, err

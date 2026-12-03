@@ -134,10 +134,20 @@
     "test:wiring": {
       "named_selectors": {
         "portable-python-managed-secrets": {
-          "minimum_outcomes": 124,
+          "minimum_outcomes": 149,
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestCommandCurlRefusesProtectedRedirect",
+            "TestNativeGuestAdmissionCountsSameOriginReplay",
+            "TestNativeGuestBodyLimits",
+            "TestNativeGuestConnectionFailureAndEmptyStatus",
+            "TestNativeGuestDecodedBodies",
+            "TestNativeGuestObserverRefusalEndsRun",
+            "TestNativeGuestPreparedHeaders",
+            "TestNativeGuestReviewedHostOverride",
+            "TestNativeGuestStreamingArrival",
+            "TestNativeGuestTimeoutAndClose",
+            "TestPreparedStreamedUploadsRefused",
             "TestPythonAndCurlFlushedResponse",
             "TestPythonAndCurlHostOverrideOnDeniedRoute",
             "TestPythonAndCurlNativeHeaderReview",

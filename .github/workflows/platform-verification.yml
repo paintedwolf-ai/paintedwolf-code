@@ -118,7 +118,7 @@ jobs:
           selector=$(jq -er '.tests | "^(" + join("|") + ")$"' <<< "$plan")
           export PW_ARTIFACT_ROOT
           PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/python-wiring.XXXXXX")
-          ./task test:digest -- ./test/wiring/commands -run "$selector" -count=1
+          ./task test:digest -- ./test/wiring/commands ./internal/portablepython -run "$selector" -count=1
           jq -es --argjson plan "$plan" '
             [.[] | select(.Test and .Action == "pass") | .Test] as $passed |
             ($plan.tests - $passed) as $missing |
