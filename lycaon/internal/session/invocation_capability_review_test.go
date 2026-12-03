@@ -937,4 +937,70 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			t.Fatal("planOffersSingleUse = true for disabled ApprovalRungOnce")
 		}
 	})
+
+	t.Run("single_use_preserves_duplicate_tool_call_guard_while_separating_invocations", func(t *testing.T) {
+		cp := newControllablePendingCheckpoints()
+		rt := approvalstate.NewSandboxPathGrantRuntime()
+		mkReq := func(callID string) sandboxAskRequest {
+			return sandboxAskRequest{
+				Gate: rt, Checkpoints: cp, InvokingSessionID: "sess-1",
+				Key: "/tmp/shared-root", ToolCallID: callID, ReservationID: callID,
+				ProjectID: "proj-1", Tool: "write_root", AskFamily: authzledger.AskFamilyWriteRoot,
+				CheckpointLabel: "write-root",
+				BuildCard: func() (sandboxAskCard, error) {
+					return sandboxAskCard{
+						Title: "Single-use ask",
+						Plan:  &hitl.ApprovalPlan{Options: []hitl.ApprovalOption{{ID: "once", Rung: hitl.ApprovalRungOnce}}},
+					}, nil
+				},
+			}
+		}
+		done1 := make(chan sandboxAskResolution, 1)
+		go func() {
+			res, err := awaitSandboxAsk(t.Context(), mkReq("call-1"))
+			if err != nil {
+				t.Errorf("call-1 error: %v", err)
+			}
+			done1 <- res
+		}()
+		deadline := time.Now().Add(time.Second)
+		for cp.count() < 1 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		// Re-delivery of the same invocation ID must be suppressed without minting a second card.
+		dupRes, err := awaitSandboxAsk(t.Context(), mkReq("call-1"))
+		if err != nil {
+			t.Fatalf("duplicate call-1 error: %v", err)
+		}
+		if dupRes.Answered || dupRes.Raised {
+			t.Fatalf("duplicate call-1 = %+v, want suppressed zero resolution", dupRes)
+		}
+		if cp.count() != 1 {
+			t.Fatalf("duplicate call-1 minted extra card: checkpoints = %d, want 1", cp.count())
+		}
+		// A distinct invocation ID for the same key must get its own distinct card (never join call-1's single-use card).
+		done2 := make(chan sandboxAskResolution, 1)
+		go func() {
+			res, err := awaitSandboxAsk(t.Context(), mkReq("call-2"))
+			if err != nil {
+				t.Errorf("call-2 error: %v", err)
+			}
+			done2 <- res
+		}()
+		deadline = time.Now().Add(time.Second)
+		for cp.count() < 2 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if cp.count() != 2 {
+			t.Fatalf("distinct single-use call-2 did not get its own card: checkpoints = %d, want 2", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}})
+		cp.resolve("cp-2", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman})
+		if res1 := <-done1; !res1.Authorized {
+			t.Fatalf("call-1 = %+v, want Authorized=true", res1)
+		}
+		if res2 := <-done2; res2.Authorized || !res2.Denied {
+			t.Fatalf("call-2 = %+v, want Denied=true", res2)
+		}
+	})
 }

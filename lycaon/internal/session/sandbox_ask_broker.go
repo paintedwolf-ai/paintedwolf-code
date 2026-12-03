@@ -114,13 +114,21 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		reservationID = req.ToolCallID
 	}
 	// Cards offering a single-use ("Allow once") rung are scoped to one action
-	// and must never be shared across invocations.
+	// and must never be shared across invocations, while still preserving the
+	// same-invocation duplicate-tool-call guard via Begin(..., "", reservationID).
 	if planOffersSingleUse(card.Plan) {
+		begin, _ := req.Gate.Begin(req.InvokingSessionID, "", reservationID)
+		if begin == approvalstate.SandboxAskSkipToolCall {
+			recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCauseDuplicateToolCall)
+			return out, nil
+		}
 		if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
+			req.Gate.AbortMint(req.InvokingSessionID, reservationID)
 			return out, err
 		}
 		resp, err := req.Checkpoints.RequestCheckpoint(ctx, checkpoint)
 		if err != nil {
+			req.Gate.AbortMint(req.InvokingSessionID, reservationID)
 			return out, fmt.Errorf("%s checkpoint: %w", req.CheckpointLabel, err)
 		}
 		return settleSandboxAsk(ctx, req, resp.CheckpointID, false)
