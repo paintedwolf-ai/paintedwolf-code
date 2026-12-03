@@ -696,3 +696,54 @@ fn attachment_limit_rejects_mutation_atomically() {
     let restored = resolve_document_in_map(&mut documents, seed("session-1")).unwrap();
     assert_eq!(restored.attachments.len(), MAX_ATTACHMENTS);
 }
+
+#[test]
+fn external_reference_accepts_long_absolute_paths_within_transport_budget() {
+    let long_segment = "a".repeat(200);
+    let long_posix = format!(
+        "/{}/deck.pptx",
+        (0..25)
+            .map(|i| format!("dir-{i}-{long_segment}"))
+            .collect::<Vec<_>>()
+            .join("/")
+    );
+    assert!(long_posix.len() > 4096);
+    let long_win = format!(
+        "C:\\{}\\deck.pptx",
+        (0..25)
+            .map(|i| format!("dir-{i}-{long_segment}"))
+            .collect::<Vec<_>>()
+            .join("\\")
+    );
+    assert!(long_win.len() > 4096);
+
+    let mut documents = HashMap::new();
+    let pair = vec![
+        attachment(serde_json::json!({
+            "id": "ext-long-posix",
+            "kind": "external-file",
+            "name": "deck.pptx",
+            "projectId": "project-1",
+            "path": long_posix
+        })),
+        attachment(serde_json::json!({
+            "id": "ext-long-win",
+            "kind": "external-folder",
+            "name": "slides",
+            "projectId": "project-1",
+            "path": long_win
+        })),
+    ];
+    let updated = apply_mutation_in_map(&mut documents, seed("session-1"), pair, None).unwrap();
+    assert_eq!(updated.attachments.len(), 2);
+    let restored = resolve_document_in_map(&mut documents, seed("session-1")).unwrap();
+    assert_eq!(restored.attachments.len(), 2);
+    assert_eq!(
+        restored.attachments[0].fields.get("path").and_then(Value::as_str),
+        Some(long_posix.as_str())
+    );
+    assert_eq!(
+        restored.attachments[1].fields.get("path").and_then(Value::as_str),
+        Some(long_win.as_str())
+    );
+}

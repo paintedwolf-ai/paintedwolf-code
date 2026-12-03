@@ -269,7 +269,7 @@ fn validate_external_reference(attachment: &ComposerAttachment) -> Result<(), St
         .fields
         .get("path")
         .and_then(Value::as_str)
-        .filter(|path| !path.trim().is_empty() && path.len() <= 4096)
+        .filter(|path| !path.trim().is_empty())
         .ok_or_else(|| "external composer reference path is required".to_string())?;
     if !is_absolute_external_path(path) {
         return Err("external composer reference requires an absolute path".into());
