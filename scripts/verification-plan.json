@@ -138,14 +138,19 @@
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestPythonAndCurlFlushedResponse",
+            "TestPythonAndCurlHostOverrideOnDeniedRoute",
             "TestPythonAndCurlNativeHeaderReview",
             "TestPythonAndCurlReplaySameOrigin307",
             "TestPythonAndCurlResponseCodings",
             "TestPythonAndCurlResponseSize",
+            "TestPythonHTTPBinaryAndBodylessTransfers",
+            "TestPythonHTTPRedirectLimitParity",
+            "TestPythonHTTPRequestBodyRefusalParity",
             "TestPythonNativeHTTPPortReview",
             "TestPythonNativeHTTPRedirects",
             "TestPythonResponseLifetimes",
-            "TestPythonStreamThroughputLimitPlusOne"
+            "TestPythonStreamThroughputLimitPlusOne",
+            "TestPythonStrictFirstContactNamesTheInvokingTool"
           ]
         }
       },
