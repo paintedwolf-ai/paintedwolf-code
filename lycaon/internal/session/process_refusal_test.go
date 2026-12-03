@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -411,7 +412,6 @@ func TestEgressRefusalRidesWithTheCapabilityRemedy(t *testing.T) {
 
 func TestHeldTerminalBuildRecovery(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
-	const code = "SANDBOX_TERMINAL_OPERATION_REFUSED"
 	const output = `{"text":"sandbox-exec: sandbox_apply: Operation not permitted","running":true}`
 	buildRefusal := confine.SandboxRefusal{Operation: "system-fsctl", Process: "swift-package", Recovery: confine.RecoverHostExecution}
 	cacheRefusal := confine.SandboxRefusal{
@@ -439,7 +439,7 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 				Witness: confine.WitnessKernel, Refusals: tc.refusals,
 			}}
 			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, map[string]any{"id": "held"}, output, 1, guidance.ToolResultFacts{Confine: obs})
-			if facts.HasCode(code) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
+			if facts.HasCode(isolation.CodeTerminalOperationRefused) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
 				t.Fatalf("unexpected terminal recovery: %s", result)
 			}
 		})
