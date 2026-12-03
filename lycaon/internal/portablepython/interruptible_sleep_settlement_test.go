@@ -30,12 +30,15 @@ func TestCPythonWASISleepDeadlineDiscardsStagedWrite(t *testing.T) {
 			testutil.FailErr(t, "create service", err)
 			t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close(context.Background())) })
 			roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: root}}
-			// Compile the reference backend's metered module before starting the
-			// deadline. This test measures an interrupted write after guest entry.
-			warm, err := service.ExecuteTool(t.Context(), portablepython.ToolRequest{Mode: pythonruntime.ModeCode, Code: "pass", Roots: roots})
+			// The reference backend compiles its metered module on the first run.
+			// Budget that setup separately from the interrupted guest invocation.
+			warm, err := service.ExecuteTool(t.Context(), portablepython.ToolRequest{
+				Mode: pythonruntime.ModeCode, Code: "pass", Roots: roots,
+				Limits: pythonruntime.ResourceLimits{Timeout: 15 * time.Minute},
+			})
 			testutil.FailErr(t, "warm execution backend", err)
 			if !warm.CleanCompletion {
-				t.Fatal("backend warm-up failed")
+				t.Fatalf("warm %s backend: exit=%d stop=%+v stderr=%q", backend, warm.ExitCode, warm.Stop, warm.Stderr)
 			}
 			const path = "interrupted.txt"
 			result, err := service.ExecuteTool(t.Context(), portablepython.ToolRequest{
