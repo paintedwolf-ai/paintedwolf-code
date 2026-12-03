@@ -90,6 +90,11 @@ type sourceEvidenceWorkerQueue struct {
 	task *api.WorkerTask
 }
 
+func (q sourceEvidenceWorkerQueue) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := q.Get(id)
+	return task, found, nil
+}
+
 func (q sourceEvidenceWorkerQueue) Get(jobID string) (*api.WorkerTask, bool) {
 	if q.task == nil || q.task.ID != jobID {
 		return nil, false

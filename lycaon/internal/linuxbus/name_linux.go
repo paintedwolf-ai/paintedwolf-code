@@ -23,6 +23,13 @@ func DiscoverName(ctx context.Context, bus *dbus.Conn, name string) (NameState, 
 	if bus == nil {
 		return NameState{}, errors.New("bus connection required")
 	}
+	if err := ctx.Err(); err != nil {
+		return NameState{}, err
+	}
+	// An already closed connection can still be draining its transport reader.
+	if !bus.Connected() {
+		return NameState{}, dbus.ErrClosed
+	}
 	var owner string
 	err := bus.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, name).Store(&owner)
 	if err == nil {

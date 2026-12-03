@@ -18,7 +18,7 @@ func TestStreamCappedToolCannotFinishAsSuccess(t *testing.T) {
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, Tools: []tools.ToolMeta{{Name: "read"}}, MaxTokens: 1}
 	completion, err := provider.Complete(t.Context(), req)
 	var truncated *failure.ProviderOutputTruncatedError
-	if !errors.As(err, &truncated) || truncated.CompletionTokens != 1 || !truncated.ToolCallTruncated || !truncated.NoAutomaticRetry || truncated.ToolName != "" {
+	if !errors.As(err, &truncated) || truncated.CompletionTokens != 1 || !truncated.ToolCallTruncated || !truncated.NoAutomaticRetry || !truncated.NoCallsReleased || truncated.ToolName != "" {
 		t.Fatalf("cap = %+v, %v", completion, err)
 	}
 	if completion != nil && len(completion.ToolCalls) != 0 {
@@ -32,11 +32,42 @@ func TestCappedToolArgumentExposesOnlyRegisteredNameAndSize(t *testing.T) {
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, Tools: []tools.ToolMeta{{Name: "read"}}, MaxTokens: 4}
 	completion, err := provider.Complete(t.Context(), req)
 	var truncated *failure.ProviderOutputTruncatedError
-	if !errors.As(err, &truncated) || !truncated.NoAutomaticRetry || !truncated.ToolCallTruncated || truncated.ToolName != "read" || truncated.ToolArgsBytes != len(`{path:<|"|>private argument`) || strings.Contains(err.Error(), "private argument") {
+	if !errors.As(err, &truncated) || !truncated.NoAutomaticRetry || !truncated.NoCallsReleased || !truncated.ToolCallTruncated || truncated.ToolName != "read" || truncated.ToolArgsBytes != len(`{path:<|"|>private argument`) || strings.Contains(err.Error(), "private argument") {
 		t.Fatalf("tool cap = %+v, %v", truncated, err)
 	}
 	if completion != nil && len(completion.ToolCalls) != 0 {
 		t.Fatal("unfinished tool became executable")
+	}
+}
+
+func TestNativeArgumentProgressContainsOnlyItsSampleCount(t *testing.T) {
+	t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", "capped_quoted_arg")
+	provider, runtime := fixtureProvider(t)
+	runtime.config.ContextLimit = 4096
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, Tools: []tools.ToolMeta{{Name: "read"}}, MaxTokens: 1025}
+	stream, err := provider.Stream(t.Context(), req)
+	testutil.FailErr(t, "start stream", err)
+	last := 0
+	for chunk := range stream {
+		if chunk.Content != "" || chunk.Reasoning != "" || len(chunk.ToolCalls) != 0 {
+			t.Fatal("private tool argument reached the stream")
+		}
+		if chunk.Done {
+			var truncated *failure.ProviderOutputTruncatedError
+			if !errors.As(chunk.Err, &truncated) || !truncated.NoCallsReleased || chunk.ComposingTokens != 0 {
+				t.Fatalf("terminal state = %+v", chunk)
+			}
+			continue
+		}
+		if chunk.ComposingTokens > 0 {
+			if chunk.ComposingTokens != last+1 {
+				t.Fatalf("count advanced from %d to %d", last, chunk.ComposingTokens)
+			}
+			last = chunk.ComposingTokens
+		}
+	}
+	if last != req.MaxTokens-1 {
+		t.Fatalf("last live count = %d", last)
 	}
 }
 

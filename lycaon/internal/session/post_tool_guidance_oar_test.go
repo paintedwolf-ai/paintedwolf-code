@@ -486,3 +486,56 @@ func TestTemporaryAndOtherWriteRefusalsShareRecovery(t *testing.T) {
 		t.Fatalf("temporary and outside path recovery did not preserve the tool outcome: %+v", facts)
 	}
 }
+
+func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "chat-settled"}
+	baseOutput := `{"status":0}`
+
+	zeroOut, zeroFacts := mgr.ToolPolicy.AfterTool(
+		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
+		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 0}},
+	)
+	if zeroFacts.HasCode("COMMAND_SETTLED_PROCESSES") {
+		t.Fatalf("count 0 selected COMMAND_SETTLED_PROCESSES: %+v", zeroFacts)
+	}
+	if zeroOut != baseOutput {
+		t.Fatalf("count 0 altered output: %q", zeroOut)
+	}
+
+	oneOut, oneFacts := mgr.ToolPolicy.AfterTool(
+		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
+		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 1}},
+	)
+	if !oneFacts.HasCode("COMMAND_SETTLED_PROCESSES") || !oneFacts.Succeeded() {
+		t.Fatalf("count 1 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", oneFacts)
+	}
+	if oneOut == baseOutput {
+		t.Fatal("count 1 rendered no guidance")
+	}
+
+	twoOut, twoFacts := mgr.ToolPolicy.AfterTool(
+		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
+		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 2}},
+	)
+	if !twoFacts.HasCode("COMMAND_SETTLED_PROCESSES") || !twoFacts.Succeeded() {
+		t.Fatalf("count 2 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", twoFacts)
+	}
+
+	runningOut, runningFacts := mgr.ToolPolicy.AfterTool(
+		t.Context(), sess, "command_output", map[string]any{"handle": "cmd-1"}, `{"running":true}`, 0,
+		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, Running: true, SettledProcesses: 0}},
+	)
+	if runningFacts.HasCode("COMMAND_SETTLED_PROCESSES") || runningOut != `{"running":true}` {
+		t.Fatalf("running background job selected COMMAND_SETTLED_PROCESSES: %+v", runningFacts)
+	}
+
+	unconfinedOut, unconfinedFacts := mgr.ToolPolicy.AfterTool(
+		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
+		guidance.ToolResultFacts{Confine: confine.Observation{Applied: false, SettledProcesses: 1}},
+	)
+	if unconfinedFacts.HasCode("COMMAND_SETTLED_PROCESSES") || unconfinedOut != baseOutput {
+		t.Fatalf("unconfined observation selected COMMAND_SETTLED_PROCESSES: %+v", unconfinedFacts)
+	}
+	t.Logf("RENDER_COUNT_0:\n%s\nRENDER_COUNT_1:\n%s\nRENDER_COUNT_2:\n%s", zeroOut, oneOut, twoOut)
+}

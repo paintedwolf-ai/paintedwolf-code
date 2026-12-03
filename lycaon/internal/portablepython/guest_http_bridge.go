@@ -10,7 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/limits"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
@@ -25,17 +26,18 @@ const (
 	// GuestHTTPBridgePath is the full guest path opened by the bootstrap adapter.
 	GuestHTTPBridgePath = GuestHTTPBridgeMount + "/" + GuestHTTPBridgeFile
 
-	maxBridgeRequestBytes = 64 * 1024 * 1024
+	// JSON holds a base64-encoded upload plus its URL, headers and controls.
+	maxBridgeRequestBytes = 4*((limits.HTTPRequestBodyBytes+2)/3) + (1 << 20)
 )
 
 // GuestHTTPBridgeFS implements wazero's experimental/sys.FS, exposing a
 // per-open virtual request/response file at /.pw_http/request that forwards
-// guest requests.Session payloads into pythonadmission.GuestHTTPAdapter.
+// guest requests.Session payloads into pythonhttp.GuestHTTPAdapter.
 type GuestHTTPBridgeFS struct {
 	experimentalsys.UnimplementedFS
 
 	ctx     context.Context
-	adapter *pythonadmission.GuestHTTPAdapter
+	adapter *pythonhttp.GuestHTTPAdapter
 	latch   *pythonruntime.StopLatch
 }
 
@@ -43,7 +45,7 @@ type GuestHTTPBridgeFS struct {
 // into adapter under ctx and latch.
 func NewGuestHTTPBridgeFS(
 	ctx context.Context,
-	adapter *pythonadmission.GuestHTTPAdapter,
+	adapter *pythonhttp.GuestHTTPAdapter,
 	latch *pythonruntime.StopLatch,
 ) *GuestHTTPBridgeFS {
 	return &GuestHTTPBridgeFS{
@@ -141,8 +143,8 @@ func (f *httpBridgeFile) Write(p []byte) (int, experimentalsys.Errno) {
 	if f.executed {
 		return 0, experimentalsys.EINVAL
 	}
-	if f.reqBuf.Len()+len(p) > maxBridgeRequestBytes {
-		return 0, experimentalsys.EINVAL
+	if len(p) > maxBridgeRequestBytes-f.reqBuf.Len() {
+		return 0, f.stopBridge("Prepared HTTP request exceeds the bridge frame limit")
 	}
 	f.reqBuf.Write(p)
 	return len(p), 0
@@ -203,14 +205,7 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 		return experimentalsys.EACCES
 	}
 	if f.parent.adapter == nil {
-		out, err := json.Marshal(pythonadmission.GuestHTTPResponse{
-			Error: "host HTTP transport is not configured",
-		})
-		if err != nil {
-			return experimentalsys.EIO
-		}
-		f.respData = out
-		return 0
+		return f.stopBridge("Native HTTP transport is unavailable")
 	}
 
 	raw := append([]byte(nil), f.reqBuf.Bytes()...)
@@ -225,12 +220,9 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 	case "read_chunk":
 		out, err = f.parent.adapter.ReadStreamChunk(f.parent.ctx, ctrl.StreamHandleID, ctrl.MaxBytes)
 	case "close_stream":
-		err = f.parent.adapter.CloseStream(ctrl.StreamHandleID)
-		if err == nil {
-			out = []byte(`{}`)
-		} else {
-			out, err = json.Marshal(pythonadmission.GuestHTTPStreamChunk{Error: err.Error()})
-		}
+		out, err = json.Marshal(struct {
+			WireBytes int64 `json:"wire_bytes"`
+		}{f.parent.adapter.CloseStream(ctrl.StreamHandleID)})
 	default:
 		out, err = f.parent.adapter.HandleJSON(f.parent.ctx, raw)
 	}
@@ -238,17 +230,19 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 	if f.parent.latch != nil && f.parent.latch.Stopped() {
 		return experimentalsys.EACCES
 	}
-	if len(out) == 0 && err != nil {
-		out, err = json.Marshal(pythonadmission.GuestHTTPResponse{
-			Error: err.Error(),
-		})
-	}
-	if err != nil && len(out) == 0 {
-		return experimentalsys.EIO
+	if err != nil {
+		return f.stopBridge("Native HTTP bridge operation failed")
 	}
 	f.respData = out
 	f.readPos = 0
 	return 0
+}
+
+func (f *httpBridgeFile) stopBridge(reason string) experimentalsys.Errno {
+	if f.parent.latch != nil {
+		f.parent.latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopEffectNotAllowed, Reason: reason})
+	}
+	return experimentalsys.EACCES
 }
 
 func (f *httpBridgeFile) Truncate(int64) experimentalsys.Errno { return 0 }

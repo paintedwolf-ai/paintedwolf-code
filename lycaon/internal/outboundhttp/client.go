@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -23,7 +22,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressclass"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
@@ -89,7 +87,7 @@ type Request struct {
 	TruncateBody bool
 	DiscardBody  bool
 	// StreamBody receives a size-limited reader; the receipt records its bytes and digest.
-	StreamBody func(io.Reader) error
+	StreamBody func(ResponseHead, io.Reader) error
 	// UnixSocket names the reviewed local service in receipts.
 	UnixSocket string
 	// SocketBinding is its retained destination, independent of its current name.
@@ -106,9 +104,13 @@ type Request struct {
 	// WireHeaders keeps complete response headers. Cleartext HTTP/1.x also
 	// retains the received block in Response.Wire; TLS headers are normalized.
 	WireHeaders bool
+	// PreserveHeaderValues keeps repeated values in arrival order on the stream head.
+	PreserveHeaderValues bool
 	// TLS adds this request's trust and client identity to every TLS hop.
-	TLS              *ClientTLS
-	AllowAddress     func(netip.Addr, uint16) bool
+	TLS          *ClientTLS
+	AllowAddress func(netip.Addr, uint16) bool
+	// ReviewRedirect returns a safe location for diagnostics. A changed location refuses the hop.
+	ReviewRedirect   func(string) (string, []string)
 	BeforeHop        func(context.Context, *url.URL) error
 	BeforeHopRequest func(context.Context, HopRequest) error
 	OnFirstHopConn   func(local, remote netip.AddrPort)
@@ -117,7 +119,8 @@ type Request struct {
 	OnFirstHopHeadersDispatched func()
 	OnFirstHopBodyDispatched    func()
 	// clock measures the I/O time charged to Timeout; the wall clock when nil.
-	clock func() time.Time
+	clock        func() time.Time
+	NewIdleTimer IdleTimerFactory
 }
 
 func (in Request) now() time.Time {
@@ -157,9 +160,10 @@ func (h HopRequest) FreezeCookies(cookies []*http.Cookie) bool {
 
 // Hop records a followed redirect and its destination.
 type Hop struct {
-	Status   int    `json:"status"`
-	URL      string `json:"url"`
-	Location string `json:"location"`
+	RedirectSecretReferences []string `json:"redirect_secret_references,omitempty"`
+	Status                   int      `json:"status"`
+	URL                      string   `json:"url"`
+	Location                 string   `json:"location"`
 	// Method is present only when the redirect changes it.
 	Method string     `json:"method,omitempty"`
 	Timing *HopTiming `json:"timing_ms,omitempty"`
@@ -173,18 +177,21 @@ type Hop struct {
 }
 
 type Response struct {
-	Status      int        `json:"status"`
-	FinalURL    string     `json:"final_url"`
-	Headers     []Header   `json:"headers,omitempty"`
-	Redirects   []Hop      `json:"redirects,omitempty"`
-	Body        []byte     `json:"-"`
-	Bytes       int64      `json:"bytes"`
-	SHA256      string     `json:"sha256"`
-	ContentType string     `json:"content_type,omitempty"`
-	DurationMS  int64      `json:"duration_ms"`
-	Timing      *HopTiming `json:"timing_ms,omitempty"`
-	TLS         *TLSInfo   `json:"tls,omitempty"`
+	// BodyBytesSent counts completed writes of a request body, including redirect replays.
+	BodyBytesSent int64      `json:"-"`
+	Status        int        `json:"status"`
+	FinalURL      string     `json:"final_url"`
+	Headers       []Header   `json:"headers,omitempty"`
+	Redirects     []Hop      `json:"redirects,omitempty"`
+	Body          []byte     `json:"-"`
+	Bytes         int64      `json:"bytes"`
+	SHA256        string     `json:"sha256"`
+	ContentType   string     `json:"content_type,omitempty"`
+	DurationMS    int64      `json:"duration_ms"`
+	Timing        *HopTiming `json:"timing_ms,omitempty"`
+	TLS           *TLSInfo   `json:"tls,omitempty"`
 	// BodyObserved excludes HEAD responses and discarded bodies.
+	BodyComplete bool `json:"-"`
 	BodyObserved bool `json:"-"`
 	// Truncated reports a TruncateBody response cut at MaxBodyBytes.
 	Truncated     bool           `json:"-"`
@@ -235,6 +242,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 	progress := ExchangeError{}
 	var hops []Hop
 	defer func() {
+		out.BodyBytesSent = progress.SentBodyBytes
 		if err != nil {
 			progress.Redirects = slices.Clone(hops)
 			progress.Err = err
@@ -252,12 +260,8 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 	}
 	current := prepared.Target
 	timeout := prepared.Timeout
-	limit := prepared.MaxBodyBytes
-	redirectMode := prepared.Redirects
-	redirectLimit := prepared.RedirectLimit
 	body := prepared.Body
 	originHeaders := prepared.OriginHeaders
-	hopHeaders := prepared.HopHeaders
 	hostHeader := in.HostHeader
 	clientTLS := in.TLS
 	var ioElapsed time.Duration
@@ -295,7 +299,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		}
 		ioStarted := in.now()
 		// Approval waits use the session-stop context outside the turn deadline.
-		ioCtx, ioCancel := hitl.IOContext(ctx, remaining)
+		ioCtx, ioCancel, headTimer := in.hopContext(ctx, remaining)
 		transport, dnsElapsed, err := in.transportForHop(ioCtx, current)
 		if err != nil {
 			ioCancel()
@@ -322,7 +326,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 				}
 			}
 		}
-		client := in.clientForHop(remaining, transport)
+		client, location := in.clientForHop(remaining, transport)
 		tracer, trace := newHopTracer(onConn, dispatch.gotConn)
 		req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ioCtx, trace), method, current.String(), bytes.NewReader(body))
 		if err != nil {
@@ -333,9 +337,14 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		if dispatch != nil && req.Body != nil && req.Body != http.NoBody {
 			req.Body = &dispatchBody{ReadCloser: req.Body, obs: dispatch}
 		}
-		addHopHeaders(req, hostHeader, hopHeaders, originHeaders, hopCookies)
+		in.addHopHeaders(req, hostHeader, prepared.HopHeaders, originHeaders, hopCookies)
 		progress.RequestsStarted++
 		resp, err := client.Do(req)
+		location.restore(resp)
+		progress.SentBodyBytes += tracer.sentBodyBytes(len(body))
+		if headTimer != nil {
+			headTimer.Stop()
+		}
 		if resp != nil {
 			progress.ResponsesReceived++
 			progress.LastStatus = resp.StatusCode
@@ -357,8 +366,9 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		hopTiming := tracer.timing(ioStarted, dnsElapsed)
 		observed := tracer.observation(begun, resolved, method, req.URL.RequestURI())
 		observed.TLS = extractTLSInfo(resp.TLS)
-		if !isRedirect(resp.StatusCode) || redirectMode == RedirectNone {
-			res, finishErr := in.finishResponse(resp, method, current, hops, limit, hopTiming, ioStarted, ioElapsed,
+		if !isRedirect(resp.StatusCode) || prepared.Redirects == RedirectNone {
+			in.boundResponseReads(resp, timeout, ioCancel)
+			res, finishErr := in.finishResponse(resp, method, current, hops, prepared.MaxBodyBytes, hopTiming, ioStarted, ioElapsed,
 				transport, ioCancel, wire, observed, begun, firstHopLocal, firstHopPeer)
 			dispatch.finish()
 			return res, finishErr
@@ -369,7 +379,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		transport.CloseIdleConnections()
 		ioCancel()
 		dispatch.finish()
-		adv, err := in.processRedirect(resp, current, method, body, originHeaders, hostHeader, hop, redirectLimit, hops, hopTiming)
+		adv, err := in.processRedirect(resp, current, method, body, originHeaders, hostHeader, hop, prepared.RedirectLimit, hops, hopTiming)
 		if err != nil {
 			return Response{}, err
 		}
@@ -399,7 +409,7 @@ func (in Request) finishResponse(
 	observed *HopObservation, begun time.Time, firstHopLocal, firstHopPeer netip.AddrPort,
 ) (Response, error) {
 	tlsInfo := observed.TLS
-	result, readErr := readResponse(resp, method, current.String(), hops, limit, in.TruncateBody, in.DiscardBody, in.StreamBody, hopTiming)
+	result, readErr := in.readResponse(resp, method, current.String(), hops, limit, hopTiming)
 	ioElapsed += in.now().Sub(ioStarted)
 	hopTiming.Total = in.now().Sub(ioStarted).Milliseconds()
 	transport.CloseIdleConnections()
@@ -446,6 +456,16 @@ func (in Request) processRedirect(
 	if location == "" {
 		return redirectAdvance{}, &RedirectError{Reason: "redirect without a location header", Hops: hops}
 	}
+	if in.ReviewRedirect != nil {
+		if safe, refs := in.ReviewRedirect(location); len(refs) > 0 {
+			from, _ := in.ReviewRedirect(current.String())
+			record := Hop{Status: status, URL: from, Location: safe, Timing: timing, RedirectSecretReferences: refs}
+			if ref, err := parseRecordedURL(safe); err == nil {
+				record.Location = current.ResolveReference(ref).String()
+			}
+			return redirectAdvance{}, protectedHop(hops, record)
+		}
+	}
 	ref, err := url.Parse(location)
 	if err != nil {
 		return redirectAdvance{}, &RedirectError{Reason: "invalid redirect location: " + err.Error(), Hops: hops}
@@ -458,6 +478,14 @@ func (in Request) processRedirect(
 	record := Hop{Status: status, URL: current.String(), Location: next.String(), Timing: timing}
 	if nextMethod != method {
 		record.Method = nextMethod
+	}
+	if in.ReviewRedirect != nil {
+		if safe, refs := in.ReviewRedirect(record.Location); len(refs) > 0 {
+			record.RedirectSecretReferences = refs
+			record.Location = safe
+			record.URL, _ = in.ReviewRedirect(record.URL)
+			return redirectAdvance{}, protectedHop(hops, record)
+		}
 	}
 	newHops := append(slices.Clone(hops), record)
 	if !sameOrigin(current, next) {
@@ -529,7 +557,7 @@ func (in Request) addressAllowed(addr netip.Addr, port uint16) bool {
 	return egress.IPPublic(addr) || in.AllowAddress != nil && in.AllowAddress(addr, port)
 }
 
-func (in Request) clientForHop(remaining time.Duration, transport *http.Transport) *http.Client {
+func (in Request) clientForHop(remaining time.Duration, transport *http.Transport) (*http.Client, *protectedLocationTransport) {
 	class := in.Class
 	if class == "" {
 		class = egressclass.WebResearchRequest
@@ -537,12 +565,20 @@ func (in Request) clientForHop(remaining time.Duration, transport *http.Transpor
 	var client *http.Client
 	if class == egressclass.AgentHTTPRequest {
 		// Each hop uses the exchange's remaining time.
+		if in.StreamBody != nil {
+			remaining = 0 // The hop context bounds setup and body reads have an idle timeout.
+		}
 		client = httpclient.WithTransport(httpclient.Bounded(class, remaining), transport)
 	} else {
 		client = httpclient.WithTransport(httpclient.Streaming(class), transport)
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return client
+	if in.ReviewRedirect == nil {
+		return client, nil
+	}
+	guard := &protectedLocationTransport{base: client.Transport, review: in.ReviewRedirect}
+	client.Transport = guard
+	return client, guard
 }
 
 // withoutBodyHeaders drops the fields that describe a body a hop does not send.
@@ -558,11 +594,15 @@ func withoutBodyHeaders(headers []Header) []Header {
 	return out
 }
 
-func readResponse(resp *http.Response, method, finalURL string, hops []Hop, limit int64, truncate, discard bool, stream func(io.Reader) error, timing *HopTiming) (Response, error) {
+func (in Request) readResponse(resp *http.Response, method, finalURL string, hops []Hop, limit int64, timing *HopTiming) (Response, error) {
 	defer func() { _ = resp.Body.Close() }()
 	readStart := time.Now()
 	// A HEAD response carries no body, so there is nothing to size or digest.
-	if discard || method == http.MethodHead {
+	if in.StreamBody != nil {
+		defer func() { timing.Transfer = time.Since(readStart).Milliseconds() }()
+		return in.streamResponse(resp, method, finalURL, hops, limit)
+	}
+	if in.DiscardBody || method == http.MethodHead {
 		if timing != nil {
 			timing.Transfer = time.Since(readStart).Milliseconds()
 		}
@@ -571,15 +611,8 @@ func readResponse(resp *http.Response, method, finalURL string, hops []Hop, limi
 			Redirects: hops, ContentType: resp.Header.Get("Content-Type"), StatusLine: statusLine(resp),
 		}, nil
 	}
-	if resp.ContentLength > limit && !truncate {
+	if resp.ContentLength > limit && !in.TruncateBody {
 		return Response{}, &BodyTooLargeError{Limit: limit}
-	}
-	if stream != nil {
-		res, err := streamResponse(resp, finalURL, hops, limit, stream)
-		if timing != nil {
-			timing.Transfer = time.Since(readStart).Milliseconds()
-		}
-		return res, err
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if timing != nil {
@@ -589,7 +622,7 @@ func readResponse(resp *http.Response, method, finalURL string, hops []Hop, limi
 		return Response{}, &TransferError{Err: err}
 	}
 	truncated := int64(len(body)) > limit
-	if truncated && !truncate {
+	if truncated && !in.TruncateBody {
 		return Response{}, &BodyTooLargeError{Limit: limit}
 	}
 	if truncated {
@@ -599,7 +632,7 @@ func readResponse(resp *http.Response, method, finalURL string, hops []Hop, limi
 	return Response{
 		Status: resp.StatusCode, FinalURL: finalURL, Headers: responseHeaders(resp.Header, false),
 		Redirects: hops, Body: body, Bytes: int64(len(body)), SHA256: hex.EncodeToString(sum[:]),
-		ContentType: resp.Header.Get("Content-Type"), BodyObserved: true, StatusLine: statusLine(resp), Truncated: truncated,
+		ContentType: resp.Header.Get("Content-Type"), BodyComplete: !truncated, BodyObserved: true, StatusLine: statusLine(resp), Truncated: truncated,
 	}, nil
 }
 
@@ -637,53 +670,6 @@ func extractTLSInfo(state *tls.ConnectionState) *TLSInfo {
 		}
 	}
 	return info
-}
-
-// streamResponse records bytes and a digest while enforcing the size limit.
-func streamResponse(resp *http.Response, finalURL string, hops []Hop, limit int64, stream func(io.Reader) error) (Response, error) {
-	hasher := sha256.New()
-	bounded := &boundedReader{r: io.TeeReader(resp.Body, hasher), limit: limit}
-	err := stream(bounded)
-	switch {
-	case bounded.exceeded:
-		return Response{}, &BodyTooLargeError{Limit: limit}
-	case bounded.transferErr != nil:
-		// Transport read errors take precedence over sink errors.
-		return Response{}, &TransferError{Err: bounded.transferErr}
-	case err != nil:
-		return Response{}, err
-	}
-	return Response{
-		Status: resp.StatusCode, FinalURL: finalURL, Headers: responseHeaders(resp.Header, false),
-		Redirects: hops, Bytes: bounded.n, SHA256: hex.EncodeToString(hasher.Sum(nil)),
-		ContentType: resp.Header.Get("Content-Type"), BodyObserved: true, StatusLine: statusLine(resp),
-	}, nil
-}
-
-// boundedReader records transfer errors and rejects reads that exceed the size limit.
-type boundedReader struct {
-	r           io.Reader
-	limit       int64
-	n           int64
-	exceeded    bool
-	transferErr error
-}
-
-func (b *boundedReader) Read(p []byte) (int, error) {
-	if b.n > b.limit {
-		b.exceeded = true
-		return 0, &BodyTooLargeError{Limit: b.limit}
-	}
-	n, err := b.r.Read(p)
-	b.n += int64(n)
-	if b.n > b.limit {
-		b.exceeded = true
-		return n, &BodyTooLargeError{Limit: b.limit}
-	}
-	if err != nil && !errors.Is(err, io.EOF) {
-		b.transferErr = err
-	}
-	return n, err
 }
 
 // EffectivePort is the port a URL dials: its explicit port or its scheme default.
@@ -791,6 +777,10 @@ func validHeaderValue(value string) bool {
 }
 
 func responseHeaders(in http.Header, complete bool) []Header {
+	return collectResponseHeaders(in, complete, false)
+}
+
+func collectResponseHeaders(in http.Header, complete, preserveValues bool) []Header {
 	out := make([]Header, 0, len(in))
 	for name, values := range in {
 		switch strings.ToLower(name) {
@@ -803,8 +793,11 @@ func responseHeaders(in http.Header, complete bool) []Header {
 			out = append(out, Header{Name: name, Value: value})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
+	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Name == out[j].Name {
+			if preserveValues || strings.EqualFold(out[i].Name, "Content-Encoding") {
+				return false
+			}
 			return out[i].Value < out[j].Value
 		}
 		return out[i].Name < out[j].Name
@@ -844,7 +837,7 @@ func boundConnect(transport *http.Transport, timeout time.Duration) {
 }
 
 // addHopHeaders sets one hop's Host override, headers and frozen cookies.
-func addHopHeaders(req *http.Request, hostHeader string, hopHeaders, originHeaders []Header, cookies []*http.Cookie) {
+func (in Request) addHopHeaders(req *http.Request, hostHeader string, hopHeaders, originHeaders []Header, cookies []*http.Cookie) {
 	if hostHeader != "" {
 		req.Host = hostHeader
 	}
@@ -858,5 +851,8 @@ func addHopHeaders(req *http.Request, hostHeader string, hopHeaders, originHeade
 		if c != nil {
 			req.AddCookie(c)
 		}
+	}
+	if in.StreamBody != nil {
+		req.Header.Set("Accept-Encoding", "gzip, deflate")
 	}
 }

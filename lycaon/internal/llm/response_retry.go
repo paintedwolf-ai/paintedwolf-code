@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -344,6 +345,10 @@ func (p *responseRetryProvider) interruptedCompletion(req modelcall.CompletionRe
 func (p *responseRetryProvider) prepareInterruptedRetry(ctx context.Context, attempt int, interrupted *failure.ProviderResponseInterruptedError) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
+	}
+	var exhausted *failure.LocalAdmissionExhaustedError
+	if errors.As(interrupted, &exhausted) {
+		return false, nil
 	}
 	fault := interruptedFault(interrupted)
 	if !providerretry.ShouldRetryFault(p.policy, attempt, fault) {

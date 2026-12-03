@@ -2,7 +2,6 @@ package pythonadmission
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -20,7 +19,7 @@ type PolicyDecision struct {
 }
 
 // PolicyEvaluator supplies domain-specific admission decisions (allow, deny
-// with recoverable errno condition, hold for human review, or terminal stop).
+// with recoverable errno condition, or terminal stop).
 type PolicyEvaluator func(ctx context.Context, op pythonruntime.ReachedOperation) PolicyDecision
 
 // AllowedEffects expresses the active profile/surface command_effects posture
@@ -35,28 +34,25 @@ type AllowedEffects struct {
 // ObserverConfig configures an AdmissionObserver implementing
 // pythonruntime.OperationObserver.
 type ObserverConfig struct {
-	ExecutionID         string
-	CallID              string
-	Actor               string
-	View                string
-	Surface             string
-	ReadOnly            bool
-	AllowedEffects      *AllowedEffects
-	AllowedRoots        []string
-	ProtectedPaths      []string
-	MaxHostWork         uint64
-	StopLatch           *pythonruntime.StopLatch
-	Broker              *ApprovalBroker
-	Clock               pythonruntime.Clock
-	Policy              PolicyEvaluator
-	Recheck             RecheckFunc
-	ReservationProvider func(op pythonruntime.ReachedOperation) pythonruntime.ParkedGuestReservation
-	Evidence            EvidenceSink
+	ExecutionID    string
+	CallID         string
+	Actor          string
+	View           string
+	Surface        string
+	ReadOnly       bool
+	AllowedEffects *AllowedEffects
+	AllowedRoots   []string
+	ProtectedPaths []string
+	MaxHostWork    uint64
+	StopLatch      *pythonruntime.StopLatch
+	Clock          pythonruntime.Clock
+	Policy         PolicyEvaluator
+	Evidence       EvidenceSink
 }
 
 // AdmissionObserver implements pythonruntime.OperationObserver with pinned
 // call/actor/view/surface identity, read-only and scope enforcement, host work
-// accounting, internal held-approval suspension, and structured evidence
+// accounting, and structured evidence
 // recording.
 type AdmissionObserver struct {
 	cfg          ObserverConfig
@@ -108,8 +104,7 @@ func (o *AdmissionObserver) CallID() string {
 	return o.cfg.CallID
 }
 
-// Admit evaluates a reached host operation, internally suspending on held
-// approvals, latching terminal stops, and recording structured evidence.
+// Admit evaluates a reached host operation, latching terminal stops, and recording structured evidence.
 func (o *AdmissionObserver) Admit(ctx context.Context, op pythonruntime.ReachedOperation) (pythonruntime.OperationDecision, error) {
 	if op.ExecutionID == "" {
 		op.ExecutionID = o.cfg.ExecutionID
@@ -132,7 +127,7 @@ func (o *AdmissionObserver) Admit(ctx context.Context, op pythonruntime.ReachedO
 	}
 
 	if err := ctx.Err(); err != nil {
-		dec := o.triggerConditionStop(op, ConditionApprovalCancelled, err.Error())
+		dec := o.triggerConditionStop(op, ConditionCancelled, err.Error())
 		o.recordAdmission(op, op.Target, dec)
 		return dec, nil
 	}
@@ -221,9 +216,6 @@ func (o *AdmissionObserver) Admit(ctx context.Context, op pythonruntime.ReachedO
 		dec := o.triggerConditionStop(op, cond, pol.Reason)
 		o.recordAdmission(op, authTarget, dec)
 		return dec, nil
-
-	case pythonruntime.DecisionHold:
-		return o.handleHold(ctx, op, authTarget, pol.Reason)
 
 	default:
 		dec := o.triggerConditionStop(op, ConditionEffectDenied, fmt.Sprintf("unsupported policy decision %q", pol.Kind))
@@ -315,84 +307,6 @@ func (o *AdmissionObserver) checkAllowedEffects(op pythonruntime.ReachedOperatio
 	return "", "", false
 }
 
-func (o *AdmissionObserver) handleHold(
-	ctx context.Context,
-	op pythonruntime.ReachedOperation,
-	authTarget pythonruntime.CanonicalTarget,
-	reason string,
-) (pythonruntime.OperationDecision, error) {
-	if o.cfg.Broker == nil {
-		dec := o.triggerConditionStop(op, ConditionEffectDenied, "held approval requested without configured approval broker")
-		o.recordAdmission(op, authTarget, dec)
-		return dec, nil
-	}
-
-	var reservation pythonruntime.ParkedGuestReservation
-	if o.cfg.ReservationProvider != nil {
-		reservation = o.cfg.ReservationProvider(op)
-	}
-	if reservation.ExecutionID == "" {
-		reservation.ExecutionID = op.ExecutionID
-	}
-
-	res, err := o.cfg.Broker.WaitForApproval(ctx, HoldRequest{
-		ExecutionID:         op.ExecutionID,
-		OperationID:         op.OperationID,
-		CallID:              o.cfg.CallID,
-		Actor:               o.cfg.Actor,
-		View:                o.cfg.View,
-		Surface:             o.cfg.Surface,
-		Family:              op.Family,
-		Operation:           op.Operation,
-		Target:              op.Target,
-		AuthoritativeTarget: authTarget,
-		Args:                op.Args,
-		Reason:              reason,
-		Reservation:         reservation,
-		StopLatch:           o.cfg.StopLatch,
-		Recheck:             o.cfg.Recheck,
-	})
-	if err != nil {
-		cond := ConditionEffectDenied
-		if errors.Is(err, pythonruntime.ErrParkedBudgetExceeded) {
-			cond = ConditionParkedBudgetExceeded
-		}
-		dec := o.triggerConditionStop(op, cond, err.Error())
-		dec.ApprovalLeaseID = res.LeaseID
-		o.recordAdmission(op, authTarget, dec)
-		return dec, nil
-	}
-
-	switch res.State {
-	case LeaseConsumed:
-		dec := pythonruntime.OperationDecision{
-			Kind:            pythonruntime.DecisionAllow,
-			ApprovalLeaseID: res.LeaseID,
-			Reason:          res.Reason,
-		}
-		o.recordAdmission(op, res.AuthoritativeTarget, dec)
-		return dec, nil
-
-	case LeaseDeclined:
-		dec := o.triggerConditionStop(op, ConditionApprovalDeclined, res.Reason)
-		dec.ApprovalLeaseID = res.LeaseID
-		o.recordAdmission(op, res.AuthoritativeTarget, dec)
-		return dec, nil
-
-	case LeaseLostOnRestart:
-		dec := o.triggerConditionStop(op, ConditionHostRestart, res.Reason)
-		dec.ApprovalLeaseID = res.LeaseID
-		o.recordAdmission(op, res.AuthoritativeTarget, dec)
-		return dec, nil
-
-	default:
-		dec := o.triggerConditionStop(op, ConditionApprovalCancelled, res.Reason)
-		dec.ApprovalLeaseID = res.LeaseID
-		o.recordAdmission(op, res.AuthoritativeTarget, dec)
-		return dec, nil
-	}
-}
-
 func (o *AdmissionObserver) triggerConditionStop(op pythonruntime.ReachedOperation, cond AdmissionCondition, reason string) pythonruntime.OperationDecision {
 	dec := DecisionForCondition(cond, op.OperationID, reason, o.clock.Now())
 	if dec.Kind != pythonruntime.DecisionStop {
@@ -436,7 +350,6 @@ func (o *AdmissionObserver) recordAdmission(op pythonruntime.ReachedOperation, a
 		Decision:            dec.Kind,
 		Errno:               dec.Errno,
 		StopCode:            stopCode,
-		ApprovalLeaseID:     dec.ApprovalLeaseID,
 		DeclaredFrame:       op.DeclaredFrame,
 		Reason:              dec.Reason,
 		RecordedAt:          o.clock.Now().UTC(),

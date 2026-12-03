@@ -39,6 +39,7 @@ func TestSSEEndToEnd(t *testing.T) {
 	store := sessionFixture
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: store, Projects: reg, Sessions: session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)}, Host: hostapi.HostDependencies{Events: hub}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "net.Listen failed", err)
@@ -96,6 +97,7 @@ func TestSSEDeviceWideSubscription(t *testing.T) {
 		Projects: project.NewSQLRegistry(sessionFixture.DB()),
 		Sessions: session.NewHost(sessionStore, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)}, Host: hostapi.HostDependencies{
 		Events: hub}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "net.Listen failed", err)
@@ -132,6 +134,7 @@ func TestSSERejectsEmptyProjectQuery(t *testing.T) {
 		Store:    sessionFixture,
 		Projects: project.NewSQLRegistry(sessionFixture.DB())}, Host: hostapi.HostDependencies{
 		Events: events.NewMemoryHub()}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/events?project_id=", nil)
 	w := httptest.NewRecorder()
@@ -151,6 +154,7 @@ func TestSSEStreamEndReleasesTheClientsLeases(t *testing.T) {
 
 		Store: sessionFixture, Projects: project.NewSQLRegistry(sessionFixture.DB())}, Host: hostapi.HostDependencies{Events: events.NewMemoryHub()}, Source: hostapi.SourceDependencies{
 		EditorClients: editordoc.NewClientLiveness(time.Millisecond, func(clientID string) { released <- clientID })}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "net.Listen failed", err)
@@ -190,6 +194,7 @@ func TestSSERejectsEmptyClientQuery(t *testing.T) {
 		Store:    sessionFixture,
 		Projects: project.NewSQLRegistry(sessionFixture.DB())}, Host: hostapi.HostDependencies{
 		Events: events.NewMemoryHub()}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/events?client_id=", nil)
 	w := httptest.NewRecorder()
@@ -207,6 +212,7 @@ func TestSSEReplayErrorCarriesRecoveryBoundary(t *testing.T) {
 	hub := events.NewMemoryHub()
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: sessionFixture, Projects: project.NewSQLRegistry(sessionFixture.DB())}, Host: hostapi.HostDependencies{Events: hub}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/events?after=invalid", nil)
 	w := httptest.NewRecorder()
 
@@ -238,6 +244,7 @@ func TestSSEHeartbeat(t *testing.T) {
 	store := sessionFixture
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: store, Projects: reg, Sessions: session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)}, Host: hostapi.HostDependencies{Events: hub, EventHeartbeatInterval: 50 * time.Millisecond}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "net.Listen failed", err)

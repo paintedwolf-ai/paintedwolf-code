@@ -201,6 +201,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	httpDeps := httpaction.Deps{Boundary: r.deps.Execution.Host.Boundary, SecretMatcher: deps.SecretMatcher, SecretAsk: deps.SecretAsk}
 	if capabilities := r.deps.Security.Capabilities; capabilities != nil {
 		httpDeps.Secrets, httpDeps.Jars = capabilities, capabilities.Jars
+		httpDeps.ResolveSecrets = capabilities.Resolve
 	}
 	if err := r.deps.Execution.Host.RegisterHTTP(httpDeps); err != nil {
 		return fmt.Errorf("http request tool: %w", err)

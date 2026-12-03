@@ -101,6 +101,14 @@ func (q *SQLQueue) Get(jobID string) (*api.WorkerTask, bool) {
 	return q.Lookup(ctx, jobID)
 }
 
+// ReadTask loads the persisted task for workspace admission. Only an absent job
+// row returns false with no error; failures loading its scope remain errors.
+func (q *SQLQueue) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
+	defer cancel()
+	return q.store.readTask(ctx, jobID)
+}
+
 // Lookup returns a task under the caller's context.
 func (q *SQLQueue) Lookup(ctx context.Context, jobID string) (*api.WorkerTask, bool) {
 	task, ok := q.store.getTask(ctx, jobID)

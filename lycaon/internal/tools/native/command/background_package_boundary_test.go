@@ -27,6 +27,7 @@ func TestBackgroundOutputPreservesRemotePackageBoundaryAndRecovery(t *testing.T)
 			},
 		}),
 		"",
+		0,
 	)
 	if payload.RemotePackageExecution == nil ||
 		payload.RemotePackageExecution.NetworkScope != confine.RemotePackageNetworkScopeRegistryOnly {
@@ -59,6 +60,7 @@ func TestBackgroundOutputDoesNotClassifyOrdinaryLiveOutputAsRefusal(t *testing.T
 		},
 		bgprocess.SpawnConfinement(boundary, confine.SpawnFacts{Report: confine.ReportOf(boundary)}),
 		"",
+		0,
 	)
 	if payload.BoundaryRefusal != "" {
 		t.Fatalf("boundary refusal = %q", payload.BoundaryRefusal)
@@ -71,7 +73,7 @@ func TestBackgroundOutputDoesNotClassifyOrdinaryLiveOutputAsRefusal(t *testing.T
 func TestBackgroundOutputPreservesTerminationWithoutRepeatingFailure(t *testing.T) {
 	for _, reason := range []bgprocess.TerminationReason{bgprocess.TerminationTimedOut, bgprocess.TerminationStoppedByAgent, bgprocess.TerminationStoppedByUser, bgprocess.TerminationExited, ""} {
 		outFacts := &tools.ToolInvocationOut{}
-		observeBackgroundOutput(tools.ToolContext{Effects: tools.InvocationEffects{Out: outFacts}}, commandOutput{}, bgprocess.SpawnConfinement(confine.Boundary{Applied: true}, confine.SpawnFacts{}), reason)
+		observeBackgroundOutput(tools.ToolContext{Effects: tools.InvocationEffects{Out: outFacts}}, commandOutput{}, bgprocess.SpawnConfinement(confine.Boundary{Applied: true}, confine.SpawnFacts{}), reason, 0)
 		obs := outFacts.Facts.Confine
 		if obs.TerminationReason != string(reason) || len(obs.FailedStages) != 0 {
 			t.Fatalf("output polling changed termination or repeated failure: %+v", obs)

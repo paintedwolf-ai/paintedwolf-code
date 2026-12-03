@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -304,6 +305,7 @@ func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell) []
 		{TextAction: actionenvelope.Observation{Tools: []string{"ask_user", "task", "verify"}, Fenced: false}},
 		{TextAction: actionenvelope.Observation{Tools: []string{"nonexistent_tool"}, Fenced: true}},
 	}
+	recoverySeen := make(map[string]bool)
 	cleanObs := oar.ContentObservation{Segments: []oar.ContentSegment{{Content: "Done.", Role: "assistant", Origin: "model", Authority: "none", TrustTier: "trusted"}}}
 	for idx, cell := range cells {
 		if idx > 8 && !cell.IsBoundary && cell.Role != "worker" && idx%5 != 0 {
@@ -317,6 +319,13 @@ func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell) []
 			_, _, _ = h.Policy.ContentBlock(cctx, sess, oar.AnchorContentOutput, cleanObs, "Done.", nil)
 			h.EvalCount++
 		}
+		if !recoverySeen[cell.Role] {
+			recoverySeen[cell.Role] = true
+			for _, obs := range portableRecoveryObservations() {
+				_, _, _ = h.Policy.ContentBlock(cctx, sess, oar.AnchorContentOutput, obs, "", nil)
+				h.EvalCount++
+			}
+		}
 		for vIdx, obs := range obsVariants {
 			ref, _, _ := h.Policy.ContentBlock(cctx, sess, oar.AnchorContentOutput, obs, "", nil)
 			h.EvalCount++
@@ -326,13 +335,48 @@ func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell) []
 	return out
 }
 
+// Exercise each term of the recovery rules through the production classifier.
+// A classified text action overrides recovery. An unsupported stage allows both
+// recovery rules to inspect otherwise valid facts without an earlier rule firing.
+func portableRecoveryObservations() []oar.ContentObservation {
+	var observations []oar.ContentObservation
+	for _, stage := range []string{"plan", "act", "unsupported"} {
+		for _, sample := range []struct {
+			tier, tool           string
+			withheld, textAction bool
+		}{
+			{"stock_gemma4_12b", "command", true, false},
+			{"other", "command", true, false},
+			{"stock_gemma4_12b", "other", true, false},
+			{"stock_gemma4_12b", "command", false, false},
+			{"stock_gemma4_12b", "command", true, true},
+		} {
+			obs := oar.ContentObservation{PortableRecovery: &oar.PortableRecoveryObservation{
+				ModelTier: sample.tier, Tool: sample.tool, Stage: stage, NoCallsReleased: sample.withheld,
+			}}
+			if sample.textAction {
+				obs.TextAction = actionenvelope.Observation{Tools: []string{"command"}}
+			}
+			observations = append(observations, obs)
+		}
+	}
+	return observations
+}
+
 func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	refusalSets := sandboxRefusalSets
 	for idx, cell := range cells {
 		hasCapRunner := cell.Reach.AcceptsField("command", "capability_request") || cell.Reach.AcceptsField("verify", "capability_request")
 		hasCmd := slices.Contains(cell.Auth.Offered, "command")
-		if !hasCapRunner && !hasCmd && !cell.IsBoundary {
+		terminalTool := ""
+		for _, tool := range []string{"terminal_read", "terminal_send", "terminal_open", "terminal_snapshot", "terminal_close"} {
+			if cell.Reach.Status(tool) == toolreach.Callable {
+				terminalTool = tool
+				break
+			}
+		}
+		if !hasCapRunner && !hasCmd && terminalTool == "" && !cell.IsBoundary {
 			continue
 		}
 		sessID := fmt.Sprintf("post-%d", idx)
@@ -346,6 +390,19 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			})
 			h.EvalCount++
 			_ = h.takeAdvisories()
+		}
+		if terminalTool != "" {
+			for _, refs := range [][]confine.SandboxRefusal{nil, refusalSets[0], refusalSets[3]} {
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, terminalTool, nil, "ok", 1, guidance.ToolResultFacts{
+					Confine: confine.Observation{
+						Applied: true, Running: true,
+						Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: refs},
+					},
+				})
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+terminalTool, cell, true)
+			}
 		}
 		if hasCapRunner || cell.IsBoundary {
 			for rIdx, refs := range refusalSets {

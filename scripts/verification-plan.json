@@ -132,6 +132,65 @@
       ]
     },
     "test:wiring": {
+      "named_selectors": {
+        "portable-python-managed-secrets": {
+          "minimum_outcomes": 168,
+          "tests": [
+            "TestCommandCurlCodedEmptyAndStreamLimit",
+            "TestCommandCurlManagedDeliveryAcross307And308",
+            "TestCommandCurlRefusesProtectedRedirect",
+            "TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall",
+            "TestManagedRedirectRetainsValueFreeAdmissionHop",
+            "TestPreparedReferenceFormPairLimit",
+            "TestPythonOnceReviewsRepeatedManagedLoopback",
+            "TestNativeGuestAdmissionCountsSameOriginReplay",
+            "TestNativeGuestBodyLimits",
+            "TestNativeGuestConnectionFailureAndEmptyStatus",
+            "TestNativeGuestDecodedBodies",
+            "TestNativeGuestObserverRefusalEndsRun",
+            "TestNativeGuestPreparedHeaders",
+            "TestNativeGuestReviewedHostOverride",
+            "TestNativeGuestStreamingArrival",
+            "TestNativeGuestTimeoutAndClose",
+            "TestPreparedStreamedUploadsRefused",
+            "TestPythonAndCurlFlushedResponse",
+            "TestPythonAndCurlHostOverrideOnDeclinedFirstContact",
+            "TestPythonAndCurlHostOverrideOnDeniedRoute",
+            "TestPythonAndCurlNativeHeaderReview",
+            "TestPythonAndCurlReplaySameOrigin307",
+            "TestPythonAndCurlResponseCodings",
+            "TestPythonAndCurlResponseSize",
+            "TestPythonHTTPBinaryAndBodylessTransfers",
+            "TestPythonHTTPRedirectLimitParity",
+            "TestPythonHTTPRequestBodyRefusalParity",
+            "TestPythonHeaderValidationSharesReferenceGrammar",
+            "TestPythonManagedDeliveryAcrossRedirects",
+            "TestPythonManagedDeliveryBeforeBody",
+            "TestPythonManagedErrorAfterDelivery",
+            "TestPythonManagedMalformedLocation",
+            "TestPythonManagedPytestRefusalProjection",
+            "TestPythonManagedRecipientReview",
+            "TestPythonManagedRedirectLocations",
+            "TestPythonManagedRedirectOnAdmittedRoute",
+            "TestPythonManagedRedirectTwoPortControls",
+            "TestPythonManagedReferenceThroughPytest",
+            "TestPythonManagedRequestPlacements",
+            "TestPythonNativeHTTPPortReview",
+            "TestPythonNativeHTTPRedirects",
+            "TestPythonOrdinaryPreparedFormsAndJSONKeepWireBytes",
+            "TestPythonPreparedBinaryRequestDoesNotEnterRecords",
+            "TestPythonPreparesMalformedPercentInRequestURL",
+            "TestPythonRefusalsUseNativeSecretHistory",
+            "TestPythonRefusesReferencesOutsideRequestSlots",
+            "TestPythonResponseLifetimes",
+            "TestPythonRuntimePanicReleasesActionVerdict",
+            "TestPythonSplitsAndScreensEchoesAcrossResponses",
+            "TestPythonStreamThroughputLimitPlusOne",
+            "TestPythonStrictFirstContactNamesTheInvokingTool",
+            "TestPythonStrictFirstContactOncePerCall"
+          ]
+        }
+      },
       "options": [],
       "packages": [
         "./test/wiring/..."
@@ -1718,6 +1777,9 @@
       },
       "./internal/scan/output": {
         "FuzzOpengrepJSONParser": 300
+      },
+      "./internal/secretcap": {
+        "FuzzEchoScreen": 300
       },
       "./internal/secretmatch": {
         "FuzzScreenBytesRedactsAcrossChunkSplits": 300

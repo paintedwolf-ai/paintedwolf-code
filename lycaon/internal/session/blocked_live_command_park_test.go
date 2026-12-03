@@ -170,7 +170,12 @@ func (j jobLister) ListBySession(_ context.Context, _, sessionID string, _ ...ap
 	return out, nil
 }
 func (jobLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) { return nil, nil }
-func (jobLister) Get(string) (*api.WorkerTask, bool)                            { return nil, false }
+func (q jobLister) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := q.Get(id)
+	return task, found, nil
+}
+
+func (jobLister) Get(string) (*api.WorkerTask, bool) { return nil, false }
 func TestCloseoutEvidenceListsDispatchedLegsSinceTheIntent(t *testing.T) {
 	st := storetest.New(t, "project-1")
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)

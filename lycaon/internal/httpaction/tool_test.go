@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,7 +84,7 @@ func TestHTTPRequestSendsJSONAndReturnsStructuredResponse(t *testing.T) {
 func TestRequestBodyRejectsMultipleSources(t *testing.T) {
 	_, err := assembleBody(t.Context(), testBoundary(), tools.ToolContext{}, map[string]any{
 		"body_text": "text", "form": []any{map[string]any{"name": "a", "value": "1"}},
-	})
+	}, nil, nil)
 	if err == nil {
 		t.Fatal("multiple body sources were accepted")
 	}
@@ -102,6 +103,19 @@ func TestHTTPRequestRejectsImplicitGETBodyAsInvalidArguments(t *testing.T) {
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
 		t.Fatalf("error = %v, want TOOL_ARGS_INVALID", err)
+	}
+	const want = "GET requests cannot carry a body; set an explicit body-capable method"
+	facts, ok := reject.HTTPFacts()
+	if reject.BeforeEffect || !ok || facts.BodyReason != want || reject.Data["reason"] != want {
+		t.Fatal("native body refusal changed its effect boundary or lost its typed reason")
+	}
+	raw, err := json.Marshal(reject.Data)
+	var public struct{ Reason string }
+	if err != nil || json.Unmarshal(raw, &public) != nil || public.Reason != want {
+		t.Fatal("native body refusal lost its public reason")
+	}
+	if !strings.Contains(toolrejection.RenderReject(reject, nil).Error(), want) {
+		t.Fatal("native guidance lost its body constraint")
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/modelstore"
 )
 
 type prefixRequest struct {
@@ -28,8 +29,28 @@ type preparationResult struct {
 	} `json:"progress"`
 }
 
+type idlePreparation struct {
+	resident  *loadedProcess
+	selection modelstore.Selection
+}
+
 // PrepareContext evaluates the assembler's declared known prefix while idle.
 func (p *Provider) PrepareContext(ctx context.Context, req modelcall.CompletionRequest) (modelcall.ContextPreparation, error) {
+	var attempt idlePreparation
+	result, err := p.prepareResident(ctx, req, &attempt)
+	var capacity *liveLoadError
+	if !errors.As(err, &capacity) || attempt.resident == nil || attempt.selection.Model == "" || ctx.Err() != nil {
+		return result, err
+	}
+	// Only a capacity refusal earns a second attempt. Wait without the device
+	// or runtime gate; foreground and disappearing views can cancel this work.
+	if err := p.runtime.waitForLiveMemory(ctx, attempt.selection, capacity, time.Now().Add(foregroundMemoryWait), nil); err != nil {
+		return modelcall.ContextPreparation{}, err
+	}
+	return p.prepareResident(ctx, req, &attempt)
+}
+
+func (p *Provider) prepareResident(ctx context.Context, req modelcall.CompletionRequest, attempt *idlePreparation) (modelcall.ContextPreparation, error) {
 	if p.runtime == nil {
 		return modelcall.ContextPreparation{}, nil
 	}
@@ -51,7 +72,7 @@ func (p *Provider) PrepareContext(ctx context.Context, req modelcall.CompletionR
 	}
 	defer release()
 	// Preparation does not load or replace the user's active model.
-	if p.runtime.loaded == nil || p.runtime.loaded.model != model {
+	if p.runtime.loaded == nil || p.runtime.loaded.model != model || (attempt.resident != nil && attempt.resident != p.runtime.loaded) {
 		slog.DebugContext(ctx, "context preparation resident model unavailable", "model", model)
 		return modelcall.ContextPreparation{}, nil
 	}
@@ -88,7 +109,13 @@ func (p *Provider) PrepareContext(ctx context.Context, req modelcall.CompletionR
 	if known == 0 {
 		return modelcall.ContextPreparation{}, nil
 	}
-	return p.runtime.prefill(ctx, measured.PromptTokens[:known], checkpoint)
+	result, err := p.runtime.prefill(ctx, measured.PromptTokens[:known], checkpoint)
+	var capacity *liveLoadError
+	if errors.As(err, &capacity) && p.runtime.config.ModelStore != nil {
+		attempt.resident = p.runtime.loaded
+		attempt.selection, _ = p.runtime.config.ModelStore.Selection()
+	}
+	return result, err
 }
 
 func (p *Runtime) prefill(ctx context.Context, tokens []uint32, checkpoint int) (modelcall.ContextPreparation, error) {

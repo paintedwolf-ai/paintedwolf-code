@@ -12,9 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -22,7 +24,7 @@ import (
 
 const (
 	// maxRequestBody bounds in-memory or form-assembled bodies.
-	maxRequestBody = 32 << 20
+	maxRequestBody = limits.HTTPRequestBodyBytes
 	maxFormParts   = 64
 	maxQueryParams = 64
 )
@@ -32,6 +34,8 @@ type requestBody struct {
 	bytes       []byte
 	sourcePath  string
 	contentType string
+	prepared    []byte
+	form        []string
 }
 
 func parseHeaders(raw any) ([]outboundhttp.Header, error) {
@@ -59,7 +63,7 @@ func parseHeaders(raw any) ([]outboundhttp.Header, error) {
 }
 
 // authHeader encodes credentials after secret substitution.
-func authHeader(raw any, headers []outboundhttp.Header) (*outboundhttp.Header, error) {
+func authHeader(raw any, headers []outboundhttp.Header, resolvedUsername bool) (*outboundhttp.Header, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -73,9 +77,9 @@ func authHeader(raw any, headers []outboundhttp.Header) (*outboundhttp.Header, e
 	scheme, _ := obj["scheme"].(string)
 	switch strings.ToLower(strings.TrimSpace(scheme)) {
 	case "basic":
-		username, _ := obj["username"].(string)
+		username, present := obj["username"].(string)
 		password, _ := obj["password"].(string)
-		if username == "" || strings.Contains(username, ":") {
+		if !present || (strings.Contains(username, ":") && !resolvedUsername) {
 			return nil, fmt.Errorf("basic auth requires a username without a colon")
 		}
 		encoded := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
@@ -92,7 +96,7 @@ func authHeader(raw any, headers []outboundhttp.Header) (*outboundhttp.Header, e
 }
 
 // bodySourceArgs are the mutually exclusive body arguments.
-var bodySourceArgs = []string{"body_text", "form"}
+var bodySourceArgs = []string{"body_text", "body_json", "body_form", "form"}
 
 func declaredBodySources(args map[string]any) []string {
 	declared := make([]string, 0, len(bodySourceArgs))
@@ -109,15 +113,24 @@ func hasRequestBody(args map[string]any) bool {
 }
 
 // assembleBody reads the declared body source.
-func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any) (requestBody, error) {
+func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte, form []string) (requestBody, error) {
 	declared := declaredBodySources(args)
+	if prepared != nil {
+		if len(declared) != 0 {
+			return requestBody{}, fmt.Errorf("prepared bytes exclude all body arguments")
+		}
+		if len(prepared) > maxRequestBody {
+			return requestBody{}, toolrejection.BodyTooLarge(maxRequestBody)
+		}
+		return requestBody{bytes: prepared, prepared: prepared}, nil
+	}
 	if len(declared) > 1 {
 		return requestBody{}, fmt.Errorf("%s are mutually exclusive", strings.Join(bodySourceArgs, ", "))
 	}
 	if len(declared) == 0 {
 		return requestBody{}, nil
 	}
-	var out requestBody
+	out := requestBody{form: form}
 	switch source := declared[0]; source {
 	case "body_text":
 		text, ok := args[source].(string)
@@ -125,6 +138,12 @@ func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.To
 			return requestBody{}, fmt.Errorf("body_text must be a string")
 		}
 		out.bytes = []byte(text)
+	case "body_json", "body_form":
+		var err error
+		out.bytes, out.contentType, err = encodeStructuredBody(source, args[source], form)
+		if err != nil {
+			return requestBody{}, err
+		}
 	case "form":
 		body, contentType, sourcePath, err := assembleForm(ctx, boundary, tctx, args[source])
 		if err != nil {
@@ -133,7 +152,7 @@ func assembleBody(ctx context.Context, boundary *sandbox.Boundary, tctx tools.To
 		out.bytes, out.contentType, out.sourcePath = body, contentType, sourcePath
 	}
 	if len(out.bytes) > maxRequestBody {
-		return requestBody{}, fmt.Errorf("request body exceeds %d bytes", maxRequestBody)
+		return requestBody{}, toolrejection.BodyTooLarge(maxRequestBody)
 	}
 	return out, nil
 }
@@ -169,7 +188,7 @@ func assembleForm(ctx context.Context, boundary *sandbox.Boundary, tctx tools.To
 				return nil, "", "", err
 			}
 			if buf.Len() > maxRequestBody {
-				return nil, "", "", fmt.Errorf("request body exceeds %d bytes", maxRequestBody)
+				return nil, "", "", toolrejection.BodyTooLarge(maxRequestBody)
 			}
 			continue
 		}
@@ -198,7 +217,7 @@ func assembleForm(ctx context.Context, boundary *sandbox.Boundary, tctx tools.To
 			return nil, "", "", err
 		}
 		if buf.Len() > maxRequestBody {
-			return nil, "", "", fmt.Errorf("request body exceeds %d bytes", maxRequestBody)
+			return nil, "", "", toolrejection.BodyTooLarge(maxRequestBody)
 		}
 	}
 	if err := writer.Close(); err != nil {
@@ -223,7 +242,7 @@ func readProjectFile(ctx context.Context, boundary *sandbox.Boundary, tctx tools
 	data, err := resolved.ReadBounded(maxRequestBody)
 	var tooLarge *projectpaths.FileTooLargeError
 	if errors.As(err, &tooLarge) {
-		return nil, "", fmt.Errorf("request body exceeds %d bytes", maxRequestBody)
+		return nil, "", toolrejection.BodyTooLarge(maxRequestBody)
 	}
 	if err != nil {
 		return nil, "", err

@@ -101,81 +101,82 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 	screenMessagesForStore(messageScreenContext(ctx, projectID, id), msgs)
 	now := time.Now().UTC()
 	for i := range msgs {
-		msgs[i] = api.NormalizeMessageProvenance(msgs[i])
-		stamped, err := applyCheckpointDecisionStampTx(ctx, tx, id, &msgs[i])
+		msg := &msgs[i]
+		*msg = api.NormalizeMessageProvenance(*msg)
+		stamped, err := applyCheckpointDecisionStampTx(ctx, tx, id, msg)
 		if err != nil {
 			return err
 		}
-		if err := requireWorkflowRunStamp(msgs[i]); err != nil {
+		if err := requireWorkflowRunStamp(*msg); err != nil {
 			return err
 		}
-		if msgs[i].ID == "" {
-			msgs[i].ID = uuid.NewString()
+		if msg.ID == "" {
+			msg.ID = uuid.NewString()
 		}
-		if msgs[i].CreatedAt.IsZero() {
-			msgs[i].CreatedAt = now
+		if msg.CreatedAt.IsZero() {
+			msg.CreatedAt = now
 		}
 		seq, err := nextTranscriptSeq(ctx, qtx, id)
 		if err != nil {
 			return err
 		}
-		msgs[i].Seq = seq
+		msg.Seq = seq
 		ord, err := nextTranscriptOrd(ctx, qtx, id)
 		if err != nil {
 			return err
 		}
-		msgs[i].Ord = ord
-		resourceKind, resourceID := sessionEntryResource(msgs[i])
+		msg.Ord = ord
+		resourceKind, resourceID := sessionEntryResource(*msg)
 		if err := qtx.InsertSessionEntry(ctx, db.InsertSessionEntryParams{
-			ID: msgs[i].ID, SessionID: id, Ord: ord,
+			ID: msg.ID, SessionID: id, Ord: ord,
 			ResourceKind: resourceKind, ResourceID: resourceID,
-			CreatedAt: timelayout.Format(msgs[i].CreatedAt),
+			CreatedAt: timelayout.Format(msg.CreatedAt),
 		}); err != nil {
 			if db.IsUniqueConstraint(err) {
-				return duplicateMessageID(msgs[i].ID)
+				return duplicateMessageID(msg.ID)
 			}
 			return err
 		}
-		if err := insertMessage(ctx, qtx, id, msgs[i]); err != nil {
+		if err := insertMessage(ctx, qtx, id, *msg); err != nil {
 			if db.IsUniqueConstraint(err) {
-				return duplicateMessageID(msgs[i].ID)
+				return duplicateMessageID(msg.ID)
 			}
 			return err
 		}
-		if msgs[i].HostSignalID == agentModeEnabledSignalID {
+		if msg.HostSignalID == agentModeEnabledSignalID {
 			if err := qtx.MarkRootSessionAgentNoticeDelivered(ctx, id); err != nil {
 				return err
 			}
 		}
-		for _, part := range msgs[i].ContentParts {
+		for _, part := range msg.ContentParts {
 			blobID := strings.TrimSpace(part.BlobID)
 			if blobID == "" {
 				continue
 			}
 			if err := qtx.InsertMessageAttachmentRef(ctx, db.InsertMessageAttachmentRefParams{
-				MessageID: msgs[i].ID, ProjectID: projectID, BlobID: blobID,
+				MessageID: msg.ID, ProjectID: projectID, BlobID: blobID,
 			}); err != nil {
 				return err
 			}
 		}
-		if err := writeMessageSpillRefs(ctx, qtx, projectID, msgs[i]); err != nil {
+		if err := writeMessageSpillRefs(ctx, qtx, projectID, *msg); err != nil {
 			return err
 		}
-		if err := qtx.DeletePromptAttachmentAdmissions(ctx, msgs[i].ID); err != nil {
+		if err := qtx.DeletePromptAttachmentAdmissions(ctx, msg.ID); err != nil {
 			return err
 		}
 		if stamped {
-			if err := deleteCheckpointDecisionStampTx(ctx, tx, id, msgs[i]); err != nil {
+			if err := deleteCheckpointDecisionStampTx(ctx, tx, id, *msg); err != nil {
 				return err
 			}
 		}
-		if err := search.SyncMessageWriteThrough(ctx, tx, projectID, id, msgs[i]); err != nil {
+		if err := search.SyncMessageWriteThrough(ctx, tx, projectID, id, *msg); err != nil {
 			return err
 		}
-		if err := visual.WriteRefsTx(ctx, qtx, visual.MessageRefs(projectID, id, msgs[i])); err != nil {
+		if err := visual.WriteRefsTx(ctx, qtx, visual.MessageRefs(projectID, id, *msg)); err != nil {
 			return err
 		}
-		observerMessage := observedRow(msgs[i])
+		observerMessage := observedRow(*msg)
 		if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicMessage, events.PublishKey{Project: projectID, Session: id}, api.MessageEvent{
 			SessionID: id, Op: api.MessageChangeAppend, Seq: observerMessage.Seq, Message: observerMessage,
 		}); err != nil {

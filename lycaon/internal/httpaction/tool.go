@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -34,11 +35,12 @@ import (
 )
 
 type Deps struct {
-	Boundary      *sandbox.Boundary
-	SecretMatcher *secretmatch.Matcher
-	SecretAsk     secretmatch.AskFunc
-	Secrets       SecretMetadata
-	Jars          *secretcap.Jars
+	Boundary       *sandbox.Boundary
+	SecretMatcher  *secretmatch.Matcher
+	SecretAsk      secretmatch.AskFunc
+	Secrets        SecretMetadata
+	ResolveSecrets func(context.Context, map[string]any, secretcap.ResolveContext) (*secretcap.Resolution, error)
+	Jars           *secretcap.Jars
 }
 
 // SecretMetadata supplies value-free identities for jar release review.
@@ -69,7 +71,18 @@ type requestSpec struct {
 }
 
 // ExchangeOptions binds transfer limits, transport overrides and managed output.
+type ReviewLoopbackPort func(context.Context, tools.ToolContext, map[string]any, uint16) (tools.ToolContext, error)
+
 type ExchangeOptions struct {
+	// PreparedBody carries the caller's unmodified body when it has no reference slots.
+	PreparedBody []byte
+	// PreparedForm retains the original encoding of unchanged form pairs.
+	PreparedForm   []string
+	ReviewLoopback ReviewLoopbackPort
+	NewIdleTimer   outboundhttp.IdleTimerFactory
+	// StreamBody consumes the terminal response as it arrives.
+	StreamBody        func(outboundhttp.ResponseHead, io.Reader) error
+	EchoScreen        *secretcap.EchoScreen
 	DecodeManagedBody func([]outboundhttp.Header, []byte, int64) ([]byte, error)
 	Output            *JarOutput
 	finalHop          func(requestSpec)
@@ -79,7 +92,8 @@ type ExchangeOptions struct {
 	RedirectLimit     int
 	ConnectTimeout    time.Duration
 	// WireHeaders keeps complete headers and any observable cleartext block.
-	WireHeaders bool
+	WireHeaders          bool
+	PreserveHeaderValues bool
 	// TLS adds request-scoped trust and a client certificate.
 	TLS *outboundhttp.ClientTLS
 	// Dial replaces the resolve argument: address and connect-to overrides
@@ -113,8 +127,17 @@ type Exchange struct {
 // headers, host_header, body_text or form, auth, redirects, timeout_ms and
 // unix_socket. A transport failure is a *TransportFailure.
 func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.ToolContext, opts ExchangeOptions) (Exchange, error) {
+	if opts.StreamBody != nil && (opts.DecodeManagedBody != nil || opts.Output != nil || opts.Jar != nil || args["cookie_jar"] != nil || args["token_jar"] != nil) {
+		return Exchange{}, invalid(errors.New("streamed responses cannot use a managed body decoder, managed output or a jar"))
+	}
 	if opts.Jar != nil && args["cookie_jar"] != nil {
 		return Exchange{}, invalid(errors.New("choose one cookie store"))
+	}
+	if opts.StreamBody != nil && tctx.Effects.Secrets.Resolved() {
+		if opts.EchoScreen == nil {
+			opts.EchoScreen = &secretcap.EchoScreen{}
+		}
+		opts.EchoScreen.Add(tctx.Effects.Secrets)
 	}
 	ex, err := exchange(ctx, deps, args, tctx, opts)
 	if err != nil {
@@ -146,8 +169,11 @@ func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.Too
 // *outboundhttp.ExchangeError recording requests started and responses
 // received) for frontends that report their own status codes.
 type TransportFailure struct {
-	Reject *toolrejection.ToolReject
-	Cause  error
+	// ResponseBytes counts wire bytes received before the failure.
+	ResponseBytes int64
+	BodyComplete  bool
+	Reject        *toolrejection.ToolReject
+	Cause         error
 }
 
 func (f *TransportFailure) Error() string   { return f.Reject.Error() }
@@ -168,7 +194,7 @@ type exchanged struct {
 // exchange is the owner's complete request lifecycle up to presentation.
 func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.ToolContext, opts ExchangeOptions) (exchanged, error) {
 	ctx = withRequestFiles(ctx)
-	spec, err := parseRequestSpec(ctx, deps.Boundary, tctx, args)
+	spec, err := parseRequestSpec(ctx, deps.Boundary, tctx, args, opts.PreparedBody, opts.PreparedForm)
 	if err != nil {
 		return exchanged{}, invalid(err)
 	}
@@ -182,6 +208,19 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	allowAddress, reject := loopbackPolicy(capability, tctx)
 	if reject != nil {
 		return exchanged{}, reject
+	}
+	// A local service needs a port grant in addition to the HTTP request checks.
+	// Review can supply that grant when Python reaches the request. Every route
+	// still passes screenRequest before dispatch and egress review at each hop.
+	if _, port, local := spec.firstHop(); local && opts.ReviewLoopback != nil {
+		tctx, err = opts.ReviewLoopback(ctx, tctx, args, port)
+		if err != nil {
+			return exchanged{}, err
+		}
+		allowAddress, reject = loopbackPolicy(capability, tctx)
+		if reject != nil {
+			return exchanged{}, reject
+		}
 	}
 	if reject := checkLoopbackAuthority(spec, allowAddress); reject != nil {
 		return exchanged{}, reject
@@ -200,13 +239,8 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	if tokenJar != nil {
 		opts.Output.protect(tokenJar.Values()...)
 	}
-	if spec.unixSocket != "" {
-		grant, reject := tools.ClaimDeclaredSocket(ctx, tctx, spec.unixSocket)
-		if reject != nil {
-			return exchanged{}, reject
-		}
-		spec.socket = grant.ResolvedPath
-		spec.socketBinding = grant.Binding
+	if reject := spec.claimDeclaredSocket(ctx, tctx); reject != nil {
+		return exchanged{}, reject
 	}
 	if tctx.Direct.DirectIPRequested {
 		if reject := tools.FinalizeDirectIPForSpawn(tctx); reject != nil {
@@ -269,22 +303,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		if spec.socket != "" && (errors.Is(err, socketref.ErrUnbound) || errors.Is(err, syscall.ECONNREFUSED)) {
 			return exchanged{}, capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveChanged, Path: spec.unixSocket, Err: err})
 		}
-		var exErr *outboundhttp.ExchangeError
-		if reject := toolrejection.AsToolReject(err); reject != nil && (!errors.As(err, &exErr) || (exErr.RequestsStarted == 0 && exErr.ResponsesReceived == 0)) &&
-			(reject.Code == toolrejection.OutboundSecretDeniedCode || reject.Code == toolrejection.OutboundSecretScreenFailedCode || toolrejection.IsSecretCapabilityCode(reject.Code)) {
-			return exchanged{}, reject
-		}
-		rejection := sendReject(ctx, err)
-		if cookieReceipt != nil {
-			if rejection.Data == nil {
-				rejection.Data = map[string]any{}
-			}
-			rejection.Data["cookies"] = cookieReceipt.facts()
-		}
-		if opts.Output != nil {
-			rejection.Data, _ = opts.Output.fact(rejection.Data).(map[string]any)
-		}
-		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err}
+		return exchanged{}, sendFailure(ctx, err, resp, cookieReceipt, opts.Output)
 	}
 	cookies := saveCookieJar(ctx, deps, jarReq, jar)
 	if cookies != nil && !cookies.Persisted {
@@ -320,13 +339,37 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		listener:    listenerFact}, nil
 }
 
+func sendFailure(ctx context.Context, err error, resp outboundhttp.Response, cookieReceipt *cookieReceipt, output *JarOutput) error {
+	var exErr *outboundhttp.ExchangeError
+	if reject := toolrejection.AsToolReject(err); reject != nil && (!errors.As(err, &exErr) || (exErr.RequestsStarted == 0 && exErr.ResponsesReceived == 0)) &&
+		(reject.Code == toolrejection.OutboundSecretDeniedCode || reject.Code == toolrejection.OutboundSecretScreenFailedCode || toolrejection.IsSecretCapabilityCode(reject.Code)) {
+		return reject
+	}
+	rejection := sendReject(ctx, err)
+	if cookieReceipt != nil {
+		if rejection.Data == nil {
+			rejection.Data = map[string]any{}
+		}
+		rejection.Data["cookies"] = cookieReceipt.facts()
+	}
+	if output != nil {
+		rejection.Data, _ = output.fact(rejection.Data).(map[string]any)
+	}
+	return classifySendFailure(err, rejection, resp)
+}
+
+// ResponseSettlementError reports a local failure processing a completed response.
+type ResponseSettlementError struct{ *outboundhttp.ExchangeError }
+
+func (e *ResponseSettlementError) Unwrap() error { return e.ExchangeError }
+
 func afterResponse(resp outboundhttp.Response, err error) error {
 	hops := len(resp.Redirects) + 1
-	return &outboundhttp.ExchangeError{RequestsStarted: hops, ResponsesReceived: hops, LastStatus: resp.Status, Err: err}
+	return &ResponseSettlementError{&outboundhttp.ExchangeError{RequestsStarted: hops, ResponsesReceived: hops, LastStatus: resp.Status, Err: err}}
 }
 
 // parseRequestSpec validates declared fields before screening or transport.
-func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any) (requestSpec, error) {
+func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte, form []string) (requestSpec, error) {
 	method, _ := args["method"].(string)
 	method = strings.ToUpper(strings.TrimSpace(method))
 	if method == "" {
@@ -345,18 +388,18 @@ func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 		return requestSpec{}, err
 	}
 	sources := make([]headerSource, len(headers), len(headers)+2)
-	if auth, err := authHeader(args["auth"], headers); err != nil {
+	if auth, err := authHeader(args["auth"], headers, tctx.Effects.Secrets.Binds("/auth/username")); err != nil {
 		return requestSpec{}, err
 	} else if auth != nil {
 		headers = append(headers, *auth)
 		sources = append(sources, headerAuth)
 	}
-	body, err := assembleBody(ctx, boundary, tctx, args)
+	body, err := assembleBody(ctx, boundary, tctx, args, prepared, form)
 	if err != nil {
 		return requestSpec{}, err
 	}
-	if hasRequestBody(args) && (method == "GET" || method == "HEAD") {
-		return requestSpec{}, fmt.Errorf("%s requests cannot carry a body; set an explicit body-capable method", method)
+	if (prepared != nil || hasRequestBody(args)) && (method == "GET" || method == "HEAD") {
+		return requestSpec{}, toolrejection.BodyNotAllowed(method)
 	}
 	if body.contentType != "" && !hasHeader(headers, "content-type") {
 		headers = append(headers, outboundhttp.Header{Name: "Content-Type", Value: body.contentType})
@@ -405,8 +448,10 @@ func send(
 	var headerDelivery, bodyDelivery *secretcap.PreparedDelivery
 	firstHopSeen := false
 	req := outboundhttp.Request{
-		Class:  egressclass.AgentHTTPRequest,
-		Method: spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
+		StreamBody: opts.streamResponse(), NewIdleTimer: opts.NewIdleTimer,
+		ReviewRedirect: reviewRedirect(tctx.Effects.Secrets, opts.EchoScreen),
+		Class:          egressclass.AgentHTTPRequest,
+		Method:         spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
 		Redirects: outboundhttp.RedirectMode(spec.redirects), AllowAddress: allowAddress,
 		UnixSocket:                  spec.socket,
 		SocketBinding:               spec.socketBinding,
@@ -418,7 +463,12 @@ func send(
 	}
 	// A socket request reaches only the reviewed socket; its URL host names
 	// no network destination for the egress gate to judge.
-	req.BeforeHopRequest = func(hopCtx context.Context, hop outboundhttp.HopRequest) error {
+	req.BeforeHopRequest = func(hopCtx context.Context, hop outboundhttp.HopRequest) (err error) {
+		defer func() {
+			if err != nil {
+				err = &hopAdmissionFailure{cause: err}
+			}
+		}()
 		if spec.socket == "" {
 			if reject := checkHopLoopbackAuthority(hop.URL, spec.resolve, allowAddress); reject != nil {
 				return reject
@@ -519,6 +569,7 @@ func send(
 	if opts.RedirectLimit > 0 {
 		req.RedirectLimit = opts.RedirectLimit
 	}
+	req.PreserveHeaderValues = opts.PreserveHeaderValues
 	req.ConnectTimeout, req.WireHeaders, req.TLS = opts.ConnectTimeout, opts.WireHeaders, opts.TLS
 	resp, err := outboundhttp.Do(ctx, req)
 	if err != nil {
@@ -574,8 +625,14 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	retryable := !outboundhttp.Permanent(err)
 	data := map[string]any{"reason": err.Error(), "retryable": retryable}
 	var redirect *outboundhttp.RedirectError
+	var protected *toolrejection.ProtectedRedirect
 	if errors.As(err, &redirect) && len(redirect.Hops) > 0 {
-		data["redirects"] = redirectFacts(redirect.Hops)
+		hops := redirectFacts(redirect.Hops)
+		data["redirects"] = hops
+		if refs := redirect.Hops[len(redirect.Hops)-1].RedirectSecretReferences; len(refs) > 0 {
+			data["redirect_secret_references"] = refs
+			protected = &toolrejection.ProtectedRedirect{Hops: hops, References: refs}
+		}
 	}
 	var oversized *outboundhttp.BodyTooLargeError
 	if errors.As(err, &oversized) {
@@ -586,7 +643,7 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	}
 	return attach(&toolrejection.ToolReject{
 		Code: "HTTP_REQUEST_FAILED", FailureClass: api.FailureClassOwnerError,
-		Retryable: retryable, Data: data,
+		Retryable: retryable, Data: data, ProtectedRedirect: protected,
 	})
 }
 
@@ -600,6 +657,9 @@ func redirectFacts(hops []outboundhttp.Hop) []any {
 			"status":   h.Status,
 			"url":      h.URL,
 			"location": h.Location,
+		}
+		if len(h.RedirectSecretReferences) > 0 {
+			item["redirect_secret_references"] = h.RedirectSecretReferences
 		}
 		if h.Method != "" {
 			item["method"] = h.Method
@@ -633,6 +693,19 @@ func hopLoopbackTarget(target *url.URL, resolve []outboundhttp.ResolveMapping) (
 	return netip.MustParseAddr("127.0.0.1"), port, true
 }
 
+func (spec *requestSpec) claimDeclaredSocket(ctx context.Context, tctx tools.ToolContext) *toolrejection.ToolReject {
+	if spec.unixSocket == "" {
+		return nil
+	}
+	grant, reject := tools.ClaimDeclaredSocket(ctx, tctx, spec.unixSocket)
+	if reject != nil {
+		return reject
+	}
+	spec.socket = grant.ResolvedPath
+	spec.socketBinding = grant.Binding
+	return nil
+}
+
 // firstHop is the loopback address and port the first hop dials; ok is false
 // when it dials a unix socket or a non-loopback destination.
 func (spec requestSpec) firstHop() (addr netip.Addr, port uint16, ok bool) {
@@ -652,10 +725,7 @@ func checkHopLoopbackAuthority(target *url.URL, resolve []outboundhttp.ResolveMa
 	if !ok || (allowAddress != nil && allowAddress(addr, port)) {
 		return nil
 	}
-	return &toolrejection.ToolReject{
-		Code: isolation.CodeTryLoopbackConnect,
-		Data: map[string]any{"port": port, "url": target.String()},
-	}
+	return toolrejection.RefuseLoopbackPort(port, target.String())
 }
 
 func checkLoopbackAuthority(spec requestSpec, allowAddress func(netip.Addr, uint16) bool) *toolrejection.ToolReject {
@@ -791,10 +861,43 @@ func declaredDirectIPMatch(raw string, addr netip.Addr, port uint16) (matched bo
 	return false, false
 }
 
+type hopAdmissionFailure struct{ cause error }
+
+func (e *hopAdmissionFailure) Error() string { return e.cause.Error() }
+func (e *hopAdmissionFailure) Unwrap() error { return e.cause }
+
+func classifySendFailure(err error, rejection *toolrejection.ToolReject, resp outboundhttp.Response) error {
+	var redirect *outboundhttp.RedirectError
+	var routeRefused *egressgate.HostDeniedError
+	var destinationRefused *egress.DestinationDeniedError
+	var dnsFailure *net.DNSError
+	if (errors.As(err, &redirect) && redirect.ProtectedLocation) || (toolrejection.AsToolReject(err) != nil && hopRefusalCode(rejection.Code)) || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
+		return &HopRefusal{Reject: rejection, Cause: err}
+	}
+	var admission *hopAdmissionFailure
+	if errors.As(err, &admission) || toolrejection.AsToolReject(err) != nil {
+		return err
+	}
+	return &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
+}
+
+func hopRefusalCode(code string) bool {
+	switch code {
+	case "HTTP_REQUEST_HOST_DENIED", isolation.CodeTryLoopbackConnect, CookieJarFailedCode, TokenJarFailedCode, CookieNotHeldCode, toolrejection.OutboundSecretDeniedCode, toolrejection.OutboundSecretScreenFailedCode:
+		return true
+	default:
+		return toolrejection.IsSecretCapabilityCode(code)
+	}
+}
+
 func invalid(err error) *toolrejection.ToolReject {
+	var body *toolrejection.HTTPBodyError
+	if errors.As(err, &body) {
+		return body.Reject("http_request")
+	}
 	var request *outboundhttp.RequestInvalidError
 	if errors.As(err, &request) && request.ControlledHeader != "" {
-		return &toolrejection.ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", Data: map[string]any{"controlled_header": request.ControlledHeader}, BeforeEffect: true}
+		return toolrejection.RefuseControlledHeader(request.ControlledHeader)
 	}
 	return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": err.Error(), "tool": "http_request"}}
 }

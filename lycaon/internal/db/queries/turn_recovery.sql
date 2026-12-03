@@ -73,30 +73,58 @@ WHERE status = 'recovering' AND session_id = ?
 ORDER BY created_at, id
 LIMIT 256;
 
+-- name: ClaimPortableRecovery :execrows
+-- A running head has no final result yet. Its fenced reservation survives
+-- ordinary phase checkpoints and is replaced only by terminal settlement.
+UPDATE turns
+SET result_json = json_object('portable_recovery_call', CAST(sqlc.arg(call_id) AS TEXT)),
+    revision = revision + 1
+WHERE id = sqlc.arg(turn_id) AND active_attempt_id = sqlc.arg(attempt_id)
+  AND origin = 'user' AND status = 'running' AND COALESCE(result_json, '') = ''
+  AND NOT EXISTS (
+      SELECT 1 FROM invocation_receipts AS r WHERE r.session_id = turns.session_id
+        AND (r.status = 'running' OR (r.status IN ('error', 'interrupted') AND r.invoked = 1
+             AND r.lifecycle NOT IN ('read_only', 'ephemeral_control') AND r.settled_at >= turns.created_at))
+  );
+
+-- name: LinkPortableReplacement :execrows
+-- Link a screened tool call before dispatch. Its independent receipt owns invocation and effects.
+UPDATE turns SET result_json = json_set(result_json, '$.portable_replacement', json(CAST(sqlc.arg(replacement) AS TEXT))),
+    revision = revision + 1
+WHERE id = sqlc.arg(turn_id) AND active_attempt_id = sqlc.arg(attempt_id) AND status = 'running'
+  AND json_extract(result_json, '$.portable_recovery_call') = CAST(sqlc.arg(call_id) AS TEXT)
+  AND json_type(result_json, '$.portable_replacement') IS NULL
+  AND (CAST(sqlc.arg(progress_stamp) AS TEXT) = '' OR EXISTS (
+    SELECT 1 FROM session_progress p WHERE p.session_id = turns.session_id AND p.updated_at = CAST(sqlc.arg(progress_stamp) AS TEXT)
+  ));
+
 -- name: ListUnpublishedTurnAttempts :many
 -- Boot and explicitly fenced single-session repair share this query.
 SELECT t.id AS turn_id, a.id AS attempt_id,
+       CASE WHEN json_extract(NULLIF(t.result_json, ''), '$.portable_recovery_call') IS NOT NULL
+            THEN 1 ELSE 0 END AS recovery_claimed,
        CASE WHEN json_extract(a.checkpoint_json, '$.provider_completed_attempt_id') = a.id
                  AND length(json_extract(a.checkpoint_json, '$.provider_completed_output_id')) > 0
             THEN 1 ELSE 0 END AS provider_completed
 FROM turns t JOIN turn_attempts a ON a.turn_id = t.id AND a.id = t.active_attempt_id
 WHERE (sqlc.arg(session_filter) = '' OR t.session_id = sqlc.arg(session_filter))
-  AND t.origin = 'user' AND a.phase = 'model'
+  AND t.origin = 'user' AND a.phase != 'finalizing'
   AND ((t.status = 'running' AND a.status = 'running')
        OR (t.status = 'recovering' AND a.status = 'interrupted'
            AND t.error = 'host stopped during turn execution'))
-  AND NOT EXISTS (
+  AND (json_extract(NULLIF(t.result_json, ''), '$.portable_recovery_call') IS NOT NULL OR
+       (a.phase = 'model' AND NOT EXISTS (
       SELECT 1 FROM model_outputs m
       WHERE m.turn_attempt_id = a.id AND m.session_id = t.session_id
         AND (json_extract(a.checkpoint_json, '$.provider_completed_output_id') IS NULL
              OR m.id = json_extract(a.checkpoint_json, '$.provider_completed_output_id'))
-  );
+  )));
 
 -- name: InterruptUnpublishedAttempt :execrows
 UPDATE turn_attempts SET status = 'interrupted', error = sqlc.arg(reason),
     updated_at = sqlc.arg(stamp), completed_at = sqlc.arg(stamp)
 WHERE id = sqlc.arg(attempt_id) AND turn_id = sqlc.arg(turn_id)
-  AND phase = 'model' AND status IN ('running', 'interrupted');
+  AND phase != 'finalizing' AND status IN ('running', 'interrupted');
 
 -- name: InterruptUnpublishedTurn :execrows
 UPDATE turns SET status = 'interrupted', error = sqlc.arg(reason), revision = revision + 1,
@@ -112,3 +140,33 @@ WHERE status IN ('running', 'queued') AND EXISTS (
     WHERE ts.submission_id = prompt_submissions.id AND t.session_id = prompt_submissions.session_id
       AND t.id = sqlc.arg(turn_id) AND t.active_attempt_id = sqlc.arg(attempt_id)
 );
+
+-- name: CompletedPortableFollowupReceipt :one
+-- Follow the current turn's action through progress bookkeeping, but never past
+-- another human request, substantive reply, or different tool effect.
+SELECT turn.session_id, turn.result_json, receipt.tool_name, receipt.id AS receipt_id
+FROM turns turn
+JOIN session_turn_heads head ON head.turn_id = turn.id AND head.session_id = turn.session_id
+JOIN invocation_receipts receipt ON receipt.session_id = turn.session_id
+    AND receipt.tool_call_id = json_extract(turn.result_json, '$.portable_replacement.tool_call_id')
+JOIN messages result ON result.session_id = turn.session_id AND result.role = 'tool' AND result.origin = 'tool'
+    AND json_extract(result.tool_result_json, '$.invocation.id') = receipt.id
+    AND json_extract(result.tool_result_json, '$.tool_call_id') = receipt.tool_call_id
+WHERE turn.id = sqlc.arg(turn_id) AND turn.active_attempt_id = sqlc.arg(attempt_id)
+    AND turn.origin = 'user' AND turn.status = 'running'
+    AND receipt.tool_name IN ('command', 'python') AND receipt.status = 'completed'
+    AND receipt.invoked = 1 AND receipt.failure_code = ''
+    AND NOT EXISTS (
+        SELECT 1 FROM messages next WHERE next.session_id = turn.session_id AND next.ord > result.ord
+          AND CASE next.role
+            WHEN 'user' THEN NOT (next.origin = 'host' AND next.visibility = 'internal' AND next.kind = 'coordinator_guidance')
+            WHEN 'tool' THEN COALESCE(json_extract(next.tool_result_json, '$.tool'), '') <> 'update_progress'
+            WHEN 'assistant' THEN next.draft_status <> 'withdrawn' AND NOT (
+                next.content = '' AND COALESCE(json_array_length(next.tool_calls_json), 0) > 0 AND NOT EXISTS (
+                    SELECT 1 FROM json_each(next.tool_calls_json) calls
+                    WHERE COALESCE(json_extract(calls.value, '$.name'), '') <> 'update_progress'
+                )
+            )
+            ELSE FALSE
+          END
+    );

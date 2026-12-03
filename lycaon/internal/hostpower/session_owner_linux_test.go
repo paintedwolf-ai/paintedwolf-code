@@ -14,19 +14,19 @@ import (
 
 type providerInhibitor struct{ provider provider }
 
-func (p providerInhibitor) Availability() error {
-	ctx, cancel := context.WithTimeout(context.Background(), busDeadline)
+func (p providerInhibitor) Availability(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, busDeadline)
 	defer cancel()
 	return p.provider.Check(ctx)
 }
 
-func (p providerInhibitor) Acquire() (lease, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), busDeadline)
+func (p providerInhibitor) Acquire(parent context.Context) (Lease, error) {
+	ctx, cancel := context.WithTimeout(parent, busDeadline)
 	defer cancel()
 	return p.provider.Acquire(ctx)
 }
 
-func awaitOwnerLoss(t *testing.T, held lease) {
+func awaitOwnerLoss(t *testing.T, held Lease) {
 	t.Helper()
 	err := testutil.Receive(t, "the service loss ends the inhibition on a live bus", held.Done())
 	if err == nil || reasonFor(portalProvider{}, err).Code != ReasonDisconnected {
@@ -44,7 +44,7 @@ func TestPortalOwnerReplacementSettlesConcurrentLeasesAndRecoversWithoutReusingR
 	second, err := subject.Acquire(t.Context())
 	testutil.FailErr(t, "second inhibition", err)
 	defer func() { _ = second.Release() }()
-	controller := newController(true, providerInhibitor{provider: subject})
+	controller := NewWithInhibitor(true, providerInhibitor{provider: subject})
 	controller.retryDelay = time.Millisecond
 	defer func() { _ = controller.Close() }()
 	controller.SetActive("work-one", true)

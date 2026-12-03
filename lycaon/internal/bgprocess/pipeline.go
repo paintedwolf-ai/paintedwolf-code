@@ -223,9 +223,11 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 	res, runErr := proc.async.Wait()
 	failure := hostcmd.ExecFailureOf(runErr)
 	exitCode := -1
+	settledProcesses := 0
 	finalStages := hostcmd.StagePlaceholders(stages)
 	if res != nil {
 		exitCode = res.ExitCode
+		settledProcesses = res.SettledProcesses
 		finalStages = hostcmd.StageResultsFromRun(res.Stages)
 	}
 
@@ -236,6 +238,7 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 	proc.running = false
 	proc.hasExit = true
 	proc.exitCode = exitCode
+	proc.settledProcesses = settledProcesses
 	proc.failure = failure
 	proc.finishedAt = finishedAt
 	if res != nil && res.TimedOut {

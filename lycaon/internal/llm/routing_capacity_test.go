@@ -164,11 +164,13 @@ func TestRoutingAdmissionCoversOpeningAndStream(t *testing.T) {
 		}
 		result <- ch
 	}()
+	decorated, err := client.registry.Get("local")
+	testutil.FailErr(t, "get decorated local provider", err)
 	<-opening
-	assertOverlayBusy(t, client.plane, p)
+	assertOverlayBusy(t, client.plane, decorated)
 	close(opened)
 	ch := <-result
-	assertOverlayBusy(t, client.plane, p)
+	assertOverlayBusy(t, client.plane, decorated)
 	close(upstream)
 	for range ch {
 	}
@@ -281,12 +283,14 @@ func TestRoutingForegroundPreemptsActiveBackgroundUtility(t *testing.T) {
 			}
 			client := testRoutingWithProvider(t, p, nil)
 			client.plane = NewUtilityPlane()
+			decorated, err := client.registry.Get("local")
+			testutil.FailErr(t, "get decorated local provider", err)
 			sum := &RegistrySummarizer{Plane: client.plane, Purpose: purpose, Class: ClassForPurpose(purpose)}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				_, err := sum.completeUtility(ctx, p, "m", modelcall.CompletionRequest{})
+				_, err := sum.completeUtility(ctx, decorated, "m", modelcall.CompletionRequest{})
 				done <- err
 			}()
 			<-p.entered

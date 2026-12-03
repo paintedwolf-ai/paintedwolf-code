@@ -87,6 +87,8 @@ type spendSoftStopNoopStreams struct {
 	repos *store.Repositories
 }
 
+func (s *spendSoftStopNoopStreams) CacheComposing(string, string, int) {}
+
 func (s *spendSoftStopNoopStreams) CacheLive(string, string, string, []string, int) {}
 func (s *spendSoftStopNoopStreams) CacheReplay(string, string, []string)            {}
 func (s *spendSoftStopNoopStreams) Finish(context.Context, string)                  {}

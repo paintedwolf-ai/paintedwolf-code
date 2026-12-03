@@ -12,25 +12,23 @@ import (
 // production guest HTTP dispatch entry points and approved door, plus a
 // legitimate staging artifact fetcher unreachable from guest dispatch.
 var portablePythonHTTPBase = map[string]string{
-	"lycaon/internal/pythonadmission/http_transport.go": `package pythonadmission
+	"lycaon/internal/httpaction/action.go": `package httpaction
+
+import "net/http"
+
+func Perform(req *http.Request) { _, _ = http.DefaultClient.Do(req) }
+`,
+	"lycaon/internal/pythonhttp/guest_http_adapter.go": `package pythonhttp
 
 import (
 	"context"
-	"net/http"
+	"github.com/lycaon/lycaon/internal/httpaction"
 )
 
-type HTTPTransport struct{ client *http.Client }
-
-func NewHTTPTransport(c *http.Client) *HTTPTransport { return &HTTPTransport{client: c} }
-
-func (t *HTTPTransport) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
-	return t.client.Do(req)
-}
-
-type GuestHTTPAdapter struct{ tr *HTTPTransport }
+type GuestHTTPAdapter struct{}
 
 func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, error) {
-	_, _ = a.tr.Do(ctx, nil)
+	httpaction.Perform(nil)
 	return nil, nil
 }
 
@@ -42,19 +40,19 @@ func (a *GuestHTTPAdapter) ReadStreamChunk(ctx context.Context, id string, n int
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 )
 
-type Service struct{ adapter *pythonadmission.GuestHTTPAdapter }
+type Service struct{ adapter *pythonhttp.GuestHTTPAdapter }
 
 func (s *Service) ExecuteTool(ctx context.Context) error {
 	_, err := s.adapter.HandleJSON(ctx, nil)
 	return err
 }
 
-type GuestHTTPBridgeFS struct{ adapter *pythonadmission.GuestHTTPAdapter }
+type GuestHTTPBridgeFS struct{ adapter *pythonhttp.GuestHTTPAdapter }
 
-func NewGuestHTTPBridgeFS(a *pythonadmission.GuestHTTPAdapter) *GuestHTTPBridgeFS {
+func NewGuestHTTPBridgeFS(a *pythonhttp.GuestHTTPAdapter) *GuestHTTPBridgeFS {
 	return &GuestHTTPBridgeFS{adapter: a}
 }
 
@@ -112,19 +110,19 @@ func TestPortablePythonGuestHTTPBridgeRule(t *testing.T) {
 import (
 	"context"
 	"net/http"
-	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 )
 
-type Service struct{ adapter *pythonadmission.GuestHTTPAdapter }
+type Service struct{ adapter *pythonhttp.GuestHTTPAdapter }
 
 func (s *Service) ExecuteTool(ctx context.Context) error {
 	_, err := http.Get("https://example.com")
 	return err
 }
 
-type GuestHTTPBridgeFS struct{ adapter *pythonadmission.GuestHTTPAdapter }
+type GuestHTTPBridgeFS struct{ adapter *pythonhttp.GuestHTTPAdapter }
 
-func NewGuestHTTPBridgeFS(a *pythonadmission.GuestHTTPAdapter) *GuestHTTPBridgeFS { return &GuestHTTPBridgeFS{adapter: a} }
+func NewGuestHTTPBridgeFS(a *pythonhttp.GuestHTTPAdapter) *GuestHTTPBridgeFS { return &GuestHTTPBridgeFS{adapter: a} }
 func (b *GuestHTTPBridgeFS) OpenFile(p string) *httpBridgeFile { return &httpBridgeFile{parent: b} }
 type httpBridgeFile struct{ parent *GuestHTTPBridgeFS }
 func (f *httpBridgeFile) Read(p []byte) (int, error) { return 0, nil }
@@ -150,19 +148,19 @@ func dialOutside() {
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 )
 
-type Service struct{ adapter *pythonadmission.GuestHTTPAdapter }
+type Service struct{ adapter *pythonhttp.GuestHTTPAdapter }
 
 func (s *Service) ExecuteTool(ctx context.Context) error {
 	dialOutside()
 	return nil
 }
 
-type GuestHTTPBridgeFS struct{ adapter *pythonadmission.GuestHTTPAdapter }
+type GuestHTTPBridgeFS struct{ adapter *pythonhttp.GuestHTTPAdapter }
 
-func NewGuestHTTPBridgeFS(a *pythonadmission.GuestHTTPAdapter) *GuestHTTPBridgeFS { return &GuestHTTPBridgeFS{adapter: a} }
+func NewGuestHTTPBridgeFS(a *pythonhttp.GuestHTTPAdapter) *GuestHTTPBridgeFS { return &GuestHTTPBridgeFS{adapter: a} }
 func (b *GuestHTTPBridgeFS) OpenFile(p string) *httpBridgeFile { return &httpBridgeFile{parent: b} }
 type httpBridgeFile struct{ parent *GuestHTTPBridgeFS }
 func (f *httpBridgeFile) Read(p []byte) (int, error) { return 0, nil }
@@ -185,19 +183,19 @@ func completelyUnrelatedHelperName() {
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 )
 
-type Service struct{ adapter *pythonadmission.GuestHTTPAdapter }
+type Service struct{ adapter *pythonhttp.GuestHTTPAdapter }
 
 func (s *Service) ExecuteTool(ctx context.Context) error {
 	completelyUnrelatedHelperName()
 	return nil
 }
 
-type GuestHTTPBridgeFS struct{ adapter *pythonadmission.GuestHTTPAdapter }
+type GuestHTTPBridgeFS struct{ adapter *pythonhttp.GuestHTTPAdapter }
 
-func NewGuestHTTPBridgeFS(a *pythonadmission.GuestHTTPAdapter) *GuestHTTPBridgeFS { return &GuestHTTPBridgeFS{adapter: a} }
+func NewGuestHTTPBridgeFS(a *pythonhttp.GuestHTTPAdapter) *GuestHTTPBridgeFS { return &GuestHTTPBridgeFS{adapter: a} }
 func (b *GuestHTTPBridgeFS) OpenFile(p string) *httpBridgeFile { return &httpBridgeFile{parent: b} }
 type httpBridgeFile struct{ parent *GuestHTTPBridgeFS }
 func (f *httpBridgeFile) Read(p []byte) (int, error) { return 0, nil }
@@ -217,19 +215,19 @@ func (f *httpBridgeFile) Seek(off int64, whence int) (int64, error) { return 0, 
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 )
 
-type Service struct{ adapter *pythonadmission.GuestHTTPAdapter }
+type Service struct{ adapter *pythonhttp.GuestHTTPAdapter }
 
 func (s *Service) ExecuteTool(ctx context.Context) error {
 	_, err := s.adapter.HandleJSON(ctx, nil)
 	return err
 }
 
-type GuestHTTPBridgeFS struct{ adapter *pythonadmission.GuestHTTPAdapter }
+type GuestHTTPBridgeFS struct{ adapter *pythonhttp.GuestHTTPAdapter }
 
-func NewGuestHTTPBridgeFS(a *pythonadmission.GuestHTTPAdapter) *GuestHTTPBridgeFS {
+func NewGuestHTTPBridgeFS(a *pythonhttp.GuestHTTPAdapter) *GuestHTTPBridgeFS {
 	return &GuestHTTPBridgeFS{adapter: a}
 }
 

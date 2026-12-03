@@ -1,16 +1,11 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { parseSSEBuffer } from "../../api/events-sse.ts";
 import { requireSuccessfulResponse } from "../../api/http.ts";
-import type { Message, ToolCall } from "../../api/types.ts";
+import type { Message, PromptStreamChunk } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { createLiveChunkBatch } from "./live-chunk-batch.ts";
 
-export type LiveStreamChunk = {
-  token?: string;
-  reset?: boolean;
-  tool_calls?: ToolCall[];
-  done?: boolean;
-};
+export type LiveStreamChunk = Partial<PromptStreamChunk>;
 
 export type PaintedLiveTarget = {
   sessionId: string;
@@ -54,6 +49,9 @@ export function applyLiveStreamChunkToMessage(
     next.content = chunk.reset ? chunk.token : existing.content + chunk.token;
   }
   if (chunk.tool_calls !== undefined) next.tool_calls = chunk.tool_calls;
+  if (chunk.done || chunk.reset || chunk.composing_tokens !== undefined) {
+    next.composing_tokens = chunk.done ? undefined : chunk.composing_tokens;
+  }
   if (chunk.done) next.generating_tokens = undefined;
   return next;
 }

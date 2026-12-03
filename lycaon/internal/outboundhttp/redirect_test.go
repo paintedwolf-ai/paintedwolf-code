@@ -218,7 +218,7 @@ func TestExchangeFailureRetainsHeadersBeforeSinkFailure(t *testing.T) {
 		_, _ = w.Write([]byte("created"))
 	}))
 	defer server.Close()
-	_, err := Do(t.Context(), Request{Method: http.MethodPost, URL: server.URL, AllowAddress: allowLoopback, StreamBody: func(io.Reader) error { return sinkErr }})
+	_, err := Do(t.Context(), Request{Method: http.MethodPost, URL: server.URL, AllowAddress: allowLoopback, StreamBody: func(ResponseHead, io.Reader) error { return sinkErr }})
 	var exchange *ExchangeError
 	if !errors.Is(err, sinkErr) || !errors.As(err, &exchange) || exchange.RequestsStarted != 1 || exchange.ResponsesReceived != 1 || exchange.LastStatus != http.StatusCreated {
 		t.Fatalf("storage failure hid completed HTTP exchange: %v", err)

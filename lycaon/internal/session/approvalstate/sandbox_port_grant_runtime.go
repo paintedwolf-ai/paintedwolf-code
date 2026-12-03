@@ -61,6 +61,14 @@ func (r *SandboxPortGrantRuntime) Begin(rootSessionID, portKey, toolCallID strin
 	return r.guard.begin(rootSessionID, portKey, toolCallID)
 }
 
+// LockPublish serializes checkpoint publication for (rootSessionID, portKey).
+func (r *SandboxPortGrantRuntime) LockPublish(rootSessionID, portKey string) func() {
+	if r == nil {
+		return func() {}
+	}
+	return r.guard.lockPublish(rootSessionID, portKey)
+}
+
 // RegisterPending publishes the checkpoint for a reserved capability.
 func (r *SandboxPortGrantRuntime) RegisterPending(rootSessionID, portKey, checkpointID string) {
 	if r == nil {
@@ -83,6 +91,14 @@ func (r *SandboxPortGrantRuntime) Finish(rootSessionID, portKey string) {
 		return
 	}
 	r.guard.finish(rootSessionID, portKey)
+}
+
+// FinishCheckpoint releases the pending review only when it still matches checkpointID.
+func (r *SandboxPortGrantRuntime) FinishCheckpoint(rootSessionID, portKey, checkpointID string) {
+	if r == nil {
+		return
+	}
+	r.guard.finishCheckpoint(rootSessionID, portKey, checkpointID)
 }
 
 // GrantSessionPorts records implicit chat authority.

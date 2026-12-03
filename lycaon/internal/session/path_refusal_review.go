@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -77,23 +78,46 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	if len(reviews) == 0 || ctx.Err() != nil {
 		return
 	}
-	req := reviews[0].Request
+	approvals := reviews.approvals()
+	req := approvals[0].Request
 	action := *req.ProposedAction
 	action.Invocation.ActionID = in.ActionID
 	action.Invocation.ToolCallID = in.ToolCallID
 	action.Invocation.Tool = in.ToolName
 	action.Invocation.Args = map[string]any{"command": sandboxAskCommandSummary(in.Command)}
 	action.Presentation.Command = sandboxAskCommandSummary(in.Command)
-	plan, decision, err := hitl.ComposeCapabilityApprovals(action, reviews)
+	plan, decision, err := hitl.ComposeCapabilityApprovals(action, approvals)
 	if err != nil {
 		return
 	}
 	req.Title = "Review file access for a later command"
 	req.ProposedAction, req.ApprovalPlan, req.Decision = &action, plan, decision
 	req.ApprovalMatches = plan.Presentation.ApprovalRules
-	req.ReviewKeys = hitl.PreparedReviewKeys(reviews)
-	_, err = b.Checkpoints.RequestCheckpoint(ctx, req)
+	req.ReviewKeys = hitl.PreparedReviewKeys(approvals)
+
+	// Single-path post-refusal reviews without single-use ("Allow once") scope
+	// share the exact scope, lifetime, and grant authority of a pre-execution ask
+	// for the same normalized key (directory-creation reviews use a distinct
+	// "create-directory:" key and stay separate). Serialize publication per key
+	// so overlapping asks publish at most one card.
+	var singleReview *preparedPathReview
+	if len(reviews) == 1 && reviews[0].gate != nil && reviews[0].key != "" && !planOffersSingleUse(plan) {
+		singleReview = &reviews[0]
+		unlock := singleReview.gate.LockPublish(singleReview.invokingSessionID, singleReview.key)
+		defer unlock()
+		if begin, existing := singleReview.gate.Begin(singleReview.invokingSessionID, singleReview.key, ""); begin == approvalstate.SandboxAskJoin {
+			if !checkpointTerminal(ctx, b.Checkpoints, existing) {
+				published = true
+				return
+			}
+			singleReview.gate.FinishCheckpoint(singleReview.invokingSessionID, singleReview.key, existing)
+		}
+	}
+	resp, err := b.Checkpoints.RequestCheckpoint(ctx, req)
 	published = err == nil
+	if published && singleReview != nil && resp != nil && resp.CheckpointID != "" {
+		singleReview.gate.RegisterPending(singleReview.invokingSessionID, singleReview.key, resp.CheckpointID)
+	}
 }
 
 func reviewedRefusalPath(refusal confine.SandboxRefusal) string {

@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,10 +23,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
@@ -148,10 +149,6 @@ type ServiceConfig struct {
 	Clock pythonruntime.Clock
 	// Entropy supplies randomness to WASI guests.
 	Entropy pythonruntime.Entropy
-	// ParkedBudget caps aggregate parked-guest resources awaiting approval.
-	ParkedBudget pythonruntime.ParkedGuestBudget
-	// Broker is the default ApprovalBroker used when ToolRequest.Broker is nil.
-	Broker *pythonadmission.ApprovalBroker
 	// JobRegistry is the default SessionJobRegistry for preview listeners.
 	JobRegistry pythonadmission.SessionJobRegistry
 	// SecretScreener screens stdout/stderr/HTTP/evidence before returning or storing.
@@ -166,9 +163,8 @@ type ServiceConfig struct {
 	ReceiptSink pythonevidence.ReceiptSink
 	// InlineBudgetBytes caps inline stdout/stderr returned to the caller (default 65536).
 	InlineBudgetBytes int
-	// DefaultHTTPClient optionally supplies the base *http.Client for host-mediated
-	// requests.Session traffic when ToolRequest.HTTPClient is nil.
-	DefaultHTTPClient *http.Client
+	// DefaultTLS supplies request-scoped trust for a test receiver.
+	DefaultTLS *outboundhttp.ClientTLS
 }
 
 // Service owns a verified, compiled Portable Python WASI runtime and
@@ -181,14 +177,14 @@ type Service struct {
 	runtimeManifest *pythonruntime.ImageManifest
 	catalogManifest pythoncatalog.ImageManifest
 	clock           pythonruntime.Clock
-	broker          *pythonadmission.ApprovalBroker
 	jobRegistry     pythonadmission.SessionJobRegistry
 	screener        pythonevidence.SecretScreener
 	retainedStore   *pythonevidence.RetainedArtifactStore
 	streamPort      pythonevidence.RetainedStreamPort
 	receiptSink     pythonevidence.ReceiptSink
 	inlineBudget    int
-	httpClient      *http.Client
+	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
+	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
 	previewMu       sync.Mutex
 	activePreviews  map[string]*pythonadmission.PreviewListener
 	execSeq         atomic.Uint64
@@ -272,7 +268,6 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		DefaultMemoryLimitPages: defaultMemPages,
 		Clock:                   clk,
 		Entropy:                 ent,
-		ParkedBudget:            cfg.ParkedBudget,
 	})
 	if err != nil {
 		if ownedScratch != "" {
@@ -301,23 +296,23 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		inlineBudget = DefaultInlineBudgetBytes
 	}
 
-	return &Service{
+	svc := &Service{
 		imageDir:        absImageDir,
 		ownedScratch:    ownedScratch,
 		runtime:         rt,
 		runtimeManifest: rtManifest,
 		catalogManifest: catManifest,
 		clock:           clk,
-		broker:          cfg.Broker,
 		jobRegistry:     jobReg,
 		screener:        screener,
 		retainedStore:   retained,
 		streamPort:      cfg.StreamPort,
 		receiptSink:     cfg.ReceiptSink,
 		inlineBudget:    inlineBudget,
-		httpClient:      cfg.DefaultHTTPClient,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
-	}, nil
+	}
+	svc.defaultTLS.Store(cfg.DefaultTLS)
+	return svc, nil
 }
 
 // ImageDir returns the verified image directory path.
@@ -349,18 +344,17 @@ func (s *Service) RetainedStore() *pythonevidence.RetainedArtifactStore { return
 // StreamPort returns the durable RetainedStreamPort, if configured.
 func (s *Service) StreamPort() pythonevidence.RetainedStreamPort { return s.streamPort }
 
-// Broker returns the durable ApprovalBroker configured on this Service.
-func (s *Service) Broker() *pythonadmission.ApprovalBroker { return s.broker }
-
 // ReceiptSink returns the durable ReceiptSink configured on this Service.
 func (s *Service) ReceiptSink() pythonevidence.ReceiptSink { return s.receiptSink }
 
 // SecretScreener returns the active secret screener used by this Service.
 func (s *Service) SecretScreener() pythonevidence.SecretScreener { return s.screener }
 
-// SetDefaultHTTPClient overrides the default *http.Client used when
-// ToolRequest.HTTPClient is nil (e.g., to trust a test TLS server CA).
-func (s *Service) SetDefaultHTTPClient(c *http.Client) { s.httpClient = c }
+// SetHTTPReadTimer supplies the per-response timer used by the native HTTP client.
+func (s *Service) SetHTTPReadTimer(f outboundhttp.IdleTimerFactory) { s.httpReadTimer.Store(&f) }
+
+// SetDefaultTLS supplies the roots used by the native client for test receivers.
+func (s *Service) SetDefaultTLS(material *outboundhttp.ClientTLS) { s.defaultTLS.Store(material) }
 
 // PackageHelp renders on-demand package discovery help from the verified manifest.
 func (s *Service) PackageHelp() string {
@@ -427,20 +421,11 @@ func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
 	return pl.Stop(ctx)
 }
 
-// HTTPRequestOptions configures host-mediated HTTP overrides for one ToolRequest.
-type HTTPRequestOptions struct {
-	Client             *http.Client
-	AllowPlainHTTP     bool
-	AllowLoopbackHTTP  bool
-	CredentialScreener pythonadmission.CredentialScreener
-}
-
 // AdmissionOptions configures optional per-invocation admission and evidence
 // overrides for one ToolRequest.
 type AdmissionOptions struct {
 	AllowedRoots      []string
 	ProtectedPaths    []string
-	Recheck           pythonadmission.RecheckFunc
 	JobRegistry       pythonadmission.SessionJobRegistry
 	AdmissionEvidence pythonadmission.EvidenceSink
 	DocumentEvidence  pythondocuments.EvidenceSink
@@ -462,15 +447,16 @@ type ToolRequest struct {
 	InitiatingTool string
 	ReadOnly       bool
 
-	Mode   pythonruntime.ExecutionMode
-	Code   string
-	Script string
-	Module string
-	CLI    string
-	CWD    string
-	Args   []string
-	Env    map[string]string
-	Stdin  io.Reader
+	Mode         pythonruntime.ExecutionMode
+	Code         string
+	Script       string
+	Module       string
+	CLI          string
+	consoleEntry string
+	CWD          string
+	Args         []string
+	Env          map[string]string
+	Stdin        io.Reader
 
 	// Workspace backing: supply either Store (+ RootSpecs) or Roots (+ optional Editor / MutationDoor).
 	Store        pythondocuments.DocumentStore
@@ -482,11 +468,10 @@ type ToolRequest struct {
 	// Admission & authority configuration.
 	AllowedEffects *pythonadmission.AllowedEffects
 	Policy         pythonadmission.PolicyEvaluator
-	Broker         *pythonadmission.ApprovalBroker
 	Admission      AdmissionOptions
 
 	// Host-mediated HTTP configuration for requests.Session.
-	HTTP HTTPRequestOptions
+	HTTP pythonhttp.HTTPAuthority
 
 	Limits            pythonruntime.ResourceLimits
 	InlineBudgetBytes int
@@ -567,6 +552,20 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		}, nil
 	}
 
+	if req.Mode == pythonruntime.ModeCLI {
+		root, err := os.OpenRoot(filepath.Join(s.imageDir, s.catalogManifest.PackagesRoot))
+		if err != nil {
+			return nil, fmt.Errorf("open verified Python packages: %w", err)
+		}
+		entry, diagnostic := s.catalogManifest.ConsoleEntry(root.FS(), req.CLI)
+		if err := root.Close(); err != nil {
+			return nil, fmt.Errorf("close verified Python packages: %w", err)
+		}
+		if diagnostic != nil {
+			return &ToolResponse{ExecutionID: execID, ExitCode: 1, Diagnostic: diagnostic, Stderr: diagnostic.Format(), Stop: &pythonruntime.TerminalStop{Code: "COMMAND_OPERAND_INVALID", Reason: diagnostic.Message}}, nil
+		}
+		req.consoleEntry = entry
+	}
 	return s.executeToolInvocation(ctx, req, execID)
 }
 
@@ -602,10 +601,6 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	defer cancel()
 	stopLatch := pythonruntime.NewStopLatch(cancel)
 
-	broker := req.Broker
-	if broker == nil {
-		broker = s.broker
-	}
 	protectedPaths := mergeProtectedPaths(defaultProtectedPaths, req.Admission.ProtectedPaths)
 	observer := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 		ExecutionID:    execID,
@@ -619,10 +614,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		ProtectedPaths: protectedPaths,
 		MaxHostWork:    limits.MaxHostWork,
 		StopLatch:      stopLatch,
-		Broker:         broker,
 		Clock:          s.clock,
 		Policy:         req.Policy,
-		Recheck:        req.Admission.Recheck,
 		Evidence:       admEvidence,
 	})
 
@@ -637,27 +630,13 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		}
 	}
 
-	// 3. Build per-invocation fail-closed HTTPTransport + GuestHTTPAdapter + WASI bridge.
-	credScreener := req.HTTP.CredentialScreener
-	if credScreener == nil {
-		credScreener = pythonadmission.StrictCredentialScreener()
+	if req.HTTP.TLS == nil {
+		req.HTTP.TLS = s.defaultTLS.Load()
 	}
-	httpClient := req.HTTP.Client
-	if httpClient == nil {
-		httpClient = s.httpClient
+	if timer := s.httpReadTimer.Load(); timer != nil {
+		req.HTTP.NewIdleTimer = *timer
 	}
-	httpTransport := pythonadmission.NewHTTPTransport(pythonadmission.HTTPTransportConfig{
-		ExecutionID:        execID,
-		CallID:             req.CallID,
-		Observer:           observer,
-		Client:             httpClient,
-		AllowPlainHTTP:     req.HTTP.AllowPlainHTTP,
-		AllowLoopbackHTTP:  req.HTTP.AllowLoopbackHTTP,
-		CredentialScreener: credScreener,
-		Clock:              s.clock,
-		Evidence:           admEvidence,
-	})
-	guestHTTPAdapter := pythonadmission.NewGuestHTTPAdapter(httpTransport)
+	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
 
 	guestCWD := pythonruntime.DefaultGuestWorkspaceMount
@@ -666,36 +645,39 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
-	res, err := s.runtime.Execute(execCtx, pythonruntime.Invocation{
-		ExecutionID: execID,
-		Actor:       req.Actor,
-		View:        req.View,
-		Surface:     req.Surface,
-		Mode:        req.Mode,
-		Code:        req.Code,
-		Script:      req.Script,
-		Module:      req.Module,
-		CLI:         req.CLI,
-		CWD:         guestCWD,
-		Args:        req.Args,
-		Env:         req.Env,
-		Stdin:       req.Stdin,
-		Stdout:      &stdoutBuf,
-		Stderr:      &stderrBuf,
-		Limits:      limits,
-		Workspace:   overlay,
-		Observer:    observer,
-		StopLatch:   stopLatch,
+	inv := pythonruntime.Invocation{
+		ExecutionID:  execID,
+		Actor:        req.Actor,
+		View:         req.View,
+		Surface:      req.Surface,
+		Mode:         req.Mode,
+		Code:         req.Code,
+		Script:       req.Script,
+		Module:       req.Module,
+		CLI:          req.CLI,
+		ConsoleEntry: req.consoleEntry,
+		CWD:          guestCWD,
+		Args:         req.Args,
+		Env:          req.Env,
+		Stdin:        req.Stdin,
+		Stdout:       &stdoutBuf,
+		Stderr:       &stderrBuf,
+		Limits:       limits,
+		Workspace:    overlay,
+		Observer:     observer,
+		StopLatch:    stopLatch,
 		ExtraSysMounts: map[string]experimentalsys.FS{
 			GuestHTTPBridgeMount: httpBridgeFS,
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
-	})
+	}
+	res, err := func() (*pythonruntime.ExecutionResult, error) {
+		defer guestHTTPAdapter.CloseAll()
+		return s.runtime.Execute(execCtx, inv)
+	}()
 	if err != nil {
-		guestHTTPAdapter.CloseAll(execCtx.Err())
 		return nil, err
 	}
-	guestHTTPAdapter.CloseAll(execCtx.Err())
 
 	stderrOut := stderrBuf.String()
 	if stderrOut == "" && res.GuestStderr != "" {

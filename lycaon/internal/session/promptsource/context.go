@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+
 	"fmt"
 	"strings"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/loading"
@@ -52,6 +54,8 @@ type Transcript interface {
 }
 
 type Turns interface {
+	LinkPortableReplacement(ctx context.Context, turnID, attemptID string, link *promptresult.PortableReplacement) error
+	ClaimPortableRecovery(ctx context.Context, turnID, attemptID, callID string) (bool, error)
 	AdmitModelResponse(ctx context.Context, sessionID, attemptID string) error
 	CheckpointTurn(ctx context.Context, turnID, attemptID string, phase store.TurnPhase, checkpointJSON string) error
 	MarkModelOutputProjected(ctx context.Context, outputID string) error
@@ -94,8 +98,9 @@ type Context struct {
 func (m *Context) Build() promptloop.ContextDeps {
 	rt := m.Runtime
 	deps := promptloop.ContextDeps{
-		Limits: m.Limits.Effective,
-		Tools:  m.Tools,
+		CompactNative: m.Loading.CompactNative,
+		Limits:        m.Limits.Effective,
+		Tools:         m.Tools,
 		ResolveEffectiveMode: func(ctx context.Context, id string) (store.RootAuthority, error) {
 			if m.Sessions == nil {
 				return store.RootAuthority{}, store.ErrSessionModeUnavailable
@@ -213,6 +218,9 @@ func (m *Context) Build() promptloop.ContextDeps {
 		deps.PromptSurface = m.PromptSurface
 	}
 
+	if m.Progress != nil {
+		deps.ProgressSnapshot = m.Progress.Snapshot
+	}
 	return deps
 }
 

@@ -24,9 +24,13 @@ const (
 
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
-	CapabilityContract *toolcontract.ToolCapabilitySnapshot `json:"-"`
-	ArgumentValidation bool                                 `json:"-"`
-	BeforeEffect       bool                                 `json:"-"`
+	SecretRequestPosition string                               `json:"-"`
+	ProtectedRedirect     *ProtectedRedirect                   `json:"-"`
+	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
+	ArgumentValidation    bool                                 `json:"-"`
+	BeforeEffect          bool                                 `json:"-"`
+	// Only the native body validator may expose its fixed-format reason to a guest.
+	validatedHTTPBody bool
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback   bool `json:"-"`
@@ -36,6 +40,69 @@ type ToolReject struct {
 	FailureClass string
 	Retryable    bool
 	OwnerRef     string
+}
+
+// ProtectedRedirect carries the already screened facts for a refused redirect.
+type ProtectedRedirect struct {
+	Hops       []any
+	References []string
+}
+
+// HTTPBodyError carries the native body's failed constraint without request bytes.
+type HTTPBodyError struct {
+	method   string
+	maxBytes int
+}
+
+func BodyNotAllowed(method string) *HTTPBodyError { return &HTTPBodyError{method: method} }
+
+func BodyTooLarge(maxBytes int) *HTTPBodyError { return &HTTPBodyError{maxBytes: maxBytes} }
+
+func (e *HTTPBodyError) Error() string {
+	switch e.method {
+	case "GET", "HEAD":
+		return e.method + " requests cannot carry a body; set an explicit body-capable method"
+	default:
+		return fmt.Sprintf("request body exceeds %d bytes", e.maxBytes)
+	}
+}
+
+func (e *HTTPBodyError) Reject(tool string) *ToolReject {
+	return &ToolReject{Code: "TOOL_ARGS_INVALID", validatedHTTPBody: true, Data: map[string]any{"reason": e.Error(), "tool": tool}}
+}
+
+// HTTPRefusalFacts are the typed, value-free details a guest terminal record can use.
+type HTTPRefusalFacts struct {
+	BodyReason       string
+	Port             uint16
+	ControlledHeader string
+}
+
+func RefuseLoopbackPort(port uint16, target string) *ToolReject {
+	return &ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": port, "url": target}}
+}
+
+func RefuseControlledHeader(name string) *ToolReject {
+	return &ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", BeforeEffect: true, Data: map[string]any{"controlled_header": name}}
+}
+
+func (r *ToolReject) HTTPFacts() (HTTPRefusalFacts, bool) {
+	switch r.Code {
+	case "TOOL_ARGS_INVALID":
+		if r.validatedHTTPBody {
+			reason, ok := r.Data["reason"].(string)
+			return HTTPRefusalFacts{BodyReason: reason}, ok && strings.TrimSpace(reason) != ""
+		}
+		return HTTPRefusalFacts{}, true
+	case isolation.CodeTryLoopbackConnect:
+		port, ok := r.Data["port"].(uint16)
+		return HTTPRefusalFacts{Port: port}, ok && port != 0
+	case "HTTP_REQUEST_HEADER_CONTROLLED":
+		name, ok := r.Data["controlled_header"].(string)
+		return HTTPRefusalFacts{ControlledHeader: name}, ok && name != ""
+	default:
+		return HTTPRefusalFacts{}, true
+	}
 }
 
 // CompleteFailureMetadata fills invocation failure fields.

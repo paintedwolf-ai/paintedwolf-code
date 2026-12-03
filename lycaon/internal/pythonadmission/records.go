@@ -24,38 +24,45 @@ type AdmissionRecord struct {
 	Decision            pythonruntime.DecisionKind      `json:"decision"`
 	Errno               pythonruntime.Errno             `json:"errno,omitempty"`
 	StopCode            pythonruntime.StopCode          `json:"stop_code,omitempty"`
-	ApprovalLeaseID     string                          `json:"approval_lease_id,omitempty"`
 	DeclaredFrame       *pythonruntime.DeclaredFrame    `json:"declared_frame,omitempty"`
 	Outcome             *pythonruntime.OperationOutcome `json:"outcome,omitempty"`
 	Reason              string                          `json:"reason,omitempty"`
 	RecordedAt          time.Time                       `json:"recorded_at"`
+
+	// HistoricalApprovalLeaseID preserves the identifier in retained admission receipts.
+	HistoricalApprovalLeaseID string `json:"approval_lease_id,omitempty"`
 }
 
 // HTTPRedirectHop records one redirect step evaluated at destination admission.
 type HTTPRedirectHop struct {
-	FromURL    string                 `json:"from_url"`
-	ToURL      string                 `json:"to_url"`
-	StatusCode int                    `json:"status_code"`
-	Admitted   bool                   `json:"admitted"`
-	StopCode   pythonruntime.StopCode `json:"stop_code,omitempty"`
-	Reason     string                 `json:"reason,omitempty"`
+	RedirectSecretReferences []string               `json:"redirect_secret_references,omitempty"`
+	FromURL                  string                 `json:"from_url"`
+	ToURL                    string                 `json:"to_url"`
+	StatusCode               int                    `json:"status_code"`
+	Admitted                 bool                   `json:"admitted"`
+	StopCode                 pythonruntime.StopCode `json:"stop_code,omitempty"`
+	Reason                   string                 `json:"reason,omitempty"`
 }
 
 // HTTPRecord captures one host-mediated HTTP request executed for requests.Session.
 type HTTPRecord struct {
-	ExecutionID    string            `json:"execution_id"`
-	OperationID    string            `json:"operation_id"`
-	CallID         string            `json:"call_id,omitempty"`
-	Method         string            `json:"method"`
-	URL            string            `json:"url"`
-	FinalURL       string            `json:"final_url,omitempty"`
-	Redirects      []HTTPRedirectHop `json:"redirects,omitempty"`
-	Status         int               `json:"status,omitempty"`
-	BytesSent      int64             `json:"bytes_sent,omitempty"`
-	BytesReceived  int64             `json:"bytes_received,omitempty"`
-	PartialFailure bool              `json:"partial_failure,omitempty"`
-	Error          string            `json:"error,omitempty"`
-	RecordedAt     time.Time         `json:"recorded_at"`
+	Decision       pythonruntime.DecisionKind `json:"decision,omitempty"`
+	StopCode       pythonruntime.StopCode     `json:"stop_code,omitempty"`
+	ExecutionID    string                     `json:"execution_id"`
+	OperationID    string                     `json:"operation_id"`
+	CallID         string                     `json:"call_id,omitempty"`
+	Method         string                     `json:"method"`
+	URL            string                     `json:"url"`
+	FinalURL       string                     `json:"final_url,omitempty"`
+	Redirects      []HTTPRedirectHop          `json:"redirects,omitempty"`
+	Status         int                        `json:"status,omitempty"`
+	BytesSent      int64                      `json:"bytes_sent,omitempty"`
+	BytesReceived  int64                      `json:"bytes_received,omitempty"`
+	BodyComplete   bool                       `json:"body_complete"`
+	ClosedByGuest  bool                       `json:"closed_by_guest,omitempty"`
+	PartialFailure bool                       `json:"partial_failure,omitempty"`
+	Error          string                     `json:"error,omitempty"`
+	RecordedAt     time.Time                  `json:"recorded_at"`
 }
 
 // PreviewListenerRecord captures the lifecycle and identity of a supervised

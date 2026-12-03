@@ -1,3 +1,4 @@
+import { composingStepLabel } from "../../chat/transcript/projection/generating-tokens.ts";
 import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { composerAttachFocusPulse } from "../../chat/composer/add-to-chat.ts";
 import { isChatActivityLive } from "../../chat/session/session-activity.ts";
@@ -71,6 +72,8 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   const [askAnswerReady, setAskAnswerReady] = createSignal(false);
   /** Keeps minimized state across keyed dock mounts. */
   const [askMinimized, setAskMinimized] = createSignal(false);
+
+  const composingLabel = createMemo(() => composingStepLabel(props.appStore.state.messages));
 
   const pendingAsk = createMemo(() => pendingWorkflowFeedback(activeRun()));
   const pendingAskEntry = createMemo(() =>
@@ -178,8 +181,10 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     if (pending) {
       // The draft survives while the question dock mounts.
       if (!askDockSubmit) return false;
-      if (!(await askDockSubmit(payload.text ?? "", payload.secrets))) return false;
+      const result = await askDockSubmit(payload.text ?? "", payload.secrets);
+      if (!result) return false;
       viewport.resumeFollowing();
+      if (result === "keep-draft") return false;
       return;
     }
 
@@ -423,7 +428,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                 askPending={Boolean(pendingAsk())}
                 askAnswerReady={askAnswerReady()}
                 approvalRedirect={Boolean(approvalRedirectCheckpoint())}
-                activityLabel={stopping() ? "Stopping…" : thinkingLabel()}
+                activityLabel={stopping() ? "Stopping…" : composingLabel() ?? thinkingLabel()}
                 turnClock={props.appStore.state.turnClock}
                 externalContent={sessionHoldsExternalContent()}
                 sendBlocked={sendBlocked()}

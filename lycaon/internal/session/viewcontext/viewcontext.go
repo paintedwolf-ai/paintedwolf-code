@@ -4,7 +4,6 @@ package viewcontext
 import (
 	"context"
 	"log/slog"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -40,7 +39,10 @@ type Store interface {
 
 // Scope is where the session works: its roots, session folder, and project branch.
 type Scope struct {
-	Roots        []projectroot.RootRef
+	Roots []projectroot.RootRef
+	// Outside is the project's namespace for files beyond every root, which tabs
+	// can show; its ID is empty when the project has none.
+	Outside      projectroot.RootRef
 	ActiveRootID string
 	Branch       sourcebranch.ID
 }
@@ -56,8 +58,8 @@ func New(store Store) *Service { return &Service{store: store} }
 func (m *Service) SetSources(views Views, editors Editors) { m.views, m.editors = views, editors }
 
 // Record stores the sender's view on the prompt that opened a coordinator turn
-// when it differs from the latest view still in history, and returns history
-// carrying it.
+// and returns history carrying it. An empty view is stored only to end a view
+// still in history.
 func (m *Service) Record(ctx context.Context, sess *api.Session, scope Scope, openingMessageID string, history []api.Message) []api.Message {
 	if m == nil || m.views == nil || m.editors == nil || sess == nil || !surface.IsCoordinatorSession(sess) || sess.IsWorkerChild() {
 		return history
@@ -75,8 +77,7 @@ func (m *Service) Record(ctx context.Context, sess *api.Session, scope Scope, op
 		slog.WarnContext(ctx, "view context not read", "session_id", sess.ID, "err", err)
 		return history
 	}
-	previous := latestView(history[:opening])
-	if previous == nil && empty(current) || previous != nil && reflect.DeepEqual(*previous, current) {
+	if previous := latestView(history[:opening]); empty(current) && (previous == nil || empty(*previous)) {
 		return history
 	}
 	stored, err := m.store.PatchMessageViewContext(ctx, sess.ID, openingMessageID, current)
@@ -90,17 +91,21 @@ func (m *Service) Record(ctx context.Context, sess *api.Session, scope Scope, op
 }
 
 func (m *Service) build(ctx context.Context, projectID, person string, scope Scope) (api.ViewContext, error) {
+	roots := scope.Roots
+	if scope.Outside.ID != "" {
+		roots = append(slices.Clone(roots), scope.Outside)
+	}
 	in := func(rootID string) bool {
-		return slices.ContainsFunc(scope.Roots, func(root projectroot.RootRef) bool { return root.ID == rootID })
+		return slices.ContainsFunc(roots, func(root projectroot.RootRef) bool { return root.ID == rootID })
 	}
 	pathOf := func(p api.ViewReportPath) api.ViewPath {
-		return api.ViewPath{RootID: p.RootID, Path: p.Path, DisplayPath: projectroot.DisplayPath(scope.Roots, scope.ActiveRootID, p.RootID, p.Path)}
+		return api.ViewPath{RootID: p.RootID, Path: p.Path, DisplayPath: projectroot.DisplayPath(roots, scope.ActiveRootID, p.RootID, p.Path)}
 	}
 	locationOf := func(l *api.ViewReportLocation) *api.ViewLocation {
 		if l == nil || !in(l.RootID) {
 			return nil
 		}
-		return &api.ViewLocation{RootID: l.RootID, Path: l.Path, DisplayPath: projectroot.DisplayPath(scope.Roots, scope.ActiveRootID, l.RootID, l.Path), Line: l.Line}
+		return &api.ViewLocation{RootID: l.RootID, Path: l.Path, DisplayPath: projectroot.DisplayPath(roots, scope.ActiveRootID, l.RootID, l.Path), Line: l.Line}
 	}
 	out := api.ViewContext{Editors: []api.ViewEditor{}, Diffs: []api.ViewPath{}, Findings: []api.ViewFinding{}}
 	var shown []ShownEditor
@@ -136,7 +141,11 @@ func (m *Service) build(ctx context.Context, projectID, person string, scope Sco
 		if !in(e.RootID) || len(out.Editors) == MaxItems {
 			continue
 		}
-		e.DisplayPath = projectroot.DisplayPath(scope.Roots, scope.ActiveRootID, e.RootID, e.Path)
+		// Attached files open by path; only outside files need their identity.
+		if e.RootID != scope.Outside.ID {
+			e.FileID = ""
+		}
+		e.DisplayPath = projectroot.DisplayPath(roots, scope.ActiveRootID, e.RootID, e.Path)
 		if !slices.ContainsFunc(out.Editors, func(f api.ViewEditor) bool { return f.RootID == e.RootID && f.Path == e.Path }) {
 			out.Editors = append(out.Editors, e)
 		}

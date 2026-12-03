@@ -3,6 +3,7 @@ package secretcap
 import (
 	"bytes"
 	"encoding/base64"
+	"iter"
 	"regexp"
 	"strings"
 
@@ -27,21 +28,47 @@ func (r *Resolution) ReferenceEchoes(text string) string {
 // decodedEcho also tries the run past a glued prefix of up to three
 // characters, such as the n of an escaped newline in serialized output.
 func (r *Resolution) decodedEcho(run string) string {
+	return rewriteBase64Echo(run, func(yield func(string, string) bool) {
+		for id, value := range r.values {
+			if !yield(id, value.value) {
+				return
+			}
+		}
+	})
+}
+
+func rewriteBase64Echo(run string, values iter.Seq2[string, string]) string {
+	return rewriteBase64Matches(run, nil, values)
+}
+
+func rewriteBase64Matches(run string, found map[string]bool, values iter.Seq2[string, string]) string {
 	for offset := 0; offset < 4 && len(run)-offset >= 8; offset++ {
 		decoded, ok := decodeBase64Run(run[offset:])
 		if !ok {
 			continue
 		}
-		for id, v := range r.values {
-			if v.value == "" {
+		embedded := false
+		exact := ""
+		for id, value := range values {
+			if value == "" {
 				continue
 			}
-			if string(decoded) == v.value {
-				return run[:offset] + secretmatch.ReferenceToken(id)
+			if !bytes.Contains(decoded, []byte(value)) {
+				continue
 			}
-			if bytes.Contains(decoded, []byte(v.value)) {
-				return run[:offset] + executionRedaction
+			if found != nil {
+				found[secretmatch.ReferenceToken(id)] = true
 			}
+			if string(decoded) == value && (exact == "" || id < exact) {
+				exact = id
+			}
+			embedded = true
+		}
+		if exact != "" {
+			return run[:offset] + secretmatch.ReferenceToken(exact)
+		}
+		if embedded {
+			return run[:offset] + executionRedaction
 		}
 	}
 	return run

@@ -109,6 +109,9 @@ func (c *RoutingClient) openProviderStream(ctx context.Context, req modelcall.Co
 	req.Messages = transcript.Project(req.Messages)
 	// Environment settings control development routing.
 	if MockOnlyFromEnv() || ManualOnlyFromEnv() {
+		if req.RecoveryTarget != nil {
+			return nil, nil, fmt.Errorf("recovery model selection changed")
+		}
 		if c.mock == nil {
 			return nil, nil, fmt.Errorf("injected LLM client forced but is nil")
 		}

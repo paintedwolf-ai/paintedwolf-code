@@ -48,3 +48,32 @@ modelIndependentWebE2e("live and reloaded transcript preserve host-stamped spans
   await expect.poll(() => settledChatSessionId(page)).toBe(session);
   await checkProjection(page);
 });
+
+modelIndependentWebE2e("a historical host notice opens, copies and reloads as its projected answer", async ({ page, request }) => {
+  const project = await apiCreateProjectWithRoot(request, E2E_FIXTURE_PROJECT, e2eUniqueLabel("Historical notice"));
+  const { id: session } = await apiJson<{ id: string }>(request, "POST", "/v1/sessions", {
+    project_id: project.id, posture: "build",
+  });
+  const raw = "output_token_limit: 4096";
+  const clean = "I couldn’t confirm the result of that step.";
+  const user = transcriptMessages([{ id: crypto.randomUUID(), role: "user", content: raw, ord: 1, seq: 1 }])[0]!;
+  await apiSeedSessionTranscript(request, session, [user, {
+    id: crypto.randomUUID(), role: "assistant", visibility: "transcript", content: raw,
+    origin: "host", authority: "system", trust_tier: "trusted", ord: 2, seq: 2, created_at: user.created_at,
+    content_parts: [{ content: raw, source: "output_truncated", origin: "host", authority: "none", trust_tier: "trusted" }],
+  }]);
+  await seedAppState(page, { lastActiveProjectId: project.id });
+  await gotoShell(page);
+  await page.locator(`[data-testid="focused-session-list"] [data-session-id="${session}"]`).click();
+  const answer = page.getByTestId("transcript-article-assistant");
+  await expect(answer).toContainText(clean);
+  await expect(answer).not.toContainText(raw);
+  await expect(page.getByTestId("transcript-article-user")).toContainText(raw);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await answer.hover();
+  await answer.getByTestId("bubble-copy").click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(clean);
+  await page.reload();
+  await expect(answer).toContainText(clean);
+  await expect(answer).not.toContainText(raw);
+});

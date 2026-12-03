@@ -46,6 +46,7 @@ const (
 	CodeApprovalUnavailable                = "SANDBOX_APPROVAL_UNAVAILABLE"
 	CodeBoundaryRefused                    = "SANDBOX_BOUNDARY_REFUSED"
 	CodeCapabilityRequestInvalid           = "SANDBOX_CAPABILITY_REQUEST_INVALID"
+	CodeTerminalOperationRefused           = "SANDBOX_TERMINAL_OPERATION_REFUSED"
 	CodeTerminalPathRefused                = "SANDBOX_TERMINAL_PATH_REFUSED"
 	CodeControlPlaneDenied                 = "SANDBOX_CONTROL_PLANE_DENIED"
 	CodeDirectIPDenied                     = "SANDBOX_DIRECT_IP_DENIED"
@@ -95,6 +96,7 @@ var outcomes = [...]Outcome{
 	{CodeBoundaryRefused, DispositionRetry},
 	{CodeCapabilityRequestInvalid, DispositionRetry},
 	{CodeControlPlaneDenied, DispositionControlPlane},
+	{CodeTerminalOperationRefused, DispositionRetry},
 	{CodeTerminalPathRefused, DispositionControlPlane},
 	{CodeDirectIPDenied, DispositionHumanDecision},
 	{CodeDirectIPAuthorizationChanged, DispositionRetry},

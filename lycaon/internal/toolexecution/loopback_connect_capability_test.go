@@ -1,15 +1,18 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestParseLoopbackConnectShapes(t *testing.T) {
@@ -58,5 +61,64 @@ func TestLoopbackConnectRequestRequiresApprovalBroker(t *testing.T) {
 	var reject *toolrejection.ToolReject
 	if result != nil || !errors.As(err, &reject) || reject.Code != "SANDBOX_APPROVAL_UNAVAILABLE" {
 		t.Fatalf("result=%+v error=%v", result, err)
+	}
+}
+
+func TestReachedHTTPPortReviewKeepsCallerAndLimitsAuthority(t *testing.T) {
+	const port uint16 = 8123
+	for _, tc := range []struct {
+		name        string
+		invocation  tools.Invocation
+		attribution confine.EgressCommand
+		cardTool    string
+		cardCommand string
+		owned       bool
+	}{
+		{name: "entry tool", invocation: tools.Invocation{EntryTool: "verify", ToolName: "command"},
+			cardTool: "verify", cardCommand: "Python HTTP request", owned: true},
+		{name: "direct tool", invocation: tools.Invocation{ToolName: "command"},
+			cardTool: "command", cardCommand: "Python HTTP request"},
+		{name: "reached tool", invocation: tools.Invocation{EntryTool: "verify", ToolName: "command"},
+			attribution: confine.EgressCommand{SessionID: "session", ToolName: "command", CommandLine: "python -c ..."},
+			cardTool:    "command", cardCommand: "python -c ..."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executor := NewExecutor(nil, nil, "")
+			var ask tools.LoopbackConnectAsk
+			executor.Capabilities.SetLoopbackConnectGate(answeringLoopbackGate{
+				result: tools.LoopbackConnectResult{
+					Authorized: true, RequiresOwnedListener: tc.owned, Ports: []uint16{port},
+				},
+				ask: &ask,
+			})
+			original := tools.ToolContext{
+				Invocation: tc.invocation,
+				Identity:   tools.InvocationIdentity{SessionID: tc.attribution.SessionID},
+				Local: tools.InvocationLocal{
+					OwnedLoopbackPorts: []uint16{7000}, LoopbackConnectPorts: []uint16{8000},
+					LoopbackConnectGranted: true,
+				},
+			}
+			ctx := t.Context()
+			if tc.attribution.ToolName != "" {
+				ctx = egressgate.WithAttribution(ctx, tc.attribution)
+			}
+			reviewed, err := executor.Capabilities.ReviewHTTPPort(ctx, original, nil, port)
+			testutil.FailErr(t, "review reached HTTP port", err)
+			if ask.ToolName != tc.cardTool || ask.Command != tc.cardCommand || !slices.Equal(ask.Ports, []uint16{port}) {
+				t.Fatalf("review attribution or requested ports: tool=%q command=%q ports=%v", ask.ToolName, ask.Command, ask.Ports)
+			}
+			var granted, owned []uint16
+			if tc.owned {
+				owned = []uint16{port}
+			} else {
+				granted = []uint16{port}
+			}
+			if reviewed.Local.LoopbackConnectGranted == tc.owned ||
+				!slices.Equal(reviewed.Local.LoopbackConnectPorts, granted) ||
+				!slices.Equal(reviewed.Local.OwnedLoopbackPorts, owned) {
+				t.Fatalf("review carried authority outside the selected port: %+v", reviewed.Local)
+			}
+		})
 	}
 }

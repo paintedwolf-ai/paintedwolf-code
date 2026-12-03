@@ -259,7 +259,12 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, true) != nil {
 		return nil, pythonruntime.ErrnoEACCES
 	}
-	dir, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(path.Join(".", rel))})
+	readRoot, err := fseffect.OpenReadRoot(root.Dir)
+	if err != nil {
+		return nil, mapOSErrno(err)
+	}
+	defer func() { _ = readRoot.Close() }()
+	dir, err := readRoot.Open(filepath.FromSlash(path.Join(".", rel)))
 	if err != nil {
 		return nil, mapOSErrno(err)
 	}
@@ -271,8 +276,18 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 	out := make([]pythonruntime.DirEntry, 0, len(entries))
 	for _, e := range entries {
 		child := path.Join(rel, e.Name())
-		if e.Type()&os.ModeSymlink != 0 && root.AdmitListLink != nil && root.AdmitListLink(child) != nil {
-			continue
+		if e.Type()&os.ModeSymlink != 0 && root.AdmitListLink != nil {
+			if root.AdmitListLink(child) != nil {
+				continue
+			}
+			if _, statErr := readRoot.Stat(filepath.FromSlash(child), true, nil); statErr != nil {
+				if errors.Is(statErr, fs.ErrNotExist) ||
+					errors.Is(statErr, fseffect.ErrSymlink) ||
+					errors.Is(statErr, fs.ErrPermission) {
+					continue
+				}
+				return nil, mapOSErrno(statErr)
+			}
 		}
 		if root.AdmitPath != nil && root.AdmitPath(ctx, child, false, e.IsDir()) != nil {
 			continue

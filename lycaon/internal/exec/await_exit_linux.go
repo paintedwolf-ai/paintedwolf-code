@@ -4,7 +4,9 @@ package exec
 
 import (
 	"errors"
+	"os/exec"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"golang.org/x/sys/unix"
 )
 
@@ -22,4 +24,9 @@ func awaitLeaderExit(pid int) {
 			return
 		}
 	}
+}
+
+func waitWithLaunchMark(cmd *exec.Cmd) (int, error) {
+	waitErr := cmd.Wait()
+	return confine.SettledProcesses(cmd), waitErr
 }

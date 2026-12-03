@@ -60,6 +60,7 @@ func exitHelper(code int) {
 
 // helperRefusalFDArg is the refusal pipe this helper was given, or -1.
 var helperRefusalFDArg = -1
+var helperSettleFDArg = -1
 var helperPinnedCwdFDArg = -1
 var helperPinnedReadyFDArg = -1
 var helperPinnedEntryArg string
@@ -73,6 +74,7 @@ var helperProcessAttributes ProcessAttributes
 func runHelper(args []string) error {
 	profileFD, lineageFD := -1, -1
 	helperRefusalFDArg = -1
+	helperSettleFDArg = -1
 	helperPinnedCwdFDArg, helperPinnedReadyFDArg = -1, -1
 	helperPinnedEntryArg = ""
 	helperPinnedExecutableFDArg = -1
@@ -84,7 +86,7 @@ func runHelper(args []string) error {
 	var attributes ProcessAttributes
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case profileFDFlag, lineageFDFlag, refusalFDFlag, pinCwdFDFlag, pinReadyFDFlag, pinExecutableFDFlag, pinReleaseFDFlag:
+		case profileFDFlag, lineageFDFlag, refusalFDFlag, settleFDFlag, pinCwdFDFlag, pinReadyFDFlag, pinExecutableFDFlag, pinReleaseFDFlag:
 			flag := args[i]
 			if i+1 >= len(args) {
 				return fmt.Errorf("%s requires a file descriptor", flag)
@@ -98,6 +100,8 @@ func runHelper(args []string) error {
 				profileFD = fd
 			case lineageFDFlag:
 				lineageFD = fd
+			case settleFDFlag:
+				helperSettleFDArg = fd
 			case pinCwdFDFlag:
 				helperPinnedCwdFDArg = fd
 			case pinReadyFDFlag:

@@ -14,6 +14,7 @@ type toolProfileSnapshotKey struct{}
 type toolProfileSnapshot struct {
 	boundary *Boundary
 	profile  ToolProfile
+	missing  bool
 }
 
 func withToolProfileSnapshot(ctx context.Context, snapshot toolProfileSnapshot) context.Context {

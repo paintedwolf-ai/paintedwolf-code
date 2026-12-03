@@ -38,20 +38,7 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "app-python-editor-reg.db")
 	mcpOverride := filepath.Join(t.TempDir(), "mcp-override.yaml")
 
-	existingEngineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
-	hasStaged := existingEngineRoot != "" && isRegularFile(filepath.Join(existingEngineRoot, "portable-python", "image", "image-manifest.json"))
-	if !hasStaged {
-		sourceImg := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
-		if sourceImg == "" {
-			t.Skip("neither staged LYCAON_ENGINE_ROOT nor PW_PORTABLE_PYTHON_IMAGE_DIR is set")
-		}
-		engineRoot := t.TempDir()
-		stagedParent := filepath.Join(engineRoot, "portable-python")
-		testutil.FailErr(t, "mkdir staged engine-root", os.MkdirAll(stagedParent, 0o755))
-		testutil.FailErr(t, "symlink portable python image", os.Symlink(sourceImg, filepath.Join(stagedParent, "image")))
-		t.Setenv(configlayout.EnvEngineRoot, engineRoot)
-	}
-	t.Setenv(portablepython.EnvImageDir, "")
+	useStagedPythonImageInTestApp(t)
 	t.Setenv(configdir.EnvConfigDir, cfgDir)
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "py-api-reopen-token")

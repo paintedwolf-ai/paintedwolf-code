@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -425,60 +426,6 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("hold_and_resume_exactly_once_and_interrupt_pending", func(t *testing.T) {
-		wsDir := t.TempDir()
-		roots := []pythondocuments.HostRootConfig{{ID: "ws-hold", Dir: wsDir}}
-		broker := pythonadmission.NewApprovalBroker(pythonadmission.ApprovalBrokerConfig{})
-		holdPolicy := func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
-			if op.Target.RelPath == "held.txt" {
-				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionHold, Reason: "require approval"}
-			}
-			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
-		}
-		go func() {
-			for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-				for _, l := range broker.Registry().List() {
-					if l.State == pythonadmission.LeasePending {
-						_ = broker.Approve(l.LeaseID, "reviewer")
-						return
-					}
-				}
-			}
-		}()
-		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			RawArgs: map[string]any{"code": `open("held.txt", "w").write("APPROVED_ONCE")`},
-			CallID:  "call-hold-ok", Actor: "coordinator", View: "primary", Surface: "agent",
-			Roots: roots, Broker: broker, Policy: holdPolicy,
-			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
-			Limits:       pythonruntime.ResourceLimits{Timeout: 30 * time.Second},
-		})
-		contractcheck.FailErr(t, "execute held write", err)
-		got, err := os.ReadFile(filepath.Join(wsDir, "held.txt"))
-		if !resp.CleanCompletion || err != nil || string(got) != "APPROVED_ONCE" {
-			t.Fatalf("held resume failed: clean=%v err=%v got=%q", resp.CleanCompletion, err, string(got))
-		}
-
-		wsInt := t.TempDir()
-		rootsInt := []pythondocuments.HostRootConfig{{ID: "ws-int", Dir: wsInt}}
-		brokerInt := pythonadmission.NewApprovalBroker(pythonadmission.ApprovalBrokerConfig{})
-		ctxInt, cancelInt := context.WithTimeout(context.Background(), 250*time.Millisecond)
-		defer cancelInt()
-		respInt, err := svc.ExecuteTool(ctxInt, portablepython.ToolRequest{
-			RawArgs: map[string]any{"code": `open("held.txt", "w").write("SHOULD_NOT_PUBLISH")`},
-			CallID:  "call-hold-int", Actor: "coordinator", View: "primary", Surface: "agent",
-			Roots: rootsInt, Broker: brokerInt, Policy: holdPolicy,
-			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, rootsInt),
-			Limits:       pythonruntime.ResourceLimits{Timeout: 30 * time.Second},
-		})
-		contractcheck.FailErr(t, "interrupt pending approval", err)
-		if respInt.CleanCompletion {
-			t.Fatal("expected CleanCompletion=false on interrupted approval")
-		}
-		if _, statErr := os.Stat(filepath.Join(wsInt, "held.txt")); !os.IsNotExist(statErr) {
-			t.Fatalf("interrupted approval must not publish held.txt, statErr=%v", statErr)
-		}
-	})
-
 	t.Run("exception_rollback_and_resource_limits", func(t *testing.T) {
 		wsDir := t.TempDir()
 		roots := []pythondocuments.HostRootConfig{{ID: "ws-rb", Dir: wsDir}}
@@ -579,41 +526,26 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 	})
 }
 
-func copyDirRecursive(src, dst string) error {
-	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if info.IsDir() {
-			return os.MkdirAll(target, info.Mode())
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, info.Mode())
-	})
-}
-
 func TestNativeQual_FailClosedSkewSwaps(t *testing.T) {
 	// Verify baseline service initializes cleanly on default native-aot.
 	_ = newNativeQualService(t, "")
-	engineRoot := strings.TrimSpace(os.Getenv("LYCAON_ENGINE_ROOT"))
-	if engineRoot == "" {
-		engineRoot = strings.TrimSpace(os.Getenv("PW_QUAL_ENGINE_ROOT"))
-	}
-	if engineRoot == "" {
-		t.Skip("LYCAON_ENGINE_ROOT / PW_QUAL_ENGINE_ROOT not set")
+	image, err := portablepython.DiscoverImageDir()
+	contractcheck.FailErr(t, "locate the verified image", err)
+	engine, err := pythonruntime.DiscoverEngineDir(configlayout.EngineRoot())
+	contractcheck.FailErr(t, "locate the verified native engine", err)
+	copyBundle := func(t *testing.T) string {
+		t.Helper()
+		dst := filepath.Join(t.TempDir(), "engine-root")
+		contractcheck.FailErr(t, "copy staged image", os.CopyFS(pythonruntime.StagedImageDir(dst), os.DirFS(image)))
+		contractcheck.FailErr(t, "copy staged engine", os.CopyFS(pythonruntime.StagedEngineDir(dst), os.DirFS(engine)))
+		return dst
 	}
 
 	assertFailClosed := func(t *testing.T, skewRoot string) {
 		t.Helper()
-		t.Setenv("LYCAON_ENGINE_ROOT", skewRoot)
+		t.Setenv(configlayout.EnvEngineRoot, skewRoot)
+		t.Setenv(portablepython.EnvImageDir, "")
+		t.Setenv(pythonruntime.EnvEngineDir, "")
 		svc, err := portablepython.NewService(context.Background(), portablepython.ServiceConfig{
 			ScratchRoot: t.TempDir(),
 		})
@@ -630,8 +562,7 @@ func TestNativeQual_FailClosedSkewSwaps(t *testing.T) {
 	}
 
 	t.Run("1_tampered_native_library", func(t *testing.T) {
-		dst := filepath.Join(t.TempDir(), "engine-root")
-		contractcheck.FailErr(t, "copy engine-root", copyDirRecursive(engineRoot, dst))
+		dst := copyBundle(t)
 		libName, err := pythonruntime.LibraryNameForPlatform(runtime.GOOS, runtime.GOARCH)
 		contractcheck.FailErr(t, "resolve platform library name", err)
 		libPath := filepath.Join(dst, "portable-python", "engine", libName)
@@ -640,8 +571,7 @@ func TestNativeQual_FailClosedSkewSwaps(t *testing.T) {
 	})
 
 	t.Run("2_abi_version_mismatch", func(t *testing.T) {
-		dst := filepath.Join(t.TempDir(), "engine-root")
-		contractcheck.FailErr(t, "copy engine-root", copyDirRecursive(engineRoot, dst))
+		dst := copyBundle(t)
 		artPath := filepath.Join(dst, "portable-python", "engine", "artifact-manifest.json")
 		raw, err := os.ReadFile(artPath)
 		contractcheck.FailErr(t, "read artifact-manifest.json", err)
@@ -655,8 +585,7 @@ func TestNativeQual_FailClosedSkewSwaps(t *testing.T) {
 	})
 
 	t.Run("3_metered_guest_digest_mismatch", func(t *testing.T) {
-		dst := filepath.Join(t.TempDir(), "engine-root")
-		contractcheck.FailErr(t, "copy engine-root", copyDirRecursive(engineRoot, dst))
+		dst := copyBundle(t)
 		artPath := filepath.Join(dst, "portable-python", "engine", "artifact-manifest.json")
 		raw, err := os.ReadFile(artPath)
 		contractcheck.FailErr(t, "read artifact-manifest.json", err)
@@ -670,8 +599,7 @@ func TestNativeQual_FailClosedSkewSwaps(t *testing.T) {
 	})
 
 	t.Run("4_corrupted_image_or_stale_pyc", func(t *testing.T) {
-		dst := filepath.Join(t.TempDir(), "engine-root")
-		contractcheck.FailErr(t, "copy engine-root", copyDirRecursive(engineRoot, dst))
+		dst := copyBundle(t)
 		var targetFile string
 		for _, ext := range []string{".pyc", ".py"} {
 			if targetFile != "" {

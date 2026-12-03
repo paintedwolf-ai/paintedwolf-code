@@ -167,9 +167,15 @@ func TestPathRuleDenialCitesEveryMatchedRule(t *testing.T) {
 	}
 }
 
-type answeringLoopbackGate struct{ result tools.LoopbackConnectResult }
+type answeringLoopbackGate struct {
+	result tools.LoopbackConnectResult
+	ask    *tools.LoopbackConnectAsk
+}
 
-func (g answeringLoopbackGate) Await(context.Context, tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
+func (g answeringLoopbackGate) Await(_ context.Context, ask tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
+	if g.ask != nil {
+		*g.ask = ask
+	}
 	return g.result, nil
 }
 func (answeringLoopbackGate) SessionLoopbackGrant(context.Context, string, string) (bool, []uint16) {
@@ -187,7 +193,7 @@ func TestLoopbackDenialCodeFollowsWhoRefused(t *testing.T) {
 		{tools.LoopbackConnectResult{Denied: true, DenialCause: isolation.PathDenialNonHumanRejected, ApprovalResolvedBy: authzledger.ResolvedByPolicy}, isolation.CodeApprovalUnavailable},
 	} {
 		executor := NewExecutor(nil, nil, "")
-		executor.Capabilities.SetLoopbackConnectGate(answeringLoopbackGate{tc2.result})
+		executor.Capabilities.SetLoopbackConnectGate(answeringLoopbackGate{result: tc2.result})
 		_, err := executor.Capabilities.preflightLoopbackConnectCapability(t.Context(), "command", args, tc)
 		var reject *toolrejection.ToolReject
 		if !errors.As(err, &reject) || reject.Code != tc2.code {

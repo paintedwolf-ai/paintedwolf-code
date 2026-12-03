@@ -14,8 +14,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type callAdmissionKey struct{}
-
 // callAdmission carries call-scoped capacity policy into the decorated provider chain
 // so preparation and secret screening run outside inference capacity.
 type callAdmission struct {
@@ -26,20 +24,30 @@ type callAdmission struct {
 	class        UtilityClass
 	preemptable  bool
 
+	// dispatched reports that this admitted call crossed the handoff after its
+	// outbound secret screen. It is set in dispatchContext and nowhere else,
+	// once per call even when inner retry layers make several provider attempts.
 	dispatched atomic.Bool
 	preempted  atomic.Bool
 }
 
-func withCallAdmission(ctx context.Context, adm *callAdmission) context.Context {
-	if adm == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, callAdmissionKey{}, adm)
+type admittedProvider interface {
+	completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error)
+	streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error)
 }
 
-func callAdmissionFrom(ctx context.Context) *callAdmission {
-	adm, _ := ctx.Value(callAdmissionKey{}).(*callAdmission)
-	return adm
+func completeWithAdmission(ctx context.Context, p modelcall.Provider, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
+	if ap, ok := p.(admittedProvider); ok {
+		return ap.completeAdmitted(ctx, req, adm)
+	}
+	return p.Complete(ctx, req)
+}
+
+func streamWithAdmission(ctx context.Context, p modelcall.Provider, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
+	if ap, ok := p.(admittedProvider); ok {
+		return ap.streamAdmitted(ctx, req, adm)
+	}
+	return p.Stream(ctx, req)
 }
 
 func (a *callAdmission) markDispatched() {
@@ -59,22 +67,42 @@ func (a *callAdmission) PreemptErr() error {
 	return nil
 }
 
-func isRegistryDecorated(p modelcall.Provider) bool {
-	_, ok := p.(*lifecycleProvider)
-	return ok
-}
-
 type secretScreenedProvider struct {
 	inner              modelcall.Provider
 	destination        ScreenDestination
 	resolveDestination func() ScreenDestination
 	screen             OutboundSecretScreen
 	registry           *Registry
+	capacityKey        string
+	limit              int
+	capacity           *modelcall.CapacityGroup
 }
 
-func (p *secretScreenedProvider) ID() string                       { return p.inner.ID() }
-func (p *secretScreenedProvider) Models() []modelcall.ModelInfo    { return p.inner.Models() }
-func (p *secretScreenedProvider) Profile() providerprofile.Profile { return p.inner.Profile() }
+func (p *secretScreenedProvider) ID() string                              { return p.inner.ID() }
+func (p *secretScreenedProvider) Models() []modelcall.ModelInfo           { return p.inner.Models() }
+func (p *secretScreenedProvider) Profile() providerprofile.Profile        { return p.inner.Profile() }
+func (p *secretScreenedProvider) generationLimit() int                    { return p.limit }
+func (p *secretScreenedProvider) CapacityGroup() *modelcall.CapacityGroup { return p.capacity }
+
+func (p *secretScreenedProvider) defaultForegroundAdmission() *callAdmission {
+	if p.registry == nil {
+		return nil
+	}
+	plane := p.registry.utilityPlane.Load()
+	if plane == nil || !plane.limited(p) {
+		return nil
+	}
+	key := p.capacityKey
+	if key == "" {
+		key = modelcall.CapacityKey(p)
+	}
+	return &callAdmission{
+		plane:        plane,
+		capacityKey:  key,
+		singleFlight: true,
+		foreground:   true,
+	}
+}
 
 func (p *secretScreenedProvider) currentDestination() ScreenDestination {
 	if p.resolveDestination != nil {
@@ -131,15 +159,17 @@ func (p *secretScreenedProvider) screenOnce(ctx context.Context, baseReq modelca
 	return screened, basis, err
 }
 
-func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelcall.CompletionRequest) (context.Context, modelcall.CompletionRequest, func(), error) {
+func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (context.Context, modelcall.CompletionRequest, *callAdmission, func(), error) {
 	original := cloneCompletionRequest(req)
 	screened, basis, err := p.screenOnce(ctx, original, false)
 	if err != nil {
-		return nil, modelcall.CompletionRequest{}, nil, err
+		return nil, modelcall.CompletionRequest{}, nil, nil, err
 	}
-	adm := callAdmissionFrom(ctx)
+	if adm == nil {
+		adm = p.defaultForegroundAdmission()
+	}
 	if adm == nil || adm.plane == nil || adm.plane.lanes == nil || !adm.singleFlight || adm.capacityKey == "" {
-		return ctx, screened, func() {}, nil
+		return ctx, screened, adm, func() {}, nil
 	}
 
 	waitCtx := ctx
@@ -162,17 +192,17 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 		}
 	}
 
-	checkFresh := func() bool {
+	checkFresh := func(allowWait bool) BasisFreshness {
 		revScreen, ok := p.screen.(revalidatingSecretScreen)
 		if !ok {
-			return false
+			return BasisChanged
 		}
 		dest := p.currentDestination()
 		policyRev, revOK := p.currentPolicyRevision(ctx, original.Debug.ProjectDir)
 		if !revOK {
-			return false
+			return BasisChanged
 		}
-		return revScreen.FreshBasis(ctx, dest, policyRev, original, basis)
+		return revScreen.FreshBasis(ctx, dest, policyRev, original, basis, allowWait)
 	}
 	rescreen := func() error {
 		var rescreenErr error
@@ -193,7 +223,7 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 		}
 		lifecycleFromContext(ctx).record(ctx, "admitted",
 			"queue_ms", time.Since(queueStart).Milliseconds(), "contended", waited, "rescreened", rescreened, "failed", true)
-		return nil, modelcall.CompletionRequest{}, nil, admitErr
+		return nil, modelcall.CompletionRequest{}, nil, nil, admitErr
 	}
 	lifecycleFromContext(ctx).record(ctx, "admitted",
 		"queue_ms", time.Since(queueStart).Milliseconds(), "contended", waited, "rescreened", rescreened, "failed", false)
@@ -204,24 +234,32 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 			release()
 		}
 	}
-	return admittedCtx, screened, fullRelease, nil
+	return admittedCtx, screened, adm, fullRelease, nil
 }
 
 func (p *secretScreenedProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	admittedCtx, screened, release, err := p.screenAndAdmit(ctx, req)
+	return p.completeAdmitted(ctx, req, nil)
+}
+
+func (p *secretScreenedProvider) completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
+	admittedCtx, screened, effective, release, err := p.screenAndAdmit(ctx, req, adm)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	return p.inner.Complete(admittedCtx, screened)
+	return completeWithAdmission(admittedCtx, p.inner, screened, effective)
 }
 
 func (p *secretScreenedProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	admittedCtx, screened, release, err := p.screenAndAdmit(ctx, req)
+	return p.streamAdmitted(ctx, req, nil)
+}
+
+func (p *secretScreenedProvider) streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
+	admittedCtx, screened, effective, release, err := p.screenAndAdmit(ctx, req, adm)
 	if err != nil {
 		return nil, err
 	}
-	ch, err := p.inner.Stream(admittedCtx, screened)
+	ch, err := streamWithAdmission(admittedCtx, p.inner, screened, effective)
 	if err != nil {
 		release()
 		return nil, err

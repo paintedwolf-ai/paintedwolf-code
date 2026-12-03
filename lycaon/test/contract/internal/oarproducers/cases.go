@@ -93,8 +93,9 @@ var DoomFacts = []string{"paintedwolf.repeat_count", "paintedwolf.repeated_rejec
 // confined invocation's observation.
 var confineFacts = []string{
 	"paintedwolf.network_mode", "paintedwolf.denial_subject", "paintedwolf.confine_signals",
-	"paintedwolf.failed_stages", "paintedwolf.process_running",
+	"paintedwolf.failed_stages", "paintedwolf.process_running", "paintedwolf.settled_processes",
 	"paintedwolf.refused_credential_store_paths", "paintedwolf.refused_socket_paths",
+	"paintedwolf.own_socket_reference_available", "paintedwolf.refused_own_socket_paths",
 	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_signals",
 	"paintedwolf.unsandboxed_refusals", "paintedwolf.refused_terminal_write_paths",
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
@@ -118,6 +119,7 @@ var sandboxRefusalSets = [][]confine.SandboxRefusal{
 	{{Operation: "net-bind", Target: "local:127.0.0.1:8080", Process: "node", Count: 1, Recovery: confine.RecoverLocalListen}},
 	{{Operation: "signal", Target: "SIGTERM", Process: "kill", Count: 1, Recovery: confine.RecoverProcessControl}},
 	{{Operation: "unix-connect", Target: "/var/run/docker.sock", Process: "socat", Count: 1, Recovery: confine.RecoverSocketPath, Grant: "/var/run/docker.sock"}},
+	{{Operation: "network-outbound", Target: "/tmp/scratch/own.sock", Process: "nc", Count: 1, Recovery: confine.RecoverSocketPath, Grant: "/tmp/scratch/own.sock", OwnSocketReferenceAvailable: true, OwnSocketReference: "{{paintedwolf-socket:/tmp/scratch/own.sock}}"}},
 	{
 		{Operation: "file-write-create", Target: "/opt/x", Process: "touch", Count: 1, Recovery: confine.RecoverWriteRoot, Grant: "/opt", Layer: confine.FloorOutsideWriteRoots},
 		{Operation: "file-read-data", Target: "/opt/r", Process: "cat", Count: 1, Recovery: confine.RecoverReadPath, Grant: "/opt", Layer: confine.FloorReadConfigured},
@@ -580,6 +582,7 @@ func confineKnobs(sources []string) []casegen.Knob {
 	knobs := []casegen.Knob{
 		{Name: "confine.applied", Facts: append([]string{"paintedwolf.confine_applied"}, confineFacts...), Values: []any{true, false}},
 		{Name: "confine.running", Facts: []string{"paintedwolf.process_running"}, Values: []any{false, true}},
+		{Name: "confine.settled_processes", Facts: []string{"paintedwolf.settled_processes"}, Values: []any{0, 1}},
 		{Name: "confine.failed", Facts: []string{"paintedwolf.failed_stages"}, Values: []any{[]string{}, []string{"run"}}},
 		{Name: "confine.signals", Facts: []string{"paintedwolf.confine_signals"}, Values: signals},
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
@@ -617,7 +620,11 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 		case confine.RecoverCredentialStore:
 			out = append(out, "paintedwolf.refused_credential_store_paths")
 		case confine.RecoverSocketPath:
-			out = append(out, "paintedwolf.refused_socket_paths")
+			if r.OwnSocketReferenceAvailable {
+				out = append(out, "paintedwolf.own_socket_reference_available", "paintedwolf.refused_own_socket_paths")
+			} else {
+				out = append(out, "paintedwolf.refused_socket_paths")
+			}
 		case confine.RecoverOutboundPort:
 			out = append(out, "paintedwolf.refused_connect_ports")
 		case confine.RecoverLocalListen:
@@ -690,6 +697,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.confine.Applied = v.(bool)
 		case name == "confine.running":
 			o.confine.Running = v.(bool)
+		case name == "confine.settled_processes":
+			o.confine.SettledProcesses = v.(int)
 		case name == "confine.failed":
 			o.confine.FailedStages = v.([]string)
 		case name == "confine.signals":

@@ -118,6 +118,10 @@ type pathResult struct {
 // maxPathMessage bounds one request: two paths, a symlink target, and fields.
 const maxPathMessage = 3*unix.PathMax + 1024
 
+// performerPID records the host-started performer inside the PID namespace so
+// launch settlement excludes it when counting leftover command processes.
+var performerPID int
+
 // startPerformer runs the performer on the restricted thread, gives it the
 // floors, and hands its socket to the supervisor.
 func startPerformer(fs Filesystem) error {
@@ -136,7 +140,7 @@ func startPerformer(fs Filesystem) error {
 		_ = unix.Close(pair[1])
 		return fmt.Errorf("performer stdio: %w", err)
 	}
-	_, err = syscall.ForkExec("/proc/self/exe", []string{"pw-confine-performer", PerformerFlag}, &syscall.ProcAttr{
+	pid, err := syscall.ForkExec("/proc/self/exe", []string{"pw-confine-performer", PerformerFlag}, &syscall.ProcAttr{
 		Env:   coverageEnvironment(),
 		Files: []uintptr{uintptr(devnull), uintptr(devnull), 2, uintptr(pair[1])},
 		Sys:   &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL},
@@ -146,6 +150,7 @@ func startPerformer(fs Filesystem) error {
 	if err != nil {
 		return fmt.Errorf("start performer: %w", err)
 	}
+	performerPID = pid
 	if err := sendFloors(pair[0], floors); err != nil {
 		return fmt.Errorf("performer floors: %w", err)
 	}

@@ -30,30 +30,49 @@ type screenBasis struct {
 	classificationRev string
 }
 
+// BasisFreshness is the typed result of rechecking a screening basis at the
+// head of a contended inference lane.
+type BasisFreshness uint8
+
+const (
+	// BasisChanged means at least one screening input changed (or could not be
+	// validated) and the request must leave the queue and screen again.
+	BasisChanged BasisFreshness = iota
+	// BasisUnchanged means every screening input still matches the basis.
+	BasisUnchanged
+	// BasisWouldWait means freshness cannot be answered without waiting on the
+	// credential index.
+	BasisWouldWait
+)
+
 type revalidatingSecretScreen interface {
 	OutboundSecretScreen
 	ScreenWithBasis(ctx context.Context, destination ScreenDestination, policyRev string, req modelcall.CompletionRequest) (modelcall.CompletionRequest, screenBasis, error)
-	FreshBasis(ctx context.Context, destination ScreenDestination, policyRev string, req modelcall.CompletionRequest, basis screenBasis) bool
+	FreshBasis(ctx context.Context, destination ScreenDestination, policyRev string, req modelcall.CompletionRequest, basis screenBasis, allowWait bool) BasisFreshness
 }
 
 // FreshBasis reports whether destination, policy, request payload, classifications,
 // capability grants, and harvested evidence remain identical after a contention wait.
+// When allowWait is false, it never calls the waiting evidence reader: if a
+// non-waiting reader is installed it returns BasisWouldWait when not current, and
+// if only the waiting reader is installed it returns BasisWouldWait immediately.
 func (s *ModelSecretScreen) FreshBasis(
 	ctx context.Context,
 	destination ScreenDestination,
 	policyRev string,
 	req modelcall.CompletionRequest,
 	basis screenBasis,
-) bool {
+	allowWait bool,
+) BasisFreshness {
 	if !basis.valid || destination != basis.destination || policyRev != basis.policyRevision {
-		return false
+		return BasisChanged
 	}
 	payloadDigest, err := requestScreenDigest(req)
 	if err != nil || payloadDigest != basis.payloadDigest {
-		return false
+		return BasisChanged
 	}
 	if s == nil {
-		return true
+		return BasisUnchanged
 	}
 	attr := curationctx.SessionFrom(ctx)
 	sessionID := firstNonEmpty(req.Debug.SessionID, attr.SessionID)
@@ -61,33 +80,52 @@ func (s *ModelSecretScreen) FreshBasis(
 	projectDir := firstNonEmpty(req.Debug.ProjectDir, attr.ProjectDir)
 	rootSessionID := firstNonEmpty(req.Debug.RootSessionID, req.Debug.ParentSessionID, attr.ParentSessionID, sessionID)
 	if projectID != basis.projectID || rootSessionID != basis.rootSessionID {
-		return false
+		return BasisChanged
 	}
 	ctx = secretmatch.WithAskAttribution(ctx, secretmatch.AskAttribution{
 		SessionID: sessionID, RootSessionID: rootSessionID,
 		ProjectID: projectID, ProjectDir: projectDir,
 	})
 	var values []secretmatch.Remembered
-	if s.evidence != nil && projectID != "" {
-		var err error
-		values, err = s.evidence(ctx, projectID, rootSessionID)
-		if err != nil {
-			return false
+	if projectID != "" {
+		if !allowWait {
+			if s.evidenceIfCurrent != nil {
+				var current bool
+				var err error
+				values, current, err = s.evidenceIfCurrent(ctx, projectID, rootSessionID)
+				if err != nil {
+					return BasisChanged
+				}
+				if !current {
+					return BasisWouldWait
+				}
+			} else if s.evidence != nil {
+				return BasisWouldWait
+			}
+		} else if s.evidence != nil {
+			var err error
+			values, err = s.evidence(ctx, projectID, rootSessionID)
+			if err != nil {
+				return BasisChanged
+			}
 		}
 	}
 	if rememberedDigest(values) != basis.evidenceDigest {
-		return false
+		return BasisChanged
 	}
 	if s.matcher.Inert() {
-		return true
+		return BasisUnchanged
 	}
 	if err := s.matcher.CheckClassification(ctx, basis.classification); err != nil {
-		return false
+		return BasisChanged
 	}
 	if s.matcher.ClassificationRevision(ctx) != basis.classificationRev {
-		return false
+		return BasisChanged
 	}
-	return s.matcher.HarvestDigest(ctx) == basis.harvestDigest
+	if s.matcher.HarvestDigest(ctx) != basis.harvestDigest {
+		return BasisChanged
+	}
+	return BasisUnchanged
 }
 
 func snapshotScreenBasis(

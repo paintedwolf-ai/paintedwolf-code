@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -52,5 +53,14 @@ func TestScopedViewsReportCatalogUnavailability(t *testing.T) {
 				t.Fatalf("uncompiled catalog view = %+v, want revision error", view)
 			}
 		})
+	}
+}
+
+func TestProspectiveDraftRetainsDeviceRulesWithoutProjectOverrides(t *testing.T) {
+	service := New(nil)
+	service.SetProjects(viewProjectRegistry{err: errors.New("project not found")})
+	device := &catalogview.View{Rules: &oar.RuleSet{}}
+	if got := service.withProjectOARConfig(t.Context(), "", device); got != device {
+		t.Fatalf("uncreated project changed compiled device rules: %v", got.Unavailable)
 	}
 }

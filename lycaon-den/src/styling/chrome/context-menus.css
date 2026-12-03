@@ -33,6 +33,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.den-context-menu[data-wrap-labels] {
+  max-width: min(19rem, calc(100vw - 24px));
+}
+.den-context-menu[data-wrap-labels] .den-context-menu__label {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .den-context-menu__description {
   display: block;
   max-width: 30ch;

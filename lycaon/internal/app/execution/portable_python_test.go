@@ -1,9 +1,12 @@
 package execution_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,12 +23,14 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -34,7 +39,7 @@ import (
 //     installed pair under LYCAON_ENGINE_ROOT and starts portablepython.Service.
 //  2. The composed Service uses Painted Wolf's real *pythonevidence.HostSecretScreener
 //     (secretmatch.Matcher) and disk-backed blobstore RetainedArtifactStore.
-//  3. Installed-session HTTP policy (confine.DecideAttributedHTTPRequest) permits
+//  3. Installed-session HTTP policy (the native HTTP authority) permits
 //     an authorized outbound POST and refuses a denied outbound POST with 0 hits.
 func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	engineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
@@ -69,6 +74,9 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil)
 	testutil.FailErr(t, "execution.Build with auto-discovered Portable Python", err)
 
+	if !rt.Host.Commands.PortablePythonAvailable() {
+		t.Fatal("discovered runtime was reported unavailable")
+	}
 	svc := rt.Host.Commands.PortablePython()
 	if svc == nil {
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
@@ -103,7 +111,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	checkInstalledRetainedStdout(t, rt, svc)
 
 	// 3. Prove BOTH a permitted outbound POST AND a refused outbound POST from
-	// the installed session through confine.DecideAttributedHTTPRequest.
+	// the installed session through the native HTTP authority.
 	var gotPostBody string
 	var allowedHits atomic.Int32
 	allowedSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +136,9 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 
 	// Trust the test TLS server's CA on the service's HTTP client while keeping
 	// production TLS enforcement and session egress policy active.
-	svc.SetDefaultHTTPClient(allowedSrv.Client())
+	testutil.FailErr(t, "register native HTTP", rt.Host.RegisterHTTP(httpaction.Deps{Boundary: rt.Host.Boundary}))
+	fixture := pyhttpfixture.Authority(t, allowedSrv, deniedSrv)
+	svc.SetDefaultTLS(fixture.TLS)
 
 	var resolverCalls atomic.Int32
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
@@ -147,7 +157,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		"code": `import requests, sys; r = requests.post(sys.argv[1], json={"msg": "hello-installed-session"}); print(r.status_code, r.text)`,
 		"args": []any{allowedSrv.URL + "/submit"},
 	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
+		Local: fixture.Tool.Local, Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-http",
 			Agent:      "implement",
 			ToolCallID: "call-installed-post-ok",
@@ -171,7 +181,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		"code": `import requests, sys; requests.post(sys.argv[1], json={"msg": "blocked"})`,
 		"args": []any{deniedSrv.URL + "/blocked"},
 	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
+		Local: fixture.Tool.Local, Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-http",
 			Agent:      "implement",
 			ToolCallID: "call-installed-post-deny",
@@ -180,8 +190,8 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	testutil.FailErr(t, "execute refused outbound POST from installed session", err)
 	var denyResp portablepython.ToolResponse
 	testutil.FailErr(t, "decode refused POST response", json.Unmarshal([]byte(denyRaw), &denyResp))
-	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
-		t.Fatalf("refused outbound POST = %+v, want COMMAND_EFFECT_NOT_ALLOWED", denyResp)
+	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != "HTTP_REQUEST_HOST_DENIED" {
+		t.Fatalf("refused outbound POST = %+v, want HTTP_REQUEST_HOST_DENIED", denyResp)
 	}
 	if deniedHits.Load() != 0 {
 		t.Fatalf("denied server received %d hits, want 0", deniedHits.Load())
@@ -218,5 +228,43 @@ func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *porta
 	}
 	if len(art.Data) < 80000 {
 		t.Fatalf("retained blob bytes = %d, want >= 80000", len(art.Data))
+	}
+}
+
+func TestMissingPortablePythonReportsStartupCause(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	missing := t.TempDir()
+	t.Setenv(portablepython.EnvImageDir, missing)
+
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), decide.Reranker{}, nil)
+	testutil.FailErr(t, "start host with missing image", err)
+	for range 2 {
+		if rt.Host.Commands.PortablePythonAvailable() {
+			t.Fatal("missing runtime reported available")
+		}
+	}
+	want := fmt.Sprintf("%s=%q does not contain image-manifest.json", portablepython.EnvImageDir, missing)
+	count := 0
+	for _, line := range bytes.Split(bytes.TrimSpace(log.Bytes()), []byte("\n")) {
+		var record struct {
+			Message string `json:"msg"`
+			Level   string `json:"level"`
+			Error   string `json:"error"`
+		}
+		testutil.FailErr(t, "decode startup event", json.Unmarshal(line, &record))
+		if record.Message == "portable Python service unavailable" {
+			count++
+			if record.Level != "WARN" || record.Error != want {
+				t.Fatal("startup warning lost the constructor cause")
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("startup warnings = %d, want 1", count)
 	}
 }

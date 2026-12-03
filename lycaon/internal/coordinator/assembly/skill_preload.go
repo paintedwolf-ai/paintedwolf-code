@@ -11,7 +11,7 @@ import (
 )
 
 func (e *turnContextAssembler) skillGuidanceReader(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (prompts.Reader, bool) {
-	if turn != nil && turn.Reader.Valid() {
+	if frame.RequestTools == nil && turn != nil && turn.Reader.Valid() {
 		return turn.Reader, true
 	}
 	if e == nil || e.surface == nil || sess == nil {

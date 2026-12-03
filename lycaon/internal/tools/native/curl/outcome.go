@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/httpaction"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -161,20 +160,19 @@ func exchangeCertainty(err error) toolcontract.EffectCertainty {
 
 // failure settles an unsuccessful run as a host refusal or curl's exit.
 func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
-	if _, denied := egressgate.Denied(inv.ctx); denied || (errors.Is(err, context.Canceled) && exchangeCertainty(err) != toolcontract.EffectUnknown) {
+	var hopRefusal *httpaction.HopRefusal
+	if _, denied := egressgate.Denied(inv.ctx); denied || errors.As(err, &hopRefusal) || (errors.Is(err, context.Canceled) && exchangeCertainty(err) != toolcontract.EffectUnknown) {
 		return inv.refused(err, 7)
 	}
 	var transport *httpaction.TransportFailure
 	var failure *curlFailure
-	if !errors.As(err, &transport) && !errors.As(err, &failure) {
+	var exchange *outboundhttp.ExchangeError
+	var settlement *httpaction.ResponseSettlementError
+	if !errors.As(err, &transport) && !errors.As(err, &failure) && (!errors.As(err, &exchange) || errors.As(err, &settlement)) {
 		var pathErr *projectpaths.PathError
 		if toolrejection.AsToolReject(err) != nil || errors.As(err, &pathErr) {
 			return inv.refused(err, 2)
 		}
-	}
-	var dns *net.DNSError
-	if transport != nil && transport.Reject != nil && (transport.Reject.Code == "HTTP_REQUEST_HOST_DENIED" || transport.Reject.Code == isolation.CodeTryLoopbackConnect || transport.Reject.Code == httpaction.CookieJarFailedCode || transport.Reject.Code == httpaction.TokenJarFailedCode || transport.Reject.Code == httpaction.CookieNotHeldCode || transport.Reject.Code == toolrejection.OutboundSecretDeniedCode || transport.Reject.Code == toolrejection.OutboundSecretScreenFailedCode || toolrejection.IsSecretCapabilityCode(transport.Reject.Code)) && !errors.As(err, &dns) {
-		return inv.refused(err, 7)
 	}
 	code, result := TransportOutcome(err)
 	if failure == nil || failure.message == "" {

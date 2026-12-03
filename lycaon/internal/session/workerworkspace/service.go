@@ -22,6 +22,7 @@ type Workspace interface {
 }
 type Tasks interface {
 	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type Branches interface {
 	ClaimWorkerBranch(context.Context, string) (*api.WorkerTask, error)

@@ -8,11 +8,11 @@ import (
 
 func TestPlatformInhibitorAcquireRelease(t *testing.T) {
 	inh := platformInhibitor{}
-	if err := inh.Availability(); err != nil {
+	if err := inh.Availability(t.Context()); err != nil {
 		t.Fatalf("platform inhibitor unavailable: %v", err)
 	}
 
-	lease, err := inh.Acquire()
+	lease, err := inh.Acquire(t.Context())
 	if err != nil {
 		t.Fatalf("Acquire failed: %v", err)
 	}

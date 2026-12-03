@@ -549,6 +549,11 @@
       "emit": "guard:command_revision_pin",
       "summary": "{% if paintedwolf.revision_change_observed %}{{ paintedwolf.path }} no longer matches its captured revision.{% else %}The captured revision could not be used{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %}.{% endif %} Publication at this path was refused."
     },
+    "COMMAND_SETTLED_PROCESSES": {
+      "category": "informational",
+      "emit": "guard:command_settled_processes",
+      "summary": "Processes left running when the command exited and stopped with it: {{ paintedwolf.settled_processes }}."
+    },
     "COMMAND_SYNTAX_INVALID": {
       "branch_instruction": "{% if paintedwolf.diagnostic_top_level %}Resubmit the complete corrected command.{% else %}Inspect completed and uncertain operations before submitting the remaining work.{% endif %}",
       "category": "recoverable",
@@ -1939,6 +1944,18 @@
       "emit": "guard:policy_write_request",
       "summary": "A persistent terminal cannot carry instruction-file write approval."
     },
+    "PORTABLE_RECOVERY_ACT": {
+      "branch_instruction": "Use the current project state and the existing authorization.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "The incomplete batch was withheld."
+    },
+    "PORTABLE_RECOVERY_PLAN": {
+      "branch_instruction": "Use the current project state and the existing authorization.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "The incomplete batch was withheld."
+    },
     "POSTURE_UNKNOWN": {
       "branch_instruction": "Continue after the session has a registered posture.",
       "category": "recoverable",
@@ -2552,6 +2569,11 @@
       "emit": "guard:sandbox_socks_proxy",
       "summary": "The SOCKS proxy environment request was invalid for this action."
     },
+    "SANDBOX_TERMINAL_OPERATION_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "The terminal encountered a sandbox refusal.{% if paintedwolf.unsandboxed_refusals %} Refused operations: {{ paintedwolf.unsandboxed_refusals }}.{% endif %}{% if paintedwolf.ordinary_write_grants %} Requestable write roots: {{ paintedwolf.ordinary_write_grants }}.{% endif %}"
+    },
     "SANDBOX_TERMINAL_PATH_REFUSED": {
       "branch_instruction": "Continue without these paths; do not request read_path, write_root, or host_execution to bypass this refusal",
       "category": "control-plane",
@@ -2596,7 +2618,7 @@
     "SANDBOX_TRY_SOCKET_PATH": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused connections to the local sockets {{ paintedwolf.refused_socket_paths }}."
+      "summary": "In `{{ tool }}`, the sandbox refused connections to the local sockets {% if paintedwolf.refused_socket_paths %}{{ paintedwolf.refused_socket_paths }}{% if paintedwolf.own_socket_reference_available %} and {{ paintedwolf.refused_own_socket_paths }}{% endif %}{% else %}{{ paintedwolf.refused_own_socket_paths }}{% endif %}."
     },
     "SANDBOX_TRY_WRITE_ROOT": {
       "category": "recoverable",

@@ -97,11 +97,19 @@ func truncatedCompletionFault(
 	if completion == nil || !failure.IsOutputLimitFinishReason(completion.FinishReason) {
 		return nil
 	}
-	if modelcall.CompletionHasUsablePayload(completion) && !modelcall.HasTruncatedToolCall(completion.ToolCalls) {
+	if modelcall.CompletionHasUsablePayload(completion) && len(completion.ToolCalls) == 0 {
 		return nil
 	}
 	l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, completion)
-	return modelcall.NewOutputTruncatedError(providerID, model, completion.FinishReason, completion.Usage, req.MaxTokens, l.modelEntryForTurn(ctx, providerID, model), completion.ToolCalls)
+	truncated := modelcall.NewOutputTruncatedError(providerID, model, completion.FinishReason, completion.Usage, req.MaxTokens, l.modelEntryForTurn(ctx, providerID, model), completion.ToolCalls)
+	truncated.CallID = llmCallID
+	if len(completion.ToolCalls) > 0 && !truncated.ToolCallTruncated {
+		// Some services finalize an open argument as a parsed call on a length stop.
+		// There is no wire proof of its closure or of which call was incomplete.
+		truncated.NoAutomaticRetry = true
+	}
+	completion.ToolCalls = nil
+	return truncated
 }
 
 func (l *turnNudges) handleStreamTurnError(
@@ -169,6 +177,9 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		st.draftSlotSeq = 0
 	}
 
+	if retry, err := l.offerPortableRecovery(ctx, sess, st, truncated); retry || err != nil {
+		return retry, err
+	}
 	if !truncated.NoAutomaticRetry && st.output.truncatedRetries < maxOutputTruncatedRetries {
 		st.output.truncatedRetries++
 		msg := buildOutputTruncatedRecoveryMessage(truncated)
@@ -209,6 +220,10 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 	st.output.id = ""
 	st.proseFinishDelivered = true
 	st.output.truncatedOutcome = &promptresult.OutputTruncatedOutcome{
+		NoticeMessageID:     msg.ID,
+		CompletionTokens:    truncated.CompletionTokens,
+		NoCallsReleased:     truncated.NoCallsReleased,
+		CallID:              truncated.CallID,
 		ProviderID:          strings.TrimSpace(truncated.ProviderID),
 		Model:               strings.TrimSpace(truncated.Model),
 		FinishReason:        strings.TrimSpace(truncated.FinishReason),
@@ -221,6 +236,11 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		ToolName:            strings.TrimSpace(truncated.ToolName),
 		ToolArgsBytes:       truncated.ToolArgsBytes,
 		Notice:              msg.Content,
+	}
+	if r := st.output.portable; r != nil {
+		st.output.truncatedOutcome.ProgressReceiptID = r.progressReceiptID
+		st.output.truncatedOutcome.RecoveryPlan = r.planOutcome
+		st.output.truncatedOutcome.RecoveryAction = r.actionOutcome
 	}
 	return false, nil
 }
@@ -259,9 +279,13 @@ func buildOutputTruncatedRecoveryMessage(truncated *failure.ProviderOutputTrunca
 }
 
 func buildOutputTruncatedTerminalMessage(truncated *failure.ProviderOutputTruncatedError) api.Message {
-	summary := formatOutputTruncatedTerminalSummary(truncated)
-	data := formatOutputTruncatedHostData(truncated)
-	content := summary + "\n\n" + data
+	content := "I couldn’t finish that reply."
+	if truncated != nil && truncated.ToolCallTruncated {
+		content = api.UnconfirmedStepNotice
+	}
+	if truncated != nil && truncated.NoCallsReleased {
+		content = "I couldn’t finish that step. Nothing from that attempt ran."
+	}
 	return api.Message{
 		ID:         uuid.NewString(),
 		Role:       api.MessageRoleAssistant,
@@ -271,50 +295,11 @@ func buildOutputTruncatedTerminalMessage(truncated *failure.ProviderOutputTrunca
 		TrustTier:  api.ContentTrustTierTrusted,
 		Visibility: api.MessageVisibilityTranscript,
 		CreatedAt:  time.Now().UTC(),
-		ContentParts: []api.MessageContentPart{
-			{
-				Content:   summary,
-				Origin:    api.MessageOriginHost,
-				Authority: api.ContentAuthoritySystem,
-				TrustTier: api.ContentTrustTierTrusted,
-			},
-			{
-				Content:   data,
-				Origin:    api.MessageOriginHost,
-				Authority: api.ContentAuthorityNone,
-				TrustTier: api.ContentTrustTierTrusted,
-				Source:    "output_truncated",
-			},
-		},
+		ContentParts: []api.MessageContentPart{{
+			Content: content, Origin: api.MessageOriginHost,
+			Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		}},
 	}
-}
-
-func formatOutputTruncatedTerminalSummary(truncated *failure.ProviderOutputTruncatedError) string {
-	var b strings.Builder
-	b.WriteString("The model reply reached the output token limit")
-	if truncated != nil && truncated.Attempts == 2 {
-		b.WriteString(" on both attempts")
-	}
-	b.WriteString(" before the reply was complete")
-	if truncated != nil && truncated.ToolCallTruncated {
-		if tool := strings.TrimSpace(truncated.ToolName); tool != "" {
-			fmt.Fprintf(&b, " (truncated `%s` tool call", tool)
-			if truncated.ToolArgsBytes > 0 {
-				fmt.Fprintf(&b, ", %d bytes of arguments", truncated.ToolArgsBytes)
-			}
-			b.WriteString(")")
-		} else {
-			b.WriteString(" (truncated tool call)")
-		}
-	}
-	if truncated != nil && truncated.MaxTokens > 0 {
-		fmt.Fprintf(&b, " at output limit %d tokens", truncated.MaxTokens)
-	}
-	b.WriteString(".")
-	if truncated != nil && truncated.LowOutputCeiling() {
-		fmt.Fprintf(&b, " The configured model output ceiling (%d tokens) is below what the provider allows (%d tokens); raise max_tokens in the model configuration to allow larger replies.", truncated.ConfiguredMaxTokens, truncated.ProviderMaxTokens)
-	}
-	return b.String()
 }
 
 func formatOutputTruncatedHostData(truncated *failure.ProviderOutputTruncatedError) string {

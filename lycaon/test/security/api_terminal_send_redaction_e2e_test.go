@@ -86,35 +86,22 @@ func TestTerminalSendInputRedactedOnObserverPaths(t *testing.T) {
 		}
 	})
 
-	// The LLM capture is written once the follow-up request carrying the call
-	// has been sent; Prompt returned after that request.
+	// Stream collectors return at the terminal chunk. The capture is written
+	// after the provider stream drains, so wait for the follow-up record before closing it.
+	testutil.WaitFor(t, "redacted terminal_send in the follow-up capture", func() bool {
+		capture, err := os.ReadFile(capturePath)
+		if os.IsNotExist(err) {
+			return false
+		}
+		testutil.FailErr(t, "read LLM capture", err)
+		exposure.Absent(t, string(capture), secret)
+		complete := bytes.LastIndexByte(capture, '\n')
+		if complete < 0 {
+			return false
+		}
+		return capturedTerminalSendIsRedacted(t, capture[:complete+1])
+	})
 	observability.CloseLLMDebug()
-	capture, err := os.ReadFile(capturePath)
-	testutil.FailErr(t, "read LLM capture", err)
-	exposure.Absent(t, string(capture), secret)
-	foundCapture := false
-	lines := bufio.NewScanner(bytes.NewReader(capture))
-	lines.Buffer(nil, 64<<20)
-	for lines.Scan() {
-		var entry struct {
-			Messages []wire.Message `json:"messages"`
-		}
-		testutil.FailErr(t, "unmarshal LLM capture entry", json.Unmarshal(lines.Bytes(), &entry))
-		for _, m := range entry.Messages {
-			for _, call := range m.ToolCalls {
-				if call.Name == "terminal_send" {
-					if call.Args["input"] != messageview.RedactedToolArgPlaceholder {
-						t.Fatalf("capture terminal_send.input = %v want the mask", call.Args["input"])
-					}
-					foundCapture = true
-				}
-			}
-		}
-	}
-	testutil.FailErr(t, "scan LLM capture", lines.Err())
-	if !foundCapture {
-		t.Fatal("LLM capture holds no terminal_send call")
-	}
 
 	// Durable model history retains the input.
 	storeMsgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
@@ -164,4 +151,30 @@ func TestTerminalSendInputRedactedOnObserverPaths(t *testing.T) {
 	if !foundTranscript {
 		t.Fatalf("expected transcript terminal_send tool call; msgs=%+v", page.Messages)
 	}
+}
+
+// Only complete JSONL records are passed in while the stream writer is active.
+func capturedTerminalSendIsRedacted(t *testing.T, capture []byte) bool {
+	t.Helper()
+	found := false
+	lines := bufio.NewScanner(bytes.NewReader(capture))
+	lines.Buffer(nil, 64<<20)
+	for lines.Scan() {
+		var entry struct {
+			Messages []wire.Message `json:"messages"`
+		}
+		testutil.FailErr(t, "unmarshal LLM capture entry", json.Unmarshal(lines.Bytes(), &entry))
+		for _, message := range entry.Messages {
+			for _, call := range message.ToolCalls {
+				if call.Name == "terminal_send" {
+					if call.Args["input"] != messageview.RedactedToolArgPlaceholder {
+						t.Fatal("capture terminal_send input did not carry the mask")
+					}
+					found = true
+				}
+			}
+		}
+	}
+	testutil.FailErr(t, "scan LLM capture", lines.Err())
+	return found
 }

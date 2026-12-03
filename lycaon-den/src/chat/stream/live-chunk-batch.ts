@@ -28,7 +28,7 @@ export function createLiveChunkBatch(
         apply(chunk);
         return;
       }
-      const next = { ...pending, ...chunk, reset: pending?.reset };
+      const next = { ...(chunk.reset ? undefined : pending), ...chunk, reset: chunk.reset || pending?.reset };
       if (chunk.token !== undefined) {
         next.token = chunk.reset ? chunk.token : (pending?.token ?? "") + chunk.token;
         next.reset = chunk.reset || pending?.reset;

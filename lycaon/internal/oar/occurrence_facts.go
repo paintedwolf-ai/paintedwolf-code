@@ -80,6 +80,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"surface_presentable_ids", oarcore.TypeListString, FactTierHost, ""},
 
 	{"scan_no_engines", oarcore.TypeBool, FactTierHost, ""},
+	{"redirect_secret_references", oarcore.TypeListString, FactTierHost, ""},
 	{"secret_reference_count", oarcore.TypeInt, FactTierHost, ""},
 	{"secret_reference_limit", oarcore.TypeInt, FactTierHost, ""},
 
@@ -416,6 +417,10 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"observed_handles_sample", oarcore.TypeString, FactTierHost, ""},
 	{"remaining_overlay_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"offenders_sample", oarcore.TypeString, FactTierHost, ""},
+	{"recovery_model_tier", oarcore.TypeString, FactTierHost, ""},
+	{"recovery_tool", oarcore.TypeString, FactTierHost, ""},
+	{"recovery_stage", oarcore.TypeString, FactTierHost, ""},
+	{"batch_withheld", oarcore.TypeBool, FactTierHost, ""},
 	{"text_action_fenced", oarcore.TypeBool, FactTierHost, ""},
 	{"text_action_callable_tools", oarcore.TypeListString, FactTierHost, ""},
 	{"text_action_loadable_tools", oarcore.TypeListString, FactTierHost, ""},

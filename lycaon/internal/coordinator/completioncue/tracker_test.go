@@ -193,3 +193,49 @@ func TestTrackerFinalItemSuppressesOutcomeOnExpansion(t *testing.T) {
 		t.Fatalf("expected outcome cue suppressed after final-item cue, got %q", b.Code)
 	}
 }
+
+func TestTrackerUsesDecisionTimePendingCountAfterIntermediateChange(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("drops_from_two_to_one_yields_final_item_cue", func(t *testing.T) {
+		tracker := completioncue.NewTracker(nil)
+		tracker.RecordPlanItemCompleted("sess-1", "", "intent-1")
+		// Second progress change before the decision reduces pending from 2 to 1.
+		pending := 1
+		b := tracker.SelectForDecision(ctx, completioncue.SelectInput{
+			SessionID: "sess-1", IntentID: "intent-1", OrdinaryDecision: true,
+			PendingCount: func(context.Context) (int, bool) { return pending, true },
+		})
+		if b.Code != completioncue.CodeFinalItemCoverage {
+			t.Fatalf("expected %q for decision-time count 1, got %q", completioncue.CodeFinalItemCoverage, b.Code)
+		}
+	})
+
+	t.Run("drops_to_zero_yields_no_cue", func(t *testing.T) {
+		tracker := completioncue.NewTracker(nil)
+		tracker.RecordPlanItemCompleted("sess-1", "", "intent-1")
+		// Second progress change closes the last item before the decision.
+		pending := 0
+		b := tracker.SelectForDecision(ctx, completioncue.SelectInput{
+			SessionID: "sess-1", IntentID: "intent-1", OrdinaryDecision: true,
+			PendingCount: func(context.Context) (int, bool) { return pending, true },
+		})
+		if b.Code != "" {
+			t.Fatalf("expected no cue when decision-time count is 0, got %q", b.Code)
+		}
+	})
+
+	t.Run("expands_from_one_to_two_yields_outcome_cue", func(t *testing.T) {
+		tracker := completioncue.NewTracker(nil)
+		tracker.RecordPlanItemCompleted("sess-1", "", "intent-1")
+		// Second progress change adds a new pending item before the decision.
+		pending := 2
+		b := tracker.SelectForDecision(ctx, completioncue.SelectInput{
+			SessionID: "sess-1", IntentID: "intent-1", OrdinaryDecision: true,
+			PendingCount: func(context.Context) (int, bool) { return pending, true },
+		})
+		if b.Code != completioncue.CodeOutcomeCoverage {
+			t.Fatalf("expected %q for decision-time count 2, got %q", completioncue.CodeOutcomeCoverage, b.Code)
+		}
+	})
+}

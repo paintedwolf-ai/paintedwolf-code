@@ -39,6 +39,7 @@ var sandboxPostInvokeCodes = []string{
 	isolation.CodeSSHAgentUnavailable,
 	isolation.CodeSSHAgentIdentitiesRequested,
 	isolation.CodeSSHRemoteAuthRejected,
+	"COMMAND_SETTLED_PROCESSES",
 }
 
 // ObserveConfine publishes post-invoke boundary facts.
@@ -53,6 +54,7 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	gc.Execution.FailedStages = append([]string(nil), obs.FailedStages...)
 	gc.Execution.CompletedStages = append([]string(nil), obs.SucceededStages...)
 	gc.Execution.ProcessRunning = obs.Running
+	gc.Execution.SettledProcesses = int64(obs.SettledProcesses)
 	observeSandboxRefusals(gc, obs.Refusals)
 	gc.Execution.GHCredentialStoreRefused = len(gc.Refusals.RefusedCredentialStorePaths) > 0 && hasFailedExecutableStage(obs.FailedStages, "gh")
 	data := map[string]any{"tool": gc.Invocation.Tool}
@@ -67,6 +69,9 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	}
 	if gc.Execution.GHCredentialStoreRefused {
 		data["gh_credential_store_refused"] = true
+	}
+	if obs.SettledProcesses > 0 {
+		data["settled_processes"] = int64(obs.SettledProcesses)
 	}
 	observeGitTransport(gc, obs.GitTransports, data)
 	observeSSHRecovery(gc, obs.SSHRecoveries, data)
@@ -185,7 +190,19 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			}
 			gc.Refusals.RefusedCredentialStorePaths = appendUnique(gc.Refusals.RefusedCredentialStorePaths, target)
 		case confine.RecoverSocketPath:
-			gc.Refusals.RefusedSocketPaths = appendUnique(gc.Refusals.RefusedSocketPaths, refusal.Grant)
+			if refusal.OwnSocketReferenceAvailable {
+				gc.Refusals.OwnSocketReferenceAvailable = true
+				target := refusal.Grant
+				if target == "" {
+					target = refusal.Target
+				}
+				gc.Refusals.RefusedOwnSocketPaths = appendUnique(gc.Refusals.RefusedOwnSocketPaths, target)
+				if refusal.OwnSocketReference != "" {
+					gc.Refusals.OwnSocketReferences = appendUnique(gc.Refusals.OwnSocketReferences, refusal.OwnSocketReference)
+				}
+			} else {
+				gc.Refusals.RefusedSocketPaths = appendUnique(gc.Refusals.RefusedSocketPaths, refusal.Grant)
+			}
 		case confine.RecoverOutboundPort:
 			gc.Refusals.RefusedConnectPorts = appendUnique(gc.Refusals.RefusedConnectPorts, refusal.Port())
 		case confine.RecoverLocalListen:

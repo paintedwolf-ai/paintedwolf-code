@@ -24,6 +24,11 @@ type reservationJobs struct {
 	jobs map[string]*api.WorkerTask
 }
 
+func (q reservationJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := q.Get(id)
+	return task, found, nil
+}
+
 func (j reservationJobs) Get(id string) (*api.WorkerTask, bool) { t, ok := j.jobs[id]; return t, ok }
 
 type reservationSessions struct{}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -25,11 +26,9 @@ import (
 // CartesianSummary aggregates reach/claim violations, render cache statistics,
 // skill audit metrics, and branch/cell coverage across every recipient host state.
 type CartesianSummary struct {
+	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations              []string
 	PythonRoutingViolations []string
-	Coverage                hoststate.CoverageReport
-	Conditions              []hoststate.ObservedCondition
-	SkillAudit              SkillSurfaceAudit
 	CoordinatorPromptCount  int
 	CoordinatorProcCount    int
 	WorkerArtifactCount     int
@@ -37,20 +36,38 @@ type CartesianSummary struct {
 	InjectAndGuidanceCount  int
 	ToolDescriptionCount    int
 	OARRuleEvalCount        int
-	// Kicks holds each kick family's renders and violations.
-	Kicks map[string]*KickFamily
+
+	// Owned by a single sweep or the top-level run, not accumulated across sweeps.
+	FolderlessParkVerified bool
 	// PlainPersonas holds the worker persona renders without host resources.
 	PlainPersonas KickFamily
+	SkillAudit    SkillSurfaceAudit
 	// SkillTexts and SkillClaims are the skill audit's renders as texts and
 	// their claim results. The renders carry the recipient authorities,
 	// which the summary outlives, so SkillAudit keeps none.
 	SkillTexts  []SkillText
 	SkillClaims KickFamily
+	Coverage    hoststate.CoverageReport
+	Conditions  []hoststate.ObservedCondition
+	// Kicks holds each kick family's renders and violations.
+	Kicks       map[string]*KickFamily
+	CacheHits   int
+	CacheMisses int
 	// setCase names the case the following renders belong to.
-	setCase                func(string)
-	CacheHits              int
-	CacheMisses            int
-	FolderlessParkVerified bool
+	setCase func(string)
+}
+
+// mergeAccumulated folds every field accumulated by a sweep into sum.
+func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
+	sum.Violations = append(sum.Violations, part.Violations...)
+	sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, part.PythonRoutingViolations...)
+	sum.CoordinatorPromptCount += part.CoordinatorPromptCount
+	sum.CoordinatorProcCount += part.CoordinatorProcCount
+	sum.WorkerArtifactCount += part.WorkerArtifactCount
+	sum.KickAndNudgeCount += part.KickAndNudgeCount
+	sum.InjectAndGuidanceCount += part.InjectAndGuidanceCount
+	sum.ToolDescriptionCount += part.ToolDescriptionCount
+	sum.OARRuleEvalCount += part.OARRuleEvalCount
 }
 
 // KickFamily is one render family's sweep result in the host-state matrix.
@@ -268,13 +285,8 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range parts {
-		sum.Violations = append(sum.Violations, part.Violations...)
-		sum.CoordinatorPromptCount += part.CoordinatorPromptCount
-		sum.CoordinatorProcCount += part.CoordinatorProcCount
-		sum.WorkerArtifactCount += part.WorkerArtifactCount
-		sum.ToolDescriptionCount += part.ToolDescriptionCount
-		sum.OARRuleEvalCount += part.OARRuleEvalCount
+	for i := range parts {
+		sum.mergeAccumulated(&parts[i])
 	}
 	sum.FolderlessParkVerified = parts[1].FolderlessParkVerified
 	sum.PlainPersonas = parts[2].PlainPersonas
@@ -426,6 +438,8 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"text_action_loadable_tools contains only targets with Status == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_COMMAND_OPERATION", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.command_operation_reachable requires ObserveCommandOperationReach() to verify command is Callable/Loadable with >=1 admitted program form, which structurally implies Sequence(command) == true")
+	tracker.ExpectZeroRuleBranch(isolation.CodeTerminalOperationRefused, "steps[0].reach", hoststate.ExpectedZeroFalse,
+		"command_external_reachable requires ProgramMode(external, dispatch), which requires command to be Callable or Loadable; the bare command step has no arguments that Sequence can reject")
 }
 
 type namedWorkerResolver struct {

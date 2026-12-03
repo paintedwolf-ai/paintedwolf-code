@@ -1,6 +1,7 @@
 package hostpower
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -18,7 +19,7 @@ type fakeInhibitor struct {
 	unsupported bool
 }
 
-func (f *fakeInhibitor) Availability() error {
+func (f *fakeInhibitor) Availability(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.unsupported {
@@ -27,7 +28,7 @@ func (f *fakeInhibitor) Availability() error {
 	return nil
 }
 
-func (f *fakeInhibitor) Acquire() (lease, error) {
+func (f *fakeInhibitor) Acquire(context.Context) (Lease, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.acquires++
@@ -71,7 +72,7 @@ func (l *fakeLease) finish(err error) {
 
 func TestControllerHoldsOneLeaseAcrossOverlappingWork(t *testing.T) {
 	inhibitor := &fakeInhibitor{}
-	controller := newController(true, inhibitor)
+	controller := NewWithInhibitor(true, inhibitor)
 	defer func() { _ = controller.Close() }()
 
 	controller.ObserveTurnClock(api.TurnClock{SessionID: "root", Running: true})
@@ -95,7 +96,7 @@ func TestControllerHoldsOneLeaseAcrossOverlappingWork(t *testing.T) {
 
 func TestControllerSettingAppliesImmediately(t *testing.T) {
 	inhibitor := &fakeInhibitor{}
-	controller := newController(false, inhibitor)
+	controller := NewWithInhibitor(false, inhibitor)
 	defer func() { _ = controller.Close() }()
 	controller.SetActive("worker:one", true)
 	if controller.Snapshot().Inhibiting {
@@ -113,7 +114,7 @@ func TestControllerSettingAppliesImmediately(t *testing.T) {
 
 func TestControllerConsumesDurableWorkerAndScanEdges(t *testing.T) {
 	inhibitor := &fakeInhibitor{}
-	controller := newController(true, inhibitor)
+	controller := NewWithInhibitor(true, inhibitor)
 	defer func() { _ = controller.Close() }()
 
 	worker := []byte(`{"worker_id":"worker-one","status":"pending"}`)
@@ -142,7 +143,7 @@ func TestControllerConsumesDurableWorkerAndScanEdges(t *testing.T) {
 }
 
 func TestControllerIgnoresEdgesWithoutIdentity(t *testing.T) {
-	controller := newController(true, &fakeInhibitor{})
+	controller := NewWithInhibitor(true, &fakeInhibitor{})
 	defer func() { _ = controller.Close() }()
 
 	controller.ObserveActivity(api.ActivityEvent{Status: api.ActivityStatusActive})
@@ -159,7 +160,7 @@ func TestControllerIgnoresEdgesWithoutIdentity(t *testing.T) {
 }
 
 func TestControllerRejectsNilLease(t *testing.T) {
-	controller := newController(true, &fakeInhibitor{nilLease: true})
+	controller := NewWithInhibitor(true, &fakeInhibitor{nilLease: true})
 	defer func() { _ = controller.Close() }()
 	controller.SetActive("worker:one", true)
 	got := controller.Snapshot()
@@ -175,11 +176,12 @@ func TestControllerRejectsNilLease(t *testing.T) {
 func TestControllerReacquiresAfterUnexpectedExit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		inhibitor := &fakeInhibitor{}
-		controller := newController(true, inhibitor)
+		controller := NewWithInhibitor(true, inhibitor)
 		controller.retryDelay = time.Millisecond
 		defer func() { _ = controller.Close() }()
 
 		controller.SetActive("worker:one", true)
+		synctest.Wait()
 		inhibitor.mu.Lock()
 		first := inhibitor.leases[0]
 		inhibitor.mu.Unlock()
@@ -200,8 +202,11 @@ func TestControllerReacquiresAfterUnexpectedExit(t *testing.T) {
 
 func TestControllerCloseIsTerminal(t *testing.T) {
 	inhibitor := &fakeInhibitor{}
-	controller := newController(true, inhibitor)
+	controller := NewWithInhibitor(true, inhibitor)
 	controller.SetActive("worker:one", true)
+	if !controller.Snapshot().Inhibiting {
+		t.Fatal("expected a held lease before shutdown")
+	}
 	if err := controller.Close(); err != nil {
 		t.Fatalf("close controller: %v", err)
 	}
@@ -215,7 +220,7 @@ func TestControllerCloseIsTerminal(t *testing.T) {
 func TestControllerReacquiresAfterPlatformServiceReturns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		platform := &fakeInhibitor{unsupported: true}
-		controller := newController(true, platform)
+		controller := NewWithInhibitor(true, platform)
 		controller.retryDelay = time.Millisecond
 		defer func() { _ = controller.Close() }()
 		controller.SetActive("turn:one", true)
@@ -239,7 +244,7 @@ func TestControllerReacquiresAfterPlatformServiceReturns(t *testing.T) {
 }
 
 func TestControllerWithoutPlatformReportsUnavailable(t *testing.T) {
-	controller := newController(true, nil)
+	controller := NewWithInhibitor(true, nil)
 	defer func() { _ = controller.Close() }()
 	if got := controller.Snapshot(); got.Supported || got.Unavailable != "sleep inhibition is unavailable on this platform" {
 		t.Fatalf("status without a platform inhibitor = %+v", got)

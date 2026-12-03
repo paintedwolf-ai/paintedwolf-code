@@ -54,6 +54,7 @@ func newExecutionStack(t *testing.T) (*session.Host, *SQLQueue, *LocalWorkerExec
 	testdbseed.InsertProjectRoot(t, queue.db, testdbseed.DefaultProjectID, t.TempDir())
 	store := store.NewSQL(queue.db.(db.ReadHandle))
 	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(testMockConfig(t)), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	mgr.SetWorkerQueue(queue, queue.Branches)
 	wireExecutionCloseoutPolicy(t, mgr)
 	cfg := DefaultWorkersConfig()
 	queue.SetWorkersConfig(cfg)
@@ -194,7 +195,13 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 	}
 
 	testutil.WaitFor(t, "five tasks complete", func() bool {
-		tasks, _ := queue.List(ctx, testdbseed.DefaultProjectID, api.WorkerStatusComplete)
+		failed, err := queue.List(ctx, testdbseed.DefaultProjectID, api.WorkerStatusFailed)
+		testutil.FailErr(t, "list failed workers", err)
+		if len(failed) != 0 {
+			t.Fatalf("worker failed: %s", failed[0].Error)
+		}
+		tasks, err := queue.List(ctx, testdbseed.DefaultProjectID, api.WorkerStatusComplete)
+		testutil.FailErr(t, "list completed workers", err)
 		return len(tasks) >= 5
 	})
 

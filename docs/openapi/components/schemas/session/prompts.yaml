@@ -392,6 +392,10 @@ components:
       - done
       additionalProperties: false
       properties:
+        composing_tokens:
+          type: integer
+          minimum: 0
+          description: Actual sampled completion tokens during an unreleased tool call. Absent when no tool call is being composed.
         token:
           type: string
           description: Message text chunk

@@ -3,6 +3,7 @@ package portablepython_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -153,7 +154,7 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 		Mode:        pythonruntime.ModeCode,
 		Code:        `import requests, sys; requests.get(sys.argv[1])`,
 		Args:        []string{srv.URL + "/probe"},
-		HTTP:        portablepython.HTTPRequestOptions{AllowLoopbackHTTP: true},
+		HTTP:        pyhttpfixture.Authority(t),
 		Policy:      nil,
 	})
 	testutil.FailErr(t, "execute http with nil policy", err)

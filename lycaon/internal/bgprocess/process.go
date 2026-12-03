@@ -49,6 +49,7 @@ type processRuntimeState struct {
 	stopped                 bool
 	exitCode                int
 	hasExit                 bool
+	settledProcesses        int
 	activityState           string
 	startedAt               time.Time
 	finishedAt              time.Time

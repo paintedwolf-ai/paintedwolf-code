@@ -27,7 +27,7 @@ func (s *Conversation) streamReplayMessage(w http.ResponseWriter, r *http.Reques
 		s.responses.InternalError(w, r, err)
 		return wire.Message{}, false
 	}
-	return messageview.TranscriptMessage(msg), true
+	return msg, true
 }
 
 func (s *Conversation) handleStream(w http.ResponseWriter, r *http.Request) {
@@ -58,10 +58,11 @@ func (s *Conversation) handleStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Conversation) replayStream(w http.ResponseWriter, r *http.Request, flusher http.Flusher, sessionID, messageID string) {
-	msg, ok := s.streamReplayMessage(w, r, sessionID, messageID)
+	stored, ok := s.streamReplayMessage(w, r, sessionID, messageID)
 	if !ok {
 		return
 	}
+	msg := messageview.TranscriptMessage(stored)
 	content := msg.Content
 	if msg.Role == wire.MessageRoleAssistant && len(msg.ToolCalls) > 0 {
 		if writePromptChunk(w, flusher, wire.PromptStreamChunk{Reset: true, ToolCalls: msg.ToolCalls}) {
@@ -72,6 +73,12 @@ func (s *Conversation) replayStream(w http.ResponseWriter, r *http.Request, flus
 	// Text the host has not accepted stays on its labelled draft row, never here.
 	if msg.Visibility == wire.MessageVisibilityInternal || msg.Kind == wire.MessageKindDraft {
 		if writePromptChunk(w, flusher, wire.PromptStreamChunk{Reset: true}) {
+			writePromptChunk(w, flusher, wire.PromptStreamChunk{Done: true})
+		}
+		return
+	}
+	if msg.Origin == wire.MessageOriginHost && msg.Content != stored.Content {
+		if writePromptChunk(w, flusher, wire.PromptStreamChunk{Token: content, Reset: true}) {
 			writePromptChunk(w, flusher, wire.PromptStreamChunk{Done: true})
 		}
 		return
@@ -112,19 +119,16 @@ func (s *Conversation) followLiveStream(r *http.Request, w http.ResponseWriter, 
 			return
 		case frame, ok := <-ch:
 			if !ok {
-				writePromptChunk(w, flusher, wire.PromptStreamChunk{Done: true})
-				return
-			}
-			if frame.Done {
-				writePromptChunk(w, flusher, wire.PromptStreamChunk{Done: true})
-				return
+				frame.Done = true
 			}
 			chunk := wire.PromptStreamChunk{
-				Token:     frame.Content,
-				Reset:     true,
-				ToolCalls: frame.ToolCalls,
+				Done:            frame.Done,
+				ComposingTokens: frame.ComposingTokens,
+				Token:           frame.Content,
+				Reset:           !frame.Done,
+				ToolCalls:       frame.ToolCalls,
 			}
-			if !writePromptChunk(w, flusher, chunk) {
+			if !writePromptChunk(w, flusher, chunk) || chunk.Done {
 				return
 			}
 		}

@@ -69,7 +69,6 @@ type WazeroRuntime struct {
 	audit               *ImportAuditReport
 	clock               Clock
 	entropy             Entropy
-	parked              *ParkedGuestTracker
 	memLimitPgs         uint32
 }
 
@@ -153,7 +152,6 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		audit:               audit,
 		clock:               clk,
 		entropy:             ent,
-		parked:              NewParkedGuestTracker(cfg.ParkedBudget),
 		memLimitPgs:         cfg.DefaultMemoryLimitPages,
 	}, nil
 }
@@ -181,12 +179,8 @@ func (r *WazeroRuntime) Manifest() *ImageManifest { return r.manifest }
 // ImportAudit returns the compiled module's import audit report.
 func (r *WazeroRuntime) ImportAudit() *ImportAuditReport { return r.audit }
 
-// ParkedGuests returns the aggregate parked-guest admission tracker.
-func (r *WazeroRuntime) ParkedGuests() *ParkedGuestTracker { return r.parked }
-
-// Close releases all parked guest reservations and closes the wazero runtime.
+// Close releases the wazero runtime.
 func (r *WazeroRuntime) Close(ctx context.Context) error {
-	r.parked.ReleaseAll()
 	return r.rt.Close(ctx)
 }
 
@@ -231,6 +225,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 			Script:         inv.Script,
 			Module:         inv.Module,
 			CLI:            inv.CLI,
+			ConsoleEntry:   inv.ConsoleEntry,
 			CWD:            cwd,
 			Args:           inv.Args,
 			PackagesMount:  DefaultGuestPackagesMount,
@@ -261,10 +256,6 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	sealedStderr := NewSealedWriter(stderrTarget, latch, inv.Limits.MaxOutputBytes)
 
 	modCfg, wsFS := r.buildModuleConfig(execCtx, inv, argv, sealedStdout, sealedStderr, latch, meter, invScratch)
-
-	if inv.ExecutionID != "" {
-		defer r.parked.Release(inv.ExecutionID)
-	}
 
 	var (
 		mod       api.Module
@@ -385,17 +376,7 @@ func (r *WazeroRuntime) buildModuleConfig(
 		WithNanotime(func() int64 {
 			return r.clock.MonotonicNanos()
 		}, wasiClockResolution(r.clock.MonotonicResolutionNanos())).
-		WithNanosleep(func(ns int64) {
-			if ns <= 0 {
-				return
-			}
-			timer := time.NewTimer(time.Duration(ns))
-			defer timer.Stop()
-			select {
-			case <-timer.C:
-			case <-execCtx.Done():
-			}
-		})
+		WithNanosleep(func(ns int64) { waitGuestSleep(execCtx, latch, time.Duration(ns)) })
 
 	if inv.Stdin != nil {
 		cfg = cfg.WithStdin(inv.Stdin)

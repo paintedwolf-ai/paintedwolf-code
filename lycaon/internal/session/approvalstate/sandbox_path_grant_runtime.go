@@ -62,6 +62,14 @@ func NewSandboxPathGrantRuntime() *SandboxPathGrantRuntime {
 	}}
 }
 
+// LockPublish serializes checkpoint publication for (rootSessionID, proposedRoot).
+func (r *SandboxPathGrantRuntime) LockPublish(rootSessionID, proposedRoot string) func() {
+	if r == nil {
+		return func() {}
+	}
+	return r.guard.lockPublish(rootSessionID, proposedRoot)
+}
+
 // Begin reserves an invocation before checkpoint creation.
 func (r *SandboxPathGrantRuntime) Begin(rootSessionID, proposedRoot, toolCallID string) (SandboxAskBegin, string) {
 	if r == nil {
@@ -92,6 +100,14 @@ func (r *SandboxPathGrantRuntime) Finish(rootSessionID, proposedRoot string) {
 		return
 	}
 	r.guard.finish(rootSessionID, proposedRoot)
+}
+
+// FinishCheckpoint releases the pending review only when it still matches checkpointID.
+func (r *SandboxPathGrantRuntime) FinishCheckpoint(rootSessionID, proposedRoot, checkpointID string) {
+	if r == nil {
+		return
+	}
+	r.guard.finishCheckpoint(rootSessionID, proposedRoot, checkpointID)
 }
 
 // GrantSessionWriteRoot records implicit chat authority.

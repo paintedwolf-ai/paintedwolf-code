@@ -93,6 +93,7 @@ implement_overlay_promote:
 # The open-intent surface: read the project on the floor, load everything
 # else per turn.
 implement_investigate:
+  native_deferred: [source_history, terminal_open, watch]
   command_effects: [read_only, mutation, external_exec, network_egress]
   activity_label: Exploring the project
   mode_ref: implement-investigate

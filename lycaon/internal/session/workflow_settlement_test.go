@@ -52,6 +52,11 @@ func (q *settlementWorkerQueue) ListBySession(_ context.Context, projectID, sess
 func (*settlementWorkerQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
 	return nil, nil
 }
+func (q *settlementWorkerQueue) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := q.Get(id)
+	return task, found, nil
+}
+
 func (*settlementWorkerQueue) Get(string) (*api.WorkerTask, bool) { return nil, false }
 
 func TestWorkflowCompletionSettlesAfterExecutionDrains(t *testing.T) {

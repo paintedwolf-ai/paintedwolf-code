@@ -64,6 +64,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/home-starts/preparation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare the selected resident model while Home is visible
+         * @description Keep this request open while presenting Home. Cancel it when the view closes or the selection changes.
+         */
+        post: operations["prepareHomeStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/home-starts/capabilities": {
         parameters: {
             query?: never;
@@ -8192,7 +8212,7 @@ export interface components {
             /** Format: date-time */
             compacted_at: string;
         };
-        /** @description What the sender had in view when this prompt opened a turn, across their visible windows, most recently focused first. Recorded only when it differs from the last view still in the agent's history; empty lists and no folder or search mean nothing was in view. */
+        /** @description What the sender had in view when this prompt opened a turn, across their visible windows, most recently focused first. The agent is told it only when it differs from the view before it in the agent's history. Empty lists and no folder or search mean nothing was in view; that is recorded only to end an earlier view. */
         ViewContext: {
             /** @description Files shown in a visible editor, with that editor's selection. */
             editors: components["schemas"]["ViewEditor"][];
@@ -8221,6 +8241,11 @@ export interface components {
         ViewEditor: {
             /** Format: uuid */
             root_id: string;
+            /**
+             * Format: uuid
+             * @description Opens a file beyond every attached folder, which its path alone cannot.
+             */
+            file_id?: string;
             path: string;
             display_path: string;
             unsaved: boolean;
@@ -8359,6 +8384,8 @@ export interface components {
             draft_version_count?: number;
             draft_status?: components["schemas"]["DraftStatus"];
             status?: components["schemas"]["MessageLiveStatus"];
+            /** @description Actual sampled completion tokens during an unreleased tool call. Absent when no tool call is being composed. */
+            composing_tokens?: number;
             /** @description Live completion-token estimate (visible content + hidden reasoning) for the currently streaming message. Runtime-derived and stamped at SSE time, not persisted; only meaningful while status is streaming. */
             generating_tokens?: number;
             /** @description Coordinator present references into the session-tree visual artifact store (reference-only, never bytes) */
@@ -8487,6 +8514,8 @@ export interface components {
             session_revision: number;
         };
         PromptStreamChunk: {
+            /** @description Actual sampled completion tokens during an unreleased tool call. Absent when no tool call is being composed. */
+            composing_tokens?: number;
             /** @description Message text chunk */
             token: string;
             /** @description Selects replacement instead of append */
@@ -11805,6 +11834,15 @@ export interface components {
             probes: components["schemas"]["PreflightProbe"][];
             attachment_capabilities: components["schemas"]["AttachmentCapabilities"];
         };
+        /** @description Immutable creation choices of one Home submission. The prompt itself is sent separately through the session prompt endpoint. */
+        HomeStartChoices: {
+            /** @description Initial chat mode. Defaults to Agent. */
+            mode?: components["schemas"]["SessionMode"];
+            /** @description Explicit coordinator provider for the chat. */
+            provider_id?: string;
+            /** @description Explicit coordinator model for the chat. */
+            model?: string;
+        };
         /** @description What a client binds a Home submission to before replaying it. A changed store or person means saved launches belong to another host. */
         HomeStartCapabilities: {
             /**
@@ -11822,15 +11860,6 @@ export interface components {
              * @description The acting person.
              */
             person_id: string;
-        };
-        /** @description Immutable creation choices of one Home submission. The prompt itself is sent separately through the session prompt endpoint. */
-        HomeStartChoices: {
-            /** @description Initial chat mode. Defaults to Agent. */
-            mode?: components["schemas"]["SessionMode"];
-            /** @description Explicit coordinator provider for the chat. */
-            provider_id?: string;
-            /** @description Explicit coordinator model for the chat. */
-            model?: string;
         };
         HomeStartFirstPrompt: {
             /**
@@ -19346,26 +19375,17 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Policy or confinement refuses the operation; `code` says which. */
-        Forbidden: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description A resource the request addresses does not exist; `code` names the resource. */
-        NotFound: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
         /** @description The request is malformed or names invalid values; `code` says which. */
         BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Policy or confinement refuses the operation; `code` says which. */
+        Forbidden: {
             headers: {
                 [name: string]: unknown;
             };
@@ -19393,6 +19413,15 @@ export interface components {
         };
         /** @description Request body Content-Type is absent, malformed, or unsupported */
         UnsupportedMediaType: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description A resource the request addresses does not exist; `code` names the resource. */
+        NotFound: {
             headers: {
                 [name: string]: unknown;
             };
@@ -19576,6 +19605,44 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Diagnostics export assembly failed (diagnostics_export_failed) */
             500: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    prepareHomeStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeStartChoices"];
+            };
+        };
+        responses: {
+            /** @description Home preparation focus ended */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            /** @description Session mode or provider discovery is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -33899,8 +33966,8 @@ export type CatastrophicDetail = components["schemas"]["CatastrophicDetail"];
 export type PreflightProbe = components["schemas"]["PreflightProbe"];
 export type AttachmentCapabilities = components["schemas"]["AttachmentCapabilities"];
 export type PreflightReport = components["schemas"]["PreflightReport"];
-export type HomeStartCapabilities = components["schemas"]["HomeStartCapabilities"];
 export type HomeStartChoices = components["schemas"]["HomeStartChoices"];
+export type HomeStartCapabilities = components["schemas"]["HomeStartCapabilities"];
 export type HomeStartFirstPrompt = components["schemas"]["HomeStartFirstPrompt"];
 export type HomeStartFailure = components["schemas"]["HomeStartFailure"];
 export type HomeStart = components["schemas"]["HomeStart"];

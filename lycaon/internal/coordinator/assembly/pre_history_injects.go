@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -62,13 +63,16 @@ func (e *turnContextAssembler) interleaveSourceBriefs(ctx context.Context, sess 
 	return out
 }
 
-// interleaveViewContexts places each prompt's recorded view context
-// directly before that prompt.
+// interleaveViewContexts places a prompt's recorded view directly before it
+// when it differs from the view recorded before it in messages. Each block
+// depends only on earlier messages, so history stays append-only.
 func (e *turnContextAssembler) interleaveViewContexts(ctx context.Context, sess *api.Session, _ inject.CoordinatorTurnFrame, _ []api.Message, _ *TurnAssemblyScratch, messages []api.Message) []api.Message {
 	out := make([]api.Message, 0, len(messages))
+	var latest *api.ViewContext
 	for _, m := range messages {
-		if m.SourceContext != nil && m.SourceContext.View != nil && m.Role == api.MessageRoleUser {
-			if block := inject.RenderViewContextBlock(ctx, e.deps.Injects, sess.ID, *m.SourceContext.View); block != "" {
+		if m.SourceContext != nil && m.SourceContext.View != nil && m.Role == api.MessageRoleUser && !reflect.DeepEqual(latest, m.SourceContext.View) {
+			latest = m.SourceContext.View
+			if block := inject.RenderViewContextBlock(ctx, e.deps.Injects, sess.ID, *latest); block != "" {
 				out = append(out, api.Message{
 					ID:   hostmarker.ViewContextBlockPrefix + m.ID,
 					Role: api.MessageRoleSystem, Content: block,
@@ -314,7 +318,7 @@ func (e *turnContextAssembler) turnStateInject(
 
 	in := inject.TurnStateInjectInput{
 		Reader:           reader,
-		ProgressSnapshot: implState.ProgressSnapshot,
+		ProgressSnapshot: progressSnapshotForTurn(implState.ProgressSnapshot, history),
 		ProgressMissing:  implState.ProgressMissing,
 		VerifyRequired:   frame.RequiresEvidence("verify"),
 	}

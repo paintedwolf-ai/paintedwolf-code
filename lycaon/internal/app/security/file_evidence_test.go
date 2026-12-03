@@ -9,12 +9,22 @@ import (
 )
 
 type fileEvidenceAdmission struct {
-	project string
-	err     error
+	project    string
+	err        error
+	notCurrent bool
+	awaitCalls int
 }
 
 func (*fileEvidenceAdmission) Start(string) {}
+func (f *fileEvidenceAdmission) Current(_ context.Context, projectID string) (bool, error) {
+	f.project = projectID
+	if f.err != nil {
+		return false, f.err
+	}
+	return !f.notCurrent, nil
+}
 func (f *fileEvidenceAdmission) Await(_ context.Context, wait tools.CredentialWait) error {
+	f.awaitCalls++
 	f.project = wait.ProjectID
 	return f.err
 }
@@ -33,6 +43,20 @@ func TestProviderEvidenceWaitsForFileAdmission(t *testing.T) {
 	admission.err = nil
 	if values, err := runtime.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "project", SessionID: "chat"}); err != nil || len(values) != 0 {
 		t.Fatalf("empty managed evidence=%v error=%v", values, err)
+	}
+}
+
+func TestProviderEvidenceIfCurrentNeverCallsAwait(t *testing.T) {
+	admission := &fileEvidenceAdmission{notCurrent: true}
+	runtime := &Runtime{CredentialFiles: admission}
+	_, current, err := runtime.ModelScreeningValuesIfCurrent(t.Context(), "project", "chat")
+	if err != nil || current || admission.awaitCalls != 0 {
+		t.Fatalf("not current: current=%v err=%v awaitCalls=%d", current, err, admission.awaitCalls)
+	}
+	admission.notCurrent = false
+	values, current, err := runtime.ModelScreeningValuesIfCurrent(t.Context(), "project", "chat")
+	if err != nil || !current || len(values) != 0 || admission.awaitCalls != 0 {
+		t.Fatalf("current: current=%v len=%d err=%v awaitCalls=%d", current, len(values), err, admission.awaitCalls)
 	}
 }
 

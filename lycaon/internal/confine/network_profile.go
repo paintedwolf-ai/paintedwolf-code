@@ -144,18 +144,28 @@ func writeSystemResolverRule(b *strings.Builder) {
 }
 
 func writeSocketGrantRules(b *strings.Builder, c Confinement) {
-	if len(c.SocketGrants) == 0 {
-		return
-	}
-	b.WriteString("; exact AF_UNIX socket grants\n")
-	for _, g := range c.SocketGrants {
-		if len(c.socketEndpoints) == 0 {
-			b.WriteString("(allow network-outbound (literal " + sbplString(g.ResolvedPath) + "))\n")
-			continue
+	if len(c.SocketGrants) > 0 {
+		b.WriteString("; exact AF_UNIX socket grants\n")
+		for _, g := range c.SocketGrants {
+			if len(c.socketEndpoints) == 0 {
+				b.WriteString("(allow network-outbound (literal " + sbplString(g.ResolvedPath) + "))\n")
+				continue
+			}
+			for _, network := range []string{"unix", "unixgram"} {
+				path := fspath.CanonicalPath(c.socketEndpoints[socketEndpointKey(g.Binding, network)])
+				b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+			}
 		}
-		for _, network := range []string{"unix", "unixgram"} {
-			path := fspath.CanonicalPath(c.socketEndpoints[socketEndpointKey(g.Binding, network)])
-			b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+	}
+	if len(c.OwnSockets) > 0 {
+		b.WriteString("; chat own AF_UNIX socket relays\n")
+		for _, own := range c.OwnSockets {
+			for _, network := range []string{"unix", "unixgram"} {
+				path := fspath.CanonicalPath(c.socketEndpoints[socketEndpointKey(own.Binding, network)])
+				if path != "" {
+					b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+				}
+			}
 		}
 	}
 }

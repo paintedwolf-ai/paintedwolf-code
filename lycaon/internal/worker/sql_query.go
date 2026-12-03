@@ -111,15 +111,23 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 }
 
 func (s *SQLStore) getTask(ctx context.Context, id string) (*api.WorkerTask, bool) {
+	task, found, _ := s.readTask(ctx, id)
+	return task, found
+}
+
+func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
 	row, err := s.queries.GetWorkerJob(ctx, id)
+	if db.IsNoRows(err) {
+		return nil, false, nil
+	}
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	task, err := s.jobs.FromRow(ctx, s.db, row)
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
-	return task, true
+	return task, true, nil
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.

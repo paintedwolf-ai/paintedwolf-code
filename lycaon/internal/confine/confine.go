@@ -32,6 +32,10 @@ const (
 	// calls on, one JSON line each.
 	refusalFDFlag   = "--refusal-fd"
 	helperRefusalFD = 5
+	// settleFDFlag names the pipe a supervising helper reports the count of
+	// live processes ended when the launch settled.
+	settleFDFlag   = "--settle-fd"
+	helperSettleFD = 6
 )
 
 // NetworkMode is the egress policy for a confined command.
@@ -201,6 +205,11 @@ type Confinement struct {
 }
 
 type actionBinding struct {
+	// OwnSockets are Unix sockets served by live processes of the requesting chat
+	// whose folder is covered by session scratch or a current write grant. They
+	// are populated by the macOS adapter during BindAction and kept separate from
+	// SocketGrants so MaxSocketGrants counts only reviewed grants.
+	OwnSockets []OwnSocket
 	// socketEndpoints are compiled from retained action authority, never input.
 	socketEndpoints map[string]string
 	// lineage is the live descendant handle; BindAction opens it.
@@ -215,6 +224,13 @@ type actionBinding struct {
 type sessionSocketOwner struct {
 	projectID string
 	chatID    string
+}
+
+// OwnSocket is a Unix socket served by a live process under the requesting
+// chat's launch marks, reachable by reference without review.
+type OwnSocket struct {
+	Path    string
+	Binding socketref.Binding
 }
 
 // DefaultConfinement builds the boundary for a valid rooted request.
@@ -351,18 +367,24 @@ func renderSeatbeltProfile(c Confinement) (string, error) {
 				return "", &SocketResolveError{Code: SocketResolveChanged, Path: grant.ApprovedPath, Err: socketref.ErrUnbound}
 			}
 		}
+		for _, own := range c.OwnSockets {
+			if own.Binding.Mode() != socketref.RetainedObject || c.socketEndpoints[socketEndpointKey(own.Binding, "unix")] == "" || c.socketEndpoints[socketEndpointKey(own.Binding, "unixgram")] == "" {
+				return "", &SocketResolveError{Code: SocketResolveChanged, Path: own.Path, Err: socketref.ErrUnbound}
+			}
+		}
 	} else if err := validateSocketRealization(c.SocketGrants, socketref.KernelPathname); err != nil {
 		return "", err
 	}
 	var b strings.Builder
-	deny := denyReport(c.refusalTag)
+	deny := denyReport(c.refusalTag, "")
+	denyDir := denyReport(c.refusalTag, " "+refusalDirectoryMarker)
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default" + deny + ")\n")
 	writeProcessAllows(&b, c.ProcessControl)
 	if c.Browser {
 		writeBrowserAllows(&b)
 	}
-	if err := writeFilesystemRules(&b, c, deny); err != nil {
+	if err := writeFilesystemRules(&b, c, deny, denyDir); err != nil {
 		return "", err
 	}
 	if err := writeNetworkRules(&b, c); err != nil {
@@ -374,12 +396,12 @@ func renderSeatbeltProfile(c Confinement) (string, error) {
 }
 
 // denyReport is the modifier a deny rule carries so the kernel's report of
-// what it refused names the action; empty for an unbound confinement.
-func denyReport(tag string) string {
+// what it refused names the action (and optional marker); empty when unbound.
+func denyReport(tag, suffix string) string {
 	if tag == "" {
 		return ""
 	}
-	return " (with message " + sbplString(refusalTagPrefix+tag) + ")"
+	return " (with message " + sbplString(refusalTagPrefix+tag+suffix) + ")"
 }
 
 func writeProcessAllows(b *strings.Builder, processControl bool) {
@@ -397,6 +419,7 @@ func writeProcessAllows(b *strings.Builder, processControl bool) {
 	b.WriteString("(allow system-info (info-type \"vfs.disk-space\"))\n")
 	b.WriteString("(allow mach-lookup)\n")
 	b.WriteString("(allow ipc-posix-shm)\n")
+	b.WriteString("(allow ipc-sysv-shm ipc-sysv-sem)\n")
 	// Interactive terminals require ioctl access to pseudo-terminals.
 	b.WriteString("(allow file-ioctl)\n")
 	b.WriteString("(allow pseudo-tty)\n")
@@ -422,12 +445,12 @@ func writeBrowserAllows(b *strings.Builder) {
 	b.WriteString("(allow device-camera)\n")
 }
 
-func writeFilesystemRules(b *strings.Builder, c Confinement, deny string) error {
+func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir string) error {
 	rules, err := filesystemRules(c)
 	if err != nil {
 		return err
 	}
-	rules.render(b, deny)
+	rules.render(b, deny, denyDir)
 	return nil
 }
 

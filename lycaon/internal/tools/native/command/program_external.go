@@ -342,8 +342,10 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	refusals := bound.lease.SettledRefusals(settleCtx)
 	network := bound.close(settleCtx)
 	exitCode := 127
+	settledProcesses := 0
 	if run != nil {
 		exitCode = run.ExitCode
+		settledProcesses = run.SettledProcesses
 		if len(run.Stages) == 1 {
 			exitCode = run.Stages[0].ExitStatus()
 		}
@@ -382,6 +384,7 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 		FailedStages:           failed,
 		SucceededStages:        succeeded,
 		TerminationReason:      termination,
+		SettledProcesses:       settledProcesses,
 		Refusals:               refusals,
 		SSHRecoveries:          sshRecoveries,
 	})

@@ -16,6 +16,7 @@ type authoredRecorder struct {
 }
 
 func (*authoredRecorder) Start(string)                                      {}
+func (*authoredRecorder) Current(context.Context, string) (bool, error)     { return true, nil }
 func (*authoredRecorder) Await(context.Context, tools.CredentialWait) error { return nil }
 
 func (r *authoredRecorder) Delivered(context.Context, tools.CredentialFileRead) error { return nil }

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -406,5 +407,41 @@ func TestEgressRefusalRidesWithTheCapabilityRemedy(t *testing.T) {
 	}
 	if !strings.Contains(text, "blocked.test") || !strings.Contains(text, "/requestable/out") {
 		t.Fatalf("the remedy lost the refused destination or grant: %s", text)
+	}
+}
+
+func TestHeldTerminalBuildRecovery(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	const output = `{"text":"sandbox-exec: sandbox_apply: Operation not permitted","running":true}`
+	buildRefusal := confine.SandboxRefusal{Operation: "system-fsctl", Process: "swift-package", Recovery: confine.RecoverHostExecution}
+	cacheRefusal := confine.SandboxRefusal{
+		Operation: "file-write-create", Target: "/outside/cache/new", Grant: "/outside/cache",
+		Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot,
+	}
+	for _, tc := range []struct {
+		name, tool        string
+		external, running bool
+		refusals          []confine.SandboxRefusal
+	}{
+		{"shell still open", "terminal_read", true, true, []confine.SandboxRefusal{buildRefusal}},
+		{"write refusal", "terminal_open", true, true, []confine.SandboxRefusal{cacheRefusal}},
+		{"terminal closed", "terminal_close", true, false, []confine.SandboxRefusal{buildRefusal}},
+		{"external execution unavailable", "terminal_snapshot", false, true, []confine.SandboxRefusal{buildRefusal}},
+		{"text alone", "terminal_send", true, true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reach := toolreach.Offered([]string{tc.tool, "command"}).WithProgramTable(toolreach.NewProgramTable(
+				map[string]bool{"external": tc.external}, map[string]map[string]bool{"external": {"dispatch": tc.external}},
+			))
+			ctx := toolreach.WithRequest(t.Context(), reach)
+			observed := len(tc.refusals) > 0
+			obs := confine.Observation{Applied: true, Running: tc.running, Refusals: confine.SandboxRefusals{
+				Witness: confine.WitnessKernel, Refusals: tc.refusals,
+			}}
+			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, map[string]any{"id": "held"}, output, 1, guidance.ToolResultFacts{Confine: obs})
+			if facts.HasCode(isolation.CodeTerminalOperationRefused) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
+				t.Fatalf("unexpected terminal recovery: %s", result)
+			}
+		})
 	}
 }

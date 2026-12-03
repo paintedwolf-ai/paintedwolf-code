@@ -25,7 +25,7 @@ func (a visibleEditorsAdapter) VisibleEditors(ctx context.Context, projectID str
 	}
 	out := make([]api.ViewEditor, len(documents))
 	for i, d := range documents {
-		out[i] = api.ViewEditor{RootID: d.RootID, Path: d.Path, Unsaved: d.Unsaved}
+		out[i] = api.ViewEditor{FileID: d.FileID, RootID: d.RootID, Path: d.Path, Unsaved: d.Unsaved}
 		if d.Selection != nil {
 			out[i].Selection = &api.ViewSelection{StartLine: d.Selection.StartLine, EndLine: d.Selection.EndLine, Cursor: d.Selection.Empty}
 		}

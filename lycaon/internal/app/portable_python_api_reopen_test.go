@@ -43,20 +43,7 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "app-python-api.db")
 	mcpOverride := filepath.Join(t.TempDir(), "mcp-override.yaml")
 
-	existingEngineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
-	hasStaged := existingEngineRoot != "" && isRegularFile(filepath.Join(existingEngineRoot, "portable-python", "image", "image-manifest.json"))
-	if !hasStaged {
-		sourceImg := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
-		if sourceImg == "" {
-			t.Skip("neither staged LYCAON_ENGINE_ROOT nor PW_PORTABLE_PYTHON_IMAGE_DIR is set")
-		}
-		engineRoot := t.TempDir()
-		stagedParent := filepath.Join(engineRoot, "portable-python")
-		testutil.FailErr(t, "mkdir staged engine-root", os.MkdirAll(stagedParent, 0o755))
-		testutil.FailErr(t, "symlink portable python image", os.Symlink(sourceImg, filepath.Join(stagedParent, "image")))
-		t.Setenv(configlayout.EnvEngineRoot, engineRoot)
-	}
-	t.Setenv(portablepython.EnvImageDir, "")
+	useStagedPythonImageInTestApp(t)
 	t.Setenv(configdir.EnvConfigDir, cfgDir)
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "py-api-reopen-token")
@@ -327,6 +314,23 @@ func mustCreateProjectHTTP(t *testing.T, baseURL, wsDir string) wire.Project {
 
 // stagePythonFixtureWritePaths grants the coordinator only the additional
 // fixture paths this test publishes through the production write boundary.
+func useStagedPythonImageInTestApp(t *testing.T) {
+	t.Helper()
+	engineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
+	if engineRoot == "" || !isRegularFile(filepath.Join(engineRoot, "portable-python", "image", "image-manifest.json")) {
+		image := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
+		if image == "" {
+			t.Skip("neither staged LYCAON_ENGINE_ROOT nor PW_PORTABLE_PYTHON_IMAGE_DIR is set")
+		}
+		engineRoot = t.TempDir()
+		installedImage := filepath.Join(engineRoot, "portable-python", "image")
+		// Image verification walks the installed directory without following symlinks.
+		testutil.FailErr(t, "copy the staged portable Python image", os.CopyFS(installedImage, os.DirFS(image)))
+		t.Setenv(configlayout.EnvEngineRoot, engineRoot)
+	}
+	t.Setenv(portablepython.EnvImageDir, "")
+}
+
 func stagePythonFixtureWritePaths(t *testing.T, paths ...string) {
 	t.Helper()
 	data, err := config.Read(config.PathScopes)
