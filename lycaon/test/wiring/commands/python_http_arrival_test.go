@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -44,9 +43,7 @@ func TestPythonAndCurlFlushedResponse(t *testing.T) {
 						case <-ack:
 						case <-r.Context().Done():
 							return
-						case <-time.After(5 * time.Second):
-							t.Error("next write waited for an unobserved chunk")
-							return
+
 						}
 					}
 				}

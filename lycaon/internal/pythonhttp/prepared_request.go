@@ -3,11 +3,13 @@ package pythonhttp
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"mime"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -29,6 +31,9 @@ func urlHoldsReference(raw string) bool {
 }
 
 func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
+	if r.OversizedBody {
+		return preparedHTTP{}, &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", BeforeEffect: true, Data: map[string]any{"reason": fmt.Sprintf("request body exceeds %d bytes", limits.HTTPRequestBodyBytes), "tool": "python"}}
+	}
 	if urlHoldsReference(r.URL) {
 		return preparedHTTP{}, outsideRequestSlot("url")
 	}

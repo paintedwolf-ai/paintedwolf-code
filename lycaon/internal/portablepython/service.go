@@ -151,8 +151,6 @@ type ServiceConfig struct {
 	Entropy pythonruntime.Entropy
 	// ParkedBudget caps aggregate parked-guest resources awaiting approval.
 	ParkedBudget pythonruntime.ParkedGuestBudget
-	// Broker is the default ApprovalBroker used when ToolRequest.Broker is nil.
-	Broker *pythonadmission.ApprovalBroker
 	// JobRegistry is the default SessionJobRegistry for preview listeners.
 	JobRegistry pythonadmission.SessionJobRegistry
 	// SecretScreener screens stdout/stderr/HTTP/evidence before returning or storing.
@@ -181,13 +179,13 @@ type Service struct {
 	runtimeManifest *pythonruntime.ImageManifest
 	catalogManifest pythoncatalog.ImageManifest
 	clock           pythonruntime.Clock
-	broker          *pythonadmission.ApprovalBroker
 	jobRegistry     pythonadmission.SessionJobRegistry
 	screener        pythonevidence.SecretScreener
 	retainedStore   *pythonevidence.RetainedArtifactStore
 	streamPort      pythonevidence.RetainedStreamPort
 	receiptSink     pythonevidence.ReceiptSink
 	inlineBudget    int
+	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
 	previewMu       sync.Mutex
 	activePreviews  map[string]*pythonadmission.PreviewListener
@@ -308,7 +306,6 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		runtimeManifest: rtManifest,
 		catalogManifest: catManifest,
 		clock:           clk,
-		broker:          cfg.Broker,
 		jobRegistry:     jobReg,
 		screener:        screener,
 		retainedStore:   retained,
@@ -350,14 +347,14 @@ func (s *Service) RetainedStore() *pythonevidence.RetainedArtifactStore { return
 // StreamPort returns the durable RetainedStreamPort, if configured.
 func (s *Service) StreamPort() pythonevidence.RetainedStreamPort { return s.streamPort }
 
-// Broker returns the durable ApprovalBroker configured on this Service.
-func (s *Service) Broker() *pythonadmission.ApprovalBroker { return s.broker }
-
 // ReceiptSink returns the durable ReceiptSink configured on this Service.
 func (s *Service) ReceiptSink() pythonevidence.ReceiptSink { return s.receiptSink }
 
 // SecretScreener returns the active secret screener used by this Service.
 func (s *Service) SecretScreener() pythonevidence.SecretScreener { return s.screener }
+
+// SetHTTPReadTimer supplies the per-response timer used by the native HTTP client.
+func (s *Service) SetHTTPReadTimer(f outboundhttp.IdleTimerFactory) { s.httpReadTimer.Store(&f) }
 
 // SetDefaultTLS supplies the roots used by the native client for test receivers.
 func (s *Service) SetDefaultTLS(material *outboundhttp.ClientTLS) { s.defaultTLS.Store(material) }
@@ -432,7 +429,6 @@ func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
 type AdmissionOptions struct {
 	AllowedRoots      []string
 	ProtectedPaths    []string
-	Recheck           pythonadmission.RecheckFunc
 	JobRegistry       pythonadmission.SessionJobRegistry
 	AdmissionEvidence pythonadmission.EvidenceSink
 	DocumentEvidence  pythondocuments.EvidenceSink
@@ -474,7 +470,6 @@ type ToolRequest struct {
 	// Admission & authority configuration.
 	AllowedEffects *pythonadmission.AllowedEffects
 	Policy         pythonadmission.PolicyEvaluator
-	Broker         *pythonadmission.ApprovalBroker
 	Admission      AdmissionOptions
 
 	// Host-mediated HTTP configuration for requests.Session.
@@ -594,10 +589,6 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	defer cancel()
 	stopLatch := pythonruntime.NewStopLatch(cancel)
 
-	broker := req.Broker
-	if broker == nil {
-		broker = s.broker
-	}
 	protectedPaths := mergeProtectedPaths(defaultProtectedPaths, req.Admission.ProtectedPaths)
 	observer := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 		ExecutionID:    execID,
@@ -611,10 +602,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		ProtectedPaths: protectedPaths,
 		MaxHostWork:    limits.MaxHostWork,
 		StopLatch:      stopLatch,
-		Broker:         broker,
 		Clock:          s.clock,
 		Policy:         req.Policy,
-		Recheck:        req.Admission.Recheck,
 		Evidence:       admEvidence,
 	})
 
@@ -631,6 +620,9 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()
+	}
+	if timer := s.httpReadTimer.Load(); timer != nil {
+		req.HTTP.NewIdleTimer = *timer
 	}
 	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)

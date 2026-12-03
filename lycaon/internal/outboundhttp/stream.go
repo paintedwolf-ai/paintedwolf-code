@@ -33,18 +33,22 @@ func (in Request) hopContext(ctx context.Context, remaining time.Duration) (cont
 	return ioCtx, func() { timer.Stop(); detach(); cancel(context.Canceled) }, timer
 }
 
-type idleTimer interface {
+// IdleTimer bounds the wait for the next response bytes.
+type IdleTimer interface {
 	Stop() bool
 	Reset(time.Duration) bool
 }
+
+// IdleTimerFactory starts a per-read timer. A nil factory selects time.AfterFunc.
+type IdleTimerFactory func(time.Duration, func()) IdleTimer
 
 // The caller's wait is per response stream even on a multiplexed HTTP/2 connection.
 type idleReadBody struct {
 	io.ReadCloser
 	timeout  time.Duration
 	cancel   context.CancelFunc
-	timer    idleTimer
-	newTimer func(time.Duration, func()) idleTimer
+	timer    IdleTimer
+	newTimer func(time.Duration, func()) IdleTimer
 	expired  chan struct{}
 }
 
@@ -52,9 +56,9 @@ func (in Request) boundResponseReads(resp *http.Response, timeout time.Duration,
 	if in.StreamBody == nil {
 		return
 	}
-	newTimer := in.newIdleTimer
+	newTimer := in.NewIdleTimer
 	if newTimer == nil {
-		newTimer = func(d time.Duration, expire func()) idleTimer { return time.AfterFunc(d, expire) }
+		newTimer = func(d time.Duration, expire func()) IdleTimer { return time.AfterFunc(d, expire) }
 	}
 	resp.Body = &idleReadBody{ReadCloser: resp.Body, timeout: timeout, cancel: cancel, newTimer: newTimer}
 }

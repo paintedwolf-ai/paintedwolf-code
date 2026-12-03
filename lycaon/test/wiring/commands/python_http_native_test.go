@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
@@ -175,7 +176,16 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					io.WriteString(w, "arrived")
 				}))
 				defer to.Close()
-				from := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, to.URL+"/final", status) }))
+				first := make(chan observation, 4)
+				from := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					b, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Error("failed to read first-hop body")
+						return
+					}
+					first <- observation{r.Method, r.Header.Get("X-Api-Key"), string(b)}
+					http.Redirect(w, r, to.URL+"/final", status)
+				}))
 				if route.samePort {
 					_ = from.Listener.Close()
 					listener, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(to.Listener.Addr().(*net.TCPAddr).Port)))
@@ -207,6 +217,32 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 				outcomes := run.outcomes(t)
 				if len(outcomes) != 1 {
 					t.Fatalf("expected one curl outcome, got %v", outcomes)
+				}
+				if len(first) != 2 {
+					t.Fatalf("first-hop POST count = %d, want one per frontend", len(first))
+				}
+				for range 2 {
+					if got := <-first; got != (observation{"POST", "fixture", "payload"}) {
+						t.Fatalf("unexpected first-hop request: %+v", got)
+					}
+				}
+				if follow && (status == 307 || status == 308) {
+					scope := pythonevidence.ViewerScope{Role: pythonevidence.RoleCoordinator, SessionID: run.session, Actor: "agent", View: "workspace"}
+					svc := requirePythonHTTPRuntime(t, run)
+					admissions, err := svc.PersistedAdmissionsForExecution(res.ExecutionID, scope)
+					testutil.FailErr(t, "read first-hop durable admission", err)
+					n := 0
+					for _, a := range admissions {
+						if a.Record.Operation == "http.request" {
+							n++
+							if a.Record.Outcome == nil || a.Record.Outcome.BytesTransferred != int64(len("payload")) {
+								t.Fatalf("first-hop persisted outcome = %+v", a.Record.Outcome)
+							}
+						}
+					}
+					if n != 1 {
+						t.Fatalf("first-hop durable admissions = %d, want 1", n)
+					}
 				}
 				if !follow {
 					if !res.CleanCompletion || strings.TrimSpace(res.Stdout) != fmt.Sprintf("%d 0", status) || len(observed) != 0 || outcomes[0].stopCode != "" {
@@ -272,5 +308,44 @@ func TestPythonAndCurlReplaySameOrigin307(t *testing.T) {
 	outcomes := run.outcomes(t)
 	if !res.CleanCompletion || res.ExitCode != 0 || len(outcomes) != 1 || outcomes[0].stopCode != "" || hops.Load() != 6 {
 		t.Fatalf("replay: Python exit=%d curl=%v hops=%d", res.ExitCode, outcomes, hops.Load())
+	}
+}
+
+func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	addresses, err := net.InterfaceAddrs()
+	testutil.FailErr(t, "enumerate local addresses", err)
+	var endpoint net.Listener
+	for _, addr := range addresses {
+		ip, _, err := net.ParseCIDR(addr.String())
+		if err != nil || ip.To4() == nil || !ip.IsGlobalUnicast() {
+			continue
+		}
+		endpoint, err = net.Listen("tcp4", net.JoinHostPort(ip.String(), "0"))
+		testutil.FailErr(t, "bind local first-contact receiver", err)
+		break
+	}
+	if endpoint == nil {
+		t.Fatal("first-contact test requires a non-loopback IPv4 interface")
+	}
+	var requests atomic.Int32
+	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(http.StatusNoContent) }))
+	testutil.FailErr(t, "release default test listener", receiver.Listener.Close())
+	receiver.Listener = endpoint
+	receiver.Start()
+	defer receiver.Close()
+	const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
+	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{receiver.URL + "/first"}}}}
+	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
+	cards := promptAnsweringCards(t, session, "review this first contact", "decline")
+	plan := cards[0].ToolApproval.Plan
+	if plan.Presentation.Tool != "python" || plan.Presentation.Command != "Python HTTP GET" || !strings.Contains(cardText(t, cards[0]), endpoint.Addr().String()) {
+		t.Fatalf("first contact presentation: tool=%q command=%q", plan.Presentation.Tool, plan.Presentation.Command)
+	}
+	response := lastPythonResponse(t, run)
+	if response.Stop == nil || response.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || response.Stdout != "" || requests.Load() != 0 {
+		t.Fatal("first contact decline did not terminate the Python call once")
 	}
 }

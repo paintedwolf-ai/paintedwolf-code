@@ -13,7 +13,7 @@ import (
 // The native callback owns the response reader. Only a guest pull starts a read.
 type guestStreamHandle struct {
 	pulls  chan guestPull
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	done   chan struct{}
 }
 
@@ -37,7 +37,8 @@ func (h *guestStreamHandle) serve(ctx context.Context, body io.Reader, target st
 					chunk.Error = guestTransferErrorAt(err, target)
 					chunk.PartialFailure = true
 					var decode *outboundhttp.DecodingError
-					chunk.DecodingError = errors.As(err, &decode)
+					chunk.Timeout = errors.Is(err, context.DeadlineExceeded)
+					chunk.DecodingError = !chunk.Timeout && errors.As(err, &decode)
 				}
 			}
 			pull.reply <- chunk
@@ -60,12 +61,12 @@ func guestTransferError(err error) string {
 	if errors.As(err, &limit) {
 		return limit.Error()
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "HTTP request timed out"
+	}
 	var decode *outboundhttp.DecodingError
 	if errors.As(err, &decode) {
 		return "HTTP response content decoding failed"
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "HTTP request timed out"
 	}
 	return "HTTP request failed"
 }

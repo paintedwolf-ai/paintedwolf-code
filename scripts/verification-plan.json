@@ -133,7 +133,42 @@
     },
     "test:wiring": {
       "named_selectors": {
-        "portable-python-managed-secrets": "^(TestPython|TestManagedVariableCurlAndPython|TestCommandCurl(CodedEmpty|RefusesProtectedRedirect))"
+        "portable-python-managed-secrets": {
+          "minimum_outcomes": 113,
+          "tests": [
+            "TestCommandCurlCodedEmptyAndStreamLimit",
+            "TestCommandCurlRefusesProtectedRedirect",
+            "TestPythonAndCurlFlushedResponse",
+            "TestPythonAndCurlHostOverrideOnDeniedRoute",
+            "TestPythonAndCurlNativeHeaderReview",
+            "TestPythonAndCurlReplaySameOrigin307",
+            "TestPythonAndCurlResponseCodings",
+            "TestPythonAndCurlResponseSize",
+            "TestPythonHTTPBinaryAndBodylessTransfers",
+            "TestPythonHTTPRedirectLimitParity",
+            "TestPythonHTTPRequestBodyRefusalParity",
+            "TestPythonHeaderValidationSharesReferenceGrammar",
+            "TestPythonManagedDeliveryAcrossRedirects",
+            "TestPythonManagedDeliveryBeforeBody",
+            "TestPythonManagedErrorAfterDelivery",
+            "TestPythonManagedMalformedLocation",
+            "TestPythonManagedRecipientReview",
+            "TestPythonManagedRedirectLocations",
+            "TestPythonManagedRedirectOnAdmittedRoute",
+            "TestPythonManagedRedirectTwoPortControls",
+            "TestPythonManagedReferenceThroughPytest",
+            "TestPythonManagedRequestPlacements",
+            "TestPythonNativeHTTPPortReview",
+            "TestPythonNativeHTTPRedirects",
+            "TestPythonPreparedBinaryRequestDoesNotEnterRecords",
+            "TestPythonRefusalsUseNativeSecretHistory",
+            "TestPythonRefusesReferencesOutsideRequestSlots",
+            "TestPythonResponseLifetimes",
+            "TestPythonSplitsAndScreensEchoesAcrossResponses",
+            "TestPythonStreamThroughputLimitPlusOne",
+            "TestPythonStrictFirstContactNamesTheInvokingTool"
+          ]
+        }
       },
       "options": [],
       "packages": [

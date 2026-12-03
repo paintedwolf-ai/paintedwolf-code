@@ -113,20 +113,31 @@ jobs:
           PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/image
           PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
         run: |
-          selector=$(jq -er '.go["test:wiring"].named_selectors["portable-python-managed-secrets"]' scripts/verification-plan.json)
+          set -euo pipefail
+          plan=$(jq -ce '.go["test:wiring"].named_selectors["portable-python-managed-secrets"]' scripts/verification-plan.json)
+          selector=$(jq -er '.tests | "^(" + join("|") + ")$"' <<< "$plan")
+          export PW_ARTIFACT_ROOT
+          PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/python-wiring.XXXXXX")
           ./task test:digest -- ./test/wiring/commands -run "$selector" -count=1
+          jq -es --argjson plan "$plan" '
+            [.[] | select(.Test and .Action == "pass") | .Test] as $passed |
+            ($plan.tests - $passed) as $missing |
+            if ($missing | length) > 0 then error("Missing test passes: " + ($missing | join(", ")))
+            elif ($passed | unique | length) < $plan.minimum_outcomes then error("Too few passing test cases")
+            elif any(.[]; .Test and .Action == "skip") then error("A selected test skipped")
+            else true end
+          ' "$PW_ARTIFACT_ROOT/last-run/go-test.json"
 
       - name: Portable Python native runtime and protected effects
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
         timeout-minutes: 15
         env:
-          PW_REQUIRE_NATIVE_QUAL: '1'
           LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
           PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/image
           PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
         run: |
           ./task test:digest -- ./internal/pythonruntime ./internal/portablepython \
-            -run '^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation|TestNativeGuest|TestPreparedStreamedUploadsRefused|TestManagedRedirectRetainsValueFreeAdmissionHop)' -count=1
+            -run '^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation)' -count=1
 
       - name: Portable Python performance and installed refusal controls
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}

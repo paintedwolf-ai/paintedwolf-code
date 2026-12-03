@@ -79,6 +79,7 @@ type ExchangeOptions struct {
 	// PreparedForm retains the original encoding of unchanged form pairs.
 	PreparedForm   []string
 	ReviewLoopback ReviewLoopbackPort
+	NewIdleTimer   outboundhttp.IdleTimerFactory
 	// StreamBody consumes the terminal response as it arrives.
 	StreamBody        func(outboundhttp.ResponseHead, io.Reader) error
 	EchoScreen        *secretcap.EchoScreen
@@ -355,8 +356,11 @@ func sendFailure(ctx context.Context, err error, resp outboundhttp.Response, coo
 	var routeRefused *egressgate.HostDeniedError
 	var destinationRefused *egress.DestinationDeniedError
 	var dnsFailure *net.DNSError
-	if (errors.As(err, &redirect) && redirect.ProtectedLocation) || toolrejection.AsToolReject(err) != nil || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
+	if (errors.As(err, &redirect) && redirect.ProtectedLocation) || (toolrejection.AsToolReject(err) != nil && hopRefusalCode(rejection.Code)) || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
 		return &HopRefusal{Reject: rejection, Cause: err}
+	}
+	if toolrejection.AsToolReject(err) != nil {
+		return err
 	}
 	return &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
 }
@@ -446,7 +450,7 @@ func send(
 	var headerDelivery, bodyDelivery *secretcap.PreparedDelivery
 	firstHopSeen := false
 	req := outboundhttp.Request{
-		StreamBody:     opts.streamResponse(),
+		StreamBody: opts.streamResponse(), NewIdleTimer: opts.NewIdleTimer,
 		ReviewRedirect: reviewRedirect(tctx.Effects.Secrets, opts.EchoScreen),
 		Class:          egressclass.AgentHTTPRequest,
 		Method:         spec.method, URL: outbound.url, OriginHeaders: outbound.headers, Body: outbound.body, Timeout: timeout,
@@ -718,10 +722,7 @@ func checkHopLoopbackAuthority(target *url.URL, resolve []outboundhttp.ResolveMa
 	if !ok || (allowAddress != nil && allowAddress(addr, port)) {
 		return nil
 	}
-	return &toolrejection.ToolReject{
-		Code: isolation.CodeTryLoopbackConnect, LoopbackPort: port,
-		Data: map[string]any{"port": port, "url": target.String()},
-	}
+	return toolrejection.RefuseLoopbackPort(port, target.String())
 }
 
 func checkLoopbackAuthority(spec requestSpec, allowAddress func(netip.Addr, uint16) bool) *toolrejection.ToolReject {
@@ -857,10 +858,19 @@ func declaredDirectIPMatch(raw string, addr netip.Addr, port uint16) (matched bo
 	return false, false
 }
 
+func hopRefusalCode(code string) bool {
+	switch code {
+	case "HTTP_REQUEST_HOST_DENIED", isolation.CodeTryLoopbackConnect, CookieJarFailedCode, TokenJarFailedCode, CookieNotHeldCode, toolrejection.OutboundSecretDeniedCode, toolrejection.OutboundSecretScreenFailedCode:
+		return true
+	default:
+		return toolrejection.IsSecretCapabilityCode(code)
+	}
+}
+
 func invalid(err error) *toolrejection.ToolReject {
 	var request *outboundhttp.RequestInvalidError
 	if errors.As(err, &request) && request.ControlledHeader != "" {
-		return &toolrejection.ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", ControlledHeader: request.ControlledHeader, Data: map[string]any{"controlled_header": request.ControlledHeader}, BeforeEffect: true}
+		return toolrejection.RefuseControlledHeader(request.ControlledHeader)
 	}
 	return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": err.Error(), "tool": "http_request"}}
 }

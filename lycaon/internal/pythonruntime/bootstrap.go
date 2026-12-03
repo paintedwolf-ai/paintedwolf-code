@@ -3,6 +3,7 @@ package pythonruntime
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/limits"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -78,6 +79,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	}
 
 	payload := struct {
+		MaxBodyBytes   int      `json:"max_body_bytes"`
 		Mode           string   `json:"mode"`
 		Code           string   `json:"code"`
 		Script         string   `json:"script"`
@@ -89,6 +91,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		ScratchMount   string   `json:"scratch_mount"`
 		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
 	}{
+		MaxBodyBytes:   limits.HTTPRequestBodyBytes,
 		Mode:           string(cfg.Mode),
 		Code:           cfg.Code,
 		Script:         cfg.Script,
@@ -113,7 +116,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 
 const trustedBootstrapTemplate = `import atexit, base64, builtins, io, json, os, runpy, sys
 
-def _pw_install_http_bridge(bridge_path):
+def _pw_install_http_bridge(bridge_path, max_body_bytes):
     _orig_import = builtins.__import__
     _patched = [False]
 
@@ -129,14 +132,16 @@ def _pw_install_http_bridge(bridge_path):
 
     def _patch_requests(req_mod):
         from requests.adapters import BaseAdapter
-        from requests.exceptions import ContentDecodingError, RequestException
+        from requests.exceptions import ContentDecodingError, RequestException, Timeout
         from requests.models import Response
         from requests.structures import CaseInsensitiveDict
         from requests.utils import get_encoding_from_headers
 
         def _bridge_error(result):
-            message = result.get("error") or result.get("stop_code")
+            message = result.get("error")
             if message:
+                if result.get("timeout"):
+                    return Timeout(message)
                 if result.get("decoding_error"):
                     return ContentDecodingError(message)
                 return RequestException(message)
@@ -206,7 +211,9 @@ def _pw_install_http_bridge(bridge_path):
                         raw_body = request.body.encode("utf-8")
                     else:
                         raise RequestException("Streamed upload bodies are not supported. Pass the body as bytes.")
-                    if raw_body:
+                    if len(raw_body) > max_body_bytes:
+                        payload["oversized_body"] = True
+                    elif raw_body:
                         payload["body_base64"] = base64.b64encode(raw_body).decode("ascii")
                 if isinstance(timeout, (int, float)) and timeout > 0:
                     payload["timeout_ms"] = int(timeout * 1000)
@@ -237,15 +244,9 @@ def _pw_install_http_bridge(bridge_path):
                     history.append(h)
                 resp.history = history
 
-                if resp_data.get("stream_handle_id"):
-                    resp.raw = _PWStreamRaw(resp_data["stream_handle_id"])
-                    resp._content = False
-                    resp._content_consumed = False
-                else:
-                    body_bytes = base64.b64decode(resp_data["body_base64"]) if resp_data.get("body_base64") else b""
-                    resp.raw = io.BytesIO(body_bytes)
-                    resp._content = body_bytes
-                    resp._content_consumed = True
+                resp.raw = _PWStreamRaw(resp_data["stream_handle_id"])
+                resp._content = False
+                resp._content_consumed = False
                 return resp
 
             def close(self):
@@ -393,7 +394,7 @@ def _pw_bootstrap():
         sys.argv = ["-c"] + args
 
     if cfg.get("http_bridge_path"):
-        _pw_install_http_bridge(cfg["http_bridge_path"])
+        _pw_install_http_bridge(cfg["http_bridge_path"], cfg["max_body_bytes"])
     _pw_install_pytest_defaults()
     _pw_install_interruptible_sleep()
 
