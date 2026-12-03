@@ -79,12 +79,12 @@ func TestInstalledPythonOnlyProfileLoopbackReview(t *testing.T) {
 }
 
 func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
-	rt, tc, ctx := installedPythonOnlyProfile(t)
+	rt, tc, _ := installedPythonOnlyProfile(t)
 	h := wiring.BuildForTest(t)
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, tc.ActiveRootPath())
 	testutil.FailErr(t, "create checkpoint session", err)
 	tc.Identity.SessionID, tc.Identity.ProjectID = sess.ID, sess.ProjectID
-	ctx = sandbox.WithSessionID(t.Context(), sess.ID)
+	ctx := sandbox.WithSessionID(t.Context(), sess.ID)
 	owner := h.OwnerCtx(t, ctx)
 	checkpoints := h.Sessions.Checkpoints.(*hitl.Checkpoints)
 	ports := h.Server.Admin.Capabilities.Installation.Loopback
@@ -94,7 +94,7 @@ func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
 	var targets [2]*httptest.Server
 	for i := range targets {
 		targets[i] = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits[i].Add(1); w.WriteHeader(http.StatusNoContent) }))
-		defer targets[i].Close()
+		t.Cleanup(targets[i].Close)
 	}
 	for i, requests := range [][]int{{0, 0, 0}, {0, 1, 0}} {
 		tc.Identity.ToolCallID = fmt.Sprintf("python-port-call-%d", i)
@@ -108,9 +108,7 @@ func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
 			err error
 		}
 		result := make(chan reply, 1)
-		callCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		go func() { raw, err := rt.Host.Executor.Invoke(callCtx, "python", args, tc); result <- reply{raw, err} }()
+		go func() { raw, err := rt.Host.Executor.Invoke(ctx, "python", args, tc); result <- reply{raw, err} }()
 		var got reply
 		var reviewed []string
 		testutil.WaitFor(t, "installed Python port reviews and completion", func() bool {
