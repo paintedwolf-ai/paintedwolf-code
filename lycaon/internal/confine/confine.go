@@ -372,14 +372,15 @@ func renderSeatbeltProfile(c Confinement) (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	deny := denyReport(c.refusalTag)
+	deny := denyReport(c.refusalTag, "")
+	denyDir := denyReport(c.refusalTag, " "+refusalDirectoryMarker)
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default" + deny + ")\n")
 	writeProcessAllows(&b, c.ProcessControl)
 	if c.Browser {
 		writeBrowserAllows(&b)
 	}
-	if err := writeFilesystemRules(&b, c, deny); err != nil {
+	if err := writeFilesystemRules(&b, c, deny, denyDir); err != nil {
 		return "", err
 	}
 	if err := writeNetworkRules(&b, c); err != nil {
@@ -391,12 +392,12 @@ func renderSeatbeltProfile(c Confinement) (string, error) {
 }
 
 // denyReport is the modifier a deny rule carries so the kernel's report of
-// what it refused names the action; empty for an unbound confinement.
-func denyReport(tag string) string {
+// what it refused names the action (and optional marker); empty when unbound.
+func denyReport(tag, suffix string) string {
 	if tag == "" {
 		return ""
 	}
-	return " (with message " + sbplString(refusalTagPrefix+tag) + ")"
+	return " (with message " + sbplString(refusalTagPrefix+tag+suffix) + ")"
 }
 
 func writeProcessAllows(b *strings.Builder, processControl bool) {
@@ -440,12 +441,12 @@ func writeBrowserAllows(b *strings.Builder) {
 	b.WriteString("(allow device-camera)\n")
 }
 
-func writeFilesystemRules(b *strings.Builder, c Confinement, deny string) error {
+func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir string) error {
 	rules, err := filesystemRules(c)
 	if err != nil {
 		return err
 	}
-	rules.render(b, deny)
+	rules.render(b, deny, denyDir)
 	return nil
 }
 

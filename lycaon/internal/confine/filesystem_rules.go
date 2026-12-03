@@ -194,8 +194,9 @@ func literalMatches(paths []string, layer FloorLayer) []fsMatch {
 	return out
 }
 
-// render writes the rules; deny carries each deny block's report modifier.
-func (r FilesystemRules) render(b *strings.Builder, deny string) {
+// render writes the rules; deny carries each deny block's report modifier, and
+// denyDir carries the directory-creation modifier for file-write-create twins.
+func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 	for _, rule := range r.rules {
 		effect, modifier := "allow", ""
 		if !rule.allow {
@@ -207,41 +208,127 @@ func (r FilesystemRules) render(b *strings.Builder, deny string) {
 		}
 		b.WriteString("(" + effect + " " + rule.op.sbpl() + "\n")
 		for _, m := range rule.matches {
-			m.render(b)
+			m.render(b, "  ")
 		}
 		if modifier != "" {
 			b.WriteString("  " + strings.TrimSpace(modifier) + "\n")
 		}
 		b.WriteString(")\n")
 	}
+	if denyDir == "" {
+		return
+	}
+	// Directory-typed file-write-create twins let macOS reports distinguish a
+	// refused folder creation from a refused file creation. Because a rule on
+	// the exact operation outranks file-write*, the outside-write-roots rule
+	// excludes every write allow with require-not, and write allows after a
+	// write deny emit matching directory-create allows to preserve precedence.
+	trimmedDenyDir := strings.TrimSpace(denyDir)
+	allowEverywhere := false
+	var allowMatches []fsMatch
+	for _, rule := range r.rules {
+		if rule.op != opWrite || !rule.allow {
+			continue
+		}
+		if rule.everywhere {
+			allowEverywhere = true
+			break
+		}
+		for _, m := range rule.matches {
+			if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
+				allowMatches = append(allowMatches, m)
+			}
+		}
+	}
+	if !allowEverywhere {
+		b.WriteString("(deny file-write-create\n")
+		if len(allowMatches) == 0 {
+			b.WriteString("  (vnode-type DIRECTORY)\n")
+		} else {
+			b.WriteString("  (require-all\n    (vnode-type DIRECTORY)\n")
+			for _, m := range allowMatches {
+				b.WriteString("    (require-not\n")
+				m.render(b, "      ")
+				b.WriteString("    )\n")
+			}
+			b.WriteString("  )\n")
+		}
+		b.WriteString("  " + trimmedDenyDir + "\n)\n")
+	}
+	seenWriteDeny := false
+	for _, rule := range r.rules {
+		if rule.op != opWrite {
+			continue
+		}
+		if rule.allow && !seenWriteDeny {
+			continue
+		}
+		effect, modifier := "allow", ""
+		if !rule.allow {
+			seenWriteDeny = true
+			effect, modifier = "deny", trimmedDenyDir
+		}
+		if rule.everywhere {
+			b.WriteString("(" + effect + " file-write-create\n  (vnode-type DIRECTORY)\n")
+			if modifier != "" {
+				b.WriteString("  " + modifier + "\n")
+			}
+			b.WriteString(")\n")
+			continue
+		}
+		var matches []fsMatch
+		for _, m := range rule.matches {
+			if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
+				matches = append(matches, m)
+			}
+		}
+		if len(matches) == 0 {
+			continue
+		}
+		b.WriteString("(" + effect + " file-write-create\n  (require-all\n    (vnode-type DIRECTORY)\n")
+		if len(matches) == 1 {
+			matches[0].render(b, "    ")
+		} else {
+			b.WriteString("    (require-any\n")
+			for _, m := range matches {
+				m.render(b, "      ")
+			}
+			b.WriteString("    )\n")
+		}
+		b.WriteString("  )\n")
+		if modifier != "" {
+			b.WriteString("  " + modifier + "\n")
+		}
+		b.WriteString(")\n")
+	}
 }
 
-func (m fsMatch) render(b *strings.Builder) {
+func (m fsMatch) render(b *strings.Builder, indent string) {
 	switch {
 	case m.literal != "":
-		b.WriteString("  (literal " + sbplString(m.literal) + ")\n")
+		b.WriteString(indent + "(literal " + sbplString(m.literal) + ")\n")
 	case m.regex != "" && m.subpath != "":
-		b.WriteString("  (require-all\n    (subpath " + sbplString(m.subpath) + ")\n")
-		b.WriteString("    (regex " + sbplString(m.regex) + ")\n  )\n")
+		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
+		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
 	case m.regex != "":
-		b.WriteString("  (regex " + sbplString(m.regex) + ")\n")
+		b.WriteString(indent + "(regex " + sbplString(m.regex) + ")\n")
 	case len(m.except) == 0:
 		if strings.TrimSpace(m.subpath) == "" {
 			return
 		}
-		b.WriteString("  (subpath " + sbplString(m.subpath) + ")\n")
+		b.WriteString(indent + "(subpath " + sbplString(m.subpath) + ")\n")
 	default:
 		if strings.TrimSpace(m.subpath) == "" {
 			return
 		}
-		b.WriteString("  (require-all\n    (subpath " + sbplString(m.subpath) + ")\n")
+		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
 		for _, path := range m.except {
 			if strings.TrimSpace(path) == "" {
 				continue
 			}
-			b.WriteString("    (require-not (subpath " + sbplString(path) + "))\n")
+			b.WriteString(indent + "  (require-not (subpath " + sbplString(path) + "))\n")
 		}
-		b.WriteString("  )\n")
+		b.WriteString(indent + ")\n")
 	}
 }
 

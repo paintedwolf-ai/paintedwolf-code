@@ -335,3 +335,110 @@ func TestConfinedSysVIPCPrivateObjects(t *testing.T) {
 		t.Fatalf("expected empty recoverable refusal list, got %+v", recoverable)
 	}
 }
+
+func refusalsOfStdin(t *testing.T, self string, roots []string, stdin, name string, args ...string) (confine.SandboxRefusals, string, error) {
+	t.Helper()
+	c := &confine.Confinement{Roots: liveBoundaryRoots(roots...), Network: confine.NetworkDeny}
+	lease, err := confine.BindAction(c, confine.EgressCommand{SessionID: "refusal-live", ToolName: "command", CommandLine: name})
+	testutil.FailErr(t, "bind action", err)
+	cmd, cleanup, err := confinetest.Command(context.Background(), self, name, args, *c)
+	testutil.FailErr(t, "build confined command", err)
+	cmd.Stdin = strings.NewReader(stdin)
+	out, runErr := cmd.CombinedOutput()
+	cleanup()
+	refusals := lease.SettledRefusals(t.Context())
+	lease.Close(t.Context())
+	return refusals, string(out), runErr
+}
+
+func pythonCreationBinary(t *testing.T) string {
+	t.Helper()
+	if _, err := os.Stat("/usr/bin/python3"); err == nil {
+		return "/usr/bin/python3"
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is required for syscall creation probe")
+	}
+	return python
+}
+
+func TestDirectoryCreationRefusalIsIdentifiedAcrossLocations(t *testing.T) {
+	self := requireLiveBoundary(t)
+	confinefixture.RequireRefusalReports(t)
+	python := pythonCreationBinary(t)
+	_, _ = exec.Command(python, "-c", "pass").CombinedOutput()
+
+	project := fspath.CanonicalPath(t.TempDir())
+	outside := fspath.CanonicalPath(outsideTemporaryWriteRoots(t))
+	machineTemp, err := os.MkdirTemp("/tmp", "pw-dir-refusal-") //nolint:usetesting // Exercise real machine temp.
+	testutil.FailErr(t, "create machine temp fixture", err)
+	t.Cleanup(func() { _ = os.RemoveAll(machineTemp) })
+	machineTemp = fspath.CanonicalPath(machineTemp)
+
+	floorDir := filepath.Join(project, ".agents", "skills")
+	testutil.FailErr(t, "create write-floor parent", os.MkdirAll(floorDir, 0o700))
+
+	const (
+		mkdirScript = "import os, sys\nos.mkdir(sys.argv[1])\n"
+		fileScript  = "import os, sys\nfd = os.open(sys.argv[1], os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)\nos.close(fd)\n"
+	)
+
+	t.Run("inside writable root succeeds", func(t *testing.T) {
+		target := filepath.Join(project, "allowed-folder")
+		refusals, out, runErr := refusalsOfStdin(t, self, []string{project}, mkdirScript, python, "-", target)
+		if runErr != nil {
+			t.Fatalf("mkdir inside writable root failed: %v\noutput: %s", runErr, out)
+		}
+		if len(refusals.Refusals) != 0 {
+			t.Fatalf("mkdir inside writable root emitted refusals: %+v\noutput: %s", refusals.Refusals, out)
+		}
+		info, err := os.Stat(target)
+		testutil.FailErr(t, "stat created folder", err)
+		if !info.IsDir() {
+			t.Fatalf("expected directory at %s", target)
+		}
+	})
+
+	places := []struct {
+		name string
+		dir  string
+	}{
+		{name: "machine temp", dir: machineTemp},
+		{name: "outside folder", dir: outside},
+		{name: "write floor inside writable root", dir: floorDir},
+	}
+	for _, place := range places {
+		for _, tc := range []struct {
+			name      string
+			script    string
+			directory bool
+		}{
+			{name: "folder", script: mkdirScript, directory: true},
+			{name: "file", script: fileScript, directory: false},
+		} {
+			t.Run(place.name+"/"+tc.name, func(t *testing.T) {
+				target := filepath.Join(place.dir, "probe-"+tc.name)
+				refusals, out, runErr := refusalsOfStdin(t, self, []string{project}, tc.script, python, "-", target)
+				if runErr == nil {
+					t.Fatalf("refused %s creation succeeded unexpectedly\noutput: %s", tc.name, out)
+				}
+				if _, err := os.Lstat(target); !os.IsNotExist(err) {
+					t.Fatalf("refused %s creation left an entry: %v", tc.name, err)
+				}
+				matched := 0
+				for _, r := range refusals.Refusals {
+					if r.Operation == "file-write-create" && r.Target == target {
+						matched++
+						if r.CreatesDirectory != tc.directory {
+							t.Fatalf("refusal %+v has CreatesDirectory=%v, want %v", r, r.CreatesDirectory, tc.directory)
+						}
+					}
+				}
+				if matched != 1 {
+					t.Fatalf("matched %d file-write-create refusals for %s, want 1: %+v\noutput: %s", matched, target, refusals.Refusals, out)
+				}
+			})
+		}
+	}
+}
