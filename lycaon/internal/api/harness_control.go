@@ -145,12 +145,13 @@ func (s *HarnessControl) stampActiveRun(r *http.Request, sessionID string, msgs 
 }
 
 type harnessAskUserReq struct {
-	SessionID    string   `json:"session_id"`
-	Prompt       string   `json:"prompt"`
-	ResponseType string   `json:"response_type"`
-	Purpose      string   `json:"purpose"`
-	Options      []string `json:"options"`
-	Artifacts    []string `json:"artifacts"`
+	Secret       *workflowdef.SecretInputSpec `json:"secret,omitempty"`
+	SessionID    string                       `json:"session_id"`
+	Prompt       string                       `json:"prompt"`
+	ResponseType string                       `json:"response_type"`
+	Purpose      string                       `json:"purpose"`
+	Options      []string                     `json:"options"`
+	Artifacts    []string                     `json:"artifacts"`
 }
 
 func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Request) {
@@ -188,7 +189,7 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 			ToolCalls: []wire.ToolCall{{
 				ID:   toolCallID,
 				Name: "ask_user",
-				Args: harnessAskUserArgs(prompt, req.Purpose, artifacts),
+				Args: harnessAskUserArgs(prompt, req, artifacts),
 			}},
 		},
 		harnessToolResultMessage(toolMsgID, assistantID, toolCallID, "ask_user", pendingBody),
@@ -200,6 +201,7 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 	handle, err := mgr.Asks.RequestUserInput(r.Context(), sessionID, workflowinputs.UserInputRequest{
 		Prompt:       prompt,
 		ResponseType: rt,
+		Secret:       req.Secret,
 		Purpose:      req.Purpose,
 		Options:      append([]string(nil), req.Options...),
 		Artifacts:    artifacts,
@@ -243,9 +245,15 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 	})
 }
 
-func harnessAskUserArgs(prompt, purpose string, artifacts []string) map[string]any {
+func harnessAskUserArgs(prompt string, req harnessAskUserReq, artifacts []string) map[string]any {
 	args := map[string]any{"prompt": prompt, "artifacts": artifacts}
-	if purpose = strings.TrimSpace(purpose); purpose != "" {
+	if req.Secret != nil {
+		args["secret"] = req.Secret
+	}
+	if req.ResponseType != "" {
+		args["response_type"] = req.ResponseType
+	}
+	if purpose := strings.TrimSpace(req.Purpose); purpose != "" {
 		args["purpose"] = purpose
 	}
 	return args

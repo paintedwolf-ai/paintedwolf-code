@@ -79,6 +79,7 @@ async function expectToolResultResponse(
   sessionId: string,
   response: string,
   timeout: number,
+  responseType?: string,
 ) {
   const { apiUrl } = apiConfig();
   await expect
@@ -93,11 +94,13 @@ async function expectToolResultResponse(
           present?: boolean;
           response?: string;
           source?: string;
+          response_type?: string;
         };
         return (
           body.present === true &&
           body.response === response &&
-          body.source === "tool_result"
+          body.source === "tool_result" &&
+          (!responseType || body.response_type === responseType)
         );
       },
       { timeout },
@@ -124,6 +127,30 @@ webE2e(
     const dock = page.getByTestId("ask-user-dock");
     const composer = liveChatStage(page).getByTestId("chat-composer");
     const send = liveChatStage(page).getByTestId("composer-send");
+
+    await test.step("answer a secure question with ordinary composer text", async () => {
+      const sessionId = await openNewChatSession(page);
+      const run = await waitActiveWorkflowRun(request, sessionId);
+      const phase = await injectAskUser(request, {
+        session_id: sessionId,
+        prompt: "Which access should we use?",
+        response_type: "secret",
+        secret: { name: "Protected input", scope: "chat" },
+      });
+      const ordinaryAnswer = "Use the public example instead.";
+      await expect(dock).toBeVisible();
+      await expect(dock.getByLabel("Protected input", { exact: true })).toHaveAttribute("type", "password");
+      await expect(composer).toHaveAttribute("placeholder", "Reply without sharing a secret…");
+      await composer.fill(ordinaryAnswer);
+      await composer.press("Enter");
+      await expect(dock).toHaveCount(0);
+      await expect(composer).toHaveValue("");
+      await expectToolResultResponse(request, sessionId, ordinaryAnswer, 30_000, "text");
+      await expect.poll(async () => (await sessionMessages(request, sessionId))?.some(
+        (row) => row.workflow_feedback?.phase_id === phase && row.workflow_feedback.answer === ordinaryAnswer,
+      )).toBe(true);
+      expect((await waitActiveWorkflowRun(request, sessionId)).id).toBe(run.id);
+    });
 
     await test.step("free text answer through the composer", async () => {
       const sessionId = await openNewChatSession(page);
