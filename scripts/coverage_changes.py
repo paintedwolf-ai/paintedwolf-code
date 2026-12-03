@@ -237,6 +237,10 @@ def portable_python_coverage_runs(packages, targets, module):
          "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13|14)"
          "|TestDirectPythonHostStopRendersAlongsideSettledEvidence$|TestManagedPythonHeldDeclineAndStalePublication$)"),
     ]
+    # The toolhost command runner publishes the guest stop only after a real
+    # managed pytest invocation has settled. Its command wiring owns this witness.
+    if f"{module}/internal/toolhost" in targets:
+        recipes.append(("pytest-http", ("test/wiring/commands",), "^TestPythonManagedPytestRefusalProjection$"))
     for name, paths, tests in recipes:
         binaries = {f"{module}/{path}" for path in paths} & packages.keys()
         covered = go_linked(packages, binaries) & targets
