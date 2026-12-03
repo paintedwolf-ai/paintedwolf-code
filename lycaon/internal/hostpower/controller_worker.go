@@ -111,7 +111,7 @@ func (c *Controller) retire(next demand, held Lease, current bool) error {
 		c.mu.Lock()
 		c.finishLocked("", ended)
 		c.mu.Unlock()
-		c.wait(next, nil)
+		_, _ = c.wait(next, nil)
 	}
 	return releaseErr
 }

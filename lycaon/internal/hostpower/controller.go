@@ -228,8 +228,9 @@ func (c *Controller) Snapshot() Status {
 		select {
 		case <-c.done:
 			c.mu.Lock()
-			defer c.mu.Unlock()
-			return c.statusLocked()
+			status := c.statusLocked()
+			c.mu.Unlock()
+			return status
 		case c.snapshots <- reply:
 			if status, current := <-reply; current {
 				return status
