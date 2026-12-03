@@ -153,20 +153,23 @@ func TestSessionToolListProfileSnapshot(t *testing.T) {
 	})
 	t.Run("project settings", func(t *testing.T) {
 		store := h.h.Server.Admin.Settings.Service.Approvals
-		for _, effect := range []settings.ApprovalEffect{"allow", "ask", "deny"} {
-			cfg := settings.ApprovalConfig{Posture: gate.PostureLight, Rules: []settings.ApprovalRule{{Category: "tool", Pattern: "command", Effect: effect}}}
-			testutil.FailErr(t, "set command approval rule", store.PutProject(s.dir, cfg))
-			eval := platform.PolicyContext{ProfileID: "coordinator", ToolName: "command", ProjectID: s.project, ProjectDir: s.dir, SessionID: s.session}
+		for _, effect := range []settings.ApprovalEffect{"", settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
+			cfg := settings.ApprovalConfig{Posture: gate.PostureLight}
+			if effect != "" {
+				cfg.Rules = []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: effect}}
+			}
+			testutil.FailErr(t, "set project approval rule", store.PutProject(s.dir, cfg))
+			eval := platform.PolicyContext{ProfileID: "coordinator", ToolName: "read", ProjectID: s.project, ProjectDir: s.dir, SessionID: s.session}
 			before, err := f.policy.Evaluate(invokeCtx, eval)
-			testutil.FailErr(t, "evaluate command before list", err)
+			testutil.FailErr(t, "evaluate read before list", err)
 			f.boundary.checks = map[string]int{}
 			f.compare(t, ctx, sess, "coordinator")
 			after, err := f.policy.Evaluate(invokeCtx, eval)
-			testutil.FailErr(t, "evaluate command after list", err)
+			testutil.FailErr(t, "evaluate read after list", err)
 			if before.Allowed != after.Allowed || before.Blocked != after.Blocked || before.RequiresApproval != after.RequiresApproval {
 				t.Fatalf("listing changed the %s approval decision", effect)
 			}
-			if !(effect == "allow" && after.Allowed || effect == "ask" && after.RequiresApproval || effect == "deny" && after.Blocked) {
+			if !(effect == "" && after.Allowed || effect == "ask" && after.RequiresApproval || effect == "deny" && after.Blocked) {
 				t.Fatalf("%s rule gave allowed=%t blocked=%t ask=%t", effect, after.Allowed, after.Blocked, after.RequiresApproval)
 			}
 		}
