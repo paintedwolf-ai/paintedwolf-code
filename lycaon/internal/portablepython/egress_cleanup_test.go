@@ -35,7 +35,9 @@ func TestPythonRuntimePanicReleasesActionVerdict(t *testing.T) {
 	}
 	svc := Service{clock: pythonruntime.NewSystemClock(), runtime: panickingExecution{began: func(ctx context.Context, id string) {
 		action.ActionID = id
-		if !decide(ctx) || !decide(ctx) || asks != 1 {
+		first := decide(ctx)
+		repeated := decide(ctx)
+		if !first || !repeated || asks != 1 {
 			t.Fatal("the same action did not retain its decision during the invocation")
 		}
 	}}}
