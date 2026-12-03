@@ -143,9 +143,9 @@ jobs:
       - uses: ./.github/actions/setup-bialy
         if: ${{ matrix.setup == 'shell' }}
 
-      - name: Provision pinned Portable Python for offline native verification
+      - name: Provision pinned Portable Python for behavior and offline native verification
         id: native-python
-        if: ${{ matrix.setup == 'shell' && (inputs.profile == 'fast' || inputs.profile == 'integration') && runner.os == 'Linux' }}
+        if: ${{ runner.os == 'Linux' && (matrix.lane == 'behavior' || matrix.setup == 'shell' && (inputs.profile == 'fast' || inputs.profile == 'integration')) }}
         run: |
           set -euo pipefail
           engine_root="$RUNNER_TEMP/paintedwolf-native-portable-python"
