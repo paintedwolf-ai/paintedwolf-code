@@ -28,7 +28,7 @@ func TestWazeroGuestSleepSettlement(t *testing.T) {
 				}
 				returned := make(chan struct{})
 				go func() {
-					waitGuestNanosleep(ctx, latch, int64(tc.sleep))
+					waitGuestSleep(ctx, latch, tc.sleep)
 					close(returned)
 				}()
 				<-returned
