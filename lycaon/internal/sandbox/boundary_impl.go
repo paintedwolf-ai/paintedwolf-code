@@ -73,7 +73,7 @@ func (b *Boundary) lookupProfile(ctx context.Context, profileID string) (ToolPro
 		return ToolProfile{}, false
 	}
 	if snap, ok := toolProfileSnapshotFromContext(ctx); ok && snap.boundary == b && snap.profile.ID == profileID {
-		return snap.profile, true
+		return snap.profile, !snap.missing
 	}
 	if b.profileSource != nil {
 		if sid := SessionIDFromContext(ctx); sid != "" {
@@ -105,6 +105,15 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	prof.ReadGlobs = append([]string(nil), prof.ReadGlobs...)
 	prof.WriteGlobs = append([]string(nil), prof.WriteGlobs...)
 	return withToolProfileSnapshot(ctx, toolProfileSnapshot{boundary: b, profile: prof}), nil
+}
+
+// WithListingProfile pins both successful and missing profile lookups for one tool list.
+func (b *Boundary) WithListingProfile(ctx context.Context, profileID string) context.Context {
+	frozen, err := b.WithToolProfileSnapshot(ctx, profileID)
+	if err == nil {
+		return frozen
+	}
+	return withToolProfileSnapshot(ctx, toolProfileSnapshot{boundary: b, profile: ToolProfile{ID: profileID}, missing: true})
 }
 
 // NamedWriteGlobs returns the configured allow globs for a named scope.

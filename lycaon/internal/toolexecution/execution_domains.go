@@ -56,10 +56,11 @@ func (e *Executor) SetProgramEntry(tool string, retained func(map[string]any) bo
 
 // Metadata owns tool definitions and schema presentation.
 type Metadata struct {
-	policy       platform.PolicyEngine
-	registry     *tools.DefaultRegistry
-	toolSchemas  *toolschema.Config
-	schemaSource func(ctx context.Context, sessionID string) *toolschema.Config
+	policy         platform.PolicyEngine
+	registry       *tools.DefaultRegistry
+	toolSchemas    *toolschema.Config
+	schemaSource   func(ctx context.Context, sessionID string) *toolschema.Config
+	listingProfile func(context.Context, string) context.Context
 	// externalHidden withdraws the command schema's external selector copy.
 	externalHidden bool
 }
