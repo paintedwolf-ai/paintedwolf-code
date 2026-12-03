@@ -3,6 +3,7 @@ package pythonhttp
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"mime"
 	"sort"
 	"strings"
@@ -107,25 +108,8 @@ func (p *preparedHTTP) setBody(contentType string, body []byte) error {
 			return nil
 		}
 	case contentType == "application/x-www-form-urlencoded":
-		var fields []any
-		var found bool
-		pairs := strings.Split(string(body), "&")
-		for _, pair := range pairs {
-			rawName, rawValue, _ := strings.Cut(pair, "=")
-			name := secretmatch.DecodeURLText(rawName, true)
-			value := secretmatch.DecodeURLText(rawValue, true)
-			if secretmatch.ContainsReferenceToken(name) {
-				return outsideRequestSlot("form_name")
-			}
-			found = found || secretmatch.ContainsReferenceToken(value)
-			fields = append(fields, map[string]any{"name": name, "value": value})
-		}
-		if found {
-			p.args["body_form"] = fields
-			p.form = pairs
-			p.body = nil
-			return nil
-		}
+		return p.setForm(body)
+
 	case strings.HasPrefix(contentType, "text/") && utf8.Valid(body):
 		if secretmatch.ContainsReferenceToken(string(body)) {
 			p.args["body_text"] = string(body)
@@ -136,5 +120,37 @@ func (p *preparedHTTP) setBody(contentType string, body []byte) error {
 	if secretmatch.ContainsReferenceToken(string(body)) {
 		return outsideRequestSlot("body")
 	}
+	return nil
+}
+
+// maxReferenceFormPairs bounds the host-side field maps needed for substitution.
+// Ordinary forms retain their prepared bytes and use only the HTTP body limit.
+const maxReferenceFormPairs = 1024
+
+func (p *preparedHTTP) setForm(body []byte) error {
+	raw := string(body)
+	// A complete token cannot cross a literal form delimiter. Plus decodes
+	// to whitespace, which cannot appear inside the reference grammar.
+	if !secretmatch.ContainsReferenceToken(raw) && (!strings.Contains(raw, "%") ||
+		!secretmatch.ContainsReferenceToken(secretmatch.DecodeURLText(raw, false))) {
+		return nil
+	}
+	if strings.Count(raw, "&") >= maxReferenceFormPairs {
+		return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", BeforeEffect: true,
+			Data: map[string]any{"tool": "python", "reason": fmt.Sprintf("a form containing a managed reference supports at most %d pairs", maxReferenceFormPairs)}}
+	}
+	pairs := strings.Split(raw, "&")
+	fields := make([]any, 0, len(pairs))
+	for _, pair := range pairs {
+		rawName, rawValue, _ := strings.Cut(pair, "=")
+		name := secretmatch.DecodeURLText(rawName, true)
+		if secretmatch.ContainsReferenceToken(name) {
+			return outsideRequestSlot("form_name")
+		}
+		fields = append(fields, map[string]any{"name": name, "value": secretmatch.DecodeURLText(rawValue, true)})
+	}
+	p.args["body_form"] = fields
+	p.form = pairs
+	p.body = nil
 	return nil
 }
