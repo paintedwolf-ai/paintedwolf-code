@@ -134,10 +134,12 @@
     "test:wiring": {
       "named_selectors": {
         "portable-python-managed-secrets": {
-          "minimum_outcomes": 157,
+          "minimum_outcomes": 164,
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
+            "TestCommandCurlManagedDeliveryAcross307And308",
             "TestCommandCurlRefusesProtectedRedirect",
+            "TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall",
             "TestManagedRedirectRetainsValueFreeAdmissionHop",
             "TestNativeGuestAdmissionCountsSameOriginReplay",
             "TestNativeGuestBodyLimits",
@@ -173,10 +175,13 @@
             "TestPythonManagedRequestPlacements",
             "TestPythonNativeHTTPPortReview",
             "TestPythonNativeHTTPRedirects",
+            "TestPythonOrdinaryPreparedFormsAndJSONKeepWireBytes",
             "TestPythonPreparedBinaryRequestDoesNotEnterRecords",
+            "TestPythonPreparesMalformedPercentInRequestURL",
             "TestPythonRefusalsUseNativeSecretHistory",
             "TestPythonRefusesReferencesOutsideRequestSlots",
             "TestPythonResponseLifetimes",
+            "TestPythonRuntimePanicReleasesActionVerdict",
             "TestPythonSplitsAndScreensEchoesAcrossResponses",
             "TestPythonStreamThroughputLimitPlusOne",
             "TestPythonStrictFirstContactNamesTheInvokingTool",
