@@ -21,7 +21,7 @@ import (
 
 // The fixture serves the reviewed destination inside the proxy, without an
 // external connection. This exercises the public route on private CI subnets.
-func firstContactProxy(t *testing.T) *atomic.Int32 {
+func firstContactProxy(t *testing.T, expectOverride bool) *atomic.Int32 {
 	t.Helper()
 	isFixtureHost := func(host string) bool {
 		return host == "first.python.invalid" || host == "second.python.invalid" || host == "curl.python.invalid"
@@ -50,7 +50,11 @@ func firstContactProxy(t *testing.T) *atomic.Int32 {
 			return
 		}
 		defer func() { _ = request.Body.Close() }()
-		if request.Method != http.MethodGet || !isFixtureHost(request.Host) {
+		validHost := isFixtureHost(request.Host)
+		if expectOverride {
+			validHost = request.Host == "virtual.example"
+		}
+		if request.Method != http.MethodGet || !validHost {
 			t.Error("unexpected request in fixture tunnel")
 			return
 		}
@@ -72,7 +76,7 @@ func firstContactProxy(t *testing.T) *atomic.Int32 {
 	return hits
 }
 
-func firstContactReceiver(t *testing.T, observe func(*http.Request)) (*httptest.Server, *atomic.Int32) {
+func firstContactReceiver(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	addresses, err := net.InterfaceAddrs()
 	testutil.FailErr(t, "enumerate local addresses", err)
@@ -91,9 +95,6 @@ func firstContactReceiver(t *testing.T, observe func(*http.Request)) (*httptest.
 	}
 	requests := new(atomic.Int32)
 	receiver := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if observe != nil {
-			observe(r)
-		}
 		requests.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -108,7 +109,7 @@ func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
-	receiver, requests := firstContactReceiver(t, nil)
+	receiver, requests := firstContactReceiver(t)
 	const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
 	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{receiver.URL + "/first"}}}}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
@@ -127,7 +128,7 @@ func TestPythonStrictFirstContactOncePerCall(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
-	hits := firstContactProxy(t)
+	hits := firstContactProxy(t, false)
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	call := func(host string, want int32, answers ...string) {
 		t.Helper()
@@ -167,14 +168,11 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	testutil.FailErr(t, "set strict posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
-	receiver, hits := firstContactReceiver(t, func(r *http.Request) {
-		if r.Host != "virtual.example" {
-			t.Error("receiver did not see the reviewed Host override")
-		}
-	})
+	hits := firstContactProxy(t, true)
+	const endpoint = "http://first.python.invalid"
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
-	code := fmt.Sprintf("import requests\nrequests.get(%q, headers={'Host':'virtual.example'})", receiver.URL)
-	steps := []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -H 'Host: virtual.example' " + receiver.URL}}
+	code := fmt.Sprintf("import requests\nrequests.get(%q, headers={'Host':'virtual.example'})", endpoint)
+	steps := []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -H 'Host: virtual.example' " + endpoint}}
 	run.script.Steps = steps
 	cards := promptReviewingCards(t, session, "decline the route for Python and curl", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
 	res := lastPythonResponse(t, run)
@@ -183,7 +181,7 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 		t.Fatalf("declined route: Python stop=%v curl exit=%d stop=%s receiver requests=%d", res.Stop, curl.Status, curl.StopCode, hits.Load())
 	}
 	for _, card := range cards {
-		if !strings.Contains(cardText(t, card), receiver.Listener.Addr().(*net.TCPAddr).IP.String()) {
+		if !strings.Contains(cardText(t, card), "first.python.invalid") {
 			t.Fatal("decline card did not identify the reviewed receiver")
 		}
 	}
@@ -196,7 +194,7 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	allowed := &commandProgramSession{h: approved.h, session: approved.session, dir: approved.dir}
 	granted := promptReviewingCards(t, allowed, "approve the same requests", func(_ int, _ wire.CheckpointEvent) string { return "approve_current_action" })
 	if len(granted) == 0 || !lastPythonResponse(t, approved).CleanCompletion || allowed.outcome(t, "call-c").Status != 0 || hits.Load() != 2 {
-		t.Fatal("both approved requests must reach the reviewed route")
+		t.Fatalf("approved cards=%d python completed=%t curl status=%d receiver hits=%d", len(granted), lastPythonResponse(t, approved).CleanCompletion, allowed.outcome(t, "call-c").Status, hits.Load())
 	}
 
 }
