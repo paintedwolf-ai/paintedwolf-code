@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -103,11 +104,13 @@ func (f *listingFixture) compare(t *testing.T, ctx context.Context, sess *api.Se
 func TestSessionToolListProfileSnapshot(t *testing.T) {
 	h := newProgramHost(t)
 	h.h.Server.Admin.Settings.Power.SetEnabled(false)
-	s := h.programWithArgs(t, map[string]any{"command": "echo fresh"}, api.CreateSessionRequest{Mode: new(api.SessionModeAsk)}, "")
+	dir := t.TempDir()
 	mgr := h.h.Sessions.Manager
 	ctx := t.Context()
-	sess, err := mgr.Chats.Get(ctx, s.session)
-	testutil.FailErr(t, "load session", err)
+	sess, err := h.h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: new(api.SessionModeAsk)}, dir)
+	testutil.FailErr(t, "create Ask session", err)
+	h.models.use(sess.ID, programModel(map[string]any{"command": "echo fresh"}))
+	s := &commandProgramSession{h: h.h, dir: dir, project: sess.ProjectID, session: sess.ID}
 	f := newListingFixture(t, h, s.session)
 	ask := f.compare(t, ctx, sess, "coordinator")
 
@@ -121,6 +124,10 @@ func TestSessionToolListProfileSnapshot(t *testing.T) {
 		t.Fatalf("invocation read profile %d times", f.profileCalls)
 	}
 	f.boundary.checks = map[string]int{}
+	testutil.FailErr(t, "run command between the two listings", s.prompt(ctx))
+	if out := s.outcome(t, "program-1"); out.Status != 0 || strings.TrimSpace(out.Stdout) != "fresh" {
+		t.Fatalf("interleaved echo gave status %d with expected output %t", out.Status, strings.TrimSpace(out.Stdout) == "fresh")
+	}
 
 	sess, err = mgr.Chats.SetMode(ctx, s.session, api.SessionModeAgent)
 	testutil.FailErr(t, "upgrade session mode", err)
