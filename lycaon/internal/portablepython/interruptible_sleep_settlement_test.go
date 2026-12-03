@@ -30,6 +30,13 @@ func TestGuestSleepDeadlineDiscardsStagedWrite(t *testing.T) {
 			testutil.FailErr(t, "create service", err)
 			t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close(context.Background())) })
 			roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: root}}
+			// Compile the reference backend's metered module before starting the
+			// deadline. This test measures an interrupted write after guest entry.
+			warm, err := service.ExecuteTool(t.Context(), portablepython.ToolRequest{Mode: pythonruntime.ModeCode, Code: "pass", Roots: roots})
+			testutil.FailErr(t, "warm execution backend", err)
+			if !warm.CleanCompletion {
+				t.Fatal("backend warm-up failed")
+			}
 			const path = "interrupted.txt"
 			result, err := service.ExecuteTool(t.Context(), portablepython.ToolRequest{
 				Mode: pythonruntime.ModeCode, Code: "import time\nwith open('interrupted.txt','w') as out: out.write('pending')\ntime.sleep(30)",
@@ -45,14 +52,14 @@ func TestGuestSleepDeadlineDiscardsStagedWrite(t *testing.T) {
 			}
 			settled := result.Settlement
 			if settled == nil || settled.CleanCompletion || len(settled.Published) != 0 || len(settled.Discarded) != 1 || settled.Discarded[0].RelPath != path {
-				t.Fatal("interrupted write was not discarded")
+				t.Fatalf("interrupted write settlement: %+v", settled)
 			}
 			if _, err := os.Stat(filepath.Join(root, path)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("interrupted write reached the workspace")
 			}
 			rows, err := receipts.LoadExecutions()
 			testutil.FailErr(t, "read execution receipt", err)
-			if len(rows) != 1 || rows[0].ExecutionID != result.ExecutionID || rows[0].CleanCompletion || rows[0].Stop == nil || rows[0].Stop.Code != pythonruntime.StopCancelled {
+			if len(rows) != 2 || rows[1].ExecutionID != result.ExecutionID || rows[1].CleanCompletion || rows[1].Stop == nil || rows[1].Stop.Code != pythonruntime.StopCancelled {
 				t.Fatal("durable execution omitted interrupted settlement")
 			}
 			publications, err := receipts.LoadPublications(result.ExecutionID)
