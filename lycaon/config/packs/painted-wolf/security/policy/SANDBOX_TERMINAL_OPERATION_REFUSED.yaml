@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: SANDBOX_TERMINAL_OPERATION_REFUSED
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [terminal_open, terminal_send, terminal_read, terminal_snapshot, terminal_close]
+requires_facts: [paintedwolf.command_external_reachable, paintedwolf.confine_applied, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.unsandboxed_refusals]
+when: >-
+  paintedwolf.confine_applied && (size(paintedwolf.unsandboxed_refusals) > 0 || size(paintedwolf.ordinary_write_grants) > 0)
+effect: warn
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:sandbox
+message: the terminal encountered a sandbox refusal
+what: 'The terminal encountered a sandbox refusal.{% if paintedwolf.unsandboxed_refusals %} Refused operations: {{ paintedwolf.unsandboxed_refusals }}.{% endif %}{% if paintedwolf.ordinary_write_grants %} Requestable write roots: {{ paintedwolf.ordinary_write_grants }}.{% endif %}'
+cause: ''
+why: ''
+fix: 'Check whether the operation inside the terminal finished.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: held_shell_build_failure
+    vars:
+      tool: terminal_read
+      command_external_reachable: true
+      unsandboxed_refusals: ["system-fsctl (build)"]
+  - id: terminal_only
+    vars:
+      tool: terminal_snapshot
+      unsandboxed_refusals: ["system-fsctl (build)"]

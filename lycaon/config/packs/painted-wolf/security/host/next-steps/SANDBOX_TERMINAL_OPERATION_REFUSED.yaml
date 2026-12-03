@@ -1,0 +1,4 @@
+steps:
+  - when: "paintedwolf.command_external_reachable"
+    tool: command
+    say: "If the operation failed and is still needed, use {% if load %}{{ load }}, then {% endif %}{{ call }} for only the failed step in the same directory. Follow its capability diagnostic."
