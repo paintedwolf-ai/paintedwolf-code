@@ -34,6 +34,19 @@ type requestBody struct {
 	contentType string
 }
 
+// SafeArgumentReason returns host-authored validation text suitable for a
+// terminal record. Other validation messages can include request operands.
+func SafeArgumentReason(reason string) string {
+	switch reason {
+	case "GET requests cannot carry a body; set an explicit body-capable method",
+		"HEAD requests cannot carry a body; set an explicit body-capable method",
+		"GET requests cannot carry a body", "HEAD requests cannot carry a body",
+		fmt.Sprintf("request body exceeds %d bytes", maxRequestBody):
+		return reason
+	}
+	return "The prepared request failed native HTTP argument validation"
+}
+
 func parseHeaders(raw any) ([]outboundhttp.Header, error) {
 	if raw == nil {
 		return nil, nil

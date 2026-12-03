@@ -127,7 +127,7 @@ func (s *fileStage) Abandon(context.Context) error { return nil }
 
 func TestManagedPytestPortAndHeaderRefusals(t *testing.T) {
 	for _, stop := range []command.PythonExecutionResponse{
-		{StopCode: "SANDBOX_LOOPBACK_CONNECT_DENIED", Port: 7413},
+		{StopCode: "SANDBOX_TRY_LOOPBACK_CONNECT", Port: 7413},
 		{StopCode: "HTTP_REQUEST_HEADER_CONTROLLED", ControlledHeader: "Upgrade"},
 	} {
 		t.Run(stop.StopCode, func(t *testing.T) {
