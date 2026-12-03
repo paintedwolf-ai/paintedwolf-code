@@ -134,6 +134,19 @@ func NewStopLatch(cancel context.CancelFunc) *StopLatch {
 	}
 }
 
+func waitGuestSleep(ctx context.Context, latch *StopLatch, duration time.Duration) {
+	if duration <= 0 {
+		return
+	}
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		latch.Trigger(TerminalStop{Code: StopCancelled, Reason: ctx.Err().Error()})
+	}
+}
+
 // RegisterSealer registers a callback invoked synchronously when the latch
 // trips. If the latch has already tripped, fn is invoked immediately.
 func (l *StopLatch) RegisterSealer(fn func()) {

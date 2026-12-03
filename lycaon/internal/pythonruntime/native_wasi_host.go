@@ -257,7 +257,7 @@ func (h *nativeWASIHost) dispatch(mem []byte, opID uint32, args []uint64) (actio
 	case wasiOpSchedYield:
 		return wasiActionContinue, wasiErrnoSuccess
 	case wasiOpPollOneoff:
-		return wasiActionContinue, h.handlePollOneoff(mem, args)
+		return h.postCheck(h.handlePollOneoff(mem, args))
 
 	case wasiOpFdPrestatGet:
 		return wasiActionContinue, h.handleFdPrestatGet(mem, args)
@@ -546,14 +546,7 @@ func (h *nativeWASIHost) handlePollOneoff(mem []byte, args []uint64) uint32 {
 			}
 		}
 	}
-	if maxSleep > 0 {
-		timer := time.NewTimer(maxSleep)
-		select {
-		case <-timer.C:
-		case <-h.ctx.Done():
-			timer.Stop()
-		}
-	}
+	waitGuestSleep(h.ctx, h.latch, maxSleep)
 	if !putU32(mem, neventsPtr, nsub) {
 		return wasiErrnoFault
 	}
