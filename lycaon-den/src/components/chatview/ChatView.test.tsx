@@ -3,7 +3,7 @@ import { createLycaonClient } from "../../api/client-impl.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { sendDraft, typeDraft } from "../../test/composer-view-fixture.tsx";
+import { pressComposerKey, sendDraft, typeDraft } from "../../test/composer-view-fixture.tsx";
 import { ChatView } from "./ChatView.tsx";
 import { ChatTabChromeProvider } from "../../chat/composer/chat-tab-chrome.tsx";
 import { chatTabRailBindings, chatTabRailSessionId } from "../../chat/composer/chat-tab-rail-bindings.ts";
@@ -331,6 +331,36 @@ describe("ChatView composer", () => {
 
     await sendDraft(composer(), "main");
     expect(resolveWorkflowFeedback).toHaveBeenCalledWith("run-1", "ask-phase", expect.anything());
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "sends an ordinary composer answer when the protected field is empty", filled: false },
+    { name: "submits only the filled protected field and keeps the composer draft", filled: true },
+  ])("$name", async ({ filled }) => {
+    const resolveWorkflowFeedback = vi.fn(async () => ({}));
+    const resolveWorkflowSecret = vi.fn(async () => ({}));
+    const { composer, onSend, setWorkflows } = mountChat({ client: { resolveWorkflowFeedback, resolveWorkflowSecret } });
+    setWorkflows({ active: workflowRun({
+      phase_id: "ask-secure", prompt: "Provide access", response_type: "secret",
+      secret: { name: "Access", scope: "chat" },
+    }) });
+    const field = await screen.findByLabelText("Access");
+    const ordinary = "Use public data instead.";
+    if (filled) fireEvent.input(field, { target: { value: crypto.randomUUID() } });
+    typeDraft(composer(), ordinary);
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    if (filled) {
+      await waitFor(() => expect(resolveWorkflowSecret.mock.calls.length).toBe(1));
+      expect(resolveWorkflowFeedback.mock.calls.length).toBe(0);
+      expect(composer().value).toBe(ordinary);
+    } else {
+      await waitFor(() => expect(resolveWorkflowFeedback).toHaveBeenCalledWith("run-1", "ask-secure", {
+        expected_revision: 3, response: ordinary, secrets: undefined,
+      }));
+      expect(resolveWorkflowSecret.mock.calls.length).toBe(0);
+      await waitFor(() => expect(composer().value).toBe(""));
+    }
     expect(onSend).not.toHaveBeenCalled();
   });
 

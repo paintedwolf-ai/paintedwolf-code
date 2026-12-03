@@ -18,7 +18,7 @@ export function askUserComposerPlaceholder(meta: {
   response_type?: string;
   options?: string[];
 }): string {
-	if (meta.response_type === "secret") return "Enter the secret in the protected field above…";
+	if (meta.response_type === "secret") return "Reply without sharing a secret…";
   const options = meta.options ?? [];
   if ((meta.response_type ?? "text") === "text" || options.length === 0) {
     return "Type your answer…";

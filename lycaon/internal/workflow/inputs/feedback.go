@@ -107,11 +107,12 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 			if err := runstate.ValidateCoordinatorAskForResolution(run, pending, phaseID); err != nil {
 				return nil, false, err
 			}
-			if pending.ResponseType != workflowdef.FeedbackResponseText {
+			if pending.ResponseType != workflowdef.FeedbackResponseText && pending.ResponseType != workflowdef.FeedbackResponseSecret {
 				return nil, false, fmt.Errorf("%w: %q", runstate.ErrNotChoicePhase, phaseID)
 			}
-			ask, isToolAsk = pending, true
+			isToolAsk = true
 			pending.State = runstate.CoordinatorAskAnswered
+			pending.ResponseType = workflowdef.FeedbackResponseText
 			pending.Response = response
 			pending.ResolvedBy, pending.ResolvedByPersonID = "user", answererID
 			now := time.Now().UTC()

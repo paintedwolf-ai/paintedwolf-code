@@ -181,8 +181,10 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     if (pending) {
       // The draft survives while the question dock mounts.
       if (!askDockSubmit) return false;
-      if (!(await askDockSubmit(payload.text ?? "", payload.secrets))) return false;
+      const result = await askDockSubmit(payload.text ?? "", payload.secrets);
+      if (!result) return false;
       viewport.resumeFollowing();
+      if (result === "keep-draft") return false;
       return;
     }
 
