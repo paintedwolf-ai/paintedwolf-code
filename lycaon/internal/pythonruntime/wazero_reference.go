@@ -385,17 +385,7 @@ func (r *WazeroRuntime) buildModuleConfig(
 		WithNanotime(func() int64 {
 			return r.clock.MonotonicNanos()
 		}, wasiClockResolution(r.clock.MonotonicResolutionNanos())).
-		WithNanosleep(func(ns int64) {
-			if ns <= 0 {
-				return
-			}
-			timer := time.NewTimer(time.Duration(ns))
-			defer timer.Stop()
-			select {
-			case <-timer.C:
-			case <-execCtx.Done():
-			}
-		})
+		WithNanosleep(func(ns int64) { waitGuestNanosleep(execCtx, latch, ns) })
 
 	if inv.Stdin != nil {
 		cfg = cfg.WithStdin(inv.Stdin)
@@ -451,6 +441,19 @@ func (r *WazeroRuntime) buildModuleConfig(
 		}
 	}
 	return cfg.WithFSConfig(fsCfg), wsFS
+}
+
+func waitGuestNanosleep(ctx context.Context, latch *StopLatch, ns int64) {
+	if ns <= 0 {
+		return
+	}
+	timer := time.NewTimer(time.Duration(ns))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		latch.Trigger(TerminalStop{Code: StopCancelled, Reason: ctx.Err().Error()})
+	}
 }
 
 func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatch, runErr error, res *ExecutionResult) {

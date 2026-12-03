@@ -1,0 +1,53 @@
+package pythonruntime
+
+import (
+	"context"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestWazeroGuestSleepSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sleep  time.Duration
+		first  StopCode
+		expect StopCode
+	}{
+		{"ordinary wake", time.Millisecond, "", ""},
+		{"expired sleep", 30 * time.Second, "", StopCancelled},
+		{"existing stop", 30 * time.Second, StopEffectNotAllowed, StopEffectNotAllowed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
+				defer cancel()
+				latch := NewStopLatch(cancel)
+				if tc.first != "" {
+					latch.Trigger(TerminalStop{Code: tc.first, Reason: "first stop"})
+				}
+				returned := make(chan struct{})
+				go func() {
+					waitGuestNanosleep(ctx, latch, int64(tc.sleep))
+					close(returned)
+				}()
+				<-returned
+				var result ExecutionResult
+				new(WazeroRuntime).classifyOutcome(ctx, latch, nil, &result)
+				workspace := new(stubWorkspaceAdapter)
+				settlePythonWorkspace(ctx, workspace, &result, latch)
+				wantClean := tc.expect == ""
+				if !workspace.settled || workspace.settledClean != wantClean || result.CleanCompletion != wantClean {
+					t.Fatalf("sleep settled=%t workspace_clean=%t clean_completion=%t", workspace.settled, workspace.settledClean, result.CleanCompletion)
+				}
+				if tc.expect == "" {
+					if result.Stop != nil {
+						t.Fatal("ordinary sleep produced a terminal stop")
+					}
+				} else if result.Stop == nil || result.Stop.Code != tc.expect {
+					t.Fatalf("expected terminal stop %s", tc.expect)
+				}
+			})
+		})
+	}
+}
