@@ -26,7 +26,7 @@ func TestPythonResponseLifetimes(t *testing.T) {
 		{"stream progresses", "assert list(requests.get(url,timeout=2,stream=True).iter_lines())==[b'ok']*10", 2 * time.Second, 500 * time.Millisecond, 10},
 		{"buffer progresses", "assert requests.get(url,timeout=2).text=='ok\\n'*10", 2 * time.Second, 500 * time.Millisecond, 10},
 		{"default stream beyond 30 seconds", "assert list(requests.get(url,stream=True).iter_lines())==[b'ok']*18", outboundhttp.DefaultTimeout, 2 * time.Second, 18},
-		{"close", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'; r.close(); assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code==204", 0, 0, 1},
+		{"close", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'; assert requests.get(url.partition('?')[0]+'/status').status_code==409; r.close(); assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code==204", 0, 0, 1},
 		{"abandon", "r=requests.get(url,stream=True); assert r.raw.read(3)==b'ok\\n'", 0, 0, 1},
 		{"idle timeout", "", 2 * time.Second, 0, 0},
 		{"coded idle timeout", "", 2 * time.Second, 0, 0},
@@ -40,6 +40,15 @@ func TestPythonResponseLifetimes(t *testing.T) {
 			}
 			closed := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/status") {
+					select {
+					case <-closed:
+						w.WriteHeader(http.StatusNoContent)
+					default:
+						w.WriteHeader(http.StatusConflict)
+					}
+					return
+				}
 				if strings.HasSuffix(r.URL.Path, "/ack") {
 					select {
 					case <-closed:

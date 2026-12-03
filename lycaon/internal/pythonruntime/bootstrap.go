@@ -185,6 +185,11 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
                     data.extend(chunk)
                 return bytes(data)
 
+            def __del__(self):
+                # Abandoned responses belong to the host until run teardown.
+                # IOBase's default finalizer would report an explicit close.
+                super().close()
+
             def close(self):
                 if not self.closed:
                     try:

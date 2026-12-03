@@ -187,8 +187,18 @@ func TestNativeGuestTimeoutAndClose(t *testing.T) {
 			resp := runStreamingScript(t, svc, server, code, 0, 0)
 			testutil.AwaitClosed(t, "receiver observes close", closed)
 			records := resp.AdmissionEvidence.HTTPRecords()
-			if len(records) != 1 || (action == "close" && (!records[0].ClosedByGuest || records[0].PartialFailure || records[0].Error != "")) || records[0].BodyComplete || records[0].BytesReceived != 1 {
+			if len(records) != 1 || records[0].ClosedByGuest != (action == "close") || records[0].BodyComplete || records[0].BytesReceived != 1 {
 				t.Fatal("unfinished response recorded incorrectly")
+			}
+			if action == "close" {
+				if records[0].PartialFailure || records[0].Error != "" {
+					t.Fatal("explicitly closed stream recorded as a failure")
+				}
+				for _, adm := range resp.AdmissionEvidence.Admissions() {
+					if adm.OperationID == records[0].OperationID && (adm.Outcome == nil || !adm.Outcome.Succeeded || adm.Outcome.BytesTransferred != 1) {
+						t.Fatal("explicit close did not settle the admission successfully")
+					}
+				}
 			}
 		})
 	}
