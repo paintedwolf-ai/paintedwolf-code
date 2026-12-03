@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,6 +105,9 @@ func TestActivatablePowerProviderIsDiscoveredWithoutStartingAndAcquiredOnDemand(
 	if _, err := linuxbus.DiscoverName(t.Context(), bus, linuxbus.Login1Name); !errors.Is(err, dbus.ErrClosed) {
 		t.Fatalf("disconnected discovery = %v", err)
 	}
+	if _, err := linuxbus.DiscoverName(ctx, bus, linuxbus.Login1Name); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled discovery on disconnected bus = %v", err)
+	}
 }
 
 type deniedLogind struct{}
@@ -151,6 +155,7 @@ func TestPowerReasonsFollowStructuredNativeErrors(t *testing.T) {
 		{dbus.Error{Name: "org.freedesktop.DBus.Error.NameHasNoOwner"}, ReasonDisconnected},
 		{dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"}, ReasonDisconnected},
 		{dbus.ErrClosed, ReasonDisconnected},
+		{net.ErrClosed, ReasonDisconnected},
 		{context.Canceled, ReasonCanceled},
 		{errors.New("AccessDenied in diagnostic text"), ReasonQueryFailed},
 	} {

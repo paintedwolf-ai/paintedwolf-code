@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"math"
+	"net"
 	"os"
 	"sync"
 	"time"
@@ -185,7 +186,7 @@ func reasonFor(candidate provider, err error) ProviderReason {
 	case "org.freedesktop.DBus.Error.Disconnected", "org.freedesktop.DBus.Error.NameHasNoOwner", "org.freedesktop.DBus.Error.ServiceUnknown":
 		code = ReasonDisconnected
 	}
-	if errors.Is(err, dbus.ErrClosed) {
+	if errors.Is(err, dbus.ErrClosed) || errors.Is(err, net.ErrClosed) {
 		code = ReasonDisconnected
 	} else if errors.Is(err, context.Canceled) {
 		code = ReasonCanceled
