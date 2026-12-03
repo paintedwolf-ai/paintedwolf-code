@@ -63,8 +63,8 @@ func pytestNativeOperation(spec toolcontract.CommandSpecification, runner Python
 				Review: review,
 				Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					return runManagedPython(ctx, spec.Name, runner, frame, tc, mode == "read-only", request, streams, func(req *PythonExecutionRequest) error {
-						req.Mode = pythonruntime.ModeModule
-						req.Module = "pytest"
+						req.Mode = pythonruntime.ModeCLI
+						req.CLI = "pytest"
 						req.Args = args
 						return nil
 					})

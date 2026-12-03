@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -447,5 +449,75 @@ func TestHostDocumentStoreFailsClosedWithoutMutationDoor(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(rootDir, "blocked.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("blocked.txt should not exist on disk when MutationDoor is nil, statErr=%v", statErr)
+	}
+}
+
+func TestHostDocumentStoreListDirSymlinks(t *testing.T) {
+	rootDir := t.TempDir()
+	outsideDir := t.TempDir()
+	outsideTarget := filepath.Join(outsideDir, "outside.txt")
+	testutil.FailErr(t, "write outside target", os.WriteFile(outsideTarget, []byte("outside"), 0o644))
+	testutil.FailErr(t, "write readable source", os.WriteFile(filepath.Join(rootDir, "source.txt"), []byte("ok"), 0o644))
+	testutil.FailErr(t, "write private source", os.WriteFile(filepath.Join(rootDir, "private.txt"), []byte("secret"), 0o644))
+	testutil.FailErr(t, "symlink readable", os.Symlink("source.txt", filepath.Join(rootDir, "good-link.txt")))
+	testutil.FailErr(t, "symlink unadmitted target", os.Symlink("private.txt", filepath.Join(rootDir, "private-link.txt")))
+	testutil.FailErr(t, "symlink excluded name", os.Symlink("source.txt", filepath.Join(rootDir, "unlisted-link.txt")))
+	testutil.FailErr(t, "symlink dangling admitted target", os.Symlink("admitted-missing.txt", filepath.Join(rootDir, "admitted-dangling.txt")))
+	testutil.FailErr(t, "symlink dangling unadmitted target", os.Symlink("missing.txt", filepath.Join(rootDir, "dangling.txt")))
+	testutil.FailErr(t, "symlink outside root", os.Symlink(outsideTarget, filepath.Join(rootDir, "outside-link.txt")))
+
+	allowed := map[string]bool{
+		"":                      true,
+		"source.txt":            true,
+		"good-link.txt":         true,
+		"private-link.txt":      true,
+		"admitted-dangling.txt": true,
+		"admitted-missing.txt":  true,
+		"dangling.txt":          true,
+		"outside-link.txt":      true,
+	}
+	listNames := func(cfg HostRootConfig) []string {
+		t.Helper()
+		store := NewHostDocumentStore([]HostRootConfig{cfg}, nil, nil)
+		entries, errno := store.ListDir(t.Context(), pythonruntime.CanonicalTarget{RootID: "root"})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("ListDir errno = %s, want success", errno)
+		}
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name)
+		}
+		return names
+	}
+
+	scopedNames := listNames(HostRootConfig{
+		ID:  "root",
+		Dir: rootDir,
+		AdmitListLink: func(rel string) error {
+			if !allowed[rel] {
+				return fs.ErrPermission
+			}
+			return nil
+		},
+		AdmitPath: func(_ context.Context, rel string, _, _ bool) error {
+			if rel == "private-link.txt" || !allowed[rel] {
+				return fs.ErrPermission
+			}
+			return nil
+		},
+	})
+	wantScoped := []string{"good-link.txt", "source.txt"}
+	if !slices.Equal(scopedNames, wantScoped) {
+		t.Fatalf("scoped ListDir = %v, want %v", scopedNames, wantScoped)
+	}
+
+	unscopedNames := listNames(HostRootConfig{
+		ID:  "root",
+		Dir: rootDir,
+	})
+	for _, want := range []string{"admitted-dangling.txt", "dangling.txt", "good-link.txt", "source.txt"} {
+		if !slices.Contains(unscopedNames, want) {
+			t.Fatalf("unscoped ListDir = %v, expected %q to remain visible", unscopedNames, want)
+		}
 	}
 }

@@ -224,7 +224,7 @@ func TestManagedPytestAndMarkdownItDispatchAndProjectPytestPreserved(t *testing.
 					Stdout:   "<h1>" + strings.TrimSpace(string(body)) + "</h1>\n",
 				}, nil
 			}
-			if req.Mode == pythonruntime.ModeModule && req.Module == "pytest" {
+			if req.Mode == pythonruntime.ModeCLI && req.CLI == "pytest" {
 				return command.PythonExecutionResponse{
 					ExitCode: 0,
 					Stdout:   "portable-pytest:" + strings.Join(req.Args, " ") + "\n",
