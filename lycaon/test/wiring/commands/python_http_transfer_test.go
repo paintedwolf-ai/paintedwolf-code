@@ -150,6 +150,19 @@ func TestPythonHTTPRequestBodyRefusalParity(t *testing.T) {
 			if res.Stop == nil || res.Stop.Code != "TOOL_ARGS_INVALID" || res.Stop.Reason != reason {
 				t.Errorf("Python stop=%v, want %q", res.Stop, reason)
 			}
+			messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
+			testutil.FailErr(t, "load Python refusal feedback", err)
+			for _, m := range messages {
+				if m.ToolResult == nil || m.ToolResult.ToolCallID != "call-c" {
+					continue
+				}
+				for _, f := range m.ToolResult.Feedback {
+					if f.Code == "TOOL_ARGS_INVALID" && f.Details["tool"] == "python" && f.Details["rejection_reason"] == reason {
+						return
+					}
+				}
+			}
+			t.Error("Python refusal feedback did not name python and its body constraint")
 		})
 	}
 }
