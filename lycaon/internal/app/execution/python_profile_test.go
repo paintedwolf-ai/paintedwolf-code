@@ -124,7 +124,7 @@ func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
 			for _, card := range pending {
 				plan := card.ToolApproval.Plan
 				if plan.Subject.Kind != wire.ApprovalSubjectKindLoopbackConnect || plan.Presentation.Tool != "python" || len(plan.Subject.Targets) != 1 {
-					t.Fatal("local connect card lost its Python entry or single target")
+					t.Fatalf("local connect card kind=%q tool=%q targets=%d", plan.Subject.Kind, plan.Presentation.Tool, len(plan.Subject.Targets))
 				}
 				reviewed = append(reviewed, fmt.Sprint(plan.Subject.Targets[0].Details["connect_ports"]))
 				_, err = checkpoints.Authority.ResolveApprovalOption(owner, tc.Identity.SessionID, card.ID, "approve_loopback_connect_once")
