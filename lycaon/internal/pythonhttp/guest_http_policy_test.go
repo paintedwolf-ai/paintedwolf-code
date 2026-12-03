@@ -2,11 +2,15 @@ package pythonhttp_test
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -103,5 +107,38 @@ func TestGuestHTTPChildEgressLifetimeAndProfile(t *testing.T) {
 	var read pythonhttp.GuestHTTPStreamChunk
 	if err != nil || json.Unmarshal(chunk, &read) != nil || read.DataBase64 == "" || latch.Stopped() {
 		t.Fatal("finishing the second exchange affected the first")
+	}
+}
+
+func TestGuestHTTPScreenerErrorStopsBeforeDispatch(t *testing.T) {
+	var hits atomic.Int32
+	receiver := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer receiver.Close()
+	authority := pyhttpfixture.Authority(t, receiver)
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("x", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	matcher.SetFingerprinter(fp)
+	authority.Deps.SecretMatcher = matcher
+	var asks atomic.Int32
+	authority.Deps.SecretAsk = func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+		asks.Add(1)
+		return secretmatch.Resolution{}, errors.New("screen unavailable")
+	}
+	latch := pythonruntime.NewStopLatch(nil)
+	adapter := pythonhttp.NewGuestHTTPAdapter(authority, "execution", "call", admissionResult{decision: pythonruntime.OperationDecision{Kind: pythonruntime.DecisionAllow}}, pythonadmission.NewMemoryEvidenceStore(), latch)
+	defer adapter.CloseAll()
+	raw, err := json.Marshal(pythonhttp.GuestHTTPRequest{Method: "GET", URL: receiver.URL, Headers: map[string]string{"X-Subscription-Token": (rand.Text() + rand.Text())[:32]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = adapter.HandleJSON(t.Context(), raw)
+	if stop := latch.Stop(); stop == nil || stop.Code != toolrejection.OutboundSecretScreenFailedCode || asks.Load() != 1 || hits.Load() != 0 {
+		t.Fatalf("screen stop=%v asks=%d dispatches=%d", stop, asks.Load(), hits.Load())
 	}
 }

@@ -352,17 +352,7 @@ func sendFailure(ctx context.Context, err error, resp outboundhttp.Response, coo
 	if output != nil {
 		rejection.Data, _ = output.fact(rejection.Data).(map[string]any)
 	}
-	var redirect *outboundhttp.RedirectError
-	var routeRefused *egressgate.HostDeniedError
-	var destinationRefused *egress.DestinationDeniedError
-	var dnsFailure *net.DNSError
-	if (errors.As(err, &redirect) && redirect.ProtectedLocation) || (toolrejection.AsToolReject(err) != nil && hopRefusalCode(rejection.Code)) || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
-		return &HopRefusal{Reject: rejection, Cause: err}
-	}
-	if toolrejection.AsToolReject(err) != nil {
-		return err
-	}
-	return &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
+	return classifySendFailure(err, rejection, resp)
 }
 
 func afterResponse(resp outboundhttp.Response, err error) error {
@@ -401,7 +391,7 @@ func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 		return requestSpec{}, err
 	}
 	if (prepared != nil || hasRequestBody(args)) && (method == "GET" || method == "HEAD") {
-		return requestSpec{}, fmt.Errorf("%s requests cannot carry a body; set an explicit body-capable method", method)
+		return requestSpec{}, toolrejection.BodyNotAllowed(method)
 	}
 	if body.contentType != "" && !hasHeader(headers, "content-type") {
 		headers = append(headers, outboundhttp.Header{Name: "Content-Type", Value: body.contentType})
@@ -465,7 +455,12 @@ func send(
 	}
 	// A socket request reaches only the reviewed socket; its URL host names
 	// no network destination for the egress gate to judge.
-	req.BeforeHopRequest = func(hopCtx context.Context, hop outboundhttp.HopRequest) error {
+	req.BeforeHopRequest = func(hopCtx context.Context, hop outboundhttp.HopRequest) (err error) {
+		defer func() {
+			if err != nil {
+				err = &hopAdmissionFailure{cause: err}
+			}
+		}()
 		if spec.socket == "" {
 			if reject := checkHopLoopbackAuthority(hop.URL, spec.resolve, allowAddress); reject != nil {
 				return reject
@@ -858,6 +853,26 @@ func declaredDirectIPMatch(raw string, addr netip.Addr, port uint16) (matched bo
 	return false, false
 }
 
+type hopAdmissionFailure struct{ cause error }
+
+func (e *hopAdmissionFailure) Error() string { return e.cause.Error() }
+func (e *hopAdmissionFailure) Unwrap() error { return e.cause }
+
+func classifySendFailure(err error, rejection *toolrejection.ToolReject, resp outboundhttp.Response) error {
+	var redirect *outboundhttp.RedirectError
+	var routeRefused *egressgate.HostDeniedError
+	var destinationRefused *egress.DestinationDeniedError
+	var dnsFailure *net.DNSError
+	if (errors.As(err, &redirect) && redirect.ProtectedLocation) || (toolrejection.AsToolReject(err) != nil && hopRefusalCode(rejection.Code)) || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
+		return &HopRefusal{Reject: rejection, Cause: err}
+	}
+	var admission *hopAdmissionFailure
+	if errors.As(err, &admission) || toolrejection.AsToolReject(err) != nil {
+		return err
+	}
+	return &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
+}
+
 func hopRefusalCode(code string) bool {
 	switch code {
 	case "HTTP_REQUEST_HOST_DENIED", isolation.CodeTryLoopbackConnect, CookieJarFailedCode, TokenJarFailedCode, CookieNotHeldCode, toolrejection.OutboundSecretDeniedCode, toolrejection.OutboundSecretScreenFailedCode:
@@ -868,6 +883,10 @@ func hopRefusalCode(code string) bool {
 }
 
 func invalid(err error) *toolrejection.ToolReject {
+	var body *toolrejection.HTTPBodyError
+	if errors.As(err, &body) {
+		return body.Reject("http_request")
+	}
 	var request *outboundhttp.RequestInvalidError
 	if errors.As(err, &request) && request.ControlledHeader != "" {
 		return toolrejection.RefuseControlledHeader(request.ControlledHeader)

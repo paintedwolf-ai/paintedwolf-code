@@ -3,7 +3,6 @@ package pythonhttp
 import (
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"mime"
 	"sort"
 	"strings"
@@ -32,7 +31,7 @@ func urlHoldsReference(raw string) bool {
 
 func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
 	if r.OversizedBody {
-		return preparedHTTP{}, &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", BeforeEffect: true, Data: map[string]any{"reason": fmt.Sprintf("request body exceeds %d bytes", limits.HTTPRequestBodyBytes), "tool": "python"}}
+		return preparedHTTP{}, toolrejection.BodyTooLarge(limits.HTTPRequestBodyBytes).Reject("python")
 	}
 	if urlHoldsReference(r.URL) {
 		return preparedHTTP{}, outsideRequestSlot("url")
