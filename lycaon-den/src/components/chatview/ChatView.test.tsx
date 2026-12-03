@@ -3,7 +3,7 @@ import { createLycaonClient } from "../../api/client-impl.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { sendDraft, typeDraft } from "../../test/composer-view-fixture.tsx";
+import { pressComposerKey, sendDraft, typeDraft } from "../../test/composer-view-fixture.tsx";
 import { ChatView } from "./ChatView.tsx";
 import { ChatTabChromeProvider } from "../../chat/composer/chat-tab-chrome.tsx";
 import { chatTabRailBindings, chatTabRailSessionId } from "../../chat/composer/chat-tab-rail-bindings.ts";
@@ -345,7 +345,8 @@ describe("ChatView composer", () => {
     const field = await screen.findByLabelText("Access");
     const ordinary = "Use public data instead.";
     if (filled) fireEvent.input(field, { target: { value: crypto.randomUUID() } });
-    await sendDraft(composer(), ordinary);
+    typeDraft(composer(), ordinary);
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
     if (filled) {
       await waitFor(() => expect(resolveWorkflowSecret.mock.calls.length).toBe(1));
       expect(resolveWorkflowFeedback.mock.calls.length).toBe(0);
