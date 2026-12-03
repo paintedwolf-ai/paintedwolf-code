@@ -114,6 +114,10 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		reservationID = req.ToolCallID
 	}
 	begin, existing := req.Gate.Begin(req.InvokingSessionID, req.Key, reservationID)
+	if begin == approvalstate.SandboxAskJoin && !checkpointPending(ctx, req.Checkpoints, existing) {
+		req.Gate.Finish(req.InvokingSessionID, req.Key)
+		begin, existing = req.Gate.Begin(req.InvokingSessionID, req.Key, reservationID)
+	}
 	switch begin {
 	case approvalstate.SandboxAskSkipToolCall:
 		recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCauseDuplicateToolCall)
@@ -146,6 +150,15 @@ func (req sandboxAskRequest) checkpoint(card sandboxAskCard) hitl.CheckpointRequ
 		ProposedAction: &card.Action, ApprovalPlan: card.Plan, Decision: card.Decision,
 		ApprovalMatches: card.ApprovalMatches, ReviewKeys: keys,
 	}
+}
+
+// checkpointPending reports whether checkpointID is still open for a decision.
+func checkpointPending(ctx context.Context, checkpoints hitl.CheckpointManager, checkpointID string) bool {
+	if checkpoints == nil || strings.TrimSpace(checkpointID) == "" {
+		return false
+	}
+	resp, err := checkpoints.PollCheckpoint(ctx, checkpointID)
+	return err == nil && resp != nil && resp.Status == hitl.DecisionStatusPending
 }
 
 // settleSandboxAsk clears the guard only for the minting request.

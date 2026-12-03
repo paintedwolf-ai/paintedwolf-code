@@ -12,14 +12,18 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -646,4 +650,284 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+type controllablePendingCheckpoints struct {
+	cannedWriteRootCheckpoints
+	mu       sync.Mutex
+	requests []hitl.CheckpointRequest
+	states   map[string]*hitl.CheckpointResponse
+}
+
+func newControllablePendingCheckpoints() *controllablePendingCheckpoints {
+	return &controllablePendingCheckpoints{states: make(map[string]*hitl.CheckpointResponse)}
+}
+
+func (c *controllablePendingCheckpoints) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.requests = append(c.requests, req)
+	id := fmt.Sprintf("cp-%d", len(c.requests))
+	resp := &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusPending}
+	c.states[id] = resp
+	return resp, nil
+}
+
+func (c *controllablePendingCheckpoints) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if resp, ok := c.states[checkpointID]; ok {
+		cp := *resp
+		return &cp, nil
+	}
+	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusRejected}, nil
+}
+
+func (c *controllablePendingCheckpoints) resolve(checkpointID string, resp *hitl.CheckpointResponse) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cp := *resp
+	cp.CheckpointID = checkpointID
+	c.states[checkpointID] = &cp
+}
+
+func (c *controllablePendingCheckpoints) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.requests)
+}
+
+func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
+	newBroker := func(t *testing.T) (*WriteRootCheckpointBroker, *controllablePendingCheckpoints, string, string) {
+		t.Helper()
+		cp := newControllablePendingCheckpoints()
+		rt := approvalstate.NewSandboxPathGrantRuntime()
+		projectDir, err := filepath.EvalSymlinks(t.TempDir())
+		testutil.FailErr(t, "resolve project dir", err)
+		outsideDir, err := filepath.EvalSymlinks(t.TempDir())
+		testutil.FailErr(t, "resolve outside dir", err)
+		return &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt}, cp, projectDir, outsideDir
+	}
+
+	t.Run("equivalent_write_root_approved", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
+		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+			},
+			ActionID: "action-1",
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
+				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+					Recovery: confine.RecoverWriteRoot, Target: filePath, Count: 1,
+				}}},
+			},
+		})
+		if cp.count() != 1 {
+			t.Fatalf("after ReviewPathRefusals: checkpoints = %d, want 1", cp.count())
+		}
+		done := make(chan command.SandboxWriteRootResult, 1)
+		go func() {
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+				ProposedWriteRoot: outsideDir,
+			})
+			if err != nil {
+				t.Errorf("Authorize error: %v", err)
+			}
+			done <- res
+		}()
+		time.Sleep(30 * time.Millisecond)
+		if cp.count() != 1 {
+			t.Fatalf("equivalent Authorize minted duplicate card: checkpoints = %d, want 1", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved,
+			Result: &hitl.DecisionResult{Approved: true},
+		})
+		res := <-done
+		if !res.Authorized || res.Denied {
+			t.Fatalf("joined Authorize result = %+v, want Authorized=true", res)
+		}
+	})
+
+	t.Run("equivalent_write_root_denied", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
+		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+			},
+			ActionID: "action-1",
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
+				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+					Recovery: confine.RecoverWriteRoot, Target: filePath, Count: 1,
+				}}},
+			},
+		})
+		done := make(chan command.SandboxWriteRootResult, 1)
+		go func() {
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+				ProposedWriteRoot: outsideDir,
+			})
+			if err != nil {
+				t.Errorf("Authorize error: %v", err)
+			}
+			done <- res
+		}()
+		time.Sleep(30 * time.Millisecond)
+		if cp.count() != 1 {
+			t.Fatalf("equivalent Authorize minted duplicate card: checkpoints = %d, want 1", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman,
+		})
+		res := <-done
+		if res.Authorized || !res.Denied || res.DenialCause != isolation.PathDenialUserDeclined {
+			t.Fatalf("joined Authorize denial = %+v, want Denied with PathDenialUserDeclined", res)
+		}
+	})
+
+	t.Run("directory_creation_stays_distinct", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newBroker(t)
+		missingDir := filepath.Join(outsideDir, "new-dir")
+		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+			},
+			ActionID: "action-1",
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
+				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+					Recovery: confine.RecoverWriteRoot, Target: missingDir, Count: 1, CreatesDirectory: true,
+				}}},
+			},
+		})
+		done := make(chan command.SandboxWriteRootResult, 1)
+		go func() {
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+				ProposedWriteRoot: missingDir,
+			})
+			if err != nil {
+				t.Errorf("Authorize error: %v", err)
+			}
+			done <- res
+		}()
+		deadline := time.Now().Add(time.Second)
+		for cp.count() < 2 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if cp.count() != 2 {
+			t.Fatalf("directory-creation vs write-only checkpoints = %d, want 2 distinct cards", cp.count())
+		}
+		cp.resolve("cp-2", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved,
+			Result: &hitl.DecisionResult{Approved: true},
+		})
+		if res := <-done; !res.Authorized {
+			t.Fatalf("distinct Authorize result = %+v, want Authorized=true", res)
+		}
+	})
+
+	t.Run("review_skips_when_authorize_already_pending", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newBroker(t)
+		done := make(chan command.SandboxWriteRootResult, 1)
+		go func() {
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+				ProposedWriteRoot: outsideDir,
+			})
+			if err != nil {
+				t.Errorf("Authorize error: %v", err)
+			}
+			done <- res
+		}()
+		deadline := time.Now().Add(time.Second)
+		for cp.count() < 1 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+			},
+			ActionID: "action-2",
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
+				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+					Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
+				}}},
+			},
+		})
+		if cp.count() != 1 {
+			t.Fatalf("ReviewPathRefusals minted duplicate over pending Authorize: checkpoints = %d, want 1", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved,
+			Result: &hitl.DecisionResult{Approved: true},
+		})
+		if res := <-done; !res.Authorized {
+			t.Fatalf("Authorize result = %+v, want Authorized=true", res)
+		}
+	})
+
+	t.Run("stale_expired_review_is_replaced_by_fresh_ask", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newBroker(t)
+		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+			},
+			ActionID: "action-1",
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
+				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+					Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
+				}}},
+			},
+		})
+		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: "expired"})
+		done := make(chan command.SandboxWriteRootResult, 1)
+		go func() {
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+				ProposedWriteRoot: outsideDir,
+			})
+			if err != nil {
+				t.Errorf("Authorize error: %v", err)
+			}
+			done <- res
+		}()
+		deadline := time.Now().Add(time.Second)
+		for cp.count() < 2 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if cp.count() != 2 {
+			t.Fatalf("expired review was not replaced: checkpoints = %d, want 2", cp.count())
+		}
+		cp.resolve("cp-2", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved,
+			Result: &hitl.DecisionResult{Approved: true},
+		})
+		if res := <-done; !res.Authorized {
+			t.Fatalf("fresh Authorize result = %+v, want Authorized=true", res)
+		}
+	})
 }

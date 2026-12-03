@@ -5,9 +5,25 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
 
-type preparedPathReviews []*hitl.PreparedApproval
+type preparedPathReview struct {
+	approval          *hitl.PreparedApproval
+	gate              approvalstate.AskGate
+	invokingSessionID string
+	key               string
+}
+
+type preparedPathReviews []preparedPathReview
+
+func (reviews preparedPathReviews) approvals() []*hitl.PreparedApproval {
+	out := make([]*hitl.PreparedApproval, 0, len(reviews))
+	for _, review := range reviews {
+		out = append(out, review.approval)
+	}
+	return out
+}
 
 func (reviews *preparedPathReviews) prepare(ctx context.Context, req sandboxAskRequest) (sandboxAskResolution, error) {
 	key := "sandbox:" + req.AskFamily + ":" + req.Key
@@ -20,7 +36,12 @@ func (reviews *preparedPathReviews) prepare(ctx context.Context, req sandboxAskR
 	}
 	card, err := req.BuildCard()
 	if err == nil {
-		*reviews = append(*reviews, &hitl.PreparedApproval{Request: req.checkpoint(card)})
+		*reviews = append(*reviews, preparedPathReview{
+			approval:          &hitl.PreparedApproval{Request: req.checkpoint(card)},
+			gate:              req.Gate,
+			invokingSessionID: req.InvokingSessionID,
+			key:               req.Key,
+		})
 	}
 	return sandboxAskResolution{}, err
 }
