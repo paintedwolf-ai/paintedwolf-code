@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -709,7 +709,13 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 		return &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt}, cp, projectDir, outsideDir
 	}
 
-	t.Run("equivalent_write_root_approved", func(t *testing.T) {
+	run := func(name string, fn func(*testing.T)) {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, fn)
+		})
+	}
+
+	run("equivalent_write_root_approved", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newBroker(t)
 		filePath := filepath.Join(outsideDir, "mod.zip")
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
@@ -741,7 +747,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		time.Sleep(30 * time.Millisecond)
+		synctest.Wait()
 		if cp.count() != 1 {
 			t.Fatalf("equivalent Authorize minted duplicate card: checkpoints = %d, want 1", cp.count())
 		}
@@ -749,13 +755,13 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			Status: hitl.DecisionStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
-		res := <-done
+		res := testutil.Receive(t, "settle path approval", done)
 		if !res.Authorized || res.Denied {
 			t.Fatalf("joined Authorize result = %+v, want Authorized=true", res)
 		}
 	})
 
-	t.Run("equivalent_write_root_denied", func(t *testing.T) {
+	run("equivalent_write_root_denied", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newBroker(t)
 		filePath := filepath.Join(outsideDir, "mod.zip")
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
@@ -784,20 +790,20 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		time.Sleep(30 * time.Millisecond)
+		synctest.Wait()
 		if cp.count() != 1 {
 			t.Fatalf("equivalent Authorize minted duplicate card: checkpoints = %d, want 1", cp.count())
 		}
 		cp.resolve("cp-1", &hitl.CheckpointResponse{
 			Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman,
 		})
-		res := <-done
+		res := testutil.Receive(t, "settle path approval", done)
 		if res.Authorized || !res.Denied || res.DenialCause != isolation.PathDenialUserDeclined {
 			t.Fatalf("joined Authorize denial = %+v, want Denied with PathDenialUserDeclined", res)
 		}
 	})
 
-	t.Run("directory_creation_stays_distinct", func(t *testing.T) {
+	run("directory_creation_stays_distinct", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newBroker(t)
 		missingDir := filepath.Join(outsideDir, "new-dir")
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
@@ -826,10 +832,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		deadline := time.Now().Add(time.Second)
-		for cp.count() < 2 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+		synctest.Wait()
 		if cp.count() != 2 {
 			t.Fatalf("directory-creation vs write-only checkpoints = %d, want 2 distinct cards", cp.count())
 		}
@@ -837,12 +840,12 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			Status: hitl.DecisionStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
-		if res := <-done; !res.Authorized {
+		if res := testutil.Receive(t, "settle path approval", done); !res.Authorized {
 			t.Fatalf("distinct Authorize result = %+v, want Authorized=true", res)
 		}
 	})
 
-	t.Run("review_skips_when_authorize_already_pending", func(t *testing.T) {
+	run("review_skips_when_authorize_already_pending", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newBroker(t)
 		done := make(chan command.SandboxWriteRootResult, 1)
 		go func() {
@@ -856,10 +859,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		deadline := time.Now().Add(time.Second)
-		for cp.count() < 1 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+		synctest.Wait()
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
@@ -881,12 +881,12 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			Status: hitl.DecisionStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
-		if res := <-done; !res.Authorized {
+		if res := testutil.Receive(t, "settle path approval", done); !res.Authorized {
 			t.Fatalf("Authorize result = %+v, want Authorized=true", res)
 		}
 	})
 
-	t.Run("stale_expired_review_is_replaced_by_fresh_ask", func(t *testing.T) {
+	run("stale_expired_review_is_replaced_by_fresh_ask", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newBroker(t)
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
@@ -915,10 +915,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			}
 			done <- res
 		}()
-		deadline := time.Now().Add(time.Second)
-		for cp.count() < 2 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
+		synctest.Wait()
 		if cp.count() != 2 {
 			t.Fatalf("expired review was not replaced: checkpoints = %d, want 2", cp.count())
 		}
@@ -926,7 +923,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			Status: hitl.DecisionStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
-		if res := <-done; !res.Authorized {
+		if res := testutil.Receive(t, "settle path approval", done); !res.Authorized {
 			t.Fatalf("fresh Authorize result = %+v, want Authorized=true", res)
 		}
 	})
