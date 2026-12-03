@@ -69,11 +69,17 @@ export type AddToChatOptions = {
   destination?: ChatDestination;
   /** Compound editor actions apply this to the same destination when empty. */
   draftPrefill?: string;
+  /** Project roots used to resolve whole-file paths outside the active chat sink. */
+  roots?: readonly ResolveProjectRoot[];
+  /** Pre-resolved absolute path supplied by a native drop. */
+  absolutePath?: string;
+  /** Pre-extracted project root paths supplied by a native drop. */
+  rootPaths?: readonly string[];
 };
 
 export type AddToChatResult =
   | { ok: true; destination: ChatDestination }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; canceled?: true };
 
 let attachmentSink: ComposerAttachmentSink | null = null;
 const [attachFocusPulse, setAttachFocusPulse] = createSignal(0);
@@ -161,9 +167,16 @@ export async function addToChat(
     ref.projectId.trim(),
     options.destination,
   );
-  if (!destination) return { ok: false, reason: "No chat chosen." };
+  if (!destination) return { ok: false, reason: "No chat chosen.", canceled: true };
   const refusal = localRefusal(destination);
   if (refusal) return { ok: false, reason: refusal };
+
+  if (ref.kind === "path-file") {
+    const range = normalizeLineRange(ref.startLine, ref.endLine);
+    if (!range) {
+      return stageProjectFile(ref, destination, options, "fail");
+    }
+  }
 
   let pending: ComposerPendingAttachment;
   if (ref.kind === "path-file" || ref.kind === "external-file") {
@@ -196,6 +209,168 @@ export async function addToChat(
     options.draftPrefill,
   );
   if (!result.ok) return result;
+  revealDestination(destination);
+  return { ok: true, destination };
+}
+
+/** One project-scoped whole-file intake path for Files actions and native drops. */
+async function stageProjectFile(
+  ref: Omit<ComposerPendingPathFile, "id">,
+  destination: ChatDestination,
+  options: AddToChatOptions,
+  rejectionMode: "fail" | "chip",
+): Promise<AddToChatResult> {
+  const projectId = ref.projectId.trim();
+  const destinationProjectId = destination.projectId.trim();
+  if (!projectId || !destinationProjectId || projectId !== destinationProjectId) {
+    return {
+      ok: false,
+      reason: "Choose a chat in the same project as this reference.",
+    };
+  }
+
+  let relPath = ref.path.trim();
+  const sinkRoots =
+    attachmentSink && attachmentSink.projectId().trim() === projectId
+      ? attachmentSink.projectRoots()
+      : [];
+  const roots = options.roots ?? sinkRoots;
+  const rootPaths = (
+    options.rootPaths ?? roots.map((root) => root.path)
+  ).filter((path) => path.trim());
+
+  let rootId = ref.rootId.trim();
+  let absolutePath = options.absolutePath?.trim() || undefined;
+  if (!absolutePath && roots.length > 0 && roots.some((root) => root.id === rootId)) {
+    const resolved = resolveProjectFile({ roots, activeRootId: rootId }, relPath);
+    if (!("error" in resolved)) {
+      absolutePath = resolved.absolutePath;
+      rootId = resolved.rootId;
+      const containingRoot = roots.find((root) => root.id === resolved.rootId);
+      const relative = containingRoot
+        ? relativeUnderRoot(resolved.absolutePath, containingRoot.path)
+        : null;
+      if (relative != null && relative !== ".") relPath = relative;
+    }
+  }
+
+  const name = ref.name.trim() || basenameOfPath(relPath);
+  const projectionMime = nativeProjectionMimeFromPath(absolutePath ?? relPath);
+  if (projectionMime) {
+    const rejectProjection = async (reason: string): Promise<AddToChatResult> => {
+      if (rejectionMode === "chip") {
+        const staged = await stageComposerMutation(
+          destination,
+          [rejectChip(reason, name)],
+          options.draftPrefill,
+        );
+        if (!staged.ok) return staged;
+        revealDestination(destination);
+        return { ok: true, destination };
+      }
+      return { ok: false, reason };
+    };
+
+    if (!absolutePath || rootPaths.length === 0) {
+      return rejectProjection(rejectMessageForCode("attachment_unavailable"));
+    }
+
+    try {
+      const bytes = await readPathBytes(
+        absolutePath,
+        rootPaths,
+        composerAttachmentCapabilities()?.max_upload_bytes ?? 0,
+      );
+      const file = new File([new Uint8Array(bytes)], name, { type: projectionMime });
+      const payload = await stageFile(file, destination);
+      if (payload.kind === "reject") {
+        const reason =
+          payload.rejectMessage ||
+          rejectMessageForCode(payload.rejectCode ?? "attachment_unavailable");
+        return rejectProjection(reason);
+      }
+
+      const reference: ComposerPendingPathFile = {
+        id: crypto.randomUUID(),
+        kind: "path-file",
+        projectId,
+        rootId,
+        path: relPath,
+        name,
+        mediaType: "mime" in payload ? payload.mime : undefined,
+      };
+      const projected = payload.kind === "document" || payload.kind === "video";
+      if (!projected) revokeComposerAttachment(payload);
+      const hasReference = pendingAttachmentsForSession(destination.sessionId).some(
+        (attachment) =>
+          attachment.kind === "path-file" &&
+          samePathFileRange(attachment, reference),
+      );
+      const additions: ComposerPendingAttachment[] = [];
+      if (projected) additions.push(payload);
+      if (!hasReference) additions.push(reference);
+      if (additions.length === 0 && !options.draftPrefill) {
+        revealDestination(destination);
+        return { ok: true, destination };
+      }
+      const staged = await stageComposerMutation(
+        destination,
+        additions,
+        options.draftPrefill,
+      );
+      if (!staged.ok) {
+        if (projected) revokeComposerAttachment(payload);
+        return staged;
+      }
+      revealDestination(destination);
+      return { ok: true, destination };
+    } catch (error) {
+      return rejectProjection(rejectMessageForCode(attachmentRejectCode(error)));
+    }
+  }
+
+  const mediaType = ref.mediaType ?? mediaMimeFromPath(relPath);
+  let previewUrl = ref.previewUrl;
+  if (!previewUrl && mediaType?.startsWith("image/") && absolutePath && rootPaths.length > 0) {
+    try {
+      // Root-relative coordinates stay authoritative; preview failure never loses the reference.
+      const bytes = await readPathBytes(
+        absolutePath,
+        rootPaths,
+        composerAttachmentCapabilities()?.max_image_bytes ?? 0,
+      );
+      previewUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mediaType }));
+    } catch { /* The host still reads and screens the original when sent. */ }
+  }
+
+  const normalized: Omit<ComposerPendingPathFile, "id"> = {
+    kind: "path-file",
+    projectId,
+    rootId,
+    path: relPath,
+    name,
+    startLine: undefined,
+    endLine: undefined,
+    ...(mediaType ? { mediaType } : {}),
+    ...(previewUrl ? { previewUrl } : {}),
+  };
+  if (
+    pendingAttachmentsForSession(destination.sessionId).some(
+      (attachment) =>
+        attachment.kind === "path-file" &&
+        samePathFileRange(attachment, normalized),
+    )
+  ) {
+    revokeComposerAttachment({ id: "duplicate", ...normalized });
+    revealDestination(destination);
+    return { ok: true, destination };
+  }
+  const pending: ComposerPendingPathFile = { ...normalized, id: crypto.randomUUID() };
+  const staged = await stageComposerMutation(destination, [pending], options.draftPrefill);
+  if (!staged.ok) {
+    revokeComposerAttachment(pending);
+    return staged;
+  }
   revealDestination(destination);
   return { ok: true, destination };
 }
@@ -389,29 +564,23 @@ export async function ingestDropClassification(
   switch (classification.kind) {
     case "reject":
       return stageComposerMutation(destination, [rejectChip(classification.reason)]);
-    case "path-file": {
-      const mediaType = mediaMimeFromPath(classification.path);
-      let previewUrl: string | undefined;
-      if (mediaType?.startsWith("image/")) {
-        try {
-          const absolute = classification.absolutePath;
-          // Classification carries root-relative coordinates; preview failure never loses the reference.
-          if (absolute) {
-            const bytes = await readPathBytes(absolute, rootPaths, composerAttachmentCapabilities()?.max_image_bytes ?? 0);
-            previewUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mediaType }));
-          }
-        } catch { /* The host still reads and screens the original when sent. */ }
-      }
-      const result = await addToChat(
+    case "path-file":
+    case "projected-file": {
+      const result = await stageProjectFile(
         {
           kind: "path-file",
           projectId: classification.projectId,
           rootId: classification.rootId,
           path: classification.path,
           name: basenameOfPath(classification.path),
-          mediaType, previewUrl,
         },
-        { destination },
+        destination,
+        {
+          destination,
+          absolutePath: classification.absolutePath,
+          rootPaths,
+        },
+        "chip",
       );
       return result.ok ? { ok: true } : result;
     }
@@ -454,29 +623,6 @@ export async function ingestDropClassification(
         return stageComposerMutation(destination, [rejectChip(rejectMessageForCode(attachmentRejectCode(error)), reference.name)]);
       }
     }
-    case "projected-file":
-      try {
-        const bytes = await readPathBytes(
-          classification.absolutePath,
-          rootPaths,
-          composerAttachmentCapabilities()?.max_upload_bytes ?? 0,
-        );
-        const mime = nativeProjectionMimeFromPath(classification.absolutePath) ?? "application/octet-stream";
-        const name = basenameOfPath(classification.absolutePath);
-        const file = new File([new Uint8Array(bytes)], name, { type: mime });
-        const payload = await stageFile(file, destination);
-        if (payload.kind === "reject") return stageComposerMutation(destination, [payload]);
-        const reference: ComposerPendingPathFile = { id: crypto.randomUUID(), kind: "path-file", projectId: classification.projectId, rootId: classification.rootId, path: classification.path, name,
-          mediaType: "mime" in payload ? payload.mime : undefined };
-        return stageComposerMutation(destination, payload.kind === "document" || payload.kind === "video" ? [payload, reference] : [reference]);
-      } catch (error) {
-        return stageComposerMutation(destination, [
-          rejectChip(
-            rejectMessageForCode(attachmentRejectCode(error)),
-            basenameOfPath(classification.absolutePath),
-          ),
-        ]);
-      }
   }
 }
 

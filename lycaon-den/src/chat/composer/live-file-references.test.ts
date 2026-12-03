@@ -5,7 +5,7 @@ import { setPreflightReport } from "../../platform/persistence/preflight-report.
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
-import { ingestDropClassification, addToChat } from "./add-to-chat.ts";
+import { ingestDropClassification, addToChat, registerComposerAttachmentSink, resetComposerAttachmentSinkForTests } from "./add-to-chat.ts";
 import { pendingAttachmentsForSession, resetComposerAttachmentsForTests, addPendingAttachments } from "./composer-attachment-store.ts";
 import { resetComposerDocumentStoreForTests } from "./composer-document-store.ts";
 import { promptPartsFromPendingAttachments } from "./prompt-parts.ts";
@@ -24,8 +24,10 @@ const file = { id: "file", kind: "external-file" as const, name: "notes.txt", pr
 beforeEach(() => {
   resetAppStateSnapshotForTests();
   resetComposerAttachmentsForTests();
+  resetComposerAttachmentSinkForTests();
   resetComposerDocumentStoreForTests();
   upload.mockReset();
+  vi.mocked(readPathBytes).mockReset();
   setLycaonClientForTest(stubClient({ uploadAttachment: upload }));
   setPreflightReport({ overall: "ok", probes: [], attachment_capabilities: mockAttachmentCapabilities });
 });
@@ -146,5 +148,201 @@ describe("live file references", () => {
     vi.stubGlobal("URL", { revokeObjectURL: revoke });
     try { revokeComposerAttachment({ ...file, previewUrl: "blob:preview" }); expect(revoke).toHaveBeenCalledWith("blob:preview"); }
     finally { vi.unstubAllGlobals(); }
+  });
+
+  it("uses one project-scoped whole-file intake for PPTX actions and drops, and deduplicates retries", async () => {
+    const pptxBytes = new TextEncoder().encode("PK\x03\x04slide-2-unique-marker");
+    vi.mocked(readPathBytes).mockResolvedValue(pptxBytes);
+    upload.mockResolvedValue({
+      blob_id: "c".repeat(64),
+      filename: "deck.pptx",
+      kind: "document",
+      mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      bytes: pptxBytes.byteLength,
+    });
+    const roots = [{ id: "root-a", path: "/repo-a" }];
+
+    // Files-tree / whole-file addToChat
+    const actionResult = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "slides/deck.pptx", name: "deck.pptx" },
+      { destination, roots },
+    );
+    expect(actionResult).toEqual({ ok: true, destination });
+    const fromAction = promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"));
+    expect(fromAction).toEqual({
+      attachments: [{ blob_id: "c".repeat(64) }],
+      references: [{ kind: "path-file", project_id: "project", root_id: "root-a", path: "slides/deck.pptx" }],
+      secrets: [],
+    });
+
+    // Retry via native drop does not duplicate either half of the document/reference pair
+    const retryDrop = await ingestDropClassification(
+      { kind: "projected-file", projectId: "project", rootId: "root-a", path: "slides/deck.pptx", absolutePath: "/repo-a/slides/deck.pptx" },
+      destination,
+      ["/repo-a"],
+    );
+    expect(retryDrop).toEqual({ ok: true });
+    expect(pendingAttachmentsForSession("chat")).toHaveLength(2);
+    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual(fromAction);
+
+    // Fresh native drop in a separate chat produces the exact same wire parts
+    const dropDestination = { projectId: "project", sessionId: "chat-drop" };
+    const freshDrop = await ingestDropClassification(
+      { kind: "projected-file", projectId: "project", rootId: "root-a", path: "slides/deck.pptx", absolutePath: "/repo-a/slides/deck.pptx" },
+      dropDestination,
+      ["/repo-a"],
+    );
+    expect(freshDrop).toEqual({ ok: true });
+    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat-drop"))).toEqual(fromAction);
+  });
+
+  it("keeps renamed non-documents as plain path-file references and preserves ranged text without uploading", async () => {
+    vi.mocked(readPathBytes).mockResolvedValue(new TextEncoder().encode("plain notes"));
+    upload.mockResolvedValue({
+      blob_id: "d".repeat(64),
+      filename: "notes.pptx",
+      kind: "text",
+      mime: "text/plain",
+      bytes: 11,
+    });
+    const roots = [{ id: "root-a", path: "/repo-a" }];
+
+    const renamed = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "docs/notes.pptx", name: "notes.pptx" },
+      { destination, roots },
+    );
+    expect(renamed).toEqual({ ok: true, destination });
+    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
+      attachments: [],
+      references: [{ kind: "path-file", project_id: "project", root_id: "root-a", path: "docs/notes.pptx" }],
+      secrets: [],
+    });
+
+    upload.mockClear();
+    vi.mocked(readPathBytes).mockClear();
+    const ranged = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "docs/notes.pptx", name: "notes.pptx", startLine: 4, endLine: 9 },
+      { destination, roots },
+    );
+    expect(ranged).toEqual({ ok: true, destination });
+    expect(readPathBytes).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat")).references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "docs/notes.pptx" },
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "docs/notes.pptx", start_line: 4, end_line: 9 },
+    ]);
+  });
+
+  it("preserves distinct provenance for a same-named document in a different root", async () => {
+    const roots = [
+      { id: "root-a", path: "/repo-a" },
+      { id: "root-b", path: "/repo-b" },
+    ];
+    vi.mocked(readPathBytes)
+      .mockResolvedValueOnce(new TextEncoder().encode("PK\x03\x04root-a-deck"))
+      .mockResolvedValueOnce(new TextEncoder().encode("PK\x03\x04root-b-deck"));
+    upload
+      .mockResolvedValueOnce({
+        blob_id: "1".repeat(64),
+        filename: "deck.pptx",
+        kind: "document",
+        mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        bytes: 15,
+      })
+      .mockResolvedValueOnce({
+        blob_id: "2".repeat(64),
+        filename: "deck.pptx",
+        kind: "document",
+        mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        bytes: 15,
+      });
+
+    await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "slides/deck.pptx", name: "deck.pptx" },
+      { destination, roots },
+    );
+    await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-b", path: "slides/deck.pptx", name: "deck.pptx" },
+      { destination, roots },
+    );
+
+    expect(readPathBytes).toHaveBeenNthCalledWith(1, "/repo-a/slides/deck.pptx", ["/repo-a", "/repo-b"], mockAttachmentCapabilities.max_upload_bytes);
+    expect(readPathBytes).toHaveBeenNthCalledWith(2, "/repo-b/slides/deck.pptx", ["/repo-a", "/repo-b"], mockAttachmentCapabilities.max_upload_bytes);
+    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
+      attachments: [{ blob_id: "1".repeat(64) }, { blob_id: "2".repeat(64) }],
+      references: [
+        { kind: "path-file", project_id: "project", root_id: "root-a", path: "slides/deck.pptx" },
+        { kind: "path-file", project_id: "project", root_id: "root-b", path: "slides/deck.pptx" },
+      ],
+      secrets: [],
+    });
+  });
+
+  it("fails atomically without staging partial chips when a repo document import is rejected", async () => {
+    vi.mocked(readPathBytes).mockRejectedValue({ code: "attachment_too_large" });
+    const result = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "slides/huge.pptx", name: "huge.pptx" },
+      { destination, roots: [{ id: "root-a", path: "/repo-a" }] },
+    );
+    expect(result).toEqual({ ok: false, reason: "Attachment is too large for one message" });
+    expect(pendingAttachmentsForSession("chat")).toEqual([]);
+  });
+
+  it("refuses cross-project repo documents before reading bytes or uploading", async () => {
+    const result = await addToChat(
+      { kind: "path-file", projectId: "project-a", rootId: "root-a", path: "slides/deck.pptx", name: "deck.pptx" },
+      { destination: { projectId: "project-b", sessionId: "chat-b" }, roots: [{ id: "root-a", path: "/repo-a" }] },
+    );
+    expect(result).toEqual({ ok: false, reason: "Choose a chat in the same project as this reference." });
+    expect(readPathBytes).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(pendingAttachmentsForSession("chat-b")).toEqual([]);
+  });
+
+  it("derives read path and staged root/path from one resolved location and ignores foreign sink roots", async () => {
+    registerComposerAttachmentSink({
+      sessionId: () => "other-chat",
+      blockReason: () => null,
+      projectId: () => "other-project",
+      projectRoots: () => [{ id: "root-parent", path: "/foreign-repo" }],
+      reveal: () => {},
+    });
+    // Without explicit roots, a sink belonging to another project must not supply roots.
+    const foreignSinkResult = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-parent", path: "slides/deck.pptx", name: "deck.pptx" },
+      { destination },
+    );
+    expect(foreignSinkResult).toEqual({ ok: false, reason: "Attachment storage is unavailable — try again" });
+    expect(readPathBytes).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+
+    // Nested roots: read location and staged root/path both resolve to the most specific root.
+    const nestedRoots = [
+      { id: "root-parent", path: "/repo" },
+      { id: "root-nested", path: "/repo/packages/sub" },
+    ];
+    vi.mocked(readPathBytes).mockResolvedValue(new TextEncoder().encode("PK\x03\x04nested-deck"));
+    upload.mockResolvedValue({
+      blob_id: "f".repeat(64),
+      filename: "deck.pptx",
+      kind: "document",
+      mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      bytes: 15,
+    });
+    const nestedResult = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-parent", path: "packages/sub/slides/deck.pptx", name: "deck.pptx" },
+      { destination, roots: nestedRoots },
+    );
+    expect(nestedResult).toEqual({ ok: true, destination });
+    expect(readPathBytes).toHaveBeenCalledWith(
+      "/repo/packages/sub/slides/deck.pptx",
+      ["/repo", "/repo/packages/sub"],
+      mockAttachmentCapabilities.max_upload_bytes,
+    );
+    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
+      attachments: [{ blob_id: "f".repeat(64) }],
+      references: [{ kind: "path-file", project_id: "project", root_id: "root-nested", path: "slides/deck.pptx" }],
+      secrets: [],
+    });
   });
 });
