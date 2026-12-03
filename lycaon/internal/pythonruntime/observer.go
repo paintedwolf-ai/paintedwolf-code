@@ -66,7 +66,6 @@ type DecisionKind string
 const (
 	DecisionAllow DecisionKind = "allow"
 	DecisionDeny  DecisionKind = "deny"
-	DecisionHold  DecisionKind = "hold"
 	DecisionStop  DecisionKind = "stop"
 )
 

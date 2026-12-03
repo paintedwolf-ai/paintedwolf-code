@@ -36,7 +36,7 @@ import (
 //     installed pair under LYCAON_ENGINE_ROOT and starts portablepython.Service.
 //  2. The composed Service uses Painted Wolf's real *pythonevidence.HostSecretScreener
 //     (secretmatch.Matcher) and disk-backed blobstore RetainedArtifactStore.
-//  3. Installed-session HTTP policy (confine.DecideAttributedHTTPRequest) permits
+//  3. Installed-session HTTP policy (the native HTTP authority) permits
 //     an authorized outbound POST and refuses a denied outbound POST with 0 hits.
 func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	engineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
@@ -105,7 +105,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	checkInstalledRetainedStdout(t, rt, svc)
 
 	// 3. Prove BOTH a permitted outbound POST AND a refused outbound POST from
-	// the installed session through confine.DecideAttributedHTTPRequest.
+	// the installed session through the native HTTP authority.
 	var gotPostBody string
 	var allowedHits atomic.Int32
 	allowedSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

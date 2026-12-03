@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
@@ -25,7 +26,8 @@ const (
 	// GuestHTTPBridgePath is the full guest path opened by the bootstrap adapter.
 	GuestHTTPBridgePath = GuestHTTPBridgeMount + "/" + GuestHTTPBridgeFile
 
-	maxBridgeRequestBytes = 64 * 1024 * 1024
+	// JSON holds a base64-encoded upload plus its URL, headers and controls.
+	maxBridgeRequestBytes = 4*((limits.HTTPRequestBodyBytes+2)/3) + (1 << 20)
 )
 
 // GuestHTTPBridgeFS implements wazero's experimental/sys.FS, exposing a

@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -17,6 +18,7 @@ func (a *GuestHTTPAdapter) performPrepared(ctx context.Context, req GuestHTTPReq
 		return httpaction.Exchange{}, err
 	}
 	tc := a.authority.Tool
+	tc.Invocation.Contract.SecretReferenceSurface = toolcontract.SecretSurfaceHTTPRequest
 	tc.Effects.CanonicalArgs = prepared.args
 	tc.Effects.Secrets = nil
 	args := prepared.args

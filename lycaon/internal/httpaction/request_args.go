@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -22,7 +23,7 @@ import (
 
 const (
 	// maxRequestBody bounds in-memory or form-assembled bodies.
-	maxRequestBody = 32 << 20
+	maxRequestBody = limits.HTTPRequestBodyBytes
 	maxFormParts   = 64
 	maxQueryParams = 64
 )
@@ -34,6 +35,19 @@ type requestBody struct {
 	contentType string
 	prepared    []byte
 	form        []string
+}
+
+// SafeArgumentReason returns host-authored validation text suitable for a
+// terminal record. Other validation messages can include request operands.
+func SafeArgumentReason(reason string) string {
+	switch reason {
+	case "GET requests cannot carry a body; set an explicit body-capable method",
+		"HEAD requests cannot carry a body; set an explicit body-capable method",
+		"GET requests cannot carry a body", "HEAD requests cannot carry a body",
+		fmt.Sprintf("request body exceeds %d bytes", maxRequestBody):
+		return reason
+	}
+	return "The prepared request failed native HTTP argument validation"
 }
 
 func parseHeaders(raw any) ([]outboundhttp.Header, error) {

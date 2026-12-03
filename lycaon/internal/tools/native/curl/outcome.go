@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/httpaction"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -167,15 +166,12 @@ func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
 	}
 	var transport *httpaction.TransportFailure
 	var failure *curlFailure
-	if !errors.As(err, &transport) && !errors.As(err, &failure) {
+	var exchange *outboundhttp.ExchangeError
+	if !errors.As(err, &transport) && !errors.As(err, &failure) && !errors.As(err, &exchange) {
 		var pathErr *projectpaths.PathError
 		if toolrejection.AsToolReject(err) != nil || errors.As(err, &pathErr) {
 			return inv.refused(err, 2)
 		}
-	}
-	var dns *net.DNSError
-	if transport != nil && transport.Reject != nil && (transport.Reject.Code == "HTTP_REQUEST_HOST_DENIED" || transport.Reject.Code == isolation.CodeTryLoopbackConnect || transport.Reject.Code == httpaction.CookieJarFailedCode || transport.Reject.Code == httpaction.TokenJarFailedCode || transport.Reject.Code == httpaction.CookieNotHeldCode || transport.Reject.Code == toolrejection.OutboundSecretDeniedCode || transport.Reject.Code == toolrejection.OutboundSecretScreenFailedCode || toolrejection.IsSecretCapabilityCode(transport.Reject.Code)) && !errors.As(err, &dns) {
-		return inv.refused(err, 7)
 	}
 	code, result := TransportOutcome(err)
 	if failure == nil || failure.message == "" {

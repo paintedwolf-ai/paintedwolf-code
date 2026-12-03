@@ -29,8 +29,6 @@ type ToolReject struct {
 	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
 	ArgumentValidation    bool                                 `json:"-"`
 	BeforeEffect          bool                                 `json:"-"`
-	LoopbackPort          uint16                               `json:"-"`
-	ControlledHeader      string                               `json:"-"`
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback   bool `json:"-"`
@@ -46,6 +44,33 @@ type ToolReject struct {
 type ProtectedRedirect struct {
 	Hops       []any
 	References []string
+}
+
+// HTTPRefusalFacts are the typed, value-free details a guest terminal record can use.
+type HTTPRefusalFacts struct {
+	Port             uint16
+	ControlledHeader string
+}
+
+func RefuseLoopbackPort(port uint16, target string) *ToolReject {
+	return &ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": port, "url": target}}
+}
+
+func RefuseControlledHeader(name string) *ToolReject {
+	return &ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", BeforeEffect: true, Data: map[string]any{"controlled_header": name}}
+}
+
+func (r *ToolReject) HTTPFacts() (HTTPRefusalFacts, bool) {
+	switch r.Code {
+	case isolation.CodeTryLoopbackConnect:
+		port, ok := r.Data["port"].(uint16)
+		return HTTPRefusalFacts{Port: port}, ok && port != 0
+	case "HTTP_REQUEST_HEADER_CONTROLLED":
+		name, ok := r.Data["controlled_header"].(string)
+		return HTTPRefusalFacts{ControlledHeader: name}, ok && name != ""
+	default:
+		return HTTPRefusalFacts{}, true
+	}
 }
 
 // CompleteFailureMetadata fills invocation failure fields.

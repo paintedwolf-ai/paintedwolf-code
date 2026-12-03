@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net"
 	"net/http"
@@ -119,12 +118,6 @@ func TestPortablePythonFinalQualification(t *testing.T) {
 	// isolation, and partial streamed delivery.
 	t.Run("tcp zero-accept denied connections, cross-recipient credential isolation, and partial stream", func(t *testing.T) {
 		checkInstalledNetworkAndStreaming(t, ctx)
-	})
-
-	// 2. Durable persisted approvals across Approval (dedup), Decline, Cancel, and
-	// Restart (reopen) on a held workspace operation.
-	t.Run("durable persisted approvals across approve, decline, cancel, and host restart", func(t *testing.T) {
-		checkInstalledApprovalLifecycle(t, ctx)
 	})
 
 	// 3. PY05 Files/Den/Session Reopen Binding & Cross-Session/Worker Isolation
@@ -395,117 +388,6 @@ func checkInstalledNetworkAndStreaming(t *testing.T, ctx context.Context) {
 	checkInstalledNetworkRefusals(t, ctx, svc)
 	checkInstalledCredentialRedirect(t, ctx, svc, allowAll)
 	checkInstalledPartialStreaming(t, ctx, svc, cfgDir, allowAll)
-
-}
-
-func checkInstalledApprovalLifecycle(t *testing.T, ctx context.Context) {
-	t.Helper()
-	cfgDir := t.TempDir()
-	rt1, _ := buildQualificationRuntime(t, cfgDir)
-	svc1 := rt1.Host.Commands.PortablePython()
-	broker1 := svc1.Broker()
-	if broker1 == nil {
-		t.Fatal("expected execution.Build to wire durable ApprovalBroker on Service")
-	}
-
-	wsDir := t.TempDir()
-	input := filepath.Join(wsDir, "reviewed.txt")
-	testutil.FailErr(t, "seed reviewed file", os.WriteFile(input, []byte("reviewed contents"), 0600))
-	// File admission retains the Python approval broker across restarts.
-	runHeld := func(runCtx context.Context, callID string) portablepython.ToolResponse {
-		resp, err := svc1.ExecuteTool(runCtx, portablepython.ToolRequest{
-			CallID: callID, SessionID: "sess-qual-hold", Actor: "implement", View: "workspace", Mode: pythonruntime.ModeCode,
-			Roots: []pythondocuments.HostRootConfig{{ID: "work", Dir: wsDir}},
-			Code:  "print(open('reviewed.txt').read())",
-			Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
-				if op.Family == pythonruntime.EffectFilesystemRead && op.Target.RelPath == "reviewed.txt" {
-					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionHold, Reason: "review file read"}
-				}
-				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
-			},
-		})
-		testutil.FailErr(t, "execute held file read", err)
-		return *resp
-	}
-
-	waitForPendingLeaseByCall := func(b *pythonadmission.ApprovalBroker, callID string) pythonadmission.ApprovalLease {
-		deadline := time.Now().Add(120 * time.Second)
-		for time.Now().Before(deadline) {
-			for _, l := range b.Registry().List() {
-				if l.CallID == callID && l.State == pythonadmission.LeasePending {
-					return l
-				}
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-		t.Fatalf("timed out waiting for pending lease for call %s", callID)
-		return pythonadmission.ApprovalLease{}
-	}
-	var approvedLeaseID string
-	approveDone := make(chan struct{})
-	go func() {
-		defer close(approveDone)
-		l := waitForPendingLeaseByCall(broker1, "call-qual-hold-approve")
-		approvedLeaseID = l.LeaseID
-		_ = broker1.Approve(l.LeaseID, "approved once")
-	}()
-	respApp := runHeld(ctx, "call-qual-hold-approve")
-	<-approveDone
-	if !respApp.CleanCompletion || strings.TrimSpace(respApp.Stdout) != "reviewed contents" {
-		t.Fatalf("approved read did not complete: stop=%v", respApp.Stop)
-	}
-	if dupErr := broker1.Approve(approvedLeaseID, "duplicate approve"); dupErr == nil {
-		t.Fatal("expected duplicate Approve on consumed lease to fail")
-	}
-	declineDone := make(chan struct{})
-	go func() {
-		defer close(declineDone)
-		l := waitForPendingLeaseByCall(broker1, "call-qual-hold-decline")
-		_ = broker1.Decline(l.LeaseID, "declined")
-	}()
-	respDec := runHeld(ctx, "call-qual-hold-decline")
-	<-declineDone
-	if respDec.CleanCompletion || respDec.Stop == nil || respDec.Stop.Code != pythonruntime.StopEffectNotAllowed {
-		t.Fatalf("decline = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respDec)
-	}
-	if strings.Contains(respDec.Stdout, "reviewed contents") {
-		t.Fatal("declined read released file contents")
-	}
-	cancelCtx, cancelHold := context.WithCancel(ctx)
-	cancelDone := make(chan struct{})
-	go func() {
-		defer close(cancelDone)
-		_ = waitForPendingLeaseByCall(broker1, "call-qual-hold-cancel")
-		cancelHold()
-	}()
-	respCan := runHeld(cancelCtx, "call-qual-hold-cancel")
-	<-cancelDone
-	if respCan.CleanCompletion || strings.Contains(respCan.Stdout, "reviewed contents") {
-		t.Fatal("cancelled file read completed")
-	}
-	restartCtx, cancelRestart := context.WithCancel(ctx)
-	restartExecDone := make(chan struct{})
-	go func() {
-		defer close(restartExecDone)
-		_ = runHeld(restartCtx, "call-qual-hold-restart")
-	}()
-	lostLease := waitForPendingLeaseByCall(broker1, "call-qual-hold-restart")
-	// Reopen the same configuration before cancelling the old call to simulate a restart.
-	rt2, _ := buildQualificationRuntime(t, cfgDir)
-	svc2 := rt2.Host.Commands.PortablePython()
-	defer func() { _ = svc2.Close(ctx) }()
-	cancelRestart()
-	<-restartExecDone
-	_ = svc1.Close(ctx)
-
-	broker2 := svc2.Broker()
-	reconciled, ok := broker2.Registry().Get(lostLease.LeaseID)
-	if !ok || reconciled.State != pythonadmission.LeaseLostOnRestart {
-		t.Fatalf("expected lease %s to be LeaseLostOnRestart after restart reopen, got ok=%v lease=%+v", lostLease.LeaseID, ok, reconciled)
-	}
-	if staleErr := broker2.Approve(lostLease.LeaseID, "stale approval after restart"); !errors.Is(staleErr, pythonadmission.ErrStaleApprovalAfterRestart) {
-		t.Fatalf("stale approval err = %v, want ErrStaleApprovalAfterRestart", staleErr)
-	}
 
 }
 

@@ -47,8 +47,8 @@ func newPY09NativeService(t *testing.T, cfg portablepython.ServiceConfig) *porta
 
 // TestPY09_NativeLifetimeCloseDuringHeldHostCallAndFreshService verifies PY09
 // Boundary 3 (Native lifetime):
-//  1. A native-aot invocation reaches a host call held in ApprovalBroker and
-//     signals synchronization deterministically via OnHoldCreated.
+//  1. A native-aot invocation reaches a host call blocked in the filesystem policy and
+//     signals synchronization deterministically at the callback.
 //  2. Service.Close(ctx) is called while the host call is held; it cancels,
 //     drains, releases parked resources, and records a clean terminal stop
 //     reason and effect count without hanging or leaking.
@@ -59,32 +59,19 @@ func TestPY09_NativeLifetimeCloseDuringHeldHostCallAndFreshService(t *testing.T)
 	receiptDir := t.TempDir()
 	wsDir := t.TempDir()
 
-	holdCh := make(chan pythonadmission.ApprovalLease, 1)
-	broker := pythonadmission.NewApprovalBroker(pythonadmission.ApprovalBrokerConfig{
-		OnHoldCreated: func(lease pythonadmission.ApprovalLease) {
-			select {
-			case holdCh <- lease:
-			default:
-			}
-		},
-	})
-
 	receiptStore, err := portablepython.NewFileReceiptStore(receiptDir)
 	contractcheck.FailErr(t, "create FileReceiptStore", err)
 
 	svc := newPY09NativeService(t, portablepython.ServiceConfig{
-		Broker:      broker,
 		ReceiptSink: receiptStore,
 	})
 
-	// Policy requires approval on workspace writes so the guest deterministically
-	// parks inside ApprovalBroker.WaitForApproval during its write syscall.
-	holdWritePolicy := func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+	entered := make(chan struct{})
+	holdWritePolicy := func(ctx context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		if op.Family == pythonruntime.EffectFilesystemWrite {
-			return pythonadmission.PolicyDecision{
-				Kind:   pythonruntime.DecisionHold,
-				Reason: "PY09 deterministic hold on workspace write",
-			}
+			close(entered)
+			<-ctx.Done()
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionApprovalCancelled, Reason: ctx.Err().Error()}
 		}
 		return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 	}
@@ -114,19 +101,16 @@ print("SHOULD_NOT_COMPLETE")
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Policy:       holdWritePolicy,
-			Broker:       broker,
 			Limits:       pythonruntime.ResourceLimits{Timeout: 30 * time.Second},
 		})
 	}()
 
 	// Wait deterministically on the boundary channel until the host call is held.
-	var heldLease pythonadmission.ApprovalLease
 	select {
-	case heldLease = <-holdCh:
-		t.Logf("boundary synchronized: host call parked on lease %s (exec=%s op=%s)", heldLease.LeaseID, heldLease.ExecutionID, heldLease.OperationID)
+	case <-entered:
 	case <-time.After(15 * time.Second):
 		_ = svc.Close(ctx)
-		t.Fatal("timed out waiting for guest write to enter ApprovalBroker hold")
+		t.Fatal("timed out waiting for the host write callback")
 	}
 
 	// Verify parked-guest tracker reflects the held call before Close.
