@@ -134,7 +134,7 @@
     "test:wiring": {
       "named_selectors": {
         "portable-python-managed-secrets": {
-          "minimum_outcomes": 49,
+          "minimum_outcomes": 60,
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestPythonAndCurlFlushedResponse",
