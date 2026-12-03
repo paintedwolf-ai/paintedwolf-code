@@ -25,8 +25,14 @@ type sandboxChatGrant interface {
 	grantCheckpointID() string
 }
 
+type publishLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
 type sandboxGuardState[T sandboxChatGrant] struct {
 	pending      map[string]string // normalized key → checkpointID
+	publishLocks map[string]*publishLockEntry
 	toolCallSeen scopedstore.LRU[struct{}]
 	// grants holds human-approved grants, which carry an id and last for the
 	// chat, and unnamed run grants the host derives while commands run.
@@ -64,7 +70,10 @@ func (g *sandboxAskGuard[T]) state(sessionID string) *sandboxGuardState[T] {
 		if g.bySession == nil {
 			g.bySession = make(map[string]*sandboxGuardState[T])
 		}
-		st = &sandboxGuardState[T]{pending: make(map[string]string)}
+		st = &sandboxGuardState[T]{
+			pending:      make(map[string]string),
+			publishLocks: make(map[string]*publishLockEntry),
+		}
 		g.bySession[sessionID] = st
 	}
 	return st
@@ -123,6 +132,38 @@ func (g *sandboxAskGuard[T]) abortMint(sessionID, toolCallID string) {
 	g.state(sessionID).toolCallSeen.Delete(toolCallID)
 }
 
+// lockPublish serializes checkpoint publication per (sessionID, key) so
+// overlapping asks cannot both mint before either calls registerPending.
+func (g *sandboxAskGuard[T]) lockPublish(sessionID, rawKey string) func() {
+	if g == nil {
+		return func() {}
+	}
+	key := g.key(rawKey)
+	if key == "" {
+		return func() {}
+	}
+	g.mu.Lock()
+	st := g.state(sessionID)
+	entry, ok := st.publishLocks[key]
+	if !ok {
+		entry = &publishLockEntry{}
+		st.publishLocks[key] = entry
+	}
+	entry.refs++
+	g.mu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		g.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 && st.publishLocks[key] == entry {
+			delete(st.publishLocks, key)
+		}
+		g.mu.Unlock()
+	}
+}
+
 // finish clears the pending checkpoint after resolution.
 func (g *sandboxAskGuard[T]) finish(sessionID, rawKey string) {
 	if g == nil {
@@ -136,6 +177,24 @@ func (g *sandboxAskGuard[T]) finish(sessionID, rawKey string) {
 	defer g.mu.Unlock()
 	st := g.state(sessionID)
 	delete(st.pending, key)
+}
+
+// finishCheckpoint clears the pending checkpoint only when it still matches checkpointID.
+func (g *sandboxAskGuard[T]) finishCheckpoint(sessionID, rawKey, checkpointID string) {
+	if g == nil {
+		return
+	}
+	key := g.key(rawKey)
+	checkpointID = strings.TrimSpace(checkpointID)
+	if key == "" || checkpointID == "" {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := g.state(sessionID)
+	if st.pending[key] == checkpointID {
+		delete(st.pending, key)
+	}
 }
 
 // Human-approved grants survive Stop.
@@ -324,8 +383,10 @@ func (g *sandboxAskGuard[T]) revokeByID(id, checkpointID string) (T, bool) {
 
 // AskGate is the guard surface a broker drives.
 type AskGate interface {
+	LockPublish(chatSessionID, key string) func()
 	Begin(chatSessionID, key, toolCallID string) (SandboxAskBegin, string)
 	RegisterPending(chatSessionID, key, checkpointID string)
 	AbortMint(chatSessionID, toolCallID string)
 	Finish(chatSessionID, key string)
+	FinishCheckpoint(chatSessionID, key, checkpointID string)
 }
