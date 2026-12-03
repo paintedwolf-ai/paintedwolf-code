@@ -148,6 +148,7 @@
             "TestNativeGuestTimeoutAndClose",
             "TestPreparedStreamedUploadsRefused",
             "TestPythonAndCurlFlushedResponse",
+            "TestPythonAndCurlHostOverrideOnDeclinedFirstContact",
             "TestPythonAndCurlHostOverrideOnDeniedRoute",
             "TestPythonAndCurlNativeHeaderReview",
             "TestPythonAndCurlReplaySameOrigin307",
@@ -160,9 +161,8 @@
             "TestPythonNativeHTTPRedirects",
             "TestPythonResponseLifetimes",
             "TestPythonStreamThroughputLimitPlusOne",
-            "TestPythonAndCurlHostOverrideOnDeclinedFirstContact",
-            "TestPythonStrictFirstContactOncePerCall",
-            "TestPythonStrictFirstContactNamesTheInvokingTool"
+            "TestPythonStrictFirstContactNamesTheInvokingTool",
+            "TestPythonStrictFirstContactOncePerCall"
           ]
         }
       },
