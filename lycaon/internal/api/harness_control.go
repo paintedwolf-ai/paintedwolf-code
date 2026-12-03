@@ -247,11 +247,9 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 
 func harnessAskUserArgs(prompt string, req harnessAskUserReq, artifacts []string) map[string]any {
 	args := map[string]any{"prompt": prompt, "artifacts": artifacts}
-	if req.Secret != nil {
+	if strings.TrimSpace(req.ResponseType) == string(workflowdef.FeedbackResponseSecret) {
+		args["response_type"] = string(workflowdef.FeedbackResponseSecret)
 		args["secret"] = req.Secret
-	}
-	if req.ResponseType != "" {
-		args["response_type"] = req.ResponseType
 	}
 	if purpose := strings.TrimSpace(req.Purpose); purpose != "" {
 		args["purpose"] = purpose
