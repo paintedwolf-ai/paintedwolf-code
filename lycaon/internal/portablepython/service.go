@@ -630,7 +630,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
-	res, err := s.runtime.Execute(execCtx, pythonruntime.Invocation{
+	inv := pythonruntime.Invocation{
 		ExecutionID: execID,
 		Actor:       req.Actor,
 		View:        req.View,
@@ -654,8 +654,11 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 			GuestHTTPBridgeMount: httpBridgeFS,
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
-	})
-	guestHTTPAdapter.CloseAll()
+	}
+	res, err := func() (*pythonruntime.ExecutionResult, error) {
+		defer guestHTTPAdapter.CloseAll()
+		return s.runtime.Execute(execCtx, inv)
+	}()
 	if err != nil {
 		return nil, err
 	}
