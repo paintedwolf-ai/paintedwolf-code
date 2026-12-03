@@ -515,16 +515,27 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 
 type controllablePendingCheckpoints struct {
 	cannedWriteRootCheckpoints
-	mu       sync.Mutex
-	requests []hitl.CheckpointRequest
-	states   map[string]*hitl.CheckpointResponse
+	mu            sync.Mutex
+	requests      []hitl.CheckpointRequest
+	states        map[string]*hitl.CheckpointResponse
+	onRequest     func(req hitl.CheckpointRequest)
+	pollErrors    map[string]int
 }
 
 func newControllablePendingCheckpoints() *controllablePendingCheckpoints {
-	return &controllablePendingCheckpoints{states: make(map[string]*hitl.CheckpointResponse)}
+	return &controllablePendingCheckpoints{
+		states:     make(map[string]*hitl.CheckpointResponse),
+		pollErrors: make(map[string]int),
+	}
 }
 
 func (c *controllablePendingCheckpoints) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	c.mu.Lock()
+	hook := c.onRequest
+	c.mu.Unlock()
+	if hook != nil {
+		hook(req)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.requests = append(c.requests, req)
@@ -537,6 +548,10 @@ func (c *controllablePendingCheckpoints) RequestCheckpoint(_ context.Context, re
 func (c *controllablePendingCheckpoints) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if remaining := c.pollErrors[checkpointID]; remaining > 0 {
+		c.pollErrors[checkpointID] = remaining - 1
+		return nil, fmt.Errorf("transient lookup error")
+	}
 	if resp, ok := c.states[checkpointID]; ok {
 		cp := *resp
 		return &cp, nil
@@ -789,6 +804,137 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 		})
 		if res := <-done; !res.Authorized {
 			t.Fatalf("fresh Authorize result = %+v, want Authorized=true", res)
+		}
+	})
+
+	t.Run("overlapping_publication_publishes_once", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newBroker(t)
+		entered := make(chan struct{}, 1)
+		release := make(chan struct{})
+		cp.onRequest = func(_ hitl.CheckpointRequest) {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+		reviewDone := make(chan struct{})
+		go func() {
+			defer close(reviewDone)
+			broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+				SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+					ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+				},
+				ActionID: "action-1",
+				Observation: confine.Observation{
+					Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
+					Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+						Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+						Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
+					}}},
+				},
+			})
+		}()
+		<-entered
+		authDone := make(chan command.SandboxWriteRootResult, 1)
+		go func() {
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+				ProposedWriteRoot: outsideDir,
+			})
+			if err != nil {
+				t.Errorf("Authorize error: %v", err)
+			}
+			authDone <- res
+		}()
+		time.Sleep(30 * time.Millisecond)
+		close(release)
+		<-reviewDone
+		time.Sleep(30 * time.Millisecond)
+		if cp.count() != 1 {
+			t.Fatalf("overlapping publication minted %d cards, want 1", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved,
+			Result: &hitl.DecisionResult{Approved: true},
+		})
+		if res := <-authDone; !res.Authorized {
+			t.Fatalf("joined overlapping Authorize = %+v, want Authorized=true", res)
+		}
+	})
+
+	t.Run("transient_poll_error_preserves_live_ownership", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newBroker(t)
+		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+			},
+			ActionID: "action-1",
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
+				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+					Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
+				}}},
+			},
+		})
+		cp.mu.Lock()
+		cp.pollErrors["cp-1"] = 1
+		cp.mu.Unlock()
+		done := make(chan command.SandboxWriteRootResult, 1)
+		go func() {
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+				ProposedWriteRoot: outsideDir,
+			})
+			if err != nil {
+				t.Errorf("Authorize error: %v", err)
+			}
+			done <- res
+		}()
+		time.Sleep(30 * time.Millisecond)
+		if cp.count() != 1 {
+			t.Fatalf("transient PollCheckpoint error discarded live card: checkpoints = %d, want 1", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved,
+			Result: &hitl.DecisionResult{Approved: true},
+		})
+		if res := <-done; !res.Authorized {
+			t.Fatalf("Authorize after transient poll error = %+v, want Authorized=true", res)
+		}
+	})
+
+	t.Run("finish_checkpoint_preserves_newer_registration", func(t *testing.T) {
+		rt := approvalstate.NewSandboxPathGrantRuntime()
+		rt.RegisterPending("sess-1", "/tmp/root", "cp-1")
+		rt.RegisterPending("sess-1", "/tmp/root", "cp-2")
+		rt.FinishCheckpoint("sess-1", "/tmp/root", "cp-1")
+		if begin, existing := rt.Begin("sess-1", "/tmp/root", "call-3"); begin != approvalstate.SandboxAskJoin || existing != "cp-2" {
+			t.Fatalf("FinishCheckpoint clobbered newer registration: begin=%v existing=%q, want Join cp-2", begin, existing)
+		}
+		rt.FinishCheckpoint("sess-1", "/tmp/root", "cp-2")
+		if begin, _ := rt.Begin("sess-1", "/tmp/root", "call-4"); begin != approvalstate.SandboxAskMint {
+			t.Fatalf("matching FinishCheckpoint did not clear registration: begin=%v", begin)
+		}
+	})
+
+	t.Run("allow_once_card_is_never_shared_across_invocations", func(t *testing.T) {
+		singleUse := &hitl.ApprovalPlan{Options: []hitl.ApprovalOption{{ID: "once", Rung: hitl.ApprovalRungOnce}}}
+		if !planOffersSingleUse(singleUse) {
+			t.Fatal("planOffersSingleUse = false for enabled ApprovalRungOnce")
+		}
+		chatOnly := &hitl.ApprovalPlan{Options: []hitl.ApprovalOption{{ID: "chat", Rung: hitl.ApprovalRungChat}}}
+		if planOffersSingleUse(chatOnly) {
+			t.Fatal("planOffersSingleUse = true for chat-only plan")
+		}
+		disabledOnce := &hitl.ApprovalPlan{Options: []hitl.ApprovalOption{{ID: "once", Rung: hitl.ApprovalRungOnce, Disabled: true}}}
+		if planOffersSingleUse(disabledOnce) {
+			t.Fatal("planOffersSingleUse = true for disabled ApprovalRungOnce")
 		}
 	})
 }

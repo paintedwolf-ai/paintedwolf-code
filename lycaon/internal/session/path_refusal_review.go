@@ -78,21 +78,6 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	if len(reviews) == 0 || ctx.Err() != nil {
 		return
 	}
-	// Single-path post-refusal reviews share the exact scope, lifetime, and grant
-	// authority of a pre-execution ask for the same normalized key (directory-creation
-	// reviews use a distinct "create-directory:" key and stay separate). Reconcile
-	// against any live pending ask so the operator sees one card.
-	var singleReview *preparedPathReview
-	if len(reviews) == 1 && reviews[0].gate != nil && reviews[0].key != "" {
-		singleReview = &reviews[0]
-		if begin, existing := singleReview.gate.Begin(singleReview.invokingSessionID, singleReview.key, ""); begin == approvalstate.SandboxAskJoin {
-			if checkpointPending(ctx, b.Checkpoints, existing) {
-				published = true
-				return
-			}
-			singleReview.gate.Finish(singleReview.invokingSessionID, singleReview.key)
-		}
-	}
 	approvals := reviews.approvals()
 	req := approvals[0].Request
 	action := *req.ProposedAction
@@ -109,6 +94,25 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	req.ProposedAction, req.ApprovalPlan, req.Decision = &action, plan, decision
 	req.ApprovalMatches = plan.Presentation.ApprovalRules
 	req.ReviewKeys = hitl.PreparedReviewKeys(approvals)
+
+	// Single-path post-refusal reviews without single-use ("Allow once") scope
+	// share the exact scope, lifetime, and grant authority of a pre-execution ask
+	// for the same normalized key (directory-creation reviews use a distinct
+	// "create-directory:" key and stay separate). Serialize publication per key
+	// so overlapping asks publish at most one card.
+	var singleReview *preparedPathReview
+	if len(reviews) == 1 && reviews[0].gate != nil && reviews[0].key != "" && !planOffersSingleUse(plan) {
+		singleReview = &reviews[0]
+		unlock := singleReview.gate.LockPublish(singleReview.invokingSessionID, singleReview.key)
+		defer unlock()
+		if begin, existing := singleReview.gate.Begin(singleReview.invokingSessionID, singleReview.key, ""); begin == approvalstate.SandboxAskJoin {
+			if !checkpointTerminal(ctx, b.Checkpoints, existing) {
+				published = true
+				return
+			}
+			singleReview.gate.FinishCheckpoint(singleReview.invokingSessionID, singleReview.key, existing)
+		}
+	}
 	resp, err := b.Checkpoints.RequestCheckpoint(ctx, req)
 	published = err == nil
 	if published && singleReview != nil && resp != nil && resp.CheckpointID != "" {
