@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -17,8 +18,12 @@ func kernelMessage(report string) string {
 	return report + "\n" + refusalTagPrefix + testTag
 }
 
+func kernelDirectoryMessage(report string) string {
+	return report + "\n" + refusalTagPrefix + testTag + " " + refusalDirectoryMarker
+}
+
 // The kernel's report grammar yields process, operation, and target; the rule
-// message names the action.
+// message names the action and optional directory creation marker.
 func TestParseKernelRefusalReadsTheReportGrammar(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -29,6 +34,8 @@ func TestParseKernelRefusalReadsTheReportGrammar(t *testing.T) {
 			kernelRefusal{PID: 4121, Process: "limactl", Operation: "network-bind", Target: "/Users/p/.colima/_lima/_networks/user-v2/user-v2_fd.sock", Count: 1}},
 		{"duplicates", kernelMessage("3 duplicate reports for Sandbox: Python(86295) deny(1) file-write-create /tmp/ro/x"),
 			kernelRefusal{PID: 86295, Process: "Python", Operation: "file-write-create", Target: "/tmp/ro/x", Count: 3}},
+		{"directory create marker", kernelDirectoryMessage("Sandbox: Python(86295) deny(1) file-write-create /tmp/ro/newdir"),
+			kernelRefusal{PID: 86295, Process: "Python", Operation: "file-write-create", Target: "/tmp/ro/newdir", Count: 1, CreatesDirectory: true}},
 		{"one duplicate", kernelMessage("1 duplicate report for Sandbox: node(7) deny(1) network-outbound remote:*:443"),
 			kernelRefusal{PID: 7, Process: "node", Operation: "network-outbound", Target: "remote:*:443", Count: 1}},
 		{"parenthesized process name", kernelMessage("Sandbox: com.example (helper)(99) deny(1) signal"),
@@ -51,7 +58,7 @@ func TestParseKernelRefusalReadsTheReportGrammar(t *testing.T) {
 func TestTruncatedReportNamesItsProcessNotAGrant(t *testing.T) {
 	long := "/Users/p/" + strings.Repeat("d", 40)
 	got, ok := parseKernelRefusal("Sandbox: touch(812) deny(1) file-write-create " + long + truncatedReportSuffix)
-	if !ok || !got.Truncated || got.Tag != "" || got.PID != 812 || got.Target != long {
+	if !ok || !got.Truncated || got.CreatesDirectory || got.Tag != "" || got.PID != 812 || got.Target != long {
 		t.Fatalf("truncated report = %+v ok=%v", got, ok)
 	}
 	rules, _ := projectRules(t)
@@ -69,6 +76,7 @@ func TestParseKernelRefusalRequiresTheActionTag(t *testing.T) {
 		"Sandbox: sh(5) deny(1) file-write-data /tmp/a",
 		"Sandbox: sh(5) deny(1) file-write-data /tmp/a\nsome other rule message",
 		"Sandbox: sh(5) deny(1) file-write-data /tmp/a\n" + refusalTagPrefix + "not-hex",
+		"Sandbox: sh(5) deny(1) file-write-create /tmp/a\n" + refusalTagPrefix + testTag + " unknown",
 		"sandboxd: sh(5) deny(1) file-write-data /tmp/a\n" + refusalTagPrefix + testTag,
 	} {
 		if got, ok := parseKernelRefusal(message); ok {
@@ -223,19 +231,28 @@ func TestBoundProfileTagsEveryDenyRule(t *testing.T) {
 	profile, err := BuildSeatbeltProfile(c)
 	testutil.FailErr(t, "build tagged profile", err)
 	tag := `(with message "` + refusalTagPrefix + testTag + `")`
+	dirTag := `(with message "` + refusalTagPrefix + testTag + " " + refusalDirectoryMarker + `")`
 	blocks := strings.Split(profile, "\n(")
-	denies := 0
+	denies, dirDenies := 0, 0
 	for _, block := range blocks {
-		if !strings.HasPrefix(strings.TrimPrefix(block, "("), "deny ") {
+		trimmed := strings.TrimPrefix(block, "(")
+		if !strings.HasPrefix(trimmed, "deny ") {
 			continue
 		}
 		denies++
+		if strings.HasPrefix(trimmed, "deny file-write-create") {
+			dirDenies++
+			if !strings.Contains(block, dirTag) {
+				t.Fatalf("directory-create deny rule carries no directory marker:\n(%s", block)
+			}
+			continue
+		}
 		if !strings.Contains(block, tag) {
 			t.Fatalf("deny rule carries no action tag:\n(%s", block)
 		}
 	}
-	if denies < 2 {
-		t.Fatalf("profile rendered %d deny rules:\n%s", denies, profile)
+	if denies < 2 || dirDenies < 2 {
+		t.Fatalf("profile rendered %d deny rules (%d directory-create):\n%s", denies, dirDenies, profile)
 	}
 
 	c.refusalTag = ""
@@ -379,5 +396,82 @@ func TestCredentialStoreRefusalsRouteToCredentialStoreCapability(t *testing.T) {
 	gotSSH := routeRefusal(rules, "file-read-data", sshKey, false)
 	if gotSSH.Recovery != RecoverReadPath || gotSSH.Layer != FloorReadKeyMaterial {
 		t.Fatalf("read refusal on %s routed to %+v, want RecoverReadPath / FloorReadKeyMaterial", sshKey, gotSSH)
+	}
+}
+
+func TestRefusalFeedMarksOwnSocketRawPathRefusal(t *testing.T) {
+	const sockPath = "/tmp/scratch/app.sock"
+	wantRef, _ := SocketEndpointReferences(sockPath)
+	feed := &refusalFeed{
+		witness:    WitnessKernel,
+		keys:       map[refusalIdentity]int{},
+		ownSockets: map[string]string{sockPath: wantRef},
+	}
+	feed.record(kernelRefusal{
+		Operation: "network-outbound",
+		Target:    sockPath,
+		Process:   "curl",
+		Count:     1,
+	})
+	snap := feed.snapshot()
+	if len(snap.Refusals) != 1 {
+		t.Fatalf("refusals = %+v, want 1", snap.Refusals)
+	}
+	got := snap.Refusals[0]
+	if got.Recovery != RecoverSocketPath || !got.OwnSocketReferenceAvailable || got.OwnSocketReference != wantRef {
+		t.Fatalf("got refusal = %+v, want OwnSocketReferenceAvailable=true OwnSocketReference=%q", got, wantRef)
+	}
+}
+
+func TestOwnSocketsDoNotCountAgainstMaxSocketGrants(t *testing.T) {
+	var c Confinement
+	c.OwnSockets = make([]OwnSocket, MaxSocketGrants+1)
+	for i := range c.OwnSockets {
+		c.OwnSockets[i] = OwnSocket{Path: "/tmp/scratch/s-" + string(rune('a'+i)) + ".sock"}
+	}
+	validated, err := validateProfileInputs(c)
+	if err != nil {
+		t.Fatalf("validateProfileInputs with %d own sockets failed: %v", len(c.OwnSockets), err)
+	}
+	if len(validated.OwnSockets) != MaxSocketGrants+1 || len(validated.SocketGrants) != 0 {
+		t.Fatalf("validated OwnSockets=%d SocketGrants=%d", len(validated.OwnSockets), len(validated.SocketGrants))
+	}
+}
+
+func TestSandboxRefusalsMergePreservesOwnSocketAndPeerRefusal(t *testing.T) {
+	const sockPath = "/tmp/scratch/app.sock"
+	wantRef, _ := SocketEndpointReferences(sockPath)
+	a := SandboxRefusals{
+		Witness: WitnessKernel,
+		Refusals: []SandboxRefusal{{
+			Operation:                   "network-outbound",
+			Target:                      sockPath,
+			Count:                       1,
+			Recovery:                    RecoverSocketPath,
+			Grant:                       sockPath,
+			OwnSocketReferenceAvailable: true,
+			OwnSocketReference:          wantRef,
+		}},
+	}
+	b := SandboxRefusals{
+		Witness: WitnessKernel,
+		Refusals: []SandboxRefusal{{
+			Operation:   "network-outbound",
+			Target:      sockPath,
+			Count:       1,
+			Recovery:    RecoverSocketPath,
+			Grant:       sockPath,
+			PeerRefusal: socketref.PeerRefusalNotOwned,
+		}},
+	}
+	merged := a.Merge(b)
+	if len(merged.Refusals) != 2 {
+		t.Fatalf("merged = %+v, want 2 distinct refusals", merged.Refusals)
+	}
+	if !slices.ContainsFunc(merged.Refusals, func(r SandboxRefusal) bool { return r.OwnSocketReferenceAvailable && r.OwnSocketReference == wantRef }) {
+		t.Fatalf("merged lost own socket reference fact: %+v", merged.Refusals)
+	}
+	if !slices.ContainsFunc(merged.Refusals, func(r SandboxRefusal) bool { return r.PeerRefusal == socketref.PeerRefusalNotOwned }) {
+		t.Fatalf("merged lost peer refusal reason: %+v", merged.Refusals)
 	}
 }

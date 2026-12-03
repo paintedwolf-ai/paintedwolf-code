@@ -190,7 +190,19 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			}
 			gc.Refusals.RefusedCredentialStorePaths = appendUnique(gc.Refusals.RefusedCredentialStorePaths, target)
 		case confine.RecoverSocketPath:
-			gc.Refusals.RefusedSocketPaths = appendUnique(gc.Refusals.RefusedSocketPaths, refusal.Grant)
+			if refusal.OwnSocketReferenceAvailable {
+				gc.Refusals.OwnSocketReferenceAvailable = true
+				target := refusal.Grant
+				if target == "" {
+					target = refusal.Target
+				}
+				gc.Refusals.RefusedOwnSocketPaths = appendUnique(gc.Refusals.RefusedOwnSocketPaths, target)
+				if refusal.OwnSocketReference != "" {
+					gc.Refusals.OwnSocketReferences = appendUnique(gc.Refusals.OwnSocketReferences, refusal.OwnSocketReference)
+				}
+			} else {
+				gc.Refusals.RefusedSocketPaths = appendUnique(gc.Refusals.RefusedSocketPaths, refusal.Grant)
+			}
 		case confine.RecoverOutboundPort:
 			gc.Refusals.RefusedConnectPorts = appendUnique(gc.Refusals.RefusedConnectPorts, refusal.Port())
 		case confine.RecoverLocalListen:

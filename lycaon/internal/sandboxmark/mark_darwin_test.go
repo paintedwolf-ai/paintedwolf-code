@@ -79,3 +79,35 @@ func TestOwnPathNamesTheCurrentMarkOnly(t *testing.T) {
 		t.Fatalf("OwnPath = %q", own)
 	}
 }
+
+func TestLiveLaunchMarkRegistryTracksAndRemovesByOwner(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "sandbox-marks")
+	dirA := filepath.Join(parent, "a")
+	dirB := filepath.Join(parent, "b")
+	for _, dir := range []string{dirA, dirB} {
+		testutil.FailErr(t, "create mark dir", os.MkdirAll(dir, 0o700))
+	}
+	markA := Launch{dir: dirA}
+	markB := Launch{dir: dirB}
+	ownerA := Owner{ProjectID: "proj-1", ChatID: "chat-a"}
+	ownerB := Owner{ProjectID: "proj-1", ChatID: "chat-b"}
+	RegisterLaunch(ownerA, markA)
+	RegisterLaunch(ownerB, markB)
+	t.Cleanup(func() {
+		markA.Remove()
+		markB.Remove()
+	})
+	if got := LiveMarks(ownerA); !slices.Equal(got, []string{dirA}) {
+		t.Fatalf("LiveMarks(ownerA) = %v, want [%s]", got, dirA)
+	}
+	if got := LiveMarks(ownerB); !slices.Equal(got, []string{dirB}) {
+		t.Fatalf("LiveMarks(ownerB) = %v, want [%s]", got, dirB)
+	}
+	markA.Remove()
+	if got := LiveMarks(ownerA); len(got) != 0 {
+		t.Fatalf("LiveMarks(ownerA) after Remove = %v, want empty", got)
+	}
+	if got := LiveMarks(ownerB); !slices.Equal(got, []string{dirB}) {
+		t.Fatalf("LiveMarks(ownerB) affected by ownerA Remove: %v", got)
+	}
+}

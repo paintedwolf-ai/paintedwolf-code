@@ -3,6 +3,8 @@ package confine
 import (
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 // SandboxRefusal is one operation the kernel refused a process of an action.
@@ -25,6 +27,14 @@ type SandboxRefusal struct {
 	ControlPlaneSubject ControlPlaneSubject `json:"-"`
 	// CreatesDirectory records observed directory creation intent.
 	CreatesDirectory bool `json:"-"`
+	// OwnSocketReferenceAvailable reports that a refused raw-path connect targeted
+	// a socket in the launch's OwnSockets that can be reached by reference without review.
+	OwnSocketReferenceAvailable bool `json:"own_socket_reference_available,omitempty"`
+	// OwnSocketReference is the exact {{paintedwolf-socket:...}} reference string
+	// when OwnSocketReferenceAvailable is true.
+	OwnSocketReference string `json:"own_socket_reference,omitempty"`
+	// PeerRefusal records the typed reason a retained-socket relay refused a peer.
+	PeerRefusal socketref.PeerRefusalReason `json:"peer_refusal,omitempty"`
 }
 
 // ReviewsDirectoryCreation reports when a known mkdir can receive ordinary exact-folder review.
@@ -93,13 +103,17 @@ func (s SandboxRefusals) Merge(other SandboxRefusals) SandboxRefusals {
 	}
 	keys := make(map[refusalIdentity]int, len(out.Refusals))
 	for i, r := range out.Refusals {
-		keys[refusalIdentity{r.Operation, r.Target, r.CreatesDirectory}] = i
+		keys[refusalIdentity{r.Operation, r.Target, r.CreatesDirectory, r.PeerRefusal}] = i
 	}
 	for _, r := range other.Refusals {
-		key := refusalIdentity{r.Operation, r.Target, r.CreatesDirectory}
+		key := refusalIdentity{r.Operation, r.Target, r.CreatesDirectory, r.PeerRefusal}
 		if i, seen := keys[key]; seen {
 			if i >= 0 {
 				out.Refusals[i].Count += r.Count
+				if r.OwnSocketReferenceAvailable && !out.Refusals[i].OwnSocketReferenceAvailable {
+					out.Refusals[i].OwnSocketReferenceAvailable = true
+					out.Refusals[i].OwnSocketReference = r.OwnSocketReference
+				}
 			}
 			continue
 		}

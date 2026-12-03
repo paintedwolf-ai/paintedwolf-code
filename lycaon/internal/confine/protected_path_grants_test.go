@@ -27,7 +27,7 @@ func TestProtectedFileGrantCoversOnlyTheApprovedFile(t *testing.T) {
 	}
 	target := filepath.Join(resolved, "config.json")
 	var b strings.Builder
-	FilesystemRules{rules: []fsRule{protectedGrantRule([]ProtectedPathGrant{{ResolvedPath: target}})}}.render(&b, "")
+	FilesystemRules{rules: []fsRule{protectedGrantRule([]ProtectedPathGrant{{ResolvedPath: target}})}}.render(&b, "", "")
 	profile := b.String()
 	if !strings.Contains(profile, "(literal \""+target+"\")") {
 		t.Fatalf("profile does not cover approved file %q: %s", target, profile)
@@ -175,7 +175,7 @@ func TestProfileEmitsProtectedGrantsAfterTheDenies(t *testing.T) {
 	dirGrant := NewProtectedPathGrant(dir)
 
 	var b strings.Builder
-	FilesystemRules{rules: []fsRule{protectedGrantRule([]ProtectedPathGrant{fileGrant, dirGrant})}}.render(&b, "")
+	FilesystemRules{rules: []fsRule{protectedGrantRule([]ProtectedPathGrant{fileGrant, dirGrant})}}.render(&b, "", "")
 
 	profile := b.String()
 	if !strings.Contains(profile, "(allow file-write*") {

@@ -16,3 +16,11 @@ func NewLaunch() (Launch, error) { return Launch{}, nil }
 
 // Settle has no marker work on this platform.
 func (Launch) Settle() (int, error) { return 0, nil }
+
+// RegisterLaunch is a no-op on platforms without Seatbelt launch marks.
+func RegisterLaunch(Owner, Launch) {}
+
+// UnregisterLaunch is a no-op on platforms without Seatbelt launch marks.
+func UnregisterLaunch(Launch) {}
+
+func unregisterMarkDir(string) {}

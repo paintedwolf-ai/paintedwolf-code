@@ -180,3 +180,70 @@ func TestEndpointPreservesDescriptorCustodyInBothDirections(t *testing.T) {
 		t.Fatalf("descriptor payload changed: %q", payload)
 	}
 }
+
+func TestPeerRefusalErrorAndDialVerifyCallback(t *testing.T) {
+	t.Parallel()
+	var nilErr *PeerRefusalError
+	if nilErr.Error() != "" || nilErr.Unwrap() != nil {
+		t.Fatalf("nil PeerRefusalError = (%q, %v), want empty/nil", nilErr.Error(), nilErr.Unwrap())
+	}
+	base := errors.New("pid mismatch")
+	withCause := &PeerRefusalError{Reason: PeerRefusalNotOwned, Err: base}
+	if got := withCause.Error(); got != "socket peer refused (peer_not_owned): pid mismatch" {
+		t.Fatalf("Error() with cause = %q", got)
+	}
+	if !errors.Is(withCause, ErrUnbound) || !errors.Is(withCause, base) {
+		t.Fatalf("Unwrap() did not match ErrUnbound and cause: %v", withCause.Unwrap())
+	}
+	withoutCause := &PeerRefusalError{Reason: PeerRefusalIdentityAbsent}
+	if got := withoutCause.Error(); got != "socket peer refused (peer_identity_unavailable)" {
+		t.Fatalf("Error() without cause = %q", got)
+	}
+
+	root := endpointFixtureRoot(t)
+	sockPath := filepath.Join(root, "peer.sock")
+	listener, err := net.Listen("unix", sockPath)
+	testutil.FailErr(t, "listen unix socket", err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+
+	var observed *PeerRefusalError
+	placeholder, err := os.Open(root)
+	testutil.FailErr(t, "open fixture dir", err)
+	t.Cleanup(func() { _ = placeholder.Close() })
+	ref := &Reference{
+		file:                placeholder,
+		path:                sockPath,
+		address:             sockPath,
+		verifyPerConnection: true,
+		verify: func(net.Conn) error {
+			return &PeerRefusalError{Reason: PeerRefusalNotOwned}
+		},
+		onPeerRefusal: func(e *PeerRefusalError) { observed = e },
+	}
+	if _, err := ref.DialContext(context.Background()); !errors.Is(err, ErrUnbound) {
+		t.Fatalf("per-connection peer refusal err = %v, want ErrUnbound", err)
+	}
+	if observed == nil || observed.Path != sockPath || observed.Reason != PeerRefusalNotOwned {
+		t.Fatalf("onPeerRefusal observed = %+v, want path %q and reason %q", observed, sockPath, PeerRefusalNotOwned)
+	}
+	if ref.invalid.Load() {
+		t.Fatal("verifyPerConnection=true must not permanently invalidate reference")
+	}
+
+	ref.verifyPerConnection = false
+	if _, err := ref.DialContext(context.Background()); !errors.Is(err, ErrUnbound) {
+		t.Fatalf("sticky peer refusal err = %v, want ErrUnbound", err)
+	}
+	if !ref.invalid.Load() {
+		t.Fatal("verifyPerConnection=false must invalidate reference on verify failure")
+	}
+}
