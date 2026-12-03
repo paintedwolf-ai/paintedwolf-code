@@ -154,13 +154,22 @@ class TierReachTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             catalog = Path(tmp) / "plan.json"
             selection = {"tests": ["TestFirst", "TestSecond"]}
-            recipe = {"named_selectors": {"pair": selection}}
+            configuration = json.loads(planning.CATALOG.read_text())
+            configuration["go"]["test:wiring"]["named_selectors"] = {"pair": selection}
+
             def write():
-                catalog.write_text(json.dumps({"go": {"test:wiring": recipe}}))
+                catalog.write_text(json.dumps(configuration))
+
             write()
             with patch.object(planning, "CATALOG", catalog):
                 flags = planning.go_selection(["--named-tests", "test:wiring/pair"], "test:digest")["flags"]
                 self.assertEqual(flags, ["-run=^(TestFirst|TestSecond)$"])
+                runs = tier_runs.go_runs(["test:digest"], ["./internal/portablepython", "--named-tests", "test:wiring/pair"],
+                                         "staged", "linux", "amd64", {}, MODULE, {})
+                self.assertEqual(len(runs), 1)
+                self.assertTrue(runs[0].selects_package("internal/portablepython"))
+                self.assertTrue(runs[0].selects_name("TestSecond"))
+                self.assertFalse(runs[0].selects_name("TestSecondExtra"))
                 with self.assertRaises(ValueError):
                     planning.named_test_pattern("test:wiring/unknown")
                 for invalid in (["TestFirst", "TestFirst"], ["Test.*"], [], "TestFirst"):
