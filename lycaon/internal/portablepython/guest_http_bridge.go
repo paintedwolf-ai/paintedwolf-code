@@ -205,14 +205,7 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 		return experimentalsys.EACCES
 	}
 	if f.parent.adapter == nil {
-		out, err := json.Marshal(pythonhttp.GuestHTTPResponse{
-			Error: "host HTTP transport is not configured",
-		})
-		if err != nil {
-			return experimentalsys.EIO
-		}
-		f.respData = out
-		return 0
+		return f.stopBridge("Native HTTP transport is unavailable")
 	}
 
 	raw := append([]byte(nil), f.reqBuf.Bytes()...)
@@ -230,8 +223,6 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 		err = f.parent.adapter.CloseStream(ctrl.StreamHandleID)
 		if err == nil {
 			out = []byte(`{}`)
-		} else {
-			out, err = json.Marshal(pythonhttp.GuestHTTPStreamChunk{Error: err.Error()})
 		}
 	default:
 		out, err = f.parent.adapter.HandleJSON(f.parent.ctx, raw)
@@ -240,17 +231,19 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 	if f.parent.latch != nil && f.parent.latch.Stopped() {
 		return experimentalsys.EACCES
 	}
-	if len(out) == 0 && err != nil {
-		out, err = json.Marshal(pythonhttp.GuestHTTPResponse{
-			Error: err.Error(),
-		})
-	}
-	if err != nil && len(out) == 0 {
-		return experimentalsys.EIO
+	if err != nil {
+		return f.stopBridge("Native HTTP bridge operation failed")
 	}
 	f.respData = out
 	f.readPos = 0
 	return 0
+}
+
+func (f *httpBridgeFile) stopBridge(reason string) experimentalsys.Errno {
+	if f.parent.latch != nil {
+		f.parent.latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopEffectNotAllowed, Reason: reason})
+	}
+	return experimentalsys.EACCES
 }
 
 func (f *httpBridgeFile) Truncate(int64) experimentalsys.Errno { return 0 }

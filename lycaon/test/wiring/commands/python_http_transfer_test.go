@@ -132,7 +132,7 @@ func TestPythonHTTPRequestBodyRefusalParity(t *testing.T) {
 			grantTransferPorts(t, run, server.Listener)
 			code := fmt.Sprintf("import requests\nrequests.request(%q,%q,json={'field':'value'})", method, server.URL)
 			curl := "curl -s -X " + method + " --data a " + server.URL
-			reason := method + " requests cannot carry a body"
+			reason := method + " requests cannot carry a body; set an explicit body-capable method"
 			if method == "POST" {
 				run.seed(t, "upload.dat", strings.Repeat("x", limits.HTTPRequestBodyBytes+1))
 				curl = "curl -s --data-binary @upload.dat " + server.URL
@@ -147,9 +147,22 @@ func TestPythonHTTPRequestBodyRefusalParity(t *testing.T) {
 			if native.Status != 2 || native.StopCode != "TOOL_ARGS_INVALID" || hits.Load() != 0 {
 				t.Errorf("native exit=%d stop=%s receiver count=%d", native.Status, native.StopCode, hits.Load())
 			}
-			if res.Stop == nil || res.Stop.Code != "TOOL_ARGS_INVALID" || !strings.Contains(res.Stop.Reason, reason) {
+			if res.Stop == nil || res.Stop.Code != "TOOL_ARGS_INVALID" || res.Stop.Reason != reason {
 				t.Errorf("Python stop=%v, want %q", res.Stop, reason)
 			}
+			messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
+			testutil.FailErr(t, "load Python refusal feedback", err)
+			for _, m := range messages {
+				if m.ToolResult == nil || m.ToolResult.ToolCallID != "call-c" {
+					continue
+				}
+				for _, f := range m.ToolResult.Feedback {
+					if f.Code == "TOOL_ARGS_INVALID" && f.Details["tool"] == "python" && f.Details["rejection_reason"] == reason {
+						return
+					}
+				}
+			}
+			t.Error("Python refusal feedback did not name python and its body constraint")
 		})
 	}
 }
