@@ -1,0 +1,167 @@
+package commands
+
+import (
+	"context"
+	"reflect"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type observedListingBoundary struct {
+	*sandbox.Boundary
+	checks map[string]int
+}
+
+func (b *observedListingBoundary) AssertToolAllowed(ctx context.Context, profile, tool string, access sandbox.ToolAccess) error {
+	b.checks[tool]++
+	return b.Boundary.AssertToolAllowed(ctx, profile, tool, access)
+}
+
+type listingFixture struct {
+	host                      *programHost
+	boundary                  *observedListingBoundary
+	metadata                  *toolexecution.Metadata
+	policy                    *toolexecution.ApprovalPolicyEngine
+	engine                    toolpolicy.Engine
+	profileCalls, schemaCalls int
+}
+
+func newListingFixture(t *testing.T, host *programHost, sessionID string) *listingFixture {
+	t.Helper()
+	mgr := host.h.Sessions.Manager
+	catalog := mgr.Catalog.ViewForSessionID(t.Context(), sessionID)
+	if catalog == nil {
+		t.Fatal("session catalog unavailable")
+	}
+	boundary := &observedListingBoundary{Boundary: sandbox.NewBoundary(sandbox.Config{}, catalog.ToolProfiles), checks: map[string]int{}}
+	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), host.h.Server.Admin.Capabilities.Access.Gate)
+	metadata := toolexecution.NewExecutor(policy, host.h.ToolRegistry, toolprofiles.DefaultToolProfileID).Metadata
+	deps := mgr.Coordinator.Guards.PolicyDependencies()
+	deps.ToolLister = metadata
+	f := &listingFixture{host: host, boundary: boundary, metadata: metadata, policy: policy, engine: toolpolicy.NewEngine(deps)}
+	boundary.SetProfileSource(func(ctx context.Context, id string) []sandbox.ToolProfile {
+		f.profileCalls++
+		view := mgr.Catalog.ViewForSessionID(ctx, id)
+		if view == nil {
+			return nil
+		}
+		return mgr.Profiles.ConstrainCommandProfiles(ctx, id, view.ToolProfiles)
+	})
+	metadata.SetToolSchemaSource(func(ctx context.Context, id string) *toolschema.Config {
+		f.schemaCalls++
+		view := mgr.Catalog.ViewForSessionID(ctx, id)
+		if view == nil {
+			return nil
+		}
+		return view.ToolSchemas
+	})
+	return f
+}
+
+// Compare against the per-tool resolver on the same real registry and session.
+func (f *listingFixture) compare(t *testing.T, ctx context.Context, sess *api.Session, profile string) []tools.ToolMeta {
+	t.Helper()
+	f.metadata.SetListingProfile(nil)
+	f.profileCalls = 0
+	before := f.engine.ListForPrompt(ctx, sess, profile)
+	unpinnedCalls := f.profileCalls
+	if unpinnedCalls < len(f.host.h.ToolRegistry.List()) {
+		t.Fatalf("baseline read the profile %d times for %d tools", unpinnedCalls, len(f.host.h.ToolRegistry.List()))
+	}
+	previousChecks := f.boundary.checks
+	f.boundary.checks = map[string]int{}
+	f.profileCalls, f.schemaCalls = 0, 0
+	f.metadata.SetListingProfile(f.boundary.WithListingProfile)
+	after := f.engine.ListForPrompt(ctx, sess, profile)
+	if f.profileCalls != 1 || f.schemaCalls != 0 {
+		t.Fatalf("listing read profile %d times and schema %d times", f.profileCalls, f.schemaCalls)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("ordered tool metadata changed for mode %s profile %s", sess.Mode, profile)
+	}
+	for _, m := range f.host.h.ToolRegistry.List() {
+		if f.boundary.checks[m.Name] == 0 || previousChecks[m.Name] != f.boundary.checks[m.Name] {
+			t.Fatalf("tool %s had %d permission checks before and %d after", m.Name, previousChecks[m.Name], f.boundary.checks[m.Name])
+		}
+	}
+	f.boundary.checks = map[string]int{}
+	return after
+}
+
+func TestSessionToolListProfileSnapshot(t *testing.T) {
+	h := newProgramHost(t)
+	h.h.Server.Admin.Settings.Power.SetEnabled(false)
+	s := h.programWithArgs(t, map[string]any{"command": "echo fresh"}, api.CreateSessionRequest{Mode: new(api.SessionModeAsk)}, "")
+	mgr := h.h.Sessions.Manager
+	ctx := t.Context()
+	sess, err := mgr.Chats.Get(ctx, s.session)
+	testutil.FailErr(t, "load session", err)
+	f := newListingFixture(t, h, s.session)
+	ask := f.compare(t, ctx, sess, "coordinator")
+
+	// The command invocation gets a separate snapshot from either neighboring list.
+	f.profileCalls = 0
+	invokeCtx := sandbox.WithSessionID(ctx, s.session)
+	frozen, _, err := f.policy.FreezeCommandProfile(invokeCtx, "coordinator")
+	testutil.FailErr(t, "pin invocation profile", err)
+	testutil.FailErr(t, "evaluate pinned command", f.boundary.AssertToolAllowed(frozen, "coordinator", "command", sandbox.ToolAccessProfile))
+	if f.profileCalls != 1 {
+		t.Fatalf("invocation read profile %d times", f.profileCalls)
+	}
+	f.boundary.checks = map[string]int{}
+
+	sess, err = mgr.Chats.SetMode(ctx, s.session, api.SessionModeAgent)
+	testutil.FailErr(t, "upgrade session mode", err)
+	agent := f.compare(t, ctx, sess, "coordinator")
+	if reflect.DeepEqual(ask, agent) {
+		t.Fatal("mode change did not change the prompt list")
+	}
+
+	t.Run("alternate profile", func(t *testing.T) { f.compare(t, ctx, sess, "implement") })
+	t.Run("unknown profile", func(t *testing.T) {
+		if got := f.compare(t, ctx, sess, "unknown-test-profile"); len(got) != 0 {
+			t.Fatalf("unknown profile offered %d tools", len(got))
+		}
+	})
+	t.Run("attached root", func(t *testing.T) {
+		roots := mgr.Coordinator.Guards.PolicyDependencies().ProjectRootCount
+		before := roots(ctx, sess)
+		testdbseed.InsertProjectRoot(t, h.h.DB, s.project, t.TempDir())
+		if got := roots(ctx, sess); got != before+1 {
+			t.Fatalf("attached root count %d, previously %d", got, before)
+		}
+		f.compare(t, ctx, sess, "coordinator")
+	})
+	t.Run("project settings", func(t *testing.T) {
+		store := h.h.Server.Admin.Settings.Service.Approvals
+		for _, effect := range []settings.ApprovalEffect{"allow", "ask", "deny"} {
+			cfg := settings.ApprovalConfig{Posture: gate.PostureLight, Rules: []settings.ApprovalRule{{Category: "tool", Pattern: "command", Effect: effect}}}
+			testutil.FailErr(t, "set command approval rule", store.PutProject(s.dir, cfg))
+			eval := platform.PolicyContext{ProfileID: "coordinator", ToolName: "command", ProjectID: s.project, ProjectDir: s.dir, SessionID: s.session}
+			before, err := f.policy.Evaluate(invokeCtx, eval)
+			testutil.FailErr(t, "evaluate command before list", err)
+			f.boundary.checks = map[string]int{}
+			f.compare(t, ctx, sess, "coordinator")
+			after, err := f.policy.Evaluate(invokeCtx, eval)
+			testutil.FailErr(t, "evaluate command after list", err)
+			if before.Allowed != after.Allowed || before.Blocked != after.Blocked || before.RequiresApproval != after.RequiresApproval {
+				t.Fatalf("listing changed the %s approval decision", effect)
+			}
+			if !(effect == "allow" && after.Allowed || effect == "ask" && after.RequiresApproval || effect == "deny" && after.Blocked) {
+				t.Fatalf("%s rule gave allowed=%t blocked=%t ask=%t", effect, after.Allowed, after.Blocked, after.RequiresApproval)
+			}
+		}
+	})
+}
