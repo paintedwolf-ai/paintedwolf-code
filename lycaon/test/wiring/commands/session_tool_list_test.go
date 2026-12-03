@@ -152,42 +152,48 @@ func TestSessionToolListProfileSnapshot(t *testing.T) {
 		f.compare(t, ctx, sess, "coordinator")
 	})
 	t.Run("project settings", func(t *testing.T) {
-		store := h.h.Server.Admin.Settings.Service.Approvals
-		// Select an admitted ordinary tool before varying its real project rule.
-		var eval platform.PolicyContext
-		for _, meta := range agent {
-			candidate := platform.PolicyContext{ProfileID: "coordinator", ToolName: meta.Name, ToolAccess: sandbox.ToolAccessProfile,
-				ApprovalCategory: meta.ApprovalCategory, ApprovalSubject: meta.ApprovalSubject,
-				ProjectID: s.project, ProjectDir: s.dir, SessionID: s.session}
-			decision, err := f.policy.Evaluate(invokeCtx, candidate)
-			testutil.FailErr(t, "evaluate offered tool", err)
-			if decision.Allowed {
-				eval = candidate
-				break
-			}
-		}
-		if eval.ToolName == "" {
-			t.Fatal("no offered tool admitted by the project defaults")
-		}
-		t.Logf("checking project approval rules for registered tool %s", eval.ToolName)
-		for _, effect := range []settings.ApprovalEffect{"", settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
+		f.compareProjectRules(t, sess, dir)
+	})
+}
+
+func (f *listingFixture) compareProjectRules(t *testing.T, sess *api.Session, dir string) {
+	t.Helper()
+	const tool = "answer_decision"
+	meta, ok := f.host.h.ToolRegistry.Meta(tool)
+	if !ok {
+		t.Fatalf("missing registered tool %s", tool)
+	}
+	ctx := t.Context()
+	invokeCtx := sandbox.WithSessionID(ctx, sess.ID)
+	eval := platform.PolicyContext{ProfileID: "coordinator", ToolName: tool, ToolAccess: sandbox.ToolAccessProfile,
+		ApprovalCategory: meta.ApprovalCategory, ApprovalSubject: meta.ApprovalSubject,
+		ProjectID: sess.ProjectID, ProjectDir: dir, SessionID: sess.ID}
+	for _, tc := range []struct {
+		name             string
+		effect           settings.ApprovalEffect
+		allow, ask, deny bool
+	}{
+		{name: "default allow", allow: true},
+		{name: "ask", effect: settings.ApprovalEffectAsk, ask: true},
+		{name: "deny", effect: settings.ApprovalEffectDeny, deny: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			cfg := settings.ApprovalConfig{Posture: gate.DefaultPosture}
-			if effect != "" {
-				cfg.Rules = []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: eval.ToolName, Effect: effect}}
+			if tc.effect != "" {
+				cfg.Rules = []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: tool, Effect: tc.effect}}
 			}
-			testutil.FailErr(t, "set project approval rule", store.PutProject(s.dir, cfg))
+			testutil.FailErr(t, "set project approval rule", f.host.h.Server.Admin.Settings.Service.Approvals.PutProject(dir, cfg))
 			before, err := f.policy.Evaluate(invokeCtx, eval)
-			testutil.FailErr(t, "evaluate command before list", err)
+			testutil.FailErr(t, "evaluate tool before list", err)
 			f.boundary.checks = map[string]int{}
 			f.compare(t, ctx, sess, "coordinator")
 			after, err := f.policy.Evaluate(invokeCtx, eval)
-			testutil.FailErr(t, "evaluate command after list", err)
-			if before.Allowed != after.Allowed || before.Blocked != after.Blocked || before.RequiresApproval != after.RequiresApproval {
-				t.Fatalf("listing changed the %s approval decision", effect)
+			testutil.FailErr(t, "evaluate tool after list", err)
+			for _, decision := range []*platform.PolicyDecision{before, after} {
+				if decision.Allowed != tc.allow || decision.RequiresApproval != tc.ask || decision.Blocked != tc.deny {
+					t.Fatalf("tool %s gave allow=%t ask=%t deny=%t for the %s project policy", tool, decision.Allowed, decision.RequiresApproval, decision.Blocked, tc.name)
+				}
 			}
-			if !(effect == "" && after.Allowed || effect == "ask" && after.RequiresApproval || effect == "deny" && after.Blocked) {
-				t.Fatalf("%s rule gave allowed=%t blocked=%t ask=%t code=%s", effect, after.Allowed, after.Blocked, after.RequiresApproval, after.RejectCode)
-			}
-		}
-	})
+		})
+	}
 }
