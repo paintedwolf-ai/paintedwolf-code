@@ -310,16 +310,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		if opts.Output != nil {
 			rejection.Data, _ = opts.Output.fact(rejection.Data).(map[string]any)
 		}
-		var routeRefused *egressgate.HostDeniedError
-		var destinationRefused *egress.DestinationDeniedError
-		var dnsFailure *net.DNSError
-		if (toolrejection.AsToolReject(err) != nil && hopRefusalCode(rejection.Code)) || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
-			return exchanged{}, &HopRefusal{Reject: rejection, Cause: err}
-		}
-		if toolrejection.AsToolReject(err) != nil {
-			return exchanged{}, err
-		}
-		return exchanged{}, &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
+		return exchanged{}, classifySendFailure(err, rejection, resp)
 	}
 	cookies := saveCookieJar(ctx, deps, jarReq, jar)
 	if cookies != nil && !cookies.Persisted {
@@ -454,7 +445,12 @@ func send(
 	}
 	// A socket request reaches only the reviewed socket; its URL host names
 	// no network destination for the egress gate to judge.
-	req.BeforeHopRequest = func(hopCtx context.Context, hop outboundhttp.HopRequest) error {
+	req.BeforeHopRequest = func(hopCtx context.Context, hop outboundhttp.HopRequest) (err error) {
+		defer func() {
+			if err != nil {
+				err = &hopAdmissionFailure{cause: err}
+			}
+		}()
 		if spec.socket == "" {
 			if reject := checkHopLoopbackAuthority(hop.URL, spec.resolve, allowAddress); reject != nil {
 				return reject
@@ -836,6 +832,25 @@ func declaredDirectIPMatch(raw string, addr netip.Addr, port uint16) (matched bo
 		return declaredAddr.Unmap() == addr, true
 	}
 	return false, false
+}
+
+type hopAdmissionFailure struct{ cause error }
+
+func (e *hopAdmissionFailure) Error() string { return e.cause.Error() }
+func (e *hopAdmissionFailure) Unwrap() error { return e.cause }
+
+func classifySendFailure(err error, rejection *toolrejection.ToolReject, resp outboundhttp.Response) error {
+	var routeRefused *egressgate.HostDeniedError
+	var destinationRefused *egress.DestinationDeniedError
+	var dnsFailure *net.DNSError
+	if (toolrejection.AsToolReject(err) != nil && hopRefusalCode(rejection.Code)) || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
+		return &HopRefusal{Reject: rejection, Cause: err}
+	}
+	var admission *hopAdmissionFailure
+	if errors.As(err, &admission) || toolrejection.AsToolReject(err) != nil {
+		return err
+	}
+	return &TransportFailure{Reject: rejection, Cause: err, ResponseBytes: resp.Bytes, BodyComplete: resp.BodyComplete}
 }
 
 func hopRefusalCode(code string) bool {
