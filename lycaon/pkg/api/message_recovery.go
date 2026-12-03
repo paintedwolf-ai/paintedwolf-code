@@ -2,6 +2,9 @@ package api
 
 import "strings"
 
+// UnconfirmedStepNotice is the transcript notice for an unverified attempt outcome.
+const UnconfirmedStepNotice = "I couldn’t confirm the result of that step."
+
 const (
 	draftRecoverySignalPrefix = "draft-recovery:"
 	repairSignalPrefix        = "guidance:"

@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
-	"strings"
 	"testing"
 	"time"
 
@@ -188,8 +187,8 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 	if !resp.OutputTruncated.LowOutputCeiling || resp.OutputTruncated.ConfiguredMaxTokens != 8192 || resp.OutputTruncated.ProviderMaxTokens != 64000 {
 		t.Fatalf("unexpected ceiling metadata on resp.OutputTruncated: %+v", resp.OutputTruncated)
 	}
-	if !strings.Contains(resp.OutputTruncated.Notice, "8192") || !strings.Contains(resp.OutputTruncated.Notice, "64000") {
-		t.Fatalf("expected low output ceiling guidance in notice, got %q", resp.OutputTruncated.Notice)
+	if resp.OutputTruncated.Notice != "I couldn’t confirm the result of that step." {
+		t.Fatalf("expected clean unconfirmed action notice, got %q", resp.OutputTruncated.Notice)
 	}
 
 	status, err := sessionStore.Turns.LatestTurnStatus(ctx, sess.ID)

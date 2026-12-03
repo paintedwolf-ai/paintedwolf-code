@@ -21,6 +21,7 @@ func (s *Server) setupRoutes() {
 		s.registerV1Operation(r, operationGetHost, s.Routes.Activity.handleGetHost)
 		s.registerV1Operation(r, operationGetPreflight, s.Routes.Activity.handlePreflight)
 		s.registerV1Operation(r, operationExportDiagnostics, s.Routes.Activity.handleExportDiagnostics)
+		s.registerV1Operation(r, operationPrepareHomeStart, s.Admin.HomeStart.HandlePrepare)
 		s.registerV1Operation(r, operationGetHomeStartCapabilities, s.Admin.HomeStart.HandleGetCapabilities)
 		s.registerV1Operation(r, operationReserveHomeStart, s.Admin.HomeStart.HandlePut)
 		s.registerV1Operation(r, operationGetHomeStart, s.Admin.HomeStart.HandleGet)

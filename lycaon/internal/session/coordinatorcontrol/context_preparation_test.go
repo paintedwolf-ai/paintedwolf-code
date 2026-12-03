@@ -82,3 +82,23 @@ func TestPopulatePreparationFrameProjectsAuthoritativeRootCount(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparationProjectsOnlyTheMissingAgentRun(t *testing.T) {
+	service := &Service{}
+	for _, tc := range []struct {
+		mode   api.SessionMode
+		status string
+		want   string
+	}{
+		{api.SessionModeAgent, "", "running"},
+		{api.SessionModeAsk, "", ""},
+		{api.SessionModeAgent, "paused", "paused"},
+		{api.SessionModeAsk, "running", "running"},
+	} {
+		sess := &api.Session{Mode: tc.mode}
+		frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{RunStatus: tc.status}}
+		if err := service.populatePreparationFrame(t.Context(), sess, nil, &frame); err != nil || frame.RunContext.RunStatus != tc.want || frame.RunContext.RunID != "" {
+			t.Fatalf("mode %s, status %q: run %q/%q, error %v", tc.mode, tc.status, frame.RunContext.RunID, frame.RunContext.RunStatus, err)
+		}
+	}
+}

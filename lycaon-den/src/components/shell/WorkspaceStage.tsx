@@ -38,6 +38,7 @@ import {
 } from "../../ui/resident-surfaces.ts";
 import { LaunchConversation } from "../home/LaunchConversation.tsx";
 import type { HomeLaunchController } from "./home-launch-controller.ts";
+import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { HomeView } from "../home/HomeView.tsx";
 import {
   clearFilesHotExitSuppress,
@@ -252,6 +253,7 @@ export function WorkspaceStage(props: Props) {
   if (key === SURFACE_HOME) {
     return (
       <HomeView
+        preparationClient={props.appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null}
         summaries={homeSummaries()}
         section={homeSection()}
         onShowAllProjects={() => setHomeSection("all")}

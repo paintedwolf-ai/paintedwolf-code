@@ -38,6 +38,8 @@ type Surface struct {
 	WatchManagement bool `yaml:"watch_management"`
 	// Floor is offered on every model call.
 	Floor []string `yaml:"floor"`
+	// NativeDeferred moves selected floor tools behind request_tools on the local model.
+	NativeDeferred []string `yaml:"native_deferred"`
 	// Loadable names the tools the turn may add; whatever is not loaded stays
 	// requestable through request_tools.
 	Loadable []string `yaml:"loadable"`
@@ -125,6 +127,11 @@ func validate(rows map[string]Surface) (Catalog, error) {
 			return Catalog{}, fmt.Errorf("coordinator surface %q: mode_ref is required", id)
 		}
 		floor := nameSet(toolcontract.ExpandFamilies(row.Floor))
+		for _, name := range row.NativeDeferred {
+			if !floor[name] || !floor["request_tools"] || name == "request_tools" {
+				return Catalog{}, fmt.Errorf("coordinator surface %q: native deferred tool %q needs an addressable floor and request_tools", id, name)
+			}
+		}
 		for _, name := range row.LoadableTools() {
 			if floor[name] {
 				return Catalog{}, fmt.Errorf("coordinator surface %q: tool %q is both on the floor and loadable", id, name)

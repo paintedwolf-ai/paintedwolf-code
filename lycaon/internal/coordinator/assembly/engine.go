@@ -147,6 +147,7 @@ type AssemblyDeps struct {
 	Selection             SelectionSource
 	SkillPreload          func(sessionID string) *turnload.SkillPreload
 	SkillPointer          func(sessionID string) *turnload.SkillRank
+	CompactNative         func(context.Context, *api.Session) bool
 	ModelVision           func(context.Context, *api.Session) bool
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	ExecutionModes        *surface.ExecutionModeStateStore

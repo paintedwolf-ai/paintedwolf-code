@@ -264,6 +264,8 @@ func (r *recordedReplay) CacheReplay(_, content string, tokens []string) {
 
 type promptloopStreamStub struct{}
 
+func (promptloopStreamStub) CacheComposing(string, string, int) {}
+
 func (promptloopStreamStub) CacheLive(string, string, string, []string, int) {}
 func (promptloopStreamStub) Project(context.Context, string, api.Message) error {
 	return nil

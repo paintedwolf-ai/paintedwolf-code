@@ -56,20 +56,25 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		return nil, errors.New("native generation: model is not configured")
 	}
 	timing := attemptTiming{started: time.Now()}
-	maximum := outputLimit(req)
+	admission := requestAdmission{maximum: p.requestedOutput(req), agentTools: req.AgentToolAttempt && req.ToolsCallable()}
+	if target := req.RecoveryTarget; target != nil {
+		if target.Provider != p.id || target.Model != model || target.Artifact == "" {
+			return nil, ErrSelectionChanged
+		}
+		admission.requiredArtifact = target.Artifact
+	}
 	priority := requestPriority(req)
 	begin := func(work context.Context, measured measuredResult) (*progressCursor, error) {
-		return p.runtime.prepare(work, measured, schema, maximum, req.Composition, priority, contract)
+		return p.runtime.prepare(work, measured, schema, admission.maximum, req.Composition, priority, contract)
 	}
-	admission := requestAdmission{maximum: maximum}
 	start := func() (context.Context, func(), *progressCursor, error) {
-		return p.runtime.acquireGeneration(ctx, model, render, maximum, priority, &timing, &admission, begin)
+		return p.runtime.acquireGeneration(ctx, model, render, priority, &timing, &admission, begin)
 	}
 	work, release, cursor, err := start()
 	if err != nil {
-		return nil, err
+		return nil, terminalAdmissionError(ctx, req.Debug.CallID, priority, false, err)
 	}
-	req.RecordBudget(maximum, nil, nil)
+	req.RecordBudget(admission.maximum, nil, nil)
 	timing.begun = time.Now()
 	out := make(chan modelcall.StreamChunk, 8)
 	go func() {
@@ -88,7 +93,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 				p.runtime.settleReadiness(err)
 				release()
 			} else {
-				minimum := admission.prepared.measurement.InputTokens + maximum
+				minimum := admission.prepared.measurement.InputTokens + admission.maximum
 				warning := p.runtime.warningFor(admission.prepared.artifact, minimum)
 				err = admission.wait(ctx, p.runtime, release, err, settlement.memory, warning)
 				if err == nil {
@@ -101,6 +106,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 					}
 				}
 			}
+			err = terminalAdmissionError(ctx, req.Debug.CallID, priority, retried, err)
 			chunk := modelcall.StreamChunk{ProviderID: p.id, Model: model, Done: true,
 				Err: failure.InterruptedResponse(ctx, p.id, model, err), Usage: modelcall.TokenUsage{
 					Present: true, PromptTokens: cursor.processed, CompletionTokens: cursor.generated, CacheReadInputTokens: cursor.reused}}
@@ -109,6 +115,19 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		}
 	}()
 	return out, nil
+}
+
+// Once the native foreground wait or its one prefill replay has finished,
+// transport retry must not start the same allocation and wait cycle again.
+func terminalAdmissionError(ctx context.Context, callID string, priority inference.Priority, replayed bool, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var capacity *liveLoadError
+	if priority == inference.Foreground && (errors.Is(err, ErrMemoryPressureTimeout) || replayed && errors.As(err, &capacity)) {
+		return &failure.LocalAdmissionExhaustedError{CallID: callID, Cause: err}
+	}
+	return err
 }
 
 // requestPriority places background requests behind those someone waits on.
@@ -209,6 +228,9 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 		sawOutput = sawOutput || text != ""
 		chunk := modelcall.StreamChunk{Content: text, Reasoning: decoder.reasoning, Usage: usage, Done: cursor.terminal}
 		decoder.reasoning = ""
+		if !cursor.terminal && (decoder.inCall || len(decoder.calls) > 0) {
+			chunk.ComposingTokens = cursor.generated
+		}
 		if cursor.terminal {
 			chunk.FinishReason = settlement.stopReason
 			capped := settlement.stopReason == "max_tokens"
@@ -217,6 +239,10 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 			if capped {
 				truncation = &failure.ProviderOutputTruncatedError{ProviderID: p.id, Model: model, FinishReason: settlement.stopReason, MaxTokens: cursor.maximum, PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens}
 				settlement.truncatedToolState = decoder.describeTruncatedTool(truncation)
+				if req.AgentToolAttempt && req.ToolsCallable() && cursor.artifact == stock12BManifest {
+					truncation.ModelTier = "stock_gemma4_12b"
+					truncation.Artifact = cursor.artifact
+				}
 			}
 			chunk.ToolCalls, chunk.Err = decoder.finish(capped)
 			if chunk.Err == nil && capped && (incomplete || len(chunk.ToolCalls) == 0) {

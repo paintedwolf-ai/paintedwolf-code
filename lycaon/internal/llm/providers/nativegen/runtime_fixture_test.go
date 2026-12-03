@@ -256,8 +256,9 @@ func runtimeFixtureProgress(active beginRequest, method string, generated, reuse
 			ids = []uint32{48, 500, 52, 500}
 			texts = []string{"<|tool_call>", "call:read{path:", `<|"|>`, "private argument"}
 		}
-		value := ids[generated-1]
-		token, text, stop = &value, texts[generated-1], nil
+		index := min(generated, len(ids)) - 1
+		value := ids[index]
+		token, text, stop = &value, texts[index], nil
 		if generated == active.MaxNewTokens {
 			value := "max_tokens"
 			stop = &value

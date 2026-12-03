@@ -47,6 +47,7 @@ export function messageLiveFieldsEqual(left: Message, right: Message): boolean {
     left.kind !== right.kind ||
     left.status !== right.status ||
     left.generating_tokens !== right.generating_tokens ||
+    left.composing_tokens !== right.composing_tokens ||
     left.origin !== right.origin ||
     left.authority !== right.authority ||
     left.trust_tier !== right.trust_tier ||

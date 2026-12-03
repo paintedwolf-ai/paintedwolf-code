@@ -36,6 +36,10 @@ func (m *Service) Prepare(ctx context.Context, sessionID string, msgs []api.Mess
 	m.stamp(stamped)
 	m.NavigationRefs(ctx, sessionID, stamped)
 	m.screenBatch(m.SecretContext(ctx, sessionID), stamped)
+	// The outbox serializes the observer event inside the append transaction.
+	if m.Outboxed() && m.Streams != nil {
+		return m.Streams.StampMessages(sessionID, stamped), nil
+	}
 	return stamped, nil
 }
 

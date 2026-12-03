@@ -667,3 +667,22 @@ func joinMessageContents(msgs []api.Message) string {
 	}
 	return b.String()
 }
+
+type artifactAttemptBudget struct{ window int }
+
+func (b artifactAttemptBudget) RequestBudget(_ context.Context, _ string, r modelcall.CompletionRequest) modelcall.RequestBudget {
+	return modelcall.RequestBudget{Window: b.window, Input: 800, Output: modelcall.CapOutputTokens(4096, r.MaxTokens, 0), AttemptCeiling: 4096}
+}
+
+func TestFittedAgentAttemptYieldsToInputAndHonorsCallerCeiling(t *testing.T) {
+	current := api.Message{ID: "u", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Continue", ContextPinned: true}
+	sess := &api.Session{ID: "s", ProviderID: "local", Model: "fixture"}
+	for _, tc := range []struct{ window, requested, want int }{{16384, 0, 4096}, {16384, 9000, 4096}, {16384, 32, 32}, {1200, 0, 400}} {
+		req := modelcall.CompletionRequest{Messages: []api.Message{current}, MaxTokens: tc.requested}
+		got, err := (&Service{}).FitRequest(t.Context(), sess, req.Messages, req, artifactAttemptBudget{tc.window}, nil)
+		testutil.FailErr(t, "fit qualified attempt", err)
+		if got.MaxTokens != tc.want {
+			t.Fatalf("window %d, requested %d: got %d, want %d", tc.window, tc.requested, got.MaxTokens, tc.want)
+		}
+	}
+}

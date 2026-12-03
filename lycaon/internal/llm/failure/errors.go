@@ -122,12 +122,15 @@ type ProviderOutputTruncatedError struct {
 	ConfiguredMaxTokens int
 	ProviderMaxTokens   int
 	// NoAutomaticRetry settles the current request when replay cannot recover its output.
-	NoAutomaticRetry  bool
-	ToolCallTruncated bool
-	ToolName          string
-	ToolArgsBytes     int
-	Attempts          int
-	RecoveryAttempted bool
+	NoAutomaticRetry bool
+	// NoCallsReleased records adapter proof that the entire incomplete batch was withheld.
+	CallID, Artifact, ModelTier string
+	NoCallsReleased             bool
+	ToolCallTruncated           bool
+	ToolName                    string
+	ToolArgsBytes               int
+	Attempts                    int
+	RecoveryAttempted           bool
 }
 
 // OutputLimitReached reports that the provider stopped on an output token ceiling.
@@ -546,6 +549,16 @@ func (e *ProviderUnreachableError) NoticeCode() wire.NoticeCode {
 func (e *ProviderSilentError) NoticeCode() wire.NoticeCode {
 	return wire.NoticeCodeProviderSilent
 }
+
+// LocalAdmissionExhaustedError identifies a foreground model request whose native
+// memory admission has finished. A new user request may try again.
+type LocalAdmissionExhaustedError struct {
+	CallID string
+	Cause  error
+}
+
+func (e *LocalAdmissionExhaustedError) Error() string { return e.Cause.Error() }
+func (e *LocalAdmissionExhaustedError) Unwrap() error { return e.Cause }
 
 // ProviderResponseInterruptedError preserves a failed response after headers arrived.
 type ProviderResponseInterruptedError struct {

@@ -289,6 +289,43 @@ paths:
           description: Diagnostics export assembly failed (diagnostics_export_failed)
         default:
           $ref: '#/components/responses/Error'
+  /v1/home-starts/preparation:
+    post:
+      tags:
+        - home-starts
+      operationId: prepareHomeStart
+      summary: Prepare the selected resident model while Home is visible
+      description: Keep this request open while presenting Home. Cancel it when the view closes or the selection changes.
+      x-person-action: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HomeStartChoices'
+      responses:
+        '204':
+          description: Home preparation focus ended
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          description: Session mode or provider discovery is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/home-starts/capabilities:
     get:
       tags:
@@ -16282,20 +16319,14 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-    Forbidden:
-      description: Policy or confinement refuses the operation; `code` says which.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-    NotFound:
-      description: A resource the request addresses does not exist; `code` names the resource.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
     BadRequest:
       description: The request is malformed or names invalid values; `code` says which.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Policy or confinement refuses the operation; `code` says which.
       content:
         application/json:
           schema:
@@ -16314,6 +16345,12 @@ components:
             $ref: '#/components/schemas/Error'
     UnsupportedMediaType:
       description: Request body Content-Type is absent, malformed, or unsupported
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: A resource the request addresses does not exist; `code` names the resource.
       content:
         application/json:
           schema:
@@ -22502,6 +22539,10 @@ components:
           $ref: '#/components/schemas/DraftStatus'
         status:
           $ref: '#/components/schemas/MessageLiveStatus'
+        composing_tokens:
+          type: integer
+          minimum: 0
+          description: Actual sampled completion tokens during an unreleased tool call. Absent when no tool call is being composed.
         generating_tokens:
           type: integer
           description: Live completion-token estimate (visible content + hidden reasoning) for the currently streaming message. Runtime-derived and stamped at SSE time, not persisted; only meaningful while status is streaming.
@@ -22806,6 +22847,10 @@ components:
         - done
       additionalProperties: false
       properties:
+        composing_tokens:
+          type: integer
+          minimum: 0
+          description: Actual sampled completion tokens during an unreleased tool call. Absent when no tool call is being composed.
         token:
           type: string
           description: Message text chunk
@@ -31160,29 +31205,6 @@ components:
             $ref: '#/components/schemas/PreflightProbe'
         attachment_capabilities:
           $ref: '#/components/schemas/AttachmentCapabilities'
-    HomeStartCapabilities:
-      x-go-generate: true
-      type: object
-      required:
-        - protocol_version
-        - store_id
-        - person_id
-      additionalProperties: false
-      description: What a client binds a Home submission to before replaying it. A changed store or person means saved launches belong to another host.
-      properties:
-        protocol_version:
-          type: integer
-          format: int32
-          enum:
-            - 1
-        store_id:
-          type: string
-          format: uuid
-          description: Durable identity of this host store; survives restarts.
-        person_id:
-          type: string
-          format: uuid
-          description: The acting person.
     HomeStartChoices:
       x-go-generate: true
       type: object
@@ -31206,6 +31228,29 @@ components:
           type: string
           minLength: 1
           description: Explicit coordinator model for the chat.
+    HomeStartCapabilities:
+      x-go-generate: true
+      type: object
+      required:
+        - protocol_version
+        - store_id
+        - person_id
+      additionalProperties: false
+      description: What a client binds a Home submission to before replaying it. A changed store or person means saved launches belong to another host.
+      properties:
+        protocol_version:
+          type: integer
+          format: int32
+          enum:
+            - 1
+        store_id:
+          type: string
+          format: uuid
+          description: Durable identity of this host store; survives restarts.
+        person_id:
+          type: string
+          format: uuid
+          description: The acting person.
     HomeStartFirstPrompt:
       x-go-generate: true
       type: object

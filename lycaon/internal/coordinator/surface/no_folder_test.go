@@ -65,3 +65,22 @@ func TestCatalogSurfaceIDsSkipNoFolderAllowlist(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeInvestigatePromotesAddressableDeferredTools(t *testing.T) {
+	profile := TurnProfile{SurfaceID: "implement_investigate", CompactNative: true}
+	compact, err := CompileToolPlan(profile, 1)
+	testutil.FailErr(t, "compile native tool plan", err)
+	profile.CompactNative = false
+	ordinary, err := CompileToolPlan(profile, 1)
+	testutil.FailErr(t, "compile remote tool plan", err)
+	for _, name := range []string{"source_history", "terminal_open", "watch"} {
+		if !compact.Deferred(name) || !compact.Promote(name).Immediate(name) || !ordinary.Immediate(name) {
+			t.Errorf("tool %s is not correctly requestable", name)
+		}
+	}
+	for _, name := range []string{"command", "python", "update_progress", "request_tools"} {
+		if !compact.Immediate(name) {
+			t.Errorf("missing immediate tool %s", name)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package nativegen
 import "errors"
 
 type progressCursor struct {
+	artifact  string
 	requestID uint64
 	prompt    int
 	processed int

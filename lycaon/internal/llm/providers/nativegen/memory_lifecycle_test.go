@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/inference"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/modelstore"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -345,5 +346,26 @@ func TestForegroundTurnSeparatesIdleWarningSamples(t *testing.T) {
 	r.checkModelMemory(t.Context())
 	if r.loaded != nil || r.Readiness().State != "idle" {
 		t.Fatal("two consecutive idle warnings did not release the model")
+	}
+}
+
+func TestNativeAdvanceReportsExhaustedForegroundAdmission(t *testing.T) {
+	provider, rt := fixtureProviderBackend(t, "mlx")
+	device, err := rt.config.Devices.Bind(rt.config.PhysicalDevice)
+	testutil.FailErr(t, "device", err)
+	var advances atomic.Uint32
+	rt.config.SystemMemory = func() (inference.LiveMemory, error) {
+		active := device.Snapshot().Active
+		high := active != nil && active.Step == "advance"
+		if high {
+			advances.Add(1)
+		}
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(high)}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2, Debug: modelcall.RequestDebug{CallID: "native-pressure"}}
+	_, err = provider.Complete(t.Context(), req)
+	var terminal *failure.LocalAdmissionExhaustedError
+	if !errors.As(err, &terminal) || terminal.CallID != req.Debug.CallID || !errors.Is(err, inference.ErrCapacity) || advances.Load() != 2 {
+		t.Fatalf("err=%v advances=%d", err, advances.Load())
 	}
 }

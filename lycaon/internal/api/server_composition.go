@@ -126,7 +126,8 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Workers: deps.Workflow.Workers, Sources: &s.Sources, Git: &s.Admin.Git,
 	})
 	s.Admin.HomeStart = homestartadmin.New(&s.responses, &s.background, homestartadmin.Deps{
-		Store: homestart.NewStore(deps.Core.Database), People: deps.Core.Store.People, Projects: deps.Core.Projects,
+		Prepare: deps.Core.Sessions.FocusHomePreparation,
+		Store:   homestart.NewStore(deps.Core.Database), People: deps.Core.Store.People, Projects: deps.Core.Projects,
 		ProjectEffects: s.Admin.Project.Projects, Sessions: s.Admin.SessionAdmin.Lifecycle, SessionStore: deps.Core.Store.Sessions,
 		LLMService: deps.Providers.LLM, FirstTurns: homestartadmin.HostFirstTurns(deps.Core.Sessions),
 	})
