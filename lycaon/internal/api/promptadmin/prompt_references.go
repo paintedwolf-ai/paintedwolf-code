@@ -58,7 +58,7 @@ func (s *References) readReferenceImage(ctx context.Context, projectID, rootID, 
 	if err != nil || p == nil {
 		return nil, "", fmt.Errorf("project not found")
 	}
-	abs, _, err := projectroot.ResolveAbs(p.SourceRoots(), rootID, path)
+	abs, _, err := resolvePromptReferenceTarget(p.SourceRoots(), rootID, path)
 	if err != nil {
 		return nil, "", err
 	}
@@ -112,7 +112,7 @@ func (s *References) readReferenceLines(ctx context.Context, projectID, rootID, 
 	if err != nil || p == nil {
 		return "", fmt.Errorf("project not found")
 	}
-	abs, root, err := projectroot.ResolveAbs(p.SourceRoots(), rootID, path)
+	abs, root, err := resolvePromptReferenceTarget(p.SourceRoots(), rootID, path)
 	if err != nil {
 		return "", err
 	}
@@ -125,7 +125,7 @@ func (s *References) readReferenceLines(ctx context.Context, projectID, rootID, 
 		return "", err
 	}
 	rel = filepath.ToSlash(rel)
-	if s.sourceEditor.EditorDocuments != nil {
+	if s.sourceEditor != nil && s.sourceEditor.EditorDocuments != nil {
 		document, open, draftErr := s.sourceEditor.EditorDocuments.OpenText(ctx, p.ID, p.SourceBranch, root.ID, rel)
 		if draftErr == nil && open {
 			return promptattach.SliceLines(document.Draft, startLine, endLine)
@@ -152,7 +152,7 @@ func (s *References) resolveReferencePath(ctx context.Context, projectID, rootID
 	if len(all) == 0 {
 		return "", wire.NavigationTarget{}, fmt.Errorf("project has no attached folders")
 	}
-	abs, root, err := projectroot.ResolveAbs(all, rootID, path)
+	abs, root, err := resolvePromptReferenceTarget(all, rootID, path)
 	if err != nil {
 		return "", wire.NavigationTarget{}, err
 	}
@@ -167,6 +167,106 @@ func (s *References) resolveReferencePath(ctx context.Context, projectID, rootID
 		return "", wire.NavigationTarget{}, projectroot.ErrPathEscape
 	}
 	return rel, target, nil
+}
+
+// resolvePromptReferenceTarget resolves a prompt reference path. When rootID is
+// supplied, path is resolved strictly inside that root: literal root-relative
+// paths are honored first (no cross-root @label switching), and legacy restored
+// secondary-root paths carrying that same root's own @label/ prefix fall back
+// to the stripped literal path when no literal @label entry exists on disk.
+// When rootID is empty, legacy qualified @label/... resolution via
+// projectroot.ResolveAbs is preserved.
+func resolvePromptReferenceTarget(roots []projectroot.RootRef, rootID, rawPath string) (string, projectroot.RootRef, error) {
+	if len(roots) == 0 {
+		return "", projectroot.RootRef{}, projectroot.ErrNoProjectRoots
+	}
+	if strings.ContainsRune(rawPath, 0) {
+		return "", projectroot.RootRef{}, fmt.Errorf("path contains NUL byte")
+	}
+	wantRoot := strings.TrimSpace(rootID)
+	if wantRoot == "" {
+		return projectroot.ResolveAbs(roots, "", rawPath)
+	}
+	root, ok := projectroot.RootRefByID(roots, wantRoot)
+	if !ok {
+		return "", projectroot.RootRef{}, fmt.Errorf("%w: %s", projectroot.ErrUnknownRootLabel, wantRoot)
+	}
+	full, resolvedRoot, err := resolveLiteralUnderRoot(root, rawPath)
+	if err != nil {
+		return "", projectroot.RootRef{}, err
+	}
+	if stripped, matched := stripOwnRootLabel(root.Label, rawPath); matched {
+		if _, statErr := os.Stat(full); os.IsNotExist(statErr) {
+			return resolveLiteralUnderRoot(root, stripped)
+		}
+	}
+	return full, resolvedRoot, nil
+}
+
+func stripOwnRootLabel(label, rawPath string) (string, bool) {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return "", false
+	}
+	slashed := strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/")
+	if !strings.HasPrefix(slashed, "@") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(slashed, "@")
+	slash := strings.Index(rest, "/")
+	if slash < 0 {
+		if strings.EqualFold(rest, label) {
+			return ".", true
+		}
+		return "", false
+	}
+	if !strings.EqualFold(rest[:slash], label) {
+		return "", false
+	}
+	suffix := strings.TrimPrefix(rest[slash:], "/")
+	if suffix == "" {
+		return ".", true
+	}
+	return suffix, true
+}
+
+func resolveLiteralUnderRoot(root projectroot.RootRef, rawPath string) (string, projectroot.RootRef, error) {
+	raw := strings.TrimSpace(rawPath)
+	if raw == "" {
+		return "", projectroot.RootRef{}, projectroot.ErrNoProjectRoots
+	}
+	if filepath.IsAbs(raw) || strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "\\") {
+		return "", projectroot.RootRef{}, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, rawPath)
+	}
+	slashed := strings.ReplaceAll(raw, "\\", "/")
+	for _, seg := range strings.Split(slashed, "/") {
+		if seg == ".." {
+			return "", projectroot.RootRef{}, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, rawPath)
+		}
+	}
+	rootAbs, err := filepath.Abs(root.Path)
+	if err != nil {
+		return "", projectroot.RootRef{}, fmt.Errorf("invalid root path: %w", err)
+	}
+	rootAbs = filepath.Clean(rootAbs)
+	clean := filepath.Clean(filepath.FromSlash(slashed))
+	if filepath.IsAbs(clean) {
+		return "", projectroot.RootRef{}, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, rawPath)
+	}
+	full := filepath.Join(rootAbs, clean)
+	relCheck, err := filepath.Rel(rootAbs, full)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(os.PathSeparator)) {
+		return "", projectroot.RootRef{}, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, rawPath)
+	}
+	if rootReal, err := filepath.EvalSymlinks(rootAbs); err == nil {
+		if targetReal, err := filepath.EvalSymlinks(full); err == nil {
+			realRel, relErr := filepath.Rel(rootReal, targetReal)
+			if relErr != nil || realRel == ".." || strings.HasPrefix(realRel, ".."+string(os.PathSeparator)) {
+				return "", projectroot.RootRef{}, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, rawPath)
+			}
+		}
+	}
+	return full, root, nil
 }
 
 // lookupReferenceArtifact validates reused artifacts before they become provider image blocks.
