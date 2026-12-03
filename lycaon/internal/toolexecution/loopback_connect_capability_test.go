@@ -79,7 +79,7 @@ func TestReachedHTTPPortReviewKeepsCallerAndLimitsAuthority(t *testing.T) {
 		{name: "direct tool", invocation: tools.Invocation{ToolName: "command"},
 			cardTool: "command", cardCommand: "Python HTTP request"},
 		{name: "reached tool", invocation: tools.Invocation{EntryTool: "verify", ToolName: "command"},
-			attribution: confine.EgressCommand{ToolName: "command", CommandLine: "python -c ..."},
+			attribution: confine.EgressCommand{SessionID: "session", ToolName: "command", CommandLine: "python -c ..."},
 			cardTool:    "command", cardCommand: "python -c ..."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -93,6 +93,7 @@ func TestReachedHTTPPortReviewKeepsCallerAndLimitsAuthority(t *testing.T) {
 			})
 			original := tools.ToolContext{
 				Invocation: tc.invocation,
+				Identity:   tools.InvocationIdentity{SessionID: tc.attribution.SessionID},
 				Local: tools.InvocationLocal{
 					OwnedLoopbackPorts: []uint16{7000}, LoopbackConnectPorts: []uint16{8000},
 					LoopbackConnectGranted: true,
