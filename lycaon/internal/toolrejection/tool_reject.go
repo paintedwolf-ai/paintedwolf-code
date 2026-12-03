@@ -38,6 +38,33 @@ type ToolReject struct {
 	OwnerRef     string
 }
 
+// HTTPRefusalFacts are the typed, value-free details a guest terminal record can use.
+type HTTPRefusalFacts struct {
+	Port             uint16
+	ControlledHeader string
+}
+
+func RefuseLoopbackPort(port uint16, target string) *ToolReject {
+	return &ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": port, "url": target}}
+}
+
+func RefuseControlledHeader(name string) *ToolReject {
+	return &ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", BeforeEffect: true, Data: map[string]any{"controlled_header": name}}
+}
+
+func (r *ToolReject) HTTPFacts() (HTTPRefusalFacts, bool) {
+	switch r.Code {
+	case isolation.CodeTryLoopbackConnect:
+		port, ok := r.Data["port"].(uint16)
+		return HTTPRefusalFacts{Port: port}, ok && port != 0
+	case "HTTP_REQUEST_HEADER_CONTROLLED":
+		name, ok := r.Data["controlled_header"].(string)
+		return HTTPRefusalFacts{ControlledHeader: name}, ok && name != ""
+	default:
+		return HTTPRefusalFacts{}, true
+	}
+}
+
 // CompleteFailureMetadata fills invocation failure fields.
 func CompleteFailureMetadata(reject *ToolReject, tool, owner string) *ToolReject {
 	if reject == nil {

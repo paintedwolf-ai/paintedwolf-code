@@ -305,7 +305,7 @@ func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	cards := promptAnsweringCards(t, session, "review this first contact", "decline")
 	plan := cards[0].ToolApproval.Plan
-	if plan.Presentation.Tool != "python" || plan.Presentation.Command != "Python HTTP GET" {
+	if plan.Presentation.Tool != "python" || plan.Presentation.Command != "Python HTTP GET" || !strings.Contains(cardText(t, cards[0]), endpoint.Addr().String()) {
 		t.Fatalf("first contact presentation: tool=%q command=%q", plan.Presentation.Tool, plan.Presentation.Command)
 	}
 	response := lastPythonResponse(t, run)

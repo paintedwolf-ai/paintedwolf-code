@@ -701,10 +701,7 @@ func checkHopLoopbackAuthority(target *url.URL, resolve []outboundhttp.ResolveMa
 	if !ok || (allowAddress != nil && allowAddress(addr, port)) {
 		return nil
 	}
-	return &toolrejection.ToolReject{
-		Code: isolation.CodeTryLoopbackConnect,
-		Data: map[string]any{"port": port, "url": target.String()},
-	}
+	return toolrejection.RefuseLoopbackPort(port, target.String())
 }
 
 func checkLoopbackAuthority(spec requestSpec, allowAddress func(netip.Addr, uint16) bool) *toolrejection.ToolReject {
@@ -852,7 +849,7 @@ func hopRefusalCode(code string) bool {
 func invalid(err error) *toolrejection.ToolReject {
 	var request *outboundhttp.RequestInvalidError
 	if errors.As(err, &request) && request.ControlledHeader != "" {
-		return &toolrejection.ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", Data: map[string]any{"controlled_header": request.ControlledHeader}, BeforeEffect: true}
+		return toolrejection.RefuseControlledHeader(request.ControlledHeader)
 	}
 	return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": err.Error(), "tool": "http_request"}}
 }

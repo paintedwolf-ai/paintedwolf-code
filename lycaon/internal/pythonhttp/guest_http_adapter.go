@@ -253,8 +253,12 @@ func httpStop(id string, err error) pythonruntime.TerminalStop {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		stop.Code = pythonruntime.StopCode(reject.Code)
 		stop.Reason = reject.Code
-		stop.Port, _ = reject.Data["port"].(uint16)
-		stop.ControlledHeader, _ = reject.Data["controlled_header"].(string)
+		facts, valid := reject.HTTPFacts()
+		if valid {
+			stop.Port, stop.ControlledHeader = facts.Port, facts.ControlledHeader
+		} else {
+			stop.Reason = "Host refused the request with invalid HTTP refusal details"
+		}
 		if reject.Code == "TOOL_ARGS_INVALID" {
 			stop.Reason = "The prepared request failed native HTTP argument validation"
 		}
