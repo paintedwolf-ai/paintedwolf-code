@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -382,6 +383,9 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	knownMsgs, err := asm.BuildKnownPrefix(prepCtx, reloadedSess, projectedRows, frame)
 	testutil.FailErr(t, "BuildKnownPrefix", err)
 	asm.BeginPromptTurn(sess.ID)
+	// The live prompt loop stamps the resolved surface before assembly.
+	state := h.CoordinatorRuntime.PromptLoop().Context.Deps.ImplementSessionState(prepCtx, reloadedSess)
+	asm.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, reloadedSess, projectedRows, state).SurfaceID)
 	fullMsgs, err := asm.BuildCompletionMessages(prepCtx, reloadedSess, projectedRows, &frame)
 	asm.EndPromptTurn(sess.ID)
 	testutil.FailErr(t, "BuildCompletionMessages", err)
@@ -389,8 +393,13 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 		t.Fatalf("unexpected prefix lengths: known=%d full=%d", len(knownMsgs), len(fullMsgs))
 	}
 	for i := range knownMsgs {
+		if known, full := knownMsgs[i].Content, fullMsgs[i].Content; known != full {
+			at := commonPrefixLen([]byte(known), []byte(full))
+			start := max(0, at-72)
+			t.Fatalf("idle prefix message %d content diverged at byte %d: known=%q full=%q",
+				i, at, known[start:min(len(known), at+120)], full[start:min(len(full), at+120)])
+		}
 		if knownMsgs[i].Role != fullMsgs[i].Role ||
-			knownMsgs[i].Content != fullMsgs[i].Content ||
 			knownMsgs[i].PromptCacheBreakpoint != fullMsgs[i].PromptCacheBreakpoint ||
 			!reflect.DeepEqual(knownMsgs[i].ToolCalls, fullMsgs[i].ToolCalls) {
 			t.Fatalf("idle BuildKnownPrefix diverged from live completion at %d:\nknown=%+v\nfull=%+v", i, knownMsgs[i], fullMsgs[i])
