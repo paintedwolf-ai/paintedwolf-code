@@ -112,11 +112,12 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			if listener.accepts.Load() != 0 {
 				t.Fatal("request issued before approval")
 			}
-			if kind == "cancel" {
+			switch kind {
+			case "cancel":
 				gate.cancel <- struct{}{}
-			} else if kind == "decline" {
+			case "decline":
 				gate.answer <- false
-			} else {
+			default:
 				testutil.FailErr(t, "concurrent source edit", os.WriteFile(path, []byte("other edit"), 0600))
 				gate.answer <- true
 			}
@@ -128,15 +129,16 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			if !ok || typed == nil || resp.Stop == nil || refusal.Code() != string(resp.Stop.Code) {
 				t.Fatalf("settled receipt stop=%+v, refusal=%v", resp.Stop, got.err)
 			}
-			if kind == "cancel" {
+			switch kind {
+			case "cancel":
 				if typed.Code != "PYTHON_CANCELLED" || resp.Stdout != "" || listener.accepts.Load() != 0 {
 					t.Fatalf("cancelled wait: code=%s stdout empty=%t connections=%d", typed.Code, resp.Stdout == "", listener.accepts.Load())
 				}
-			} else if kind == "decline" {
+			case "decline":
 				if typed.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
 					t.Fatalf("declined operation %+v", typed.Data)
 				}
-			} else {
+			default:
 				current, err := os.ReadFile(path)
 				testutil.FailErr(t, "read intervening edit", err)
 				if string(current) != "other edit" || refusal.Code() != "COMMAND_REVISION_CONFLICT" || !strings.Contains(refusal.Copy["what"], "shared.txt") || typed.Data["prior_completed_effects"] != 1 {
