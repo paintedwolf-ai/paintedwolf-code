@@ -55,35 +55,6 @@ func (l *utilityLanes) overlayWaitOrDefault() time.Duration {
 	return OverlayLaneWait
 }
 
-func (l *utilityLanes) acquire(ctx context.Context, providerID string, singleFlight bool, class UtilityClass) (context.Context, func(), error) {
-	wait := ctx
-	if class == UtilityClassOverlay {
-		var cancel context.CancelFunc
-		wait, cancel = context.WithTimeout(ctx, l.overlayWaitOrDefault())
-		defer cancel()
-	}
-	work := ctx
-	var request laneRequest
-	if class.urgency() == modelcall.UrgencyBackground {
-		work, request.preempt = context.WithCancel(ctx)
-		request.waitForIdle = class != UtilityClassOverlay
-	}
-	release, err := l.admit(wait, providerID, singleFlight, request)
-	if err != nil {
-		if request.preempt != nil {
-			request.preempt()
-		}
-		if ctx.Err() == nil && class == UtilityClassOverlay {
-			err = ErrLiteBusy
-		}
-		return nil, nil, err
-	}
-	if request.preempt == nil {
-		return work, release, nil
-	}
-	return work, func() { request.preempt(); release() }, nil
-}
-
 type laneRequest struct {
 	foreground  bool
 	preempt     context.CancelFunc
@@ -262,18 +233,22 @@ func (l *utilityLanes) tryClaimLocked(lane *singleLane, request laneRequest, wai
 
 // admitWithRevalidate claims immediately when uncontended; on contention it waits
 // on a fair readiness signal without holding capacity, revalidates, and re-screens
-// outside capacity when freshness cannot be proved.
+// outside capacity when freshness cannot be proved. A first recheck at the head
+// never waits on a non-current credential index: it leaves the queue once to
+// rescreen outside capacity, and waits in place if the index is still not current
+// on a later turn at the head.
 func (l *utilityLanes) admitWithRevalidate(
 	ctx context.Context,
 	providerID string,
 	singleFlight bool,
 	request laneRequest,
-	checkFresh func() bool,
+	checkFresh func(allowWait bool) BasisFreshness,
 	rescreen func() error,
 ) (release func(), waited, rescreened bool, err error) {
 	if l == nil || !singleFlight || providerID == "" {
 		return func() {}, false, false, nil
 	}
+	steppedAsideForWait := false
 	for {
 		l.mu.Lock()
 		if err := ctx.Err(); err != nil {
@@ -317,17 +292,23 @@ func (l *utilityLanes) admitWithRevalidate(
 				timer.Stop()
 			}
 
-			if checkFresh != nil && !checkFresh() {
-				l.mu.Lock()
-				removeWaiterLocked(lane, waiter)
-				l.mu.Unlock()
-				rescreened = true
-				if rescreen != nil {
-					if err := rescreen(); err != nil {
-						return nil, waited, rescreened, err
-					}
+			if checkFresh != nil {
+				freshness := checkFresh(steppedAsideForWait)
+				if freshness == BasisWouldWait {
+					steppedAsideForWait = true
 				}
-				break
+				if freshness != BasisUnchanged {
+					l.mu.Lock()
+					removeWaiterLocked(lane, waiter)
+					l.mu.Unlock()
+					rescreened = true
+					if rescreen != nil {
+						if err := rescreen(); err != nil {
+							return nil, waited, rescreened, err
+						}
+					}
+					break
+				}
 			}
 
 			l.mu.Lock()

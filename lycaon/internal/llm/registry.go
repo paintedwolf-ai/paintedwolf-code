@@ -63,6 +63,7 @@ type registryCore struct {
 type registryState struct {
 	closed         atomic.Bool
 	thinkingPolicy atomic.Pointer[PolicyStore]
+	utilityPlane   atomic.Pointer[UtilityPlane]
 	rateGate       *providerretry.ProviderRateGate
 	mutationMu     sync.Mutex
 	screenMu       sync.RWMutex
@@ -82,6 +83,15 @@ func (r *Registry) RoleExclusions() RoleExclusions {
 		return RoleExclusions{}
 	}
 	return cloneRoleExclusions(r.roleExclusions)
+}
+
+// SetUtilityPlane attaches the shared utility plane so decorated providers
+// admit unadmitted calls on limited providers as foreground work.
+func (r *Registry) SetUtilityPlane(plane *UtilityPlane) {
+	if r == nil {
+		return
+	}
+	r.utilityPlane.Store(plane)
 }
 
 // SetOutboundSecretScreen sets the final plaintext screen.
@@ -296,16 +306,19 @@ func (r *Registry) decorateProvider(snapshot *providerRegistrySnapshot, p modelc
 		}
 		return destination
 	}
+	limit := 0
+	if snapshot != nil {
+		limit = snapshot.capacityLimits[groupKey]
+	}
 	p = &secretScreenedProvider{
 		inner:              p,
 		destination:        destination,
 		resolveDestination: resolveDestination,
 		screen:             screen,
 		registry:           r,
-	}
-	limit := 0
-	if snapshot != nil {
-		limit = snapshot.capacityLimits[groupKey]
+		capacityKey:        groupKey,
+		limit:              limit,
+		capacity:           capacity,
 	}
 	return &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
 }
@@ -353,6 +366,10 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 
 // StreamWithSelection streams from the configured provider.
 func (r *Registry) StreamWithSelection(ctx context.Context, sel *ModelSelection, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	return r.streamWithSelectionAdmitted(ctx, sel, req, nil)
+}
+
+func (r *Registry) streamWithSelectionAdmitted(ctx context.Context, sel *ModelSelection, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
 	if sel == nil {
 		return nil, fmt.Errorf("nil model selection")
 	}
@@ -370,7 +387,7 @@ func (r *Registry) StreamWithSelection(ctx context.Context, sel *ModelSelection,
 	}
 	req.Model = sel.Model
 	req.Messages = transcript.Project(req.Messages)
-	return p.Stream(ctx, req)
+	return streamWithAdmission(ctx, p, req, adm)
 }
 
 var _ modelcall.ProviderRegistry = (*Registry)(nil)

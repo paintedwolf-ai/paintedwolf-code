@@ -747,3 +747,61 @@ func TestCompletionCueRebuildStability(t *testing.T) {
 		t.Fatalf("cue content = %q, want %q", cueMsg.Content, wantText)
 	}
 }
+
+func TestCompletionCueReadsCommittedCountAtDecisionAfterIntermediateChange(t *testing.T) {
+	ctx := t.Context()
+	seedThree := progressSeedArgs("Step 1", "Step 2", "Step 3")
+	closeFirst := []any{map[string]any{"id": "p1", "state": "done"}}
+
+	cases := []struct {
+		name         string
+		secondUpdate []any
+		wantCue      string
+	}{
+		{
+			name:         "second_change_leaves_one_pending_selects_final_item_cue",
+			secondUpdate: []any{map[string]any{"id": "p2", "state": "na"}},
+			wantCue:      completioncue.CodeFinalItemCoverage,
+		},
+		{
+			name: "second_change_leaves_zero_pending_emits_no_cue",
+			secondUpdate: []any{
+				map[string]any{"id": "p2", "state": "na"},
+				map[string]any{"id": "p3", "state": "na"},
+			},
+			wantCue: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// No cue has been delivered. Decision 0 seeds 3 pending rows.
+			// Decision 1 commits a completion leaving 2 pending, followed in the same
+			// batch (before Decision 2 is assembled) by a second committed change
+			// leaving 1 or 0 pending. Decision 2 must read the committed count at the
+			// decision through PendingProgressCount.
+			steps := []scriptedStep{
+				{toolCalls: []api.ToolCall{{ID: "tc-seed", Name: "update_progress", Args: seedThree}}},
+				{toolCalls: []api.ToolCall{
+					{ID: "tc-done-1", Name: "update_progress", Args: map[string]any{"update": closeFirst}},
+					{ID: "tc-change-2", Name: "update_progress", Args: map[string]any{"update": tc.secondUpdate}},
+				}},
+				{content: "done"},
+			}
+			h := newCompletionCueHarness(t, true, steps)
+			_, err := h.loop.Run(ctx, promptloop.PromptRunInput{
+				SessionID: h.sess.ID,
+				Session:   h.sess,
+				History:   intentHistory("u-intent-decision-count-"+tc.name, "Complete plan with intermediate progress change"),
+				ProfileID: "coordinator",
+				ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
+			})
+			testutil.FailErr(t, "loop.Run", err)
+
+			wantCodes := []string{"", "", tc.wantCue}
+			if got := cueCodesInRequests(h.llm.requests); !slices.Equal(got, wantCodes) {
+				t.Fatalf("cue sequence = %v, want %v", got, wantCodes)
+			}
+		})
+	}
+}

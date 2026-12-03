@@ -154,6 +154,7 @@ type deliveredRecorder struct {
 }
 
 func (*deliveredRecorder) Start(string)                                      {}
+func (*deliveredRecorder) Current(context.Context, string) (bool, error)     { return true, nil }
 func (*deliveredRecorder) Await(context.Context, tools.CredentialWait) error { return nil }
 
 func (r *deliveredRecorder) Delivered(_ context.Context, read tools.CredentialFileRead) error {

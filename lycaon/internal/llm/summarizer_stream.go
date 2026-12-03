@@ -94,35 +94,16 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 	req = r.utilityRequest(ctx, req)
 	adm := r.newUtilityAdmission(p, r.utilityClass())
 	ctx = modelcall.WithoutResidentPreparation(ctx)
-	callCtx := ctx
-	var undecoratedRelease func()
-	if !isRegistryDecorated(p) {
-		var laneErr error
-		callCtx, undecoratedRelease, laneErr = r.planeAcquire(ctx, p, r.utilityClass())
-		if laneErr != nil {
-			return streamLiteResult{setupErr: laneErr}
-		}
-		adm.markDispatched()
-	}
-	attempt := r.beginUtilityCall(callCtx, p, model)
-	attempt.ctx = withCallAdmission(attempt.ctx, adm)
+	attempt := r.beginUtilityCall(ctx, p, model)
 	defer attempt.close()
 	callID, occupy := r.beginLaneCall(ctx, attempt.callID, attempt.provider, model)
-	chunks, err := p.Stream(attempt.ctx, req) //nolint:contextcheck // attempt.ctx is ctx plus admission and this provider's budget
+	chunks, err := streamWithAdmission(attempt.ctx, p, req, adm) //nolint:contextcheck // attempt.ctx carries this provider's budget
 	if err != nil {
-		if undecoratedRelease != nil {
-			undecoratedRelease()
-		}
 		attempt.void()
 		if pErr := adm.PreemptErr(); pErr != nil {
 			pErr = preserveCallerContextError(err, pErr)
 			r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &pErr)
 			return streamLiteResult{preemptErr: pErr}
-		}
-		if callCtx.Err() != nil && ctx.Err() == nil {
-			callErr := preserveCallerContextError(err, callCtx.Err())
-			r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &callErr)
-			return streamLiteResult{preemptErr: callErr}
 		}
 		if adm.Dispatched() {
 			if errors.Is(attempt.ctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
@@ -132,9 +113,6 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 		}
 		r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &err)
 		return streamLiteResult{setupErr: err}
-	}
-	if undecoratedRelease != nil {
-		chunks = releaseAfterStream(ctx, chunks, undecoratedRelease)
 	}
 	collected := &modelcall.Completion{}
 	var content []byte
@@ -166,12 +144,6 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 		attempt.finish(req, collected)
 		r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &pErr)
 		return streamLiteResult{content: collected.Content, preemptErr: pErr}
-	}
-	if callCtx.Err() != nil && ctx.Err() == nil {
-		callErr := preserveCallerContextError(streamErr, callCtx.Err())
-		attempt.finish(req, collected)
-		r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &callErr)
-		return streamLiteResult{content: collected.Content, preemptErr: callErr}
 	}
 	attempt.finish(req, collected)
 	if streamErr == nil {

@@ -376,3 +376,46 @@ func TestCredentialIndexRejectsPreDeletionRootSnapshot(t *testing.T) {
 		t.Fatal("deleted project published credential evidence")
 	}
 }
+
+func TestCredentialFilesCurrentAnswersWithoutWaiting(t *testing.T) {
+	files := credentialFilesFixture(t)
+	root := attachCredentialRoot(t, files)
+	path := filepath.Join(root, ".env")
+	testutil.FailErr(t, "write credential", os.WriteFile(path, []byte("TOKEN=initial-value-4411"), 0600))
+
+	// Before admission, the project is not current and Current must not wait.
+	current, err := files.Current(t.Context(), "proj-1")
+	testutil.FailErr(t, "check before admission", err)
+	if current {
+		t.Fatal("unadmitted project reported current")
+	}
+
+	// After Await, every admitted root is current.
+	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
+	current, err = files.Current(t.Context(), "proj-1")
+	testutil.FailErr(t, "check after admission", err)
+	if !current {
+		t.Fatal("admitted settled project reported not current")
+	}
+
+	// While a refresh is blocked on the root access lock, Current returns false
+	// immediately without waiting.
+	release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
+	testutil.FailErr(t, "hold root access", err)
+	testutil.FailErr(t, "update credential", os.WriteFile(path, []byte("TOKEN=updated-value-5522"), 0600))
+	files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}})
+
+	current, err = files.Current(t.Context(), "proj-1")
+	testutil.FailErr(t, "check while refresh blocked", err)
+	if current {
+		t.Fatal("project with blocked refresh reported current")
+	}
+
+	release()
+	testutil.FailErr(t, "settle refresh", awaitCredentials(t.Context(), files))
+	current, err = files.Current(t.Context(), "proj-1")
+	testutil.FailErr(t, "check after settle", err)
+	if !current {
+		t.Fatal("settled project reported not current after refresh")
+	}
+}

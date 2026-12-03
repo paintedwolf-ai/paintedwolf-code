@@ -19,6 +19,10 @@ type unavailableCredentialIndex struct {
 }
 
 func (*unavailableCredentialIndex) Start(string) {}
+func (i *unavailableCredentialIndex) Current(_ context.Context, projectID string) (bool, error) {
+	i.project = projectID
+	return i.failure == nil, i.failure
+}
 func (i *unavailableCredentialIndex) Await(_ context.Context, wait tools.CredentialWait) error {
 	i.project = wait.ProjectID
 	return i.failure

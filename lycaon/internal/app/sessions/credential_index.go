@@ -136,6 +136,52 @@ func (c *credentialFiles) Start(projectID string) {
 	}()
 }
 
+// Current reports whether every admitted root of the project is current without
+// waiting for any build, refresh, or watcher publication.
+func (c *credentialFiles) Current(ctx context.Context, projectID string) (bool, error) {
+	if !c.indexing() || projectID == "" {
+		return true, nil
+	}
+	ctx, finish, err := c.index.work.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer finish()
+	return c.index.projectCurrent(ctx, projectID)
+}
+
+func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) (bool, error) {
+	rows, err := i.files.queries.ListProjectRoots(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	admitted := make(map[string]db.ProjectRoots, len(rows))
+	for _, row := range rows {
+		if !confine.PathObservationRestricted(row.Path) {
+			admitted[credentialRootKey(row.ProjectID, row.ID)] = row
+		}
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if _, forgotten := i.forgotten[projectID]; forgotten {
+		return true, nil
+	}
+	for key, row := range admitted {
+		root := i.roots[key]
+		if root == nil || root.path != row.Path || root.withdrawn || !i.current(root) {
+			return false, nil
+		}
+	}
+	for key, root := range i.roots {
+		if root.projectID == projectID && !root.withdrawn {
+			if _, ok := admitted[key]; !ok {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
 // Await returns once every admitted root of the project is current. A waiter
 // that stops early leaves the builds running. A session's wait on a root is
 // shown once it has lasted credentialWaitShown.

@@ -14,6 +14,9 @@ import (
 type CredentialFiles interface {
 	// Start begins indexing the project's roots without waiting for them.
 	Start(projectID string)
+	// Current reports whether every admitted root of the project is current
+	// without waiting for any build, refresh, or watcher publication.
+	Current(ctx context.Context, projectID string) (bool, error)
 	// Await returns once every admitted root of the project is current.
 	Await(ctx context.Context, wait CredentialWait) error
 	ForgetProject(ctx context.Context, projectID string) error

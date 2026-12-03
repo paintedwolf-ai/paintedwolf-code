@@ -11,6 +11,7 @@ import (
 type noAttributedInputDelivery struct{}
 
 func (noAttributedInputDelivery) Start(string)                                      {}
+func (noAttributedInputDelivery) Current(context.Context, string) (bool, error)     { return true, nil }
 func (noAttributedInputDelivery) Await(context.Context, tools.CredentialWait) error { return nil }
 func (noAttributedInputDelivery) ForgetProject(context.Context, string) error       { return nil }
 func (noAttributedInputDelivery) Authored(context.Context, tools.AuthoredCredentialValues) error {

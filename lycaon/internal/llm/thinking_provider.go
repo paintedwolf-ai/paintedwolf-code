@@ -18,19 +18,27 @@ type thinkingPolicyProvider struct {
 }
 
 func (p *thinkingPolicyProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	return p.completeAdmitted(ctx, req, nil)
+}
+
+func (p *thinkingPolicyProvider) completeAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (*modelcall.Completion, error) {
 	req, err := p.prepare(ctx, req, nil)
 	if err != nil {
 		return nil, err
 	}
-	return p.Provider.Complete(ctx, req)
+	return completeWithAdmission(ctx, p.Provider, req, adm)
 }
 
 func (p *thinkingPolicyProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	return p.streamAdmitted(ctx, req, nil)
+}
+
+func (p *thinkingPolicyProvider) streamAdmitted(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (<-chan modelcall.StreamChunk, error) {
 	req, err := p.prepare(ctx, req, nil)
 	if err != nil {
 		return nil, err
 	}
-	return p.Provider.Stream(ctx, req)
+	return streamWithAdmission(ctx, p.Provider, req, adm)
 }
 
 func (p *thinkingPolicyProvider) prepare(ctx context.Context, req modelcall.CompletionRequest, declared *modelinfo.Entry) (modelcall.CompletionRequest, error) {

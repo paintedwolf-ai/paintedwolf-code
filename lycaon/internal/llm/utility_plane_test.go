@@ -577,8 +577,8 @@ func TestUtilityClassUrgency(t *testing.T) {
 func TestInteractiveUtilityPreemptsAnAdmittedOverlay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := &admissionProvider{local: true, scriptedStreamProvider: scriptedStreamProvider{id: "local"}}
-		r := &RegistrySummarizer{Plane: NewUtilityPlane()}
-		overlay, release, err := r.planeAcquire(t.Context(), p, ClassForPurpose("warm_seed"))
+		plane := NewUtilityPlane()
+		overlay, release, err := plane.acquireLane(t.Context(), p, ClassForPurpose("warm_seed"))
 		testutil.FailErr(t, "start overlay", err)
 		defer release()
 		time.Sleep(2 * OverlayLaneWait)
@@ -587,7 +587,7 @@ func TestInteractiveUtilityPreemptsAnAdmittedOverlay(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		_, done, err := r.planeAcquire(ctx, p, ClassForPurpose("file_briefing"))
+		_, done, err := plane.acquireLane(ctx, p, ClassForPurpose("file_briefing"))
 		testutil.FailErr(t, "admit requested file briefing", err)
 		defer done()
 		if !errors.Is(overlay.Err(), context.Canceled) {
@@ -597,14 +597,61 @@ func TestInteractiveUtilityPreemptsAnAdmittedOverlay(t *testing.T) {
 }
 
 func TestUtilityCallCannotReleaseCoordinatorPreparation(t *testing.T) {
+	var sawResident bool
+	p := &concurrencyTrackingProvider{
+		id:           "local",
+		singleFlight: true,
+		onCall: func(callCtx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+			sawResident = modelcall.HasResidentPreparation(callCtx)
+			modelcall.ReleaseResidentPreparation(callCtx)
+			return okStream(), nil
+		},
+	}
+	reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), p)
+	decorated, err := reg.Get("local")
+	testutil.FailErr(t, "get decorated local provider", err)
 	ctx := modelcall.WithResidentPreparation(t.Context(), func() {})
 	defer modelcall.ReleaseResidentPreparation(ctx)
-	var summarizer RegistrySummarizer
-	work, release, err := summarizer.planeAcquire(ctx, nil, UtilityClassOverlay)
-	testutil.FailErr(t, "enter overlay lane", err)
-	defer release()
-	modelcall.ReleaseResidentPreparation(work)
-	if !modelcall.HasResidentPreparation(ctx) || modelcall.HasResidentPreparation(work) {
+	summarizer := &RegistrySummarizer{Registry: reg, Plane: NewUtilityPlane(), Class: UtilityClassOverlay}
+	_, err = summarizer.completeUtility(ctx, decorated, "m", modelcall.CompletionRequest{Model: "m"})
+	testutil.FailErr(t, "complete overlay utility", err)
+	if !modelcall.HasResidentPreparation(ctx) || sawResident {
 		t.Fatal("background overlay shared coordinator residency ownership")
 	}
+}
+
+func (p *UtilityPlane) acquireLane(ctx context.Context, provider modelcall.Provider, class UtilityClass) (context.Context, func(), error) {
+	if p == nil || provider == nil {
+		return ctx, func() {}, nil
+	}
+	return p.lanes.acquire(ctx, modelcall.CapacityKey(provider), p.limited(provider), class)
+}
+
+func (l *utilityLanes) acquire(ctx context.Context, providerID string, singleFlight bool, class UtilityClass) (context.Context, func(), error) {
+	wait := ctx
+	if class == UtilityClassOverlay {
+		var cancel context.CancelFunc
+		wait, cancel = context.WithTimeout(ctx, l.overlayWaitOrDefault())
+		defer cancel()
+	}
+	work := ctx
+	var request laneRequest
+	if class.urgency() == modelcall.UrgencyBackground {
+		work, request.preempt = context.WithCancel(ctx)
+		request.waitForIdle = class != UtilityClassOverlay
+	}
+	release, _, _, err := l.admitWithRevalidate(wait, providerID, singleFlight, request, nil, nil)
+	if err != nil {
+		if request.preempt != nil {
+			request.preempt()
+		}
+		if ctx.Err() == nil && class == UtilityClassOverlay {
+			err = ErrLiteBusy
+		}
+		return nil, nil, err
+	}
+	if request.preempt == nil {
+		return work, release, nil
+	}
+	return work, func() { request.preempt(); release() }, nil
 }

@@ -60,6 +60,8 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 		refreshCancel, refreshDone = startModelFeedRefresh(ctx, feed)
 	}
 	router := NewStaticModelRouter(policy).WithLocalDefault(registry.IncludedModel)
+	utility := NewUtilityPlane()
+	registry.SetUtilityPlane(utility)
 
 	svc := &Service{
 		modelFeedRefreshCancel: refreshCancel,
@@ -70,7 +72,7 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 		Policy:                 policy,
 		Router:                 router,
 		Mock:                   WrapLLMClientIfDebug(mock, "mock"),
-		Utility:                NewUtilityPlane(),
+		Utility:                utility,
 		Capacity:               NewCapacityGate(catalog.CapacityPolicy()),
 		Refusals:               providerretry.NewModelRefusalGate(),
 	}

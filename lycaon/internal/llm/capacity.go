@@ -115,6 +115,7 @@ type CapacityGate struct {
 	policy CapacityPolicy
 	slots  map[string]time.Time
 	now    func() time.Time
+	wait   func(context.Context, time.Duration) error
 }
 
 func NewCapacityGate(policy CapacityPolicy) *CapacityGate {
@@ -122,6 +123,7 @@ func NewCapacityGate(policy CapacityPolicy) *CapacityGate {
 		policy: policy,
 		slots:  make(map[string]time.Time),
 		now:    time.Now,
+		wait:   providerretry.SleepHTTPRetry,
 	}
 }
 
@@ -256,6 +258,7 @@ func (g *CapacityGate) Hold(ctx context.Context, holdIndex int) error {
 	g.mu.Lock()
 	wait := holdWaitLocked(g.policy, holdIndex)
 	maxHolds := g.policy.HoldMax
+	waitFn := g.wait
 	g.mu.Unlock()
 	if wait <= 0 {
 		return nil
@@ -268,7 +271,10 @@ func (g *CapacityGate) Hold(ctx context.Context, holdIndex int) error {
 		Status:      503,
 		Reason:      providerretry.RetryReasonHold,
 	})
-	return providerretry.SleepHTTPRetry(ctx, wait)
+	if waitFn == nil {
+		waitFn = providerretry.SleepHTTPRetry
+	}
+	return waitFn(ctx, wait)
 }
 
 func holdWaitLocked(p CapacityPolicy, holdIndex int) time.Duration {

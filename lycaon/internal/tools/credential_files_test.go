@@ -16,8 +16,9 @@ type recordedCredentialFiles struct {
 	authored []AuthoredCredentialValues
 }
 
-func (*recordedCredentialFiles) Start(string)                                {}
-func (*recordedCredentialFiles) Await(context.Context, CredentialWait) error { return nil }
+func (*recordedCredentialFiles) Start(string)                                  {}
+func (*recordedCredentialFiles) Current(context.Context, string) (bool, error) { return true, nil }
+func (*recordedCredentialFiles) Await(context.Context, CredentialWait) error   { return nil }
 
 func (r *recordedCredentialFiles) Delivered(_ context.Context, read CredentialFileRead) error {
 	r.reads = append(r.reads, read)

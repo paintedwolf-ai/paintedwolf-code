@@ -96,30 +96,18 @@ func (r *RegistrySummarizer) completeUtility(ctx context.Context, p modelcall.Pr
 	}
 	adm := r.newUtilityAdmission(p, class)
 	ctx = modelcall.WithoutResidentPreparation(ctx)
-	callCtx := ctx
-	if !isRegistryDecorated(p) {
-		var release func()
-		var laneErr error
-		callCtx, release, laneErr = r.planeAcquire(ctx, p, class)
-		if laneErr != nil {
-			return nil, laneErr
-		}
-		defer release()
-		adm.markDispatched()
-	}
-	attempt := r.beginUtilityCall(callCtx, p, model)
-	attempt.ctx = withCallAdmission(attempt.ctx, adm)
+	attempt := r.beginUtilityCall(ctx, p, model)
 	defer attempt.close()
 	callID, occupy := r.beginLaneCall(ctx, attempt.callID, attempt.provider, model)
 	defer r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &err)
-	resp, err = p.Complete(attempt.ctx, req) //nolint:contextcheck // attempt.ctx carries admission cancellation and the call budget.
+	resp, err = completeWithAdmission(attempt.ctx, p, req, adm) //nolint:contextcheck // attempt.ctx carries the call budget.
 	if pErr := adm.PreemptErr(); pErr != nil {
 		err = pErr
 		attempt.void()
 		return nil, err
 	}
-	if callCtx.Err() != nil {
-		err = preserveCallerContextError(err, callCtx.Err())
+	if ctx.Err() != nil {
+		err = preserveCallerContextError(err, ctx.Err())
 	}
 	if err != nil && !adm.Dispatched() {
 		attempt.void()
@@ -188,14 +176,6 @@ func (r *RegistrySummarizer) endLaneCall(ctx context.Context, occupy bool, callI
 		Model:    model,
 		Status:   status,
 	})
-}
-
-func (r *RegistrySummarizer) planeAcquire(ctx context.Context, p modelcall.Provider, class UtilityClass) (context.Context, func(), error) {
-	ctx = modelcall.WithoutResidentPreparation(ctx)
-	if r == nil || r.Plane == nil {
-		return ctx, func() {}, nil
-	}
-	return r.Plane.acquireLane(ctx, p, class)
 }
 
 func providerIDOf(p modelcall.Provider) string {

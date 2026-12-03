@@ -125,6 +125,11 @@ type OutboundSecretScreen interface {
 // ManagedSecretEvidence refreshes screening before a provider request.
 type ManagedSecretEvidence func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error)
 
+// ManagedSecretEvidenceIfCurrent returns screening evidence without waiting for
+// background credential indexing. It reports current=false when answering would
+// require waiting.
+type ManagedSecretEvidenceIfCurrent func(ctx context.Context, projectID, rootSessionID string) (values []secretmatch.Remembered, current bool, err error)
+
 // ManagedSecretAdoptRequest carries a detected value only across the protected
 // adoption callback. Implementations return a value-free reference.
 type ManagedSecretAdoptRequest struct {
@@ -136,10 +141,11 @@ type ManagedSecretAdopter func(ctx context.Context, req ManagedSecretAdoptReques
 
 // ModelSecretScreen applies the matcher immediately before a request leaves.
 type ModelSecretScreen struct {
-	matcher  *secretmatch.Matcher
-	ask      secretmatch.AskFunc
-	evidence ManagedSecretEvidence
-	adopter  ManagedSecretAdopter
+	matcher           *secretmatch.Matcher
+	ask               secretmatch.AskFunc
+	evidence          ManagedSecretEvidence
+	evidenceIfCurrent ManagedSecretEvidenceIfCurrent
+	adopter           ManagedSecretAdopter
 }
 
 func NewModelSecretScreen(matcher *secretmatch.Matcher, ask secretmatch.AskFunc) *ModelSecretScreen {
@@ -150,6 +156,14 @@ func NewModelSecretScreen(matcher *secretmatch.Matcher, ask secretmatch.AskFunc)
 func (s *ModelSecretScreen) SetManagedSecretEvidence(evidence ManagedSecretEvidence) {
 	if s != nil {
 		s.evidence = evidence
+	}
+}
+
+// SetManagedSecretEvidenceIfCurrent installs the non-waiting evidence check
+// used when rechecking a screening basis at the head of a contended lane.
+func (s *ModelSecretScreen) SetManagedSecretEvidenceIfCurrent(evidence ManagedSecretEvidenceIfCurrent) {
+	if s != nil {
+		s.evidenceIfCurrent = evidence
 	}
 }
 
