@@ -29,6 +29,8 @@ type ToolReject struct {
 	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
 	ArgumentValidation    bool                                 `json:"-"`
 	BeforeEffect          bool                                 `json:"-"`
+	// Only the native body validator may expose its fixed-format reason to a guest.
+	validatedHTTPBody bool
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback   bool `json:"-"`
@@ -65,16 +67,13 @@ func (e *HTTPBodyError) Error() string {
 	}
 }
 
-// MarshalText keeps the public reason a string wherever rejection facts are serialized.
-func (e *HTTPBodyError) MarshalText() ([]byte, error) { return []byte(e.Error()), nil }
-
 func (e *HTTPBodyError) Reject(tool string) *ToolReject {
-	return &ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": e, "tool": tool}}
+	return &ToolReject{Code: "TOOL_ARGS_INVALID", validatedHTTPBody: true, Data: map[string]any{"reason": e.Error(), "tool": tool}}
 }
 
 // HTTPRefusalFacts are the typed, value-free details a guest terminal record can use.
 type HTTPRefusalFacts struct {
-	Body             *HTTPBodyError
+	BodyReason       string
 	Port             uint16
 	ControlledHeader string
 }
@@ -90,8 +89,11 @@ func RefuseControlledHeader(name string) *ToolReject {
 func (r *ToolReject) HTTPFacts() (HTTPRefusalFacts, bool) {
 	switch r.Code {
 	case "TOOL_ARGS_INVALID":
-		body, _ := r.Data["reason"].(*HTTPBodyError)
-		return HTTPRefusalFacts{Body: body}, true
+		if r.validatedHTTPBody {
+			reason, ok := r.Data["reason"].(string)
+			return HTTPRefusalFacts{BodyReason: reason}, ok && strings.TrimSpace(reason) != ""
+		}
+		return HTTPRefusalFacts{}, true
 	case isolation.CodeTryLoopbackConnect:
 		port, ok := r.Data["port"].(uint16)
 		return HTTPRefusalFacts{Port: port}, ok && port != 0
@@ -248,10 +250,6 @@ func RenderRejectBlock(
 	cause *ToolReject,
 	formatter *guidance.StaticRejectFormatter,
 ) error {
-	if body, ok := data["reason"].(*HTTPBodyError); ok {
-		data = maps.Clone(data)
-		data["reason"] = body.Error()
-	}
 	if formatter != nil {
 		renderData := data
 		if cause != nil && cause.CapabilityContract != nil {

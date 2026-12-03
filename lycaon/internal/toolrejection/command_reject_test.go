@@ -20,3 +20,21 @@ func TestCoordinatorReadOutsideScopeIsRejectedForAnyTool(t *testing.T) {
 		t.Fatalf("non-coordinator profile got %+v, want no coordinator rejection", reject)
 	}
 }
+
+func TestHTTPBodyRefusalRequiresValidatorProvenance(t *testing.T) {
+	const reason = "ordinary argument failure"
+	generic := &ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": reason}}
+	if facts, ok := generic.HTTPFacts(); !ok || facts.BodyReason != "" {
+		t.Fatal("generic argument validation acquired trusted body text")
+	}
+	typed := BodyTooLarge(16).Reject("python")
+	if facts, ok := typed.HTTPFacts(); !ok || typed.Data["reason"] != facts.BodyReason || facts.BodyReason != "request body exceeds 16 bytes" {
+		t.Fatal("typed body constraint lost its sole public reason")
+	}
+	for _, invalid := range []any{nil, 19, ""} {
+		typed.Data["reason"] = invalid
+		if _, ok := typed.HTTPFacts(); ok {
+			t.Fatal("malformed trusted body reason was admitted")
+		}
+	}
+}
