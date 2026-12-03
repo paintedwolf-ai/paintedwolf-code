@@ -38,11 +38,14 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	if jobID == "" {
 		jobID = workercontext.Job(ctx)
 	}
+	if m == nil || m.tasks == nil {
+		if jobID == "" {
+			return tctx, nil
+		}
+		return tctx, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
+	}
 	if jobID == "" {
 		return tctx, fmt.Errorf("worker job id required")
-	}
-	if m == nil || m.tasks == nil {
-		return tctx, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
 	}
 	task, found, err := m.tasks.ReadTask(ctx, jobID)
 	if err != nil {
