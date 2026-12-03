@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { observeSharedContentBox } from "../../layout/shared-resize-observer.ts";
 import { ContextMenu, type ContextMenuItem } from "../ContextMenu.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
@@ -43,33 +43,34 @@ function FittedName(props: { name: string }) {
 
 /** What the sender had in view: one place opens, several list themselves. */
 export function MessageViewSegment(props: {
-  places: readonly ViewPlace[];
+  first: ViewPlace;
+  others: readonly ViewPlace[];
   selected: boolean;
   onOpen: (target: ViewPlaceTarget) => void;
   /** The bar stays visible while its list is open. */
   onListChange: (open: boolean) => void;
 }) {
   const [anchor, setAnchor] = createSignal<HTMLElement | null>(null);
-  const first = () => props.places[0]!;
-  const others = () => props.places.length - 1;
-  const inert = () => others() === 0 && !first().target;
+  const listed = () => props.others.length > 0;
+  const inert = () => !listed() && !props.first.target;
   const list = (next: HTMLElement | null) => {
     setAnchor(next);
     props.onListChange(next !== null);
   };
+  onCleanup(() => props.onListChange(false));
   const items = createMemo((): ContextMenuItem[] => [
     { header: true, label: LIST_HEADING },
-    ...props.places.map((place): ContextMenuItem => {
+    ...[props.first, ...props.others].map((place): ContextMenuItem => {
       const target = place.target;
       const row = { label: place.name, description: place.detail || undefined };
       return target ? { ...row, onSelect: () => props.onOpen(target) } : { ...row, disabled: true };
     }),
   ]);
   const label = () => {
-    if (others() > 0) return `${LIST_HEADING}: ${first().name} and ${others()} more`;
-    return inert() ? `In view: ${first().tip}` : `Open ${first().name}, in view when you sent this`;
+    if (listed()) return `${LIST_HEADING}: ${props.first.name} and ${props.others.length} more`;
+    return inert() ? `In view: ${props.first.tip}` : `Open ${props.first.name}, in view when you sent this`;
   };
-  const tip = () => (others() > 0 ? LIST_HEADING : `In view: ${first().tip}`);
+  const tip = () => (listed() ? LIST_HEADING : `In view: ${props.first.tip}`);
   return (
     <>
       <button
@@ -80,20 +81,20 @@ export function MessageViewSegment(props: {
         tabindex={props.selected ? 0 : -1}
         aria-label={label()}
         aria-disabled={inert() ? "true" : undefined}
-        aria-haspopup={others() > 0 ? "menu" : undefined}
-        aria-expanded={others() > 0 ? (anchor() ? "true" : "false") : undefined}
+        aria-haspopup={listed() ? "menu" : undefined}
+        aria-expanded={listed() ? (anchor() ? "true" : "false") : undefined}
         data-tip={tip()}
         data-tip-pos="below"
         onClick={(event) => {
-          const target = first().target;
-          if (others() > 0) list(anchor() ? null : event.currentTarget);
+          const target = props.first.target;
+          if (listed()) list(anchor() ? null : event.currentTarget);
           else if (target) props.onOpen(target);
         }}
       >
-        <ThemeIcon slot={first().icon} size={14} />
-        <FittedName name={first().name} />
-        <Show when={first().lines}>{(lines) => <span class="den-msg-actions__view-lines">{lines()}</span>}</Show>
-        <Show when={others() > 0}><span class="den-msg-actions__view-more">+{others()}</span></Show>
+        <ThemeIcon slot={props.first.icon} size={14} />
+        <FittedName name={props.first.name} />
+        <Show when={props.first.lines}><span class="den-msg-actions__view-lines">{props.first.lines}</span></Show>
+        <Show when={listed()}><span class="den-msg-actions__view-more">+{props.others.length}</span></Show>
       </button>
       <Show when={anchor()} keyed>
         {(element) => (

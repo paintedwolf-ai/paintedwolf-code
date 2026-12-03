@@ -193,7 +193,10 @@ function MessageActionButton(props: {
 export function MessageActions(props: MessageActionsProps) {
   const [activeAction, setActiveAction] = createSignal<string | undefined>(undefined);
   const [listOpen, setListOpen] = createSignal(false);
-  const view = () => (props.view && props.view.places.length > 0 ? props.view : undefined);
+  const view = createMemo(() => {
+    const [first, ...others] = props.view?.places ?? [];
+    return first && { first, others };
+  });
   const selectedActionId = () => {
     const ids = [...(view() ? [VIEW_SEGMENT_ID] : []), ...props.actions.map((item) => item.id)];
     const current = activeAction();
@@ -231,12 +234,13 @@ export function MessageActions(props: MessageActionsProps) {
           }
         }}
       >
-        <Show when={view()}>
+        <Show when={view()} keyed>
           {(current) => (
             <MessageViewSegment
-              places={current().places}
+              first={current.first}
+              others={current.others}
               selected={selectedActionId() === VIEW_SEGMENT_ID}
-              onOpen={(target) => current().onOpen(target)}
+              onOpen={(target) => props.view?.onOpen(target)}
               onListChange={setListOpen}
             />
           )}

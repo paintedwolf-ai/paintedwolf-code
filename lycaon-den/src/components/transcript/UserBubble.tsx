@@ -93,6 +93,7 @@ export function UserBubble(props: {
       rootId: target.rootId,
       activeRootId: props.activeRootId,
       path: target.path,
+      fileId: target.fileId,
       entryKind: target.entryKind,
       line: target.startLine,
       endLine: target.endLine,

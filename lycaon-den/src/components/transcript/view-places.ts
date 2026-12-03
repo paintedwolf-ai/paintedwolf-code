@@ -5,6 +5,8 @@ import type { IconSlot } from "../../contributions/theme-vocabulary.generated.ts
 export type ViewPlaceTarget = {
   rootId: string;
   path: string;
+  /** Opens a file beyond every attached folder. */
+  fileId?: string;
   entryKind: "file" | "folder";
   startLine?: number;
   endLine?: number;
@@ -20,7 +22,7 @@ export type ViewPlace = {
   detail: string;
   /** The full path and state. */
   tip: string;
-  /** Absent when it names no file or folder. */
+  /** Absent when it names nothing that can be opened. */
   target?: ViewPlaceTarget;
 };
 
@@ -62,7 +64,13 @@ function tipFor(displayPath: string, ...states: string[]): string {
     : join(displayPath, ...states);
 }
 
-type PathRef = { root_id: string; path: string; display_path: string };
+type PathRef = { root_id: string; path: string; display_path: string; file_id?: string };
+
+/** A path alone does not open a file beyond every attached folder. */
+function targetOf(ref: PathRef, entryKind: "file" | "folder", startLine?: number, endLine?: number): ViewPlaceTarget | undefined {
+  if (isOutside(ref.display_path) && !ref.file_id) return undefined;
+  return { rootId: ref.root_id, path: ref.path, fileId: ref.file_id, entryKind, startLine, endLine };
+}
 
 function pathPlace(ref: PathRef, entryKind: "file" | "folder", states: string[], rest: Partial<ViewPlace> = {}): ViewPlace {
   return {
@@ -70,7 +78,7 @@ function pathPlace(ref: PathRef, entryKind: "file" | "folder", states: string[],
     name: basenameOfPath(ref.display_path),
     detail: describe(ref.display_path, ...states),
     tip: tipFor(ref.display_path, ...states),
-    target: { rootId: ref.root_id, path: ref.path, entryKind },
+    target: targetOf(ref, entryKind),
     ...rest,
   };
 }
@@ -79,7 +87,7 @@ function locationDetail(kind: string, location: ViewLocation | undefined): Pick<
   if (!location) return { detail: kind };
   return {
     detail: join(kind, tipFor(location.display_path, location.line ? `line ${location.line}` : "")),
-    target: { rootId: location.root_id, path: location.path, entryKind: "file", startLine: location.line },
+    target: targetOf(location, "file", location.line),
   };
 }
 
@@ -89,11 +97,7 @@ export function viewPlaces(view: ViewContext): ViewPlace[] {
     const { selection } = editor;
     return pathPlace(editor, "file", [editor.unsaved ? "unsaved" : "", selectionText(selection)], {
       lines: selectedLines(selection),
-      target: {
-        rootId: editor.root_id, path: editor.path, entryKind: "file",
-        startLine: selection?.start_line,
-        endLine: selection && !selection.cursor ? selection.end_line : undefined,
-      },
+      target: targetOf(editor, "file", selection?.start_line, selection?.cursor ? undefined : selection?.end_line),
     });
   });
   for (const diff of view.diffs) places.push(pathPlace(diff, "file", ["diff"], { icon: "diff" }));

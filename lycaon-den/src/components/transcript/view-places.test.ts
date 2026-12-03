@@ -42,12 +42,17 @@ describe("viewPlaces", () => {
     ]);
   });
 
-  it("names an outside file without its host folders", () => {
+  it("names an outside file without its host folders and opens it by identity", () => {
     const path = "private/scratch/board.json";
-    const [place] = viewPlaces({ ...nothing, editors: [{ root_id: "outside", path, display_path: `/${path}`, unsaved: false }] });
+    const [place] = viewPlaces({ ...nothing, editors: [{ root_id: "outside", path, display_path: `/${path}`, file_id: "file", unsaved: false }] });
     expect(place!.name).toBe("board.json");
     expect(`${place!.tip} ${place!.detail}`).not.toContain("scratch");
-    expect(place!.target).toMatchObject({ rootId: "outside", path });
+    expect(place!.target).toMatchObject({ rootId: "outside", path, fileId: "file" });
+  });
+
+  it("offers no way to open an outside place that has no identity", () => {
+    const [place] = viewPlaces({ ...nothing, diffs: [{ root_id: "outside", path: "a/b.txt", display_path: "/a/b.txt" }] });
+    expect(place!.target).toBeUndefined();
   });
 
   it("has no places for an empty view", () => {
