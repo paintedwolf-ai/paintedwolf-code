@@ -50,7 +50,7 @@ func newPY09NativeService(t *testing.T, cfg portablepython.ServiceConfig) *porta
 //  1. A native-aot invocation reaches a host call blocked in the filesystem policy and
 //     signals synchronization deterministically at the callback.
 //  2. Service.Close(ctx) is called while the host call is held; it cancels,
-//     drains, releases parked resources, and records a clean terminal stop
+//     drains the invocation, and records a clean terminal stop
 //     reason and effect count without hanging or leaking.
 //  3. Immediately constructing a fresh portablepython.Service on the same staged
 //     native-aot bundle succeeds and executes cleanly.
@@ -71,7 +71,7 @@ func TestPY09_NativeLifetimeCloseDuringHeldHostCallAndFreshService(t *testing.T)
 		if op.Family == pythonruntime.EffectFilesystemWrite {
 			close(entered)
 			<-ctx.Done()
-			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionApprovalCancelled, Reason: ctx.Err().Error()}
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionCancelled, Reason: ctx.Err().Error()}
 		}
 		return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 	}
@@ -111,11 +111,6 @@ print("SHOULD_NOT_COMPLETE")
 	case <-time.After(15 * time.Second):
 		_ = svc.Close(ctx)
 		t.Fatal("timed out waiting for the host write callback")
-	}
-
-	// Verify parked-guest tracker reflects the held call before Close.
-	if snap := svc.Runtime().ParkedGuests().Snapshot(); snap.ParkedGuests < 0 {
-		t.Fatalf("unexpected negative parked guest count: %+v", snap)
 	}
 
 	// Close the service while the host call is actively held.
@@ -168,11 +163,6 @@ print("SHOULD_NOT_COMPLETE")
 	}
 	if writeEffects == 0 {
 		t.Fatalf("expected >= 1 recorded write effect admission in receipts, got %d (total admissions=%d)", writeEffects, len(adms))
-	}
-
-	// Confirm parked guest resources were fully released.
-	if snap := svc.Runtime().ParkedGuests().Snapshot(); snap.ParkedGuests != 0 || snap.ReviewLeases != 0 {
-		t.Fatalf("parked guest resources leaked after Close: %+v", snap)
 	}
 
 	// Immediately construct a fresh Service on the same staged native-aot bundle

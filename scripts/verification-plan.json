@@ -134,7 +134,7 @@
     "test:wiring": {
       "named_selectors": {
         "portable-python-managed-secrets": {
-          "minimum_outcomes": 153,
+          "minimum_outcomes": 157,
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestCommandCurlRefusesProtectedRedirect",
@@ -150,6 +150,7 @@
             "TestNativeGuestTimeoutAndClose",
             "TestPreparedStreamedUploadsRefused",
             "TestPythonAndCurlFlushedResponse",
+            "TestPythonAndCurlHostOverrideOnDeclinedFirstContact",
             "TestPythonAndCurlHostOverrideOnDeniedRoute",
             "TestPythonAndCurlNativeHeaderReview",
             "TestPythonAndCurlReplaySameOrigin307",
@@ -163,11 +164,11 @@
             "TestPythonManagedDeliveryBeforeBody",
             "TestPythonManagedErrorAfterDelivery",
             "TestPythonManagedMalformedLocation",
+            "TestPythonManagedPytestRefusalProjection",
             "TestPythonManagedRecipientReview",
             "TestPythonManagedRedirectLocations",
             "TestPythonManagedRedirectOnAdmittedRoute",
             "TestPythonManagedRedirectTwoPortControls",
-            "TestPythonManagedPytestRefusalProjection",
             "TestPythonManagedReferenceThroughPytest",
             "TestPythonManagedRequestPlacements",
             "TestPythonNativeHTTPPortReview",
@@ -178,7 +179,8 @@
             "TestPythonResponseLifetimes",
             "TestPythonSplitsAndScreensEchoesAcrossResponses",
             "TestPythonStreamThroughputLimitPlusOne",
-            "TestPythonStrictFirstContactNamesTheInvokingTool"
+            "TestPythonStrictFirstContactNamesTheInvokingTool",
+            "TestPythonStrictFirstContactOncePerCall"
           ]
         }
       },

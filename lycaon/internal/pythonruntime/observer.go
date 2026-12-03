@@ -96,11 +96,10 @@ type TerminalStop struct {
 
 // OperationDecision is returned by OperationObserver.Admit.
 type OperationDecision struct {
-	Kind            DecisionKind  `json:"kind"`
-	Errno           Errno         `json:"errno,omitempty"`
-	Stop            *TerminalStop `json:"stop,omitempty"`
-	ApprovalLeaseID string        `json:"approval_lease_id,omitempty"`
-	Reason          string        `json:"reason,omitempty"`
+	Kind   DecisionKind  `json:"kind"`
+	Errno  Errno         `json:"errno,omitempty"`
+	Stop   *TerminalStop `json:"stop,omitempty"`
+	Reason string        `json:"reason,omitempty"`
 }
 
 // OperationOutcome records the observed result of an admitted host operation.

@@ -101,7 +101,7 @@ jobs:
           PW_REQUIRE_NATIVE_QUAL: '1'
         run: |
           ./task test:digest -- ./cmd/portable-python-artifact ./internal/app/execution ./test/contract/portablepython \
-            -run '^(TestPortablePythonArtifactInstalledBundle|TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
+            -run '^(TestPortablePythonArtifactInstalledBundle|TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestInstalledPythonOnlyProfileLoopbackReview|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
 
       - name: Portable Python managed secrets through the tool entries
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}

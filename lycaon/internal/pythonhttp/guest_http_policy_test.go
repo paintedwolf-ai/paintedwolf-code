@@ -98,8 +98,8 @@ func TestGuestHTTPChildEgressLifetimeAndProfile(t *testing.T) {
 	}
 	first, second := open(), open()
 	a, b := <-commands, <-commands
-	if a.ActionID != first || b.ActionID != second || first == second || a.ToolCallID != b.ToolCallID || a.ToolCallID != authority.Tool.Identity.ToolCallID || a.CommandLine != "Python HTTP GET" {
-		t.Fatal("HTTP operation identity or attribution is not independent")
+	if a.ActionID != "execution" || b.ActionID != a.ActionID || first == second || a.ToolCallID != b.ToolCallID || a.ToolCallID != authority.Tool.Identity.ToolCallID || a.CommandLine != "Python HTTP GET" {
+		t.Fatal("stream handles must differ while sharing the invoking action")
 	}
 	testutil.FailErr(t, "close second exchange", adapter.CloseStream(second))
 	chunk, err := adapter.ReadStreamChunk(t.Context(), first, 32)

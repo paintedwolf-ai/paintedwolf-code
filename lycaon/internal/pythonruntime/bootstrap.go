@@ -136,6 +136,7 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
         from requests.models import Response
         from requests.structures import CaseInsensitiveDict
         from requests.utils import get_encoding_from_headers
+        from urllib3.exceptions import IncompleteRead, ProtocolError
 
         def _bridge_error(result):
             message = result.get("error")
@@ -147,8 +148,10 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
                 return RequestException(message)
 
         class _PWStreamRaw(io.RawIOBase):
-            def __init__(self, handle_id):
+            def __init__(self, handle_id, length):
                 self._handle_id = handle_id
+                self._length = int(length) if length and length.isascii() and length.isdecimal() else 0
+                self._bytes_read = 0
                 self._eof = False
                 self._error = None
 
@@ -156,6 +159,11 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
                 return True
 
             def read1(self, size=-1):
+                if self.closed:
+                    if size is not None and size > 0 and not self._eof and self._bytes_read < self._length:
+                        error = IncompleteRead(self._bytes_read, self._length - self._bytes_read)
+                        raise ProtocolError(f"Connection broken: {error!r}", error) from error
+                    return b""
                 if self._error:
                     raise self._error
                 if self._eof or size == 0:
@@ -163,6 +171,7 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
                 count = 32768 if size is None or size < 0 else min(size, 32768)
                 res = _call_bridge({"action": "read_chunk", "stream_handle_id": self._handle_id, "max_bytes": count})
                 data = base64.b64decode(res.get("data_base64", ""))
+                self._bytes_read += len(data)
                 self._eof = res.get("eof", False)
                 self._error = _bridge_error(res)
                 if self._error and not data:
@@ -170,7 +179,7 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
                 return data
 
             def stream(self, amt=32768, decode_content=True):
-                while True:
+                while not self.closed:
                     data = self.read1(amt)
                     if not data:
                         return
@@ -249,7 +258,10 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
                     history.append(h)
                 resp.history = history
 
-                resp.raw = _PWStreamRaw(resp_data["stream_handle_id"])
+                length = resp.headers.get("Content-Length")
+                if request.method == "HEAD" or resp.status_code < 200 or resp.status_code in (204, 304):
+                    length = None
+                resp.raw = _PWStreamRaw(resp_data["stream_handle_id"], length)
                 resp._content = False
                 resp._content_consumed = False
                 return resp

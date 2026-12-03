@@ -209,6 +209,9 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	if reject != nil {
 		return exchanged{}, reject
 	}
+	// A local service needs a port grant in addition to the HTTP request checks.
+	// Review can supply that grant when Python reaches the request. Every route
+	// still passes screenRequest before dispatch and egress review at each hop.
 	if _, port, local := spec.firstHop(); local && opts.ReviewLoopback != nil {
 		tctx, err = opts.ReviewLoopback(ctx, tctx, args, port)
 		if err != nil {
@@ -355,9 +358,14 @@ func sendFailure(ctx context.Context, err error, resp outboundhttp.Response, coo
 	return classifySendFailure(err, rejection, resp)
 }
 
+// ResponseSettlementError reports a local failure processing a completed response.
+type ResponseSettlementError struct{ *outboundhttp.ExchangeError }
+
+func (e *ResponseSettlementError) Unwrap() error { return e.ExchangeError }
+
 func afterResponse(resp outboundhttp.Response, err error) error {
 	hops := len(resp.Redirects) + 1
-	return &outboundhttp.ExchangeError{RequestsStarted: hops, ResponsesReceived: hops, LastStatus: resp.Status, Err: err}
+	return &ResponseSettlementError{&outboundhttp.ExchangeError{RequestsStarted: hops, ResponsesReceived: hops, LastStatus: resp.Status, Err: err}}
 }
 
 // parseRequestSpec validates declared fields before screening or transport.
