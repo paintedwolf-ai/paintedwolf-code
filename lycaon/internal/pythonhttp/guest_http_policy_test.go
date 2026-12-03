@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/secretmatch"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -100,9 +101,7 @@ func TestGuestHTTPChildEgressLifetimeAndProfile(t *testing.T) {
 	if a.ActionID != first || b.ActionID != second || first == second || a.ToolCallID != b.ToolCallID || a.ToolCallID != authority.Tool.Identity.ToolCallID || a.CommandLine != "Python HTTP GET" {
 		t.Fatal("HTTP operation identity or attribution is not independent")
 	}
-	if err := adapter.CloseStream(second); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "close second exchange", adapter.CloseStream(second))
 	chunk, err := adapter.ReadStreamChunk(t.Context(), first, 32)
 	var read pythonhttp.GuestHTTPStreamChunk
 	if err != nil || json.Unmarshal(chunk, &read) != nil || read.DataBase64 == "" || latch.Stopped() {
@@ -116,13 +115,9 @@ func TestGuestHTTPScreenerErrorStopsBeforeDispatch(t *testing.T) {
 	defer receiver.Close()
 	authority := pyhttpfixture.Authority(t, receiver)
 	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "build secret matcher", err)
 	fp, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("x", 32)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "configure secret matcher", err)
 	matcher.SetFingerprinter(fp)
 	authority.Deps.SecretMatcher = matcher
 	var asks atomic.Int32
@@ -134,9 +129,7 @@ func TestGuestHTTPScreenerErrorStopsBeforeDispatch(t *testing.T) {
 	adapter := pythonhttp.NewGuestHTTPAdapter(authority, "execution", "call", admissionResult{decision: pythonruntime.OperationDecision{Kind: pythonruntime.DecisionAllow}}, pythonadmission.NewMemoryEvidenceStore(), latch)
 	defer adapter.CloseAll()
 	raw, err := json.Marshal(pythonhttp.GuestHTTPRequest{Method: "GET", URL: receiver.URL, Headers: map[string]string{"X-Subscription-Token": (rand.Text() + rand.Text())[:32]}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "encode prepared request", err)
 	_, _ = adapter.HandleJSON(t.Context(), raw)
 	if stop := latch.Stop(); stop == nil || stop.Code != toolrejection.OutboundSecretScreenFailedCode || asks.Load() != 1 || hits.Load() != 0 {
 		t.Fatalf("screen stop=%v asks=%d dispatches=%d", stop, asks.Load(), hits.Load())
