@@ -313,7 +313,7 @@ export function AskUserDock(props: Props) {
   onCleanup(() => untrack(() => props.onAnswerReadyChange?.(false), false));
 
   const hint = createMemo(() => {
-    if (isSecret()) return "Use the protected field to share a secret, or reply in the composer with an ordinary message.";
+    if (isSecret()) return "The agent receives only a managed reference from the protected field, never its value. A reply in the composer is an ordinary message.";
     if (isText()) return undefined;
     const send = bindingForHandler("composer.send");
     if (answerReady()) return `Press ${send} to submit your answer`;
