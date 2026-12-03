@@ -11,9 +11,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
+	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
 func TestNativeGuestObserverRefusalEndsRun(t *testing.T) {
@@ -36,5 +38,44 @@ func TestNativeGuestObserverRefusalEndsRun(t *testing.T) {
 	testutil.FailErr(t, "run guest", err)
 	if hits.Load() != 0 || res.CleanCompletion || res.Stop == nil || res.Stop.Code != pythonruntime.StopEffectNotAllowed || strings.Contains(res.Stdout, "caught") || strings.Contains(res.Stdout, "continued") {
 		t.Fatalf("receiver hits=%d stopped=%v continued=%t", hits.Load(), res.Stop, res.Stdout != "")
+	}
+}
+
+func TestGuestHTTPBridgeOwnerFailuresStopWithoutPayload(t *testing.T) {
+	for _, state := range []string{"missing owner", "unknown stream", "oversize frame"} {
+		t.Run(state, func(t *testing.T) {
+			latch := pythonruntime.NewStopLatch(nil)
+			var adapter *pythonhttp.GuestHTTPAdapter
+			if state == "unknown stream" {
+				adapter = pythonhttp.NewGuestHTTPAdapter(pythonhttp.HTTPAuthority{}, "execution", "call", nil, nil, latch)
+			}
+			bridge := portablepython.NewGuestHTTPBridgeFS(t.Context(), adapter, latch)
+			f, errno := bridge.OpenFile(portablepython.GuestHTTPBridgeFile, 0, 0600)
+			if errno != 0 {
+				t.Fatalf("open errno %d", errno)
+			}
+			defer f.Close()
+			if state == "oversize frame" {
+				// Write bounded chunks until the host rejects this frame.
+				chunk := make([]byte, 1<<20)
+				for i := 0; i <= 64 && errno == 0; i++ {
+					_, errno = f.Write(chunk)
+				}
+			} else {
+				_, errno = f.Write([]byte(`{"action":"read_chunk","stream_handle_id":"missing"}`))
+				if errno != 0 {
+					t.Fatalf("write errno %d", errno)
+				}
+				buf := make([]byte, 256)
+				var n int
+				n, errno = f.Read(buf)
+				if n != 0 {
+					t.Fatal("host error returned as guest data")
+				}
+			}
+			if errno != experimentalsys.EACCES || latch.Stop() == nil || latch.Stop().Code != pythonruntime.StopEffectNotAllowed {
+				t.Fatal("bridge did not stop on host failure")
+			}
+		})
 	}
 }
