@@ -76,6 +76,8 @@ export type ComposerPendingPathFile = {
   startLine?: number;
   /** Inclusive 1-based end line. */
   endLine?: number;
+  /** True when `path` is already a replayable host display/wire locator (restored transcript). */
+  preserveWirePath?: true;
 };
 
 export type ComposerPendingPathFolder = {
@@ -85,6 +87,8 @@ export type ComposerPendingPathFolder = {
   projectId: string;
   rootId: string;
   path: string;
+  /** True when `path` is already a replayable host display/wire locator (restored transcript). */
+  preserveWirePath?: true;
 };
 
 export type ComposerPendingExternalFile = {

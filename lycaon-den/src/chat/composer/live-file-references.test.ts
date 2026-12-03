@@ -407,7 +407,7 @@ describe("live file references", () => {
     expect(pendingAttachmentsForSession("chat-escape")).toEqual([]);
   });
 
-  it("restores and re-encodes simultaneously present root and @label-named files in the same secondary root", () => {
+  it("preserves released-format and new-format transcript locators across restore, persistence, and re-send", () => {
     const project = {
       id: "project",
       name: "Project",
@@ -417,6 +417,7 @@ describe("live file references", () => {
       ],
     } as unknown as Project;
     const parts = [
+      // Released-format historic secondary-root B/notes.txt: MUST stay "@assets/notes.txt" (no "./" prepended).
       {
         content: "B/notes.txt",
         origin: "retrieval" as const,
@@ -424,8 +425,9 @@ describe("live file references", () => {
         trust_tier: "untrusted" as const,
         reference_kind: "path_file" as const,
         root_id: "root-b",
-        path: "notes.txt",
+        path: "@assets/notes.txt",
       },
+      // New-format secondary-root B/@assets/notes.txt: stays "@assets/@assets/notes.txt".
       {
         content: "B/@assets/notes.txt",
         origin: "retrieval" as const,
@@ -433,13 +435,25 @@ describe("live file references", () => {
         trust_tier: "untrusted" as const,
         reference_kind: "path_file" as const,
         root_id: "root-b",
-        path: "@assets/notes.txt",
+        path: "@assets/@assets/notes.txt",
+      },
+      // New-format active-root A/@assets/notes.txt: stays "./@assets/notes.txt".
+      {
+        content: "A/@assets/notes.txt",
+        origin: "retrieval" as const,
+        authority: "none" as const,
+        trust_tier: "untrusted" as const,
+        reference_kind: "path_file" as const,
+        root_id: "root-a",
+        path: "./@assets/notes.txt",
       },
     ];
     const restored = pendingAttachmentsFromRestore({ ...destination, project, contentParts: parts });
-    expect(promptPartsFromPendingAttachments(restored).references).toEqual([
-      { kind: "path-file", project_id: "project", root_id: "root-b", path: "notes.txt" },
-      { kind: "path-file", project_id: "project", root_id: "root-b", path: "./@assets/notes.txt" },
+    const persisted = restored.map((a) => retainedComposerAttachment(a, "project")!);
+    expect(promptPartsFromPendingAttachments(persisted).references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-b", path: "@assets/notes.txt" },
+      { kind: "path-file", project_id: "project", root_id: "root-b", path: "@assets/@assets/notes.txt" },
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "./@assets/notes.txt" },
     ]);
   });
 });

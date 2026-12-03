@@ -201,7 +201,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 		name = rel
 	}
 	location.EntryKind = api.NavigationEntryKindFile
-	partPath := canonicalLocationPath(location.Path, rel)
+	partPath := replayableDisplayPath(rel, location.Path)
 
 	// If the file is an image, load it for visual perception.
 	if deps.ReadImage != nil {
@@ -440,21 +440,25 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 		Fence:         FormatFence(name, "text/plain", PathFolderHintPrefix+rel+"]", false),
 		Source:        rel,
 		MediaType:     "text/plain",
-		Path:          canonicalLocationPath(location.Path, rel),
+		Path:          replayableDisplayPath(rel, location.Path),
 		RootID:        location.RootID,
 		ReferenceKind: api.MessageReferenceKindPathFolder,
 	}, nil
 }
 
-// canonicalLocationPath preserves the literal root-relative path from the
-// navigation target so restored chips never confuse a literal @dir with a
-// display @label/ prefix.
-func canonicalLocationPath(locationPath, fallbackRel string) string {
-	cleaned := strings.TrimSpace(locationPath)
-	if cleaned == "" {
-		return fallbackRel
+// replayableDisplayPath keeps the display-locator contract (bare on the active
+// root, @label-qualified on secondary roots) while prefixing an unqualified
+// active-root literal @-path with "./" so replaying FramedPart.Path through
+// ResolveAbs never confuses it with @label/ syntax.
+func replayableDisplayPath(displayRel, locationPath string) string {
+	loc := strings.TrimSpace(locationPath)
+	if loc != "" {
+		loc = path.Clean(strings.ReplaceAll(loc, "\\", "/"))
 	}
-	return path.Clean(strings.ReplaceAll(cleaned, "\\", "/"))
+	if strings.HasPrefix(displayRel, "@") && displayRel == loc {
+		return "./" + displayRel
+	}
+	return displayRel
 }
 
 func ingestArtifactRef(deps ReferenceDeps, i int, ref api.PromptReferenceArtifactPart) (string, error) {
