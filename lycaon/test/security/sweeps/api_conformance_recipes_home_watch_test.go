@@ -14,6 +14,7 @@ import (
 )
 
 var homeWatchRecipes = map[string]successRecipe{
+	"prepareHomeStart":            {prepare: homePrepare},
 	"reserveHomeStart":            {prepare: homeReserve},
 	"getHomeStart":                {prepare: homeGet},
 	"reissueHomeStartFirstPrompt": {prepare: homeReissue},
@@ -29,6 +30,13 @@ var homeWatchRecipes = map[string]successRecipe{
 	"cancelWatch":                 {prepare: watchAgent("cancel")},
 	"updateWatchDelivery":         {prepare: watchAgent("delivery")},
 	"keepWatch":                   {prepare: watchAgent("keep")},
+}
+
+func homePrepare(_ context.Context, _ *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	// This request stays open for the lifetime of a Home view.
+	input := sessionJSON(nil, wire.HomeStartChoices{})
+	input.disconnectAfterBody = true
+	return input, nil
 }
 
 func homeReserve(_ context.Context, _ *conformanceSweep, _ *conformanceOp) (successInputs, error) {

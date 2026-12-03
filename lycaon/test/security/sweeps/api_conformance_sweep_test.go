@@ -300,9 +300,10 @@ type conformanceRequest struct {
 	body   []byte
 	stream io.Reader
 	// announcedLength, when positive, is the Content-Length the request declares.
-	announcedLength int64
-	contentType     string
-	credential      requestCredential
+	announcedLength     int64
+	contentType         string
+	credential          requestCredential
+	disconnectAfterBody bool
 }
 
 // conformanceExchange is one observed response.
@@ -365,6 +366,9 @@ func (s *conformanceSweep) send(ctx context.Context, req conformanceRequest) con
 	reqCtx, cancel := context.WithTimeout(ctx, conformanceRequestBudget)
 	defer cancel()
 	r := httptest.NewRequestWithContext(reqCtx, req.op.Method, target, body)
+	if req.disconnectAfterBody {
+		r.Body = &disconnectAfterRead{ReadCloser: r.Body, cancel: cancel}
+	}
 	switch req.credential {
 	case credentialValid:
 		r.Header.Set("Authorization", "Bearer "+os.Getenv("LYCAON_API_TOKEN"))
@@ -417,6 +421,20 @@ func (s *conformanceSweep) observe(ctx context.Context, ex *conformanceExchange)
 	s.recordOutcome(*ex, valid)
 	s.checkErrorCopy(*ex)
 	s.secrets.scanExchange(s.findings, *ex)
+}
+
+// disconnectAfterRead closes the client after the handler receives its complete request.
+type disconnectAfterRead struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (r *disconnectAfterRead) Read(buffer []byte) (int, error) {
+	count, err := r.ReadCloser.Read(buffer)
+	if err == io.EOF {
+		r.cancel()
+	}
+	return count, err
 }
 
 // conformanceRecorder cancels a stream on its first flush.

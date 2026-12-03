@@ -49,8 +49,9 @@ type successInputs struct {
 	// fields are set on the generated JSON body.
 	fields map[string]any
 	// body replaces the generated body, sent as contentType.
-	body        []byte
-	contentType string
+	body                []byte
+	contentType         string
+	disconnectAfterBody bool
 }
 
 // successRecipes holds the operations whose success needs more than fixture
@@ -169,7 +170,8 @@ func (s *conformanceSweep) successRequest(ctx context.Context, op *conformanceOp
 		query.Set(name, value)
 	}
 	if in.body != nil {
-		return conformanceRequest{op: op, probe: "success", params: params, query: query, body: in.body, contentType: in.contentType}, nil
+		return conformanceRequest{op: op, probe: "success", params: params, query: query, body: in.body,
+			contentType: in.contentType, disconnectAfterBody: in.disconnectAfterBody}, nil
 	}
 	if op.JSONBody == nil {
 		if op.BodyRequired {
