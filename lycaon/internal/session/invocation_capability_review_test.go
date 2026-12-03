@@ -581,20 +581,20 @@ func (c *controllablePendingCheckpoints) count() int {
 	return len(c.requests)
 }
 
-func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
-	newBroker := func(t *testing.T) (*WriteRootCheckpointBroker, *controllablePendingCheckpoints, string, string) {
-		t.Helper()
-		cp := newControllablePendingCheckpoints()
-		rt := approvalstate.NewSandboxPathGrantRuntime()
-		projectDir, err := filepath.EvalSymlinks(t.TempDir())
-		testutil.FailErr(t, "resolve project dir", err)
-		outsideDir, err := filepath.EvalSymlinks(t.TempDir())
-		testutil.FailErr(t, "resolve outside dir", err)
-		return &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt}, cp, projectDir, outsideDir
-	}
+func newPendingCoalesceBroker(t *testing.T) (*WriteRootCheckpointBroker, *controllablePendingCheckpoints, string, string) {
+	t.Helper()
+	cp := newControllablePendingCheckpoints()
+	rt := approvalstate.NewSandboxPathGrantRuntime()
+	projectDir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve project dir", err)
+	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve outside dir", err)
+	return &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt}, cp, projectDir, outsideDir
+}
 
+func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 	t.Run("equivalent_write_root_approved", func(t *testing.T) {
-		broker, cp, projectDir, outsideDir := newBroker(t)
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
 		filePath := filepath.Join(outsideDir, "mod.zip")
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
@@ -640,7 +640,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 	})
 
 	t.Run("equivalent_write_root_denied", func(t *testing.T) {
-		broker, cp, projectDir, outsideDir := newBroker(t)
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
 		filePath := filepath.Join(outsideDir, "mod.zip")
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
@@ -680,9 +680,11 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			t.Fatalf("joined Authorize denial = %+v, want Denied with PathDenialUserDeclined", res)
 		}
 	})
+}
 
+func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 	t.Run("directory_creation_stays_distinct", func(t *testing.T) {
-		broker, cp, projectDir, outsideDir := newBroker(t)
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
 		missingDir := filepath.Join(outsideDir, "new-dir")
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
@@ -724,7 +726,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 	})
 
 	t.Run("review_skips_when_authorize_already_pending", func(t *testing.T) {
-		broker, cp, projectDir, outsideDir := newBroker(t)
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
 		done := make(chan command.SandboxWriteRootResult, 1)
 		go func() {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
@@ -765,7 +767,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 	})
 
 	t.Run("stale_expired_review_is_replaced_by_fresh_ask", func(t *testing.T) {
-		broker, cp, projectDir, outsideDir := newBroker(t)
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
@@ -805,9 +807,11 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			t.Fatalf("fresh Authorize result = %+v, want Authorized=true", res)
 		}
 	})
+}
 
+func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 	t.Run("overlapping_publication_publishes_once", func(t *testing.T) {
-		broker, cp, projectDir, outsideDir := newBroker(t)
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
 		entered := make(chan struct{}, 1)
 		release := make(chan struct{})
 		cp.onRequest = func(_ hitl.CheckpointRequest) {
@@ -867,7 +871,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 	})
 
 	t.Run("transient_poll_error_preserves_live_ownership", func(t *testing.T) {
-		broker, cp, projectDir, outsideDir := newBroker(t)
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
@@ -923,7 +927,9 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			t.Fatalf("matching FinishCheckpoint did not clear registration: begin=%v", begin)
 		}
 	})
+}
 
+func TestPendingPathRefusalReviewSingleUseIsolation(t *testing.T) {
 	t.Run("allow_once_card_is_never_shared_across_invocations", func(t *testing.T) {
 		singleUse := &hitl.ApprovalPlan{Options: []hitl.ApprovalOption{{ID: "once", Rung: hitl.ApprovalRungOnce}}}
 		if !planOffersSingleUse(singleUse) {
