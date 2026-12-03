@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from ci_policy import go_retry
-from ci_policy import hosted_plan, ready_scope
+from ci_policy import hosted_plan, impact, ready_scope
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -81,6 +81,42 @@ class AnalysisSetupTests(unittest.TestCase):
 
 
 class GoRetryTests(unittest.TestCase):
+
+    def test_comparison_download_uses_pinned_base_and_removes_worktree(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            module = root / "lycaon"
+            module.mkdir()
+            manifest = module / "go.mod"
+            old_manifest = "module example.com/base\n"
+            new_manifest = "module example.com/candidate\n"
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            manifest.write_text(old_manifest)
+            subprocess.run(["git", "add", "lycaon/go.mod"], cwd=root, check=True)
+            subprocess.run(
+                ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                 "commit", "-qm", "Pin comparison base"],
+                cwd=root, check=True,
+            )
+            base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            manifest.write_text(new_manifest)
+
+            def read_download(command, *, cwd):
+                self.assertEqual(command, ["go", "mod", "download"])
+                self.assertEqual((cwd / "go.mod").read_text(), old_manifest)
+
+            scope = {"base": base, "paths": ["lycaon/go.mod"]}
+            with patch.object(impact, "ROOT", root), patch.object(impact, "change", return_value=scope), \
+                    patch.object(go_retry, "run_go", side_effect=read_download) as download:
+                go_retry.download_comparison_base(module)
+                download.assert_called_once()
+                self.assertFalse(download.call_args.kwargs["cwd"].exists())
+                self.assertEqual(manifest.read_text(), new_manifest)
+
+                scope["paths"] = ["lycaon/internal/app/app.go"]
+                go_retry.download_comparison_base(module)
+                download.assert_called_once()
+
     def test_failed_download_retries_then_succeeds(self):
         command = ["go", "mod", "download"]
         failure = subprocess.CalledProcessError(1, command)
