@@ -177,26 +177,18 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 		testutil.FailErr(t, "seed move src", os.WriteFile(filepath.Join(ws, "src.txt"), []byte("hello\n"), 0o644))
 		tc := workspaceTC(sessionID, "implement", "", ws)
 
-		// Failed script that changes 2 files then exits 1.
-		_, _, desc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
-			"purpose": "Edit two then fail",
-			"code":    "open('a.txt','w').write('one\\n')\nopen('b.txt','w').write('two\\n')\nraise SystemExit(1)",
-		}, tc)
-		testutil.FailErr(t, "A14 fail with changes", err)
-		changed, ok := factOfKind(desc.Facts, api.ActionFactChanged)
-		if desc.Status != "error" || !ok || changed.Files != 2 || len(desc.Row) != 2 || desc.Row[0] != api.ActionFactResult || desc.Row[1] != api.ActionFactChanged {
-			t.Fatalf("A14 fail with changes = status=%q row=%v facts=%+v", desc.Status, desc.Row, desc.Facts)
-		}
-
 		// Double write + mkdir + move -> 2 distinct landed files (dup.txt + dst.txt; subdir excluded).
-		_, _, desc, err = runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
+		_, out, desc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
 			"purpose": "Write twice, mkdir, and move",
 			"code":    "import os\nopen('dup.txt','w').write('v1\\n')\nopen('dup.txt','w').write('v2\\n')\nos.makedirs('subdir', exist_ok=True)\nos.rename('src.txt', 'dst.txt')",
 		}, tc)
 		testutil.FailErr(t, "A14 distinct count", err)
-		changed, ok = factOfKind(desc.Facts, api.ActionFactChanged)
-		if desc.Status != "done" || !ok || changed.Files != 2 {
-			t.Fatalf("A14 distinct count = status=%q changed=%+v facts=%+v", desc.Status, changed, desc.Facts)
+		changed, ok := factOfKind(desc.Facts, api.ActionFactChanged)
+		if desc.Status != "done" || !ok || changed.Files != 2 || len(desc.Row) != 1 || desc.Row[0] != api.ActionFactChanged {
+			t.Fatalf("A14 distinct count = status=%q row=%v changed=%+v facts=%+v", desc.Status, desc.Row, changed, desc.Facts)
+		}
+		if out.PythonReceiptID == "" {
+			t.Fatal("A14 expected stored PythonReceiptID")
 		}
 	})
 
@@ -259,8 +251,27 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 		}
 	})
 
-	t.Run("A16_live_editor_conflict_records_no_edit", func(t *testing.T) {
+	t.Run("A16_discarded_exception_write_and_live_editor_conflict_record_no_edit", func(t *testing.T) {
 		ws := t.TempDir()
+		tc := workspaceTC(sessionID, "implement", "", ws)
+
+		// 1. Write discarded by an exception in the staged guest -> 0 edits, 0 changed, file absent on disk.
+		_, out, desc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
+			"purpose": "Write then raise exception",
+			"code":    "open('discarded.txt','w').write('should not land\\n')\nraise RuntimeError('abort')",
+		}, tc)
+		testutil.FailErr(t, "A16 discarded exception run", err)
+		if desc.Status != "error" || len(out.FileEdits) != 0 {
+			t.Fatalf("A16 discarded exception = status=%q edits=%+v", desc.Status, out.FileEdits)
+		}
+		if changed, ok := factOfKind(desc.Facts, api.ActionFactChanged); ok && changed.Files != 0 {
+			t.Fatalf("A16 discarded exception counted changed files: %+v", changed)
+		}
+		if _, statErr := os.Stat(filepath.Join(ws, "discarded.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("A16 discarded.txt unexpectedly exists on disk: %v", statErr)
+		}
+
+		// 2. Live editor conflict -> 0 edits, 0 changed, 1 receipt conflict.
 		testutil.FailErr(t, "seed conflict.txt", os.WriteFile(filepath.Join(ws, "conflict.txt"), []byte("base\n"), 0o644))
 		editor := &acceptanceEditorStub{
 			docs: map[string]tools.EditorDocumentText{
@@ -273,12 +284,9 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 				},
 			},
 		}
-		// Advance editor revision concurrently right after the script reads it by
-		// wrapping ApplyAgentEdit via a conflicting revision bump before settle.
-		tc := workspaceTC(sessionID, "implement", "", ws)
 		tc.Source.EditorDocuments = &bumpingConflictEditor{inner: editor, key: "root-main:conflict.txt"}
 
-		_, out, desc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
+		_, out, desc, err = runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
 			"purpose": "Trigger editor conflict",
 			"code":    "t = open('conflict.txt').read()\nopen('conflict.txt','w').write(t + 'guest\\n')",
 		}, tc)
