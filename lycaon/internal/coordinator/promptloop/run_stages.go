@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/workerprogress"
@@ -326,11 +325,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 			st.repeatedInvalidRecovery.reset()
 			st.noteBatchLifecycle(judgeBatch(l.Context.Deps.Tools, st.history, assistantMsg.ID))
 		} else if batchProgress.Blocked {
-			var toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic
-			if completion != nil {
-				toolArgsDiags = completion.ToolArgsDiagnostics
-			}
-			if repeatErr := st.repeatedInvalidRecovery.observeBatch(st.history, assistantMsg.ID, st.turnID, toolArgsDiags); repeatErr != nil {
+			if repeatErr := st.repeatedInvalidRecovery.observeBatch(st.history, assistantMsg.ID, st.turnID, completion.ToolArgsDiagnostics); repeatErr != nil {
 				_ = l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID)
 				return out, repeatErr
 			}

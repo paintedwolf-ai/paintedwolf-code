@@ -2,7 +2,6 @@ package promptloop
 
 import (
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -41,15 +40,6 @@ func (e *RepeatedInvalidToolCallError) Error() string {
 // Recoverable reports that the episode failed cleanly and the session remains resumable.
 func (e *RepeatedInvalidToolCallError) Recoverable() bool {
 	return true
-}
-
-// AsRepeatedInvalidToolCallError extracts a RepeatedInvalidToolCallError from err.
-func AsRepeatedInvalidToolCallError(err error) (*RepeatedInvalidToolCallError, bool) {
-	var target *RepeatedInvalidToolCallError
-	if errors.As(err, &target) && target != nil {
-		return target, true
-	}
-	return nil, false
 }
 
 type repeatedInvalidEntry struct {

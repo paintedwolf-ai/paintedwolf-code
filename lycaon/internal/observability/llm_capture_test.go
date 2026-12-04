@@ -147,10 +147,10 @@ func TestLogLLMRequestWritesCompletionSummary(t *testing.T) {
 	t.Setenv("LYCAON_LLM_DEBUG_FILE", logPath)
 	CloseLLMDebug()
 
-	summary := SummarizeLLMCompletion("", []api.ToolCall{{
+	summary := SummarizeLLMCompletionForTools("", []api.ToolCall{{
 		Name: "update_progress",
 		Args: map[string]any{"replace": []any{map[string]any{"label": "Core library"}}},
-	}})
+	}}, nil, nil)
 	LogLLMRequest("mock", "mock", "stream", nil, nil, LLMRequestTiming{}, LLMUsageCapture{
 		CompletionTokens: 8007,
 	}, LLMRequestDebug{}, summary, "")
@@ -172,7 +172,7 @@ func TestLogLLMRequestWritesCompletionSummary(t *testing.T) {
 }
 
 func TestSummarizeLLMCompletion(t *testing.T) {
-	summary := SummarizeLLMCompletion("hello", nil)
+	summary := SummarizeLLMCompletionForTools("hello", nil, nil, nil)
 	if summary == nil || summary.ContentChars != 5 || summary.EstimatedVisibleTokens <= 0 {
 		t.Fatalf("summary = %+v", summary)
 	}

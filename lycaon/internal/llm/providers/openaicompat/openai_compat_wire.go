@@ -481,11 +481,6 @@ func reasoningWireText(reasoning, reasoningContent string) string {
 	return reasoningContent
 }
 
-func toolCallFromWire(tc toolCallWire, lengthCapped bool) api.ToolCall {
-	call, _ := toolCallFromWireWithDiag(tc, lengthCapped)
-	return call
-}
-
 func toolCallFromWireWithDiag(tc toolCallWire, lengthCapped bool) (api.ToolCall, toolcontract.ToolCallArgsDiagnostic) {
 	raw := tc.Function.Arguments
 	args, truncated, malformed, outcome := providerwire.DecodeToolCallArguments(raw, lengthCapped, true)

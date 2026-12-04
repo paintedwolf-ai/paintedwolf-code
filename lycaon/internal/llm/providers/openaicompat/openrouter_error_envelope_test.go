@@ -65,14 +65,14 @@ func TestOpenRouterErrorEnvelopesAcrossAllSurfaces(t *testing.T) {
 						field = "delta"
 					}
 					wantFinish = "error"
-					jsonBody = fmt.Sprintf(`{"choices":[{"%s":{"content":"partial","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]},"error":%s,"finish_reason":"error"}],"usage":%s}`, field, failureJSON, usageJSON)
+					jsonBody = fmt.Sprintf(`{"choices":[{%q:{"content":"partial","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]},"error":%s,"finish_reason":"error"}],"usage":%s}`, field, failureJSON, usageJSON)
 				case "top-overrides-choice":
 					field := "message"
 					if surface == "stream-sse" {
 						field = "delta"
 					}
 					wantFinish = "error"
-					jsonBody = fmt.Sprintf(`{"error":%s,"choices":[{"%s":{"content":"partial"},"error":{"message":"choice error should lose","code":500},"finish_reason":"error"}],"usage":%s}`, failureJSON, field, usageJSON)
+					jsonBody = fmt.Sprintf(`{"error":%s,"choices":[{%q:{"content":"partial"},"error":{"message":"choice error should lose","code":500},"finish_reason":"error"}],"usage":%s}`, failureJSON, field, usageJSON)
 				}
 
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -155,7 +155,7 @@ func TestOpenRouterExplicitErrorFinishReasonWithoutDetailsFails(t *testing.T) {
 			if surface == "stream-sse" {
 				field = "delta"
 			}
-			body := fmt.Sprintf(`{"choices":[{"%s":{"content":"partial"},"finish_reason":"error"}],"usage":{"prompt_tokens":11,"completion_tokens":3}}`, field)
+			body := fmt.Sprintf(`{"choices":[{%q:{"content":"partial"},"finish_reason":"error"}],"usage":{"prompt_tokens":11,"completion_tokens":3}}`, field)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if surface == "stream-sse" {
 					w.Header().Set("Content-Type", "text/event-stream")

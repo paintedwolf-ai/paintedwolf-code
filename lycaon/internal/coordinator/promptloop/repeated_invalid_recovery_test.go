@@ -2,6 +2,7 @@ package promptloop_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -138,7 +139,7 @@ func TestRepeatedInvalidCommandBoundsDispatchAndReturnsTypedFailure(t *testing.T
 	if client.calls != promptloop.RepeatedInvalidRecoveryThreshold {
 		t.Fatalf("model dispatches = %d, want %d (1 initial + 1 correction)", client.calls, promptloop.RepeatedInvalidRecoveryThreshold)
 	}
-	repeatErr, ok := promptloop.AsRepeatedInvalidToolCallError(err)
+	repeatErr, ok := errors.AsType[*promptloop.RepeatedInvalidToolCallError](err)
 	if !ok {
 		t.Fatalf("err = %T (%v), want *RepeatedInvalidToolCallError", err, err)
 	}
@@ -347,12 +348,12 @@ func TestRepeatedInvalidRecoveryIsolatesSimultaneousSessionsWithSharedCallID(t *
 		}}
 		_, _, _, err := runRecoveryLoop(t, reg, client)
 		if expectRepeat {
-			if _, ok := promptloop.AsRepeatedInvalidToolCallError(err); !ok {
-				errCh <- fmt.Errorf("expected RepeatedInvalidToolCallError, got %T (%v)", err, err)
+			if _, ok := errors.AsType[*promptloop.RepeatedInvalidToolCallError](err); !ok {
+				errCh <- fmt.Errorf("expected RepeatedInvalidToolCallError, got %T (%w)", err, err)
 				return
 			}
 		} else if err != nil {
-			errCh <- fmt.Errorf("expected clean recovery for distinct digests, got %v", err)
+			errCh <- fmt.Errorf("expected clean recovery for distinct digests, got %w", err)
 			return
 		}
 		errCh <- nil
@@ -377,7 +378,7 @@ func TestRepeatedInvalidRecoveryFingerprintIsBoundedDigest(t *testing.T) {
 		},
 	}}
 	_, _, _, err := runRecoveryLoop(t, reg, client)
-	repeatErr, ok := promptloop.AsRepeatedInvalidToolCallError(err)
+	repeatErr, ok := errors.AsType[*promptloop.RepeatedInvalidToolCallError](err)
 	if !ok {
 		t.Fatalf("err = %T (%v), want *RepeatedInvalidToolCallError", err, err)
 	}

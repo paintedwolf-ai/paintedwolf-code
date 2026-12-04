@@ -279,23 +279,30 @@ func (p *Provider) streamFromJSONResponse(ctx context.Context, req modelcall.Com
 			})
 			return
 		}
-		if failure.IsOutputLimitFinishReason(reason) && modelcall.HasTruncatedToolCall(completion.ToolCalls) {
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-				Content: completion.Content, ReasoningDetails: completion.ReasoningDetails,
-				ToolCalls: completion.ToolCalls, ToolArgsDiagnostics: completion.ToolArgsDiagnostics,
-				Usage: completion.Usage, FinishReason: reason,
-				RouteProvider: routeProvider, GenerationID: generationID, Done: true,
-				Err: modelcall.NewOutputTruncatedError(p.id, model, reason, completion.Usage, maxTokens, entry, completion.ToolCalls),
-			})
-			return
+		terminal := modelcall.StreamChunk{
+			ComposingTokens:     completion.ComposingTokens,
+			Scripted:            completion.Scripted,
+			Content:             completion.Content,
+			ProviderID:          completion.ProviderID,
+			Model:               completion.Model,
+			RouteProvider:       routeProvider,
+			GenerationID:        generationID,
+			Fallback:            completion.Fallback,
+			Reasoning:           "", // Sent before the terminal chunk.
+			ReasoningDetails:    completion.ReasoningDetails,
+			ToolCalls:           completion.ToolCalls,
+			ToolArgsDiagnostics: completion.ToolArgsDiagnostics,
+			Usage:               completion.Usage,
+			AttemptUsage:        completion.AttemptUsage,
+			FinishReason:        reason,
+			Done:                true,
 		}
-		modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-			Content: completion.Content, ReasoningDetails: completion.ReasoningDetails,
-			ToolCalls: completion.ToolCalls, ToolArgsDiagnostics: completion.ToolArgsDiagnostics,
-			Usage: completion.Usage, FinishReason: reason,
-			RouteProvider: routeProvider, GenerationID: generationID, Done: true,
-			Err: modelcall.OutputTruncation(req, p.id, model, reason, completion.Usage, len(completion.ToolCalls) > 0),
-		})
+		if failure.IsOutputLimitFinishReason(reason) && modelcall.HasTruncatedToolCall(completion.ToolCalls) {
+			terminal.Err = modelcall.NewOutputTruncatedError(p.id, model, reason, completion.Usage, maxTokens, entry, completion.ToolCalls)
+		} else {
+			terminal.Err = modelcall.OutputTruncation(req, p.id, model, reason, completion.Usage, len(completion.ToolCalls) > 0)
+		}
+		modelcall.SendChunk(ctx, ch, terminal)
 	}()
 	return ch, nil
 }
