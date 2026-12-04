@@ -9,7 +9,7 @@ Prefer existing integrations and ambient sign-in. Use this workflow only when cr
 
 ## Variables and references
 
-{% if runner_secret_variable_tools %}Each usable secret has a bound shell variable (`"$NAME"`) in {% for tool in runner_secret_variable_tools %}{% if not forloop.First %} and {% endif %}`{{ tool }}`{% endfor %}, holding its opaque `{% verbatim %}{{paintedwolf-secret:…}}{% endverbatim %}` reference. Use `"$NAME"` there, and pass the reference token in argument tools or a live terminal's env. {% else %}A reference `{% verbatim %}{{paintedwolf-secret:…}}{% endverbatim %}` is an identifier, not a value; carry it through turns, compaction, worker reports, and tool arguments. {% endif %}Resolution, file writes, and repeated service use: [managed references](references/managed-references.md).
+{% if runner_secret_variable_tools %}Each usable secret has a bound shell variable (`"$NAME"`) in {% for tool in runner_secret_variable_tools %}{% if not forloop.First %} and {% endif %}`{{ tool }}`{% endfor %}, holding its opaque `{% verbatim %}{{paintedwolf-secret:…}}{% endverbatim %}` reference. Use `"$NAME"` there, and pass the reference token in argument tools or a live terminal's env. {% else %}A reference `{% verbatim %}{{paintedwolf-secret:…}}{% endverbatim %}` is an identifier, not a value; carry it through turns, compaction, worker reports, and tool arguments. {% endif %}{% if python_resolves_secrets %}For Python scripts, pass the reference from `os.environ` to `requests`. Never print the variable to check it. {% endif %}Resolution, file writes, and repeated service use: [managed references](references/managed-references.md).
 
 ## Workflow
 

@@ -232,6 +232,13 @@ func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *porta
 	}
 }
 
+func pythonTestMatcher(t *testing.T) *secretmatch.Matcher {
+	t.Helper()
+	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build Python evidence matcher", err)
+	return m
+}
+
 func TestMissingPortablePythonReportsStartupCause(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	missing := t.TempDir()
@@ -268,11 +275,4 @@ func TestMissingPortablePythonReportsStartupCause(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("startup warnings = %d, want 1", count)
 	}
-}
-
-func pythonTestMatcher(t *testing.T) *secretmatch.Matcher {
-	t.Helper()
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
-	testutil.FailErr(t, "build Python evidence matcher", err)
-	return m
 }

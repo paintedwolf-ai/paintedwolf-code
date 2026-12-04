@@ -159,6 +159,12 @@ func FactsFromData(data map[string]any) map[string]any {
 	if kind, ok := data["kind"].(string); ok && kind == "redirect" {
 		out["paintedwolf.redirect"] = true
 	}
+	if position, ok := out["paintedwolf.secret_request_position"].(string); ok {
+		switch position {
+		case "url", "header_name", "header", "json_key", "form_name", "body":
+			out["paintedwolf.secret_request_"+position] = true
+		}
+	}
 	if place, ok := data["secret_place"].(string); ok && place != "" {
 		switch place {
 		case "builtin_argument":

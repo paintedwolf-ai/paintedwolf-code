@@ -37,7 +37,9 @@ type PythonExecutionRequest struct {
 
 // PythonExecutionResponse carries the outcome of a managed Portable Python run.
 type PythonExecutionResponse struct {
+	HTTPRequest              bool
 	Port                     uint16
+	InvalidPreparedURL       bool
 	ControlledHeader         string
 	Redirects                httpevidence.RedirectHops
 	ExitCode                 int
@@ -179,12 +181,16 @@ func runManagedPython(
 	}
 	if resp.StopCode != "" {
 		facts := map[string]any{
-			"python_guest": true,
-			"command":      cmdName,
-			"reason":       resp.StopMsg,
+			"python_guest":        true,
+			"python_http_request": resp.HTTPRequest,
+			"command":             cmdName,
+			"reason":              resp.StopMsg,
 		}
 		if resp.Port != 0 {
 			facts["port"] = resp.Port
+		}
+		if resp.InvalidPreparedURL {
+			facts["python_invalid_prepared_url"] = true
 		}
 		if resp.ControlledHeader != "" {
 			facts["controlled_header"] = resp.ControlledHeader

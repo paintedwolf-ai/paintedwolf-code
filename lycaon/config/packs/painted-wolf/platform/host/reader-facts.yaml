@@ -122,6 +122,9 @@ facts:
   - name: profile_has_code_rewrite
     type: bool
     states: Structural code rewrite is offered directly or through command.
+  - name: python_resolves_secrets
+    type: bool
+    states: Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch.
   - name: profile_has_managed_secrets
     type: bool
     states: Every managed secret tool is offered on this turn.

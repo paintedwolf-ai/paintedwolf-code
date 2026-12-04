@@ -98,6 +98,19 @@ Deleting bytes must produce an explainable unavailable state, not make a durable
 
 ## Portable command records
 
+Portable Python adds the `agent-public` advisory `SECRET_REFERENCE_NOT_RESOLVED`, the reader fact `python_resolves_secrets`, and the occurrence facts `paintedwolf.secret_unresolved_places`, `paintedwolf.python_guest`, `paintedwolf.python_http_request`, and `paintedwolf.redirect_secret_references`. The HTTP flag identifies a stopped operation whose recorded effect family is HTTP. The unresolved places fact is an ordered list of maps with a kind and integer count. File entries also carry a screened path. The stream entries precede the files, which are sorted by path. A Python request stopped for placing a reference outside a supported field records `paintedwolf.secret_request_position`. The host sets the corresponding boolean used by the refusal rule.
+
+| Recorded position | Occurrence fact |
+| --- | --- |
+| `url` | `paintedwolf.secret_request_url` |
+| `header_name` | `paintedwolf.secret_request_header_name` |
+| `header` | `paintedwolf.secret_request_header` |
+| `json_key` | `paintedwolf.secret_request_json_key` |
+| `form_name` | `paintedwolf.secret_request_form_name` |
+| `body` | `paintedwolf.secret_request_body` |
+
+Existing native HTTP and secret resolution refusal codes retain their meanings.
+
 Command diagnostic categories and recovery actions are additive `agent-public`
 facts. Existing rejection codes retain their meanings. Explanations and bounded
 source context are co-shipped `bundle` presentation; they do not authorize an

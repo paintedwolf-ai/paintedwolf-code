@@ -9,3 +9,20 @@ A reference can also appear where the host found a managed value in a read or ot
 ## Repeated service use
 
 When {% for tool in runner_secret_use_tools %}{% if not forloop.First %}{% if forloop.Last %} or {% else %}, {% endif %}{% endif %}`{{ tool }}`{% endfor %} launches an external process that sends secrets to a service, include `secret_use: {"services": ["http://127.0.0.1:8080"]}` with the actual intended HTTP origins only (scheme, host, and optional port — never a secret reference, path, or credentials). Keep the secret variable or reference in the consumer arguments.{% if profile_command_network_egress %} Native `curl` records its recipient from the request URL and needs no `secret_use` declaration.{% endif %} This is explicit permission, not evidence that a daemon or process cannot retain or forward the value. A changed value or recipient may require review again.{% endif %}
+{% if python_resolves_secrets %}
+
+## Portable Python
+
+Read the reference from `os.environ` and use it in `requests`. The host delivers the value to the approved recipient.
+
+```python
+import os
+import requests
+
+ref = os.environ["NAME"]
+requests.get(url, auth=("admin", ref))
+requests.get(url, headers={"Authorization": "Bearer " + ref})
+requests.post(url, json={"token": ref})
+```
+
+A literal `{% verbatim %}{{paintedwolf-secret:…}}{% endverbatim %}` reference can replace `os.environ["NAME"]` in the same calls. Only the host's `requests` bridge resolves a reference. In Python, `len(ref)` counts its characters and `print(ref)` prints the reference. Never print the variable to check it. A printed or written reference gets an advisory.{% endif %}

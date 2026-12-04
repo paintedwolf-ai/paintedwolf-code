@@ -106,6 +106,7 @@ type ReferencePlace struct {
 // TerminalStop records the latched host stop that terminated guest execution.
 type TerminalStop struct {
 	Port                     uint16                    `json:"port,omitempty"`
+	InvalidPreparedURL       bool                      `json:"invalid_prepared_url,omitempty"`
 	ControlledHeader         string                    `json:"controlled_header,omitempty"`
 	Redirects                httpevidence.RedirectHops `json:"redirects,omitempty"`
 	RedirectSecretReferences []string                  `json:"redirect_secret_references,omitempty"`

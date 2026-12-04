@@ -25,6 +25,9 @@ func (e *Secrets) SetSecretResolver(resolver *secretcap.Service) {
 	e.secretResolver = resolver.Resolve
 }
 
+// ResolverAvailable reports whether this host can resolve managed credentials.
+func (e *Secrets) ResolverAvailable() bool { return e != nil && e.secretResolver != nil }
+
 type secretBindingsContextKey struct{}
 type secretBindingLoaderContextKey struct{}
 
