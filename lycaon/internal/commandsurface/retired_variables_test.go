@@ -9,6 +9,9 @@ import (
 func TestFindExpandedRetiredVariableSemantics(t *testing.T) {
 	retired := map[string]struct{}{"my_app": {}}
 
+	// Any explicit expansion of a retired variable spelling refuses for this
+	// engine run — no partial shadowing exception for unset, export, for,
+	// short-circuit branches, or assignments.
 	mustRefuse := []struct {
 		name    string
 		source  string
@@ -29,9 +32,15 @@ func TestFindExpandedRetiredVariableSemantics(t *testing.T) {
 		{"test expr", `[[ -f "$my_app/config.json" ]]`, `$my_app`},
 		{"expand before assign", `cat "$my_app/config.json"; my_app=/tmp/local`, `$my_app`},
 		{"self assign rhs", `my_app="$my_app/sub"`, `$my_app`},
-		{"prefix assign does not shadow word", `my_app=/tmp/local echo "$my_app"`, `$my_app`},
-		{"subshell assign does not leak", `(my_app=/tmp/local); echo "$my_app"`, `$my_app`},
-		{"pipeline assign does not leak", `my_app=/tmp/local | echo "$my_app"`, `$my_app`},
+		{"prefix assign", `my_app=/tmp/local echo "$my_app"`, `$my_app`},
+		{"subshell assign", `(my_app=/tmp/local); echo "$my_app"`, `$my_app`},
+		{"pipeline assign", `my_app=/tmp/local | echo "$my_app"`, `$my_app`},
+		{"unset before expand", `unset my_app; echo "$my_app"`, `$my_app`},
+		{"export before expand", `export my_app; echo "$my_app"`, `$my_app`},
+		{"short-circuit assign before expand", `false && my_app=/tmp; echo "$my_app"`, `$my_app`},
+		{"for loop var", `for my_app in a b; do echo "$my_app"; done`, `$my_app`},
+		{"assign before semi", `my_app=/tmp/local; echo "$my_app"`, `$my_app`},
+		{"read before expand", `read my_app; echo "$my_app"`, `$my_app`},
 	}
 
 	for _, tc := range mustRefuse {
@@ -46,6 +55,7 @@ func TestFindExpandedRetiredVariableSemantics(t *testing.T) {
 		})
 	}
 
+	// Literal text that does not expand the retired variable stays literal.
 	mustAllow := []struct {
 		name   string
 		source string
@@ -55,12 +65,6 @@ func TestFindExpandedRetiredVariableSemantics(t *testing.T) {
 		{"single quoted heredoc", "cat <<'EOF'\n$my_app/config.json\nEOF\n"},
 		{"double quoted heredoc", "cat <<\"EOF\"\n$my_app/config.json\nEOF\n"},
 		{"other active variable", `cat "$my_app_2/config.json"`},
-		{"assigned before semi", `my_app=/tmp/local; echo "$my_app"`},
-		{"assigned before and", `my_app=/tmp/local && echo "$my_app"`},
-		{"exported before", `export my_app=/tmp/local; echo "$my_app"`},
-		{"for loop var", `for my_app in a b; do echo "$my_app"; done`},
-		{"read before", `read my_app; echo "$my_app"`},
-		{"unset before", `unset my_app; echo "$my_app"`},
 	}
 
 	for _, tc := range mustAllow {

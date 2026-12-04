@@ -36,8 +36,19 @@ type standingPromptInputs struct {
 	ExecutionMode     string                `json:"execution_mode,omitempty"`
 	VerifyCommand     string                `json:"verify_command,omitempty"`
 	ReaderFingerprint string                `json:"reader_fingerprint"`
+	CustomTemplates   bool                  `json:"custom_templates,omitempty"`
 
 	reader prompts.Reader
+}
+
+func hasCustomStandingTemplates(pe prompts.PromptTemplateEngine) bool {
+	if pe == nil {
+		return false
+	}
+	if fe, ok := pe.(*prompts.FileTemplateEngine); ok {
+		return fe.HasCustomTemplates()
+	}
+	return true
 }
 
 func (in standingPromptInputs) withReader(reader prompts.Reader) standingPromptInputs {
@@ -46,37 +57,46 @@ func (in standingPromptInputs) withReader(reader prompts.Reader) standingPromptI
 	return in
 }
 
-func (in standingPromptInputs) cacheKey() (string, error) {
-	// Standing templates never render host absolute paths (project_dir or
-	// workspace_roots[].path), so a folder move under the same ID and label
-	// preserves both the rendered standing prompt and its cache key.
-	keyed := in
-	if len(in.Vars) > 0 {
-		cleanVars := make(map[string]any, len(in.Vars))
-		for k, v := range in.Vars {
-			if k == "project_dir" {
+// stockStandingPromptVars returns a copy of vars omitting host absolute paths
+// (project_dir and workspace_roots[].path) that stock standing templates never
+// render. Custom packs and overlays bypass this filter and use a conservative
+// complete cache key so any custom template reading those reader facts
+// invalidates and sees the updated path after a folder move.
+func stockStandingPromptVars(vars map[string]any) map[string]any {
+	if len(vars) == 0 {
+		return nil
+	}
+	clean := make(map[string]any, len(vars))
+	for k, v := range vars {
+		if k == "project_dir" {
+			continue
+		}
+		if k == "workspace_roots" {
+			if rows, ok := v.([]map[string]any); ok {
+				cleanRows := make([]map[string]any, len(rows))
+				for i, row := range rows {
+					cleanRow := make(map[string]any, len(row))
+					for rk, rv := range row {
+						if rk == "path" {
+							continue
+						}
+						cleanRow[rk] = rv
+					}
+					cleanRows[i] = cleanRow
+				}
+				clean[k] = cleanRows
 				continue
 			}
-			if k == "workspace_roots" {
-				if rows, ok := v.([]map[string]any); ok {
-					cleanRows := make([]map[string]any, len(rows))
-					for i, row := range rows {
-						cleanRow := make(map[string]any, len(row))
-						for rk, rv := range row {
-							if rk == "path" {
-								continue
-							}
-							cleanRow[rk] = rv
-						}
-						cleanRows[i] = cleanRow
-					}
-					cleanVars[k] = cleanRows
-					continue
-				}
-			}
-			cleanVars[k] = v
 		}
-		keyed.Vars = cleanVars
+		clean[k] = v
+	}
+	return clean
+}
+
+func (in standingPromptInputs) cacheKey() (string, error) {
+	keyed := in
+	if !in.CustomTemplates {
+		keyed.Vars = stockStandingPromptVars(in.Vars)
 	}
 	b, err := json.Marshal(keyed)
 	if err != nil {
