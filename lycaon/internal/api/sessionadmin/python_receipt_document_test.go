@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/actioncard"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
@@ -389,7 +390,7 @@ func TestPythonReceiptDocumentSecretsAbsentFromAPIAndSearch(t *testing.T) {
 				Code:             pythonruntime.StopEffectNotAllowed,
 				Reason:           "blocked " + secret,
 				ControlledHeader: "X-Secret: " + secret,
-				Redirects:        []any{map[string]any{"to_url": "https://evil.example/?tok=" + secret}},
+				Redirects:        httpevidence.RedirectHops{{Status: 307, URL: "https://example.test/start", Location: "https://example.test/next?token=" + secret}},
 				LatchedAt:        time.Now().UTC(),
 			},
 			StartedAt:   time.Now().UTC(),

@@ -71,17 +71,21 @@ type PythonReceipt struct {
 	NetworkOmitted        int                     `json:"network_omitted,omitempty"`
 }
 
-// ExecutionScope returns the ExecutionRecord identity fields used by
-// AuthorizeExecutionAccess.
+// ExecutionScope reconstructs the execution record used by AuthorizeExecutionAccess.
 func (r PythonReceipt) ExecutionScope() ExecutionRecord {
 	return ExecutionRecord{
-		ExecutionID: r.ExecutionID,
-		CallID:      r.CallID,
-		SessionID:   r.SessionID,
-		CheckoutID:  r.CheckoutID,
-		Actor:       r.Actor,
-		View:        r.View,
-		Surface:     r.Surface,
+		ExecutionID:     r.ExecutionID,
+		CallID:          r.CallID,
+		SessionID:       r.SessionID,
+		CheckoutID:      r.CheckoutID,
+		Actor:           r.Actor,
+		View:            r.View,
+		Surface:         r.Surface,
+		RuntimeImageID:  r.RuntimeImageID,
+		StartedAt:       r.StartedAt,
+		CompletedAt:     r.CompletedAt,
+		CleanCompletion: r.CleanCompletion,
+		ExitCode:        r.ExitCode,
 	}
 }
 
