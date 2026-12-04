@@ -68,8 +68,9 @@ func (d *PythonMutationDoor) mutationTargetFor(root pythondocuments.HostRootConf
 	}
 }
 
-// ApplyFile publishes a create or write through applyAgentStream with
-// held-descriptor base-revision precondition verification.
+// ApplyFile publishes a create or write through stageAgentStream/Commit with
+// held-descriptor base-revision precondition verification and records landed
+// text edits on the invocation output.
 func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
 	if err != nil {
@@ -77,7 +78,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
-	res, err := applyAgentStream(ctx, d.tctx, agentStreamRequest{
+	stage, res, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
 		Mode:        newFileMode(req.Mode),
 		Target:      target,
 		Source:      bytes.NewReader(req.Bytes),
@@ -93,6 +94,12 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
+	defer stage.Close()
+	res, err = stage.Commit(ctx, d.tctx)
+	if err != nil {
+		return pythondocuments.PublishResult{Conflict: conflict}, err
+	}
+	d.recordWriteEdit(req.Target, target, stage.mutation.Before, req.Bytes)
 	return pythondocuments.PublishResult{
 		CommittedRevision: pythondocuments.DocumentRevision{
 			RootID:           req.Target.RootID,
@@ -105,7 +112,8 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 }
 
 // RemovePath verifies the source base-revision precondition and removes the
-// entry through removeAgentPath.
+// entry through removeAgentPathObserved, recording a deletion edit only after
+// a regular text file is removed.
 func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments.PublishDeleteRequest) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
 	if err != nil {
@@ -115,7 +123,9 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := removeAgentPath(ctx, d.tctx, target, nil); err != nil {
+	if err := removeAgentPathObserved(ctx, d.tctx, target, nil, func(before agentFileEvidence) {
+		d.recordDeleteEdit(req.Target, target, before)
+	}); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.PublishResult{
@@ -125,6 +135,44 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 			Absent: true,
 		},
 	}, nil
+}
+
+func (d *PythonMutationDoor) editLocation(target pythonruntime.CanonicalTarget, resolved mutationTarget) (string, string) {
+	if root, rel, ok := d.tctx.SourceLocation(resolved.Abs); ok && rel != "" {
+		return root.ID, rel
+	}
+	rel := filepath.ToSlash(filepath.Clean(target.RelPath))
+	if rel == "." {
+		rel = ""
+	}
+	return target.RootID, rel
+}
+
+func (d *PythonMutationDoor) recordWriteEdit(target pythonruntime.CanonicalTarget, resolved mutationTarget, beforeRaw, afterRaw []byte) {
+	afterText, ok := DecodeEditableText(afterRaw)
+	if !ok {
+		return
+	}
+	var before *string
+	if beforeRaw != nil {
+		if beforeText, ok := DecodeEditableText(beforeRaw); ok {
+			before = &beforeText
+		}
+	}
+	rootID, relPath := d.editLocation(target, resolved)
+	RecordFileEdit(d.tctx, rootID, relPath, before, afterText, false)
+}
+
+func (d *PythonMutationDoor) recordDeleteEdit(target pythonruntime.CanonicalTarget, resolved mutationTarget, before agentFileEvidence) {
+	if !before.exists || before.isDir || before.isLink || before.content == nil {
+		return
+	}
+	beforeText, ok := DecodeEditableText(before.content)
+	if !ok {
+		return
+	}
+	rootID, relPath := d.editLocation(target, resolved)
+	RecordFileEdit(d.tctx, rootID, relPath, &beforeText, "", true)
 }
 
 // RenamePath validates both source and target base revisions BEFORE mutating
