@@ -481,9 +481,12 @@ func buildEngineArtifactManifest(m *BundledEngineManifest, art *EngineReleaseArt
 	if libBytes <= 0 {
 		libBytes = actualBytes
 	}
-	am := EngineArtifactManifest{
+	engineTag, sourceCommit := expectedArtifactProvenance(m, art)
+	return EngineArtifactManifest{
 		SchemaVersion:         EngineArtifactManifestSchemaVersion,
 		Version:               m.Engine.Version,
+		EngineTag:             engineTag,
+		SourceCommit:          sourceCommit,
 		GOOS:                  art.GOOS,
 		GOARCH:                art.GOARCH,
 		Platform:              art.GOOS + "-" + art.GOARCH,
@@ -497,8 +500,6 @@ func buildEngineArtifactManifest(m *BundledEngineManifest, art *EngineReleaseArt
 		ImportInventoryCount:  m.Engine.ImportInventoryCount,
 		ImportInventorySHA256: strings.ToLower(strings.TrimSpace(m.Engine.ImportInventorySHA256)),
 	}
-	am.EngineTag, am.SourceCommit = expectedArtifactProvenance(m, art)
-	return am
 }
 
 func verifyEngineFile(path, expectedSHA string, expectedBytes int64) error {
