@@ -51,6 +51,14 @@ def encode_manifest(manifest: dict) -> bytes:
     return raw
 
 
+def read_manifest_bytes(path: Path) -> bytes:
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_MANIFEST_BYTES + 1)
+    if len(raw) == 0 or len(raw) > MAX_MANIFEST_BYTES:
+        raise ValueError(f"manifest size {len(raw)} bytes is outside 1..{MAX_MANIFEST_BYTES}")
+    return raw
+
+
 def digest(path: Path) -> tuple[str, int]:
     hasher = hashlib.sha256()
     size = 0
@@ -149,9 +157,7 @@ def validate(manifest: dict) -> None:
 def verify_tree(args: argparse.Namespace) -> int:
     tree: Path = args.tree.resolve()
     manifest_path = tree / INSTALL_ROOT.lstrip("/") / "manifest.json"
-    raw = manifest_path.read_bytes()
-    if len(raw) == 0 or len(raw) > MAX_MANIFEST_BYTES:
-        raise ValueError(f"manifest size {len(raw)} bytes is outside 1..{MAX_MANIFEST_BYTES}")
+    raw = read_manifest_bytes(manifest_path)
     manifest = json.loads(raw.decode("utf-8"))
     validate(manifest)
     if args.version is not None and manifest["version"] != args.version:
@@ -190,7 +196,7 @@ def seal_tree(args: argparse.Namespace) -> int:
     """
     tree: Path = args.tree.resolve()
     manifest_path = tree / INSTALL_ROOT.lstrip("/") / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = json.loads(read_manifest_bytes(manifest_path).decode("utf-8"))
     validate(manifest)
     rows = []
     for base in (tree / INSTALL_ROOT.lstrip("/"), tree / "usr" / "bin", (tree / BOOTSTRAP["path"].lstrip("/")).parent):
