@@ -20,7 +20,7 @@ ALLOWLIST = GO_DIR / "govulncheck-allowlist.yaml"
 # The vendored database makes the verdict follow the source. Refresh the pin with
 # ./task lint:vuln:vendor; upstream drift is caught by lint:vuln:fresh.
 VULNDB = GO_DIR / "vulndb"
-GOVULNCHECK_VERSION = "v1.3.0"
+GOVULNCHECK_VERSION = "v1.10.0"
 VULN_RE = re.compile(r"^Vulnerability #\d+: (GO-\d{4}-\d+)")
 ALLOW_ID_RE = re.compile(r"^\s{2}(GO-\d{4}-\d+):")
 REASON_RE = re.compile(r"^\s{4}reason:\s*(.+)")
