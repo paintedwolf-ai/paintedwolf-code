@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -19,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -455,6 +458,98 @@ func TestPythonMutationDoorFileEditCapture(t *testing.T) {
 		}
 		if want := "token=" + meta.Reference + "\n"; out.FileEdits[0].After != want {
 			t.Fatalf("after = %q, want %q", out.FileEdits[0].After, want)
+		}
+	})
+}
+
+func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
+	ctx := context.Background()
+
+	projectPreviews := func(edits []api.FileEditSnapshot) []api.FileEditPreview {
+		projected := messageview.TranscriptMessage(api.Message{
+			ID:   "msg-py",
+			Role: api.MessageRoleTool,
+			ToolResult: &api.ToolResult{
+				ToolCallID: "call-py",
+				Tool:       "python",
+				FileEdits:  edits,
+			},
+		})
+		return projected.ToolResult.FileEditPreviews
+	}
+
+	t.Run("existing binary overwritten with text records no text edit but still lands", func(t *testing.T) {
+		dir, _, out, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "seed blob.bin", os.WriteFile(filepath.Join(dir, "blob.bin"), []byte{0x00, 0x01, 0xff, 0x02}, 0o644))
+		writeOverlayFile(t, ctx, overlay, "blob.bin", []byte("now plain text\n"))
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle binary-to-text", err)
+		if len(report.Published) != 1 || report.Published[0].CommittedRevision == "" {
+			t.Fatalf("published = %+v, want 1 landed change", report.Published)
+		}
+		if len(out.FileEdits) != 0 {
+			t.Fatalf("file edits = %+v, want none for binary-to-text overwrite", out.FileEdits)
+		}
+	})
+
+	t.Run("existing oversized file overwritten with text records no text edit but still lands", func(t *testing.T) {
+		dir, _, out, _, overlay := newPythonEditCaptureHarness(t)
+		oversized := bytes.Repeat([]byte("a"), readcaps.MaxMutationBytes+1)
+		testutil.FailErr(t, "seed huge.txt", os.WriteFile(filepath.Join(dir, "huge.txt"), oversized, 0o644))
+		writeOverlayFile(t, ctx, overlay, "huge.txt", []byte("small replacement\n"))
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle oversized-to-text", err)
+		if len(report.Published) != 1 || report.Published[0].CommittedRevision == "" {
+			t.Fatalf("published = %+v, want 1 landed change", report.Published)
+		}
+		if len(out.FileEdits) != 0 {
+			t.Fatalf("file edits = %+v, want none when existing preimage is unavailable", out.FileEdits)
+		}
+	})
+
+	t.Run("existing empty file overwritten with text preserves non-nil empty Before and Created=false", func(t *testing.T) {
+		dir, _, out, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "seed empty.txt", os.WriteFile(filepath.Join(dir, "empty.txt"), []byte{}, 0o644))
+		writeOverlayFile(t, ctx, overlay, "empty.txt", []byte("filled\n"))
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle empty-to-text", err)
+		if len(report.Published) != 1 {
+			t.Fatalf("published = %+v, want 1", report.Published)
+		}
+		if len(out.FileEdits) != 1 {
+			t.Fatalf("file edits = %+v, want 1", out.FileEdits)
+		}
+		edit := out.FileEdits[0]
+		if edit.Before == nil || *edit.Before != "" || edit.After != "filled\n" || edit.Deleted {
+			t.Fatalf("edit = %+v, want non-nil empty Before", edit)
+		}
+		previews := projectPreviews(out.FileEdits)
+		if len(previews) != 1 || previews[0].Created || previews[0].Deleted {
+			t.Fatalf("previews = %+v, want Created=false Deleted=false", previews)
+		}
+	})
+
+	t.Run("real creation emits nil Before and Created=true", func(t *testing.T) {
+		_, _, out, _, overlay := newPythonEditCaptureHarness(t)
+		writeOverlayFile(t, ctx, overlay, "new.txt", []byte("brand new\n"))
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle create", err)
+		if len(report.Published) != 1 {
+			t.Fatalf("published = %+v, want 1", report.Published)
+		}
+		if len(out.FileEdits) != 1 {
+			t.Fatalf("file edits = %+v, want 1", out.FileEdits)
+		}
+		if edit := out.FileEdits[0]; edit.Before != nil || edit.After != "brand new\n" || edit.Deleted {
+			t.Fatalf("edit = %+v, want nil Before", edit)
+		}
+		previews := projectPreviews(out.FileEdits)
+		if len(previews) != 1 || !previews[0].Created || previews[0].Deleted {
+			t.Fatalf("previews = %+v, want Created=true Deleted=false", previews)
 		}
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -183,6 +184,71 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 		}
 		if _, hasPDF := byPath["report.pdf"]; hasPDF {
 			t.Fatalf("PDF must not appear in file edits: %+v", out.FileEdits)
+		}
+	})
+
+	t.Run("existing empty open document preserves Created=false while absent empty document projects Created=true", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "seed empty.txt", os.WriteFile(filepath.Join(dir, "empty.txt"), []byte{}, 0o644))
+
+		docs := newPythonEditorDocsStub()
+		docs.docs["r1/empty.txt"] = &tools.EditorDocumentText{
+			ID:       "doc-empty",
+			RootID:   "r1",
+			Path:     "empty.txt",
+			Revision: 1,
+			Text:     "",
+			Absent:   false,
+		}
+		docs.docs["r1/absent.txt"] = &tools.EditorDocumentText{
+			ID:       "doc-absent",
+			RootID:   "r1",
+			Path:     "absent.txt",
+			Revision: 1,
+			Text:     "",
+			Absent:   true,
+		}
+		out := &tools.ToolInvocationOut{}
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call-empty"},
+			Source: tools.InvocationSource{
+				SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+				ActiveRootID:        "r1",
+				Roots:               []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}},
+				EditorDocuments:     docs,
+			},
+			Effects: tools.InvocationEffects{Out: out},
+		}
+		bridge := newEditorDocumentsBridge(tc)
+		_, handled, err := bridge.PublishDraft(ctx, "r1", "", "empty.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("filled\n"))
+		testutil.FailErr(t, "publish empty.txt", err)
+		if !handled {
+			t.Fatal("expected empty.txt to be handled by editor bridge")
+		}
+		_, handled, err = bridge.PublishDraft(ctx, "r1", "", "absent.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1", Absent: true}, []byte("created\n"))
+		testutil.FailErr(t, "publish absent.txt", err)
+		if !handled {
+			t.Fatal("expected absent.txt to be handled by editor bridge")
+		}
+
+		projected := messageview.TranscriptMessage(api.Message{
+			ID:   "msg-editor",
+			Role: api.MessageRoleTool,
+			ToolResult: &api.ToolResult{
+				ToolCallID: "call-empty",
+				Tool:       "python",
+				FileEdits:  out.FileEdits,
+			},
+		})
+		previews := projected.ToolResult.FileEditPreviews
+		if len(previews) != 2 {
+			t.Fatalf("previews = %+v, want 2", previews)
+		}
+		if previews[0].Path != "empty.txt" || previews[0].Created {
+			t.Fatalf("empty.txt preview = %+v, want Created=false", previews[0])
+		}
+		if previews[1].Path != "absent.txt" || !previews[1].Created {
+			t.Fatalf("absent.txt preview = %+v, want Created=true", previews[1])
 		}
 	})
 

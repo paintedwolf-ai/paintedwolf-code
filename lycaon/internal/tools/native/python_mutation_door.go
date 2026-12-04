@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PythonMutationDoor adapts pythondocuments.MutationDoor onto Painted Wolf's
@@ -95,11 +96,15 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
 	defer stage.Close()
+	// Capture the pre-commit create/write classification before Commit can set
+	// aside an oversized existing file and rewrite stage.mutation.Op.
+	created := stage.mutation.Op == api.SourceChangeOpCreate
+	beforeRaw := stage.mutation.Before
 	res, err = stage.Commit(ctx, d.tctx)
 	if err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
-	d.recordWriteEdit(req.Target, target, stage.mutation.Before, req.Bytes)
+	d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
 	return pythondocuments.PublishResult{
 		CommittedRevision: pythondocuments.DocumentRevision{
 			RootID:           req.Target.RootID,
@@ -148,16 +153,21 @@ func (d *PythonMutationDoor) editLocation(target pythonruntime.CanonicalTarget, 
 	return target.RootID, rel
 }
 
-func (d *PythonMutationDoor) recordWriteEdit(target pythonruntime.CanonicalTarget, resolved mutationTarget, beforeRaw, afterRaw []byte) {
+func (d *PythonMutationDoor) recordWriteEdit(target pythonruntime.CanonicalTarget, resolved mutationTarget, created bool, beforeRaw, afterRaw []byte) {
 	afterText, ok := DecodeEditableText(afterRaw)
 	if !ok {
 		return
 	}
 	var before *string
-	if beforeRaw != nil {
-		if beforeText, ok := DecodeEditableText(beforeRaw); ok {
-			before = &beforeText
+	if !created {
+		if beforeRaw == nil {
+			return
 		}
+		beforeText, ok := DecodeEditableText(beforeRaw)
+		if !ok {
+			return
+		}
+		before = &beforeText
 	}
 	rootID, relPath := d.editLocation(target, resolved)
 	RecordFileEdit(d.tctx, rootID, relPath, before, afterText, false)
