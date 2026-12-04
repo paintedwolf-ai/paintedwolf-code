@@ -1,4 +1,4 @@
-{ lib, stdenv, stdenvNoCC, fetchurl, autoPatchelfHook, bun, go_1_26, rust-bin
+{ lib, stdenv, stdenvNoCC, fetchurl, autoPatchelfHook, bun, go_1_27, rust-bin
 , source
 }:
 let
@@ -28,15 +28,15 @@ let
 in
 assert lib.assertMsg (bunVersion == "1.3.14" && nodeVersion == "26.3.0")
   "Update the hash-checked Nix toolchain inputs when repository pins change";
-assert lib.assertMsg (lib.hasInfix "\ngo 1.26.11\n" (builtins.readFile (source + "/lycaon/go.mod")))
+assert lib.assertMsg (lib.hasInfix "\ngo 1.27.1\n" (builtins.readFile (source + "/lycaon/go.mod")))
   "Update the Nix Go source hash when go.mod changes";
 {
   rust = rust-bin.fromRustupToolchainFile (source + "/rust-toolchain.toml");
-  go = go_1_26.overrideAttrs {
-    version = "1.26.11";
+  go = go_1_27.overrideAttrs {
+    version = "1.27.1";
     src = fetchurl {
-      url = "https://go.dev/dl/go1.26.11.src.tar.gz";
-      sha256 = "d44101b0ff27ed2a4c75ad46c17b9c74359209e2eb2ca7c9df6cb4fdb68e1969";
+      url = "https://go.dev/dl/go1.27.1.src.tar.gz";
+      sha256 = "4e408abae126d916b6164627193f2c54f0e3ca1312d693b86db45f862ab238b1";
     };
   };
   bun = bun.overrideAttrs {
