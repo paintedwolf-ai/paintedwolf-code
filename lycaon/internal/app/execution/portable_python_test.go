@@ -242,7 +242,7 @@ func TestMissingPortablePythonReportsStartupCause(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), decide.Reranker{}, nil)
+	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), decide.Reranker{}, nil, pythonTestMatcher(t))
 	testutil.FailErr(t, "start host with missing image", err)
 	for range 2 {
 		if rt.Host.Commands.PortablePythonAvailable() {
