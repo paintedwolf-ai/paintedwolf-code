@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -347,7 +348,7 @@ func TestPythonReceiptScreensAllGuestControlledFieldsAndPreservesDistinctReads(t
 				Code:                     pythonruntime.StopEffectNotAllowed,
 				Reason:                   "stopped on " + secretAlpha,
 				ControlledHeader:         "Authorization: Bearer " + secretHeader,
-				Redirects:                []any{map[string]any{"to_url": "https://evil.example/?token=" + secretRedirect}},
+				Redirects:                httpevidence.RedirectHops{{Status: 307, URL: "https://example.test/start", Location: "https://example.test/next?token=" + secretRedirect}},
 				RedirectSecretReferences: []string{secretRedirect},
 				SecretRequestPosition:    "header:" + secretHeader,
 				Port:                     8443,
