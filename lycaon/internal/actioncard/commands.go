@@ -97,17 +97,21 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 		facts = append(facts, resultFact("interrupted"))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
 	}
+	repeated := activity.ExecutionCount > 1 && activity.Repetitions > 1
 	if activity.ExecutionCount > 1 {
 		facts = append(facts, stepsFact(activity.ExecutionCount, activity.FailedCount, "executions"))
-		if activity.Repetitions > 1 {
+		if repeated {
 			descriptor.Row = append(descriptor.Row, api.ActionFactSteps)
 		}
 	}
 	// A program's timing is the activity's only when the activity is the whole program.
+	// On a repeated activity, steps takes the second row slot and duration stays in facts.
 	if len(program.Activities) == 1 {
 		if took, ok := tookFact(program.StartedAt, program.SettledAt); ok {
 			facts = append(facts, took)
-			descriptor.Row = append(descriptor.Row, api.ActionFactTook)
+			if !repeated {
+				descriptor.Row = append(descriptor.Row, api.ActionFactTook)
+			}
 		}
 	}
 	if activity.JobHandle != "" {

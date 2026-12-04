@@ -118,9 +118,13 @@ func TestBackgroundActivityOpensItsProcess(t *testing.T) {
 }
 
 func TestRepeatedExecutionsBecomeSteps(t *testing.T) {
-	// A03: a process run several times in a loop puts steps on the row without a single run's code.
+	start := time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC)
+	settled := start.Add(4200 * time.Millisecond)
+
+	// A03: a settled one-activity loop prioritizes result and steps in the
+	// two-slot row while retaining duration in expanded facts.
 	looped := api.CommandActivity{ID: "a", Label: "Run process", State: "failed", Repetitions: 4, ExecutionCount: 4, FailedCount: 1, ExecutionIDs: []string{"e"}}
-	d := ForActivity(program(time.Now(), nil, looped), looped, commandCall("for f in a b c d; do gen-tool $f; done"), nil)
+	d := ForActivity(program(start, &settled, looped), looped, commandCall("for f in a b c d; do gen-tool $f; done"), nil)
 	steps, ok := fact(d.Facts, api.ActionFactSteps)
 	if !ok || steps.Count != 4 || steps.Failed != 1 || steps.Unit != "executions" {
 		t.Fatalf("steps %+v", steps)
@@ -128,18 +132,34 @@ func TestRepeatedExecutionsBecomeSteps(t *testing.T) {
 	if res, ok := fact(d.Facts, api.ActionFactResult); !ok || res.Outcome != "failed" || res.ExitCode != nil {
 		t.Fatalf("result %+v", res)
 	}
-	if !reflect.DeepEqual(d.Row, []api.ActionFactKind{api.ActionFactResult, api.ActionFactSteps}) {
-		t.Fatalf("row = %v, want result and steps", d.Row)
+	if took, ok := fact(d.Facts, api.ActionFactTook); !ok || took.DurationMs != 4200 {
+		t.Fatalf("expected duration in expanded facts: %+v", d.Facts)
+	}
+	if len(d.Row) > 2 || !reflect.DeepEqual(d.Row, []api.ActionFactKind{api.ActionFactResult, api.ActionFactSteps}) {
+		t.Fatalf("settled loop row = %v, want [result steps] within 2-slot bound", d.Row)
 	}
 
-	// A single run with a supporting pipeline step keeps its code and does not add steps to the row.
+	// Source-observation gap still takes precedence over the second row slot.
+	withGap := commandCall("for f in a b c d; do gen-tool $f; done")
+	withGap.CardFacts = []api.ActionFact{{
+		Kind: api.ActionFactSourceObservation,
+		SourceCoverage: []api.CommandFolderCoverage{{
+			Folder: "/srv/shared", Coverage: api.SourceWindowCoverageNotObserved, Reason: api.SourceWindowGapIoError,
+		}},
+	}}
+	gd := ForActivity(program(start, &settled, looped), looped, withGap, nil)
+	if len(gd.Row) > 2 || !reflect.DeepEqual(gd.Row, []api.ActionFactKind{api.ActionFactResult, api.ActionFactSourceObservation}) {
+		t.Fatalf("loop with observation gap row = %v, want [result source_observation]", gd.Row)
+	}
+
+	// A single run with a supporting pipeline step keeps its code and duration on the row.
 	piped := api.CommandActivity{ID: "b", Label: "Run process", State: "completed", StatusCode: intPtr(0), Repetitions: 1, ExecutionCount: 2, ExecutionIDs: []string{"e", "f"}}
-	pd := ForActivity(program(time.Now(), nil, piped), piped, commandCall("gen-tool | head"), nil)
+	pd := ForActivity(program(start, &settled, piped), piped, commandCall("gen-tool | head"), nil)
 	if _, ok := fact(pd.Facts, api.ActionFactSteps); !ok {
 		t.Fatalf("expected steps fact in card details: %+v", pd.Facts)
 	}
-	if !reflect.DeepEqual(pd.Row, []api.ActionFactKind{api.ActionFactResult}) {
-		t.Fatalf("single-run row = %v, want only result", pd.Row)
+	if len(pd.Row) > 2 || !reflect.DeepEqual(pd.Row, []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}) {
+		t.Fatalf("single-run row = %v, want [result took]", pd.Row)
 	}
 }
 
