@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -224,6 +225,9 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	}
 	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Rewind, m.Workspace)
 	m.ToolContext = toolcontext.New(store.Sessions, store.Transcript, m.Workspace, m.Limits, m.Profiles, captures, turnExecution)
+	m.ToolPolicy.SetScratchAvailable(func(ctx context.Context, sess *api.Session) bool {
+		return strings.TrimSpace(m.ToolContext.ScratchDir(ctx, sess)) != ""
+	})
 
 	m.RewindRuntime = &rewindruntime.Service{Promotion: m.Promotion, Closeouts: turnCloseouts, ProgressClosure: m.Coordinator.ProgressClosure, History: turnHistory, Queue: queueStore, Drafts: drafts, Submissions: turnSubmissionState}
 	rewinds := checkpointcontrol.NewRewinds(store.Sessions, store.Transcript, store.Rewind, captures, &turnExecution.Prompt, m.Workspace, nil, nil, nil, checkpointcontrol.Runtime{

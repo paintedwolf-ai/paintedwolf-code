@@ -13,8 +13,8 @@ schema:
     inspection_note: {type: string, maxLength: 256, description: "Manual limits on execution_id."}
     execution_id: {type: string, description: "Child receipt; selector = operation_id@arguments_digest."}
     objective_id: {type: string, pattern: "^p[1-9][0-9]*$", description: "Progress objective to check."}
-    command: {type: string, description: "Bash source. Leave empty for the default."}
-    cwd: {type: string, description: "Default: session folder. Use `@label[/sub]`, `@scratch`, `@output`, or an absolute path."}
+    command: {type: string, description: "Bash source. Empty uses default."}
+    cwd: {type: string, description: "$name[/sub], @label[/sub], or absolute. Default: session folder."}
     socks_proxy: {type: boolean, default: false, description: SOCKS5h proxy.}
     capability_request:
       minProperties: 1

@@ -1,17 +1,17 @@
 tags: [process]
 description: >-
-  Run scripts and process data with bundled Python. Includes the standard library and fixed packages. No subprocesses.
+  Bundled Python and fixed packages. No subprocesses. Folders, scratch, and output are in os.environ.
 description_effects:
-  python_resolves_secrets: Secret variables in os.environ hold references that resolve in requests calls.
+  python_resolves_secrets: In os.environ, secret references resolve in requests calls.
 schema:
   type: object
   properties:
     code: {type: string, minLength: 1, description: Inline Python source.}
-    script: {type: string, minLength: 1, description: Workspace script path.}
+    script: {type: string, minLength: 1, description: "Script: $name[/sub], @label/sub, relative, or absolute."}
     module: {type: string, minLength: 1, description: Module name.}
     purpose: {type: string, description: "Run purpose shown as the chat title."}
-    cwd: {type: string, description: "Default: session folder. Use `@label[/sub]`, `@scratch`, `@output`, or an absolute path."}
-    args: {type: array, description: "Positional arguments for sys.argv[1:].", items: {type: string}}
+    cwd: {type: string, description: "$name[/sub], @label[/sub], or absolute. Default: session folder."}
+    args: {type: array, description: "Unchanged sys.argv[1:]; paths may be relative to cwd.", items: {type: string}}
   oneOf:
     - required: [code]
     - required: [script]

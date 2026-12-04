@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -155,9 +156,48 @@ func (e *FileTemplateEngine) ModuleRoot() string {
 }
 
 // Layers returns a copy of the configured overlay layers.
+// Layers returns the engine's prompt layer configuration.
 func (e *FileTemplateEngine) Layers() PromptLayers {
 	if e == nil {
 		return PromptLayers{}
 	}
 	return e.layers
+}
+
+// HasCustomTemplates reports whether this engine can render any non-stock
+// prompt source (registered custom templates, a workflow archive, a site or
+// project overlay, or a contributing non-bundled extension pack).
+func (e *FileTemplateEngine) HasCustomTemplates() bool {
+	if e == nil {
+		return false
+	}
+	if len(e.registered) > 0 {
+		return true
+	}
+	l := e.layers
+	if strings.TrimSpace(l.WorkflowArchive) != "" {
+		return true
+	}
+	if l.overlaySnapshot != nil {
+		if len(l.overlaySnapshot) > 0 {
+			return true
+		}
+	} else {
+		for _, root := range l.roots() {
+			if root == "" {
+				continue
+			}
+			if _, err := os.Stat(root); err == nil {
+				return true
+			}
+		}
+	}
+	if l.Catalog != nil {
+		for _, pack := range l.Catalog.Packs {
+			if pack.Contributing && !pack.Bundled {
+				return true
+			}
+		}
+	}
+	return false
 }

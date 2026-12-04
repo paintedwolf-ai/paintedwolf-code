@@ -1065,7 +1065,7 @@
       "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
       "cleanup": "Offered on no surface or profile. Command programs bind this operation contract; the name keeps its meaning in receipts and history.",
       "selected_disposition": "Implement mkdir -p, touch, and mktemp command frontends",
-      "behavior_change_or_retention": "Implement mkdir (-p, -m), touch (-c, -m, -a), and mktemp (-d, -t, template XXXX in @scratch/tmp) through the filesystem owner",
+      "behavior_change_or_retention": "Implement mkdir (-p, -m), touch (-c, -m, -a), and mktemp (-d, -t, template XXXX in the scratch .tmp folder) through the filesystem owner",
       "existing_semantic_difference": "Bounded path batch and restricted modes",
       "implementing_issues": [
         "P16",

@@ -140,31 +140,36 @@ func TestCdFailuresAreUtilityErrorsInShellVoice(t *testing.T) {
 	}
 }
 
-func TestProgramAddressesNameRealFolders(t *testing.T) {
+func TestProgramOperandsTreatAtWordsAsPlainPathsWhileFieldsResolveLabels(t *testing.T) {
 	f := newTwoRoots(t)
 	p := f.paths(t)
-	for label, want := range map[string]string{"api": f.api.Path, "WEB": f.web.Path, "scratch": f.scratch} {
-		native, ok, err := p.Address(t.Context(), label)
-		if err != nil || !ok || native != want {
-			t.Fatalf("@%s = %q,%v,%v want %q", label, native, ok, err, want)
+	// Native operands inside command treat @label/... as plain paths relative to cwd.
+	for _, operand := range []string{"@web/index.html", "@api/go.mod", "@types/node", "@scratch/notes.txt"} {
+		bound, err := p.Bind(t.Context(), operand, false)
+		testutil.FailErr(t, "bind plain "+operand, err)
+		want := filepath.Join(f.api.Path, filepath.FromSlash(operand))
+		if bound.Resolved.Abs != want {
+			t.Fatalf("Bind(%q) = %q, want %q", operand, bound.Resolved.Abs, want)
+		}
+		if _, openErr := bound.Open(); !os.IsNotExist(openErr) {
+			t.Fatalf("Open(%q) = %v, want missing file", operand, openErr)
 		}
 	}
-	// npm scopes and other @words stay literal for the program to read.
-	if native, ok, err := p.Address(t.Context(), "types"); err != nil || ok || native != "" {
-		t.Fatalf("unknown label converted: %q,%v,%v", native, ok, err)
+	// cd @web fails as a missing directory rather than switching to the web root.
+	stdout, stderr, result, err := run(t, p, "cd", "@web")
+	if err != nil || result.Status != 1 || result.Terminal != toolcontract.ProducerCompleted || stdout != "" || stderr == "" || p.Directory() != f.api.Path {
+		t.Fatalf("cd @web = result:%+v stdout:%q stderr:%q err:%v dir:%q", result, stdout, stderr, err, p.Directory())
 	}
-	// Expansion leaves unknown names literal; binding uses the current directory.
-	bound, err := p.Bind(t.Context(), "@types/node", false)
-	testutil.FailErr(t, "bind literal scoped name", err)
-	if bound.Resolved.Abs != filepath.Join(f.api.Path, "@types", "node") {
-		t.Fatalf("literal binding=%q", bound.Resolved.Abs)
+	// Structured cwd field and ResolveRead still resolve @label and @scratch.
+	q, err := projectpaths.NewProgramPaths(t.Context(), nil, f.tc, "@web")
+	testutil.FailErr(t, "cwd @web", err)
+	if q.Directory() != f.web.Path {
+		t.Fatalf("cwd @web resolved to %q, want %q", q.Directory(), f.web.Path)
 	}
-	scratchless := f.tc
-	scratchless.Host.SessionScratchDir = ""
-	q, err := projectpaths.NewProgramPaths(t.Context(), nil, scratchless, "")
-	testutil.FailErr(t, "bind scratchless paths", err)
-	if _, _, err := q.Address(t.Context(), "scratch"); err == nil {
-		t.Fatal("@scratch converted without session scratch")
+	resolved, err := projectpaths.ResolveRead(t.Context(), nil, f.tc, "@web/index.html")
+	testutil.FailErr(t, "ResolveRead @web/index.html", err)
+	if resolved.Abs != filepath.Join(f.web.Path, "index.html") {
+		t.Fatalf("ResolveRead @web/index.html = %q", resolved.Abs)
 	}
 }
 
@@ -237,8 +242,10 @@ func TestStaleRootSpellingsRefuseWithCurrentFolders(t *testing.T) {
 			t.Fatalf("%s folders = %v", spelling, folders)
 		}
 	}
-	if _, _, err := q.Address(t.Context(), "web"); toolrejection.AsToolReject(err) == nil {
-		t.Fatal("a removed label converted or stayed literal")
+	// A removed label still refuses in structured fields, while a plain @web
+	// operand inside a command stays a relative path under cwd.
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, next, "@web/index.html"); toolrejection.AsToolReject(err) == nil {
+		t.Fatal("a removed label resolved in ResolveRead")
 	}
 	stdout, stderr, result, err := run(t, q, "cd", f.web.Path)
 	if toolrejection.AsToolReject(err) == nil || result.StopCode != tools.RootNotAttachedCode || stdout != "" || stderr != "" {
@@ -262,7 +269,7 @@ func TestMovedAndRenamedRootsRefuseOldSpellings(t *testing.T) {
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tools.RootNotAttachedCode || reject.Data["root_status"] != "moved" {
 		t.Fatalf("old path = %v", err)
 	}
-	_, _, err = p.Address(t.Context(), "web")
+	_, err = projectpaths.ResolveRead(t.Context(), nil, next, "@web/index.html")
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tools.RootNotAttachedCode || reject.Data["current_label"] != "site" {
 		t.Fatalf("old label = %v", err)
 	}

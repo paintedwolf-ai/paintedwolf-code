@@ -229,7 +229,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		defer preparedProgress.Close()
 	}
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
-		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "@output"})
+		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
 	}
 	run.windows = &tools.ProgramWindows{}
 	ctx = tools.WithProgramWindows(ctx, run.windows)
@@ -336,6 +336,7 @@ func buildProgramEvaluationPorts(
 		Clock:               clock,
 		ResourceLimits:      confineLimits{},
 		Environment:         run.baseEnv,
+		ShellVariables:      paths.FolderVariables(),
 		SecretBindings:      secretBindings,
 		SecretBindingLoader: secretBindingLoader,
 		CredentialEnvKey:    defaultCredentialEnvKey,

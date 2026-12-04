@@ -370,6 +370,12 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	if err := e.admitProgramEntryProfile(ctx, tool, profileID, args, tc); err != nil {
 		return "", err
 	}
+	if err := e.Boundary.rejectRetiredScratchOperands(ctx, tool, profileID, args); err != nil {
+		return "", err
+	}
+	if err := e.Boundary.rejectRetiredFolderVariables(ctx, tool, profileID, args, tc); err != nil {
+		return "", err
+	}
 	var err error
 	tc, err = e.prepareWorkerBranch(ctx, tool, profileID, args, tc)
 	if err != nil {

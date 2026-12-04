@@ -748,7 +748,7 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 func synthesizedRoots(count int, primaryGit, anyGit bool) []RootSpec {
 	out := make([]RootSpec, 0, count)
 	for i := range count {
-		ref := projectroot.RootRef{ID: fmt.Sprintf("r%d", i+1), Label: "root", Path: fmt.Sprintf("/tmp/fixture-root-%d", i+1), IsPrimary: i == 0}
+		ref := projectroot.RootRef{ID: fmt.Sprintf("r%d", i+1), Label: fmt.Sprintf("root%d", i+1), Variable: fmt.Sprintf("root%d", i+1), Path: fmt.Sprintf("/tmp/fixture-root-%d", i+1), IsPrimary: i == 0}
 		git := primaryGit
 		if i > 0 {
 			git = anyGit && !primaryGit && i == 1

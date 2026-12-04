@@ -36,24 +36,34 @@ keyed to the session's attached roots. The model-facing grammar:
 - **Bare relative paths** (`src/main.go`) and an empty `cwd` resolve in the
   **session folder** — the attached root the session currently addresses
   unqualified paths against.
-- **`@<label>/relative/path`** addresses any attached folder, including the
-  session folder, at any root count. Every root carries a label — draft
-  projects label their scratch root `Draft`, and single-root projects still
-  carry a mandatory label — so the grammar is uniform across layouts.
+- **`$<name>/relative/path`** in command programs, `cwd`, and `python` `script`
+  addresses any attached folder (plus `$scratch` and `$output`) using the
+  folder's stored shell variable name. Each attached or draft folder receives a
+  stable, lowercase variable name derived from its label at attach or rename;
+  the outside namespace receives none.
+- **`@<label>/relative/path`** addresses any attached folder in callable-tool
+  path fields, `cwd` fields, citations, and worker results. Every root carries
+  a label — draft projects label their scratch root `Draft`, and single-root
+  projects still carry a mandatory label — so the grammar is uniform across
+  layouts.
 - **`.` or an empty path in discovery operations** (`find`, `grep`, `ls` in
   `command`, `survey_repo`) walks the standing workspace scope. Use a specific
-  `@label/<path>` to request an exact protected operation.
-- **`@scratch/<path>`** addresses the session's temporary scratch directory and
-  **`@output/<path>`** addresses retained command/tool output spills. These
-  virtual labels are host-owned; no attached root may carry a virtual label.
+  `"$<name>/<path>"` in command programs (or `@label/<path>` in callable-tool
+  fields) to request an exact protected operation.
+- **`$scratch/<path>`** (`@scratch/<path>` in callable-tool fields) addresses
+  the session's temporary scratch directory and **`$output/<path>`**
+  (`@output/<path>` in callable-tool fields) addresses retained command/tool
+  output spills. These virtual names are host-owned; no attached root may carry
+  their labels or variable names.
 - **Absolute paths are accepted on input** and canonicalize to display form in
   tool receipts — bare off the session folder, `@label/rel` off any other
   attached root. Prompts never print host absolute paths.
 
 The prompt partials teach the same rule
 ([`workspace-roots.md`](../lycaon/config/packs/painted-wolf/platform/shared/partials/workspace-roots.md)
-lists attached folders by `@<label>` and marks the active ordinary working
-folder as `(session folder)`), and [Compatibility](compatibility.md#agent-public-vocabulary)
+lists attached folders by `$<variable>` with their label in words, marks the
+active ordinary working folder as `(session folder)`, and lists `$scratch`), and
+[Compatibility](compatibility.md#agent-public-vocabulary)
 records the grammar as agent-public vocabulary. Git operations are the one
 deliberate exception: their pathspecs stay repository-relative on the session
 folder rather than root-labelled, because they name Git revisions and index
@@ -638,15 +648,15 @@ Native reads also resolve under the operating system’s temporary, cache, and t
 
 Multi-root calls use explicit root addressing when a relative path is ambiguous. Host-data-relative spill paths are a separate jailed namespace that never exposes the absolute config directory.
 
-`@scratch/<path>` addresses the invoking session's private scratch folder, a host namespace no attached root may share, and `@label/<path>` an attached folder. One grammar resolves them for native tools, `cwd` and redirects. In a `command` program an unquoted leading `@label` or `@scratch` expands to the folder's absolute path in every argument and assignment value, external programs included; a quoted one stays literal, and a label no folder carries stays literal for the program to read. Expansion grants nothing; the operation or launch that uses the path checks it. `native_path` converts a computed path explicitly. `SCRATCH_DIR` names the same folder, and `TMPDIR`, `TMP` and `TEMP` name its untracked `.tmp` folder for native utilities and processes, where `mktemp` creates; literal `/tmp` names the machine’s shared temp folder. `pwd` and `$PWD` are absolute, and the command guidance lists each folder's label and absolute path with the scratch path ([paths in command programs](projects.md#paths-in-command-programs)). A path or label of a folder that was removed, moved or renamed refuses with `ROOT_NOT_ATTACHED` and lists the current folders ([root changes](projects.md#root-changes-during-a-session)). A worker's scratch is its own, so a worker returns findings in its result rather than as a scratch path.
+Each attached or draft folder is seeded into every `command` program and forked frame as an unexported shell variable (`$name`), alongside `$scratch` and `$output`, holding the caller's resolved directory (a worker with its own branch receives its branch directory). Standard Bash parameter expansion, double quoting (`"$api/go.mod"`, `${api}/x`), and `export name` apply unchanged; child processes do not inherit folder variables unless the program exports them. In `command`, `verify`, and `terminal_open` source, `@` words are plain text and do not expand — arguments, assignment values, redirect targets, `cd`, and native utility operands keep leading `@` literal, except that the retired `v1.0.2` unquoted `@scratch` / `@scratch/<path>` operand form refuses before execution with `COMMAND_SCRATCH_OPERAND_RETIRED` naming `"$scratch"` or `"$scratch"/<path>`. `native_path` still converts an explicit `@` operand, and `@label/<path>`, `@scratch/<path>`, and `@output/<path>` remain valid in structured path fields and `cwd`. Neither conversion nor expansion grants anything; the operation or launch that uses the path checks it, and approval/review surfaces display the resolved path. The `python` tool has no shell, so its process environment receives non-restricted folder variables, `scratch`, and `output` (`os.environ['name']`), while `cwd` and `script` accept a leading `$name` or `$name/...` and `args` reaches `sys.argv` unchanged. If an available folder variable and a managed secret share a name, that name refers to the folder in command source and in the Python environment. Use the explicit secret reference or give the secret a distinct variable name. `SCRATCH_DIR` remains exported, and `TMPDIR`, `TMP` and `TEMP` name scratch's untracked `.tmp` folder for native utilities and processes, where `mktemp` creates; literal `/tmp` names the machine's shared temp folder. `pwd`, `$PWD` and `$OLDPWD` are absolute, and the folder list shows each variable and its label without printing host absolute paths ([paths in command programs](projects.md#paths-in-command-programs)). A path or structured-field label of a folder that was removed, moved or renamed refuses with `ROOT_NOT_ATTACHED` and lists the current folders ([root changes](projects.md#root-changes-during-a-session)). A worker's scratch is its own, so a worker returns findings in its result rather than as a scratch path.
 
 Each chat has a stable 10-character scratch folder name. A longer home directory or custom state root leaves fewer bytes for a program's Unix socket path under `TMPDIR`. The kernel's path buffer has 104 bytes on macOS and 108 on Linux, including the terminating byte.
 
 `@output/<program>.stdout` and `.stderr` address the invoking chat's retained
-command output copies. Failed child diagnostics use
+command output copies in structured path fields. Failed child diagnostics use
 `@output/<program>/<execution>.stdout` and `.stderr`; the result provides each
-path and whether the retained prefix is complete. Unquoted addresses expand to absolute paths; quoted
-addresses remain literal. The host prepares this folder under its own state,
+path and whether the retained prefix is complete. Command source does not expand
+`@output/...` words; they stay plain text. The host prepares this folder under its own state,
 outside writable scratch. These files are views,
 not authoritative output: retained screened blobs and their size and SHA-256
 identify the bytes. A host `read` repairs a missing or changed view and serves
@@ -1098,7 +1108,7 @@ One pattern may match at most 1,000 paths and one plan may examine at most 50,00
 
 Working directory and environment are per-call inputs; there is no mutable session shell state whose hidden `cd` or export changes later commands. Structured I/O and background handles replace shell idioms that would obscure resource lifetime: a stage that becomes long-running returns a handle, and output and stop use explicit control tools. Stopping a handle, cancelling the call that awaits it, or stopping the session ends the whole process session the command started, including jobs a shell moved into their own process groups: SIGTERM first, then SIGKILL for anything still running two seconds later.
 
-A settled foreground result carries the last 8 KiB of screened output as `tail`. When the process wrote more, the result says so (`truncated`, `original_tail_bytes`) and names `wire_spill_path`, a host-data file holding every retained byte, readable by line with `read` `offset`/`limit` or with a native utility in a command program. A redirect into the tree is never needed to see the rest. An installed program cannot open that file: confinement denies the state tree and the bytes are compressed at rest, so it receives them from a native reader (`cat tool-output/<hash>.txt | program`, or `cat` redirected into `@scratch`).
+A settled foreground result carries the last 8 KiB of screened output as `tail`. When the process wrote more, the result says so (`truncated`, `original_tail_bytes`) and names `wire_spill_path`, a host-data file holding every retained byte, readable by line with `read` `offset`/`limit` or with a native utility in a command program. A redirect into the tree is never needed to see the rest. An installed program cannot open that file: confinement denies the state tree and the bytes are compressed at rest, so it receives them from a native reader (`cat tool-output/<hash>.txt | program`, or `cat` redirected into `$scratch`).
 
 A confined result also lists `sandbox_refusals`: each operation the kernel refused the invocation's processes, with its target, process, count, and the capability that would admit it ([Denials are legible](security.md#denials-are-legible)). A running result and `command_output` list the refusals so far; a finished one lists the settled record.
 

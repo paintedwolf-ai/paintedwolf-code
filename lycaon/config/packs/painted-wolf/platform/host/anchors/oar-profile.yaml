@@ -1514,6 +1514,12 @@ host_facts:
    type: string
  - name: paintedwolf.attached_folders
    type: list<string>
+ - name: paintedwolf.attached_folder_variables
+   type: list<string>
+   observation: Attached folder shell variable words ($name), session folder first, then $scratch and $output.
+ - name: paintedwolf.address_in_command
+   type: bool
+   observation: True when the refused path or variable was a word in command source; false when it came from a tool field.
  - name: paintedwolf.port
    type: string
  - name: paintedwolf.paths
@@ -1752,3 +1758,12 @@ host_facts:
  - name: paintedwolf.reproduced_source_end_line
    type: int
    observation: Last 1-based line number of the matched run in the candidate file at coordinator.post_turn; 0 when none matches.
+ - name: paintedwolf.retired_word
+   type: string
+   observation: Retired unquoted @scratch command word as written in command, verify, or terminal_open source.
+ - name: paintedwolf.successor_word
+   type: string
+   observation: Exact $scratch replacement spelling for paintedwolf.retired_word.
+ - name: paintedwolf.scratch_available
+   type: bool
+   observation: True when this session has a scratch folder available for working files.

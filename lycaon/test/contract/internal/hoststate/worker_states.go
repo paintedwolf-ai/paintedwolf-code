@@ -389,8 +389,8 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 }
 
 func buildRootsForTopology(rt RootTopology) (roots []RootSpec, primaryGit, anyGit bool) {
-	r1 := projectroot.RootRef{ID: "r1", Label: "primary", Path: "/tmp/fixture-primary", IsPrimary: true}
-	r2 := projectroot.RootRef{ID: "r2", Label: "secondary", Path: "/tmp/fixture-secondary", IsPrimary: false}
+	r1 := projectroot.RootRef{ID: "r1", Label: "primary", Variable: "primary", Path: "/tmp/fixture-primary", IsPrimary: true}
+	r2 := projectroot.RootRef{ID: "r2", Label: "secondary", Variable: "secondary", Path: "/tmp/fixture-secondary", IsPrimary: false}
 	switch rt {
 	case RootsSingleGit:
 		return []RootSpec{{Ref: r1, HasGit: true}}, true, true

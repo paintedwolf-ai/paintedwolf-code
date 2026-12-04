@@ -130,6 +130,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"ask_worker_writes":                   gc.Workers.AskWorkerWrites,
 		"surface":                             gc.Session.Surface,
 		"session_role":                        gc.Session.Role,
+		"scratch_available":                   gc.Session.ScratchAvailable,
 		"workers_idle":                        gc.Workers.WorkersIdle,
 		"worker_spawn_blocked":                gc.Workers.WorkerSpawnBlocked,
 		"active_worker_count":                 gc.Workers.ActiveWorkerCount,

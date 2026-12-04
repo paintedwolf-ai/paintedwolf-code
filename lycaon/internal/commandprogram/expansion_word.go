@@ -50,7 +50,7 @@ func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode
 		var err error
 		switch part := part.(type) {
 		case commandsurface.LiteralPart:
-			err = r.literalPart(ctx, part.Value, i == 0, len(parts) == 1)
+			err = r.literalPart(ctx, part.Value, i == 0)
 		case commandsurface.SingleQuotedPart:
 			err = r.assembly.add(part.Value, true)
 		case commandsurface.DoubleQuotedPart:
@@ -71,15 +71,9 @@ func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode
 	return nil
 }
 
-func (r *expansionRun) literalPart(ctx context.Context, text string, first, whole bool) error {
+func (r *expansionRun) literalPart(ctx context.Context, text string, first bool) error {
 	if r.document != nil {
 		return r.documentLiteral(ctx, text)
-	}
-	if first {
-		var err error
-		if text, err = r.address(text, whole); err != nil {
-			return err
-		}
 	}
 	if first && strings.HasPrefix(text, "~") && len(text) > 1 && text[1] != '/' {
 		// Admission refuses a written ~user; a brace word can still form one.

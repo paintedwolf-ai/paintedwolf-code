@@ -9,6 +9,14 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
+	// Folder-variable backfill and receipt allocation have separate write estimates.
+	if len(p.steps) == 6 && p.Target == folderVariablesStep.To {
+		last := p.steps[5]
+		if last.ID != folderVariablesStep.ID || last.Checksum != folderVariablesStep.Checksum || last.To != p.Target || last.From != folderVariablesStep.From {
+			return false
+		}
+		p.Target, p.steps = last.From, p.steps[:5]
+	}
 	// The receipts table starts empty. Plan.WriteBytes accounts for its
 	// allocation and the secret-variable backfill and indexes separately.
 	if len(p.steps) == 5 && p.Target == pythonReceiptsStep.To {

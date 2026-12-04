@@ -3,6 +3,7 @@ package commandprogram
 import (
 	"context"
 	"io"
+	"sort"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -118,6 +119,19 @@ func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(e.ports.ShellVariables) > 0 {
+		names := make([]string, 0, len(e.ports.ShellVariables))
+		for name := range e.ports.ShellVariables {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if err := vars.Assign(ctx, name, e.ports.ShellVariables[name]); err != nil {
+				vars.Close()
+				return nil, nil, err
+			}
+		}
+	}
 	if len(e.ports.SecretBindings) > 0 {
 		if err := vars.SeedSecrets(ctx, e.ports.SecretBindings); err != nil {
 			vars.Close()
@@ -212,16 +226,13 @@ func (f *frame) exportVariable(ctx context.Context, name, value string) error {
 	return f.state.vars.Export(ctx, name)
 }
 
-// ExpansionScope implementation.
-
-// Address converts an @label prefix through the frame's directory owner.
-func (f *frame) Address(ctx context.Context, label string) (string, bool, error) {
-	addresses, ok := f.state.dispatch.(LogicalAddresses)
-	if !ok {
-		return "", false, nil
-	}
-	return addresses.Address(ctx, label)
+// DirectoryFrame is implemented by a Dispatch frame with a working
+// directory: the absolute path PWD holds after each cd.
+type DirectoryFrame interface {
+	Directory() string
 }
+
+// ExpansionScope implementation.
 
 func (f *frame) Variable(name string) (string, bool) {
 	if value, ok := f.prefix[name]; ok {

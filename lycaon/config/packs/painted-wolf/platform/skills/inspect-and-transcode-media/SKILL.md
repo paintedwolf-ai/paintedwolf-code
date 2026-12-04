@@ -17,7 +17,7 @@ Use this workflow to handle media files precisely instead of by incantation. On 
 3. Prefer stream copy. Trims, remuxes, and container changes want `-c copy` — instant and lossless; a full re-encode is slow and degrades quality. Re-encode only when the codec or dimensions must actually change, and say which one the command does.
 4. Be explicit about outputs — always pass `-y` or `-n` so nothing blocks on an interactive prompt, write to a new path, and never overwrite the input file; a failed in-place conversion destroys the source.
 5. For long transcodes, send machine progress to an explicit destination such as `-progress pipe:1` and add `-nostats` when parsing it. A transcode can peg the CPU for minutes and fill disk with a mis-set bitrate, so estimate available disk and expected duration before starting rather than inventing a precise output size.
-6. Capture evidence as the probe output before, the exact command, and the probe output after. A conversion is verified by re-probing the result and, for visual changes, `view_video` on the output at the cut points — not by the exit code alone. Trial outputs go under `@scratch/`.
+6. Capture evidence as the probe output before, the exact command, and the probe output after. A conversion is verified by re-probing the result and, for visual changes, `view_video` on the output at the cut points — not by the exit code alone.{% if session_scratch_dir %} Trial outputs go under `$scratch/`.{% endif %}
 
 ## Boundaries
 

@@ -72,6 +72,7 @@ type WorkerLegInjectData struct {
 // BoardOrientationRootView is one root section for board-orientation inject.
 type BoardOrientationRootView struct {
 	Label     string
+	Variable  string
 	Lines     []BoardLineView
 	Truncated bool
 }
@@ -160,8 +161,9 @@ func boardRootViews(roots []api.BoardOrientationRoot) ([]BoardOrientationRootVie
 		if label == "" {
 			label = "folder"
 		}
-		views[i] = BoardOrientationRootView{Label: label, Truncated: roots[i].Truncated}
-		remaining -= len(label) + 12
+		variable := strings.TrimSpace(roots[i].Variable)
+		views[i] = BoardOrientationRootView{Label: label, Variable: variable, Truncated: roots[i].Truncated}
+		remaining -= len(label) + len(variable) + 12
 	}
 	for i := range views {
 		lines := packboard.RepoOrientationLines(roots[i].Brief)
@@ -199,6 +201,7 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		}
 		orientationRoots[i] = map[string]any{
 			"label":     root.Label,
+			"variable":  root.Variable,
 			"lines":     rootLines,
 			"truncated": root.Truncated,
 		}

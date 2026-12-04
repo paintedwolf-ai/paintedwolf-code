@@ -72,15 +72,15 @@ func TestAskProgramOutputSpillCanBeSlicedInFollowUpAskCommand(t *testing.T) {
 		t.Fatalf("expected truncated spill window, got %+v", out)
 	}
 	win := out.Outputs[0]
-	if win.OutputPath != "@output/"+out.ProgramID+".stdout" {
+	if win.OutputPath != "$output/"+out.ProgramID+".stdout" {
 		t.Fatalf("output path = %q", win.OutputPath)
 	}
 	if !strings.Contains(out.Stdout, "full output: "+win.OutputPath) {
 		t.Fatalf("missing saved-output notice for %q", win.OutputPath)
 	}
-	sliceCmd := fmt.Sprintf("sed -n '%d,%dp' %s", win.HeadEndLine+1, win.HeadEndLine+4, win.OutputPath)
+	sliceCmd := fmt.Sprintf("sed -n '%d,%dp' %q", win.HeadEndLine+1, win.HeadEndLine+4, win.OutputPath)
 	slicedRaw, err := f.Call(t, t.Context(), sliceCmd)
-	testutil.FailErr(t, "slice @output in Ask", err)
+	testutil.FailErr(t, "slice $output in Ask", err)
 	sliced := decodeOutcome(t, slicedRaw)
 	wantFirstSliced := fmt.Sprintf("line-%04d: the quick brown fox jumps over the lazy dog\n", win.HeadEndLine+1)
 	if sliced.Status != 0 || sliced.Refusal != nil || !strings.HasPrefix(sliced.Stdout, wantFirstSliced) {

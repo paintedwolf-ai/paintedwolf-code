@@ -1303,6 +1303,7 @@ type ProjectRoots struct {
 	GitRemoteHash sql.NullString `json:"git_remote_hash"`
 	AddedAt       string         `json:"added_at"`
 	Kind          string         `json:"kind"`
+	Variable      string         `json:"variable"`
 }
 
 type ProjectTrustBaselines struct {
