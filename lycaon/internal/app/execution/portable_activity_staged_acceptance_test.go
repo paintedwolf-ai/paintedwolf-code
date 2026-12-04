@@ -342,6 +342,7 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 }
 
 type bumpingConflictEditor struct {
+	tools.EditorDocuments
 	inner *acceptanceEditorStub
 	key   string
 }
