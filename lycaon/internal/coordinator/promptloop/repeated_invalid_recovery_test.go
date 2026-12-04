@@ -139,8 +139,8 @@ func TestRepeatedInvalidCommandBoundsDispatchAndReturnsTypedFailure(t *testing.T
 	if client.calls != promptloop.RepeatedInvalidRecoveryThreshold {
 		t.Fatalf("model dispatches = %d, want %d (1 initial + 1 correction)", client.calls, promptloop.RepeatedInvalidRecoveryThreshold)
 	}
-	var repeatErr *promptloop.RepeatedInvalidToolCallError
-	if !errors.As(err, &repeatErr) || repeatErr == nil {
+	repeatErr, ok := errors.AsType[*promptloop.RepeatedInvalidToolCallError](err)
+	if !ok {
 		t.Fatalf("err = %T (%v), want *RepeatedInvalidToolCallError", err, err)
 	}
 	if !repeatErr.Recoverable() || repeatErr.Tool != "command" || repeatErr.Code != "TOOL_ARGS_INVALID" || repeatErr.ResponseCount != 2 {
@@ -348,13 +348,12 @@ func TestRepeatedInvalidRecoveryIsolatesSimultaneousSessionsWithSharedCallID(t *
 		}}
 		_, _, _, err := runRecoveryLoop(t, reg, client)
 		if expectRepeat {
-			var repeatErr *promptloop.RepeatedInvalidToolCallError
-			if !errors.As(err, &repeatErr) || repeatErr == nil {
-				errCh <- fmt.Errorf("expected RepeatedInvalidToolCallError, got %T (%v)", err, err)
+			if _, ok := errors.AsType[*promptloop.RepeatedInvalidToolCallError](err); !ok {
+				errCh <- fmt.Errorf("expected RepeatedInvalidToolCallError, got %T (%w)", err, err)
 				return
 			}
 		} else if err != nil {
-			errCh <- fmt.Errorf("expected clean recovery for distinct digests, got %v", err)
+			errCh <- fmt.Errorf("expected clean recovery for distinct digests, got %w", err)
 			return
 		}
 		errCh <- nil
@@ -379,8 +378,8 @@ func TestRepeatedInvalidRecoveryFingerprintIsBoundedDigest(t *testing.T) {
 		},
 	}}
 	_, _, _, err := runRecoveryLoop(t, reg, client)
-	var repeatErr *promptloop.RepeatedInvalidToolCallError
-	if !errors.As(err, &repeatErr) || repeatErr == nil {
+	repeatErr, ok := errors.AsType[*promptloop.RepeatedInvalidToolCallError](err)
+	if !ok {
 		t.Fatalf("err = %T (%v), want *RepeatedInvalidToolCallError", err, err)
 	}
 	if len(repeatErr.ArgsFingerprint) != 16 {

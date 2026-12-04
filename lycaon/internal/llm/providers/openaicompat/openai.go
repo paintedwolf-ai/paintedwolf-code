@@ -261,17 +261,34 @@ func (p *Provider) streamFromJSONResponse(ctx context.Context, req modelcall.Com
 				}, Usage: NormalizeUsage(wire.Usage), Done: true})
 			return
 		}
+		if completion.Reasoning != "" {
+			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Reasoning: completion.Reasoning, RouteProvider: routeProvider, GenerationID: generationID})
+		}
+		model := p.ResolveModel(req)
+		entry, _ := p.ModelEntry(model)
+		maxTokens := p.resolveRequestControls(req, model, controlOpts{}).MaxTokens
 		reason := string(wire.Choices[0].FinishReason)
+		if !modelcall.CompletionHasPayload(completion) {
+			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
+				Err:           modelcall.EmptyOrTruncatedOutputError(p.id, model, reason, EmptyCompletionRetryable(reason), reason != "", completion.Usage, maxTokens, entry, completion.ToolCalls),
+				Usage:         completion.Usage,
+				FinishReason:  reason,
+				RouteProvider: routeProvider,
+				GenerationID:  generationID,
+				Done:          true,
+			})
+			return
+		}
 		terminal := modelcall.StreamChunk{
 			ComposingTokens:     completion.ComposingTokens,
 			Scripted:            completion.Scripted,
 			Content:             completion.Content,
 			ProviderID:          completion.ProviderID,
 			Model:               completion.Model,
-			RouteProvider:       completion.RouteProvider,
-			GenerationID:        completion.GenerationID,
+			RouteProvider:       routeProvider,
+			GenerationID:        generationID,
 			Fallback:            completion.Fallback,
-			Reasoning:           completion.Reasoning,
+			Reasoning:           "", // Sent before the terminal chunk.
 			ReasoningDetails:    completion.ReasoningDetails,
 			ToolCalls:           completion.ToolCalls,
 			ToolArgsDiagnostics: completion.ToolArgsDiagnostics,
@@ -280,20 +297,7 @@ func (p *Provider) streamFromJSONResponse(ctx context.Context, req modelcall.Com
 			FinishReason:        reason,
 			Done:                true,
 		}
-		if terminal.Reasoning != "" {
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-				Reasoning: terminal.Reasoning, RouteProvider: routeProvider, GenerationID: generationID,
-			})
-			terminal.Reasoning = ""
-		}
-		model := p.ResolveModel(req)
-		entry, _ := p.ModelEntry(model)
-		maxTokens := p.resolveRequestControls(req, model, controlOpts{}).MaxTokens
-		if !modelcall.CompletionHasPayload(completion) {
-			terminal.Content = ""
-			terminal.ReasoningDetails = nil
-			terminal.Err = modelcall.EmptyOrTruncatedOutputError(p.id, model, reason, EmptyCompletionRetryable(reason), reason != "", completion.Usage, maxTokens, entry, completion.ToolCalls)
-		} else if failure.IsOutputLimitFinishReason(reason) && modelcall.HasTruncatedToolCall(completion.ToolCalls) {
+		if failure.IsOutputLimitFinishReason(reason) && modelcall.HasTruncatedToolCall(completion.ToolCalls) {
 			terminal.Err = modelcall.NewOutputTruncatedError(p.id, model, reason, completion.Usage, maxTokens, entry, completion.ToolCalls)
 		} else {
 			terminal.Err = modelcall.OutputTruncation(req, p.id, model, reason, completion.Usage, len(completion.ToolCalls) > 0)
