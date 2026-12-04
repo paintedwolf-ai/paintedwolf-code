@@ -16,10 +16,11 @@ func CollectStream(ch <-chan StreamChunk) (*Completion, []string, error) {
 	var reasoning strings.Builder
 	var tokens []string
 	var toolCalls []api.ToolCall
+	var toolArgsDiags map[string]api.ToolCallArgsDiagnostic
 	var reasoningDetails []json.RawMessage
 	var usage TokenUsage
 	var attemptUsage *TokenUsage
-	var providerID, model, finishReason string
+	var providerID, model, routeProvider, generationID, finishReason string
 	var fallback, scripted bool
 	for chunk := range ch {
 		if chunk.ResetAttempt() {
@@ -28,12 +29,21 @@ func CollectStream(ch <-chan StreamChunk) (*Completion, []string, error) {
 			reasoning.Reset()
 			reasoningDetails = nil
 			toolCalls = nil
+			toolArgsDiags = nil
 			attemptUsage = &TokenUsage{}
+			routeProvider = ""
+			generationID = ""
 			finishReason = ""
 		}
 		if chunk.ProviderID != "" {
 			providerID = chunk.ProviderID
 			model = chunk.Model
+		}
+		if routeProvider == "" && chunk.RouteProvider != "" {
+			routeProvider = chunk.RouteProvider
+		}
+		if generationID == "" && chunk.GenerationID != "" {
+			generationID = chunk.GenerationID
 		}
 		if chunk.FinishReason != "" {
 			finishReason = chunk.FinishReason
@@ -52,6 +62,9 @@ func CollectStream(ch <-chan StreamChunk) (*Completion, []string, error) {
 		}
 		if len(chunk.ToolCalls) > 0 {
 			toolCalls = chunk.ToolCalls
+		}
+		if len(chunk.ToolArgsDiagnostics) > 0 {
+			toolArgsDiags = chunk.ToolArgsDiagnostics
 		}
 		if chunk.Usage.Reported() {
 			usage = chunk.Usage
@@ -62,17 +75,20 @@ func CollectStream(ch <-chan StreamChunk) (*Completion, []string, error) {
 		}
 		if chunk.Err != nil {
 			return &Completion{
-				Content:          content.String(),
-				Reasoning:        reasoning.String(),
-				ReasoningDetails: reasoningDetails,
-				ToolCalls:        toolCalls,
-				Usage:            usage,
-				AttemptUsage:     attemptUsage,
-				ProviderID:       providerID,
-				Model:            model,
-				FinishReason:     finishReason,
-				Fallback:         fallback,
-				Scripted:         scripted,
+				Content:             content.String(),
+				Reasoning:           reasoning.String(),
+				ReasoningDetails:    reasoningDetails,
+				ToolCalls:           toolCalls,
+				ToolArgsDiagnostics: toolArgsDiags,
+				Usage:               usage,
+				AttemptUsage:        attemptUsage,
+				ProviderID:          providerID,
+				Model:               model,
+				RouteProvider:       routeProvider,
+				GenerationID:        generationID,
+				FinishReason:        finishReason,
+				Fallback:            fallback,
+				Scripted:            scripted,
 			}, tokens, chunk.Err
 		}
 		if chunk.Done {
@@ -80,17 +96,20 @@ func CollectStream(ch <-chan StreamChunk) (*Completion, []string, error) {
 		}
 	}
 	return &Completion{
-		Content:          content.String(),
-		Reasoning:        reasoning.String(),
-		ReasoningDetails: reasoningDetails,
-		ToolCalls:        toolCalls,
-		Usage:            usage,
-		AttemptUsage:     attemptUsage,
-		ProviderID:       providerID,
-		Model:            model,
-		FinishReason:     finishReason,
-		Fallback:         fallback,
-		Scripted:         scripted,
+		Content:             content.String(),
+		Reasoning:           reasoning.String(),
+		ReasoningDetails:    reasoningDetails,
+		ToolCalls:           toolCalls,
+		ToolArgsDiagnostics: toolArgsDiags,
+		Usage:               usage,
+		AttemptUsage:        attemptUsage,
+		ProviderID:          providerID,
+		Model:               model,
+		RouteProvider:       routeProvider,
+		GenerationID:        generationID,
+		FinishReason:        finishReason,
+		Fallback:            fallback,
+		Scripted:            scripted,
 	}, tokens, nil
 }
 
@@ -100,26 +119,30 @@ func CollectStreamWithProgress(ch <-chan StreamChunk, onProgress func(*Completio
 	var reasoning strings.Builder
 	var tokens []string
 	var toolCalls []api.ToolCall
+	var toolArgsDiags map[string]api.ToolCallArgsDiagnostic
 	var reasoningDetails []json.RawMessage
 	var usage TokenUsage
 	var attemptUsage *TokenUsage
-	var providerID, model, finishReason string
+	var providerID, model, routeProvider, generationID, finishReason string
 	var fallback, scripted bool
 	var composingTokens int
 	snapshot := func() *Completion {
 		return &Completion{
-			ComposingTokens:  composingTokens,
-			Content:          content.String(),
-			Reasoning:        reasoning.String(),
-			ReasoningDetails: reasoningDetails,
-			ToolCalls:        append([]api.ToolCall(nil), toolCalls...),
-			Usage:            usage,
-			AttemptUsage:     attemptUsage,
-			ProviderID:       providerID,
-			Model:            model,
-			FinishReason:     finishReason,
-			Fallback:         fallback,
-			Scripted:         scripted,
+			ComposingTokens:     composingTokens,
+			Content:             content.String(),
+			Reasoning:           reasoning.String(),
+			ReasoningDetails:    reasoningDetails,
+			ToolCalls:           append([]api.ToolCall(nil), toolCalls...),
+			ToolArgsDiagnostics: toolArgsDiags,
+			Usage:               usage,
+			AttemptUsage:        attemptUsage,
+			ProviderID:          providerID,
+			Model:               model,
+			RouteProvider:       routeProvider,
+			GenerationID:        generationID,
+			FinishReason:        finishReason,
+			Fallback:            fallback,
+			Scripted:            scripted,
 		}
 	}
 	for chunk := range ch {
@@ -129,12 +152,21 @@ func CollectStreamWithProgress(ch <-chan StreamChunk, onProgress func(*Completio
 			reasoning.Reset()
 			reasoningDetails = nil
 			toolCalls = nil
+			toolArgsDiags = nil
 			attemptUsage = &TokenUsage{}
+			routeProvider = ""
+			generationID = ""
 			finishReason = ""
 		}
 		if chunk.ProviderID != "" {
 			providerID = chunk.ProviderID
 			model = chunk.Model
+		}
+		if routeProvider == "" && chunk.RouteProvider != "" {
+			routeProvider = chunk.RouteProvider
+		}
+		if generationID == "" && chunk.GenerationID != "" {
+			generationID = chunk.GenerationID
 		}
 		if chunk.FinishReason != "" {
 			finishReason = chunk.FinishReason
@@ -153,6 +185,9 @@ func CollectStreamWithProgress(ch <-chan StreamChunk, onProgress func(*Completio
 		}
 		if len(chunk.ToolCalls) > 0 {
 			toolCalls = chunk.ToolCalls
+		}
+		if len(chunk.ToolArgsDiagnostics) > 0 {
+			toolArgsDiags = chunk.ToolArgsDiagnostics
 		}
 		if chunk.Usage.Reported() {
 			usage = chunk.Usage
