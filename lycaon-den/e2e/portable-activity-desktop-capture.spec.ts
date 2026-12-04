@@ -1,7 +1,12 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import type { CommandActivity, CommandProgramReceipt } from "../src/api/types.ts";
+import type {
+  CommandActivity,
+  CommandProgramReceipt,
+  CommandReceiptDocumentPage,
+  CommandReceiptSearchPage,
+} from "../src/api/types.ts";
 import {
   activateProject,
   apiSeedSessionTranscript,
@@ -46,25 +51,34 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   ];
   const receiptRevision = "a".repeat(64);
   await page.route("**/program-receipt-document**", (route) => {
-    const url = route.request().url();
-    if (url.includes("/search")) {
-      return route.fulfill({
-        json: {
-          revision: receiptRevision,
-          total_matches: 1,
-          matches: [{ row: 2, line: receiptRows[2], match_start: 0, match_end: 8 }],
-        },
-      });
+    const parsed = new URL(route.request().url());
+    if (parsed.pathname.endsWith("/search")) {
+      const query = parsed.searchParams.get("q") ?? "";
+      const matches: CommandReceiptSearchPage["matches"] = [];
+      if (query) {
+        for (let row = 0; row < receiptRows.length; row++) {
+          const column = receiptRows[row]!.indexOf(query);
+          if (column >= 0) {
+            matches.push({ row, column, length: query.length });
+          }
+        }
+      }
+      const searchPage: CommandReceiptSearchPage = { matches };
+      return route.fulfill({ json: searchPage });
     }
-    return route.fulfill({
-      json: {
-        revision: receiptRevision,
-        total_rows: receiptRows.length,
-        start_row: 0,
-        end_row: receiptRows.length,
-        rows: receiptRows,
-      },
-    });
+    const offset = Number(parsed.searchParams.get("offset") ?? "0");
+    const limit = Number(parsed.searchParams.get("limit") ?? String(receiptRows.length));
+    const slice = receiptRows.slice(offset, offset + limit);
+    const docPage: CommandReceiptDocumentPage = {
+      revision: receiptRevision,
+      total_rows: receiptRows.length,
+      settled: true,
+      offset,
+      end_offset: offset + slice.length,
+      complete: offset + slice.length >= receiptRows.length,
+      rows: slice.map((text, idx) => ({ index: offset + idx, text })),
+    };
+    return route.fulfill({ json: docPage });
   });
 
   // 1. Running state: compound command + two Python calls visible while running (A12).
@@ -238,13 +252,22 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   await expect(pyRows.nth(1)).toHaveAttribute("data-status", "error");
   await snap("02-settled-chat.png");
 
-  // 3. Open the first Python card and click its Receipt link (A20).
+  // 3. Open the first Python card, click its Receipt link, verify visible receipt content in Files, and exercise Find in file (A20).
   await pyRows.nth(0).locator(":scope > .den-transcript-disclosure-header").click();
   const receiptButton = pyRows.nth(0).getByRole("button", { name: /receipt/i });
   await expect(receiptButton).toBeVisible();
-  const receiptLoaded = page.waitForResponse((res) => res.url().includes("program-receipt-document") && res.status() === 200);
+  const receiptLoaded = page.waitForResponse((res) => res.url().includes("program-receipt-document") && !res.url().includes("/search") && res.status() === 200);
   await receiptButton.click();
   await receiptLoaded;
+  const reader = page.getByTestId("chat-content-page");
+  await expect(reader).toBeVisible({ timeout: 15_000 });
+  await expect(reader).toContainText("src/renderer.go", { timeout: 15_000 });
+  await reader.getByRole("button", { name: "Find in file", exact: true }).click();
+  const searchLoaded = page.waitForResponse((res) => res.url().includes("program-receipt-document/search") && res.status() === 200);
+  await page.getByTestId("find-bar-input").fill("renderer_test");
+  await searchLoaded;
+  await expect(page.getByText("1 of 1")).toBeVisible({ timeout: 10_000 });
+  await expect(reader).toContainText("src/renderer_test.go");
   await snap("03-receipt-opened.png");
 
   // 4. Reload / restart view and verify identical titles, statuses, targets, and Receipt link (A12 + A20).

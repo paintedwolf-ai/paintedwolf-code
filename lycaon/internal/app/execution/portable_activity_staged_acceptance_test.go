@@ -346,6 +346,50 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 		}
 	})
 
+	t.Run("A16_partial_move_source_removal_failure_in_staged_guest", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("POSIX directory 0555 removal denial requires non-root user")
+		}
+		ws := t.TempDir()
+		roDir := filepath.Join(ws, "ro_dir")
+		testutil.FailErr(t, "mkdir ro_dir", os.MkdirAll(roDir, 0o755))
+		srcPath := filepath.Join(roDir, "src.txt")
+		testutil.FailErr(t, "seed ro_dir/src.txt", os.WriteFile(srcPath, []byte("original\n"), 0o644))
+		testutil.FailErr(t, "chmod ro_dir 0555", os.Chmod(roDir, 0o555))
+		defer func() { _ = os.Chmod(roDir, 0o755) }()
+
+		tc := workspaceTC(sessionID, "implement", "", ws)
+		_, out, desc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
+			"purpose": "Modify and move from read-only parent dir",
+			"code":    "import os\nopen('ro_dir/src.txt','w').write('moved-body\\n')\nos.rename('ro_dir/src.txt','dst.txt')",
+		}, tc)
+		testutil.FailErr(t, "A16 partial move run", err)
+		// Destination write landed on disk while source removal failed (EACCES on 0555 ro_dir).
+		gotDst, err := os.ReadFile(filepath.Join(ws, "dst.txt"))
+		testutil.FailErr(t, "read dst.txt", err)
+		if string(gotDst) != "moved-body\n" {
+			t.Fatalf("A16 partial move dst.txt = %q, want %q", string(gotDst), "moved-body\n")
+		}
+		if _, err := os.Stat(srcPath); err != nil {
+			t.Fatalf("A16 partial move expected ro_dir/src.txt to remain on disk: %v", err)
+		}
+		if desc.Status != "error" {
+			t.Fatalf("A16 partial move status = %q, want error (facts=%+v)", desc.Status, desc.Facts)
+		}
+		changed, hasChanged := factOfKind(desc.Facts, api.ActionFactChanged)
+		if !hasChanged || changed.Files != 1 {
+			t.Fatalf("A16 partial move changed = %+v (has=%v), want 1", changed, hasChanged)
+		}
+		if len(out.FileEdits) != 1 || out.FileEdits[0].Path != "dst.txt" || out.FileEdits[0].Before != nil || out.FileEdits[0].After != "moved-body\n" {
+			t.Fatalf("A16 partial move FileEdits = %+v, want single created dst.txt edit", out.FileEdits)
+		}
+		rec, _, err := store.LoadPythonReceipt(ctx, out.PythonReceiptID)
+		testutil.FailErr(t, "A16 partial move load receipt", err)
+		if len(rec.Changes) != 1 || rec.Changes[0].Target.RelPath != "dst.txt" {
+			t.Fatalf("A16 partial move receipt changes = %+v, want [dst.txt]", rec.Changes)
+		}
+	})
+
 	t.Run("A18_20_reads_chunked_unread_import_and_2_writes_across_restart", func(t *testing.T) {
 		ws := t.TempDir()
 		for i := 0; i < 20; i++ {
