@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -396,13 +395,14 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 			if len(metas) != 1 || metas[0].Name != "python" {
 				t.Fatal("expected Python schema")
 			}
-			want := missing == "none" || missing == "write-worker"
-			if strings.Contains(metas[0].Description, "os.environ") != want {
-				t.Fatal("schema clause differs from Python request authority")
+			const base = "Bundled Python and fixed packages. No subprocesses. Available folders, scratch, and output are in os.environ."
+			const secrets = "In os.environ, secret references resolve in requests calls."
+			wantDescription := base
+			if missing == "none" || missing == "write-worker" {
+				wantDescription += " " + secrets
 			}
-			const original = "Run scripts and process data with bundled Python. Includes the standard library and fixed packages. No subprocesses."
-			if !want && metas[0].Description != original {
-				t.Fatal("closed Python description differs from main")
+			if metas[0].Description != wantDescription {
+				t.Fatalf("Python description = %q, want %q", metas[0].Description, wantDescription)
 			}
 		})
 	}
