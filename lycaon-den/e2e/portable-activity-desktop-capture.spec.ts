@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import type { CommandActivity, CommandProgramReceipt } from "../src/api/types.ts";
 import {
+  activateProject,
   apiSeedSessionTranscript,
   bootstrapChatSession,
   expectShellReady,
@@ -15,7 +16,7 @@ import {
 
 modelIndependentWebE2e("portable activity desktop capture during execution, settlement, receipt view, and restart", async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await bootstrapChatSession(page, request);
+  const project = await bootstrapChatSession(page, request);
   const session = await settledChatSessionId(page);
   const captureDir = process.env.PW_DESKTOP_CAPTURE_DIR;
   if (captureDir) {
@@ -249,6 +250,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   // 4. Reload / restart view and verify identical titles, statuses, targets, and Receipt link (A12 + A20).
   await page.reload();
   await expectShellReady(page);
+  await activateProject(page, project.id);
   await openSessionRow(page, session);
   const groupAfter = liveChatStage(page).getByTestId("activity-span-card").first();
   await expect(groupAfter).toBeVisible();
