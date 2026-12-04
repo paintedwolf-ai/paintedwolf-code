@@ -112,6 +112,36 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 		t.Fatalf("readlink from $other = status %d stdout %q stderr %q", readlinkOut.Status, readlinkOut.Stdout, readlinkOut.Stderr)
 	}
 
+	// Symlink with link/../x across two distinguishable read-only fixtures:
+	// <api>/x has "root-fixture", while <api>/nested/x has "nested-fixture" and
+	// <api>/dirlink -> nested/deep, so <api>/dirlink/../x MUST read "nested-fixture"
+	// (NOT "root-fixture", which filepath.Clean would wrongly collapse to).
+	testutil.FailErr(t, "mkdir nested/deep", os.MkdirAll(filepath.Join(apiDir, "nested", "deep"), 0o700))
+	testutil.FailErr(t, "write root fixture", os.WriteFile(filepath.Join(apiDir, "x"), []byte("root-fixture\n"), 0o444))
+	testutil.FailErr(t, "write nested fixture", os.WriteFile(filepath.Join(apiDir, "nested", "x"), []byte("nested-fixture\n"), 0o444))
+	testutil.FailErr(t, "create dirlink", os.Symlink(filepath.Join("nested", "deep"), filepath.Join(apiDir, "dirlink")))
+
+	dotdotPath := apiDir + "/dirlink/../x"
+	dotdotProg := toolreach.QuoteProgramPaths([]string{"sh", "-c", `cat "$1"`, "_", dotdotPath}, []int{4}, folders)
+	if !strings.HasSuffix(dotdotProg, ` "$api/dirlink/../x"`) {
+		t.Fatalf("dotdot program = %q, want suffix %q", dotdotProg, ` "$api/dirlink/../x"`)
+	}
+	dotdotOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, dotdotProg, "$other"))
+	if dotdotOut.Status != 0 || dotdotOut.Stdout != "nested-fixture\n" {
+		t.Fatalf("external cat link/../x from $other = status %d stdout %q want %q stderr %q", dotdotOut.Status, dotdotOut.Stdout, "nested-fixture\n", dotdotOut.Stderr)
+	}
+
+	// Terminal /. on symlinked directory preserves /. verbatim.
+	dotPath := apiDir + "/dirlink/."
+	dotProg := toolreach.QuoteProgramPaths([]string{"ls", "-d", dotPath}, []int{2}, folders)
+	if dotProg != `ls -d "$api/dirlink/."` {
+		t.Fatalf("terminal /. program = %q, want %q", dotProg, `ls -d "$api/dirlink/."`)
+	}
+	dotOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, dotProg, "$other"))
+	if dotOut.Status != 0 {
+		t.Fatalf("ls -d dirlink/. from $other = status %d stdout %q stderr %q", dotOut.Status, dotOut.Stdout, dotOut.Stderr)
+	}
+
 	// Literal argument to printf survives QuoteProgram round trip even when it looks like an address.
 	printfProg := toolreach.QuoteProgram([]string{"printf", "%s\n", "$output/prog.stdout", "@output/prog.stdout", apiFile})
 	printfOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, printfProg, "$other"))

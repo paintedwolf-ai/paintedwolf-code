@@ -253,16 +253,21 @@ func QuoteProgramPaths(words []string, pathIndices []int, folders map[string]str
 
 // QuotePath formats a known path operand for shell reuse: paths under folders
 // (mapping variable name -> directory) or session areas become "$name/rel" with
-// double-quote escaping, preserving symlinks and trailing slashes; paths
-// outside every folder become a single-quoted absolute path.
+// double-quote escaping, preserving symlinks, uncollapsed ".." segments,
+// terminal "/.", and trailing slashes verbatim; paths outside every folder (or
+// whose ".." segments walk above a folder root) become a single-quoted absolute
+// path.
 func QuotePath(word string, folders map[string]string) string {
-	trailingSlash := len(word) > 1 && strings.HasSuffix(filepath.ToSlash(word), "/")
 	if filepath.IsAbs(word) {
-		if name, rel, ok := matchFolderVar(word, folders); ok {
-			return quoteVarPath(name, rel, trailingSlash)
+		if name, suffix, hasSlash, ok := matchFolderVar(word, folders); ok {
+			if !hasSlash {
+				return `"$` + name + `"`
+			}
+			return `"$` + name + `/` + doubleQuoteReplacer.Replace(suffix) + `"`
 		}
 		return singleQuoteWord(word)
 	}
+	trailingSlash := len(word) > 1 && strings.HasSuffix(filepath.ToSlash(word), "/")
 	if area, rel, ok := projectroot.SessionAddress(word); ok {
 		return quoteVarPath(area, strings.TrimRight(rel, "/"), trailingSlash)
 	}
@@ -292,44 +297,70 @@ func singleQuoteWord(word string) string {
 	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
-func lexicalRel(root, target string) (string, bool) {
+// suffixStaysWithinRoot reports whether a raw slash-separated suffix never
+// traverses above depth 0 (the matched root).
+func suffixStaysWithinRoot(suffix string) bool {
+	depth := 0
+	for _, seg := range strings.Split(suffix, "/") {
+		switch seg {
+		case "", ".":
+		case "..":
+			depth--
+			if depth < 0 {
+				return false
+			}
+		default:
+			depth++
+		}
+	}
+	return true
+}
+
+func lexicalRelVerbatim(root, target string) (suffix string, hasSlash, ok bool) {
 	if root == "" || target == "" {
-		return "", false
+		return "", false, false
 	}
-	if root == target {
-		return "", true
+	rootSlash := filepath.ToSlash(root)
+	targetSlash := filepath.ToSlash(target)
+	if targetSlash == rootSlash {
+		return "", false, true
 	}
-	sep := string(filepath.Separator)
-	prefix := root
-	if !strings.HasSuffix(prefix, sep) {
-		prefix += sep
+	prefix := rootSlash
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
 	}
-	if !strings.HasPrefix(target, prefix) {
-		return "", false
+	if !strings.HasPrefix(targetSlash, prefix) {
+		return "", false, false
 	}
-	return filepath.ToSlash(target[len(prefix):]), true
+	rest := targetSlash[len(prefix):]
+	if !suffixStaysWithinRoot(rest) {
+		return "", false, false
+	}
+	return rest, true, true
 }
 
 // matchFolderVar matches an absolute path lexically against folder roots
-// without resolving symlinks inside the target, preserving symlink entries,
-// missing final entries, sibling roots with overlapping prefixes, and deepest
-// nested-root precedence.
-func matchFolderVar(abs string, folders map[string]string) (name, rel string, ok bool) {
+// without calling filepath.Clean or EvalSymlinks on the target, preserving
+// symlink entries, uncollapsed ".." segments (such as link/../x), terminal
+// "/.", trailing slashes, missing final entries, sibling roots with
+// overlapping prefixes, and deepest nested-root precedence.
+func matchFolderVar(abs string, folders map[string]string) (name, suffix string, hasSlash, ok bool) {
 	if len(folders) == 0 || !filepath.IsAbs(abs) {
-		return "", "", false
+		return "", "", false, false
 	}
-	cleanTarget := filepath.Clean(abs)
-	var bestName, bestRel string
+	var bestName, bestSuffix string
+	var bestHasSlash bool
 	bestLen := -1
 	consider := func(varName, candidateRoot string) {
-		r, matched := lexicalRel(candidateRoot, cleanTarget)
+		r, slash, matched := lexicalRelVerbatim(candidateRoot, abs)
 		if !matched {
 			return
 		}
 		if len(candidateRoot) > bestLen || (len(candidateRoot) == bestLen && varName < bestName) {
 			bestLen = len(candidateRoot)
 			bestName = varName
-			bestRel = r
+			bestSuffix = r
+			bestHasSlash = slash
 		}
 	}
 	for varName, dir := range folders {
@@ -346,9 +377,9 @@ func matchFolderVar(abs string, folders map[string]string) (name, rel string, ok
 		}
 	}
 	if bestLen < 0 {
-		return "", "", false
+		return "", "", false, false
 	}
-	return bestName, bestRel, true
+	return bestName, bestSuffix, bestHasSlash, true
 }
 
 // quoteWord renders a single literal word so it round-trips unchanged through
