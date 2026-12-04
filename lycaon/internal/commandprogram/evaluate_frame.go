@@ -218,16 +218,13 @@ func (f *frame) exportVariable(ctx context.Context, name, value string) error {
 	return f.state.vars.Export(ctx, name)
 }
 
-// ExpansionScope implementation.
-
-// Address converts an @label prefix through the frame's directory owner.
-func (f *frame) Address(ctx context.Context, label string) (string, bool, error) {
-	addresses, ok := f.state.dispatch.(LogicalAddresses)
-	if !ok {
-		return "", false, nil
-	}
-	return addresses.Address(ctx, label)
+// DirectoryFrame is implemented by a Dispatch frame with a working
+// directory: the absolute path PWD holds after each cd.
+type DirectoryFrame interface {
+	Directory() string
 }
+
+// ExpansionScope implementation.
 
 func (f *frame) Variable(name string) (string, bool) {
 	if value, ok := f.prefix[name]; ok {

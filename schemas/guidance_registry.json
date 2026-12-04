@@ -549,6 +549,12 @@
       "emit": "guard:command_revision_pin",
       "summary": "{% if paintedwolf.revision_change_observed %}{{ paintedwolf.path }} no longer matches its captured revision.{% else %}The captured revision could not be used{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %}.{% endif %} Publication at this path was refused."
     },
+    "COMMAND_SCRATCH_OPERAND_RETIRED": {
+      "branch_instruction": "Use \"$scratch\" or \"$scratch\"/\u003cpath\u003e in command source",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "The unquoted command word {{ paintedwolf.retired_word }} is no longer expanded in command source; nothing ran."
+    },
     "COMMAND_SETTLED_PROCESSES": {
       "category": "informational",
       "emit": "guard:command_settled_processes",

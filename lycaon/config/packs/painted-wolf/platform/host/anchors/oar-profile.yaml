@@ -1684,3 +1684,9 @@ host_facts:
  - name: paintedwolf.reproduced_source_end_line
    type: int
    observation: Last 1-based line number of the matched run in the candidate file at coordinator.post_turn; 0 when none matches.
+ - name: paintedwolf.retired_word
+   type: string
+   observation: Retired unquoted @scratch command word as written in command, verify, or terminal_open source.
+ - name: paintedwolf.successor_word
+   type: string
+   observation: Exact $scratch replacement spelling for paintedwolf.retired_word.

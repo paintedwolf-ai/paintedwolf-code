@@ -567,4 +567,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"purpose_dry_run_preview", oarcore.TypeBool, FactTierHost, ""},
 	{"purpose_check_patch", oarcore.TypeBool, FactTierHost, ""},
 	{"purpose_inspect_target", oarcore.TypeBool, FactTierHost, ""},
+	{"retired_word", oarcore.TypeString, FactTierHost, ""},
+	{"successor_word", oarcore.TypeString, FactTierHost, ""},
 }
