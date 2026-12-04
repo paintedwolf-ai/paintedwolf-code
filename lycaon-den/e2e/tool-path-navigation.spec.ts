@@ -321,7 +321,7 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
         action: {
           label: longPurpose,
           status: "error",
-          ran: { text: "raise SystemExit(1)", noun: "code" },
+          ran: { text: "raise SystemExit(1)", noun: "command" },
           facts: [
             { kind: "result", outcome: "failed", exit_code: 1 },
             { kind: "changed", files: 2 },
