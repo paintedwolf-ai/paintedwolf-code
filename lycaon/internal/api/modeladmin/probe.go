@@ -14,7 +14,8 @@ import (
 
 func (s *Handler) TestProvider(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "provider_id")
-	if _, exists := s.service.Catalog.Get(id); !exists {
+	entry, exists := s.service.Catalog.Get(id)
+	if !exists {
 		s.responses.Fail(w, wire.ApiErrorCodeProviderNotFound, "provider not found")
 		return
 	}
@@ -23,14 +24,9 @@ func (s *Handler) TestProvider(w http.ResponseWriter, r *http.Request) {
 	_, err := s.service.Registry.TestConnectivity(r.Context(), id)
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
-		code := wire.ApiErrorCodeModelCatalogRefreshFailed
-		message := "The provider rejected the request or returned an invalid response."
-		if _, notConfigured := failure.AsProviderNotConfigured(err); notConfigured {
-			code = wire.ApiErrorCodeProviderNotConfigured
-			message = "The provider is not configured."
-		} else if httpclient.Unreachable(err) {
-			code = wire.ApiErrorCodeModelCatalogUnreachable
-			message = "Could not reach the provider."
+		code, message := classifyProviderProbeError(err, entry.RequiresAPIKey)
+		if code != wire.ApiErrorCodeProviderNotConfigured && code != wire.ApiErrorCodeProviderConfigurationChanged {
+			s.publishProviderEvent(r.Context(), "test_failed", id)
 		}
 		s.responses.Logger.InfoContext(r.Context(), "provider test failed", "provider_id", id, "code", code, "err", err)
 		httpio.WriteJSON(w, http.StatusOK, wire.ProviderProbeResult{
@@ -47,6 +43,31 @@ func (s *Handler) TestProvider(w http.ResponseWriter, r *http.Request) {
 		OK:        true,
 		LatencyMs: latency,
 	})
+}
+
+func classifyProviderProbeError(err error, requiresAPIKey bool) (wire.ApiErrorCode, string) {
+	if _, ok := failure.AsProviderNotConfigured(err); ok {
+		if requiresAPIKey {
+			return wire.ApiErrorCodeProviderNotConfigured, "No API key is saved for this provider."
+		}
+		return wire.ApiErrorCodeProviderNotConfigured, "The provider is not configured."
+	}
+	if _, ok := failure.AsProviderCredentialRejected(err); ok {
+		return wire.ApiErrorCodeProviderCredentialRejected, "The provider rejected the API key."
+	}
+	if _, ok := failure.AsProviderConfigurationChanged(err); ok {
+		return wire.ApiErrorCodeProviderConfigurationChanged, "The provider configuration changed while the test was running. Run the test again."
+	}
+	if _, ok := failure.AsProviderRateLimited(err); ok {
+		return wire.ApiErrorCodeProviderRateLimited, "The provider rate-limited the connection check. Try again shortly."
+	}
+	if _, ok := failure.AsProviderServer(err); ok {
+		return wire.ApiErrorCodeProviderServerError, "The provider returned a server error."
+	}
+	if httpclient.Unreachable(err) {
+		return wire.ApiErrorCodeModelCatalogUnreachable, "Could not reach the provider."
+	}
+	return wire.ApiErrorCodeModelCatalogRefreshFailed, "The provider rejected the request or returned an invalid response."
 }
 
 func (s *Handler) RefreshModels(w http.ResponseWriter, r *http.Request) {

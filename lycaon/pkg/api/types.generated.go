@@ -6041,6 +6041,17 @@ type ProviderCapabilityEvidence struct {
 	Sources []string `json:"sources,omitempty"`
 }
 
+// ProviderConnectionTest
+type ProviderConnectionTest struct {
+	// Structured outcome of the last explicit connection test.
+	Status string       `json:"status"`
+	Code   ApiErrorCode `json:"code,omitempty"`
+	// User-facing summary of the last explicit connection test.
+	Message string `json:"message,omitempty"`
+	// RFC3339 timestamp when the explicit connection test completed.
+	CheckedAt time.Time `json:"checked_at"`
+}
+
 // ProviderEvent
 type ProviderEvent struct {
 	ProviderID string `json:"provider_id"`
@@ -6099,6 +6110,8 @@ type ProviderMeta struct {
 	CredentialSource string `json:"credential_source,omitempty"`
 	// When the provider last accepted this instance's credentials on a live call. Omitted until the host has observed an accepted call since the credentials last changed.
 	CredentialVerifiedAt *time.Time `json:"credential_verified_at,omitempty"`
+	// Outcome of the last explicit connection test for this instance's current configuration and credentials. Omitted until an explicit connection test runs after startup or the last configuration edit.
+	LastConnectionTest *ProviderConnectionTest `json:"last_connection_test,omitempty"`
 	// True when the AI provider needs a Settings-saved API key; false for keyless/local providers and for instances of an ambient_auth kind that selected the ambient credential chain. Catalog api_key_env is a docs hint only and does not auto-configure.
 	RequiresAPIKey bool `json:"requires_api_key"`
 	// Names the credential chain this kind can authenticate with instead of a stored key (aws-sdk-chain, google-adc). Empty when a stored key is the only way in. Setting requires_api_key false on an instance of such a kind selects the ambient chain — there is no separate credential-mode field.
