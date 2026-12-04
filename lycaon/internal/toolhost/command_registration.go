@@ -124,6 +124,8 @@ func statePythonCardFacts(out *tools.ToolInvocationOut, resp *portablepython.Too
 		}
 	case resp.PreviewRecord != nil:
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "completed"})
+	case resp.ExitCode == 0 && !resp.CleanCompletion:
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed"})
 	case resp.ExitCode == 0:
 		code := 0
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "passed", ExitCode: &code})

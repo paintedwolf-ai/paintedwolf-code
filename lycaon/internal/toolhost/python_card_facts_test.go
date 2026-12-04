@@ -86,6 +86,36 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 		}
 	})
 
+	t.Run("non-clean settlement with exit 0 fails and retains landed file count", func(t *testing.T) {
+		docLog := pythondocuments.NewEvidenceLog("exec-nonclean")
+		rev := pythondocuments.DocumentRevision{RootID: "root-1", DiskSHA256: "abc"}
+		docLog.RecordPublication(pythondocuments.PublicationRecord{
+			OperationID:       "pub-ok",
+			Operation:         "write",
+			Target:            pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "root-1", RelPath: "landed.txt"},
+			CommittedRevision: &rev,
+		})
+		docLog.RecordPublication(pythondocuments.PublicationRecord{
+			OperationID: "pub-fail",
+			Operation:   "write",
+			Target:      pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "root-1", RelPath: "failed.txt"},
+		})
+		out := &tools.ToolInvocationOut{}
+		statePythonCardFacts(out, &portablepython.ToolResponse{
+			ExitCode:         0,
+			CleanCompletion:  false,
+			DocumentEvidence: docLog,
+		})
+		rf, ok := findFact(out.CardFacts, api.ActionFactResult)
+		if !ok || rf.Outcome != "failed" || rf.ExitCode != nil {
+			t.Fatalf("non-clean settlement result fact = %+v", out.CardFacts)
+		}
+		cf, ok := findFact(out.CardFacts, api.ActionFactChanged)
+		if !ok || cf.Files != 1 {
+			t.Fatalf("non-clean settlement changed fact = %+v (want 1)", out.CardFacts)
+		}
+	})
+
 	t.Run("refused before Python ran states no card facts", func(t *testing.T) {
 		runner := &portablePythonRunner{}
 		out := &tools.ToolInvocationOut{}

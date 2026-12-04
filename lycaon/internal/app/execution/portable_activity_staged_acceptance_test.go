@@ -190,6 +190,48 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 		if out.PythonReceiptID == "" {
 			t.Fatal("A14 expected stored PythonReceiptID")
 		}
+
+		// Partial settlement: earlier disk write lands before a later live-editor
+		// conflict fails settlement -> failed row retains changed=1, and disk,
+		// FileEdits, and SQLite receipt all agree.
+		wsPartial := t.TempDir()
+		testutil.FailErr(t, "seed a_landed.txt", os.WriteFile(filepath.Join(wsPartial, "a_landed.txt"), []byte("before\n"), 0o644))
+		testutil.FailErr(t, "seed z_conflict.txt", os.WriteFile(filepath.Join(wsPartial, "z_conflict.txt"), []byte("base\n"), 0o644))
+		editor := &acceptanceEditorStub{
+			docs: map[string]tools.EditorDocumentText{
+				"root-main:z_conflict.txt": {
+					ID:       "doc-z-conflict",
+					Path:     "z_conflict.txt",
+					Revision: 3,
+					Text:     "editor-v3\n",
+					Dirty:    true,
+				},
+			},
+		}
+		partialTC := workspaceTC(sessionID, "implement", "", wsPartial)
+		partialTC.Source.EditorDocuments = &bumpingConflictEditor{inner: editor, key: "root-main:z_conflict.txt"}
+		_, partialOut, partialDesc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
+			"purpose": "Partial settlement with landed write and later conflict",
+			"code":    "open('a_landed.txt','w').write('after\\n')\ncur = open('z_conflict.txt').read()\nopen('z_conflict.txt','w').write(cur + 'guest\\n')",
+		}, partialTC)
+		testutil.FailErr(t, "A14 partial settlement", err)
+		pChanged, hasChanged := factOfKind(partialDesc.Facts, api.ActionFactChanged)
+		if partialDesc.Status != "error" || !hasChanged || pChanged.Files != 1 || len(partialDesc.Row) != 2 || partialDesc.Row[0] != api.ActionFactResult || partialDesc.Row[1] != api.ActionFactChanged {
+			t.Fatalf("A14 partial settlement = status=%q row=%v facts=%+v", partialDesc.Status, partialDesc.Row, partialDesc.Facts)
+		}
+		gotDisk, err := os.ReadFile(filepath.Join(wsPartial, "a_landed.txt"))
+		testutil.FailErr(t, "read a_landed.txt", err)
+		if string(gotDisk) != "after\n" {
+			t.Fatalf("A14 partial settlement disk = %q, want %q", string(gotDisk), "after\n")
+		}
+		if len(partialOut.FileEdits) != 1 || partialOut.FileEdits[0].Path != "a_landed.txt" {
+			t.Fatalf("A14 partial settlement FileEdits = %+v", partialOut.FileEdits)
+		}
+		pRec, _, err := store.LoadPythonReceipt(ctx, partialOut.PythonReceiptID)
+		testutil.FailErr(t, "A14 partial settlement receipt", err)
+		if len(pRec.Changes) != 1 || len(pRec.Conflicts) != 1 {
+			t.Fatalf("A14 partial settlement receipt changes=%d conflicts=%d", len(pRec.Changes), len(pRec.Conflicts))
+		}
 	})
 
 	t.Run("A15_disk_text_unsaved_editor_and_binary_PDF_same_event", func(t *testing.T) {
