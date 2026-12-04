@@ -36,8 +36,19 @@ type standingPromptInputs struct {
 	ExecutionMode     string                `json:"execution_mode,omitempty"`
 	VerifyCommand     string                `json:"verify_command,omitempty"`
 	ReaderFingerprint string                `json:"reader_fingerprint"`
+	CustomTemplates   bool                  `json:"custom_templates,omitempty"`
 
 	reader prompts.Reader
+}
+
+func hasCustomStandingTemplates(pe prompts.PromptTemplateEngine) bool {
+	if pe == nil {
+		return false
+	}
+	if fe, ok := pe.(*prompts.FileTemplateEngine); ok {
+		return fe.HasCustomTemplates()
+	}
+	return true
 }
 
 func (in standingPromptInputs) withReader(reader prompts.Reader) standingPromptInputs {
@@ -46,12 +57,12 @@ func (in standingPromptInputs) withReader(reader prompts.Reader) standingPromptI
 	return in
 }
 
-// standingPromptVars returns a copy of vars with host absolute paths
-// (project_dir and workspace_roots[].path) removed. Both cacheKey and
-// renderStandingPrompt read through this boundary so standing prompts (and any
-// pack or overlay template rendered in the standing prefix) never observe host
-// paths that the prompt cache does not key on.
-func standingPromptVars(vars map[string]any) map[string]any {
+// stockStandingPromptVars returns a copy of vars omitting host absolute paths
+// (project_dir and workspace_roots[].path) that stock standing templates never
+// render. Custom packs and overlays bypass this filter and use a conservative
+// complete cache key so any custom template reading those reader facts
+// invalidates and sees the updated path after a folder move.
+func stockStandingPromptVars(vars map[string]any) map[string]any {
 	if len(vars) == 0 {
 		return nil
 	}
@@ -84,7 +95,9 @@ func standingPromptVars(vars map[string]any) map[string]any {
 
 func (in standingPromptInputs) cacheKey() (string, error) {
 	keyed := in
-	keyed.Vars = standingPromptVars(in.Vars)
+	if !in.CustomTemplates {
+		keyed.Vars = stockStandingPromptVars(in.Vars)
+	}
 	b, err := json.Marshal(keyed)
 	if err != nil {
 		return "", fmt.Errorf("marshal standing prompt inputs: %w", err)
@@ -98,7 +111,7 @@ func renderStandingPrompt(ctx context.Context, pe prompts.PromptTemplateEngine, 
 		return "", errPromptEngineNotConfigured
 	}
 	occ := map[string]any{}
-	copyPromptVarsSorted(occ, standingPromptVars(in.Vars))
+	copyPromptVarsSorted(occ, in.Vars)
 
 	if err := capability.MergeForTurn(occ, in.reader, in.EffectiveAgents); err != nil {
 		return "", fmt.Errorf("capability vars: %w", err)
