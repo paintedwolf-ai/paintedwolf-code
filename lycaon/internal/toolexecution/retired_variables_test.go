@@ -105,6 +105,20 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 			}
 		})
 
+		t.Run(toolName+"/compound_unset_still_refuses_before_marker", func(t *testing.T) {
+			tc := makeTC()
+			cmdStr := "touch " + marker + ` && unset my_app && echo "$my_app"`
+			orig := map[string]any{"command": cmdStr}
+			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
+			var rej *toolrejection.ToolReject
+			if !errors.As(err, &rej) || rej.Code != tools.RootNotAttachedCode {
+				t.Fatalf("%s unset+expand err = %v; want ToolReject %s", toolName, err, tools.RootNotAttachedCode)
+			}
+			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+				t.Fatalf("%s marker file was created before refusal!", toolName)
+			}
+		})
+
 		t.Run(toolName+"/active_neighbor_allowed", func(t *testing.T) {
 			tc := makeTC()
 			orig := map[string]any{"command": `cat "$my_app_2/config.json"`}

@@ -1,8 +1,10 @@
 package assembly
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
@@ -100,5 +102,113 @@ func TestStablePromptKeyFollowsEveryRenderedRoot(t *testing.T) {
 	}
 	if key("web", "/abs/web", "/scratch/s1", false, false) != base {
 		t.Fatal("identical root set changed the stable prompt key")
+	}
+}
+
+// Review 012-fp02-review: renderStandingPrompt and standingPromptInputs.cacheKey
+// enforce the exact same boundary: project_dir and workspace_roots[].path are
+// withheld from standing renders so a stable move preserves both cache key and
+// rendered bytes (including for diagnostic prompt dumps), while supported fact
+// changes (e.g. label/variable rename) invalidate the cache and update output.
+func TestStandingPromptRenderAndCacheKeyEnforceSameBoundaryOnMove(t *testing.T) {
+	profiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		t.Fatalf("LoadToolProfiles: %v", err)
+	}
+	plans, err := surface.CompileToolPlans(2)
+	if err != nil {
+		t.Fatalf("CompileToolPlans: %v", err)
+	}
+	plan := plans["implement_investigate"]
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:          profiles,
+		RootCount:         2,
+		WebSearch:         true,
+		SessionScratchDir: "/scratch/s1",
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "implement_investigate",
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
+	})
+	if err != nil {
+		t.Fatalf("NewReader: %v", err)
+	}
+	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+
+	makeInputs := func(webLabel, webVar, webPath string) standingPromptInputs {
+		return standingPromptInputs{
+			PromptRevision: "rev-1",
+			Profile:        standingProfileInputs{SurfaceID: "implement_investigate"},
+			Vars: map[string]any{
+				"project_dir": "/abs/api",
+				"workspace_roots": []map[string]any{
+					{"label": "api", "variable": "api", "path": "/abs/api", "is_primary": true, "is_active": true},
+					{"label": webLabel, "variable": webVar, "path": webPath, "is_primary": false, "is_active": false},
+				},
+			},
+			RootCount:        2,
+			WebSearchEnabled: true,
+		}.withReader(reader)
+	}
+
+	beforeIn := makeInputs("web", "web", "/abs/web")
+	movedIn := makeInputs("web", "web", "/abs/moved-web")
+	renamedIn := makeInputs("site", "site", "/abs/moved-web")
+
+	beforeKey, err := beforeIn.cacheKey()
+	if err != nil {
+		t.Fatalf("beforeIn.cacheKey: %v", err)
+	}
+	movedKey, err := movedIn.cacheKey()
+	if err != nil {
+		t.Fatalf("movedIn.cacheKey: %v", err)
+	}
+	renamedKey, err := renamedIn.cacheKey()
+	if err != nil {
+		t.Fatalf("renamedIn.cacheKey: %v", err)
+	}
+	if movedKey != beforeKey {
+		t.Fatalf("stable move changed standing cache key: before=%q moved=%q", beforeKey, movedKey)
+	}
+	if renamedKey == beforeKey {
+		t.Fatalf("rename kept standing cache key %q", beforeKey)
+	}
+
+	beforeOut, err := renderStandingPrompt(t.Context(), pe, beforeIn)
+	if err != nil {
+		t.Fatalf("renderStandingPrompt before: %v", err)
+	}
+	movedOut, err := renderStandingPrompt(t.Context(), pe, movedIn)
+	if err != nil {
+		t.Fatalf("renderStandingPrompt moved: %v", err)
+	}
+	renamedOut, err := renderStandingPrompt(t.Context(), pe, renamedIn)
+	if err != nil {
+		t.Fatalf("renderStandingPrompt renamed: %v", err)
+	}
+	if beforeOut != movedOut {
+		t.Fatal("stable move changed standing prompt bytes")
+	}
+	if beforeOut == renamedOut {
+		t.Fatal("rename did not update standing prompt bytes")
+	}
+	if strings.Contains(beforeOut, "/abs/web") || strings.Contains(movedOut, "/abs/moved-web") {
+		t.Fatal("standing prompt leaked host absolute path")
+	}
+	if !strings.Contains(renamedOut, "$site") {
+		t.Fatal("renamed standing prompt missing new variable $site")
+	}
+
+	// Verify standingPromptVars enforces the exact same stripping at the render
+	// boundary so even a custom overlay template cannot observe volatile paths.
+	cleaned := standingPromptVars(beforeIn.Vars)
+	if _, hasProjectDir := cleaned["project_dir"]; hasProjectDir {
+		t.Fatal("standingPromptVars leaked project_dir to standing render boundary")
+	}
+	for _, row := range cleaned["workspace_roots"].([]map[string]any) {
+		if _, hasPath := row["path"]; hasPath {
+			t.Fatalf("standingPromptVars leaked workspace_roots[].path: %+v", row)
+		}
 	}
 }
