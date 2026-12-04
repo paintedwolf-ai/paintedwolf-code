@@ -281,8 +281,8 @@ tool_call_rejection_profiles:
   # Ollama's tool-call parsers resolve the named tool and then json.Unmarshal
   # its arguments. An unoffered name drops the call with
   # fmt.Errorf("tool '%s' not found", n); invalid arguments drop it with Go's
-  # encoding/json SyntaxError text: "invalid character " + quoteChar(c) + " "
-  # + a scanner context, or the end-of-input error. Before any output the
+  # encoding/json SyntaxError text. Match both the legacy scanner and the
+  # Go 1.27 compatibility scanner. Before any output the
   # same error arrives as the whole HTTP 500 body.
   ollama:
     status_before_output: 500
@@ -292,8 +292,8 @@ tool_call_rejection_profiles:
         grammar: 'tool ''([a-zA-Z0-9_-]{1,64})'' not found'
       - kind: arguments_unparsed
         diagnostic: unescaped_newline
-        source: ollama/ollama model/parsers/ministral.go (Add); Go encoding/json scanner.go
-        grammar: 'invalid character ''\\n'' in string literal'
+        source: ollama/ollama model/parsers/ministral.go (Add); Go encoding/json scanner.go and v2_scanner.go
+        grammar: 'invalid character ''\\n'' in string(?: literal)?'
       - kind: arguments_unparsed
         diagnostic: unexpected_end
         source: ollama/ollama model/parsers/ministral.go (Add); Go encoding/json scanner.go
@@ -303,8 +303,15 @@ tool_call_rejection_profiles:
         source: ollama/ollama model/parsers/ministral.go (Add); Go encoding/json scanner.go
         grammar: 'invalid character ''(?:[^''\\]|\\[''\\abfnrtv]|\\x[0-9a-f]{2}|\\u[0-9a-f]{4})'' in string escape code'
       - kind: arguments_unparsed
+        diagnostic: invalid_escape
+        source: ollama/ollama model/parsers/ministral.go (Add); Go encoding/json v2_scanner.go
+        grammar: 'invalid escape sequence (?:`\\[^"\\/bfnrtu`\p{C}\p{Z}]`|"\\\\(?:[ `]|\\(?:[abfnrtv]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8}))") in string'
+      - kind: arguments_unparsed
+        source: ollama/ollama model/parsers/ministral.go (Add); Go encoding/json v2_scanner.go
+        grammar: 'invalid escape sequence (?:`\\u[^`\r\n]{1,4}`|"\\\\u(?:[^"\\\r\n]|\\(?:["\\abfnrtv]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})){1,4}") in string'
+      - kind: arguments_unparsed
         source: ollama/ollama model/parsers/ministral.go (Add); Go encoding/json scanner.go
-        grammar: 'invalid character ''(?:[^''\\]|\\[''\\abfnrtv]|\\x[0-9a-f]{2}|\\u[0-9a-f]{4})'' (?:looking for beginning of value|looking for beginning of object key string|after object key|after object key:value pair|after array element|after top-level value|in string literal|in string escape code|in \\u hexadecimal character escape|in numeric literal|after decimal point in numeric literal|in exponent of numeric literal|in literal (?:true|false|null) \(expecting ''[a-z]''\))'
+        grammar: 'invalid character ''(?:[^''\\]|\\[''\\abfnrtv]|\\x[0-9a-f]{2}|\\u[0-9a-f]{4})'' (?:looking for beginning of value|looking for beginning of object key string|after object key|after object key:value pair|after array element|after top-level value|in string(?: literal)?|in string escape code|in \\u hexadecimal character escape|in numeric literal|after decimal point in numeric literal|in exponent of numeric literal|in literal (?:true|false|null) \(expecting ''[a-z]''\))'
 
 http_retry_profiles:
   hosted-standard:
