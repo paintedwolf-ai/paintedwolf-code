@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -29,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // portablePythonRunner holds an optional live portablepython.Service for the
@@ -97,6 +99,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	if err != nil {
 		return "", err
 	}
+	statePythonCardFacts(tc.Effects.Out, resp)
 	encoded, err := json.Marshal(resp)
 	if err != nil {
 		return "", err
@@ -105,6 +108,39 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		tc.Effects.ReportTerminalStop(pythonTerminalRejection(resp))
 	}
 	return string(encoded), nil
+}
+
+func statePythonCardFacts(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
+	if out == nil || resp == nil {
+		return
+	}
+	switch {
+	case resp.Stop != nil && resp.Stop.Code == pythonruntime.StopCancelled:
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "interrupted"})
+	case resp.Stop != nil:
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed"})
+		if code := strings.TrimSpace(string(resp.Stop.Code)); code != "" {
+			out.StateCardFact(api.ActionFact{Kind: api.ActionFactStoppedBy, By: "host_stop", Code: code})
+		}
+	case resp.PreviewRecord != nil:
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "completed"})
+	case resp.ExitCode == 0 && !resp.CleanCompletion:
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed"})
+	case resp.ExitCode == 0:
+		code := 0
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "passed", ExitCode: &code})
+	default:
+		code := resp.ExitCode
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed", ExitCode: &code})
+	}
+	if resp.DocumentEvidence != nil {
+		if changed := pythonevidence.LandedFileCount(resp.DocumentEvidence.Publications()); changed > 0 {
+			out.StateCardFact(api.ActionFact{Kind: api.ActionFactChanged, Files: changed})
+		}
+	}
+	if receiptID := strings.TrimSpace(resp.ReceiptID); receiptID != "" {
+		out.PythonReceiptID = receiptID
+	}
 }
 
 // ExecuteCommand implements command.PythonRunner through the exact same

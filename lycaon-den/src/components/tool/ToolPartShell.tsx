@@ -47,6 +47,8 @@ type Props = {
   testId?: string;
   /** Display name override for specialized cards. */
   name?: string;
+  /** Optional one-line target shown muted on the row between name and outcome. */
+  rowTarget?: string;
   /** Row outcome and status the card's descriptor states. */
   outcome?: string;
   status?: ToolPartStatus;
@@ -106,7 +108,8 @@ export function ToolPartShell(props: Props) {
   };
   const toolName = () => props.name?.trim() || props.part.commandActivity?.fact.label || props.part.tool;
   const toolLabel = () => formatToolLabel(toolName());
-  // The row shows only action and outcome, so the spoken label also carries the target.
+  const rowTarget = () => props.rowTarget?.trim() || "";
+  // The spoken label carries the full target once; rowTarget is visual only.
   const accessibleSummary = () => {
     const title = summary().title;
     const target = title !== toolName() && title !== toolLabel() ? title : "";
@@ -243,6 +246,18 @@ export function ToolPartShell(props: Props) {
         accordion={!!accordion}
       >
         <span class="den-tool-part-name">{toolLabel()}</span>
+        <Show when={rowTarget()}>
+          {(target) => (
+            <span
+              data-testid="tool-part-target"
+              data-tip={target()}
+              data-tip-when-clipped=""
+              class="den-tool-part-target"
+            >
+              {target()}
+            </span>
+          )}
+        </Show>
         <Show when={completion() || (summary().status === "running" ? "Running" : undefined)}>
           {(label) => <span data-testid="tool-part-completion" data-tip={label()} data-tip-when-clipped="" class="den-tool-part-outcome">{label()}</span>}
         </Show>

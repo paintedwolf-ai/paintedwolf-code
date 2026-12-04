@@ -11,12 +11,14 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
 // editorDocumentsBridge adapts Painted Wolf's live tools.EditorDocuments
 // service onto pythondocuments.EditorBridge so Portable Python guests read
 // unsaved editor drafts and publish revision-checked edits through the editor.
 type editorDocumentsBridge struct {
+	tc        tools.ToolContext
 	docs      tools.EditorDocuments
 	projectID string
 	sessionID string
@@ -32,6 +34,7 @@ func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge
 		return nil
 	}
 	return &editorDocumentsBridge{
+		tc:        tc,
 		docs:      docs,
 		projectID: tc.Identity.ProjectID,
 		sessionID: tc.Identity.SessionID,
@@ -123,6 +126,15 @@ func (b *editorDocumentsBridge) PublishDraft(
 	}
 	if res.PublicationError != nil {
 		return pythondocuments.DocumentRevision{}, true, res.PublicationError
+	}
+
+	if _, ok := native.DecodeEditableText(data); ok {
+		var before *string
+		if !doc.Absent || doc.Text != "" {
+			beforeText := doc.Text
+			before = &beforeText
+		}
+		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
 	}
 
 	return pythondocuments.DocumentRevision{

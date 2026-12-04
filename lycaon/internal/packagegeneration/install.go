@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/lycaon/lycaon/internal/pkgmanifest"
 )
 
 // LaunchCatalog is the sealed payload file naming, per package family and CPU,
@@ -78,7 +80,7 @@ func (l layout) install(staging *os.Root, family, arch string, commit func(Gener
 	if err != nil {
 		return Generation{}, err
 	}
-	if info.Size() <= 0 || info.Size() > 4<<20 {
+	if info.Size() <= 0 || info.Size() > pkgmanifest.MaxManifestBytes {
 		return Generation{}, errors.New("native generation: staged manifest is out of bounds")
 	}
 	raw, err := readSeal(staging, int(info.Size()), l.owner)

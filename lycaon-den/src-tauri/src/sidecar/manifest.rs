@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 pub(crate) const FORMAT_VERSION: u32 = 2;
 pub(crate) const PACKAGE_NAME: &str = "painted-wolf-code";
-pub(crate) const MANIFEST_LIMIT: u64 = 4 << 20;
+pub(crate) const MANIFEST_LIMIT: u64 = 16 << 20;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
