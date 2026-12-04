@@ -34,6 +34,7 @@ const (
 
 // WorkerState captures one worker agent state across posture, branch, roots, and parent mode.
 type WorkerState struct {
+	PythonHost               PythonHost
 	ID                       string
 	AgentID                  string
 	ToolProfile              string

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,8 +72,16 @@ type RootSpec struct {
 	HasGit bool
 }
 
+// PythonHost describes the session inputs and running services used to derive Python request authority.
+type PythonHost struct {
+	ProjectID string
+	Source    toolcontract.PythonSource
+	Services  toolcontract.PythonServices
+}
+
 // CoordinatorState captures one requested coordinator fixture and its resolved turn profile.
 type CoordinatorState struct {
+	PythonHost            PythonHost
 	ID                    string
 	PackOverlayID         string
 	SessionMode           api.SessionMode

@@ -48,6 +48,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		state.AgentID, state.ToolProfile, state.RootCount,
 		state.WebSearch, state.CommandExternalHidden, sortedBoolKeys(state.Loaded),
 	)
+	cacheKey += fmt.Sprintf("|python-host=%+v", state.PythonHost)
 	fullKey := fmt.Sprintf(
 		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|vision=%t",
 		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
@@ -149,6 +150,7 @@ const (
 func workerFixtureSession(state WorkerState) *api.Session {
 	sess := &api.Session{
 		ID:              "worker-fixture",
+		ProjectID:       state.PythonHost.ProjectID,
 		ParentSessionID: "coord-fixture",
 		Mode:            state.ParentSessionMode,
 		Posture:         state.Posture,
@@ -176,6 +178,8 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 	}
 	obs := readerfacts.Observation{
 		Session:               workerFixtureSession(state),
+		PythonServices:        state.PythonHost.Services,
+		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
 		Schemas:               schemas,
 		Roots:                 roots,
