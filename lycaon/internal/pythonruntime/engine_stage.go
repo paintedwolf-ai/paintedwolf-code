@@ -435,7 +435,31 @@ func VerifyEngineArtifactManifestFile(path string, m *BundledEngineManifest, art
 	if !strings.EqualFold(am.ImportInventorySHA256, m.Engine.ImportInventorySHA256) {
 		return nil, fmt.Errorf("artifact manifest import_inventory_sha256 mismatch: got %s want %s", am.ImportInventorySHA256, m.Engine.ImportInventorySHA256)
 	}
+	wantTag, wantCommit := expectedArtifactProvenance(m, art)
+	if wantTag != "" && am.EngineTag != "" && am.EngineTag != wantTag {
+		return nil, fmt.Errorf("artifact manifest engine_tag mismatch: got %q want %q", am.EngineTag, wantTag)
+	}
+	if wantCommit != "" && am.SourceCommit != "" && !strings.EqualFold(am.SourceCommit, wantCommit) {
+		return nil, fmt.Errorf("artifact manifest source_commit mismatch: got %s want %s", am.SourceCommit, wantCommit)
+	}
 	return am, nil
+}
+
+func expectedArtifactProvenance(m *BundledEngineManifest, art *EngineReleaseArtifact) (string, string) {
+	var tag, commit string
+	if m.Selection != nil {
+		tag = strings.TrimSpace(m.Selection.Tag)
+		commit = strings.ToLower(strings.TrimSpace(m.Selection.ProducerCommit))
+	}
+	if art != nil {
+		if t := strings.TrimSpace(art.EngineTag); t != "" {
+			tag = t
+		}
+		if c := strings.ToLower(strings.TrimSpace(art.SourceCommit)); c != "" {
+			commit = c
+		}
+	}
+	return tag, commit
 }
 
 func buildEngineArtifactManifest(m *BundledEngineManifest, art *EngineReleaseArtifact, actualBytes int64) EngineArtifactManifest {
@@ -459,10 +483,7 @@ func buildEngineArtifactManifest(m *BundledEngineManifest, art *EngineReleaseArt
 		ImportInventoryCount:  m.Engine.ImportInventoryCount,
 		ImportInventorySHA256: strings.ToLower(strings.TrimSpace(m.Engine.ImportInventorySHA256)),
 	}
-	if m.Selection != nil {
-		am.EngineTag = m.Selection.Tag
-		am.SourceCommit = m.Selection.ProducerCommit
-	}
+	am.EngineTag, am.SourceCommit = expectedArtifactProvenance(m, art)
 	return am
 }
 

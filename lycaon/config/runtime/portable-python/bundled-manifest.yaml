@@ -45,6 +45,18 @@ portable_python_engine:
       archive_sha256: a372b1cca93cafc1b42a7d2423923b92f132cae5bd6a9e0f608f092e929563f9
       archive_bytes: 31742911
       codesign_hardened: false
+    - goos: linux
+      goarch: arm64
+      library_name: libpw_cpython_wasi.so
+      archive_name: pw-cpython-wasi-engine-v0.5.0-linux-arm64.tar.gz
+      url: https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-engine-v0.5.0-linux-arm64/pw-cpython-wasi-engine-v0.5.0-linux-arm64.tar.gz
+      sha256: 6995a53f3a64381640dd6a6c75b365b2c1f1209d81f22dc53428f27b93f76f18
+      bytes: 92082024
+      archive_sha256: a2fc71d07863959ff5e03e3412b6f1a9c8ce37b3413954b2e10ff5449a6618ee
+      archive_bytes: 30623247
+      codesign_hardened: false
+      engine_tag: pw-cpython-wasi-engine-v0.5.0
+      source_commit: d31973a978d95953caa52a57477a0c4e386e49d4
 portable_python_image:
   image_id: pp-cpython-3.12.0-wasi-83ed4dc42c58be46
   archive_name: portable-python-image-pyc-83ed4dc42c58be46.tar.gz
