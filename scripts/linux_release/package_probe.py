@@ -67,7 +67,7 @@ def selected(tree, host=None):
     if not stat.S_ISDIR(ancestor.st_mode) or ancestor.st_uid not in {0, uid} or ancestor.st_mode & 0o022:
         raise ValueError('extracted package root must be private to its probe owner')
     manifest_path = tree / INSTALL / 'manifest.json'
-    manifest_identity = physical(manifest_path, owner=(0, uid), limit=2 << 20)
+    manifest_identity = physical(manifest_path, owner=(0, uid), limit=16 << 20)
     manifest = json.loads(manifest_path.read_bytes())
     if manifest.get('format_version') != 2 or manifest.get('install_root') != '/' + INSTALL:
         raise ValueError('extracted package manifest has an unsupported identity')
