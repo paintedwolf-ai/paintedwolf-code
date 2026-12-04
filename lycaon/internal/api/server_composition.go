@@ -28,9 +28,9 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/extensionstate"
-	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/homestart"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 

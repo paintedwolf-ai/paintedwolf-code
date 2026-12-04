@@ -75,13 +75,18 @@ type PythonReceipt struct {
 // AuthorizeExecutionAccess.
 func (r PythonReceipt) ExecutionScope() ExecutionRecord {
 	return ExecutionRecord{
-		ExecutionID: r.ExecutionID,
-		CallID:      r.CallID,
-		SessionID:   r.SessionID,
-		CheckoutID:  r.CheckoutID,
-		Actor:       r.Actor,
-		View:        r.View,
-		Surface:     r.Surface,
+		ExecutionID:     r.ExecutionID,
+		CallID:          r.CallID,
+		SessionID:       r.SessionID,
+		CheckoutID:      r.CheckoutID,
+		Actor:           r.Actor,
+		View:            r.View,
+		Surface:         r.Surface,
+		RuntimeImageID:  r.RuntimeImageID,
+		StartedAt:       r.StartedAt,
+		CompletedAt:     r.CompletedAt,
+		CleanCompletion: r.CleanCompletion,
+		ExitCode:        r.ExitCode,
 	}
 }
 

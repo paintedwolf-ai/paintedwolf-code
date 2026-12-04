@@ -40,10 +40,12 @@ func (f *fakeRuntime) Execute(ctx context.Context, inv pythonruntime.Invocation)
 	return f.onExecute(ctx, inv)
 }
 
-func (*fakeRuntime) Info() pythonruntime.RuntimeInfo                { return pythonruntime.RuntimeInfo{} }
-func (*fakeRuntime) Manifest() *pythonruntime.ImageManifest         { return &pythonruntime.ImageManifest{ImageID: "test-img"} }
-func (*fakeRuntime) ImportAudit() *pythonruntime.ImportAuditReport  { return nil }
-func (*fakeRuntime) Close(context.Context) error                    { return nil }
+func (*fakeRuntime) Info() pythonruntime.RuntimeInfo { return pythonruntime.RuntimeInfo{} }
+func (*fakeRuntime) Manifest() *pythonruntime.ImageManifest {
+	return &pythonruntime.ImageManifest{ImageID: "test-img"}
+}
+func (*fakeRuntime) ImportAudit() *pythonruntime.ImportAuditReport { return nil }
+func (*fakeRuntime) Close(context.Context) error                   { return nil }
 
 type captureReceiptStore struct {
 	saved    []pythonevidence.PythonReceipt

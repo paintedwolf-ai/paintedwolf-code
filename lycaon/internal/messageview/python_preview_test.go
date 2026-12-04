@@ -132,6 +132,7 @@ func TestPythonOversizedPurposeIsBoundedAndRespectsLateRedaction(t *testing.T) {
 	t.Parallel()
 
 	t.Run("oversized unredacted purpose stays compact and agrees across running, settled, and restart", func(t *testing.T) {
+		t.Parallel()
 		longPurpose := "Analyze quarterly revenue trends " + strings.Repeat("details ", 700) // > 4096 bytes
 		args := map[string]any{
 			"code":    "print(1)",
@@ -183,6 +184,7 @@ func TestPythonOversizedPurposeIsBoundedAndRespectsLateRedaction(t *testing.T) {
 	})
 
 	t.Run("oversized purpose with late redaction falls back rather than showing unredacted prefix", func(t *testing.T) {
+		t.Parallel()
 		lateRedacted := "Process invoices " + strings.Repeat("x", 5000) + " " + secretmatch.RedactedMarker
 		args := map[string]any{
 			"script":  "invoices.py",
@@ -225,6 +227,7 @@ func TestPythonOversizedPurposeIsBoundedAndRespectsLateRedaction(t *testing.T) {
 	})
 
 	t.Run("single grapheme cluster with thousands of combining marks falls back and stays within InlineArgumentsBytes", func(t *testing.T) {
+		t.Parallel()
 		zalgo := "a" + strings.Repeat("\u0301", 5000) // 1 grapheme cluster, > 10 KB
 		args := map[string]any{
 			"code":    "print(1)",
