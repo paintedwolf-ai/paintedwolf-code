@@ -49,6 +49,9 @@ func (r *expansionRun) operated(ctx context.Context, part commandsurface.Paramet
 		}
 		return invalidValue(part.Span, part.Name+": "+message)
 	case "^", "^^", ",", ",,":
+		if containsSecretReferenceToken(value) {
+			return opaqueSecretError(part.Span, part.Name, "case")
+		}
 		size := caseSize(value, part.Operator)
 		if size > r.expander.limits.valueBytes {
 			return r.expander.limits.exceeded("variable_value_bytes", size, part.Span)
@@ -123,6 +126,9 @@ func (r *expansionRun) parameterState(part commandsurface.ParameterPart) (string
 		return job, set, nil
 	case VariableName(name):
 		value, set := r.scope.Variable(name)
+		if err := checkSecretLoadError(r.scope, part.Span); err != nil {
+			return "", false, err
+		}
 		return value, set, nil
 	}
 	value, err := parameterValue(r.scope, part)

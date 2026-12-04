@@ -816,6 +816,7 @@ CREATE TABLE IF NOT EXISTS managed_secrets (
     revoked_at TEXT CHECK (revoked_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]Z'),
     revoked_by TEXT CHECK (revoked_by IN ('person', 'agent')),
     revoked_by_person_id TEXT REFERENCES people(id),
+    variable TEXT NOT NULL DEFAULT '' CHECK (length(variable) <= 64),
     CHECK (
         (scope = 'chat' AND chat_session_id IS NOT NULL) OR
         (scope = 'project' AND chat_session_id IS NULL)
@@ -856,6 +857,14 @@ CREATE INDEX IF NOT EXISTS idx_managed_secrets_revoked_by_person
 CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_secrets_marked_operation
     ON managed_secrets(project_id, operation_id)
     WHERE created_by_session_id IS NULL;
+-- Variable names are reserved within their scope for the lifetime of the record
+-- (including revoked and expired records); cookie and token jars hold ''.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_secrets_variable_project
+    ON managed_secrets(project_id, variable)
+    WHERE scope = 'project' AND variable <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_secrets_variable_chat
+    ON managed_secrets(project_id, chat_session_id, variable)
+    WHERE scope = 'chat' AND variable <> '';
 
 -- A live jar has one identity per chat or project; revocation releases its name.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_cookie_jars_chat

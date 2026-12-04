@@ -118,6 +118,14 @@ func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(e.ports.SecretBindings) > 0 {
+		if err := vars.SeedSecrets(ctx, e.ports.SecretBindings); err != nil {
+			vars.Close()
+			return nil, nil, err
+		}
+	} else if e.ports.SecretBindingLoader != nil {
+		vars.SetSecretBindingLoader(e.ports.SecretBindingLoader)
+	}
 	state := &frameState{vars: vars, functions: map[string]declaredFunction{}, latch: latch, control: control, dispatch: e.ports.Dispatch, limits: &childLimits{}}
 	f := &frame{e: e, state: state, parent: e.ports.Invocation, unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}
 	if dir, ok := e.ports.Dispatch.(DirectoryFrame); ok {
@@ -257,6 +265,7 @@ func (f *frame) environment(ctx context.Context, prefix []assignment) ([]string,
 type assignment struct {
 	loc         commandsurface.SyntaxLocation
 	name, value string
+	unset       []UnsetExpansion
 	index       int64
 	hasIndex    bool
 	appendMode  bool

@@ -520,12 +520,12 @@ func TestWEATB09_A11_ReferenceHandlingAndProjectScoping(t *testing.T) {
 	}
 
 	// 3. Outside-sink slot detection (`SECRET_REFERENCE_OUTSIDE_SINK` invariant).
-	outsideUse := secretcap.ReferenceUseOutsideSlots(
+	_, outsideUse := secretcap.FirstReferencePathOutsideSlots(
 		map[string]any{"url": "https://example.invalid/?k=" + alphaSecret.Reference, "headers": []any{}},
 		[]string{"headers", "body"},
 	)
 	if !outsideUse.Complete {
-		t.Fatalf("ReferenceUseOutsideSlots failed to detect reference placed in url slot")
+		t.Fatalf("FirstReferencePathOutsideSlots failed to detect reference placed in url slot")
 	}
 
 	// 4. Values shorter than MinManagedSecretRunes are refused.

@@ -13757,6 +13757,8 @@ export interface components {
             /** @description True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it. */
             chat_deleted?: boolean;
             name: string;
+            /** @description Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars. */
+            variable?: string;
             purpose?: string;
             /** @enum {string} */
             scope: "chat" | "project";
@@ -14050,6 +14052,8 @@ export interface components {
         /** @description Stores a value a person entered in project settings. This is the one managed-secret path where a credential travels in a request body: every other path either generates the bytes host-side or slices them from a document the host already holds. The response carries only the capability. Ordinary reads never return the value; authenticated reveal is the sole disclosure path. */
         CreateManagedSecretRequest: {
             name: string;
+            /** @description Optional shell variable name. When omitted, derived deterministically from `name`. */
+            variable?: string;
             /** @description Required. A project-scoped capability outlives every chat, so the next chat can only tell what it is by reading this. */
             purpose: string;
             /** @description The credential. Never echoed back and never returned by an ordinary read. The field is named for what it holds so the host's own request-capture scrubber redacts it by name; renaming it would silently stop that. The floor is the length the screen can tell apart from ordinary text: below it the host refuses rather than mint a reference nothing would ever redact. */
