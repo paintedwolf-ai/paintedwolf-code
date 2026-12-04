@@ -1,7 +1,9 @@
 package commandsurface_test
 
 import (
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -13,7 +15,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-func evalSingleWordWithScratch(t *testing.T, wordSrc, scratchDir string) string {
+func evalFieldsWithEnv(t *testing.T, wordSrc string, env ...string) []string {
 	t.Helper()
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader("cmd "+wordSrc), "")
 	testutil.FailErr(t, "parse successor "+wordSrc, err)
@@ -22,10 +24,17 @@ func evalSingleWordWithScratch(t *testing.T, wordSrc, scratchDir string) string 
 		t.Fatalf("successor %q parsed into %d args, want 1", wordSrc, len(call.Args)-1)
 	}
 	cfg := &expand.Config{
-		Env: expand.ListEnviron("scratch=" + scratchDir),
+		Env:      expand.ListEnviron(env...),
+		ReadDir2: os.ReadDir,
 	}
 	fields, err := expand.Fields(cfg, call.Args[1])
 	testutil.FailErr(t, "expand successor "+wordSrc, err)
+	return fields
+}
+
+func evalSingleWordWithScratch(t *testing.T, wordSrc, scratchDir string) string {
+	t.Helper()
+	fields := evalFieldsWithEnv(t, wordSrc, "scratch="+scratchDir)
 	if len(fields) != 1 {
 		t.Fatalf("successor %q expanded to %q, want 1 field", wordSrc, fields)
 	}
@@ -35,7 +44,7 @@ func evalSingleWordWithScratch(t *testing.T, wordSrc, scratchDir string) string 
 func TestFindRetiredScratchOperandParityWithShippedLexer(t *testing.T) {
 	scratchDir := filepath.FromSlash("/state/scratch/chat-1")
 	// Every case here is valid in the shipped v1.0.2 argv lexer. We derive the
-	// expected match directly from argv.SplitSequence + projectroot.ScratchAddress
+	// expected match directly from argv.SplitSequence + projectroot.SessionAddress
 	// and verify that FindRetiredScratchOperand agrees and its successor
 	// evaluates to the exact same path.
 	lines := []string{
@@ -99,6 +108,98 @@ func TestFindRetiredScratchOperandParityWithShippedLexer(t *testing.T) {
 	}
 }
 
+func TestFindRetiredScratchOperandPreservesUnquotedGlobsAndQuotedWildcards(t *testing.T) {
+	scratchDir := globTree(t, "a.log", "b.log", "c.txt")
+
+	// Unquoted wildcard must stay unquoted in the successor so it expands to
+	// both matching files in scratch.
+	unquoted, ok := commandsurface.FindRetiredScratchOperand(map[string]any{"command": `cat @scratch/*.log`})
+	if !ok || unquoted.Word != `@scratch/*.log` || unquoted.Successor != `"$scratch"/*.log` {
+		t.Fatalf("unquoted glob = %+v, ok=%v; want Word=@scratch/*.log Successor=\"$scratch\"/*.log", unquoted, ok)
+	}
+	gotExpanded := evalFieldsWithEnv(t, unquoted.Successor, "scratch="+scratchDir)
+	wantExpanded := []string{filepath.Join(scratchDir, "a.log"), filepath.Join(scratchDir, "b.log")}
+	if !reflect.DeepEqual(gotExpanded, wantExpanded) {
+		t.Fatalf("unquoted successor %q expanded to %q, want %q", unquoted.Successor, gotExpanded, wantExpanded)
+	}
+
+	// Quoted literal wildcards must stay quoted in the successor so they do not
+	// expand against the matching files.
+	for _, tc := range []struct {
+		cmd      string
+		wantWord string
+		wantSucc string
+	}{
+		{`cat @scratch/'*.log'`, `@scratch/'*.log'`, `"$scratch"/'*.log'`},
+		{`cat @scratch/"*.log"`, `@scratch/"*.log"`, `"$scratch"/"*.log"`},
+		{`cat @scr'atch/*.log'`, `@scr'atch/*.log'`, `"$scratch"'/*.log'`},
+	} {
+		got, ok := commandsurface.FindRetiredScratchOperand(map[string]any{"command": tc.cmd})
+		if !ok || got.Word != tc.wantWord || got.Successor != tc.wantSucc {
+			t.Fatalf("%q = %+v, ok=%v; want Word=%q Successor=%q", tc.cmd, got, ok, tc.wantWord, tc.wantSucc)
+		}
+		gotFields := evalFieldsWithEnv(t, got.Successor, "scratch="+scratchDir)
+		wantLiteral := []string{filepath.Join(scratchDir, "*.log")}
+		if !reflect.DeepEqual(gotFields, wantLiteral) {
+			t.Fatalf("quoted successor %q expanded to %q, want literal %q", got.Successor, gotFields, wantLiteral)
+		}
+	}
+}
+
+func TestFindRetiredScratchOperandMixedDoubleQuotedDynamicSuffix(t *testing.T) {
+	scratchDir := t.TempDir()
+	target := filepath.Join(scratchDir, "prefix with space.txt")
+	testutil.FailErr(t, "seed spaced fixture", os.WriteFile(target, []byte("ok\n"), 0o600))
+
+	cases := []struct {
+		name     string
+		cmd      string
+		suffix   string
+		wantWord string
+		wantSucc string
+	}{
+		{
+			name:     "double-quoted dynamic suffix with space in value",
+			cmd:      `cat @scratch/"prefix${suffix}"`,
+			suffix:   " with space.txt",
+			wantWord: `@scratch/"prefix${suffix}"`,
+			wantSucc: `"$scratch"/"prefix${suffix}"`,
+		},
+		{
+			name:     "double-quoted dynamic suffix with literal space and param",
+			cmd:      `cat @scratch/"prefix ${suffix}"`,
+			suffix:   "with space.txt",
+			wantWord: `@scratch/"prefix ${suffix}"`,
+			wantSucc: `"$scratch"/"prefix ${suffix}"`,
+		},
+		{
+			name:     "double-quoted span across label and dynamic suffix",
+			cmd:      `cat @scr"atch/prefix ${suffix}"`,
+			suffix:   "with space.txt",
+			wantWord: `@scr"atch/prefix ${suffix}"`,
+			wantSucc: `"$scratch""/prefix ${suffix}"`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := commandsurface.FindRetiredScratchOperand(map[string]any{"command": tc.cmd})
+			if !ok || got.Word != tc.wantWord || got.Successor != tc.wantSucc {
+				t.Fatalf("%q = %+v, ok=%v; want Word=%q Successor=%q", tc.cmd, got, ok, tc.wantWord, tc.wantSucc)
+			}
+			gotFields := evalFieldsWithEnv(t, got.Successor, "scratch="+scratchDir, "suffix="+tc.suffix)
+			if !reflect.DeepEqual(gotFields, []string{target}) {
+				t.Fatalf("successor %q expanded to %q, want [%q]", got.Successor, gotFields, target)
+			}
+			data, err := os.ReadFile(gotFields[0])
+			testutil.FailErr(t, "read expanded target", err)
+			if string(data) != "ok\n" {
+				t.Fatalf("read %q = %q, want ok\\n", gotFields[0], string(data))
+			}
+		})
+	}
+}
+
 func TestFindRetiredScratchOperandMatchesEscapesRedirectsAndCompounds(t *testing.T) {
 	scratchDir := filepath.FromSlash("/state/scratch/chat-1")
 	cases := []struct {
@@ -116,10 +217,10 @@ func TestFindRetiredScratchOperandMatchesEscapesRedirectsAndCompounds(t *testing
 			wantPath: filepath.Join(scratchDir, "x"),
 		},
 		{
-			name:     "mixed quote with spaces",
+			name:     "mixed quote with escaped space",
 			args:     map[string]any{"command": `cat @scr"atch"/my\ file.txt`},
 			wantWord: `@scr"atch"/my\ file.txt`,
-			wantSucc: `"$scratch"/'my file.txt'`,
+			wantSucc: `"$scratch"/my\ file.txt`,
 			wantPath: filepath.Join(scratchDir, "my file.txt"),
 		},
 		{

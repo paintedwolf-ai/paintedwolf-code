@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -92,96 +91,128 @@ func matchRetiredScratchWord(source string, word *syntax.Word) (RetiredScratchOp
 	if !ok || !strings.HasPrefix(firstLit.Value, "@") {
 		return RetiredScratchOperand{}, false
 	}
-
-	decoded, dynamicOffset, hasDynamic := decodeWordPrefix(word)
-	if hasDynamic {
-		// Only match a word with dynamic expansions when the static prefix
-		// already completed `@scratch/`.
-		if !strings.Contains(decoded, "/") {
-			return RetiredScratchOperand{}, false
-		}
-		if area, _, ok := projectroot.SessionAddress(decoded); !ok || area != projectroot.VirtualScratchLabel {
-			return RetiredScratchOperand{}, false
-		}
-		raw := wordSource(source, word)
-		_, staticRel, _ := strings.Cut(decoded, "/")
-		tailStart := dynamicOffset
-		var rawDynamic string
-		if end := word.End().Offset(); tailStart <= end && end <= uint(len(source)) {
-			rawDynamic = source[tailStart:end]
-		}
-		return RetiredScratchOperand{
-			Word:      raw,
-			Successor: `"$scratch"/` + formatStaticSuffix(staticRel) + rawDynamic,
-		}, true
-	}
-
-	area, rel, ok := projectroot.SessionAddress(decoded)
-	if !ok || area != projectroot.VirtualScratchLabel {
+	suffix, ok := consumeScratchLabel(source, word)
+	if !ok {
 		return RetiredScratchOperand{}, false
 	}
-	raw := wordSource(source, word)
-	if !strings.Contains(decoded, "/") {
-		return RetiredScratchOperand{
-			Word:      raw,
-			Successor: `"$scratch"`,
-		}, true
-	}
 	return RetiredScratchOperand{
-		Word:      raw,
-		Successor: `"$scratch"/` + formatStaticSuffix(rel),
+		Word:      wordSource(source, word),
+		Successor: `"$scratch"` + suffix,
 	}, true
 }
 
-// decodeWordPrefix decodes static literal, single-quoted, and double-quoted
-// word segments in lexical order, stopping before the first dynamic expansion.
-func decodeWordPrefix(word *syntax.Word) (decoded string, dynamicOffset uint, hasDynamic bool) {
-	var b strings.Builder
+// consumeScratchLabel verifies that word decodes to `@scratch` (any case)
+// alone or followed by `/`, and returns the exact lexical suffix starting at
+// that `/` (preserving quoting, unquoted wildcards, and dynamic expansions
+// without duplicating any segment).
+func consumeScratchLabel(source string, word *syntax.Word) (string, bool) {
+	const target = "@" + projectroot.VirtualScratchLabel
+	wordEnd := word.End().Offset()
+	if wordEnd > uint(len(source)) {
+		return "", false
+	}
+	matched := 0
 	for _, part := range word.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			expand.RemoveQuotes(p.Value, expand.UnquotedText, func(piece string, _ bool) {
-				b.WriteString(piece)
-			})
+			start := p.Pos().Offset()
+			val := p.Value
+			for i := 0; i < len(val); {
+				charStart := i
+				c := val[i]
+				if c == '\\' && i+1 < len(val) {
+					if val[i+1] == '\n' {
+						i += 2
+						continue
+					}
+					c = val[i+1]
+					i += 2
+				} else {
+					i++
+				}
+				if matched < len(target) {
+					if asciiLower(c) != target[matched] {
+						return "", false
+					}
+					matched++
+					continue
+				}
+				if c != '/' {
+					return "", false
+				}
+				return source[start+uint(charStart) : wordEnd], true
+			}
 		case *syntax.SglQuoted:
-			b.WriteString(p.Value)
+			// Opening single quote sits at p.Pos().Offset(); content starts at +1.
+			contentStart := p.Pos().Offset() + 1
+			val := p.Value
+			for i := 0; i < len(val); i++ {
+				c := val[i]
+				if matched < len(target) {
+					if asciiLower(c) != target[matched] {
+						return "", false
+					}
+					matched++
+					continue
+				}
+				if c != '/' {
+					return "", false
+				}
+				return "'" + source[contentStart+uint(i):wordEnd], true
+			}
 		case *syntax.DblQuoted:
 			for _, inner := range p.Parts {
 				lit, ok := inner.(*syntax.Lit)
 				if !ok {
-					return b.String(), p.Pos().Offset(), true
+					return "", false
 				}
-				expand.RemoveQuotes(lit.Value, expand.DoubleQuotedText, func(piece string, _ bool) {
-					b.WriteString(piece)
-				})
+				start := lit.Pos().Offset()
+				val := lit.Value
+				for i := 0; i < len(val); {
+					charStart := i
+					c := val[i]
+					if c == '\\' && i+1 < len(val) && isDoubleQuoteEscapable(val[i+1]) {
+						if val[i+1] == '\n' {
+							i += 2
+							continue
+						}
+						c = val[i+1]
+						i += 2
+					} else {
+						i++
+					}
+					if matched < len(target) {
+						if asciiLower(c) != target[matched] {
+							return "", false
+						}
+						matched++
+						continue
+					}
+					if c != '/' {
+						return "", false
+					}
+					return `"` + source[start+uint(charStart):wordEnd], true
+				}
 			}
 		default:
-			return b.String(), part.Pos().Offset(), true
+			return "", false
 		}
 	}
-	return b.String(), 0, false
+	if matched == len(target) {
+		return "", true
+	}
+	return "", false
 }
 
-// formatStaticSuffix keeps safe path characters unquoted (matching `"$scratch"/notes.txt`)
-// and single-quotes any path containing whitespace or shell metacharacters so
-// the successor still addresses the exact same item.
-func formatStaticSuffix(rel string) string {
-	if rel == "" || isSafeUnquotedSuffix(rel) {
-		return rel
+func asciiLower(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + ('a' - 'A')
 	}
-	return "'" + strings.ReplaceAll(rel, "'", `'\''`) + "'"
+	return c
 }
 
-func isSafeUnquotedSuffix(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-			c == '/' || c == '.' || c == '_' || c == '-' || c == ':' || c == '+' || c == ',' || c == '@' {
-			continue
-		}
-		return false
-	}
-	return true
+func isDoubleQuoteEscapable(c byte) bool {
+	return c == '"' || c == '\\' || c == '$' || c == '`' || c == '\n'
 }
 
 func wordSource(source string, word *syntax.Word) string {
