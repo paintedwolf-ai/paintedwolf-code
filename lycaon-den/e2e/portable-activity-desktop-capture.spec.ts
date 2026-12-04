@@ -241,7 +241,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   const pyRows = liveChatStage(page).locator('[data-tool="python"]');
   await expect(pyRows).toHaveCount(2);
   await expect(pyRows.nth(0)).toContainText("Update the renderer");
-  await expect(pyRows.nth(0)).toHaveAttribute("data-status", "completed");
+  await expect(pyRows.nth(0)).toHaveAttribute("data-status", "done");
   await expect(pyRows.nth(1)).toContainText("Check invoice pagination");
   await expect(pyRows.nth(1)).toHaveAttribute("data-status", "error");
   await snap("02-settled-chat.png");
@@ -265,7 +265,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   const pyAfter = liveChatStage(page).locator('[data-tool="python"]');
   await expect(pyAfter).toHaveCount(2);
   await expect(pyAfter.nth(0)).toContainText("Update the renderer");
-  await expect(pyAfter.nth(0)).toHaveAttribute("data-status", "completed");
+  await expect(pyAfter.nth(0)).toHaveAttribute("data-status", "done");
   await expect(pyAfter.nth(1)).toContainText("Check invoice pagination");
   await expect(pyAfter.nth(1)).toHaveAttribute("data-status", "error");
   await snap("04-after-restart.png");
