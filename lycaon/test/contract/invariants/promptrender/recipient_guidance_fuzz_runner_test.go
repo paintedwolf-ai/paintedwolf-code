@@ -966,9 +966,22 @@ func runOARTwoTurnFuzzCheck(
 			data["native_operation"] = natOp
 			invoked = "command"
 		}
+		if code == "HTTP_REQUEST_FAILED" {
+			delete(data, "redirect_secret_references")
+			switch {
+			case oarproducers.NativeHTTPAvailable(auth):
+				invoked = "command"
+			case slices.Contains(auth.Offered, "python"):
+				invoked = "python"
+				data["python_guest"] = true
+				data["python_http_request"] = true
+			default:
+				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+			}
+		}
 		stepObs.Clear()
 		argVal := slices.Contains(rule.RequiresFacts, "paintedwolf.arg_validation_errors")
-		rErr := bp.RejectObservation(cctx, invoked, prof, nil, &toolrejection.ToolReject{
+		rErr := oarproducers.RejectObservation(cctx, bp, invoked, prof, "sess-oar-fuzz", nil, &toolrejection.ToolReject{
 			Code: code, Data: data, ArgumentValidation: argVal,
 		})
 		if rErr == nil {
