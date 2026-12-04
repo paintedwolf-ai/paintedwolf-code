@@ -2,6 +2,7 @@ package promptloop_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -138,8 +139,8 @@ func TestRepeatedInvalidCommandBoundsDispatchAndReturnsTypedFailure(t *testing.T
 	if client.calls != promptloop.RepeatedInvalidRecoveryThreshold {
 		t.Fatalf("model dispatches = %d, want %d (1 initial + 1 correction)", client.calls, promptloop.RepeatedInvalidRecoveryThreshold)
 	}
-	repeatErr, ok := promptloop.AsRepeatedInvalidToolCallError(err)
-	if !ok {
+	var repeatErr *promptloop.RepeatedInvalidToolCallError
+	if !errors.As(err, &repeatErr) || repeatErr == nil {
 		t.Fatalf("err = %T (%v), want *RepeatedInvalidToolCallError", err, err)
 	}
 	if !repeatErr.Recoverable() || repeatErr.Tool != "command" || repeatErr.Code != "TOOL_ARGS_INVALID" || repeatErr.ResponseCount != 2 {
@@ -347,7 +348,8 @@ func TestRepeatedInvalidRecoveryIsolatesSimultaneousSessionsWithSharedCallID(t *
 		}}
 		_, _, _, err := runRecoveryLoop(t, reg, client)
 		if expectRepeat {
-			if _, ok := promptloop.AsRepeatedInvalidToolCallError(err); !ok {
+			var repeatErr *promptloop.RepeatedInvalidToolCallError
+			if !errors.As(err, &repeatErr) || repeatErr == nil {
 				errCh <- fmt.Errorf("expected RepeatedInvalidToolCallError, got %T (%v)", err, err)
 				return
 			}
@@ -377,8 +379,8 @@ func TestRepeatedInvalidRecoveryFingerprintIsBoundedDigest(t *testing.T) {
 		},
 	}}
 	_, _, _, err := runRecoveryLoop(t, reg, client)
-	repeatErr, ok := promptloop.AsRepeatedInvalidToolCallError(err)
-	if !ok {
+	var repeatErr *promptloop.RepeatedInvalidToolCallError
+	if !errors.As(err, &repeatErr) || repeatErr == nil {
 		t.Fatalf("err = %T (%v), want *RepeatedInvalidToolCallError", err, err)
 	}
 	if len(repeatErr.ArgsFingerprint) != 16 {

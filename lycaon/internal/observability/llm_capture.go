@@ -313,11 +313,6 @@ func boundedRouteMetadata(raw string) string {
 	return runeclamp.Clamp(clean, maxRouteMetadataRunes)
 }
 
-// SummarizeLLMCompletion builds a debug snapshot from visible completion output.
-func SummarizeLLMCompletion(content string, toolCalls []api.ToolCall) *LLMCompletionCapture {
-	return SummarizeLLMCompletionForTools(content, toolCalls, nil, nil)
-}
-
 // SummarizeLLMCompletionForTools builds a debug snapshot and records bounded
 // tool-call argument diagnostics only when needed for diagnosis.
 func SummarizeLLMCompletionForTools(content string, toolCalls []api.ToolCall, toolMetas []LLMToolCapture, toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic) *LLMCompletionCapture {
