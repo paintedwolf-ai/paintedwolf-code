@@ -283,7 +283,9 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
-	bound.attached = func() error { return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs)) }
+	bound.attached = func() error {
+		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
+	}
 	bound.admitRead = func(actual string) error {
 		if err := ctx.Err(); err != nil {
 			return err

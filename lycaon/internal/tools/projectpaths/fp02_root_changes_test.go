@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -25,7 +26,7 @@ func TestFP02MoveRootStaleAbsCommandVsFieldReject(t *testing.T) {
 	scratchDir := t.TempDir()
 
 	if err := os.WriteFile(filepath.Join(newDir, "config.json"), []byte(`{"ok":true}`), 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	const projectID = "proj-fp02-move"
