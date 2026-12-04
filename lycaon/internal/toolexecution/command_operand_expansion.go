@@ -30,8 +30,8 @@ func (e *Boundary) expandCommandOperands(
 	if tool != "command" && tool != "verify" && tool != "terminal_open" {
 		return args, nil
 	}
-	if retired, ok := commandsurface.FindRetiredScratchOperand(args); ok {
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, retiredScratchReject(retired))
+	if err := e.rejectRetiredScratchOperands(ctx, tool, profileID, args); err != nil {
+		return nil, err
 	}
 	if err := e.rejectRetiredFolderVariables(ctx, tool, profileID, args, *tc); err != nil {
 		return nil, err
@@ -42,6 +42,22 @@ func (e *Boundary) expandCommandOperands(
 		return e.expandPlanOperands(ctx, tool, profileID, args, plan, tc)
 	}
 	return args, nil
+}
+
+// rejectRetiredScratchOperands refuses retired unquoted @scratch operands in
+// command, verify, and terminal_open before any native or external execution.
+func (e *Boundary) rejectRetiredScratchOperands(
+	ctx context.Context,
+	tool, profileID string,
+	args map[string]any,
+) error {
+	if tool != "command" && tool != "verify" && tool != "terminal_open" {
+		return nil
+	}
+	if retired, ok := commandsurface.FindRetiredScratchOperand(args); ok {
+		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, retiredScratchReject(retired))
+	}
+	return nil
 }
 
 // rejectRetiredFolderVariables refuses a command, verify, or terminal_open

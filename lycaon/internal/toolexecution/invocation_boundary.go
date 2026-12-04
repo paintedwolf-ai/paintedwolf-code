@@ -38,6 +38,11 @@ func (e *Executor) applyPreInvokeBoundary(
 		return nil, tc, false, err
 	}
 	applyHostResourceResolution(&tc, hostResourceResolution)
+	// Refuse retired unquoted @scratch operands before package preflight,
+	// worker branch claims, native-operation dispatch, approval, or any effect.
+	if err := e.Boundary.rejectRetiredScratchOperands(ctx, tool, profileID, args); err != nil {
+		return nil, tc, false, err
+	}
 	// Refuse programs that expand a folder variable retired in this engine run
 	// before package preflight, worker branch claims, approval, or any effect.
 	if err := e.Boundary.rejectRetiredFolderVariables(ctx, tool, profileID, args, tc); err != nil {
