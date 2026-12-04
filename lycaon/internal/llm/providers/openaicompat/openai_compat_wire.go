@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
 	openai "github.com/sashabaranov/go-openai"
@@ -461,7 +462,7 @@ func mapChatCompletionWire(resp *chatCompletionResponseWire) *modelcall.Completi
 	}
 	lengthCapped := choice.FinishReason == openai.FinishReasonLength
 	if len(msg.ToolCalls) > 0 {
-		out.ToolArgsDiagnostics = make(map[string]api.ToolCallArgsDiagnostic, len(msg.ToolCalls))
+		out.ToolArgsDiagnostics = make(map[string]toolcontract.ToolCallArgsDiagnostic, len(msg.ToolCalls))
 	}
 	for _, tc := range msg.ToolCalls {
 		call, diag := toolCallFromWireWithDiag(tc, lengthCapped)
@@ -485,7 +486,7 @@ func toolCallFromWire(tc toolCallWire, lengthCapped bool) api.ToolCall {
 	return call
 }
 
-func toolCallFromWireWithDiag(tc toolCallWire, lengthCapped bool) (api.ToolCall, api.ToolCallArgsDiagnostic) {
+func toolCallFromWireWithDiag(tc toolCallWire, lengthCapped bool) (api.ToolCall, toolcontract.ToolCallArgsDiagnostic) {
 	raw := tc.Function.Arguments
 	args, truncated, malformed, outcome := providerwire.DecodeToolCallArguments(raw, lengthCapped, true)
 	out := api.ToolCall{
@@ -500,7 +501,7 @@ func toolCallFromWireWithDiag(tc toolCallWire, lengthCapped bool) (api.ToolCall,
 	if truncated {
 		out.SetTruncatedArgsBytes(len(raw))
 	}
-	diag := api.ToolCallArgsDiagnostic{
+	diag := toolcontract.ToolCallArgsDiagnostic{
 		RawBytes:     len(raw),
 		ParseOutcome: outcome,
 		RawDigest:    providerwire.RawArgumentsDigest(raw),

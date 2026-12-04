@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -50,7 +51,7 @@ func TestArgumentDecoderBoundaryDistinctions(t *testing.T) {
 	}
 }
 
-func assertDecodedCall(t *testing.T, surface string, got api.ToolCall, diag api.ToolCallArgsDiagnostic, raw string, wantMalformed, wantTruncated, wantNilArgs bool, wantOutcome string) {
+func assertDecodedCall(t *testing.T, surface string, got api.ToolCall, diag toolcontract.ToolCallArgsDiagnostic, raw string, wantMalformed, wantTruncated, wantNilArgs bool, wantOutcome string) {
 	t.Helper()
 	if got.ArgsMalformed != wantMalformed {
 		t.Fatalf("%s: ArgsMalformed = %t, want %t", surface, got.ArgsMalformed, wantMalformed)

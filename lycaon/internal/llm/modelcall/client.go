@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -177,7 +178,7 @@ type StreamChunk struct {
 	// ReasoningDetails carries terminal structured reasoning blocks.
 	ReasoningDetails    []json.RawMessage
 	ToolCalls           []api.ToolCall
-	ToolArgsDiagnostics map[string]api.ToolCallArgsDiagnostic `json:"-" yaml:"-"`
+	ToolArgsDiagnostics map[string]toolcontract.ToolCallArgsDiagnostic `json:"-" yaml:"-"`
 	Usage               TokenUsage
 	AttemptUsage        *TokenUsage `json:"-" yaml:"-"`
 	FinishReason        string      `json:"-" yaml:"-"`
@@ -205,7 +206,7 @@ type Completion struct {
 	// ReasoningDetails preserves structured reasoning bytes.
 	ReasoningDetails    []json.RawMessage
 	ToolCalls           []api.ToolCall
-	ToolArgsDiagnostics map[string]api.ToolCallArgsDiagnostic `json:"-" yaml:"-"`
+	ToolArgsDiagnostics map[string]toolcontract.ToolCallArgsDiagnostic `json:"-" yaml:"-"`
 	Usage               TokenUsage
 	// A nil AttemptUsage uses Usage; an empty value means unreported.
 	AttemptUsage  *TokenUsage `json:"-" yaml:"-"`
