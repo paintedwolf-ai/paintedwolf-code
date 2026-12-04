@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
@@ -81,14 +82,10 @@ func TestRejectedRulesAcrossTwoTurnRecipients(t *testing.T) {
 // Exercise the worker refusal delivery boundary with only Python available on its next request.
 func TestPythonOnlyWorkerReceivesHTTPFailure(t *testing.T) {
 	env, err := loadFuzzEnvOnce()
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "load worker guidance fixture", err)
 	bundle := env.overlays[0]
 	schemas, err := extpacks.LoadEffectiveRegistrySchemas(bundle.overlay.Catalog)
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "load effective registry schemas", err)
 	reach := toolreach.Offered([]string{"python"}).WithSchemas(map[string]map[string]any{"python": schemas.Tools["python"].Schema})
 	ctx := curationctx.WithSession(toolreach.WithRequest(t.Context(), reach), curationctx.Session{
 		SessionID: "worker", ParentSessionID: "coordinator", Surface: "worker", Mode: string(api.SessionModeAgent), Posture: string(api.SessionPostureBuild),
