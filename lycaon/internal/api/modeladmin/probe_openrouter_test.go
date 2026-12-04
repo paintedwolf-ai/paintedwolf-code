@@ -131,10 +131,10 @@ func (s *openRouterStub) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type openRouterTestHarness struct {
-	dir        string
-	router     chi.Router
-	service    *llm.Service
-	logBuf     *bytes.Buffer
+	dir         string
+	router      chi.Router
+	service     *llm.Service
+	logBuf      *bytes.Buffer
 	catalogPath string
 	vaultPath   string
 }

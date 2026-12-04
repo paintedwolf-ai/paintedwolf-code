@@ -163,7 +163,7 @@ type StreamChunk struct {
 	// ResetReasoning drops failed-attempt output before an internal retry.
 	ResetReasoning bool `json:"-" yaml:"-"`
 	// Scripted marks a host-supplied fixture response, never a provider claim.
-	Scripted   bool
+	Scripted      bool
 	Content       string
 	ProviderID    string
 	Model         string
@@ -179,9 +179,9 @@ type StreamChunk struct {
 	ToolCalls           []api.ToolCall
 	ToolArgsDiagnostics map[string]api.ToolCallArgsDiagnostic `json:"-" yaml:"-"`
 	Usage               TokenUsage
-	AttemptUsage     *TokenUsage `json:"-" yaml:"-"`
-	FinishReason     string      `json:"-" yaml:"-"`
-	Done             bool
+	AttemptUsage        *TokenUsage `json:"-" yaml:"-"`
+	FinishReason        string      `json:"-" yaml:"-"`
+	Done                bool
 	// Progress marks an intermediate tool-call snapshot (args may be partial).
 	Progress bool
 	// Err is set on the terminal chunk when the provider stream failed.
@@ -208,7 +208,7 @@ type Completion struct {
 	ToolArgsDiagnostics map[string]api.ToolCallArgsDiagnostic `json:"-" yaml:"-"`
 	Usage               TokenUsage
 	// A nil AttemptUsage uses Usage; an empty value means unreported.
-	AttemptUsage *TokenUsage `json:"-" yaml:"-"`
+	AttemptUsage  *TokenUsage `json:"-" yaml:"-"`
 	ProviderID    string
 	Model         string
 	RouteProvider string `json:"-" yaml:"-"`

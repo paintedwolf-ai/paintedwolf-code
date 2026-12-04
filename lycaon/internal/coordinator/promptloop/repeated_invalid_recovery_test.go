@@ -360,9 +360,7 @@ func TestRepeatedInvalidRecoveryIsolatesSimultaneousSessionsWithSharedCallID(t *
 	go runOne("1111111111111111", "1111111111111111", true)
 	go runOne("2222222222222222", "3333333333333333", false)
 	for range 2 {
-		if err := <-errCh; err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "run concurrent recovery session", <-errCh)
 	}
 }
 
