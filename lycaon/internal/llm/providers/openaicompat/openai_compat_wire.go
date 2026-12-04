@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -98,7 +99,9 @@ type Request struct {
 }
 
 type chatCompletionResponseWire struct {
-	Choices []struct {
+	ID       string `json:"id,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Choices  []struct {
 		Message struct {
 			Role             string            `json:"role"`
 			Content          string            `json:"content"`
@@ -108,12 +111,16 @@ type chatCompletionResponseWire struct {
 			ToolCalls        []toolCallWire    `json:"tool_calls"`
 		} `json:"message"`
 		FinishReason openai.FinishReason `json:"finish_reason"`
+		Error        json.RawMessage     `json:"error,omitempty"`
 	} `json:"choices"`
-	Usage *Usage `json:"usage"`
+	Usage *Usage          `json:"usage"`
+	Error json.RawMessage `json:"error,omitempty"`
 }
 
 type chatCompletionStreamChunkWire struct {
-	Choices []struct {
+	ID       string `json:"id,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Choices  []struct {
 		Delta struct {
 			Content          string                 `json:"content"`
 			Reasoning        string                 `json:"reasoning"`
@@ -122,10 +129,56 @@ type chatCompletionStreamChunkWire struct {
 			ToolCalls        []toolCallWire         `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason openai.FinishReason `json:"finish_reason"`
+		Error        json.RawMessage     `json:"error,omitempty"`
 	} `json:"choices"`
 	Usage *Usage `json:"usage,omitempty"`
 	// Error is set when the provider fails after the stream has started.
 	Error json.RawMessage `json:"error,omitempty"`
+}
+
+func (r *chatCompletionResponseWire) envelopeError() (*providerretry.ProviderStreamError, string) {
+	if r == nil {
+		return nil, ""
+	}
+	var choiceErr json.RawMessage
+	var finishReason openai.FinishReason
+	if len(r.Choices) > 0 {
+		choiceErr = r.Choices[0].Error
+		finishReason = r.Choices[0].FinishReason
+	}
+	return responseEnvelopeError(r.Error, choiceErr, finishReason), strings.TrimSpace(string(finishReason))
+}
+
+func (c *chatCompletionStreamChunkWire) envelopeError() (*providerretry.ProviderStreamError, string) {
+	if c == nil {
+		return nil, ""
+	}
+	var choiceErr json.RawMessage
+	var finishReason openai.FinishReason
+	if len(c.Choices) > 0 {
+		choiceErr = c.Choices[0].Error
+		finishReason = c.Choices[0].FinishReason
+	}
+	return responseEnvelopeError(c.Error, choiceErr, finishReason), strings.TrimSpace(string(finishReason))
+}
+
+// responseEnvelopeError enforces one precedence rule across JSON completions
+// and SSE chunks: top-level error, then selected choice error, then an explicit
+// error finish_reason without details.
+func responseEnvelopeError(topError, choiceError json.RawMessage, finishReason openai.FinishReason) *providerretry.ProviderStreamError {
+	if err := providerretry.StreamError(topError); err != nil {
+		return err
+	}
+	if err := providerretry.StreamError(choiceError); err != nil {
+		return err
+	}
+	if strings.EqualFold(strings.TrimSpace(string(finishReason)), "error") {
+		return &providerretry.ProviderStreamError{
+			Code:    "error",
+			Message: "provider finished with error",
+		}
+	}
+	return nil
 }
 
 // toolChoiceNone keeps tool definitions while forbidding a call.
@@ -378,6 +431,19 @@ func promptCacheBreakpointParts(content any, marker providerprofile.PromptCacheM
 	return parts, true
 }
 
+const maxRouteMetaBytes = 128
+
+func boundedRouteField(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if len(trimmed) > maxRouteMetaBytes {
+		trimmed = trimmed[:maxRouteMetaBytes]
+	}
+	return trimmed
+}
+
 func mapChatCompletionWire(resp *chatCompletionResponseWire) *modelcall.Completion {
 	if resp == nil || len(resp.Choices) == 0 {
 		return nil
@@ -390,10 +456,19 @@ func mapChatCompletionWire(resp *chatCompletionResponseWire) *modelcall.Completi
 		ReasoningDetails: msg.ReasoningDetails,
 		Usage:            NormalizeUsage(resp.Usage),
 		FinishReason:     strings.TrimSpace(string(choice.FinishReason)),
+		RouteProvider:    boundedRouteField(resp.Provider),
+		GenerationID:     boundedRouteField(resp.ID),
 	}
 	lengthCapped := choice.FinishReason == openai.FinishReasonLength
+	if len(msg.ToolCalls) > 0 {
+		out.ToolArgsDiagnostics = make(map[string]api.ToolCallArgsDiagnostic, len(msg.ToolCalls))
+	}
 	for _, tc := range msg.ToolCalls {
-		out.ToolCalls = append(out.ToolCalls, toolCallFromWire(tc, lengthCapped))
+		call, diag := toolCallFromWireWithDiag(tc, lengthCapped)
+		out.ToolCalls = append(out.ToolCalls, call)
+		if call.ID != "" {
+			out.ToolArgsDiagnostics[call.ID] = diag
+		}
 	}
 	return out
 }
@@ -406,18 +481,13 @@ func reasoningWireText(reasoning, reasoningContent string) string {
 }
 
 func toolCallFromWire(tc toolCallWire, lengthCapped bool) api.ToolCall {
-	var args map[string]any
-	var truncated, malformed bool
-	if raw := tc.Function.Arguments; raw != "" {
-		if err := json.Unmarshal([]byte(raw), &args); err != nil {
-			// The finish reason distinguishes truncation from malformed JSON.
-			if lengthCapped {
-				truncated = true
-			} else {
-				malformed = true
-			}
-		}
-	}
+	call, _ := toolCallFromWireWithDiag(tc, lengthCapped)
+	return call
+}
+
+func toolCallFromWireWithDiag(tc toolCallWire, lengthCapped bool) (api.ToolCall, api.ToolCallArgsDiagnostic) {
+	raw := tc.Function.Arguments
+	args, truncated, malformed, outcome := providerwire.DecodeToolCallArguments(raw, lengthCapped, true)
 	out := api.ToolCall{
 		ID:            providerwire.NewToolCallID(),
 		WireID:        tc.ID,
@@ -428,9 +498,14 @@ func toolCallFromWire(tc toolCallWire, lengthCapped bool) api.ToolCall {
 		ExtraContent:  providerwire.CloneMetadata(tc.ExtraContent),
 	}
 	if truncated {
-		out.SetTruncatedArgsBytes(len(tc.Function.Arguments))
+		out.SetTruncatedArgsBytes(len(raw))
 	}
-	return out
+	diag := api.ToolCallArgsDiagnostic{
+		RawBytes:     len(raw),
+		ParseOutcome: outcome,
+		RawDigest:    providerwire.RawArgumentsDigest(raw),
+	}
+	return out, diag
 }
 
 func imageURLPart(mime, base64Data string) ContentPart {
