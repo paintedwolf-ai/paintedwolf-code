@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -131,7 +132,7 @@ func buildValidatedReadOnlyAlternative(ctx context.Context, surface ProgramSurfa
 	if !candidateTargetsReadable(ctx, candidateBound.Invocation(), candidateReview, tc) {
 		return "", ""
 	}
-	return toolreach.QuoteProgram(freshArgv), nextAction
+	return toolreach.QuoteProgramWithFolders(freshArgv, projectpaths.FolderVariables(tc)), nextAction
 }
 
 func candidateTargetsReadable(ctx context.Context, inv toolcontract.OperationInvocation, review commandprogram.ArgvReview, tc tools.ToolContext) bool {

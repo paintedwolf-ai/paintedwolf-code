@@ -46,9 +46,9 @@ func TestCommandDirDisplayUsesSessionFolderSpellings(t *testing.T) {
 		{"session folder", filepath.Join(app, "src"), "src"},
 		{"session folder itself", app, "."},
 		{"other attached folder", filepath.Join(lib, "pkg"), "@lib/pkg"},
-		{"scratch area", filepath.Join(scratch, "build"), "@scratch/build"},
-		{"scratch area itself", scratch, "@scratch"},
-		{"output area", filepath.Join(output, "report"), "@output/report"},
+		{"scratch area", filepath.Join(scratch, "build"), "$scratch/build"},
+		{"scratch area itself", scratch, "$scratch"},
+		{"output area", filepath.Join(output, "report"), "$output/report"},
 		{"outside every folder", outside, outside},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

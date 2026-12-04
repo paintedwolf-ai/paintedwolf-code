@@ -504,7 +504,11 @@ func commandCwdInScratch(ctx context.Context, tctx tools.ToolContext, cwdArg str
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}
-	return res.Abs, res.DisplayPath, nil
+	display = "$" + projectroot.VirtualScratchLabel
+	if res.ScopeRel != "" {
+		display += "/" + res.ScopeRel
+	}
+	return res.Abs, display, nil
 }
 
 // resolveSessionArea answers virtual and absolute names under the current

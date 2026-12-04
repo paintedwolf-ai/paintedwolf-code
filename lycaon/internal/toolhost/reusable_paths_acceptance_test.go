@@ -1,0 +1,197 @@
+package toolhost
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+func setupMultiFolderReusableFixture(t *testing.T) (f *programtest.Fixture, apiDir, otherDir string, folders map[string]string) {
+	t.Helper()
+	f = newOutputDeliveryFixture(t)
+	apiDir = fspath.CanonicalPath(t.TempDir())
+	otherDir = fspath.CanonicalPath(t.TempDir())
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Source.Roots = []projectroot.RootRef{
+			{ID: "app", Label: "app", Variable: "app", Path: f.Dir, IsPrimary: true},
+			{ID: "api", Label: "api", Variable: "api", Path: apiDir},
+			{ID: "other", Label: "other", Variable: "other", Path: otherDir},
+		}
+		tc.Source.ActiveRootID = "app"
+	}
+	folders = map[string]string{
+		"app":     f.Dir,
+		"api":     apiDir,
+		"other":   otherDir,
+		"scratch": f.ScratchDir,
+		"output":  f.OutputDir,
+	}
+	return f, apiDir, otherDir, folders
+}
+
+func runCommandWithCwd(t *testing.T, f *programtest.Fixture, cmd, cwd string) string {
+	t.Helper()
+	args := map[string]any{"command": cmd}
+	if cwd != "" {
+		args["cwd"] = cwd
+	}
+	raw, err := f.Invoke(t, t.Context(), "command", args, func(ctx context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+		return f.Runtime.Run(ctx, "command", a, tc)
+	})
+	testutil.FailErr(t, "run command "+cmd, err)
+	return raw
+}
+
+// FP03 acceptance case 1:
+// Take a host-built replacement program from toolreach that targets scratch and
+// another folder (including a relative part with spaces, $, ", \, and backticks),
+// and run it unchanged from another folder — both natively and through an
+// external interpreter.
+func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testing.T) {
+	f, apiDir, _, folders := setupMultiFolderReusableFixture(t)
+
+	scratchSub := filepath.Join(f.ScratchDir, "dir space")
+	testutil.FailErr(t, "mkdir scratch sub", os.MkdirAll(scratchSub, 0o700))
+	scratchFile := filepath.Join(scratchSub, `my $file "q" \ `+"`tick`"+`.txt`)
+	testutil.FailErr(t, "write scratch file", os.WriteFile(scratchFile, []byte("from-scratch\n"), 0o600))
+
+	apiSub := filepath.Join(apiDir, "sub dir")
+	testutil.FailErr(t, "mkdir api sub", os.MkdirAll(apiSub, 0o700))
+	apiFile := filepath.Join(apiSub, `doc $val "x" \ `+"`y`"+`.txt`)
+	testutil.FailErr(t, "write api file", os.WriteFile(apiFile, []byte("from-api\n"), 0o600))
+
+	// Native replacement program built by toolreach.
+	nativeProg := toolreach.QuoteProgramWithFolders([]string{"cat", scratchFile, apiFile}, folders)
+	if strings.Contains(nativeProg, "@") {
+		t.Fatalf("native replacement program contains @ address: %s", nativeProg)
+	}
+	if !strings.Contains(nativeProg, `"$scratch/`) || !strings.Contains(nativeProg, `"$api/`) {
+		t.Fatalf("native replacement program missing $scratch/$api words: %s", nativeProg)
+	}
+	nativeOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, nativeProg, "$other"))
+	if nativeOut.Status != 0 || nativeOut.Stdout != "from-scratch\nfrom-api\n" {
+		t.Fatalf("native replacement from $other = status %d stdout %q stderr %q", nativeOut.Status, nativeOut.Stdout, nativeOut.Stderr)
+	}
+
+	// External interpreter program built by toolreach.
+	extProg := toolreach.QuoteProgramWithFolders([]string{"sh", "-c", `cat "$1" "$2"`, "_", scratchFile, apiFile}, folders)
+	if strings.Contains(extProg, "@") {
+		t.Fatalf("external replacement program contains @ address: %s", extProg)
+	}
+	if !strings.Contains(extProg, `"$scratch/`) || !strings.Contains(extProg, `"$api/`) {
+		t.Fatalf("external replacement program missing $scratch/$api words: %s", extProg)
+	}
+	extOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, extProg, "$other"))
+	if extOut.Status != 0 || extOut.Stdout != "from-scratch\nfrom-api\n" {
+		t.Fatalf("external replacement from $other = status %d stdout %q stderr %q", extOut.Status, extOut.Stdout, extOut.Stderr)
+	}
+}
+
+// FP03 acceptance case 2:
+// Read a saved output copy named in a command result from a later command
+// running in another folder using the exact printed word unchanged.
+func TestFP03SavedOutputWordOpensFromAnotherFolder(t *testing.T) {
+	f, _, _, _ := setupMultiFolderReusableFixture(t)
+	prevCtx := f.Context
+	f.Context = func(dir string, tc *tools.ToolContext) {
+		prevCtx(dir, tc)
+		tc.Host.ModelContextWindow = 16000 // 12 KiB inline budget
+	}
+
+	var b strings.Builder
+	for i := 1; i <= 500; i++ {
+		fmt.Fprintf(&b, "line-%04d: the quick brown fox jumps over the lazy dog\n", i)
+	}
+	testutil.FailErr(t, "write big.txt", os.WriteFile(filepath.Join(f.Dir, "big.txt"), []byte(b.String()), 0o600))
+
+	out := decodeProgramOutcome(t, runCommandWithCwd(t, f, "cat big.txt", ""))
+	if !out.Truncated || len(out.Outputs) != 1 {
+		t.Fatalf("expected truncated output, got %+v", out)
+	}
+	win := out.Outputs[0]
+	if !strings.HasPrefix(win.OutputPath, "$output/") || strings.Contains(win.OutputPath, "@output/") {
+		t.Fatalf("output path = %q, want $output/... without @output/", win.OutputPath)
+	}
+	if !strings.Contains(out.Stdout, "full output: "+win.OutputPath) {
+		t.Fatalf("notice missing printed word %q:\n%s", win.OutputPath, out.Stdout)
+	}
+
+	// Run the exact sed command printed in the notice unchanged from $api.
+	re := regexp.MustCompile(`\(sed -n '(\d+),(\d+)p' ("\$output/[^")]+")\)`)
+	m := re.FindStringSubmatch(out.Stdout)
+	if m == nil {
+		t.Fatalf("notice missing quoted $output sed hint:\n%s", out.Stdout)
+	}
+	sedCmd := fmt.Sprintf("sed -n '%s,%sp' %s", m[1], m[2], m[3])
+	sedOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, sedCmd, "$api"))
+	wantPrefix := fmt.Sprintf("line-%04d: the quick brown fox jumps over the lazy dog\n", win.HeadEndLine+1)
+	if sedOut.Status != 0 || !strings.HasPrefix(sedOut.Stdout, wantPrefix) {
+		t.Fatalf("sed from $api = status %d stdout %q stderr %q", sedOut.Status, sedOut.Stdout, sedOut.Stderr)
+	}
+
+	// Also read using the printed OutputPath word with cat from $other.
+	catOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, fmt.Sprintf("head -n 1 %q", win.OutputPath), "$other"))
+	if catOut.Status != 0 || catOut.Stdout != "line-0001: the quick brown fox jumps over the lazy dog\n" {
+		t.Fatalf("head from $other = status %d stdout %q stderr %q", catOut.Status, catOut.Stdout, catOut.Stderr)
+	}
+}
+
+// FP03 acceptance case 3:
+// Write a config file that names another folder by variable three ways:
+// <<EOF, <<'EOF', and <<"EOF". Give the first to an external program and verify
+// the two quoted-delimiter files hold the literal bytes $api unchanged.
+func TestFP03HeredocConfigExpansionAndQuotedDelimiters(t *testing.T) {
+	f, apiDir, _, _ := setupMultiFolderReusableFixture(t)
+
+	fixturePath := filepath.Join(apiDir, "fixture.txt")
+	testutil.FailErr(t, "write fixture", os.WriteFile(fixturePath, []byte("api-fixture-payload\n"), 0o600))
+
+	script := strings.Join([]string{
+		`cat <<EOF > "$scratch/unquoted.cfg"`,
+		`$api/fixture.txt`,
+		`EOF`,
+		`cat <<'EOF' > "$scratch/single.cfg"`,
+		`$api/fixture.txt`,
+		`EOF`,
+		`cat <<"EOF" > "$scratch/double.cfg"`,
+		`$api/fixture.txt`,
+		`EOF`,
+	}, "\n")
+	writeOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, script, ""))
+	if writeOut.Status != 0 {
+		t.Fatalf("heredoc write status=%d stderr=%q", writeOut.Status, writeOut.Stderr)
+	}
+
+	unquotedBytes, err := os.ReadFile(filepath.Join(f.ScratchDir, "unquoted.cfg"))
+	testutil.FailErr(t, "read unquoted.cfg", err)
+	wantExpanded := filepath.Join(apiDir, "fixture.txt") + "\n"
+	if string(unquotedBytes) != wantExpanded {
+		t.Fatalf("unquoted.cfg = %q, want %q", string(unquotedBytes), wantExpanded)
+	}
+
+	for _, name := range []string{"single.cfg", "double.cfg"} {
+		got, err := os.ReadFile(filepath.Join(f.ScratchDir, name))
+		testutil.FailErr(t, "read "+name, err)
+		if string(got) != "$api/fixture.txt\n" {
+			t.Fatalf("%s = %q, want literal %q", name, string(got), "$api/fixture.txt\n")
+		}
+	}
+
+	// Give the unquoted heredoc config to an external program and verify it
+	// reads the fixture under ordinary confinement.
+	extOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, `sh -c 'cat "$(cat "$1")"' _ "$scratch/unquoted.cfg"`, "$other"))
+	if extOut.Status != 0 || extOut.Stdout != "api-fixture-payload\n" {
+		t.Fatalf("external read via unquoted.cfg = status %d stdout %q stderr %q", extOut.Status, extOut.Stdout, extOut.Stderr)
+	}
+}

@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -210,28 +212,118 @@ func ProgramCall(words ...string) Call {
 
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
 
+var doubleQuoteReplacer = strings.NewReplacer(
+	`\`, `\\`,
+	`"`, `\"`,
+	`$`, `\$`,
+	"`", "\\`",
+)
+
 // QuoteProgram renders words as one native program, quoting only where needed.
 func QuoteProgram(words []string) string {
+	return QuoteProgramWithFolders(words, nil)
+}
+
+// QuoteProgramWithFolders renders words as one program, rewriting absolute
+// paths under folders (mapping variable name -> directory) to "$name/rel" words
+// and quoting any path outside every folder.
+func QuoteProgramWithFolders(words []string, folders map[string]string) string {
 	quoted := make([]string, len(words))
 	for i, word := range words {
-		quoted[i] = quoteWord(word)
+		quoted[i] = quoteWordWithFolders(word, folders)
 	}
 	return strings.Join(quoted, " ")
 }
 
-// quoteWord keeps a session address's @label/ prefix unquoted so it still
-// resolves, and quotes any other @-word so it cannot be read as one.
+func quoteVarPath(name, rel string) string {
+	if rel == "" {
+		return `"$` + name + `"`
+	}
+	return `"$` + name + `/` + doubleQuoteReplacer.Replace(rel) + `"`
+}
+
+func singleQuoteWord(word string) string {
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+}
+
+func matchFolderVar(abs string, folders map[string]string) (name, rel string, ok bool) {
+	if len(folders) == 0 || !filepath.IsAbs(abs) {
+		return "", "", false
+	}
+	canonTarget := fspath.CanonicalPath(abs)
+	if canonTarget == "" {
+		canonTarget = filepath.Clean(abs)
+	}
+	var bestName, bestRel string
+	bestLen := -1
+	for varName, dir := range folders {
+		dir = strings.TrimSpace(dir)
+		if varName == "" || dir == "" {
+			continue
+		}
+		canonDir := fspath.CanonicalPath(dir)
+		if canonDir == "" {
+			canonDir = filepath.Clean(dir)
+		}
+		r, err := filepath.Rel(canonDir, canonTarget)
+		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if len(canonDir) > bestLen || (len(canonDir) == bestLen && varName < bestName) {
+			bestLen = len(canonDir)
+			bestName = varName
+			if r == "." {
+				bestRel = ""
+			} else {
+				bestRel = filepath.ToSlash(r)
+			}
+		}
+	}
+	if bestLen < 0 {
+		return "", "", false
+	}
+	return bestName, bestRel, true
+}
+
+func quoteWordWithFolders(word string, folders map[string]string) string {
+	if filepath.IsAbs(word) {
+		if name, rel, ok := matchFolderVar(word, folders); ok {
+			return quoteVarPath(name, rel)
+		}
+		return singleQuoteWord(word)
+	}
+	if area, rel, ok := projectroot.SessionAddress(word); ok {
+		return quoteVarPath(area, rel)
+	}
+	if name, rel, ok := projectroot.ParseVariablePrefix(word); ok {
+		if name == projectroot.VirtualScratchLabel || name == projectroot.VirtualOutputLabel {
+			return quoteVarPath(name, rel)
+		}
+		if _, known := folders[name]; known {
+			return quoteVarPath(name, rel)
+		}
+	}
+	return quoteWord(word)
+}
+
+// quoteWord renders a single word for shell reuse: session addresses (@scratch,
+// @output, $scratch, $output) become "$name" or "$name/rel" with double-quote
+// escaping, absolute paths are single-quoted, and plain words pass through.
 func quoteWord(word string) string {
 	if area, rel, ok := projectroot.SessionAddress(word); ok {
-		if rel == "" {
-			return "@" + area
-		}
-		return "@" + area + "/" + quoteWord(rel)
+		return quoteVarPath(area, rel)
+	}
+	if name, rel, ok := projectroot.ParseVariablePrefix(word); ok &&
+		(name == projectroot.VirtualScratchLabel || name == projectroot.VirtualOutputLabel) {
+		return quoteVarPath(name, rel)
+	}
+	if filepath.IsAbs(word) {
+		return singleQuoteWord(word)
 	}
 	if plainWord.MatchString(word) && !strings.HasPrefix(word, "@") {
 		return word
 	}
-	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	return singleQuoteWord(word)
 }
 
 // Text renders the call the way copy shows it.
