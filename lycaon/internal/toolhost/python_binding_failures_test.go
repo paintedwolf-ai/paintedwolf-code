@@ -39,7 +39,7 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
-			if row.cause == context.DeadlineExceeded {
+			if errors.Is(row.cause, context.DeadlineExceeded) {
 				cancel()
 				ctx, cancel = context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 			}
@@ -47,7 +47,7 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 			reads := 0
 			ctx = toolexecution.WithSecretBindingLoader(ctx, func() (map[string]string, error) {
 				reads++
-				if row.cause == context.Canceled {
+				if errors.Is(row.cause, context.Canceled) {
 					cancel()
 				}
 				if err := ctx.Err(); err != nil {
