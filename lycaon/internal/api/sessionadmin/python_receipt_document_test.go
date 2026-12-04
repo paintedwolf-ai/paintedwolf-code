@@ -385,9 +385,15 @@ func TestPythonReceiptDocumentSecretsAbsentFromAPIAndSearch(t *testing.T) {
 			View:            string(wire.SourceWorkspaceKindProject),
 			CleanCompletion: false,
 			ExitCode:        1,
-			Stop:            &pythonruntime.TerminalStop{Code: pythonruntime.StopEffectNotAllowed, Reason: "blocked " + secret},
-			StartedAt:       time.Now().UTC(),
-			CompletedAt:     time.Now().UTC(),
+			Stop: &pythonruntime.TerminalStop{
+				Code:             pythonruntime.StopEffectNotAllowed,
+				Reason:           "blocked " + secret,
+				ControlledHeader: "X-Secret: " + secret,
+				Redirects:        []any{map[string]any{"to_url": "https://evil.example/?tok=" + secret}},
+				LatchedAt:        time.Now().UTC(),
+			},
+			StartedAt:   time.Now().UTC(),
+			CompletedAt: time.Now().UTC(),
 		},
 		Reads: []pythondocuments.DocumentReadRecord{
 			{
@@ -418,8 +424,13 @@ func TestPythonReceiptDocumentSecretsAbsentFromAPIAndSearch(t *testing.T) {
 	if docRec.Code != http.StatusOK {
 		t.Fatalf("GET document status=%d body=%s", docRec.Code, docRec.Body.String())
 	}
-	if indexOf(docRec.Body.String(), secret) >= 0 {
-		t.Fatalf("secret leaked in receipt document API response: %s", docRec.Body.String())
+	for _, forbidden := range []string{secret, "controlled_header", "redirects"} {
+		if indexOf(docRec.Body.String(), forbidden) >= 0 {
+			t.Fatalf("forbidden token %q leaked in receipt document API response: %s", forbidden, docRec.Body.String())
+		}
+	}
+	if indexOf(docRec.Body.String(), string(pythonruntime.StopEffectNotAllowed)) < 0 {
+		t.Fatalf("stop code missing from receipt document API response: %s", docRec.Body.String())
 	}
 	var page wire.CommandReceiptDocumentPage
 	testutil.FailErr(t, "decode page", json.Unmarshal(docRec.Body.Bytes(), &page))

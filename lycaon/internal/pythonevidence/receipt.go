@@ -32,34 +32,43 @@ type ReceiptReader interface {
 	LoadPythonReceipt(ctx context.Context, executionID string) (PythonReceipt, string, error)
 }
 
+// ReceiptStop is the bounded, screened stop fact retained on a PythonReceipt.
+// Diagnostic fields from pythonruntime.TerminalStop (such as Redirects or
+// ControlledHeader) are excluded.
+type ReceiptStop struct {
+	Code   pythonruntime.StopCode `json:"code"`
+	Reason string                 `json:"reason,omitempty"`
+	At     *time.Time             `json:"at,omitempty"`
+}
+
 // PythonReceipt is the single bounded, screened durable receipt persisted at
 // settlement for one Portable Python execution.
 type PythonReceipt struct {
-	ExecutionID           string                      `json:"execution_id"`
-	CallID                string                      `json:"call_id,omitempty"`
-	SessionID             string                      `json:"session_id"`
-	CheckoutID            string                      `json:"checkout_id,omitempty"`
-	Actor                 string                      `json:"actor"`
-	View                  string                      `json:"view"`
-	Surface               string                      `json:"surface,omitempty"`
-	RuntimeImageID        string                      `json:"runtime_image_id,omitempty"`
-	CleanCompletion       bool                        `json:"clean_completion"`
-	ExitCode              int                         `json:"exit_code"`
-	Stop                  *pythonruntime.TerminalStop `json:"stop,omitempty"`
-	StartedAt             time.Time                   `json:"started_at"`
-	CompletedAt           time.Time                   `json:"completed_at"`
-	Reads                 []ReceiptRead               `json:"reads,omitempty"`
-	ReadsOmitted          int                         `json:"reads_omitted,omitempty"`
-	Changes               []ReceiptChange             `json:"changes,omitempty"`
-	ChangesOmitted        int                         `json:"changes_omitted,omitempty"`
-	Conflicts             []ReceiptConflict           `json:"conflicts,omitempty"`
-	ConflictsOmitted      int                         `json:"conflicts_omitted,omitempty"`
-	FailedAttempts        []ReceiptFailedAttempt      `json:"failed_attempts,omitempty"`
-	FailedAttemptsOmitted int                         `json:"failed_attempts_omitted,omitempty"`
-	Refusals              []ReceiptRefusal            `json:"refusals,omitempty"`
-	RefusalsOmitted       int                         `json:"refusals_omitted,omitempty"`
-	Network               []ReceiptNetworkRequest     `json:"network,omitempty"`
-	NetworkOmitted        int                         `json:"network_omitted,omitempty"`
+	ExecutionID           string                  `json:"execution_id"`
+	CallID                string                  `json:"call_id,omitempty"`
+	SessionID             string                  `json:"session_id"`
+	CheckoutID            string                  `json:"checkout_id,omitempty"`
+	Actor                 string                  `json:"actor"`
+	View                  string                  `json:"view"`
+	Surface               string                  `json:"surface,omitempty"`
+	RuntimeImageID        string                  `json:"runtime_image_id,omitempty"`
+	CleanCompletion       bool                    `json:"clean_completion"`
+	ExitCode              int                     `json:"exit_code"`
+	Stop                  *ReceiptStop            `json:"stop,omitempty"`
+	StartedAt             time.Time               `json:"started_at"`
+	CompletedAt           time.Time               `json:"completed_at"`
+	Reads                 []ReceiptRead           `json:"reads,omitempty"`
+	ReadsOmitted          int                     `json:"reads_omitted,omitempty"`
+	Changes               []ReceiptChange         `json:"changes,omitempty"`
+	ChangesOmitted        int                     `json:"changes_omitted,omitempty"`
+	Conflicts             []ReceiptConflict       `json:"conflicts,omitempty"`
+	ConflictsOmitted      int                     `json:"conflicts_omitted,omitempty"`
+	FailedAttempts        []ReceiptFailedAttempt  `json:"failed_attempts,omitempty"`
+	FailedAttemptsOmitted int                     `json:"failed_attempts_omitted,omitempty"`
+	Refusals              []ReceiptRefusal        `json:"refusals,omitempty"`
+	RefusalsOmitted       int                     `json:"refusals_omitted,omitempty"`
+	Network               []ReceiptNetworkRequest `json:"network,omitempty"`
+	NetworkOmitted        int                     `json:"network_omitted,omitempty"`
 }
 
 // ExecutionScope returns the ExecutionRecord identity fields used by
@@ -153,11 +162,19 @@ type ReceiptInput struct {
 func BuildReceipt(in ReceiptInput, screener SecretScreener) PythonReceipt {
 	scr := effectiveScreener(screener)
 	exec := in.Execution
-	var stopCopy *pythonruntime.TerminalStop
+	var stopCopy *ReceiptStop
 	if exec.Stop != nil {
-		cp := *exec.Stop
-		cp.Reason, _ = ScreenText(scr, cp.Reason)
-		stopCopy = &cp
+		reason, _ := ScreenText(scr, exec.Stop.Reason)
+		var at *time.Time
+		if !exec.Stop.LatchedAt.IsZero() {
+			t := exec.Stop.LatchedAt.UTC()
+			at = &t
+		}
+		stopCopy = &ReceiptStop{
+			Code:   exec.Stop.Code,
+			Reason: reason,
+			At:     at,
+		}
 	}
 
 	receipt := PythonReceipt{
@@ -200,6 +217,8 @@ func screenCanonicalTarget(scr SecretScreener, t pythonruntime.CanonicalTarget) 
 	t.RootID, _ = ScreenText(scr, t.RootID)
 	t.RelPath, _ = ScreenText(scr, t.RelPath)
 	t.Branch, _ = ScreenText(scr, t.Branch)
+	t.DocumentID, _ = ScreenText(scr, t.DocumentID)
+	t.EntryID, _ = ScreenText(scr, t.EntryID)
 	return t
 }
 

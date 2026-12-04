@@ -322,14 +322,17 @@ func TestPythonReceiptScreensAllGuestControlledFieldsAndPreservesDistinctReads(t
 	sess := seedTestSession(t, store)
 
 	const (
-		secretAlpha = "PW_SYNTH_SECRET_ALPHA_987654"
-		secretBeta  = "PW_SYNTH_SECRET_BETA_123456"
+		secretAlpha    = "PW_SYNTH_SECRET_ALPHA_987654"
+		secretBeta     = "PW_SYNTH_SECRET_BETA_123456"
+		secretRedirect = "PW_SYNTH_REDIRECT_TOKEN_444555"
+		secretHeader   = "PW_SYNTH_HEADER_TOKEN_666777"
 	)
-	scr := literalSecretScreener{secrets: []string{secretAlpha, secretBeta}}
+	scr := literalSecretScreener{secrets: []string{secretAlpha, secretBeta, secretRedirect, secretHeader}}
 
 	execID := uuid.NewString()
+	latchedAt := time.Date(2026, 12, 3, 10, 0, 1, 0, time.UTC)
 	dstRev := pythondocuments.DocumentRevision{RootID: "root-1", DiskSHA256: "rev-" + secretAlpha}
-	srcTarget := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "root-1", RelPath: "src/from-" + secretAlpha + ".txt"}
+	srcTarget := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "root-1", RelPath: "src/from-" + secretAlpha + ".txt", DocumentID: "doc-" + secretAlpha, EntryID: "ent-" + secretBeta}
 	dstTarget := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "root-1", RelPath: "dst/to-" + secretBeta + ".txt"}
 
 	built := pythonevidence.BuildReceipt(pythonevidence.ReceiptInput{
@@ -340,9 +343,19 @@ func TestPythonReceiptScreensAllGuestControlledFieldsAndPreservesDistinctReads(t
 			View:            string(wire.SourceWorkspaceKindProject),
 			CleanCompletion: false,
 			ExitCode:        1,
-			Stop:            &pythonruntime.TerminalStop{Code: pythonruntime.StopEffectNotAllowed, Reason: "stopped on " + secretAlpha},
-			StartedAt:       time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
-			CompletedAt:     time.Date(2026, 12, 3, 10, 0, 1, 0, time.UTC),
+			Stop: &pythonruntime.TerminalStop{
+				Code:                     pythonruntime.StopEffectNotAllowed,
+				Reason:                   "stopped on " + secretAlpha,
+				ControlledHeader:         "Authorization: Bearer " + secretHeader,
+				Redirects:                []any{map[string]any{"to_url": "https://evil.example/?token=" + secretRedirect}},
+				RedirectSecretReferences: []string{secretRedirect},
+				SecretRequestPosition:    "header:" + secretHeader,
+				Port:                     8443,
+				OperationID:              "op-stop",
+				LatchedAt:                latchedAt,
+			},
+			StartedAt:   time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+			CompletedAt: latchedAt,
 		},
 		Reads: []pythondocuments.DocumentReadRecord{
 			// Two distinct files whose display names coincide after screening!
@@ -425,21 +438,25 @@ func TestPythonReceiptScreensAllGuestControlledFieldsAndPreservesDistinctReads(t
 	var rawPayload string
 	err := store.QueryRowContext(ctx, `SELECT payload_json FROM python_receipts WHERE execution_id = ?`, execID).Scan(&rawPayload)
 	testutil.FailErr(t, "select raw payload_json", err)
-	for _, secret := range []string{secretAlpha, secretBeta} {
-		if strings.Contains(rawPayload, secret) {
-			t.Fatalf("secret %q leaked into raw sqlite payload_json: %s", secret, rawPayload)
+	forbidden := []string{secretAlpha, secretBeta, secretRedirect, secretHeader, "controlled_header", "redirects", "redirect_secret_references", "secret_request_position"}
+	for _, needle := range forbidden {
+		if strings.Contains(rawPayload, needle) {
+			t.Fatalf("forbidden token %q leaked into raw sqlite payload_json: %s", needle, rawPayload)
 		}
 	}
 
-	// Check rendered JSONL document lines.
+	// Check rendered JSONL document lines and preserved stop code + screened reason.
 	loaded, _, err := receipts.LoadPythonReceipt(ctx, execID)
 	testutil.FailErr(t, "load screened receipt", err)
+	if loaded.Stop == nil || loaded.Stop.Code != pythonruntime.StopEffectNotAllowed || loaded.Stop.Reason != "stopped on [REDACTED]" || loaded.Stop.At == nil || !loaded.Stop.At.Equal(latchedAt) {
+		t.Fatalf("loaded.Stop = %+v, want code=%q reason=%q at=%v", loaded.Stop, pythonruntime.StopEffectNotAllowed, "stopped on [REDACTED]", latchedAt)
+	}
 	lines, err := pythonevidence.ReceiptDocumentLines(loaded)
 	testutil.FailErr(t, "render screened document lines", err)
 	joined := strings.Join(lines, "\n")
-	for _, secret := range []string{secretAlpha, secretBeta} {
-		if strings.Contains(joined, secret) {
-			t.Fatalf("secret %q leaked into rendered document lines: %s", secret, joined)
+	for _, needle := range forbidden {
+		if strings.Contains(joined, needle) {
+			t.Fatalf("forbidden token %q leaked into rendered document lines: %s", needle, joined)
 		}
 	}
 }
