@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -413,4 +414,44 @@ func TestOpenRouterValidCompletionsAndFragmentedParallelToolCallsSucceed(t *test
 			t.Fatalf("tool_calls[1] = %+v", completion.ToolCalls[1])
 		}
 	})
+}
+
+func TestOpenRouterErrorEnvelopeWithholdsMetadataAndObjectCode(t *testing.T) {
+	const marker = "SYNTHETIC_ENVELOPE_MARKER_7312"
+	req := modelcall.CompletionRequest{
+		Model:    "fixture",
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "fixture"}},
+	}
+	payloads := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "metadata only",
+			body: `{"error":{"metadata":{"raw":"` + marker + `"}}}`,
+		},
+		{
+			name: "object-valued code",
+			body: `{"error":{"code":{"nested":"` + marker + `"}}}`,
+		},
+	}
+
+	for _, payload := range payloads {
+		t.Run(payload.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, payload.body)
+			}))
+			defer server.Close()
+
+			p := newFixtureProvider(t, "openrouter-1", server.URL, "test", []modelinfo.Entry{{ID: "fixture"}})
+			p.profile = providerprofile.Openrouter()
+
+			_, err := p.Complete(t.Context(), req)
+			assertProviderStreamFailure(t, err, "openrouter-1", "fixture", "", "")
+			if strings.Contains(err.Error(), marker) {
+				t.Fatalf("error leaked synthetic marker: %q", err.Error())
+			}
+		})
+	}
 }

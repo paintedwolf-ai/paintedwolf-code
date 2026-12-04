@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -166,7 +167,8 @@ const (
 )
 
 // StreamError reads the error member of a response or stream frame. An absent
-// or null member is not an error. Preserved fields are sanitized and bounded.
+// or null member is not an error. Only recognized scalar fields are preserved
+// (sanitized and bounded); unknown compound content yields a generic error.
 func StreamError(member json.RawMessage) *ProviderStreamError {
 	member = bytes.TrimSpace(member)
 	if len(member) == 0 || bytes.Equal(member, []byte("null")) {
@@ -184,7 +186,15 @@ func StreamError(member json.RawMessage) *ProviderStreamError {
 	if err := json.Unmarshal(member, &text); err == nil {
 		return &ProviderStreamError{Message: boundStreamErrorField(text, maxStreamErrorMessageBytes)}
 	}
-	return &ProviderStreamError{Message: boundStreamErrorField(string(member), maxStreamErrorMessageBytes)}
+	var num float64
+	if err := json.Unmarshal(member, &num); err == nil {
+		return &ProviderStreamError{Code: boundStreamErrorField(strconv.FormatFloat(num, 'f', -1, 64), maxStreamErrorCodeBytes)}
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(member, &obj); err == nil && len(obj) == 0 {
+		return &ProviderStreamError{Message: "{}"}
+	}
+	return &ProviderStreamError{}
 }
 
 func boundStreamErrorField(s string, maxBytes int) string {
@@ -301,8 +311,32 @@ func firstPositiveInt(values ...int) int {
 }
 
 func providerErrorCode(code any) string {
-	if code == nil {
+	switch v := code.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(v)
+	case json.Number:
+		return strings.TrimSpace(v.String())
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case float32:
+		return strconv.FormatFloat(float64(v), 'f', -1, 32)
+	case int:
+		return strconv.Itoa(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case int32:
+		return strconv.FormatInt(int64(v), 10)
+	case uint:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint64:
+		return strconv.FormatUint(v, 10)
+	case uint32:
+		return strconv.FormatUint(uint64(v), 10)
+	case bool:
+		return strconv.FormatBool(v)
+	default:
 		return ""
 	}
-	return strings.TrimSpace(fmt.Sprint(code))
 }

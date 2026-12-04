@@ -222,3 +222,58 @@ func TestStreamErrorBoundsAndSanitizesFields(t *testing.T) {
 		t.Fatalf("Message = %q, want sanitized prefix", got.Message)
 	}
 }
+
+func TestStreamErrorWithholdsUnknownCompoundContentAndObjectCodes(t *testing.T) {
+	const marker = "SYNTHETIC_INTERNAL_MARKER_9481"
+	cases := []struct {
+		name        string
+		member      string
+		wantMessage string
+		wantCode    string
+	}{
+		{
+			name:   "metadata-only object",
+			member: `{"metadata":{"raw":"` + marker + `","provider_name":"hidden-backend"}}`,
+		},
+		{
+			name:   "object-valued code",
+			member: `{"code":{"detail":"` + marker + `"}}`,
+		},
+		{
+			name:   "array-valued code",
+			member: `{"code":["` + marker + `"]}`,
+		},
+		{
+			name:        "object-valued code alongside safe message",
+			member:      `{"code":{"detail":"` + marker + `"},"message":"upstream error"}`,
+			wantMessage: "upstream error",
+		},
+		{
+			name:   "arbitrary array member",
+			member: `["` + marker + `"]`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := StreamError(json.RawMessage(tc.member))
+			if got == nil {
+				t.Fatalf("StreamError(%s) = nil, want non-nil ProviderStreamError", tc.member)
+			}
+			if got.Message != tc.wantMessage || got.Code != tc.wantCode {
+				t.Fatalf("StreamError(%s) = %+v, want Message=%q Code=%q", tc.member, got, tc.wantMessage, tc.wantCode)
+			}
+			for field, value := range map[string]string{
+				"Error()": got.Error(),
+				"Code":    got.Code,
+				"Param":   got.Param,
+				"Type":    got.Type,
+				"Message": got.Message,
+			} {
+				if strings.Contains(value, marker) {
+					t.Fatalf("%s leaked synthetic marker: %q", field, value)
+				}
+			}
+		})
+	}
+}
