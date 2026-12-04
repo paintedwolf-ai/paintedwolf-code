@@ -466,6 +466,8 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"root_label", oarcore.TypeString, FactTierHost, ""},
 	{"root_status", oarcore.TypeString, FactTierHost, ""},
 	{"attached_folders", oarcore.TypeListString, FactTierHost, ""},
+	{"attached_folder_variables", oarcore.TypeListString, FactTierHost, ""},
+	{"address_in_command", oarcore.TypeBool, FactTierHost, ""},
 	{"port", oarcore.TypeString, FactTierHost, ""},
 	{"paths", oarcore.TypeListString, FactTierHost, ""},
 	{"pattern", oarcore.TypeString, FactTierHost, ""},

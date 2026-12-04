@@ -96,9 +96,9 @@ Each root has a stable id, canonical filesystem location, display label, and pos
 |------|--------|
 | Paths are resolved through root identity | The same relative path may exist in several roots |
 | Secondary-root display paths are qualified | Evidence and navigation remain unambiguous |
-| Every root has one canonical label | Den, prompts, and `@label` resolution render the same host-owned fact; automatic labels preserve the folder basename and receive a bounded suffix on collision |
+| Every root has one canonical label and stored variable | Den, prompts, and `@label` tool fields share the host-owned label; command programs seed a stable `$variable` derived from the label at attach or rename, never reassigned by changes to another folder |
 | Root mutations advance a generation | Cached policy, trust inventory, and source inventory must not survive a changed boundary unnoticed |
-| The roots-changed kick follows labels, not host paths | Sessions address folders by `@label`: a label rename, an added or removed root, a primary change, a session's active folder change, or draft promotion relabeling `@Draft` to the folder basename each kick open sessions, while a host path move under the same id and label changes nothing the model can see and kicks nothing |
+| The roots-changed kick follows variables and labels, not host paths | A label rename, an added or removed root, a primary change, a session's active folder change, or draft promotion relabeling each kick open sessions with the current `$variable` list, while a host path move under the same id and label updates the variable's value at the next program, keeps the standing prompt unchanged, and kicks nothing |
 | Attaching a folder (`RootKindAttached`, including promotion) and detaching any root are human-only | Project scope is authority, not agent preference |
 | The draft scratch root (`RootKindDraft`) is the one root kind the host creates on its own | A fresh conversation needs a live file surface before a human has chosen a folder |
 | Symlink traversal is descriptor-relative and jailed | A lexical child path must not escape the approved tree |
@@ -185,23 +185,29 @@ existing operation authority and write-door responsibilities.
 People add, remove, rename, move and reorder folders while a session is open.
 Every attach, detach and patch records the before and after root sets in the
 engine's root history (`projectroot.History`) and advances its generation; a
-label change counts, because it retires an `@label` spelling. Root identity is
-the root id: a new id is added, a missing id is removed, and a kept id with a
-new path or label is moved or renamed.
+label change counts, because it retires both the old `@label` spelling and the
+old `$variable` name. Root identity is the root id: a new id is added, a missing
+id is removed, and a kept id with a new path or label is moved or renamed. No
+change to one folder alters another folder's stored variable name.
 
-- The command guidance lists each folder's label and absolute path and the
-  scratch path from the effective project view for that model call; the stable
-  prompt is keyed by every rendered label and path, so a stale list never
-  survives a change.
+- The standing prompt lists each folder's `$variable` and label in words (never
+  host absolute paths). A host path move under the same id and label changes the
+  variable's value at the next program without changing the standing prompt
+  bytes or its session prompt cache key, and announces nothing.
 - Each open session of the project receives one host notice at its next turn
-  boundary naming the change, for example `Folders changed: added api →
-  /abs/api; removed web (was /abs/web); moved docs → /abs/new-docs (was
-  /abs/docs).`, followed by the current folders.
-- A path or `@label` that named a removed, moved or renamed folder refuses with
-  `ROOT_NOT_ATTACHED`, naming the old spelling, what happened to the folder and
-  the folders attached now. The decision comes from the recorded root facts,
-  never from path text, and a stale path never falls into grant or approval
-  review as if it were an arbitrary host path.
+  boundary naming each changed variable (and the old variable on a rename),
+  followed by the current folders in the same format as the workspace folder
+  list.
+- Each retired variable name is recorded in `projectroot.History` with its root.
+  A new attach does not reuse a variable name retired in this engine run. A
+  program that expands a retired variable name refuses with `ROOT_NOT_ATTACHED`
+  before any effect, decided from the history record rather than path text.
+- A stale absolute path in command source or a stale `@label` in a tool field
+  also refuses with `ROOT_NOT_ATTACHED`, naming the old spelling, what happened
+  to the folder, and the folders attached now — branching its fix on whether the
+  refused address came from command source (`$variable` list) or a tool field
+  (`@label` list). A stale path never falls into grant or approval review as if
+  it were an arbitrary host path.
 - A program, job or launch admitted before a removal or move refuses further
   effects under the old root at the effect or launch door, through the same
   check; effects already settled keep their facts. A rename leaves the path,
@@ -210,8 +216,8 @@ new path or label is moved or renamed.
   to the new primary root, and the next program starts there.
 
 The history is engine memory, bounded per project, and does not survive a
-restart; after a restart an old path is judged like any other path outside the
-attached folders.
+restart; after a restart, retired variable names are ordinary unset variables
+and old paths are judged like any other path outside the attached folders.
 
 
 ---

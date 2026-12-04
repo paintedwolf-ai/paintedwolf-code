@@ -93,6 +93,11 @@ func (s *Service) SetProjects(projects Projects) {
 	}); ok {
 		observer.SetRootsChangedObserver(s.EnqueueRootsChangedKick)
 	}
+	if s.rootHistory != nil {
+		if holder, ok := projects.(interface{ SetRootHistory(*projectroot.History) }); ok {
+			holder.SetRootHistory(s.rootHistory)
+		}
+	}
 }
 func (s *Service) SetWorkers(workers Workers)         { s.workers = workers }
 func (s *Service) SetWorkerAbort(workers WorkerAbort) { s.workerAbort = workers }
@@ -102,6 +107,13 @@ func (s *Service) SetAnchors(anchors Anchors)         { s.anchors = anchors }
 func (s *Service) SetWorkerNames(names workercompletion.WorkerNames) { s.names = names }
 
 // SetRootHistory selects the attachment change record root changes advance.
-func (s *Service) SetRootHistory(history *projectroot.History) { s.rootHistory = history }
+func (s *Service) SetRootHistory(history *projectroot.History) {
+	s.rootHistory = history
+	if s.projects != nil {
+		if holder, ok := s.projects.(interface{ SetRootHistory(*projectroot.History) }); ok {
+			holder.SetRootHistory(history)
+		}
+	}
+}
 
 func (s *Service) SetProcesses(processes *bgprocess.Registry) { s.processes = processes }

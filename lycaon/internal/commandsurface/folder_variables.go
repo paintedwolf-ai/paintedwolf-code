@@ -535,3 +535,426 @@ func safeUnquotedFolderValue(value string) bool {
 	}
 	return true
 }
+
+// FindExpandedRetiredVariable parses source as a typed command program and
+// reports the first parameter expansion of a variable in retired that is not
+// shadowed by an earlier write (assignment, read, for, export, unset, local,
+// declare, typeset, or :=/= parameter assignment) in the same lexical scope.
+// Single-quoted strings, escaped dollar signs, and quoted heredocs do not
+// expand variables and are ignored.
+//
+// Returns the retired variable name, its source spelling (e.g. "$my_app" or
+// "${my_app}"), and true when an unshadowed expansion is found.
+func FindExpandedRetiredVariable(ctx context.Context, source string, retired map[string]struct{}) (name, rawRef string, found bool) {
+	if strings.TrimSpace(source) == "" || len(retired) == 0 || !strings.Contains(source, "$") {
+		return "", "", false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return "", "", false
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return "", "", false
+	}
+	parser, err := NewProgramParser(ctx, memory)
+	if err != nil {
+		return "", "", false
+	}
+	defer func() { _ = parser.Close() }()
+	parsed, err := parser.Parse([]byte(source), ParseOptions{SourceName: "retired-folder-variables"})
+	if err != nil {
+		return "", "", false
+	}
+	defer func() { _ = parsed.Close() }()
+
+	written := map[string]bool{}
+	return findRetiredInStatements(parsed.plan.Statements, source, retired, written)
+}
+
+func cloneBoolMap(m map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func findRetiredInStatements(stmts []Statement, source string, retired map[string]struct{}, written map[string]bool) (string, string, bool) {
+	for _, stmt := range stmts {
+		if name, ref, ok := findRetiredInStatement(stmt, source, retired, written); ok {
+			return name, ref, true
+		}
+	}
+	return "", "", false
+}
+
+func findRetiredInStatement(stmt Statement, source string, retired map[string]struct{}, written map[string]bool) (string, string, bool) {
+	checkRedirects := func() (string, string, bool) {
+		for _, redir := range stmt.Redirects {
+			if name, ref, ok := findRetiredInWord(redir.Target, source, retired, written); ok {
+				return name, ref, true
+			}
+			if redir.HereDocument != nil {
+				if name, ref, ok := findRetiredInWord(*redir.HereDocument, source, retired, written); ok {
+					return name, ref, true
+				}
+			}
+		}
+		return "", "", false
+	}
+
+	switch cmd := stmt.Command.(type) {
+	case SimpleCommand:
+		// RHS of assignments, command words, and redirects expand before
+		// standalone assignments or declaration builtins update the shell scope.
+		for _, a := range cmd.Assignments {
+			if a.Index != nil {
+				if name, ref, ok := findRetiredInArith(a.Index, source, retired, written); ok {
+					return name, ref, true
+				}
+			}
+			if name, ref, ok := findRetiredInWord(a.Value, source, retired, written); ok {
+				return name, ref, true
+			}
+			for _, elem := range a.Array {
+				if name, ref, ok := findRetiredInWord(elem, source, retired, written); ok {
+					return name, ref, true
+				}
+			}
+		}
+		for _, w := range cmd.Words {
+			if name, ref, ok := findRetiredInWord(w, source, retired, written); ok {
+				return name, ref, true
+			}
+		}
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		if len(cmd.Words) == 0 {
+			for _, a := range cmd.Assignments {
+				if a.Name != "" {
+					written[a.Name] = true
+				}
+			}
+		} else if cmdName, argStart, static := staticSimpleCommandName(cmd.Words); static {
+			switch cmdName {
+			case "read":
+				markDeclaredTargets(cmd.Words[argStart:], true, written)
+			case "export", "unset", "local", "declare", "typeset":
+				markDeclaredTargets(cmd.Words[argStart:], false, written)
+			}
+		}
+		return "", "", false
+	case EnvironmentDeclaration:
+		for _, a := range cmd.Assignments {
+			if name, ref, ok := findRetiredInWord(a.Value, source, retired, written); ok {
+				return name, ref, true
+			}
+		}
+		for _, w := range cmd.Words {
+			if name, ref, ok := findRetiredInWord(w, source, retired, written); ok {
+				return name, ref, true
+			}
+		}
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		for _, a := range cmd.Assignments {
+			if a.Name != "" {
+				written[a.Name] = true
+			}
+		}
+		markDeclaredTargets(cmd.Words, false, written)
+		return "", "", false
+	case StatementGroup:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		scope := written
+		if cmd.Isolated {
+			scope = cloneBoolMap(written)
+		}
+		return findRetiredInStatements(cmd.Statements, source, retired, scope)
+	case BinaryCommand:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		if cmd.Operator == "|" {
+			if name, ref, ok := findRetiredInStatement(cmd.Left, source, retired, cloneBoolMap(written)); ok {
+				return name, ref, true
+			}
+			return findRetiredInStatement(cmd.Right, source, retired, cloneBoolMap(written))
+		}
+		if name, ref, ok := findRetiredInStatement(cmd.Left, source, retired, written); ok {
+			return name, ref, true
+		}
+		return findRetiredInStatement(cmd.Right, source, retired, written)
+	case Conditional:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		if name, ref, ok := findRetiredInStatements(cmd.Condition, source, retired, written); ok {
+			return name, ref, true
+		}
+		if name, ref, ok := findRetiredInStatements(cmd.Then, source, retired, cloneBoolMap(written)); ok {
+			return name, ref, true
+		}
+		if cmd.Else != nil {
+			if name, ref, ok := findRetiredInStatement(Statement{Command: *cmd.Else}, source, retired, cloneBoolMap(written)); ok {
+				return name, ref, true
+			}
+		}
+		return "", "", false
+	case WhileLoop:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		if name, ref, ok := findRetiredInStatements(cmd.Condition, source, retired, written); ok {
+			return name, ref, true
+		}
+		return findRetiredInStatements(cmd.Body, source, retired, cloneBoolMap(written))
+	case CaseStatement:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		if name, ref, ok := findRetiredInWord(cmd.Word, source, retired, written); ok {
+			return name, ref, true
+		}
+		for _, item := range cmd.Items {
+			for _, pat := range item.Patterns {
+				if name, ref, ok := findRetiredInWord(pat, source, retired, written); ok {
+					return name, ref, true
+				}
+			}
+			if name, ref, ok := findRetiredInStatements(item.Body, source, retired, cloneBoolMap(written)); ok {
+				return name, ref, true
+			}
+		}
+		return "", "", false
+	case ForLoop:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		for _, item := range cmd.Items {
+			if name, ref, ok := findRetiredInWord(item, source, retired, written); ok {
+				return name, ref, true
+			}
+		}
+		bodyScope := cloneBoolMap(written)
+		if cmd.Variable != "" {
+			bodyScope[cmd.Variable] = true
+			written[cmd.Variable] = true
+		}
+		return findRetiredInStatements(cmd.Body, source, retired, bodyScope)
+	case FunctionDeclaration:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		return findRetiredInStatement(cmd.Body, source, retired, cloneBoolMap(written))
+	case TestExpression:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		return findRetiredInTest(cmd.Expression, source, retired, written)
+	case ArithmeticCommand:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		return findRetiredInArith(cmd.Expression, source, retired, written)
+	case TrapCommand:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		return findRetiredInStatements(cmd.Statements, source, retired, cloneBoolMap(written))
+	case TimedCommand:
+		if name, ref, ok := checkRedirects(); ok {
+			return name, ref, true
+		}
+		return findRetiredInStatements(cmd.Pipeline, source, retired, cloneBoolMap(written))
+	default:
+		return checkRedirects()
+	}
+}
+
+func staticSimpleCommandName(words []DeferredWord) (name string, argStart int, static bool) {
+	if len(words) == 0 {
+		return "", 0, false
+	}
+	name, static = staticWordText(words[0])
+	if !static {
+		return "", 0, false
+	}
+	argStart = 1
+	if name == "builtin" || name == "command" {
+		for argStart < len(words) {
+			w, ok := staticWordText(words[argStart])
+			if !ok {
+				return "", 0, false
+			}
+			if w == "--" {
+				argStart++
+				if argStart < len(words) {
+					next, ok := staticWordText(words[argStart])
+					if !ok {
+						return "", 0, false
+					}
+					return next, argStart + 1, true
+				}
+				return "", 0, false
+			}
+			if strings.HasPrefix(w, "-") && len(w) > 1 {
+				argStart++
+				continue
+			}
+			return w, argStart + 1, true
+		}
+	}
+	return name, argStart, true
+}
+
+func markDeclaredTargets(words []DeferredWord, isRead bool, written map[string]bool) {
+	foundVar := false
+	for i := 0; i < len(words); i++ {
+		text, static := staticWordText(words[i])
+		if !static {
+			continue
+		}
+		if text == "--" {
+			continue
+		}
+		if strings.HasPrefix(text, "-") && len(text) > 1 {
+			if isRead && readFlagTakesArg(text) && i+1 < len(words) {
+				i++
+			}
+			continue
+		}
+		foundVar = true
+		name := text
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			name = name[:eq]
+		}
+		if br := strings.IndexByte(name, '['); br >= 0 {
+			name = name[:br]
+		}
+		name = strings.TrimSuffix(name, "+")
+		if name != "" {
+			written[name] = true
+		}
+	}
+	if isRead && !foundVar {
+		written["REPLY"] = true
+	}
+}
+
+func findRetiredInWord(w DeferredWord, source string, retired map[string]struct{}, written map[string]bool) (string, string, bool) {
+	return findRetiredInNodes(w.Parts, source, retired, written)
+}
+
+func findRetiredInNodes(nodes []WordNode, source string, retired map[string]struct{}, written map[string]bool) (string, string, bool) {
+	for _, node := range nodes {
+		switch v := node.(type) {
+		case DoubleQuotedPart:
+			if name, ref, ok := findRetiredInNodes(v.Parts, source, retired, written); ok {
+				return name, ref, true
+			}
+		case BracePart:
+			for _, alt := range v.Alternatives {
+				if name, ref, ok := findRetiredInWord(alt, source, retired, written); ok {
+					return name, ref, true
+				}
+			}
+		case ParameterPart:
+			if v.Name != "" && !written[v.Name] {
+				if _, isRetired := retired[v.Name]; isRetired {
+					ref := "$" + v.Name
+					if v.Span.StartByte >= 0 && v.Span.EndByte <= len(source) && v.Span.StartByte < v.Span.EndByte {
+						ref = source[v.Span.StartByte:v.Span.EndByte]
+					}
+					return v.Name, ref, true
+				}
+			}
+			for _, w := range v.Words() {
+				if name, ref, ok := findRetiredInWord(w, source, retired, written); ok {
+					return name, ref, true
+				}
+			}
+			if (v.Operator == "=" || v.Operator == ":=") && v.Name != "" {
+				written[v.Name] = true
+			}
+		case SubstitutionPart:
+			if name, ref, ok := findRetiredInStatements(v.Statements, source, retired, cloneBoolMap(written)); ok {
+				return name, ref, true
+			}
+		case ArithmeticPart:
+			if name, ref, ok := findRetiredInArith(v.Expression, source, retired, written); ok {
+				return name, ref, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func findRetiredInTest(n TestNode, source string, retired map[string]struct{}, written map[string]bool) (string, string, bool) {
+	switch v := n.(type) {
+	case TestWord:
+		return findRetiredInWord(v.Word, source, retired, written)
+	case UnaryPredicate:
+		return findRetiredInTest(v.Operand, source, retired, written)
+	case BinaryPredicate:
+		if name, ref, ok := findRetiredInTest(v.Left, source, retired, written); ok {
+			return name, ref, true
+		}
+		return findRetiredInTest(v.Right, source, retired, written)
+	case GroupedPredicate:
+		return findRetiredInTest(v.Expression, source, retired, written)
+	}
+	return "", "", false
+}
+
+func findRetiredInArith(n ArithmeticNode, source string, retired map[string]struct{}, written map[string]bool) (string, string, bool) {
+	switch v := n.(type) {
+	case ArithmeticOperand:
+		return findRetiredInWord(v.Word, source, retired, written)
+	case ArithmeticUnary:
+		if name, ref, ok := findRetiredInArith(v.Operand, source, retired, written); ok {
+			return name, ref, true
+		}
+		if v.Operator == "++" || v.Operator == "--" {
+			if op, ok := v.Operand.(ArithmeticOperand); ok {
+				if varName, static := staticWordText(op.Word); static && varName != "" {
+					written[varName] = true
+				}
+			}
+		}
+	case ArithmeticBinary:
+		if v.Operator == "=" {
+			if name, ref, ok := findRetiredInArith(v.Right, source, retired, written); ok {
+				return name, ref, true
+			}
+			if op, ok := v.Left.(ArithmeticOperand); ok {
+				if varName, static := staticWordText(op.Word); static && varName != "" {
+					written[varName] = true
+				}
+			}
+			return "", "", false
+		}
+		if name, ref, ok := findRetiredInArith(v.Left, source, retired, written); ok {
+			return name, ref, true
+		}
+		if name, ref, ok := findRetiredInArith(v.Right, source, retired, written); ok {
+			return name, ref, true
+		}
+		if arithmeticAssignOperators[v.Operator] {
+			if op, ok := v.Left.(ArithmeticOperand); ok {
+				if varName, static := staticWordText(op.Word); static && varName != "" {
+					written[varName] = true
+				}
+			}
+		}
+	}
+	return "", "", false
+}
