@@ -21,6 +21,10 @@ func TestProviderFaultClassifiersAreDistinct(t *testing.T) {
 	}{
 		{"rate_limited", &failure.ProviderRateLimitedError{ProviderID: "mock", Model: "mock-1", Status: 429, Detail: "slow down"},
 			func(err error) bool { _, ok := failure.AsProviderRateLimited(err); return ok }},
+		{"credential_rejected", &failure.ProviderCredentialRejectedError{ProviderID: "mock", Status: 401},
+			func(err error) bool { _, ok := failure.AsProviderCredentialRejected(err); return ok }},
+		{"configuration_changed", &failure.ProviderConfigurationChangedError{ProviderID: "mock"},
+			func(err error) bool { _, ok := failure.AsProviderConfigurationChanged(err); return ok }},
 		{"overloaded", &failure.ProviderOverloadedError{ProviderID: "mock", Model: "mock-1", Status: 503, Detail: "engine overloaded"},
 			func(err error) bool { _, ok := failure.AsProviderOverloaded(err); return ok }},
 		{"context_too_small", &failure.ProviderContextTooSmallError{ProviderID: "mock", Model: "mock-1", PromptTokens: 200_000, MaxContext: 8_192},

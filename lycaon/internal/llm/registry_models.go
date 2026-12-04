@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm/discovery"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -14,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/pricing"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RefreshDiscovery invalidates one discovered model list.
@@ -54,8 +57,18 @@ func (r *registryDiscovery) RefreshModels(ctx context.Context, providerID string
 	merged := mergeAssignableModels(
 		entry.Kind, entry.Models, discovered, nil, feedDoc, feedStatus, feedUsable,
 	)
+	if profileRequiresAuthProbe(profile) {
+		r.publishHydratedProviders(snapshot, map[string][]modelinfo.Entry{providerID: merged.Models})
+		r.InvalidateListCache()
+		return nil
+	}
 	r.publishConnectivityResult(snapshot, providerID, merged.Models)
 	return nil
+}
+
+func profileRequiresAuthProbe(profile providerprofile.Profile) bool {
+	return profile.Discovery == providerprofile.DiscoveryAzure ||
+		strings.TrimSpace(profile.DiscoveryProfile.AuthProbePath) != ""
 }
 
 // EffectiveModels returns catalog models merged with live discovery when configured.
@@ -159,7 +172,22 @@ func (r *registryDiscovery) TestConnectivity(ctx context.Context, providerID str
 	}
 	if profile.Discovery == providerprofile.DiscoveryAzure {
 		if probeErr := discovery.ProbeAzureDataPlane(ctx, entry.BaseURL, snapshot.credentialValues[providerID], r.discoveryClient); probeErr != nil {
-			return 0, probeErr
+			return 0, r.finishConnectivityFailure(snapshot, providerID, probeErr)
+		}
+	}
+	if strings.TrimSpace(profile.DiscoveryProfile.AuthProbePath) != "" {
+		probeCtx, cancel := context.WithTimeout(ctx, discoverModelsTimeout)
+		probeErr := discovery.ProbeCredential(
+			probeCtx,
+			entry.ID,
+			entry.BaseURL,
+			snapshot.credentialValues[providerID],
+			r.discoveryClient,
+			profile.DiscoveryProfile,
+		)
+		cancel()
+		if probeErr != nil {
+			return 0, r.finishConnectivityFailure(snapshot, providerID, probeErr)
 		}
 	}
 	discovered, err := r.discoverModelsFresh(
@@ -170,14 +198,69 @@ func (r *registryDiscovery) TestConnectivity(ctx context.Context, providerID str
 		snapshot.credentialValues[providerID],
 	)
 	if err != nil {
-		return 0, err
+		return 0, r.finishConnectivityFailure(snapshot, providerID, err)
 	}
 	feedDoc, feedStatus, feedUsable := r.feedSnapshot()
 	merged := mergeAssignableModels(
 		entry.Kind, entry.Models, discovered, nil, feedDoc, feedStatus, feedUsable,
 	)
-	r.publishConnectivityResult(snapshot, providerID, merged.Models)
+	if !r.publishConnectivityResult(snapshot, providerID, merged.Models) {
+		return 0, &failure.ProviderConfigurationChangedError{ProviderID: providerID}
+	}
 	return len(merged.Models), nil
+}
+
+func (r *registryDiscovery) finishConnectivityFailure(
+	snapshot *providerRegistrySnapshot,
+	providerID string,
+	err error,
+) error {
+	if !r.recordConnectivityFailure(snapshot, providerID, connectivityFailureObservation(err)) {
+		return &failure.ProviderConfigurationChangedError{ProviderID: providerID}
+	}
+	return err
+}
+
+func connectivityFailureObservation(err error) api.ProviderConnectionTest {
+	now := time.Now().UTC()
+	if _, ok := failure.AsProviderCredentialRejected(err); ok {
+		return api.ProviderConnectionTest{
+			Status:    "credential_rejected",
+			Code:      api.ApiErrorCodeProviderCredentialRejected,
+			Message:   "The provider rejected the API key.",
+			CheckedAt: now,
+		}
+	}
+	if _, ok := failure.AsProviderRateLimited(err); ok {
+		return api.ProviderConnectionTest{
+			Status:    "rate_limited",
+			Code:      api.ApiErrorCodeProviderRateLimited,
+			Message:   "The provider rate-limited the connection check. Try again shortly.",
+			CheckedAt: now,
+		}
+	}
+	if _, ok := failure.AsProviderServer(err); ok {
+		return api.ProviderConnectionTest{
+			Status:    "server_error",
+			Code:      api.ApiErrorCodeProviderServerError,
+			Message:   "The provider returned a server error.",
+			CheckedAt: now,
+		}
+	}
+	if httpclient.Unreachable(err) {
+		return api.ProviderConnectionTest{
+			Status:    "unreachable",
+			Code:      api.ApiErrorCodeModelCatalogUnreachable,
+			Message:   "Could not reach the provider.",
+			CheckedAt: now,
+		}
+	}
+	return api.ProviderConnectionTest{
+		Status:    "failed",
+		Code:      api.ApiErrorCodeModelCatalogRefreshFailed,
+		Message:   "The provider rejected the request or returned an invalid response.",
+		CheckedAt: now,
+	}
 }
 
 func (r *registryCore) effectiveModelsForEntryLocked(

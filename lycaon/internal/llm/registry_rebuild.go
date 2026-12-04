@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ensureConfigured retries ambient credential resolution.
@@ -75,10 +76,12 @@ func (r *registryRouting) ensureConfigured(ctx context.Context, providerID strin
 	if ready && !configured[defaultID] {
 		defaultID = providerID
 	}
+	generations := current.cloneGenerations()
+	generations[providerID]++
 	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: providers, Entries: current.cloneEntries(), CredentialValues: credentials,
 		CredentialStored: stored, DefaultID: defaultID, Configured: configured, Readiness: readiness,
-		Observations: current.cloneObservations(),
+		Observations: current.cloneObservations(), Generations: generations,
 	}))
 	r.InvalidateListCache()
 	return ready, buildErr
@@ -137,17 +140,39 @@ func (r *registryRouting) rebuildLocked(ctx context.Context, invalidateObservati
 		}
 	}
 	observations := map[string]providerObservation{}
-	if current := r.snapshot.Load(); current != nil {
+	generations := map[string]uint64{}
+	var current *providerRegistrySnapshot
+	if current = r.snapshot.Load(); current != nil {
 		observations = current.cloneObservations()
+		generations = current.cloneGenerations()
 		current.closeProviderConnections()
 	}
-	for _, id := range invalidateObservations {
-		delete(observations, strings.TrimSpace(id))
+	for id, entry := range entries {
+		if current == nil {
+			generations[id] = 1
+			continue
+		}
+		if providerIdentityChanged(current, id, entry, credentialValues[id], credentialStored[id], configured[id]) {
+			delete(observations, id)
+			generations[id]++
+		}
+	}
+	if len(invalidateObservations) == 0 {
+		for id := range entries {
+			generations[id]++
+		}
+	} else {
+		for _, id := range invalidateObservations {
+			trimmed := strings.TrimSpace(id)
+			delete(observations, trimmed)
+			generations[trimmed]++
+		}
 	}
 	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: entries, CredentialValues: credentialValues,
 		CredentialStored: credentialStored,
-		DefaultID:        defaultID, Configured: configured, Readiness: readiness, Observations: observations,
+		DefaultID:        defaultID, Configured: configured, Readiness: readiness,
+		Observations: observations, Generations: generations,
 	}))
 	// Publish the snapshot before advancing the cache generation.
 	r.InvalidateListCache()
@@ -213,15 +238,19 @@ func (r *registryCatalog) Register(p modelcall.Provider) error {
 	entries := map[string]CatalogEntry{}
 	credentialValues := map[string]string{}
 	credentialStored := map[string]bool{}
+	generations := map[string]uint64{}
 	if current != nil {
 		entries = current.cloneEntries()
 		credentialValues = current.cloneCredentialValues()
 		credentialStored = current.cloneCredentialStored()
+		generations = current.cloneGenerations()
 	}
+	generations[p.ID()]++
 	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: entries, CredentialValues: credentialValues,
 		CredentialStored: credentialStored,
-		DefaultID:        defaultID, Configured: configured, Readiness: readiness, Observations: observations,
+		DefaultID:        defaultID, Configured: configured, Readiness: readiness,
+		Observations: observations, Generations: generations,
 	}))
 	r.InvalidateListCache()
 	return nil
@@ -249,7 +278,7 @@ func (r *registryCore) publishHydratedProviders(
 		Providers: next, Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
 		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
-		Observations: current.cloneObservations(),
+		Observations: current.cloneObservations(), Generations: current.cloneGenerations(),
 	}))
 }
 
@@ -257,25 +286,104 @@ func (r *registryCore) publishConnectivityResult(
 	expected *providerRegistrySnapshot,
 	providerID string,
 	models []modelinfo.Entry,
-) {
+) bool {
 	r.mutationMu.Lock()
 	defer r.mutationMu.Unlock()
 	current := r.snapshot.Load()
-	if current == nil || current != expected {
-		return
+	if !sameProviderGeneration(expected, current, providerID) {
+		return false
 	}
 	next := current.cloneProviders()
 	if p := current.providers[providerID]; p != nil {
 		next[providerID] = wrapProviderIfDebug(hydrateProviderModels(p, models))
 	}
+	now := time.Now().UTC()
 	observations := current.cloneObservations()
-	observations[providerID] = providerObservation{AcceptedAt: time.Now().UTC()}
+	observations[providerID] = providerObservation{
+		AcceptedAt: now,
+		LastTest: &api.ProviderConnectionTest{
+			Status:    "passed",
+			CheckedAt: now,
+		},
+	}
 	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
 		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
-		Observations: observations,
+		Observations: observations, Generations: current.cloneGenerations(),
 	}))
+	r.InvalidateListCache()
+	return true
+}
+
+func (r *registryCore) recordConnectivityFailure(
+	expected *providerRegistrySnapshot,
+	providerID string,
+	test api.ProviderConnectionTest,
+) bool {
+	r.mutationMu.Lock()
+	defer r.mutationMu.Unlock()
+	current := r.snapshot.Load()
+	if !sameProviderGeneration(expected, current, providerID) {
+		return false
+	}
+	observations := current.cloneObservations()
+	cp := test
+	observations[providerID] = providerObservation{LastTest: &cp}
+	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+		Providers: current.cloneProviders(), Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
+		CredentialStored: current.cloneCredentialStored(),
+		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
+		Observations: observations, Generations: current.cloneGenerations(),
+	}))
+	r.InvalidateListCache()
+	return true
+}
+
+func providerIdentityChanged(
+	current *providerRegistrySnapshot,
+	providerID string,
+	entry CatalogEntry,
+	credentialValue string,
+	credentialStored bool,
+	configured bool,
+) bool {
+	prev, ok := current.entries[providerID]
+	if !ok {
+		return true
+	}
+	return prev.BaseURL != entry.BaseURL ||
+		prev.Kind != entry.Kind ||
+		prev.EndpointStyle != entry.EndpointStyle ||
+		prev.RequiresAPIKey != entry.RequiresAPIKey ||
+		prev.AmbientAuth != entry.AmbientAuth ||
+		current.credentialValues[providerID] != credentialValue ||
+		current.credentialStored[providerID] != credentialStored ||
+		current.configured[providerID] != configured
+}
+
+func sameProviderGeneration(expected, current *providerRegistrySnapshot, providerID string) bool {
+	if expected == nil || current == nil {
+		return false
+	}
+	if expected.generations[providerID] != current.generations[providerID] {
+		return false
+	}
+	expEntry, expOK := expected.entries[providerID]
+	curEntry, curOK := current.entries[providerID]
+	if expOK != curOK {
+		return false
+	}
+	if expOK && (expEntry.BaseURL != curEntry.BaseURL ||
+		expEntry.Kind != curEntry.Kind ||
+		expEntry.EndpointStyle != curEntry.EndpointStyle ||
+		expEntry.RequiresAPIKey != curEntry.RequiresAPIKey ||
+		expEntry.AmbientAuth != curEntry.AmbientAuth) {
+		return false
+	}
+	return expected.credentialValues[providerID] == current.credentialValues[providerID] &&
+		expected.credentialStored[providerID] == current.credentialStored[providerID] &&
+		expected.configured[providerID] == current.configured[providerID]
 }
 
 func (r *registryCore) providerRetryPolicy(entry CatalogEntry) providerretry.ProviderHTTPRetry {
