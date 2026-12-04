@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -966,24 +967,21 @@ func runOARTwoTurnFuzzCheck(
 			data["native_operation"] = natOp
 			invoked = "command"
 		}
+		reject := &toolrejection.ToolReject{Code: code, Data: data, ArgumentValidation: slices.Contains(rule.RequiresFacts, "paintedwolf.arg_validation_errors")}
 		if code == "HTTP_REQUEST_FAILED" {
 			delete(data, "redirect_secret_references")
 			switch {
+			case slices.Contains(auth.Offered, "python") && (role == "worker" || !oarproducers.NativeHTTPAvailable(auth)):
+				invoked = "python"
+				reject = pyhttpfixture.WorkerHTTPFailure()
 			case oarproducers.NativeHTTPAvailable(auth):
 				invoked = "command"
-			case slices.Contains(auth.Offered, "python"):
-				invoked = "python"
-				data["python_guest"] = true
-				data["python_http_request"] = true
 			default:
 				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
 			}
 		}
 		stepObs.Clear()
-		argVal := slices.Contains(rule.RequiresFacts, "paintedwolf.arg_validation_errors")
-		rErr := oarproducers.RejectObservation(cctx, bp, invoked, prof, "sess-oar-fuzz", nil, &toolrejection.ToolReject{
-			Code: code, Data: data, ArgumentValidation: argVal,
-		})
+		rErr := oarproducers.RejectObservation(cctx, bp, invoked, prof, "sess-oar-fuzz", nil, reject)
 		if rErr == nil {
 			return oarFuzzTurnResult{outcome: "omitted"}, "", nil
 		}

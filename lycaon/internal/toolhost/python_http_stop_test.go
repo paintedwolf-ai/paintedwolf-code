@@ -6,7 +6,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -36,5 +38,18 @@ func TestPythonManagedHTTPStopFacts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWorkerHTTPFailureMatchesPythonOwner(t *testing.T) {
+	evidence := pythonadmission.NewMemoryEvidenceStore()
+	evidence.RecordAdmission(pythonadmission.AdmissionRecord{OperationID: "request-1", Family: pythonruntime.EffectHTTP, Operation: "http.request"})
+	response := &portablepython.ToolResponse{
+		ExecutionID: "worker-execution", Backend: pythonruntime.BackendNativeAOT, ExitCode: 1, AdmissionEvidence: evidence,
+		Stop: &pythonruntime.TerminalStop{OperationID: "request-1", Code: "HTTP_REQUEST_FAILED", Reason: "response ended before completion"},
+	}
+	got := pythonTerminalRejection(response)
+	if !reflect.DeepEqual(got, pyhttpfixture.WorkerHTTPFailure()) {
+		t.Fatalf("worker render fixture differs from direct Python terminal observation: %+v", got)
 	}
 }

@@ -12,9 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -98,9 +98,7 @@ func TestPythonOnlyWorkerReceivesHTTPFailure(t *testing.T) {
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	plane := toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: bundle.oarRender}
 	const reason = "response ended before completion"
-	refusalErr := plane.RejectObservation(ctx, "python", "implementer", nil, &toolrejection.ToolReject{
-		Code: "HTTP_REQUEST_FAILED", Data: map[string]any{"python_guest": true, "python_http_request": true, "rejection_reason": reason},
-	})
+	refusalErr := plane.RejectObservation(ctx, "python", "implementer", nil, pyhttpfixture.WorkerHTTPFailure())
 	refusal, ok := guidance.RefusalFromError(refusalErr)
 	if !ok || refusal == nil {
 		t.Fatalf("no worker refusal: %v", refusalErr)
