@@ -64,7 +64,21 @@ func groupActivity(g activityGroup) api.CommandActivity {
 	if g.input.operation == "program &" && state == "completed" {
 		outcome = "Started"
 	}
-	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, Phase: rule.phase, Label: rule.label, Subject: activitySubject(g.input), Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
+	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, Phase: rule.phase, Label: rule.label, Subject: activitySubject(g.input), Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, StatusCode: activityStatusCode(g, rule, state), ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
+}
+
+// activityStatusCode copies a single external process's exit code when it
+// describes the row's outcome and was not cut short by an early consumer close.
+func activityStatusCode(g activityGroup, rule activityRule, state string) *int {
+	code := g.input.receipt.StatusCode
+	if rule.label != "Run process" || g.counts.total != 1 || g.counts.closed > 0 || code == nil {
+		return nil
+	}
+	if state != "completed" && (state != "failed" || *code == 0) {
+		return nil
+	}
+	v := *code
+	return &v
 }
 
 // Precedence over folded steps decides the row state; membership never does.
@@ -124,6 +138,7 @@ func appendActivityStep(a *api.CommandActivity, g activityGroup) {
 	a.Steps = append(a.Steps, api.CommandActivityStep{ID: g.input.receipt.ID, Command: activityStepLabel(g), Count: c.total, Running: c.running, Waiting: c.waiting, Failed: c.failed, Refused: c.refused, Interrupted: c.interrupted, State: state, Outcome: outcome})
 	if activityStateRank[state] > activityStateRank[a.State] {
 		a.State, a.Outcome = state, activityStateOutcome(state)
+		a.StatusCode = nil
 	}
 }
 

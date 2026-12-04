@@ -505,3 +505,160 @@ func producerFixture(id string, start int) activityInput {
 	producer.receipt.EffectClasses = []string{"mutation"}
 	return producer
 }
+
+func externalProcessFixture(id, parent, command string, code *int, state string, start int) activityInput {
+	input := activityFixture(id, parent, "command", "external", start)
+	input.arguments["command"] = command
+	input.receipt.State = state
+	input.receipt.StatusCode = code
+	return input
+}
+
+// A01: a single external process copies its own exit code onto the activity;
+// native operations and launches do not.
+func TestExternalProcessCarriesOwnExitCode(t *testing.T) {
+	zero, three := 0, 3
+	okProc := externalProcessFixture("p0", "root", "gen-check-9f2a --verify", &zero, "completed", 0)
+	failProc := externalProcessFixture("p3", "root", "gen-check-9f2a --strict", &three, "failed", 10)
+	read := withReads(activityFixture("r1", "root", "sed", "sed", 20), "a.go")
+	read.family = "sed"
+
+	groups := activityGroups(okProc, failProc, read)
+	groups[1].counts.failed = 1
+	activities := composeActivityGroups(groups, activityProgramSettled)
+	if len(activities) != 3 {
+		t.Fatalf("activities = %+v", activities)
+	}
+	if activities[0].State != "completed" || activities[0].StatusCode == nil || *activities[0].StatusCode != 0 {
+		t.Fatalf("exited 0 process = %+v", activities[0])
+	}
+	if activities[1].State != "failed" || activities[1].StatusCode == nil || *activities[1].StatusCode != 3 {
+		t.Fatalf("exited 3 process = %+v", activities[1])
+	}
+	if activities[2].State != "completed" || activities[2].StatusCode != nil {
+		t.Fatalf("native read should carry no status code: %+v", activities[2])
+	}
+}
+
+// A02: exit code is suppressed when absent, when the output reader closed
+// early, or when it contradicts the aggregate state; host-accepted nonzero
+// exits remain on completed activities.
+func TestProcessExitCodeSuppressedWhenInapplicable(t *testing.T) {
+	zero, three, sigpipe := 0, 3, 141
+
+	t.Run("missing code", func(t *testing.T) {
+		proc := externalProcessFixture("p", "root", "gen-tool", nil, "completed", 0)
+		got := composeActivityGroups(activityGroups(proc), activityProgramSettled)
+		if len(got) != 1 || got[0].State != "completed" || got[0].StatusCode != nil {
+			t.Fatalf("missing code = %+v", got)
+		}
+	})
+
+	t.Run("early consumer close suppresses signal code", func(t *testing.T) {
+		proc := externalProcessFixture("p", "root", "gen-tool", &sigpipe, "completed", 0)
+		groups := activityGroups(proc)
+		groups[0].counts.closed = 1
+		got := composeActivityGroups(groups, activityProgramSettled)
+		if len(got) != 1 || got[0].State != "completed" || got[0].StatusCode != nil {
+			t.Fatalf("early close = %+v", got)
+		}
+	})
+
+	t.Run("process exited 0 before later pipeline step failed", func(t *testing.T) {
+		pipe := activityFixture("pipe", "root", "program |", "", 0)
+		proc := externalProcessFixture("p", "pipe", "gen-tool", &zero, "completed", 0)
+		sortStep := activityFixture("sort", "pipe", "sort", "sort", 10)
+		sortStep.receipt.State = "failed"
+		sortStep.receipt.StatusCode = &three
+		groups := activityGroups(pipe, proc, sortStep)
+		groups[2].counts.failed = 1
+		got := composeActivityGroups(groups, activityProgramSettled)
+		if len(got) != 1 || got[0].State != "failed" || got[0].StatusCode != nil {
+			t.Fatalf("later step failure = %+v", got)
+		}
+	})
+
+	t.Run("failed process with zero representative code carries no code", func(t *testing.T) {
+		proc := externalProcessFixture("p", "root", "gen-tool", &zero, "failed", 0)
+		groups := activityGroups(proc)
+		groups[0].counts.failed = 1
+		got := composeActivityGroups(groups, activityProgramSettled)
+		if len(got) != 1 || got[0].State != "failed" || got[0].StatusCode != nil {
+			t.Fatalf("contradictory zero = %+v", got)
+		}
+	})
+
+	t.Run("completed process with host-accepted nonzero exit keeps code", func(t *testing.T) {
+		proc := externalProcessFixture("p", "root", "gen-tool", &three, "completed", 0)
+		groups := activityGroups(proc)
+		groups[0].counts.failed = 1
+		groups[0].counts.utilityFailures = 1
+		got := composeActivityGroups(groups, activityProgramSucceeded)
+		if len(got) != 1 || got[0].State != "completed" || got[0].StatusCode == nil || *got[0].StatusCode != 3 {
+			t.Fatalf("accepted nonzero = %+v", got)
+		}
+	})
+}
+
+// A03: a process run multiple times in a loop omits one run's exit code and
+// records its repetition and failure counts for the steps fact.
+func TestRepeatedProcessOmitsSingleRunExitCode(t *testing.T) {
+	zero, three := 0, 3
+	proc := externalProcessFixture("loop-proc", "root", "gen-loop-worker", &three, "failed", 0)
+	groups := activityGroups(proc)
+	groups[0].counts.total = 4
+	groups[0].counts.failed = 1
+	got := composeActivityGroups(groups, activityProgramSettled)
+	if len(got) != 1 || got[0].State != "failed" || got[0].StatusCode != nil || got[0].Repetitions != 4 || got[0].ExecutionCount != 4 || got[0].FailedCount != 1 {
+		t.Fatalf("repeated failing process = %+v", got)
+	}
+
+	okProc := externalProcessFixture("loop-ok", "root", "gen-loop-worker", &zero, "completed", 0)
+	okGroups := activityGroups(okProc)
+	okGroups[0].counts.total = 3
+	okGot := composeActivityGroups(okGroups, activityProgramSettled)
+	if len(okGot) != 1 || okGot[0].State != "completed" || okGot[0].StatusCode != nil || okGot[0].Repetitions != 3 || okGot[0].ExecutionCount != 3 {
+		t.Fatalf("repeated passing process = %+v", okGot)
+	}
+}
+
+// A04: a compound command with reads, adjacent processes and a write preserves
+// row membership, order, IDs and folding while adding per-process exit codes.
+func TestCompoundCommandPreservesRowsOrderIDsAndFolding(t *testing.T) {
+	zero, three := 0, 3
+	readA := withReads(activityFixture("read-a", "root", "sed", "sed", 0), "a.go")
+	readA.family = "sed"
+	readB := withReads(activityFixture("read-b", "root", "sed", "sed", 10), "b.go")
+	readB.family = "sed"
+	procA := externalProcessFixture("proc-a", "root", "gen-alpha", &zero, "completed", 20)
+	procB := externalProcessFixture("proc-b", "root", "gen-beta", &three, "failed", 30)
+	write := activityFixture("write-out", "root", "write", "write", 40)
+	write.receipt.EffectClasses = []string{"mutation"}
+	write.arguments["path_targets"] = map[string]any{"read": []any{}, "write": []any{"out.txt"}}
+
+	groups := activityGroups(readA, readB, procA, procB, write)
+	groups[3].counts.failed = 1
+	got := composeActivityGroups(groups, activityProgramSettled)
+	if len(got) != 4 {
+		t.Fatalf("row count = %d, want 4: %+v", len(got), got)
+	}
+	wantIDs := []string{"read-a", "proc-a", "proc-b", "write-out"}
+	wantPhases := []string{"inspect", "execute", "execute", "mutate"}
+	for i := range wantIDs {
+		if got[i].ID != wantIDs[i] || got[i].Phase != wantPhases[i] {
+			t.Fatalf("row %d = (id=%q phase=%q), want (id=%q phase=%q)", i, got[i].ID, got[i].Phase, wantIDs[i], wantPhases[i])
+		}
+	}
+	if len(got[0].Steps) != 2 || got[0].ExecutionCount != 2 || got[0].StatusCode != nil {
+		t.Fatalf("folded reads = %+v", got[0])
+	}
+	if len(got[1].Steps) != 1 || got[1].StatusCode == nil || *got[1].StatusCode != 0 {
+		t.Fatalf("first process = %+v", got[1])
+	}
+	if len(got[2].Steps) != 1 || got[2].State != "failed" || got[2].StatusCode == nil || *got[2].StatusCode != 3 {
+		t.Fatalf("second process = %+v", got[2])
+	}
+	if len(got[3].Steps) != 1 || got[3].StatusCode != nil {
+		t.Fatalf("write = %+v", got[3])
+	}
+}
