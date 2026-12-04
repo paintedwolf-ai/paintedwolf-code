@@ -87,15 +87,15 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 	if child.PlanItemCompleted() {
 		o.MarkPlanItemCompleted()
 	}
-	if scope == MergeStageOK || scope == MergeStageFailed {
-		o.Facts = o.Facts.WithPythonReferencePlaces(child.Facts.PythonUnresolvedPlaces...)
-	}
 	switch scope {
 	case MergeStageOK:
 		for _, item := range child.Facts.Feedback {
 			o.Facts = o.Facts.WithFeedback(item.Code, item.Details, item.Subject)
 		}
 		o.Facts.Confine = o.Facts.Confine.Merge(child.Facts.Confine)
+		fallthrough // Both outcomes retain the published reference places.
+	case MergeStageFailed:
+		o.Facts = o.Facts.WithPythonReferencePlaces(child.Facts.PythonUnresolvedPlaces...)
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
 		o.CommandStarted = o.CommandStarted || child.CommandStarted

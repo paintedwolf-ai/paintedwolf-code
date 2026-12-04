@@ -373,7 +373,7 @@ func collectPublishedPythonStreams(ctx context.Context, run *programRun, streams
 			return err
 		}
 		count, err := countPublishedReferences(body, known)
-		if err = errors.Join(err, body.Close()); err != nil {
+		if err := errors.Join(err, body.Close()); err != nil {
 			return err
 		}
 		if count > 0 {
