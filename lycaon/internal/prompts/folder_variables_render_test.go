@@ -76,6 +76,12 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 			t.Logf("%s: workspace-roots=%dB command-surface=%dB total=%dB", tc.name, len(ws), len(cs), len(ws)+len(cs))
 			combined := ws + "\n" + cs
 
+			if len(tc.roots) > 0 {
+				sample := tc.roots[min(1, len(tc.roots)-1)].Variable
+				if !strings.Contains(ws, `cat "$`+sample+`/file"`) {
+					t.Fatalf("missing command example for %s in %s", sample, ws)
+				}
+			}
 			if strings.Contains(combined, "@") {
 				t.Fatalf("unexpected '@' in rendered partials:\n%s", combined)
 			}

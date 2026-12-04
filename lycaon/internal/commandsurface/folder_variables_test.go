@@ -1,6 +1,7 @@
 package commandsurface
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -176,4 +177,30 @@ var folderResolutionCases = []struct {
 		want:        `IFS=/; rm -rf "/work/payments-api/build"`,
 		wantChanged: true,
 	},
+}
+
+func TestFolderVariablePathsInCompoundPrograms(t *testing.T) {
+	t.Parallel()
+	vars := map[string]string{"folder": "/work/demo"}
+	for _, program := range []string{
+		`if [[ -d "$folder" ]]; then ls "$folder"; else echo "$folder"; fi`,
+		`while [[ -d "$folder" ]]; do ls "$folder"; done`,
+		`for entry in "$folder"; do ls "$folder"; done`,
+		`case "$folder" in "$folder") ls "$folder";; esac`,
+		`(cd "$folder" && ls "$folder")`,
+		`list() { ls "$folder"; }`,
+		`echo "$(ls "$folder")"`,
+		`ls < "$folder/files"`,
+		`export other="$folder"`,
+	} {
+		got, changed := ResolveFolderVariables(t.Context(), program, vars)
+		want := strings.ReplaceAll(program, "$folder", vars["folder"])
+		if !changed || got != want {
+			t.Errorf("resolve(%q) = %q, %v; want %q, true", program, got, changed, want)
+		}
+		name, ref, found := FindExpandedRetiredVariable(t.Context(), program, map[string]struct{}{"folder": {}})
+		if !found || name != "folder" || ref != "$folder" {
+			t.Errorf("retired lookup in %q = %q, %q, %v", program, name, ref, found)
+		}
+	}
 }

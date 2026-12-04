@@ -145,3 +145,44 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 		t.Fatalf("worker python root %q does not live under worker branch %q", apiHostDir, branchRoot)
 	}
 }
+
+func TestPythonGuestScriptAndWorkingDirectoryAddresses(t *testing.T) {
+	t.Parallel()
+	var tc tools.ToolContext
+	base := t.TempDir()
+	root := filepath.Join(base, "app")
+	tc.Source.Roots = []projectroot.RootRef{
+		{ID: "r1", Label: "My App", Variable: "my_app", Path: root, IsPrimary: true},
+	}
+	tc.Source.ActiveRootID = "r1"
+	tc.Host.SessionScratchDir = filepath.Join(base, "scratch")
+	tc.Host.SessionOutputDir = filepath.Join(base, "output")
+	for _, folder := range []struct{ variable, label, path string }{
+		{"my_app", "My App", root},
+		{"scratch", "scratch", tc.Host.SessionScratchDir},
+		{"output", "output", tc.Host.SessionOutputDir},
+	} {
+		for _, suffix := range []string{"", "/nested/file.py"} {
+			want := "@" + folder.label + suffix
+			for _, input := range []string{"$" + folder.variable + suffix, want, folder.path + suffix} {
+				cwd, err := resolvePythonGuestPath(tc, input, false)
+				testutil.FailErr(t, "resolve cwd "+input, err)
+				if cwd != want {
+					t.Errorf("cwd(%q) = %q, want %q", input, cwd, want)
+				}
+				script, err := resolvePythonGuestPath(tc, input, true)
+				testutil.FailErr(t, "resolve script "+input, err)
+				if script != "/workspace/"+want {
+					t.Errorf("script(%q) = %q, want /workspace/%s", input, script, want)
+				}
+			}
+		}
+	}
+	for _, input := range []string{"$missing/sub", "@unknown/sub"} {
+		for _, script := range []bool{false, true} {
+			if _, err := resolvePythonGuestPath(tc, input, script); err == nil {
+				t.Errorf("unknown address %q resolved (script=%v)", input, script)
+			}
+		}
+	}
+}
