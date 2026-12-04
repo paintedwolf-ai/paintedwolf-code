@@ -354,8 +354,8 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		)
 	}
 	after := []map[string]any{
-		{"label": "a", "is_active": true},
-		{"label": "c", "is_active": false, "requires_exact_approval": true},
+		{"label": "a", "variable": "a", "is_active": true},
+		{"label": "c", "variable": "c", "is_active": false, "requires_exact_approval": true},
 	}
 	extraA := map[string]any{
 		"reason_text":                  "closeout criteria open",
@@ -382,15 +382,15 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"offenders_sample":             []string{"read#99"},
 		"pinned_body_chars":            512,
 		"retained_document":            true,
-		"changes":                      []map[string]any{{"kind": "added", "label": "a"}, {"kind": "removed", "label": "b"}, {"kind": "renamed", "old_label": "old-c", "label": "c"}},
+		"changes":                      []map[string]any{{"kind": "added", "label": "a", "variable": "a"}, {"kind": "removed", "label": "b", "variable": "b"}, {"kind": "renamed", "old_label": "old-c", "old_variable": "old_c", "label": "c", "variable": "c"}},
 		"changes_omitted":              1,
 		"primary_changed":              true,
-		"new_primary":                  map[string]any{"label": "a"},
+		"new_primary":                  map[string]any{"label": "a", "variable": "a"},
 		"after_count":                  2,
 		"after":                        after,
 		"after_omitted_count":          1,
-		"session_folder_changed":       map[string]any{"label": "a"},
-		"active_root":                  map[string]any{"label": "a"},
+		"session_folder_changed":       map[string]any{"label": "a", "variable": "a"},
+		"active_root":                  map[string]any{"label": "a", "variable": "a"},
 		"pending_overlays":             1,
 		"partial_workers":              0,
 		"batch_phase":                  "integrate",
@@ -444,7 +444,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"changes":                  []map[string]any{},
 		"changes_omitted":          0,
 		"primary_changed":          true,
-		"new_primary":              map[string]any{"label": "b"},
+		"new_primary":              map[string]any{"label": "b", "variable": "b"},
 		"pending_overlays":         2,
 		"batch_phase":              "closed",
 		"producer_state":           "rejected",
@@ -458,7 +458,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	}
 	extraC := map[string]any{
 		"after_count":            1,
-		"after":                  []map[string]any{{"label": "b", "is_active": false}},
+		"after":                  []map[string]any{{"label": "b", "variable": "b", "is_active": false}},
 		"after_omitted_count":    0,
 		"session_folder_changed": nil,
 		"active_root":            nil,
@@ -480,7 +480,16 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	}
 	if kick == "coordinator-roots-changed" {
 		protected := maps.Clone(extraA)
-		protected["active_root"] = map[string]any{"label": "c", "requires_exact_approval": true}
+		protected["changes"] = []map[string]any{
+			{"kind": "added", "label": "A folder", "variable": "a_folder"},
+			{"kind": "removed", "label": "B folder", "variable": "b_folder"},
+			{"kind": "renamed", "old_label": "c", "old_variable": "c", "label": "C folder", "variable": "c_folder"},
+		}
+		primary := map[string]any{"label": "A folder", "variable": "a_folder"}
+		protected["new_primary"] = primary
+		protected["session_folder_changed"] = primary
+		protected["after"] = []map[string]any{primary}
+		protected["active_root"] = map[string]any{"label": "c", "variable": "c", "requires_exact_approval": true}
 		out = append(out, protected)
 	}
 	return append(out, extraA, extraB, extraC, extraD, extraE)
