@@ -9392,6 +9392,8 @@ type ToolResult struct {
 	Invocation     *InvocationReceipt `json:"invocation,omitempty"`
 	// Host portable-program receipt. Its presence excludes legacy stdout fingerprinting; only explicitly confirmed delivered source mappings establish native source observations. Execution pins are not reads.
 	CommandProgram *CommandProgramReceipt `json:"command_program,omitempty"`
+	// Durable Python receipt ID stored at settlement. Present only when the receipt row was stored; absent when storing failed or for legacy executions.
+	PythonReceiptID string `json:"python_receipt_id,omitempty"`
 	// Name of the tool that produced this result. Carried on the result row so Den renders completed tool cards after the host replaces the assistant tool_calls batch on a reused row.
 	Tool string `json:"tool,omitempty"`
 	// ID of the tool call this result answers, anchoring search reveal to the originating tool chicklet.

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/presence"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -29,6 +30,9 @@ func (b *serveBuilder) wireToolRuntime() error {
 	b.execution, err = execution.Build(b.settings.Service, b.catalog.ModuleRoot, b.catalog.Effective, b.decisions.Rerank, privateGit)
 	if err != nil {
 		return err
+	}
+	if pySvc := b.execution.Host.Commands.PortablePython(); pySvc != nil {
+		pySvc.SetReceiptStore(pythonevidence.NewSQLReceiptStore(b.storage.Database))
 	}
 
 	b.startup.resources.Track("egress-approvals", 56, b.execution.Host.Authority.ReleaseEgressApprovals)

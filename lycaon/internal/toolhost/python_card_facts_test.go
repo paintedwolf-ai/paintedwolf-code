@@ -144,3 +144,21 @@ func TestStatePythonCardFactsChangedCount(t *testing.T) {
 		t.Fatalf("card facts = %+v, want outcome=failed and changed=2", out.CardFacts)
 	}
 }
+
+func TestStatePythonCardFactsReceiptIDPropagation(t *testing.T) {
+	t.Parallel()
+	const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+	stored := &tools.ToolInvocationOut{}
+	statePythonCardFacts(stored, &portablepython.ToolResponse{ExitCode: 0, ReceiptID: id})
+	if stored.PythonReceiptID != id {
+		t.Fatalf("PythonReceiptID = %q, want %q", stored.PythonReceiptID, id)
+	}
+
+	// A22: when storing the receipt failed, ReceiptID is empty and PythonReceiptID stays empty.
+	notStored := &tools.ToolInvocationOut{}
+	statePythonCardFacts(notStored, &portablepython.ToolResponse{ExitCode: 0, ReceiptID: ""})
+	if notStored.PythonReceiptID != "" {
+		t.Fatalf("PythonReceiptID = %q, want empty", notStored.PythonReceiptID)
+	}
+}

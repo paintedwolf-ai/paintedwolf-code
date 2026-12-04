@@ -54,6 +54,7 @@ type toolCaptures struct {
 	process                  *api.ToolProcessHandle
 	verdict                  *api.VerdictOutcome
 	commandProgram           *api.CommandProgramReceipt
+	pythonReceiptID          string
 	commandStarted           bool
 	sourceDeliveries         []tools.SourceDeliveryTag
 	sourceRun                *tools.SourceRunCapture
@@ -453,7 +454,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		ownerRef:                 out.OwnerRef, fileEdits: out.FileEdits, fileEditsOmitted: out.FileEditsOmitted, visual: out.Visual,
 		externalAccess: out.ExternalAccess,
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
-		commandProgram: out.CommandProgram, commandStarted: out.CommandStarted,
+		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
 		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
 		sourceRun:        out.SourceRun, dispatch: out.Dispatch, completion: out.Completion,
 		listener:      out.Listener,
