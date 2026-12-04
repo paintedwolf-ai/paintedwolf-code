@@ -217,7 +217,11 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
   const session = await settledChatSessionId(page);
   const assistant = crypto.randomUUID();
   const call = crypto.randomUUID();
+  const pyCall = crypto.randomUUID();
   const longTarget = `swift test --filter ${"VeryLongTargetSuiteName_".repeat(8)}`;
+  const longPurpose = "Verify invoice pagination across multi-page ledgers and reconciliation r";
+  const singleSpaceTarget = "grep 'a b' notes.txt";
+  const doubleSpaceTarget = "grep 'a  b' notes.txt";
   const source = `/usr/bin/${longTarget}`;
   const facts: CommandActivity[] = [
     {
@@ -233,6 +237,34 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
       execution_ids: ["proc-1"],
       spans: [],
       steps: [{ id: "proc-1", command: source, count: 1, running: 0, waiting: 0, failed: 0, refused: 0, interrupted: 0, state: "completed", outcome: "Exited 0" }],
+    },
+    {
+      id: "proc-space-1",
+      group: "Running programs",
+      phase: "execute",
+      label: "Run process",
+      subject: singleSpaceTarget,
+      process_target: singleSpaceTarget,
+      state: "completed",
+      outcome: "Exited 0",
+      status_code: 0,
+      execution_ids: ["proc-space-1"],
+      spans: [],
+      steps: [{ id: "proc-space-1", command: singleSpaceTarget, count: 1, running: 0, waiting: 0, failed: 0, refused: 0, interrupted: 0, state: "completed", outcome: "Exited 0" }],
+    },
+    {
+      id: "proc-space-2",
+      group: "Running programs",
+      phase: "execute",
+      label: "Run process",
+      subject: doubleSpaceTarget,
+      process_target: doubleSpaceTarget,
+      state: "completed",
+      outcome: "Exited 0",
+      status_code: 0,
+      execution_ids: ["proc-space-2"],
+      spans: [],
+      steps: [{ id: "proc-space-2", command: doubleSpaceTarget, count: 1, running: 0, waiting: 0, failed: 0, refused: 0, interrupted: 0, state: "completed", outcome: "Exited 0" }],
     },
     {
       id: "read-1",
@@ -262,8 +294,44 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
   };
   await page.route("**/program-receipts/**", (route) => route.fulfill({ json: { program, executions: [], nodes: [], executions_omitted: 0, nodes_omitted: 0 } }));
   await apiSeedSessionTranscript(request, session, transcriptMessages([
-    { id: assistant, role: "assistant", content: "", ord: 1, tool_calls: [{ id: call, name: "command", args: { command: source } }], created_at: "2026-10-30T10:00:00Z" },
+    {
+      id: assistant,
+      role: "assistant",
+      content: "",
+      ord: 1,
+      tool_calls: [
+        { id: call, name: "command", args: { command: source } },
+        { id: pyCall, name: "python", args: { code: "raise SystemExit(1)", purpose: longPurpose } },
+      ],
+      created_at: "2026-10-30T10:00:00Z",
+    },
     { id: crypto.randomUUID(), role: "tool", content: "", ord: 2, tool_result: { tool: "command", tool_call_id: call, assistant_message_id: assistant, tool_args: { command: source }, content: "", outcome: "completed", command_program: program }, created_at: "2026-10-30T10:00:01Z" },
+    {
+      id: crypto.randomUUID(),
+      role: "tool",
+      content: "{}",
+      ord: 3,
+      tool_result: {
+        tool: "python",
+        tool_call_id: pyCall,
+        assistant_message_id: assistant,
+        tool_args: { code: "raise SystemExit(1)", purpose: longPurpose },
+        content: "{}",
+        outcome: "completed",
+        action: {
+          label: longPurpose,
+          status: "error",
+          ran: { text: "raise SystemExit(1)", noun: "code" },
+          facts: [
+            { kind: "result", outcome: "failed", exit_code: 1 },
+            { kind: "changed", files: 2 },
+          ],
+          row: ["result", "changed"],
+          links: [],
+        },
+      },
+      created_at: "2026-10-30T10:00:02Z",
+    },
   ]));
   const group = liveChatStage(page).getByTestId("activity-span-card").first();
   await expect(group).toBeVisible();
@@ -271,10 +339,31 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
     await group.locator(":scope > .den-transcript-disclosure-header").click();
   }
   const rows = group.locator("[data-command-activity]");
-  await expect(rows).toHaveCount(2);
-  const processRow = rows.first();
-  const readRow = rows.last();
+  await expect(rows).toHaveCount(4);
+  const processRow = rows.nth(0);
+  const singleSpaceRow = rows.nth(1);
+  const doubleSpaceRow = rows.nth(2);
+  const readRow = rows.nth(3);
   await expect(readRow.getByTestId("tool-part-target")).toHaveCount(0);
+  const pythonRow = group.locator('[data-tool="python"]').first();
+  await expect(pythonRow).toBeVisible();
+
+  // Quoted single vs double interior spaces stay visually distinguishable (white-space: pre).
+  const spaceWidths = await group.evaluate((groupEl) => {
+    const targets = groupEl.querySelectorAll<HTMLElement>('[data-command-activity] .den-tool-part-target');
+    const measureTextWidth = (el: HTMLElement) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getBoundingClientRect().width;
+    };
+    return {
+      whiteSpace: getComputedStyle(targets[1]!).whiteSpace,
+      singleWidth: measureTextWidth(targets[1]!),
+      doubleWidth: measureTextWidth(targets[2]!),
+    };
+  });
+  expect(spaceWidths.whiteSpace).toBe("pre");
+  expect(spaceWidths.doubleWidth).toBeGreaterThan(spaceWidths.singleWidth);
 
   for (const width of [320, 680]) {
     await group.evaluate((element, w) => { element.style.width = `${w}px`; element.style.maxWidth = `${w}px`; }, width);
@@ -329,5 +418,44 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
     expect(metrics.outcomeClipped).toBe(false);
     expect(metrics.targetClipped).toBe(true);
     expect(metrics.nameClipped).toBe(false);
+
+    // Long Python purpose row also stays single-line and leaves room for the outcome.
+    const pyMetrics = await pythonRow.evaluate((rowEl) => {
+      const groupRect = rowEl.closest<HTMLElement>('[data-testid="activity-span-card"]')!.getBoundingClientRect();
+      const name = rowEl.querySelector<HTMLElement>(".den-tool-part-name")!;
+      const outcome = rowEl.querySelector<HTMLElement>(".den-tool-part-outcome")!;
+      const header = rowEl.querySelector<HTMLElement>(":scope > .den-transcript-disclosure-header")!;
+      const lineHeight = parseFloat(getComputedStyle(name).lineHeight) || 20;
+      const nr = name.getBoundingClientRect();
+      const or = outcome.getBoundingClientRect();
+      return {
+        groupRight: groupRect.right,
+        headerHeight: header.getBoundingClientRect().height,
+        lineHeight,
+        nameHeight: nr.height,
+        nameWidth: nr.width,
+        nameRight: nr.right,
+        nameTop: nr.top,
+        nameBottom: nr.bottom,
+        outcomeHeight: or.height,
+        outcomeLeft: or.left,
+        outcomeRight: or.right,
+        outcomeWidth: or.width,
+        outcomeTop: or.top,
+        outcomeBottom: or.bottom,
+        outcomeClipped: outcome.scrollWidth > outcome.clientWidth + 1,
+      };
+    });
+    expect(pyMetrics.headerHeight).toBeLessThan(pyMetrics.lineHeight * 2.5);
+    expect(pyMetrics.nameHeight).toBeLessThanOrEqual(pyMetrics.lineHeight * 1.5);
+    expect(pyMetrics.outcomeHeight).toBeLessThanOrEqual(pyMetrics.lineHeight * 1.5);
+    expect(Math.min(pyMetrics.nameBottom, pyMetrics.outcomeBottom)).toBeGreaterThan(Math.max(pyMetrics.nameTop, pyMetrics.outcomeTop));
+    expect(pyMetrics.outcomeLeft).toBeGreaterThanOrEqual(pyMetrics.nameRight - 1);
+    expect(pyMetrics.outcomeRight).toBeLessThanOrEqual(pyMetrics.groupRight + 1);
+    expect(pyMetrics.nameWidth).toBeGreaterThan(0);
+    expect(pyMetrics.outcomeWidth).toBeGreaterThan(0);
+    expect(pyMetrics.outcomeClipped).toBe(false);
   }
+  expect(await singleSpaceRow.getByTestId("tool-part-target").textContent()).toBe(singleSpaceTarget);
+  expect(await doubleSpaceRow.getByTestId("tool-part-target").textContent()).toBe(doubleSpaceTarget);
 });

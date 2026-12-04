@@ -150,7 +150,7 @@ display: inline-flex;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
   font-size: var(--text-den-compact);
   font-weight: 400;
   color: var(--den-text-muted);
