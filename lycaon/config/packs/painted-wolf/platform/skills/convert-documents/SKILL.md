@@ -18,7 +18,7 @@ Use this workflow to convert documents predictably. On a process start that runs
 4. Know that PDF is not pandoc's own format — it shells out to an engine (LaTeX, Typst, or an HTML renderer). Check which engine the device has, name it with `--pdf-engine`, and report honestly when none is available instead of hand-rolling a workaround.
 5. Carry the pieces the defaults drop — `--extract-media` for embedded images when converting out of DOCX, resource paths for images when converting in, metadata (title, author) passed explicitly when the output format displays it.
 6. Verify by opening the result, not by exit code — convert, then inspect the output for the structures that matter (tables, code blocks, images, links) and report what survived and what degraded. Format conversions are lossy in specific, nameable ways.
-7. For batches, convert one representative file into `@scratch/` first, verify it, then apply the same exact command to the rest.
+7. For batches, convert one representative file{% if session_scratch_dir %} into `$scratch/`{% endif %} first, verify it, then apply the same exact command to the rest.
 
 ## Boundaries
 

@@ -1696,3 +1696,6 @@ host_facts:
  - name: paintedwolf.successor_word
    type: string
    observation: Exact $scratch replacement spelling for paintedwolf.retired_word.
+ - name: paintedwolf.scratch_available
+   type: bool
+   observation: True when this session has a scratch folder available for working files.

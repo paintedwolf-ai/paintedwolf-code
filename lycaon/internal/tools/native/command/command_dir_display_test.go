@@ -91,16 +91,18 @@ func TestRejectPwdEnvMismatchNamesBothDirectoriesInDisplayForm(t *testing.T) {
 		}
 	}
 
-	reject := rejectPwdEnvMismatch(tctx, map[string]any{"env": map[string]any{"PWD": filepath.Join(lib, "pkg")}}, "make", cwd, "src")
+	wantLibPkg := filepath.Join(lib, "pkg")
+	reject := rejectPwdEnvMismatch(tctx, map[string]any{"env": map[string]any{"PWD": wantLibPkg}}, "make", cwd, "src")
 	if reject == nil || reject.Code != "COMMAND_PWD_NOT_CWD" {
 		t.Fatalf("mismatched PWD = %+v, want COMMAND_PWD_NOT_CWD", reject)
 	}
-	if reject.Data["cwd"] != "src" || reject.Data["pwd"] != "@lib/pkg" || reject.Data["command"] != "make" {
-		t.Fatalf("rejection data = %v, want cwd src, pwd @lib/pkg", reject.Data)
+	if reject.Data["cwd"] != "src" || reject.Data["pwd"] != wantLibPkg || reject.Data["command"] != "make" {
+		t.Fatalf("rejection data = %v, want cwd src, pwd %s", reject.Data, wantLibPkg)
 	}
 
+	wantOther := filepath.Join(app, "other")
 	relative := rejectPwdEnvMismatch(tctx, map[string]any{"env": map[string]any{"PWD": "../other"}}, "make", cwd, "src")
-	if relative == nil || relative.Data["pwd"] != "other" {
-		t.Fatalf("relative PWD rejection = %+v, want pwd resolved against cwd as other", relative)
+	if relative == nil || relative.Data["pwd"] != wantOther {
+		t.Fatalf("relative PWD rejection = %+v, want pwd resolved against cwd as %s", relative, wantOther)
 	}
 }

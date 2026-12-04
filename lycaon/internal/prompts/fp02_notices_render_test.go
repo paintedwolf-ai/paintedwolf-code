@@ -26,9 +26,9 @@ func TestFP02NoticesRestrictedVisibilityAndDetachCanceled(t *testing.T) {
 
 	out := renderRootsChanged(t, []projectroot.RootRef{api}, []projectroot.RootRef{api, vault}, api.ID)
 	for _, want := range []string{
-		"Folders changed: added $ssh_vault (“SSH Vault”).",
-		"  • $api   (session folder; the person calls it “api”)",
-		"  • $ssh_vault   (exact item access requires approval; the person calls it “SSH Vault”)",
+		"Folders changed: added $ssh_vault (SSH Vault).",
+		"  • $api (session folder)",
+		"  • $ssh_vault — SSH Vault (exact item access requires approval)",
 		"Removed or renamed-away variables no longer resolve; use the folders above.",
 	} {
 		if !strings.Contains(out, want) {

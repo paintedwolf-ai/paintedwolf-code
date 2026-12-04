@@ -1,4 +1,4 @@
-description: "Paths accept @scratch/<path> for this chat or worker’s private working files. Search files with RE2 text patterns or tree-sitter structural patterns. Recurses under path with optional path_glob, searches ignored files unless include_ignored is false, and skips engine/VCS metadata. Wide results may return a view digest."
+description: "Paths accept $scratch/<path> for this chat or worker’s private working files. Search files with RE2 text patterns or tree-sitter structural patterns. Recurses under path with optional path_glob, searches ignored files unless include_ignored is false, and skips engine/VCS metadata. Wide results may return a view digest."
 schema:
   type: object
   properties:
@@ -7,7 +7,7 @@ schema:
       description: "RE2 regex for text search. Structural patterns are complete code nodes using $VAR for one node and $$$VAR for sequences; either placeholder enables structural matching. Quoted \"$VAR\" binds any string. Maximum 512 characters."
     path:
       type: string
-      description: "`.` or empty searches every attached folder; a bare path is relative to the session folder; `@label/path` addresses one attached folder; absolute paths are accepted (default \".\"). Walk root only — does not override path_glob. Host enforces attached roots — do not refuse an absolute path in prose without calling the tool."
+      description: "`.` or empty searches every attached folder; a bare path is relative to the session folder; `$name/path` addresses one attached folder; absolute paths are accepted (default \".\"). Walk root only — does not override path_glob. Host enforces attached roots — do not refuse an absolute path in prose without calling the tool."
     structural:
       type: boolean
       description: Use syntax-tree matching. $VAR or $$$VAR enables it automatically; false forces text. Unsupported files are skipped and matches include captures.

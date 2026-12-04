@@ -69,8 +69,8 @@ func orientationRootsSig(roots []api.BoardOrientationRoot) string {
 	}
 	parts := make([]string, 0, len(roots))
 	for _, r := range roots {
-		parts = append(parts, fmt.Sprintf("%s:%t:%d:%s:%t",
-			r.Label, r.IsPrimary, r.Brief.FileCount, FormatLayoutLine(r.Brief), r.Truncated))
+		parts = append(parts, fmt.Sprintf("%s:%s:%t:%d:%s:%t",
+			r.Label, r.Variable, r.IsPrimary, r.Brief.FileCount, FormatLayoutLine(r.Brief), r.Truncated))
 	}
 	return strings.Join(parts, ";")
 }

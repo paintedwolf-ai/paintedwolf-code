@@ -515,7 +515,7 @@ func rejectPwdEnvMismatch(tctx tools.ToolContext, args map[string]any, canonical
 		Data: map[string]any{
 			"command": canonicalCommand,
 			"cwd":     commandDirDisplay(tctx, cwdDisplay),
-			"pwd":     commandDirDisplay(tctx, pwd),
+			"pwd":     pwd,
 		},
 	}
 }
