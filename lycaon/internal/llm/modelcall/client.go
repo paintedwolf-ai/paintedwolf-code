@@ -164,18 +164,21 @@ type StreamChunk struct {
 	ResetReasoning bool `json:"-" yaml:"-"`
 	// Scripted marks a host-supplied fixture response, never a provider claim.
 	Scripted   bool
-	Content    string
-	ProviderID string
-	Model      string
-	Fallback   bool
+	Content       string
+	ProviderID    string
+	Model         string
+	RouteProvider string `json:"-" yaml:"-"`
+	GenerationID  string `json:"-" yaml:"-"`
+	Fallback      bool
 	// Reasoning is a separate provider reasoning delta.
 	Reasoning string
 	// ReasoningPresent identifies a separate reasoning block without requiring text.
 	ReasoningPresent bool `json:"-" yaml:"-"`
 	// ReasoningDetails carries terminal structured reasoning blocks.
-	ReasoningDetails []json.RawMessage
-	ToolCalls        []api.ToolCall
-	Usage            TokenUsage
+	ReasoningDetails    []json.RawMessage
+	ToolCalls           []api.ToolCall
+	ToolArgsDiagnostics map[string]api.ToolCallArgsDiagnostic `json:"-" yaml:"-"`
+	Usage               TokenUsage
 	AttemptUsage     *TokenUsage `json:"-" yaml:"-"`
 	FinishReason     string      `json:"-" yaml:"-"`
 	Done             bool
@@ -200,15 +203,18 @@ type Completion struct {
 	// Reasoning stays separate from transcript prose.
 	Reasoning string
 	// ReasoningDetails preserves structured reasoning bytes.
-	ReasoningDetails []json.RawMessage
-	ToolCalls        []api.ToolCall
-	Usage            TokenUsage
+	ReasoningDetails    []json.RawMessage
+	ToolCalls           []api.ToolCall
+	ToolArgsDiagnostics map[string]api.ToolCallArgsDiagnostic `json:"-" yaml:"-"`
+	Usage               TokenUsage
 	// A nil AttemptUsage uses Usage; an empty value means unreported.
 	AttemptUsage *TokenUsage `json:"-" yaml:"-"`
-	ProviderID   string
-	Model        string
-	FinishReason string `json:"-" yaml:"-"`
-	Fallback     bool
+	ProviderID    string
+	Model         string
+	RouteProvider string `json:"-" yaml:"-"`
+	GenerationID  string `json:"-" yaml:"-"`
+	FinishReason  string `json:"-" yaml:"-"`
+	Fallback      bool
 }
 
 // ModelReasoning projects replayable reasoning onto the transcript.

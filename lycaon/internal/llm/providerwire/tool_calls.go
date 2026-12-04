@@ -33,10 +33,83 @@ type StreamTool struct {
 	ExtraContent map[string]any
 }
 
+// ToolArgsParseOutcome classifies raw tool-call argument text at the decoder boundary.
+const (
+	ToolArgsOutcomeObject      = "object"
+	ToolArgsOutcomeEmptyObject = "empty_object"
+	ToolArgsOutcomeAbsent      = "absent"
+	ToolArgsOutcomeNull        = "null"
+	ToolArgsOutcomeTruncated   = "truncated"
+	ToolArgsOutcomeMalformed   = "malformed"
+	ToolArgsOutcomePartial     = "partial"
+)
+
+// DecodeToolCallArguments parses raw wire argument text while keeping absent text,
+// JSON null, literal empty objects, truncated JSON, and malformed JSON distinct.
+func DecodeToolCallArguments(raw string, lengthCapped, done bool) (args map[string]any, truncated, malformed bool, outcome string) {
+	if raw == "" {
+		return nil, false, false, ToolArgsOutcomeAbsent
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		switch {
+		case lengthCapped:
+			return nil, true, false, ToolArgsOutcomeTruncated
+		case done:
+			return nil, false, true, ToolArgsOutcomeMalformed
+		default:
+			return nil, false, false, ToolArgsOutcomePartial
+		}
+	}
+	if trimmed == "null" {
+		if done {
+			return nil, false, true, ToolArgsOutcomeNull
+		}
+		return nil, false, false, ToolArgsOutcomeNull
+	}
+	if err := json.Unmarshal([]byte(trimmed), &args); err != nil {
+		switch {
+		case lengthCapped:
+			return nil, true, false, ToolArgsOutcomeTruncated
+		case done:
+			// Complete arguments require valid JSON.
+			return nil, false, true, ToolArgsOutcomeMalformed
+		default:
+			return nil, false, false, ToolArgsOutcomePartial
+		}
+	}
+	if args == nil {
+		if done {
+			return nil, false, true, ToolArgsOutcomeNull
+		}
+		return nil, false, false, ToolArgsOutcomeNull
+	}
+	if len(args) == 0 {
+		return args, false, false, ToolArgsOutcomeEmptyObject
+	}
+	return args, false, false, ToolArgsOutcomeObject
+}
+
+// RawArgumentsDigest returns a bounded SHA-256 hex digest of raw argument text.
+func RawArgumentsDigest(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return fmt.Sprintf("%x", sum[:8])
+}
+
 // CollectToolCalls materializes accumulated stream deltas.
 func CollectToolCalls(acc map[int]*StreamTool, lengthCapped, done bool) []api.ToolCall {
+	calls, _ := CollectToolCallsWithDiagnostics(acc, lengthCapped, done)
+	return calls
+}
+
+// CollectToolCallsWithDiagnostics materializes accumulated stream deltas and
+// returns per-call bounded decode diagnostics scoped to this response.
+func CollectToolCallsWithDiagnostics(acc map[int]*StreamTool, lengthCapped, done bool) ([]api.ToolCall, map[string]api.ToolCallArgsDiagnostic) {
 	if len(acc) == 0 {
-		return nil
+		return nil, nil
 	}
 	indices := make([]int, 0, len(acc))
 	for i := range acc {
@@ -44,22 +117,14 @@ func CollectToolCalls(acc map[int]*StreamTool, lengthCapped, done bool) []api.To
 	}
 	sort.Ints(indices)
 	out := make([]api.ToolCall, 0, len(indices))
+	var diags map[string]api.ToolCallArgsDiagnostic
+	if done {
+		diags = make(map[string]api.ToolCallArgsDiagnostic, len(indices))
+	}
 	for _, i := range indices {
 		slot := acc[i]
-		var args map[string]any
-		var truncated, malformed bool
 		raw := slot.Args.String()
-		if raw != "" {
-			if err := json.Unmarshal([]byte(raw), &args); err != nil {
-				switch {
-				case lengthCapped:
-					truncated = true
-				case done:
-					// Complete arguments require valid JSON.
-					malformed = true
-				}
-			}
-		}
+		args, truncated, malformed, outcome := DecodeToolCallArguments(raw, lengthCapped, done)
 		tc := api.ToolCall{
 			ID:            slot.ID,
 			WireID:        slot.WireID,
@@ -72,9 +137,16 @@ func CollectToolCalls(acc map[int]*StreamTool, lengthCapped, done bool) []api.To
 		if truncated {
 			tc.SetTruncatedArgsBytes(len(raw))
 		}
+		if done && tc.ID != "" {
+			diags[tc.ID] = api.ToolCallArgsDiagnostic{
+				RawBytes:     len(raw),
+				ParseOutcome: outcome,
+				RawDigest:    RawArgumentsDigest(raw),
+			}
+		}
 		out = append(out, tc)
 	}
-	return out
+	return out, diags
 }
 
 // NewToolCallID generates a compact host id independent of provider-local counters.
