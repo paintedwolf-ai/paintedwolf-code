@@ -201,7 +201,6 @@ func TestWindowStreamOutputQuotesPathAndFollowsConcreteSedReach(t *testing.T) {
 		fmt.Fprintf(&b, "line-%04d: abcdefghijklmnopqrstuvwxyz0123456789\n", i)
 	}
 	data := []byte(b.String())
-	outputDir := filepath.FromSlash("/state/output/sess-1")
 
 	sedAdmitted := promptstest.StockToolReach(t, toolreach.ProgramTool).WithPrograms(func(name string) bool {
 		return name == "sed"
@@ -243,17 +242,12 @@ func TestWindowStreamOutputQuotesPathAndFollowsConcreteSedReach(t *testing.T) {
 		emittedCmd := pos[idx+1 : idx+endIdx]
 		plan, err := commandsurface.ParsePlan(map[string]any{"command": emittedCmd})
 		testutil.FailErr(t, "ParsePlan "+emittedCmd, err)
-		stages, _, err := commandsurface.ResolveSessionOperands(plan.Stages, "", outputDir)
-		testutil.FailErr(t, "ResolveSessionOperands "+emittedCmd, err)
+		stages := plan.Stages
 		if len(stages) != 1 || stages[0].Name != "sed" || len(stages[0].Args) != 3 || stages[0].Args[0] != "-n" {
 			t.Fatalf("emitted command %q parsed into unexpected argv %+v", emittedCmd, stages)
 		}
-		wantArg := outputPath
-		if strings.HasPrefix(outputPath, "@output/") {
-			wantArg = filepath.Join(outputDir, strings.TrimPrefix(outputPath, "@output/"))
-		}
-		if stages[0].Args[2] != wantArg {
-			t.Fatalf("emitted command %q resolved path operand to %q, want %q", emittedCmd, stages[0].Args[2], wantArg)
+		if stages[0].Args[2] != outputPath {
+			t.Fatalf("emitted command %q path operand = %q, want %q", emittedCmd, stages[0].Args[2], outputPath)
 		}
 
 		for label, reach := range map[string]toolreach.Request{

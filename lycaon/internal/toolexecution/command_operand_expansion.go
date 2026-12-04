@@ -2,7 +2,6 @@ package toolexecution
 
 import (
 	"context"
-	"errors"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -12,13 +11,12 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
-// expandCommandOperands resolves unquoted session addresses to their host
-// folders, then expands unquoted glob patterns within the
-// working directory. The new arguments match the call's pre-grant read
-// boundaries, and the call keeps the arguments as written for display.
+// expandCommandOperands refuses retired unquoted @scratch operands before any
+// effect, then expands unquoted glob patterns within the working directory.
+// The new arguments match the call's pre-grant read boundaries, and the call
+// keeps the arguments as written for display.
 func (e *Boundary) expandCommandOperands(
 	ctx context.Context,
 	tool, profileID string,
@@ -27,6 +25,9 @@ func (e *Boundary) expandCommandOperands(
 ) (map[string]any, error) {
 	if tool != "command" && tool != "verify" && tool != "terminal_open" {
 		return args, nil
+	}
+	if retired, ok := commandsurface.FindRetiredScratchOperand(args); ok {
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, retiredScratchReject(retired))
 	}
 	// A plan that does not parse has nothing to expand: the handler refuses
 	// that call with its own structured reason.
@@ -43,14 +44,9 @@ func (e *Boundary) expandPlanOperands(
 	plan commandsurface.Plan,
 	tc *tools.ToolContext,
 ) (map[string]any, error) {
-	stages, addressed, err := commandsurface.ResolveSessionOperands(plan.Stages, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)
-	if err != nil {
-		if reject := sessionOperandReject(err); reject != nil {
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
-		}
-		return nil, err
-	}
+	stages := plan.Stages
 	expanded := false
+	var err error
 	if dir, ok := commandDir(plan, *tc); ok {
 		confReq := e.actionConfineRequest(ctx, *tc)
 		stages, expanded, err = commandsurface.ExpandGlobs(ctx, stages, commandsurface.GlobScope{
@@ -63,7 +59,7 @@ func (e *Boundary) expandPlanOperands(
 			return nil, err
 		}
 	}
-	if !addressed && !expanded {
+	if !expanded {
 		return args, nil
 	}
 	tc.Effects.RequestedArgs = args
@@ -96,25 +92,16 @@ func withStages(args map[string]any, stages []exec.Stage) map[string]any {
 	return out
 }
 
-// sessionOperandReject names a session operand the model can correct; any
-// other failure is the host's.
-func sessionOperandReject(err error) *toolrejection.ToolReject {
-	operand := ""
-	var operandErr *commandsurface.SessionOperandError
-	if errors.As(err, &operandErr) {
-		operand = operandErr.Operand
+// retiredScratchReject builds the structured refusal for a retired @scratch
+// operand matched before execution.
+func retiredScratchReject(retired commandsurface.RetiredScratchOperand) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{
+		Code: commandsurface.RetiredScratchOperandCode,
+		Data: map[string]any{
+			"retired_word":   retired.Word,
+			"successor_word": retired.Successor,
+		},
 	}
-	if errors.Is(err, commandsurface.ErrSessionUnavailable) {
-		code := tools.SessionScratchUnavailableCode
-		if operandErr != nil && operandErr.Area == projectroot.VirtualOutputLabel {
-			code = tools.SessionOutputUnavailableCode
-		}
-		return &toolrejection.ToolReject{Code: code, Data: map[string]any{"path": operand}}
-	}
-	if errors.Is(err, projectroot.ErrPathEscape) {
-		return &toolrejection.ToolReject{Code: "SURVEY_PATH_ESCAPE", Data: map[string]any{"path": operand, "reason": err.Error()}}
-	}
-	return nil
 }
 
 // globReadable is the read verdict of the boundary the command launches under.
