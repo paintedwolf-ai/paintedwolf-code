@@ -44,13 +44,16 @@ func TestLibraryNameForPlatformCrossTarget(t *testing.T) {
 	if err != nil || gotLinux != "libpw_cpython_wasi.so" {
 		t.Fatalf("LibraryNameForPlatform(linux, amd64) = (%q, %v), want (libpw_cpython_wasi.so, nil)", gotLinux, err)
 	}
+	gotLinuxArm64, err := LibraryNameForPlatform("linux", "arm64")
+	if err != nil || gotLinuxArm64 != "libpw_cpython_wasi.so" {
+		t.Fatalf("LibraryNameForPlatform(linux, arm64) = (%q, %v), want (libpw_cpython_wasi.so, nil)", gotLinuxArm64, err)
+	}
 
 	// Unknown or unsupported OS/arch pairs are explicitly rejected instead of
 	// defaulting to a Linux-style .so filename.
 	unsupported := [][2]string{
 		{"windows", "amd64"},
 		{"freebsd", "amd64"},
-		{"linux", "arm64"},
 		{"darwin", "amd64"},
 		{"plan9", "amd64"},
 		{"", "amd64"},
@@ -182,7 +185,15 @@ func TestCrossTargetSelectionSigningAndUnknownTriples(t *testing.T) {
 		t.Fatalf("unexpected linux target spec: %+v", linuxSpec)
 	}
 
-	for _, badTriple := range []string{"aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "freebsd/amd64", ""} {
+	linuxArm64Spec, err := pythonnative.ResolveTargetTriple("aarch64-unknown-linux-gnu")
+	if err != nil {
+		t.Fatalf("ResolveTargetTriple(aarch64-unknown-linux-gnu): %v", err)
+	}
+	if linuxArm64Spec.GOOS != "linux" || linuxArm64Spec.GOARCH != "arm64" || linuxArm64Spec.LibraryName != "libpw_cpython_wasi.so" || linuxArm64Spec.RequiresHardenedSigning {
+		t.Fatalf("unexpected linux arm64 target spec: %+v", linuxArm64Spec)
+	}
+
+	for _, badTriple := range []string{"x86_64-pc-windows-msvc", "freebsd/amd64", ""} {
 		if got, err := pythonnative.ResolveTargetTriple(badTriple); err == nil {
 			t.Errorf("ResolveTargetTriple(%q) = %+v, nil; want explicit error", badTriple, got)
 		}
@@ -279,5 +290,144 @@ func TestCrossTargetSelectionSigningAndUnknownTriples(t *testing.T) {
 		ExpectedCommit:   commitSHA,
 	}); err == nil || !strings.Contains(err.Error(), "unsupported portable python native engine target") {
 		t.Fatalf("expected unsupported target error for x86_64-pc-windows-msvc, got %v", err)
+	}
+}
+
+func testPerArtifactProvenanceManifest(baseCommit, arm64Commit, validSHA string) *BundledEngineManifest {
+	return &BundledEngineManifest{
+		Engine: EngineReleaseSpec{
+			Version:               "3.12.0+paintedwolf.5",
+			Origin:                "downstream",
+			UpstreamVersion:       "3.12.0",
+			BaseRevision:          baseCommit,
+			Revision:              5,
+			ABIVersion:            ExpectedNativeEngineABIVersion,
+			ABIHeaderSHA256:       ExpectedNativeEngineABIHeaderSHA256,
+			CPythonWasmSHA256:     validSHA,
+			MeteredWasmSHA256:     validSHA,
+			ImportInventoryCount:  ExpectedNativeEngineImportCount,
+			ImportInventorySHA256: ExpectedNativeEngineImportInventorySHA256,
+			License:               "PSF-2.0",
+			Artifacts: []EngineReleaseArtifact{
+				{
+					GOOS:        "linux",
+					GOARCH:      "amd64",
+					LibraryName: "libpw_cpython_wasi.so",
+					URL:         "https://example.invalid/linux-amd64.tar.gz",
+					SHA256:      validSHA,
+					Bytes:       128,
+				},
+				{
+					GOOS:         "linux",
+					GOARCH:       "arm64",
+					LibraryName:  "libpw_cpython_wasi.so",
+					URL:          "https://example.invalid/linux-arm64.tar.gz",
+					SHA256:       validSHA,
+					Bytes:        128,
+					EngineTag:    "pw-cpython-wasi-engine-v0.5.0",
+					SourceCommit: arm64Commit,
+				},
+			},
+		},
+		Selection: &EngineSelectionReference{
+			Tag:              "pw-cpython-wasi-engine-v0.5.0",
+			ProducerCommit:   baseCommit,
+			DescriptorSHA256: validSHA,
+		},
+	}
+}
+
+func TestPerArtifactProvenanceVerification(t *testing.T) {
+	t.Parallel()
+
+	baseCommit := strings.Repeat("a", 40)
+	arm64Commit := strings.Repeat("b", 40)
+	validSHA := strings.Repeat("c", 64)
+
+	manifest := testPerArtifactProvenanceManifest(baseCommit, arm64Commit, validSHA)
+	if err := ValidateBundledEngineManifest(manifest); err != nil {
+		t.Fatalf("ValidateBundledEngineManifest(valid per-artifact provenance): %v", err)
+	}
+
+	amd64Art, err := manifest.ArtifactForPlatform("linux", "amd64")
+	if err != nil {
+		t.Fatalf("ArtifactForPlatform(linux/amd64): %v", err)
+	}
+	arm64Art, err := manifest.ArtifactForPlatform("linux", "arm64")
+	if err != nil {
+		t.Fatalf("ArtifactForPlatform(linux/arm64): %v", err)
+	}
+
+	// Verify fallback to Selection.ProducerCommit for linux/amd64 and override for linux/arm64.
+	amd64AM := buildEngineArtifactManifest(manifest, amd64Art, 128)
+	if amd64AM.SourceCommit != baseCommit {
+		t.Fatalf("linux/amd64 SourceCommit = %q want %q", amd64AM.SourceCommit, baseCommit)
+	}
+	arm64AM := buildEngineArtifactManifest(manifest, arm64Art, 128)
+	if arm64AM.SourceCommit != arm64Commit {
+		t.Fatalf("linux/arm64 SourceCommit = %q want %q", arm64AM.SourceCommit, arm64Commit)
+	}
+
+	// Verify file-level provenance checks pass for matching commits and reject mismatched ones.
+	dir := t.TempDir()
+	arm64Path := filepath.Join(dir, "arm64-manifest.json")
+	raw, err := json.Marshal(arm64AM)
+	if err != nil {
+		t.Fatalf("marshal arm64 artifact manifest: %v", err)
+	}
+	if err := os.WriteFile(arm64Path, raw, 0o644); err != nil {
+		t.Fatalf("write arm64 artifact manifest: %v", err)
+	}
+	if _, err := VerifyEngineArtifactManifestFile(arm64Path, manifest, arm64Art); err != nil {
+		t.Fatalf("VerifyEngineArtifactManifestFile(matching arm64): %v", err)
+	}
+
+	// Tampering or omitting per-artifact provenance must fail arm64 verification.
+	arm64RejectCases := []struct {
+		name    string
+		mutate  func(*EngineArtifactManifest)
+		wantErr string
+	}{
+		{name: "wrong source_commit", mutate: func(am *EngineArtifactManifest) { am.SourceCommit = baseCommit }, wantErr: "source_commit mismatch"},
+		{name: "missing source_commit", mutate: func(am *EngineArtifactManifest) { am.SourceCommit = "" }, wantErr: "missing required source_commit"},
+		{name: "wrong engine_tag", mutate: func(am *EngineArtifactManifest) { am.EngineTag = "pw-cpython-wasi-engine-v0.4.0" }, wantErr: "engine_tag mismatch"},
+		{name: "missing engine_tag", mutate: func(am *EngineArtifactManifest) { am.EngineTag = "" }, wantErr: "missing required engine_tag"},
+	}
+	for _, tc := range arm64RejectCases {
+		bad := arm64AM
+		tc.mutate(&bad)
+		badRaw, err := json.Marshal(bad)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", tc.name, err)
+		}
+		badPath := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "_")+".json")
+		if err := os.WriteFile(badPath, badRaw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", tc.name, err)
+		}
+		if _, err := VerifyEngineArtifactManifestFile(badPath, manifest, arm64Art); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("%s: expected error containing %q, got %v", tc.name, tc.wantErr, err)
+		}
+	}
+
+	// Legacy compatibility: artifacts without per-artifact pins still allow omitted
+	// provenance fields in legacy artifact manifests.
+	legacyAM := amd64AM
+	legacyAM.EngineTag = ""
+	legacyAM.SourceCommit = ""
+	legacyRaw, _ := json.Marshal(legacyAM)
+	legacyPath := filepath.Join(dir, "legacy-amd64-manifest.json")
+	if err := os.WriteFile(legacyPath, legacyRaw, 0o644); err != nil {
+		t.Fatalf("write legacy artifact manifest: %v", err)
+	}
+	if _, err := VerifyEngineArtifactManifestFile(legacyPath, manifest, amd64Art); err != nil {
+		t.Fatalf("VerifyEngineArtifactManifestFile(legacy omitted provenance): %v", err)
+	}
+
+	// Invalid per-artifact source_commit must be rejected by manifest validation.
+	badManifest := *manifest
+	badManifest.Engine.Artifacts = append([]EngineReleaseArtifact(nil), manifest.Engine.Artifacts...)
+	badManifest.Engine.Artifacts[1].SourceCommit = "not-a-sha"
+	if err := ValidateBundledEngineManifest(&badManifest); err == nil || !strings.Contains(err.Error(), "40-char lowercase git SHA") {
+		t.Fatalf("expected invalid source_commit validation error, got %v", err)
 	}
 }
