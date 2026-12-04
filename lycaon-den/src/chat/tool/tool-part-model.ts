@@ -262,6 +262,12 @@ function argsRedactionFor(
 
 export type AssistantCallSite = { message: Message; index: number };
 
+function descriptorPartStatus(action: ActionDescriptor): ToolPartStatus {
+  if (action.status === "error") return "error";
+  if (action.status === "running") return "running";
+  return "completed";
+}
+
 /** Builds a tool card from a call and optional result. */
 export function toolPartFromCall(
   call: ToolCall,
@@ -271,7 +277,11 @@ export function toolPartFromCall(
   assistantCall?: AssistantCallSite,
 ): ToolPartView {
   const output = toolOutputText(resultMsg);
-  const status = statusFromToolResult(resultMsg, output);
+  const resultAction = resultMsg?.tool_result?.action;
+  const status =
+    call.name === "python" && resultAction
+      ? descriptorPartStatus(resultAction)
+      : statusFromToolResult(resultMsg, output);
   const jobId = resultMsg?.tool_result?.dispatch?.worker_id?.trim();
   return {
     id: toolPartStableId(assistantMessageId, call),

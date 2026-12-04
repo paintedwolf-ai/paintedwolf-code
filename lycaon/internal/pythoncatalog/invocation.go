@@ -26,11 +26,12 @@ type DirectToolRequest struct {
 }
 
 var allowedDirectToolKeys = map[string]bool{
-	"code":   true,
-	"script": true,
-	"module": true,
-	"cwd":    true,
-	"args":   true,
+	"code":    true,
+	"script":  true,
+	"module":  true,
+	"purpose": true,
+	"cwd":     true,
+	"args":    true,
 }
 
 // ValidateDirectToolArgs validates arguments for the direct `python` tool schema.
@@ -76,6 +77,11 @@ func ValidateDirectToolArgs(raw map[string]any) (DirectToolRequest, error) {
 	}
 	if modes != 1 {
 		return DirectToolRequest{}, fmt.Errorf("python tool requires exactly one of code, script, or module (got %d)", modes)
+	}
+	if v, ok := raw["purpose"]; ok && v != nil {
+		if _, ok := v.(string); !ok {
+			return DirectToolRequest{}, fmt.Errorf("python tool argument purpose must be a string")
+		}
 	}
 	if v, ok := raw["cwd"]; ok && v != nil {
 		s, ok := v.(string)

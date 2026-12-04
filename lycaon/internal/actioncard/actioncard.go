@@ -14,6 +14,7 @@ import (
 
 // Parts is what a tool family adds to the shared descriptor.
 type Parts struct {
+	Status  string
 	Noun    string
 	Ran     string
 	Facts   []api.ActionFact
@@ -51,10 +52,13 @@ func labelFor(tool string) string {
 
 // ForCall describes a call before its result arrives. Command calls are
 // described by their activities instead.
-func ForCall(call api.ToolCall) *api.ActionDescriptor {
+func ForCall(call api.ToolCall, argMarks ...api.RedactedSpan) *api.ActionDescriptor {
 	label := labelFor(call.Name)
 	if label == "" || isCommandTool(call.Name) {
 		return nil
+	}
+	if call.Name == "python" {
+		label = PythonTitle(call.Args, len(argMarks) > 0)
 	}
 	ran := firstNonEmpty(strings.TrimSpace(call.DisplayTitle), toolpresentation.Title(call.Name, call.Args), call.Name)
 	return &api.ActionDescriptor{
@@ -74,6 +78,9 @@ func ForResult(result api.ToolResult, commandMarks []api.RedactedSpan) *api.Acti
 	label := labelFor(result.Tool)
 	if label == "" || (result.CommandProgram != nil && len(result.CommandProgram.Activities) > 0) {
 		return nil
+	}
+	if result.Tool == "python" {
+		label = PythonTitle(result.ToolArgs, len(commandMarks) > 0)
 	}
 	var parts Parts
 	if describe, ok := presenters[result.Tool]; ok {
@@ -98,7 +105,7 @@ func ForResult(result api.ToolResult, commandMarks []api.RedactedSpan) *api.Acti
 	}
 	return &api.ActionDescriptor{
 		Label:   label,
-		Status:  descriptorStatus(result),
+		Status:  cmp.Or(parts.Status, descriptorStatus(result)),
 		Ran:     ranText,
 		Facts:   facts,
 		Row:     commandObservationRow(row, facts),
