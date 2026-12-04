@@ -10,14 +10,15 @@ if ! bash "$ROOT/scripts/repo-snapshot-lock.sh" holding; then
 fi
 # shellcheck source=artifact-paths.sh
 source "$(dirname "$0")/artifact-paths.sh"
-GOLANGCI_VERSION="v2.15.0"
+GOLANGCI_VERSION="v2.13.2"
 BIN_DIR="${PW_BIN_DIR}"
 GOLANGCI="${BIN_DIR}/golangci-lint"
 GO_DIR="${ROOT}/lycaon"
 export GOTOOLCHAIN="go$(grep '^go ' "${GO_DIR}/go.mod" | awk '{print $2}')"
 # Checkout-specific caches preserve diagnostic paths outside the source tree.
 CACHE_DIR="$(bash "${ROOT}/scripts/checkout-cache-dir.sh")"
-export GOLANGCI_LINT_CACHE="${CACHE_DIR}/golangci-cache-${GOLANGCI_VERSION#v}"
+LINT_CACHE_KEY="$(python3 "${ROOT}/scripts/analysis_tools.py" key golangci-lint)"
+export GOLANGCI_LINT_CACHE="${CACHE_DIR}/golangci-cache-${LINT_CACHE_KEY}"
 export GOCACHE="${GOCACHE:-$(go env GOCACHE)}"
 mkdir -p "${BIN_DIR}" "${GOLANGCI_LINT_CACHE}" "${GOCACHE}"
 

@@ -41,6 +41,21 @@ class AnalysisToolsTests(unittest.TestCase):
             binary.chmod(0o644)
             self.assertFalse(tools.matches(binary, "golang.org/x/tools", "v0.33.0", "go1.26.8"))
 
+    def test_linter_cache_requires_the_export_reader_version(self):
+        module = "github.com/golangci/golangci-lint/v2"
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "golangci-lint"
+            binary.touch()
+            binary.chmod(0o755)
+            header = f"{binary}: go1.27.4\n\tmod\t{module}\tv2.13.2\n"
+            for reader, expected in [("v0.49.0", False), ("v0.53.0", True)]:
+                output = header + f"\tdep\tgolang.org/x/tools\t{reader}\n"
+                with patch.object(tools.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output)):
+                    self.assertEqual(
+                        tools.matches(binary, module, "v2.13.2", "go1.27.4", tools.BUILD_REQUIREMENTS["golangci-lint"]),
+                        expected,
+                    )
+
     def test_install_validates_before_replacing_a_previous_tool(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
