@@ -91,6 +91,11 @@ func TestQuoteProgramPathsPreservesSymlinksTrailingSlashSiblingsNestedAndMissing
 	}{
 		{"symlink to sibling preserves entry", inLink, `"$api/in-link"`},
 		{"symlink to outside preserves entry", outLink, `"$api/out-link"`},
+		{"uncollapsed dotdot across symlink preserved verbatim", apiDir + "/link/../x", `"$api/link/../x"`},
+		{"terminal slash-dot on root preserved verbatim", apiDir + "/.", `"$api/."`},
+		{"terminal slash-dot on child preserved verbatim", apiDir + "/dir/.", `"$api/dir/."`},
+		{"escaping dotdot falls back to parent or quoted abs", apiDir + "/../api2/file.txt", `"$ws/api/../api2/file.txt"`},
+		{"escaping dotdot above all roots stays quoted abs", base + "/../outside.txt", "'" + base + "/../outside.txt'"},
 		{"trailing slash on root", apiDir + "/", `"$api/"`},
 		{"trailing slash on child dir", filepath.Join(apiDir, "dir") + "/", `"$api/dir/"`},
 		{"sibling overlapping prefix", filepath.Join(api2Dir, "file.txt"), `"$api2/file.txt"`},
