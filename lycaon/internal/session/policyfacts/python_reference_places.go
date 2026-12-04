@@ -1,0 +1,78 @@
+package policyfacts
+
+import (
+	"cmp"
+	"fmt"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// Limit the published labels to the same scale as the 16 source delivery tags.
+const maxPythonReferencePlaces = 16
+
+// projectPythonReferencePlaces emits one structured count per stream or path,
+// plus the separately quoted text for the advisory.
+func projectPythonReferencePlaces(observations []guidance.PythonReferencePlaces) ([]map[string]any, string, int) {
+	type filePlace struct {
+		path string
+		id   [32]byte
+	}
+	streams, files := map[string]int{}, map[filePlace]int{}
+	for _, obs := range observations {
+		for _, place := range obs.Places {
+			if place.Kind == "file" {
+				files[filePlace{place.Path, place.PathID}] += place.Count
+			} else {
+				streams[place.Kind] += place.Count
+			}
+		}
+	}
+	var records []map[string]any
+	var labels []string
+	for _, kind := range []string{"stdout", "stderr"} {
+		if count := streams[kind]; count > 0 {
+			records = append(records, map[string]any{"kind": kind, "count": count})
+			labels = append(labels, fmt.Sprintf("%s (%d)", kind, count))
+		}
+	}
+	total := len(records) + len(files)
+	paths := slices.Collect(maps.Keys(files))
+	slices.SortFunc(paths, func(a, b filePlace) int {
+		if c := cmp.Compare(a.path, b.path); c != 0 {
+			return c
+		}
+		return slices.Compare(a.id[:], b.id[:])
+	})
+	for _, place := range paths {
+		if len(records) == maxPythonReferencePlaces {
+			break
+		}
+		count := files[place]
+		path := boundPythonPlacePath(place.path)
+		records = append(records, map[string]any{"kind": "file", "path": path, "count": count})
+		labels = append(labels, fmt.Sprintf("%s (%d)", strconv.Quote(path), count))
+	}
+	display := strings.Join(labels, ", ")
+	if omitted := total - len(records); omitted > 0 {
+		display += fmt.Sprintf(" (%d places total, %d omitted)", total, omitted)
+	}
+	return records, display, total
+}
+
+// Fit each displayed path in 96 UTF-8 bytes, including its truncation marker.
+// Quoting can expand a control byte to four bytes, bounding the rendered label too.
+func boundPythonPlacePath(path string) string {
+	const limit = 96
+	if len(path) <= limit {
+		return path
+	}
+	end := limit - len("…")
+	for !utf8.RuneStart(path[end]) {
+		end--
+	}
+	return path[:end] + "…"
+}

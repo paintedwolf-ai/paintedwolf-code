@@ -3,6 +3,7 @@ package portablepython
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,6 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 // DenProjectionForSession projects a persisted execution for Den/Files
@@ -98,7 +102,11 @@ func (s *Service) finalizeResponse(
 		Actor:      actor,
 		View:       view,
 	}
-	s.screenResponseOutput(ctx, req, resp, scope, parentOpID)
+	scr := req.HTTP.DestinationScreener
+	if scr == nil {
+		scr = s.executionScreener(ctx, req)
+	}
+	s.screenResponseOutput(ctx, req, resp, scope, parentOpID, scr, memDoc)
 
 	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.
 	submittedSource := req.Code
@@ -122,12 +130,12 @@ func (s *Service) finalizeResponse(
 	}
 	var ledger *pythonevidence.ExecutionLedger
 	if s.receiptSink != nil {
-		if prodLedger, err := pythonevidence.NewProductionExecutionLedger(ctx, execRec, s.screener, s.receiptSink, s.clock.Now); err == nil {
+		if prodLedger, err := pythonevidence.NewProductionExecutionLedger(ctx, execRec, scr, s.receiptSink, s.clock.Now); err == nil {
 			ledger = prodLedger
 		}
 	}
 	if ledger == nil {
-		ledger = pythonevidence.NewExecutionLedger(execRec, s.screener, s.clock.Now)
+		ledger = pythonevidence.NewExecutionLedger(execRec, scr, s.clock.Now)
 	}
 
 	if memAdm != nil {
@@ -174,7 +182,7 @@ func (s *Service) finalizeResponse(
 	resp.EvidenceSummary = &proj
 }
 
-func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string) {
+func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string, scr pythonevidence.SecretScreener, docs *pythondocuments.EvidenceLog) {
 	budget := req.InlineBudgetBytes
 	if budget <= 0 {
 		budget = s.inlineBudget
@@ -184,13 +192,14 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	}
 	resp.InlineBudgetBytes = budget
 
-	screenedStdout, redStdout := pythonevidence.ScreenText(s.screener, resp.Stdout)
-	screenedStderr, redStderr := pythonevidence.ScreenText(s.screener, resp.Stderr)
+	screenedStdout, redStdout := pythonevidence.ScreenText(scr, resp.Stdout)
+	screenedStderr, redStderr := pythonevidence.ScreenText(scr, resp.Stderr)
+	resp.UnresolvedPlaces = unresolvedPlaces(screenedStdout, screenedStderr, docs, scr)
 	redactedTotal := redStdout + redStderr
 
 	if resp.Stop != nil && resp.Stop.Reason != "" {
 		cp := *resp.Stop
-		screenedReason, redStop := pythonevidence.ScreenText(s.screener, cp.Reason)
+		screenedReason, redStop := pythonevidence.ScreenText(scr, cp.Reason)
 		cp.Reason = screenedReason
 		redactedTotal += redStop
 		resp.Stop = &cp
@@ -246,4 +255,48 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 		resp.Stderr = screenedStderr
 	}
 	resp.RedactedCount = redactedTotal
+}
+
+func unresolvedPlaces(stdout, stderr string, docs *pythondocuments.EvidenceLog, scr pythonevidence.SecretScreener) []pythonruntime.ReferencePlace {
+	var out []pythonruntime.ReferencePlace
+	for _, stream := range []struct{ kind, text string }{{"stdout", stdout}, {"stderr", stderr}} {
+		if count := len(secretmatch.ReferenceTokenIndexes(stream.text)); count > 0 {
+			out = append(out, pythonruntime.ReferencePlace{Kind: stream.kind, Count: count})
+		}
+	}
+	if docs != nil {
+		for _, pub := range docs.Publications() {
+			if pub.ReferenceCount > 0 {
+				path, _ := pythonevidence.ScreenText(scr, pub.Target.RelPath)
+				out = append(out, pythonruntime.ReferencePlace{Kind: "file", Path: path, PathID: sha256.Sum256([]byte(pub.Target.RelPath)), Count: pub.ReferenceCount})
+			}
+		}
+	}
+	return out
+}
+
+func (s *Service) executionScreener(ctx context.Context, req ToolRequest) pythonevidence.SecretScreener {
+	scr := s.screener
+	if active, ok := scr.(*pythonevidence.HostSecretScreener); ok {
+		// The same classification snapshot screens durable records after the caller stops.
+		scr = active.ForExecution(context.WithoutCancel(ctx))
+	}
+	if req.HTTP.EchoScreen != nil {
+		scr = runEvidenceScreen{req.HTTP.EchoScreen, scr}
+	}
+	return scr
+}
+
+type runEvidenceScreen struct {
+	echo    *secretcap.EchoScreen
+	durable pythonevidence.SecretScreener
+}
+
+func (s runEvidenceScreen) ScreenText(text string) (string, int) {
+	projected := s.echo.ReferenceEchoes(text)
+	out, count := s.durable.ScreenText(projected)
+	if text != projected {
+		count++
+	}
+	return out, count
 }

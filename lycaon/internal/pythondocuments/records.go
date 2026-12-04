@@ -50,6 +50,7 @@ type OverlayEventRecord struct {
 // PublicationRecord captures a single host settlement publication attempt (or
 // revision conflict) for PY05 receipts and attribution.
 type PublicationRecord struct {
+	ReferenceCount    int                             `json:"-"`
 	ExecutionID       string                          `json:"execution_id"`
 	OperationID       string                          `json:"operation_id"`
 	ParentOperationID string                          `json:"parent_operation_id,omitempty"`

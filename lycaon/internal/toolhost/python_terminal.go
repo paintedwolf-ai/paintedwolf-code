@@ -21,7 +21,7 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 		data["controlled_header"] = stop.ControlledHeader
 	}
 	if len(stop.Redirects) > 0 {
-		data["redirects"] = stop.Redirects
+		data["redirects"] = stop.Redirects.Facts()
 	}
 	if len(stop.RedirectSecretReferences) > 0 {
 		data["redirect_secret_references"] = stop.RedirectSecretReferences

@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -479,6 +480,7 @@ type ToolRequest struct {
 
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
+	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
 	EngineTag                string                                   `json:"engine_tag,omitempty"`
@@ -633,6 +635,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()
 	}
+	req.HTTP.EchoScreen = &secretcap.EchoScreen{}
+	req.HTTP.DestinationScreener = s.executionScreener(ctx, req)
 	if timer := s.httpReadTimer.Load(); timer != nil {
 		req.HTTP.NewIdleTimer = *timer
 	}

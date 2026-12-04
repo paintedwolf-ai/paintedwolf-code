@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/limits"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -130,13 +132,15 @@ func TestPythonHTTPRequestBodyRefusalParity(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
 			defer server.Close()
 			grantTransferPorts(t, run, server.Listener)
-			code := fmt.Sprintf("import requests\nrequests.request(%q,%q,json={'field':'value'})", method, server.URL)
+			destination := server.URL + "/catalog"
+			requested := destination + "?page=4"
+			code := fmt.Sprintf("import requests\nrequests.request(%q,%q,json={'field':'value'})", method, requested)
 			curl := "curl -s -X " + method + " --data a " + server.URL
 			reason := method + " requests cannot carry a body; set an explicit body-capable method"
 			if method == "POST" {
 				run.seed(t, "upload.dat", strings.Repeat("x", limits.HTTPRequestBodyBytes+1))
 				curl = "curl -s --data-binary @upload.dat " + server.URL
-				code = fmt.Sprintf("import requests\nrequests.post(%q,data=b'x'*%d)", server.URL, limits.HTTPRequestBodyBytes+1)
+				code = fmt.Sprintf("import requests\nrequests.post(%q,data=b'x'*%d)", requested, limits.HTTPRequestBodyBytes+1)
 				reason = fmt.Sprintf("request body exceeds %d bytes", limits.HTTPRequestBodyBytes)
 			}
 			run.script.Steps = []wiring.CitableStep{{Command: curl}, {Tool: "python", Args: map[string]any{"code": code}}}
@@ -156,8 +160,26 @@ WHERE r.session_id = ? AND r.tool_call_id = 'call-b'`, run.session).Scan(&status
 			if status != 2 || nativeStop != "TOOL_ARGS_INVALID" || hits.Load() != 0 {
 				t.Errorf("native exit=%d stop=%s receiver count=%d", status, nativeStop, hits.Load())
 			}
-			if res.Stop == nil || res.Stop.Code != "TOOL_ARGS_INVALID" || res.Stop.Reason != reason {
-				t.Errorf("Python stop=%v, want %q", res.Stop, reason)
+			if res.Stop == nil || res.Stop.Code != "TOOL_ARGS_INVALID" {
+				t.Fatal("Python lost its typed validation stop")
+			}
+			gotDestination, gotCause, found := strings.Cut(res.Stop.Reason, ": ")
+			if !found || gotDestination != destination {
+				t.Error("Python stop did not name the query-free destination")
+			}
+			if gotCause != reason {
+				t.Error("Python stop changed the native validator reason")
+			}
+			var durable bool
+			for _, line := range refusedRecordLines(t, "executions.jsonl") {
+				var record pythonevidence.ExecutionRecord
+				testutil.FailErr(t, "decode stored validation stop", json.Unmarshal(line, &record))
+				if record.ExecutionID == res.ExecutionID && record.Stop != nil && record.Stop.Code == res.Stop.Code && record.Stop.Reason == res.Stop.Reason {
+					durable = true
+				}
+			}
+			if !durable {
+				t.Error("durable stop differs from published refusal")
 			}
 			messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
 			testutil.FailErr(t, "load Python refusal feedback", err)
@@ -166,7 +188,7 @@ WHERE r.session_id = ? AND r.tool_call_id = 'call-b'`, run.session).Scan(&status
 					continue
 				}
 				for _, f := range m.ToolResult.Feedback {
-					if f.Code == "TOOL_ARGS_INVALID" && f.Details["tool"] == "python" && f.Details["rejection_reason"] == reason {
+					if f.Code == "TOOL_ARGS_INVALID" && f.Details["tool"] == "python" && f.Details["rejection_reason"] == res.Stop.Reason {
 						return
 					}
 				}

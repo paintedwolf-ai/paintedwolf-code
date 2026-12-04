@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/httpevidence"
 )
 
 // ErrStreamSealed is returned by SealedWriter once its StopLatch has tripped
@@ -58,6 +60,17 @@ type ReachedOperation struct {
 	Args          map[string]any  `json:"args,omitempty"`
 	DeclaredFrame *DeclaredFrame  `json:"declared_frame,omitempty"`
 	HostWorkCost  uint64          `json:"host_work_cost,omitempty"`
+
+	// HTTPDestination is the screened origin and path supplied by the HTTP host.
+	HTTPDestination string `json:"-"`
+}
+
+// HTTPRequestReason puts the screened destination before the host's original cause.
+func HTTPRequestReason(destination, cause string) string {
+	if destination == "" {
+		destination = "HTTP destination unknown"
+	}
+	return destination + ": " + cause
 }
 
 // DecisionKind is the host admission outcome for a ReachedOperation.
@@ -81,17 +94,26 @@ const (
 	StopCancelled           StopCode = "PYTHON_CANCELLED"
 )
 
+// ReferencePlace records the number of complete managed references in a finished output or published file.
+type ReferencePlace struct {
+	// PathID distinguishes distinct published files with the same screened label. It stays host-side.
+	PathID [32]byte `json:"-"`
+	Kind   string   `json:"kind"`
+	Path   string   `json:"path,omitempty"`
+	Count  int      `json:"count"`
+}
+
 // TerminalStop records the latched host stop that terminated guest execution.
 type TerminalStop struct {
-	Port                     uint16    `json:"port,omitempty"`
-	ControlledHeader         string    `json:"controlled_header,omitempty"`
-	Redirects                []any     `json:"redirects,omitempty"`
-	RedirectSecretReferences []string  `json:"redirect_secret_references,omitempty"`
-	SecretRequestPosition    string    `json:"secret_request_position,omitempty"`
-	Code                     StopCode  `json:"code"`
-	Reason                   string    `json:"reason,omitempty"`
-	OperationID              string    `json:"operation_id,omitempty"`
-	LatchedAt                time.Time `json:"latched_at"`
+	Port                     uint16                    `json:"port,omitempty"`
+	ControlledHeader         string                    `json:"controlled_header,omitempty"`
+	Redirects                httpevidence.RedirectHops `json:"redirects,omitempty"`
+	RedirectSecretReferences []string                  `json:"redirect_secret_references,omitempty"`
+	SecretRequestPosition    string                    `json:"secret_request_position,omitempty"`
+	Code                     StopCode                  `json:"code"`
+	Reason                   string                    `json:"reason,omitempty"`
+	OperationID              string                    `json:"operation_id,omitempty"`
+	LatchedAt                time.Time                 `json:"latched_at"`
 }
 
 // OperationDecision is returned by OperationObserver.Admit.

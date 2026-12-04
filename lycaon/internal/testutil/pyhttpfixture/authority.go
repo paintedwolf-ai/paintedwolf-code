@@ -12,8 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -46,5 +48,5 @@ func Authority(t *testing.T, receivers ...*httptest.Server) pythonhttp.HTTPAutho
 	})
 	t.Cleanup(func() { _ = release(context.Background()) })
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: toolprofiles.DefaultToolProfileID, Tools: map[string]bool{"http_request": true}}})
-	return pythonhttp.HTTPAuthority{Deps: httpaction.Deps{Boundary: boundary}, Tool: tc, TLS: TLS(receivers...), BufferedLimit: 64 << 20, StreamLimit: 1 << 30}
+	return pythonhttp.HTTPAuthority{EchoScreen: &secretcap.EchoScreen{}, DestinationScreener: pythonevidence.TestSecretScreener{}, Deps: httpaction.Deps{Boundary: boundary}, Tool: tc, TLS: TLS(receivers...), BufferedLimit: 64 << 20, StreamLimit: 1 << 30}
 }
