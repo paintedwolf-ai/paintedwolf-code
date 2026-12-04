@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -467,7 +468,7 @@ func TestLLMCaptureRecordsBoundedRouteAndArgDiagnostics(t *testing.T) {
 	}, func() (*modelcall.Completion, error) {
 		return &modelcall.Completion{
 			ToolCalls: []api.ToolCall{emptyCmd, validZero},
-			ToolArgsDiagnostics: map[string]api.ToolCallArgsDiagnostic{
+			ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
 				emptyCmd.ID:  {RawBytes: 2, ParseOutcome: "empty_object"},
 				validZero.ID: {RawBytes: 2, ParseOutcome: "empty_object"},
 			},

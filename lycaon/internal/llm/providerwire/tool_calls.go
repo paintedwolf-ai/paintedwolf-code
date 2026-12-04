@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -107,7 +108,7 @@ func CollectToolCalls(acc map[int]*StreamTool, lengthCapped, done bool) []api.To
 
 // CollectToolCallsWithDiagnostics materializes accumulated stream deltas and
 // returns per-call bounded decode diagnostics scoped to this response.
-func CollectToolCallsWithDiagnostics(acc map[int]*StreamTool, lengthCapped, done bool) ([]api.ToolCall, map[string]api.ToolCallArgsDiagnostic) {
+func CollectToolCallsWithDiagnostics(acc map[int]*StreamTool, lengthCapped, done bool) ([]api.ToolCall, map[string]toolcontract.ToolCallArgsDiagnostic) {
 	if len(acc) == 0 {
 		return nil, nil
 	}
@@ -117,9 +118,9 @@ func CollectToolCallsWithDiagnostics(acc map[int]*StreamTool, lengthCapped, done
 	}
 	sort.Ints(indices)
 	out := make([]api.ToolCall, 0, len(indices))
-	var diags map[string]api.ToolCallArgsDiagnostic
+	var diags map[string]toolcontract.ToolCallArgsDiagnostic
 	if done {
-		diags = make(map[string]api.ToolCallArgsDiagnostic, len(indices))
+		diags = make(map[string]toolcontract.ToolCallArgsDiagnostic, len(indices))
 	}
 	for _, i := range indices {
 		slot := acc[i]
@@ -138,7 +139,7 @@ func CollectToolCallsWithDiagnostics(acc map[int]*StreamTool, lengthCapped, done
 			tc.SetTruncatedArgsBytes(len(raw))
 		}
 		if done && tc.ID != "" {
-			diags[tc.ID] = api.ToolCallArgsDiagnostic{
+			diags[tc.ID] = toolcontract.ToolCallArgsDiagnostic{
 				RawBytes:     len(raw),
 				ParseOutcome: outcome,
 				RawDigest:    RawArgumentsDigest(raw),

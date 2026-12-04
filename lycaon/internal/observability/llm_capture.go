@@ -2,7 +2,6 @@ package observability
 
 import (
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/runeclamp"
 	"log/slog"
 	"strings"
 	"sync"
@@ -10,7 +9,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -319,7 +320,7 @@ func SummarizeLLMCompletion(content string, toolCalls []api.ToolCall) *LLMComple
 
 // SummarizeLLMCompletionForTools builds a debug snapshot and records bounded
 // tool-call argument diagnostics only when needed for diagnosis.
-func SummarizeLLMCompletionForTools(content string, toolCalls []api.ToolCall, toolMetas []LLMToolCapture, toolArgsDiags map[string]api.ToolCallArgsDiagnostic) *LLMCompletionCapture {
+func SummarizeLLMCompletionForTools(content string, toolCalls []api.ToolCall, toolMetas []LLMToolCapture, toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic) *LLMCompletionCapture {
 	if content == "" && len(toolCalls) == 0 {
 		return nil
 	}
@@ -346,7 +347,7 @@ func SummarizeLLMCompletionForTools(content string, toolCalls []api.ToolCall, to
 			Name:      name,
 			ArgsBytes: argsBytes,
 		}
-		var diag api.ToolCallArgsDiagnostic
+		var diag toolcontract.ToolCallArgsDiagnostic
 		var hasDiag bool
 		if len(toolArgsDiags) > 0 && tc.ID != "" {
 			diag, hasDiag = toolArgsDiags[tc.ID]
@@ -396,7 +397,7 @@ func requiredFieldsByTool(toolMetas []LLMToolCapture) map[string][]string {
 	return out
 }
 
-func applyToolCallDiagnostic(out *LLMCompletionToolCall, tc api.ToolCall, required []string, diag api.ToolCallArgsDiagnostic, hasDiag bool) {
+func applyToolCallDiagnostic(out *LLMCompletionToolCall, tc api.ToolCall, required []string, diag toolcontract.ToolCallArgsDiagnostic, hasDiag bool) {
 	if out == nil {
 		return
 	}

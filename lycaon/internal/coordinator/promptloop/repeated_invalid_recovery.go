@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,7 +70,7 @@ func (t *repeatedInvalidRecoveryTracker) reset() {
 	t.entries = nil
 }
 
-func (t *repeatedInvalidRecoveryTracker) observeBatch(history []api.Message, assistantMessageID, turnID string, toolArgsDiags map[string]api.ToolCallArgsDiagnostic) *RepeatedInvalidToolCallError {
+func (t *repeatedInvalidRecoveryTracker) observeBatch(history []api.Message, assistantMessageID, turnID string, toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic) *RepeatedInvalidToolCallError {
 	if t == nil {
 		return nil
 	}
@@ -138,7 +139,7 @@ func (t *repeatedInvalidRecoveryTracker) observeBatch(history []api.Message, ass
 // attributable invalid tool call. Malformed or truncated calls with nil decoded
 // args require pre-normalization raw-argument evidence so distinct attempts to
 // shorten or repair a broken payload do not collide.
-func boundedInvalidArgsFingerprint(toolName, code, toolCallID string, args map[string]any, toolArgsDiags map[string]api.ToolCallArgsDiagnostic) (string, bool) {
+func boundedInvalidArgsFingerprint(toolName, code, toolCallID string, args map[string]any, toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic) (string, bool) {
 	normTool := normalizeToolName(toolName)
 	var basis string
 	switch code {

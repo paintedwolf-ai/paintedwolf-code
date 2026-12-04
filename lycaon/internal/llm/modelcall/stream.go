@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +18,7 @@ func CollectStream(ch <-chan StreamChunk) (*Completion, []string, error) {
 	var tokens []string
 	var toolCalls []api.ToolCall
 	var finalizedToolCalls []api.ToolCall
-	var toolArgsDiags map[string]api.ToolCallArgsDiagnostic
+	var toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic
 	var reasoningDetails []json.RawMessage
 	var usage TokenUsage
 	var attemptUsage *TokenUsage
@@ -125,7 +126,7 @@ func CollectStreamWithProgress(ch <-chan StreamChunk, onProgress func(*Completio
 	var tokens []string
 	var toolCalls []api.ToolCall
 	var finalizedToolCalls []api.ToolCall
-	var toolArgsDiags map[string]api.ToolCallArgsDiagnostic
+	var toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic
 	var reasoningDetails []json.RawMessage
 	var usage TokenUsage
 	var attemptUsage *TokenUsage

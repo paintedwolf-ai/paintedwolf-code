@@ -767,14 +767,6 @@ func (t *ToolResult) PrimaryCode() string {
 // length-truncated tool call without changing the generated OpenAPI ToolCall schema.
 var truncatedToolCallArgsBytes sync.Map
 
-// ToolCallArgsDiagnostic records bounded argument-decode facts for diagnosis
-// without changing the generated OpenAPI ToolCall schema.
-type ToolCallArgsDiagnostic struct {
-	RawBytes     int
-	ParseOutcome string
-	RawDigest    string
-}
-
 // SetTruncatedArgsBytes records the byte size of raw arguments on a length-truncated tool call.
 func (tc *ToolCall) SetTruncatedArgsBytes(n int) {
 	if tc == nil || strings.TrimSpace(tc.ID) == "" || n <= 0 {

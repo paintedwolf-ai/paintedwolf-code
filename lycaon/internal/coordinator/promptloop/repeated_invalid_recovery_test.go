@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -283,25 +284,25 @@ func TestRepeatedInvalidRecoveryDistinguishesDifferentMalformedAndTruncatedPaylo
 		func(_ int, _ modelcall.CompletionRequest) *modelcall.Completion {
 			return &modelcall.Completion{
 				ToolCalls:           []api.ToolCall{tc1},
-				ToolArgsDiagnostics: map[string]api.ToolCallArgsDiagnostic{tc1.ID: {RawBytes: 500, ParseOutcome: "truncated", RawDigest: "aaaaaaaaaaaaaaaa"}},
+				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{tc1.ID: {RawBytes: 500, ParseOutcome: "truncated", RawDigest: "aaaaaaaaaaaaaaaa"}},
 			}
 		},
 		func(_ int, _ modelcall.CompletionRequest) *modelcall.Completion {
 			return &modelcall.Completion{
 				ToolCalls:           []api.ToolCall{tc2},
-				ToolArgsDiagnostics: map[string]api.ToolCallArgsDiagnostic{tc2.ID: {RawBytes: 250, ParseOutcome: "truncated", RawDigest: "bbbbbbbbbbbbbbbb"}},
+				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{tc2.ID: {RawBytes: 250, ParseOutcome: "truncated", RawDigest: "bbbbbbbbbbbbbbbb"}},
 			}
 		},
 		func(_ int, _ modelcall.CompletionRequest) *modelcall.Completion {
 			return &modelcall.Completion{
 				ToolCalls:           []api.ToolCall{tc3},
-				ToolArgsDiagnostics: map[string]api.ToolCallArgsDiagnostic{tc3.ID: {RawBytes: 12, ParseOutcome: "malformed", RawDigest: "cccccccccccccccc"}},
+				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{tc3.ID: {RawBytes: 12, ParseOutcome: "malformed", RawDigest: "cccccccccccccccc"}},
 			}
 		},
 		func(_ int, _ modelcall.CompletionRequest) *modelcall.Completion {
 			return &modelcall.Completion{
 				ToolCalls:           []api.ToolCall{tc4},
-				ToolArgsDiagnostics: map[string]api.ToolCallArgsDiagnostic{tc4.ID: {RawBytes: 10, ParseOutcome: "malformed", RawDigest: "dddddddddddddddd"}},
+				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{tc4.ID: {RawBytes: 10, ParseOutcome: "malformed", RawDigest: "dddddddddddddddd"}},
 			}
 		},
 		func(_ int, _ modelcall.CompletionRequest) *modelcall.Completion {
@@ -331,13 +332,13 @@ func TestRepeatedInvalidRecoveryIsolatesSimultaneousSessionsWithSharedCallID(t *
 			func(_ int, _ modelcall.CompletionRequest) *modelcall.Completion {
 				return &modelcall.Completion{
 					ToolCalls:           []api.ToolCall{tc},
-					ToolArgsDiagnostics: map[string]api.ToolCallArgsDiagnostic{tc.ID: {RawBytes: 12, ParseOutcome: "malformed", RawDigest: digest1}},
+					ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{tc.ID: {RawBytes: 12, ParseOutcome: "malformed", RawDigest: digest1}},
 				}
 			},
 			func(_ int, _ modelcall.CompletionRequest) *modelcall.Completion {
 				return &modelcall.Completion{
 					ToolCalls:           []api.ToolCall{tc},
-					ToolArgsDiagnostics: map[string]api.ToolCallArgsDiagnostic{tc.ID: {RawBytes: 12, ParseOutcome: "malformed", RawDigest: digest2}},
+					ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{tc.ID: {RawBytes: 12, ParseOutcome: "malformed", RawDigest: digest2}},
 				}
 			},
 			func(_ int, _ modelcall.CompletionRequest) *modelcall.Completion {

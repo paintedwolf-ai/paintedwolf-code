@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -97,7 +98,7 @@ func captureLLMStream(ctx context.Context, providerID string, profile providerpr
 		var usage observability.LLMUsageCapture
 		var content strings.Builder
 		var toolCalls []api.ToolCall
-		var toolArgsDiags map[string]api.ToolCallArgsDiagnostic
+		var toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic
 		var streamErr error
 		var abandoned bool
 		var reasoning reasoningCapture
