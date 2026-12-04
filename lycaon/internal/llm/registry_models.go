@@ -62,7 +62,7 @@ func (r *registryDiscovery) RefreshModels(ctx context.Context, providerID string
 		r.InvalidateListCache()
 		return nil
 	}
-	r.publishConnectivityResult(snapshot, providerID, merged.Models)
+	r.publishCatalogRefreshResult(snapshot, providerID, merged.Models)
 	return nil
 }
 
