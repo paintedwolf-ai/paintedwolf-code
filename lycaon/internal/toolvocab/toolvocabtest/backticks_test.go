@@ -54,6 +54,10 @@ func TestClosedBacktickVocabularyRejectsUnknownProtocolToken(t *testing.T) {
 
 	unclassifiedTokens := []string{
 		"`frobnicate(path=\"a.go\")`",
+		"`os.env[\"NAME\"]`",
+		"`os.environ[NAME]`",
+		"`os.environ['NAME']`",
+		"`os.environ[\"NAME\"]+suffix`",
 		"`unknown.environ[\"NAME\"]`",
 		"`os.unlisted[\"NAME\"]`",
 		"`os.environ(\"NAME\")`",
