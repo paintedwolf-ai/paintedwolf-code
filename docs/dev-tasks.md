@@ -228,7 +228,9 @@ installed qualification for both architectures are tracked under #49 and #927.
 Development executables run under the hardened runtime releases ship with:
 `scripts/sign-dev-binary.sh` signs them with the stable development identity
 when it is provisioned and ad hoc otherwise, always with `--options runtime`.
-They differ from release only in `get-task-allow`, so debuggers can attach.
+Development entitlements allow debuggers to attach and disable library validation
+so the verified, pinned Python engine library can load without a matching Team ID.
+Release signing keeps library validation enabled and disallows debugger attachment.
 Code that generates machine code at run time is killed here exactly as in a
 release. Developer ID signing of engine components and notarization of the
 final app are enforced by the [bundle build](../scripts/den-build-bundle.sh).
