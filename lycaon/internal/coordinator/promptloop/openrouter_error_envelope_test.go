@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -161,5 +162,89 @@ func TestPromptLoopInterruptedSSEWithBufferedToolCallNeverExecutesTool(t *testin
 				}
 			}
 		})
+	}
+}
+
+type routeCapturingLLMClient struct {
+	inner         modelcall.LLMClient
+	routeProvider string
+	generationID  string
+	sawDoneErr    bool
+}
+
+func (c *routeCapturingLLMClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	return c.inner.Complete(ctx, req)
+}
+
+func (c *routeCapturingLLMClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	in, err := c.inner.Stream(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	out := make(chan modelcall.StreamChunk, 16)
+	go func() {
+		defer close(out)
+		for chunk := range in {
+			if chunk.Done && chunk.Err != nil {
+				c.sawDoneErr = true
+				c.routeProvider = chunk.RouteProvider
+				c.generationID = chunk.GenerationID
+			}
+			out <- chunk
+		}
+	}()
+	return out, nil
+}
+
+func TestPromptLoopInterruptedSSEPreservesRouteAttributionAndBlocksToolExecution(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"gen-combined-1\",\"provider\":\"Morph\",\"choices\":[{\"delta\":{\"content\":\"Checking...\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"gen-combined-1\",\"provider\":\"Morph\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"README.md\\\"}\"}}]}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"error\":{\"message\":\"upstream reset\",\"code\":503},\"finish_reason\":\"error\"}],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":8}}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	provider := openaicompat.New("openrouter-1", server.URL, "test-key", []modelinfo.Entry{{ID: "fixture"}}).
+		WithProfile(providerprofile.Openrouter())
+	t.Cleanup(provider.CloseIdleConnections)
+
+	capturing := &routeCapturingLLMClient{inner: provider}
+	var toolExecutions atomic.Int32
+	reg := toolstest.NewRegistry()
+	_ = reg.Register("read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+		toolExecutions.Add(1)
+		return "should-never-run", nil
+	})
+
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Context: ContextDeps{
+			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools:  reg,
+			Policy: &recordingToolPolicy{},
+			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return history, nil
+			},
+		},
+		Model: ModelDeps{LLM: capturing},
+	})
+
+	sess := &api.Session{ID: "s-combined", Posture: api.SessionPostureBuild, Model: "fixture"}
+	_, err := loop.Run(context.Background(), PromptRunInput{
+		SessionID: sess.ID,
+		Session:   sess,
+		History:   []api.Message{{Role: api.MessageRoleUser, Content: "read README.md"}},
+		ProfileID: "explore_readonly",
+		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}},
+	})
+	if _, ok := failure.AsProviderResponseInterrupted(err); !ok {
+		t.Fatalf("err = %T (%v), want *failure.ProviderResponseInterruptedError", err, err)
+	}
+	if toolExecutions.Load() != 0 {
+		t.Fatalf("tool executions = %d, want 0", toolExecutions.Load())
+	}
+	if !capturing.sawDoneErr || capturing.routeProvider != "Morph" || capturing.generationID != "gen-combined-1" {
+		t.Fatalf("route attribution lost on interrupted generation: sawDoneErr=%t route=(%q,%q)", capturing.sawDoneErr, capturing.routeProvider, capturing.generationID)
 	}
 }
