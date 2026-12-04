@@ -10,7 +10,7 @@ export GOTOOLCHAIN="go$(grep '^go ' "${GO_DIR}/go.mod" | awk '{print $2}')"
 TASKFILE="${ROOT}/Taskfile.yml"
 BIN_DIR="${PW_BIN_DIR}"
 TASK_BIN="${BIN_DIR}/task"
-TASK_VERSION="v3.51.1"
+TASK_VERSION="v3.55.0"
 # Assignment preserves a failed toolchain lookup's exit status.
 GOPATH_BIN="$(go env GOPATH)/bin"
 export PATH="${BIN_DIR}:${GOPATH_BIN}:${PATH}"
