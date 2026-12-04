@@ -8,6 +8,7 @@ import {
   expectShellReady,
   liveChatStage,
   modelIndependentWebE2e,
+  openSessionRow,
   settledChatSessionId,
   transcriptMessages,
 } from "./helpers.ts";
@@ -248,6 +249,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   // 4. Reload / restart view and verify identical titles, statuses, targets, and Receipt link (A12 + A20).
   await page.reload();
   await expectShellReady(page);
+  await openSessionRow(page, session);
   const groupAfter = liveChatStage(page).getByTestId("activity-span-card").first();
   await expect(groupAfter).toBeVisible();
   if ((await groupAfter.getAttribute("data-expanded")) !== "true") {
