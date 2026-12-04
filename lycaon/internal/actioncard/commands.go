@@ -68,11 +68,12 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 		label = toolpresentation.Label(result.Tool)
 	}
 	descriptor := api.ActionDescriptor{
-		Label:  label,
-		Status: activityStatus(activity.State),
-		Ran:    commandRan(activityCommand(program, activity, result, len(commandMarks) > 0), result, commandMarks),
-		Row:    []api.ActionFactKind{},
-		Links:  activityLinks(program, activity, result),
+		Label:     label,
+		RowTarget: activity.ProcessTarget,
+		Status:    activityStatus(activity.State),
+		Ran:       commandRan(activityCommand(program, activity, result, len(commandMarks) > 0), result, commandMarks),
+		Row:       []api.ActionFactKind{},
+		Links:     activityLinks(program, activity, result),
 	}
 	var facts []api.ActionFact
 	for _, fact := range result.CardFacts {

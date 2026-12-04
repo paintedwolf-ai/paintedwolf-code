@@ -279,25 +279,25 @@ func TestActivityHostPresentationTaxonomy(t *testing.T) {
 		input activityInput
 		rule  activityRule
 	}{
-		{"summarize", activityFixture("s1", "root", "summarize", "summarize", 0), activityRule{"primary", "Summarizing source", "Summarize source", "inspect"}},
-		{"survey_repo", activityFixture("s2", "root", "survey_repo", "", 0), activityRule{"primary", "Mapping codebase", "Map repository", "inspect"}},
-		{"repo-map", activityFixture("s3", "root", "command", "repo-map", 0), activityRule{"primary", "Mapping codebase", "Map repository", "inspect"}},
-		{"outline", activityFixture("s4", "root", "command", "outline", 0), activityRule{"primary", "Mapping codebase", "Outline symbols", "inspect"}},
-		{"ls", activityFixture("f1", "root", "list_dir", "ls", 0), activityRule{"primary", "Searching codebase", "Find files", "inspect"}},
-		{"tree", activityFixture("f2", "root", "list_dir", "tree", 0), activityRule{"primary", "Searching codebase", "Find files", "inspect"}},
-		{"diff", activityFixture("f3", "root", "diff", "diff", 0), activityRule{"primary", "Comparing files", "Compare files", "inspect"}},
-		{"cmp", activityFixture("f4", "root", "command", "cmp", 0), activityRule{"primary", "Comparing files", "Compare files", "inspect"}},
-		{"stat", activityFixture("m1", "root", "stat", "stat", 0), activityRule{"primary", "Checking file metadata", "Check file info", "inspect"}},
-		{"wc", withReads(activityFixture("m2", "root", "wc", "wc", 0), "a.go"), activityRule{"primary", "Checking file metadata", "Check file info", "inspect"}},
-		{"du", activityFixture("m3", "root", "command", "du", 0), activityRule{"primary", "Checking file metadata", "Check file info", "inspect"}},
-		{"df", activityFixture("m4", "root", "command", "df", 0), activityRule{"primary", "Checking file metadata", "Check file info", "inspect"}},
-		{"sha256sum", activityFixture("m5", "root", "command", "sha256sum", 0), activityRule{"primary", "Checking file metadata", "Check file info", "inspect"}},
-		{"hexdump", withReads(activityFixture("b1", "root", "command", "hexdump", 0), "a.bin"), activityRule{"primary", "Reading files", "Inspect binary", "inspect"}},
-		{"xxd", withReads(activityFixture("b2", "root", "command", "xxd", 0), "a.bin"), activityRule{"primary", "Reading files", "Inspect binary", "inspect"}},
-		{"file", withReads(activityFixture("b3", "root", "command", "file", 0), "a.bin"), activityRule{"primary", "Reading files", "Inspect binary", "inspect"}},
-		{"cd", activityFixture("c1", "root", "cd", "cd", 0), activityRule{"context", "Inspecting environment", "Change directory", "inspect"}},
-		{"tar-list", withReads(activityFixture("a1", "root", "command", "tar", 0), "bundle.tar"), activityRule{"primary", "Checking file metadata", "List archive", "inspect"}},
-		{"zcat", withReads(activityFixture("a2", "root", "command", "zcat", 0), "log.gz"), activityRule{"primary", "Reading files", "Read file", "inspect"}},
+		{"summarize", activityFixture("s1", "root", "summarize", "summarize", 0), makeActivityRule("primary", "Summarizing source", "Summarize source", "inspect")},
+		{"survey_repo", activityFixture("s2", "root", "survey_repo", "", 0), makeActivityRule("primary", "Mapping codebase", "Map repository", "inspect")},
+		{"repo-map", activityFixture("s3", "root", "command", "repo-map", 0), makeActivityRule("primary", "Mapping codebase", "Map repository", "inspect")},
+		{"outline", activityFixture("s4", "root", "command", "outline", 0), makeActivityRule("primary", "Mapping codebase", "Outline symbols", "inspect")},
+		{"ls", activityFixture("f1", "root", "list_dir", "ls", 0), makeActivityRule("primary", "Searching codebase", "Find files", "inspect")},
+		{"tree", activityFixture("f2", "root", "list_dir", "tree", 0), makeActivityRule("primary", "Searching codebase", "Find files", "inspect")},
+		{"diff", activityFixture("f3", "root", "diff", "diff", 0), makeActivityRule("primary", "Comparing files", "Compare files", "inspect")},
+		{"cmp", activityFixture("f4", "root", "command", "cmp", 0), makeActivityRule("primary", "Comparing files", "Compare files", "inspect")},
+		{"stat", activityFixture("m1", "root", "stat", "stat", 0), makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")},
+		{"wc", withReads(activityFixture("m2", "root", "wc", "wc", 0), "a.go"), makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")},
+		{"du", activityFixture("m3", "root", "command", "du", 0), makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")},
+		{"df", activityFixture("m4", "root", "command", "df", 0), makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")},
+		{"sha256sum", activityFixture("m5", "root", "command", "sha256sum", 0), makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")},
+		{"hexdump", withReads(activityFixture("b1", "root", "command", "hexdump", 0), "a.bin"), makeActivityRule("primary", "Reading files", "Inspect binary", "inspect")},
+		{"xxd", withReads(activityFixture("b2", "root", "command", "xxd", 0), "a.bin"), makeActivityRule("primary", "Reading files", "Inspect binary", "inspect")},
+		{"file", withReads(activityFixture("b3", "root", "command", "file", 0), "a.bin"), makeActivityRule("primary", "Reading files", "Inspect binary", "inspect")},
+		{"cd", activityFixture("c1", "root", "cd", "cd", 0), makeActivityRule("context", "Inspecting environment", "Change directory", "inspect")},
+		{"tar-list", withReads(activityFixture("a1", "root", "command", "tar", 0), "bundle.tar"), makeActivityRule("primary", "Checking file metadata", "List archive", "inspect")},
+		{"zcat", withReads(activityFixture("a2", "root", "command", "zcat", 0), "log.gz"), makeActivityRule("primary", "Reading files", "Read file", "inspect")},
 	}
 	for _, entry := range cases {
 		entry.input.family = map[string]string{"tree": "search", "tar-list": "archive", "zcat": "archive"}[entry.name]
@@ -315,42 +315,42 @@ func TestActivityHostGitTaxonomy(t *testing.T) {
 		input activityInput
 		rule  activityRule
 	}{
-		{"git-grep", git("g1", "command", "git grep"), activityRule{"primary", "Searching codebase", "Search text", "inspect"}},
-		{"git-fetch", git("g2", "git_fetch", "git fetch"), activityRule{"primary", "Syncing Git remote", "Sync Git remote", "execute"}},
-		{"git-pull", mutatingActivity(git("g3", "command", "git pull")), activityRule{"primary", "Syncing Git remote", "Sync Git remote", "execute"}},
-		{"git-push", mutatingActivity(git("g4", "command", "git push")), activityRule{"primary", "Syncing Git remote", "Sync Git remote", "execute"}},
-		{"git-clone", git("g5", "command", "git clone"), activityRule{"primary", "Syncing Git remote", "Sync Git remote", "execute"}},
-		{"git-ls-remote", git("g6", "command", "git ls-remote"), activityRule{"primary", "Syncing Git remote", "Sync Git remote", "execute"}},
-		{"commit-operation", mutatingActivity(git("g7", "git_commit", "git commit")), activityRule{"primary", "Recording Git changes", "Create commit", "mutate"}},
-		{"commit-command", mutatingActivity(git("g8", "git commit", "git commit")), activityRule{"primary", "Recording Git changes", "Create commit", "mutate"}},
-		{"git-add", mutatingActivity(git("g9", "git_add", "git add")), activityRule{"primary", "Recording Git changes", "Stage changes", "mutate"}},
-		{"git-rm", mutatingActivity(git("g10", "command", "git rm")), activityRule{"primary", "Recording Git changes", "Stage changes", "mutate"}},
-		{"git-mv", mutatingActivity(git("g11", "command", "git mv")), activityRule{"primary", "Recording Git changes", "Stage changes", "mutate"}},
-		{"git-checkout", mutatingActivity(git("g12", "git_checkout", "git checkout")), activityRule{"primary", "Managing Git branches", "Switch branch", "mutate"}},
-		{"git-switch", mutatingActivity(git("g13", "command", "git switch")), activityRule{"primary", "Managing Git branches", "Switch branch", "mutate"}},
-		{"git-worktree", mutatingActivity(git("g14", "command", "git worktree")), activityRule{"primary", "Managing Git branches", "Switch branch", "mutate"}},
-		{"git-merge", mutatingActivity(git("g15", "git_merge", "git merge")), activityRule{"primary", "Managing Git branches", "Merge or rebase", "mutate"}},
-		{"git-rebase", mutatingActivity(git("g16", "command", "git rebase")), activityRule{"primary", "Managing Git branches", "Merge or rebase", "mutate"}},
-		{"git-cherry-pick", mutatingActivity(git("g17", "command", "git cherry-pick")), activityRule{"primary", "Managing Git branches", "Merge or rebase", "mutate"}},
-		{"git-apply-mutating", mutatingActivity(git("g18", "command", "git apply")), activityRule{"primary", "Managing Git branches", "Merge or rebase", "mutate"}},
-		{"git-stash", mutatingActivity(git("g19", "git_stash", "git stash")), activityRule{"primary", "Managing Git branches", "Stash or restore", "mutate"}},
-		{"git-restore", mutatingActivity(git("g20", "command", "git restore")), activityRule{"primary", "Managing Git branches", "Stash or restore", "mutate"}},
-		{"git-reset", mutatingActivity(git("g21", "command", "git reset")), activityRule{"primary", "Managing Git branches", "Stash or restore", "mutate"}},
-		{"git-revert", mutatingActivity(git("g22", "command", "git revert")), activityRule{"primary", "Managing Git branches", "Stash or restore", "mutate"}},
-		{"git-clean", mutatingActivity(git("g23", "command", "git clean")), activityRule{"primary", "Managing Git branches", "Stash or restore", "mutate"}},
-		{"git-status", git("g24", "git_status", "git status"), activityRule{"primary", "Inspecting Git", "Check Git status", "inspect"}},
-		{"git-diff", git("g25", "git_diff", "git diff"), activityRule{"primary", "Inspecting Git", "Compare Git changes", "inspect"}},
-		{"git-show", git("g26", "git_show", "git show"), activityRule{"primary", "Inspecting Git", "Compare Git changes", "inspect"}},
-		{"git-cat-file", git("g27", "command", "git cat-file"), activityRule{"primary", "Inspecting Git", "Compare Git changes", "inspect"}},
-		{"git-apply-readonly", git("g28", "command", "git apply"), activityRule{"primary", "Inspecting Git", "Compare Git changes", "inspect"}},
-		{"git-log", git("g29", "git_log", "git log"), activityRule{"primary", "Inspecting Git", "Read Git history", "inspect"}},
-		{"git-blame", git("g30", "git_blame", "git blame"), activityRule{"primary", "Inspecting Git", "Read Git history", "inspect"}},
-		{"git-bisect-start", git("g31", "command", "git bisect start"), activityRule{"primary", "Inspecting Git", "Read Git history", "inspect"}},
-		{"git-branch", git("g32", "git_branches", "git branch"), activityRule{"primary", "Inspecting Git", "List Git refs", "inspect"}},
-		{"git-tag", git("g33", "command", "git tag"), activityRule{"primary", "Inspecting Git", "List Git refs", "inspect"}},
-		{"git-stash-list", git("g34", "git_stash_list", "git stash list"), activityRule{"primary", "Inspecting Git", "List Git refs", "inspect"}},
-		{"git-worktree-list", git("g35", "command", "git worktree list"), activityRule{"primary", "Inspecting Git", "List Git refs", "inspect"}},
-		{"git-rm-dry-run", git("g36", "command", "git rm"), activityRule{"primary", "Inspecting Git", "List Git refs", "inspect"}},
+		{"git-grep", git("g1", "command", "git grep"), makeActivityRule("primary", "Searching codebase", "Search text", "inspect")},
+		{"git-fetch", git("g2", "git_fetch", "git fetch"), makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")},
+		{"git-pull", mutatingActivity(git("g3", "command", "git pull")), makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")},
+		{"git-push", mutatingActivity(git("g4", "command", "git push")), makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")},
+		{"git-clone", git("g5", "command", "git clone"), makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")},
+		{"git-ls-remote", git("g6", "command", "git ls-remote"), makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")},
+		{"commit-operation", mutatingActivity(git("g7", "git_commit", "git commit")), makeActivityRule("primary", "Recording Git changes", "Create commit", "mutate")},
+		{"commit-command", mutatingActivity(git("g8", "git commit", "git commit")), makeActivityRule("primary", "Recording Git changes", "Create commit", "mutate")},
+		{"git-add", mutatingActivity(git("g9", "git_add", "git add")), makeActivityRule("primary", "Recording Git changes", "Stage changes", "mutate")},
+		{"git-rm", mutatingActivity(git("g10", "command", "git rm")), makeActivityRule("primary", "Recording Git changes", "Stage changes", "mutate")},
+		{"git-mv", mutatingActivity(git("g11", "command", "git mv")), makeActivityRule("primary", "Recording Git changes", "Stage changes", "mutate")},
+		{"git-checkout", mutatingActivity(git("g12", "git_checkout", "git checkout")), makeActivityRule("primary", "Managing Git branches", "Switch branch", "mutate")},
+		{"git-switch", mutatingActivity(git("g13", "command", "git switch")), makeActivityRule("primary", "Managing Git branches", "Switch branch", "mutate")},
+		{"git-worktree", mutatingActivity(git("g14", "command", "git worktree")), makeActivityRule("primary", "Managing Git branches", "Switch branch", "mutate")},
+		{"git-merge", mutatingActivity(git("g15", "git_merge", "git merge")), makeActivityRule("primary", "Managing Git branches", "Merge or rebase", "mutate")},
+		{"git-rebase", mutatingActivity(git("g16", "command", "git rebase")), makeActivityRule("primary", "Managing Git branches", "Merge or rebase", "mutate")},
+		{"git-cherry-pick", mutatingActivity(git("g17", "command", "git cherry-pick")), makeActivityRule("primary", "Managing Git branches", "Merge or rebase", "mutate")},
+		{"git-apply-mutating", mutatingActivity(git("g18", "command", "git apply")), makeActivityRule("primary", "Managing Git branches", "Merge or rebase", "mutate")},
+		{"git-stash", mutatingActivity(git("g19", "git_stash", "git stash")), makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")},
+		{"git-restore", mutatingActivity(git("g20", "command", "git restore")), makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")},
+		{"git-reset", mutatingActivity(git("g21", "command", "git reset")), makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")},
+		{"git-revert", mutatingActivity(git("g22", "command", "git revert")), makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")},
+		{"git-clean", mutatingActivity(git("g23", "command", "git clean")), makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")},
+		{"git-status", git("g24", "git_status", "git status"), makeActivityRule("primary", "Inspecting Git", "Check Git status", "inspect")},
+		{"git-diff", git("g25", "git_diff", "git diff"), makeActivityRule("primary", "Inspecting Git", "Compare Git changes", "inspect")},
+		{"git-show", git("g26", "git_show", "git show"), makeActivityRule("primary", "Inspecting Git", "Compare Git changes", "inspect")},
+		{"git-cat-file", git("g27", "command", "git cat-file"), makeActivityRule("primary", "Inspecting Git", "Compare Git changes", "inspect")},
+		{"git-apply-readonly", git("g28", "command", "git apply"), makeActivityRule("primary", "Inspecting Git", "Compare Git changes", "inspect")},
+		{"git-log", git("g29", "git_log", "git log"), makeActivityRule("primary", "Inspecting Git", "Read Git history", "inspect")},
+		{"git-blame", git("g30", "git_blame", "git blame"), makeActivityRule("primary", "Inspecting Git", "Read Git history", "inspect")},
+		{"git-bisect-start", git("g31", "command", "git bisect start"), makeActivityRule("primary", "Inspecting Git", "Read Git history", "inspect")},
+		{"git-branch", git("g32", "git_branches", "git branch"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
+		{"git-tag", git("g33", "command", "git tag"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
+		{"git-stash-list", git("g34", "git_stash_list", "git stash list"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
+		{"git-worktree-list", git("g35", "command", "git worktree list"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
+		{"git-rm-dry-run", git("g36", "command", "git rm"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
 	}
 	for _, entry := range cases {
 		if !strings.HasPrefix(entry.input.operation, "git") {
@@ -504,4 +504,90 @@ func producerFixture(id string, start int) activityInput {
 	producer := activityFixture(id, "root", "printf", "printf", start)
 	producer.receipt.EffectClasses = []string{"mutation"}
 	return producer
+}
+
+// A04, A05, A06, A07: process_target distinguishes external process rows,
+// shortens a leading unquoted executable path, keeps quoted paths unchanged,
+// propagates to background launches, preserves folding, and keeps screened text.
+func TestActivityProcessTargetRulesAndCompoundFolding(t *testing.T) {
+	read1 := withReads(activityFixture("r1", "root", "sed", "sed", 0), "a.go")
+	read1.family = "sed"
+	read2 := withReads(activityFixture("r2", "root", "sed", "sed", 5), "b.go")
+	read2.family = "sed"
+
+	build := activityFixture("p1", "root", "command", "external", 10)
+	build.arguments["command"] = "swift build"
+	build.arguments["executable"] = "swift"
+
+	test := activityFixture("p2", "root", "command", "external", 20)
+	test.arguments["command"] = "/usr/bin/swift test --filter Foo"
+	test.arguments["executable"] = "/usr/bin/swift"
+
+	quoted := activityFixture("p3", "root", "command", "external", 30)
+	quoted.arguments["command"] = "'/Applications/My App/tool' --version"
+	quoted.arguments["executable"] = "/Applications/My App/tool"
+
+	prefixed := activityFixture("p4", "root", "command", "external", 40)
+	prefixed.arguments["command"] = "env FOO=1 /usr/bin/swift\n--version"
+	prefixed.arguments["executable"] = "/usr/bin/swift"
+
+	write := activityFixture("w1", "root", "write", "write", 50)
+	write.receipt.EffectClasses = []string{"mutation"}
+	write.arguments["path_targets"] = map[string]any{"read": []any{}, "write": []any{"out.txt"}}
+
+	values := composeActivityGroups(activityGroups(read1, read2, build, test, quoted, prefixed, write), activityProgramSettled)
+	if len(values) != 6 {
+		t.Fatalf("expected 6 rows (folded reads, 4 processes, write), got %d: %+v", len(values), values)
+	}
+	if values[0].ID != "r1" || values[0].Label != "Read file" || len(values[0].Steps) != 2 || values[0].ProcessTarget != "" {
+		t.Fatalf("folded reads changed: %+v", values[0])
+	}
+	wantTargets := []struct {
+		id     string
+		target string
+	}{
+		{"p1", "swift build"},
+		{"p2", "swift test --filter Foo"},
+		{"p3", "'/Applications/My App/tool' --version"},
+		{"p4", "env FOO=1 /usr/bin/swift --version"},
+	}
+	for i, want := range wantTargets {
+		got := values[i+1]
+		if got.ID != want.id || got.Label != "Run process" || got.ProcessTarget != want.target {
+			t.Fatalf("row %d: id=%q label=%q target=%q, want id=%q target=%q", i+1, got.ID, got.Label, got.ProcessTarget, want.id, want.target)
+		}
+	}
+	if values[5].ID != "w1" || values[5].Label != "Write file" || values[5].ProcessTarget != "" {
+		t.Fatalf("write row changed: %+v", values[5])
+	}
+
+	// Background launch takes process_target from the first process it ran.
+	server := activityFixture("server", "job", "command", "external", 0)
+	server.arguments["command"] = "/usr/local/bin/python3 -m http.server 8000"
+	server.arguments["executable"] = "/usr/local/bin/python3"
+	launched := composeActivityGroups(launchedGroups(server, activityCounts{total: 1, running: 1}), activityProgramRunning)
+	if len(launched) != 1 || launched[0].Label != "Start background job" || launched[0].ProcessTarget != "python3 -m http.server 8000" {
+		t.Fatalf("background launch target: %+v", launched)
+	}
+
+	// Reviewed executable and screened command survive activityArguments round-trip.
+	budget := &activityReadBudget{}
+	raw := map[string]any{
+		"command":    "/usr/bin/curl -H 'Authorization: {{paintedwolf-secret:123e4567-e89b-42d3-a456-426614174000}}' https://example.test",
+		"executable": "/usr/bin/curl",
+	}
+	reviewed, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), budget, raw)
+	testutil.FailErr(t, "encode process fixture", err)
+	decoded, err := activityArguments(t.Context(), []byte(reviewed.CanonicalArguments()), reviewed.ArgumentsDigest())
+	testutil.FailErr(t, "decode process fixture", err)
+	release()
+	if stringArgument(decoded, "executable") != "/usr/bin/curl" {
+		t.Fatalf("decoded executable = %q, want /usr/bin/curl", stringArgument(decoded, "executable"))
+	}
+	proc := activityFixture("secret-proc", "root", "command", "external", 0)
+	proc.arguments = decoded
+	gotSecret := composeActivityGroups(activityGroups(proc), activityProgramSettled)
+	if len(gotSecret) != 1 || gotSecret[0].ProcessTarget != "curl -H 'Authorization: {{paintedwolf-secret:123e4567-e89b-42d3-a456-426614174000}}' https://example.test" {
+		t.Fatalf("screened process target = %+v", gotSecret)
+	}
 }

@@ -8902,6 +8902,8 @@ export interface components {
         ActionDescriptor: {
             /** @description Verb-first action name from the tool presentation catalog. */
             label: string;
+            /** @description Optional one-line target shown muted on the row between the label and outcome. */
+            row_target?: string;
             /** @enum {string} */
             status: "running" | "done" | "error";
             ran: components["schemas"]["ActionRan"];
@@ -12080,6 +12082,8 @@ export interface components {
             phase?: "inspect" | "execute" | "mutate";
             label: string;
             subject: string;
+            /** @description One-line screened process command for external processes and background launches; omitted for other activities. */
+            process_target?: string;
             /** @description Registered session-owned background job started by this activity. */
             job_handle?: string;
             directory?: string;

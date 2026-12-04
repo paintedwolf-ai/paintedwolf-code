@@ -27,9 +27,11 @@ type ActionContinuation struct {
 // ActionDescriptor The host's account of one visible action, composed from typed facts on the call, its result or its command activity. Den draws every action card from this and owns only copy and formatting.
 type ActionDescriptor struct {
 	// Verb-first action name from the tool presentation catalog.
-	Label  string    `json:"label"`
-	Status string    `json:"status"`
-	Ran    ActionRan `json:"ran"`
+	Label string `json:"label"`
+	// Optional one-line target shown muted on the row between the label and outcome.
+	RowTarget string    `json:"row_target,omitempty"`
+	Status    string    `json:"status"`
+	Ran       ActionRan `json:"ran"`
 	// At most four facts, in vocabulary order, at most one of each kind.
 	Facts []ActionFact `json:"facts"`
 	// Fact kinds whose compact form makes the row's outcome text, in order.
@@ -1697,6 +1699,8 @@ type CommandActivity struct {
 	Phase   string `json:"phase,omitempty"`
 	Label   string `json:"label"`
 	Subject string `json:"subject"`
+	// One-line screened process command for external processes and background launches; omitted for other activities.
+	ProcessTarget string `json:"process_target,omitempty"`
 	// Registered session-owned background job started by this activity.
 	JobHandle  string `json:"job_handle,omitempty"`
 	Directory  string `json:"directory,omitempty"`
