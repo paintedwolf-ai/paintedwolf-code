@@ -297,7 +297,7 @@ func activityProcessTarget(input activityInput) string {
 	if command == "" {
 		return ""
 	}
-	if executable := oneLineActivityText(stringArgument(input.arguments, "executable")); executable != "" {
+	if executable := stringArgument(input.arguments, "executable"); executable != "" {
 		if shortened, ok := shortenExecutablePrefix(command, executable); ok {
 			command = shortened
 		}
@@ -305,8 +305,28 @@ func activityProcessTarget(input activityInput) string {
 	return boundedActivityText(command)
 }
 
+// oneLineActivityText puts command text on one line by replacing line breaks
+// and tabs with a single space while preserving ordinary interior spaces.
 func oneLineActivityText(value string) string {
-	return strings.Join(strings.Fields(value), " ")
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(value))
+	inBreak := false
+	for _, r := range value {
+		if r == '\r' || r == '\n' || r == '\t' {
+			if !inBreak {
+				b.WriteByte(' ')
+				inBreak = true
+			}
+			continue
+		}
+		inBreak = false
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func shortenExecutablePrefix(command, executable string) (string, bool) {

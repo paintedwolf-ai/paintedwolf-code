@@ -292,21 +292,39 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
         groupRight: groupRect.right,
         headerHeight: header.getBoundingClientRect().height,
         lineHeight,
+        nameHeight: nr.height,
         nameRight: nr.right,
+        nameTop: nr.top,
+        nameBottom: nr.bottom,
         nameClipped: name.scrollWidth > name.clientWidth + 1,
+        targetHeight: tr.height,
         targetLeft: tr.left,
         targetRight: tr.right,
+        targetWidth: tr.width,
+        targetTop: tr.top,
+        targetBottom: tr.bottom,
         targetClipped: target.scrollWidth > target.clientWidth + 1,
+        outcomeHeight: or.height,
         outcomeLeft: or.left,
         outcomeRight: or.right,
         outcomeWidth: or.width,
+        outcomeTop: or.top,
+        outcomeBottom: or.bottom,
         outcomeClipped: outcome.scrollWidth > outcome.clientWidth + 1,
       };
     });
     expect(metrics.headerHeight).toBeLessThan(metrics.lineHeight * 2.5);
+    expect(metrics.nameHeight).toBeLessThanOrEqual(metrics.lineHeight * 1.5);
+    expect(metrics.targetHeight).toBeLessThanOrEqual(metrics.lineHeight * 1.5);
+    expect(metrics.outcomeHeight).toBeLessThanOrEqual(metrics.lineHeight * 1.5);
+    // All three text regions occupy the same single visual line.
+    const overlapTop = Math.max(metrics.nameTop, metrics.targetTop, metrics.outcomeTop);
+    const overlapBottom = Math.min(metrics.nameBottom, metrics.targetBottom, metrics.outcomeBottom);
+    expect(overlapBottom).toBeGreaterThan(overlapTop);
     expect(metrics.targetLeft).toBeGreaterThanOrEqual(metrics.nameRight - 1);
     expect(metrics.outcomeLeft).toBeGreaterThanOrEqual(metrics.targetRight - 1);
     expect(metrics.outcomeRight).toBeLessThanOrEqual(metrics.groupRight + 1);
+    expect(metrics.targetWidth).toBeGreaterThan(0);
     expect(metrics.outcomeWidth).toBeGreaterThan(0);
     expect(metrics.outcomeClipped).toBe(false);
     expect(metrics.targetClipped).toBe(true);

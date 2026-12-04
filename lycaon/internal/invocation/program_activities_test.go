@@ -591,3 +591,45 @@ func TestActivityProcessTargetRulesAndCompoundFolding(t *testing.T) {
 		t.Fatalf("screened process target = %+v", gotSecret)
 	}
 }
+
+func TestActivityProcessTargetPreservesInteriorSpacesAndRejectsLookalikePrefix(t *testing.T) {
+	singleSpace := activityFixture("sp1", "root", "command", "external", 0)
+	singleSpace.arguments["command"] = "/usr/bin/swift test --filter 'a b'"
+	singleSpace.arguments["executable"] = "/usr/bin/swift"
+
+	doubleSpace := activityFixture("sp2", "root", "command", "external", 10)
+	doubleSpace.arguments["command"] = "/usr/bin/swift test --filter 'a  b'"
+	doubleSpace.arguments["executable"] = "/usr/bin/swift"
+
+	quotedDoubleSpace := activityFixture("sp3", "root", "command", "external", 20)
+	quotedDoubleSpace.arguments["command"] = "'/Applications/My  App/tool' --flag 'x  y'"
+	quotedDoubleSpace.arguments["executable"] = "/Applications/My  App/tool"
+
+	lookalikePy := activityFixture("lk1", "root", "command", "external", 30)
+	lookalikePy.arguments["command"] = "/usr/bin/python3 script.py"
+	lookalikePy.arguments["executable"] = "/usr/bin/python"
+
+	lookalikeFoo := activityFixture("lk2", "root", "command", "external", 40)
+	lookalikeFoo.arguments["command"] = "/usr/bin/foobar --check"
+	lookalikeFoo.arguments["executable"] = "/usr/bin/foo"
+
+	values := composeActivityGroups(activityGroups(singleSpace, doubleSpace, quotedDoubleSpace, lookalikePy, lookalikeFoo), activityProgramSettled)
+	if len(values) != 5 {
+		t.Fatalf("expected 5 process rows, got %d: %+v", len(values), values)
+	}
+	want := []string{
+		"swift test --filter 'a b'",
+		"swift test --filter 'a  b'",
+		"'/Applications/My  App/tool' --flag 'x  y'",
+		"/usr/bin/python3 script.py",
+		"/usr/bin/foobar --check",
+	}
+	for i, expected := range want {
+		if values[i].ProcessTarget != expected {
+			t.Fatalf("row %d process_target = %q, want %q", i, values[i].ProcessTarget, expected)
+		}
+	}
+	if values[0].ProcessTarget == values[1].ProcessTarget {
+		t.Fatalf("single and double interior spaces collapsed to identical target: %q", values[0].ProcessTarget)
+	}
+}
