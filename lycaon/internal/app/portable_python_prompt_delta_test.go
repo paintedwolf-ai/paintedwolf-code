@@ -105,8 +105,8 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 	loadableYAML := rewriteCoordinatorSurfacesPython(t, baseSurfRaw, "loadable")
 	absentYAML := rewriteCoordinatorSurfacesPython(t, baseSurfRaw, "absent")
 
-	// Share one workspace path across all three matched turns so system-prompt
-	// path strings have identical byte length.
+	// The standing prompt renders the workspace path and project root label.
+	// Give all three independent sessions the same values.
 	wsDir := t.TempDir()
 
 	measure := func(variant, surfaceOverlay string) variantPromptMetrics {
@@ -140,7 +140,7 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 				t.Fatal("active tool schema manifest lacks the Python description")
 			}
 
-			testdbseed.InsertProjectRoot(t, appInst.DB, testdbseed.DefaultProjectID, wsDir)
+			testdbseed.InsertProjectRootWithID(t, appInst.DB, testdbseed.DefaultProjectID, "matched-project-folder", wsDir)
 			sess, err := appInst.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
 			testutil.FailErr(t, "create session "+variant, err)
 			_, err = appInst.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Summarize repository layout.")
