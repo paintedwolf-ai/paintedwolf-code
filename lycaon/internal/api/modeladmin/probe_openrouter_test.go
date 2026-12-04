@@ -520,3 +520,65 @@ func TestOpenRouterObsoleteRejectionCannotOverwriteHealthyReplacement(t *testing
 		t.Fatalf("completionCalls = %d, want 0", got)
 	}
 }
+
+func TestNonOpenRouterRefreshDoesNotOverwriteFailedExplicitConnectionTest(t *testing.T) {
+	var failCatalog atomic.Bool
+	failCatalog.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		if failCatalog.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid api key"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4o-mini"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	h := newOpenRouterHarness(t, t.TempDir())
+	body, err := json.Marshal(map[string]any{
+		"id":               "openai-check",
+		"kind":             "openai",
+		"label":            "OpenAI check",
+		"base_url":         srv.URL,
+		"requires_api_key": true,
+	})
+	testutil.FailErr(t, "marshal openai provider", err)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/providers", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	h.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+		t.Fatalf("create openai status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	h.setCredential(t, "openai-check", "sk-test-token")
+
+	// Explicit connection test fails (401 -> failed last_connection_test).
+	probeRes, _ := h.testProvider(t, t.Context(), "openai-check")
+	if probeRes.OK {
+		t.Fatalf("expected initial explicit test to fail, got %+v", probeRes)
+	}
+	beforeMeta := h.getProviderMeta(t, "openai-check")
+	if beforeMeta.LastConnectionTest == nil || beforeMeta.LastConnectionTest.Status == "passed" {
+		t.Fatalf("expected failed LastConnectionTest before refresh, got %+v", beforeMeta.LastConnectionTest)
+	}
+	priorStatus := beforeMeta.LastConnectionTest.Status
+
+	// Subsequent catalog refresh succeeds: accepted-at observation updates,
+	// but last_connection_test must NOT be overwritten or manufactured as passed.
+	failCatalog.Store(false)
+	refreshRec := httptest.NewRecorder()
+	refreshReq := httptest.NewRequest(http.MethodPost, "/v1/providers/openai-check/refresh-models", nil)
+	h.router.ServeHTTP(refreshRec, refreshReq)
+	if refreshRec.Code != http.StatusOK {
+		t.Fatalf("refresh status = %d body = %s", refreshRec.Code, refreshRec.Body.String())
+	}
+	afterMeta := h.getProviderMeta(t, "openai-check")
+	if afterMeta.LastConnectionTest == nil || afterMeta.LastConnectionTest.Status != priorStatus {
+		t.Fatalf("RefreshModels overwrote explicit LastConnectionTest: before=%q after=%+v", priorStatus, afterMeta.LastConnectionTest)
+	}
+}

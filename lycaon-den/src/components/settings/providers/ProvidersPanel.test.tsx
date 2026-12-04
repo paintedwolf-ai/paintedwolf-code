@@ -692,12 +692,11 @@ describe("ProvidersPanel model refresh on a dead network", () => {
 
     fireEvent.click(first.getByTestId("provider-test-openrouter"));
     await waitFor(() => {
-      expect(first.getByTestId("providers-row-openrouter").textContent).toContain(
-        MODELS_SETTINGS_COPY.statusKeyRejected,
+      expect(first.getByTestId("provider-feed-status-openrouter").textContent).toContain(
+        "Last test failed: API key rejected",
       );
     });
     const editorHint = first.getByTestId("provider-feed-status-openrouter").textContent ?? "";
-    expect(editorHint).toContain("Last test failed: API key rejected");
     expect(editorHint).not.toContain(MODELS_SETTINGS_COPY.observedConnectionNotTested);
     expect(
       first.getByTestId("provider-card-openrouter").querySelector(".den-settings-provider-status")?.getAttribute("data-configured"),

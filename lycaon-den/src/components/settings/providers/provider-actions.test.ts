@@ -8,8 +8,8 @@ import { providerModel } from "../../../test/provider-fixtures.ts";
 import { createProviderActions } from "./provider-actions.ts";
 import { emptyForm } from "./provider-form-model.ts";
 
-function setup(client: Partial<LycaonClient> = {}) {
-  const provider: ProviderMeta = {
+function setup(client: Partial<LycaonClient> = {}, overrideProvider?: ProviderMeta) {
+  const provider: ProviderMeta = overrideProvider ?? {
     ...includedProvider(),
     base_url: "http://localhost:8123",
     configured_models: [providerModel("initial-model")],
@@ -111,30 +111,11 @@ describe("provider actions", () => {
       features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
       models: [providerModel("anthropic/claude-sonnet-4")],
     };
-    const store = createSettingsStore({ providers: [openrouter] });
-    const actions = createProviderActions({
-      client: () => ({
-        testProvider: vi.fn().mockReturnValueOnce(pendingTest),
-        replaceProviderCredential: vi.fn().mockResolvedValue(openrouter),
-        listProviders: vi.fn().mockResolvedValue([openrouter]),
-      }) as unknown as LycaonClient,
-      providers: () => store.state.providers,
-      settingsStore: () => store,
-      form: emptyForm,
-      setForm: vi.fn(),
-      kinds: () => [],
-      selectedTemplate: () => undefined,
-      existingIds: () => new Set(["openrouter"]),
-      selectedId: () => "openrouter",
-      setSelectedId: vi.fn(),
-      setShowAddForm: vi.fn(),
-      notifyAddOpenChange: vi.fn(),
-      removeProviderFromSettings: vi.fn(),
-    });
-    const dispose = createRoot(dispose => {
-      actions.observeProviders();
-      return dispose;
-    });
+    const { actions, dispose } = setup({
+      testProvider: vi.fn().mockReturnValueOnce(pendingTest),
+      replaceProviderCredential: vi.fn().mockResolvedValue(openrouter),
+      listProviders: vi.fn().mockResolvedValue([openrouter]),
+    }, openrouter);
     try {
       flush();
       const inFlight = actions.testProvider(openrouter);

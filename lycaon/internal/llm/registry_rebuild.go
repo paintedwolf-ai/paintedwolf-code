@@ -287,6 +287,23 @@ func (r *registryCore) publishConnectivityResult(
 	providerID string,
 	models []modelinfo.Entry,
 ) bool {
+	return r.publishObservationResult(expected, providerID, models, true)
+}
+
+func (r *registryCore) publishCatalogRefreshResult(
+	expected *providerRegistrySnapshot,
+	providerID string,
+	models []modelinfo.Entry,
+) bool {
+	return r.publishObservationResult(expected, providerID, models, false)
+}
+
+func (r *registryCore) publishObservationResult(
+	expected *providerRegistrySnapshot,
+	providerID string,
+	models []modelinfo.Entry,
+	explicitTest bool,
+) bool {
 	r.mutationMu.Lock()
 	defer r.mutationMu.Unlock()
 	current := r.snapshot.Load()
@@ -299,13 +316,15 @@ func (r *registryCore) publishConnectivityResult(
 	}
 	now := time.Now().UTC()
 	observations := current.cloneObservations()
-	observations[providerID] = providerObservation{
-		AcceptedAt: now,
-		LastTest: &api.ProviderConnectionTest{
+	obs := observations[providerID]
+	obs.AcceptedAt = now
+	if explicitTest {
+		obs.LastTest = &api.ProviderConnectionTest{
 			Status:    "passed",
 			CheckedAt: now,
-		},
+		}
 	}
+	observations[providerID] = obs
 	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
