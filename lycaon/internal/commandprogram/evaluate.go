@@ -39,6 +39,9 @@ type EvaluationPorts struct {
 	Refusals   RefusalWriter
 	// Environment is the captured child environment; its entries start exported.
 	Environment []string
+	// ShellVariables are seeded into the root frame (and inherited by forks) as
+	// ordinary shell variables without the export mark.
+	ShellVariables map[string]string
 	// ScratchDir is the session scratch directory used for process-substitution files.
 	ScratchDir string
 	// Clock times time reports; nil is the system clock.

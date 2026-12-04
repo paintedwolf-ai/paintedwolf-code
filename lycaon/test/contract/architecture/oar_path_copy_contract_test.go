@@ -74,13 +74,17 @@ func TestOarPathCopyScenariosRenderWithoutHostPaths(t *testing.T) {
 	tctx.Host.SessionScratchDir = t.TempDir()
 	tctx.Host.SessionOutputDir = t.TempDir()
 	attached := tools.AttachedFolders(tctx)
-	for _, token := range attached {
+	attachedVars := tools.AttachedFolderVariables(tctx)
+	for _, token := range append(slices.Clone(attached), attachedVars...) {
 		if strings.Contains(token, fix.primaryDir) || strings.Contains(token, fix.secondaryDir) {
-			t.Fatalf("AttachedFolders leaked a host path: %q", token)
+			t.Fatalf("AttachedFolders/Variables leaked a host path: %q", token)
 		}
 	}
 	if !slices.Contains(attached, "@lycaon-den (session folder)") {
 		t.Fatalf("active root not marked as session folder: %v", attached)
+	}
+	if !slices.Contains(attachedVars, "$lycaon_den (session folder)") {
+		t.Fatalf("active root variable not marked as session folder: %v", attachedVars)
 	}
 
 	cfg, err := guidance.LoadHintConfigStock()
@@ -100,6 +104,7 @@ func TestOarPathCopyScenariosRenderWithoutHostPaths(t *testing.T) {
 		for _, sc := range entry.Scenarios {
 			vars := guidance.ScenarioVars(entry, sc)
 			vars["attached_folders"] = attached
+			vars["attached_folder_variables"] = attachedVars
 			body, err := formatter.Format(code, vars)
 			if err != nil {
 				t.Errorf("%s scenario %q: render failed: %v", code, sc.ID, err)
@@ -111,8 +116,14 @@ func TestOarPathCopyScenariosRenderWithoutHostPaths(t *testing.T) {
 			if strings.Contains(body, " → ") || strings.Contains(body, " → /") {
 				t.Errorf("%s scenario %q: rendered copy uses the retired `label → /abs` folder form", code, sc.ID)
 			}
-			if usesFolders && !strings.Contains(body, "@lycaon-den (session folder)") {
-				t.Errorf("%s scenario %q: copy renders attached_folders without the session-folder marker: %q", code, sc.ID, body)
+			if usesFolders {
+				wantMarker := "@lycaon-den (session folder)"
+				if inCmd, _ := vars["address_in_command"].(bool); inCmd {
+					wantMarker = "$lycaon_den (session folder)"
+				}
+				if !strings.Contains(body, wantMarker) {
+					t.Errorf("%s scenario %q: copy renders attached folders without the session-folder marker %q: %q", code, sc.ID, wantMarker, body)
+				}
 			}
 		}
 	}

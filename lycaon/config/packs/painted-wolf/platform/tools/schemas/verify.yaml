@@ -14,7 +14,7 @@ schema:
     execution_id: {type: string, description: "Child receipt; selector = operation_id@arguments_digest."}
     objective_id: {type: string, pattern: "^p[1-9][0-9]*$", description: "Progress objective to check."}
     command: {type: string, description: "Bash source. Leave empty for the default."}
-    cwd: {type: string, description: "Folder for the statement. Empty = the session folder; `@label` or `@label/sub` = any attached folder; `@scratch`/`@output` = session scratch/output; absolute paths are accepted."}
+    cwd: {type: string, description: "Working directory: $name[/sub], @label[/sub], or an absolute path. Defaults to the session folder."}
     socks_proxy: {type: boolean, default: false, description: SOCKS5h proxy.}
     capability_request:
       minProperties: 1

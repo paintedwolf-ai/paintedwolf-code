@@ -17,7 +17,8 @@ func WithNewDraftProjection(ctx context.Context) (context.Context, error) {
 	if err != nil {
 		return ctx, err
 	}
-	root := project.Root{ID: "draft", Label: "Draft", IsPrimary: true, Kind: project.RootKindDraft, Path: enginepaths.DraftWorkspaceUnder(base, ".prospective")}
+	const label = "Draft"
+	root := project.Root{ID: "draft", Label: label, Variable: project.AllocateRootVariable(label, nil, nil), IsPrimary: true, Kind: project.RootKindDraft, Path: enginepaths.DraftWorkspaceUnder(base, ".prospective")}
 	p := &project.Project{IsDraft: true, Roots: []project.Root{root}}
 	return context.WithValue(ctx, prospectiveDraftKey{}, p), nil
 }

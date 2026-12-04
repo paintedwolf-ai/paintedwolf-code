@@ -279,7 +279,7 @@ func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRu
 	stream, spill, name, redacted := output.stream, output.spill, output.name, output.redacted
 	program := run.root.Identity.ProgramID
 	reference := "output:program:" + program + ":" + name
-	outputPath := "@output/" + program + "." + name
+	outputPath := "$output/" + program + "." + name
 	body, err := spill.Open(ctx)
 	if err != nil {
 		return err

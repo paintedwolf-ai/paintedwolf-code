@@ -166,12 +166,12 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 	repos := map[string]bool{}
 	var roots []projectroot.RootRef
 	if state.RootCount > 0 {
-		roots = append(roots, projectroot.RootRef{ID: "r1", Label: "primary", Path: workerFixturePrimary, IsPrimary: true})
+		roots = append(roots, projectroot.RootRef{ID: "r1", Label: "primary", Variable: "primary", Path: workerFixturePrimary, IsPrimary: true})
 		repos[workerFixturePrimary] = state.BranchView != BranchMainNonGit
 	}
 	for i := 2; i <= state.RootCount; i++ {
 		path := fmt.Sprintf("%s-%d", workerFixtureSecondary, i)
-		roots = append(roots, projectroot.RootRef{ID: fmt.Sprintf("r%d", i), Label: "secondary", Path: path})
+		roots = append(roots, projectroot.RootRef{ID: fmt.Sprintf("r%d", i), Label: "secondary", Variable: "secondary", Path: path})
 		repos[path] = state.SecondaryRootGit
 	}
 	obs := readerfacts.Observation{

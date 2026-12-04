@@ -4,4 +4,5 @@
 
 **Git on write workers:** Whether a write worker's view carries Git depends on the view; the worker's own frame states it.{% if profile_has_source_history %} A worker that holds `source_history` has `source_history()` as its change overview and `source_history(path, mode=diff)` as its per-file diff.{% endif %} Reading the main tree's history, or recovering a past revision of it, is a read-scoped worker or your own turn.
 
-**Intermediate scratch:** Store working notes, raw tool dumps, and temporary scripts under `@scratch/`. Never create scratch files in the main tree, as they dirty{% if profile_has_command %} `git status` output{% else %} the main tree{% endif %} for downstream work. Each worker's `@scratch` is its own private folder: what you need from a worker comes back in its result, not as a scratch path.
+{% if session_scratch_dir %}
+**Intermediate scratch:** Store working notes, raw tool dumps, and temporary scripts under `$scratch/`. Never create scratch files in the main tree, as they dirty{% if profile_has_command %} `git status` output{% else %} the main tree{% endif %} for downstream work. Each worker's `$scratch` is its own private folder: what you need from a worker comes back in its result, not as a scratch path.{% endif %}

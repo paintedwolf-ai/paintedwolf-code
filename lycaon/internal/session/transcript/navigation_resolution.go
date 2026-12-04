@@ -65,7 +65,7 @@ func (m *Service) ResolveNavigation(ctx context.Context, sessionID string, req a
 	scoped := *p
 	scoped.Roots = nil
 	for _, root := range scopedRoots {
-		scoped.Roots = append(scoped.Roots, project.Root{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary})
+		scoped.Roots = append(scoped.Roots, project.Root{ID: root.ID, Label: root.Label, Variable: root.Variable, Path: root.Path, IsPrimary: root.IsPrimary})
 	}
 	if req.ReferenceID != "" {
 		refs = resolve(ctx, &scoped, msg, refs)

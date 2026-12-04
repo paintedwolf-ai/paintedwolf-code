@@ -2,7 +2,6 @@ package commandprogram
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -10,81 +9,65 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// addressedDispatch is a fixture directory frame that also owns @label
-// conversion: known labels convert, "gone" refuses as stale, others stay
-// literal.
-type addressedDispatch struct {
+// directoryDispatch is a fixture directory frame without @label expansion.
+type directoryDispatch struct {
 	*fakeDispatch
-	addresses map[string]string
-	asked     *[]string
 }
 
-func (d *addressedDispatch) Fork(ctx context.Context) (Dispatch, func(), error) {
+func (d *directoryDispatch) Fork(ctx context.Context) (Dispatch, func(), error) {
 	fork, release, err := d.fakeDispatch.Fork(ctx)
-	return &addressedDispatch{fakeDispatch: fork.(*fakeDispatch), addresses: d.addresses, asked: d.asked}, release, err
+	return &directoryDispatch{fakeDispatch: fork.(*fakeDispatch)}, release, err
 }
 
-func (d *addressedDispatch) Directory() string { return d.cwd }
+func (d *directoryDispatch) Directory() string { return d.cwd }
 
-func (d *addressedDispatch) Address(_ context.Context, label string) (string, bool, error) {
-	*d.asked = append(*d.asked, label)
-	if label == "gone" {
-		return "", false, &codedError{"ROOT_NOT_ATTACHED"}
-	}
-	native, ok := d.addresses[strings.ToLower(label)]
-	return native, ok, nil
-}
-
-func newAddressedFixture(t *testing.T) (*evalFixture, *[]string) {
+func newDirectoryFixture(t *testing.T) *evalFixture {
 	t.Helper()
 	f := newEvalFixture(t)
-	asked := &[]string{}
-	f.ports.Dispatch = &addressedDispatch{fakeDispatch: &fakeDispatch{log: f.log, cwd: "/abs/api"}, asked: asked, addresses: map[string]string{
-		"api": "/abs/api", "web": "/abs/web", "scratch": "/abs/scratch",
-	}}
-	return f, asked
+	f.ports.Dispatch = &directoryDispatch{fakeDispatch: &fakeDispatch{log: f.log, cwd: "/abs/api"}}
+	return f
 }
 
-func TestUnquotedAtLabelPrefixesExpandInEveryArgv(t *testing.T) {
-	f, _ := newAddressedFixture(t)
-	_, err := f.run(t, t.Context(), `echo @api/cmd "@api/cmd" '@web' \@web/x @types/node @API @web/ x=@api @scratch/t.txt @api$HOME @
-d=@web/src; echo "$d"
-D=@scratch env
-external -- tool @web/src "@web/src" @scratch`)
-	testutil.FailErr(t, "run address program", err)
+func TestAtWordsStayPlainInArgumentsAssignmentsAndRedirects(t *testing.T) {
+	f := newDirectoryFixture(t)
+	_, err := f.run(t, t.Context(), `echo @acme/ui -d @data/body.json @sources @output/result.json "@acme/ui" '@sources' \@acme/x @types/node @API @
+x=@acme; echo "$x"
+d=@data/body.json; echo "$d"
+D=@sources env
+external -- tool @acme/ui "@acme/ui" @output/result.json`)
+	testutil.FailErr(t, "run plain @ program", err)
 	got := f.log.argv()
 	want := []string{
-		"echo /abs/api/cmd @api/cmd @web @web/x @types/node /abs/api /abs/web/ x=@api /abs/scratch/t.txt @api @",
-		"echo /abs/web/src",
+		"echo @acme/ui -d @data/body.json @sources @output/result.json @acme/ui @sources @acme/x @types/node @API @",
+		"echo @acme",
+		"echo @data/body.json",
 	}
-	if !slices.Equal(got[:2], want) {
-		t.Fatalf("argv =\n%q\nwant\n%q", got[:2], want)
+	if !slices.Equal(got[:3], want) {
+		t.Fatalf("argv =\n%q\nwant\n%q", got[:3], want)
 	}
-	if env := f.log.find(t, "env").environment; !slices.Contains(env, "D=/abs/scratch") {
+	if env := f.log.find(t, "env").environment; !slices.Contains(env, "D=@sources") {
 		t.Fatalf("prefix assignment environment = %v", env)
 	}
-	if external := f.log.find(t, "external"); !slices.Equal(external.argv, []string{"external", "--", "tool", "/abs/web/src", "@web/src", "/abs/scratch"}) {
+	if external := f.log.find(t, "external"); !slices.Equal(external.argv, []string{"external", "--", "tool", "@acme/ui", "@acme/ui", "@output/result.json"}) {
 		t.Fatalf("external argv = %q", external.argv)
 	}
 }
 
-func TestStaleAtLabelRefusesAtTheWordAfterEarlierChildren(t *testing.T) {
-	f, asked := newAddressedFixture(t)
+func TestOldOrDetachedAtLabelWordsStayLiteralWithoutRefusal(t *testing.T) {
+	f := newDirectoryFixture(t)
 	outcome, err := f.run(t, t.Context(), "echo before; cat @gone/file; echo after")
-	var refusal *EvaluationRefusal
-	if !errors.As(err, &refusal) || refusal.Code != "ROOT_NOT_ATTACHED" || refusal.Node.Span.Line != 1 {
-		t.Fatalf("stale label refusal = %v", err)
+	testutil.FailErr(t, "run detached @label program", err)
+	if outcome.Stop != nil {
+		t.Fatalf("unexpected stop = %+v", outcome.Stop)
 	}
-	if outcome.Stop == nil || outcome.Stop.Result.StopCode != "ROOT_NOT_ATTACHED" {
-		t.Fatalf("outcome stop = %+v", outcome.Stop)
-	}
-	if got := f.log.argv(); !slices.Equal(got, []string{"echo before"}) || !slices.Contains(*asked, "gone") {
-		t.Fatalf("dispatched %q asked %q", got, *asked)
+	want := []string{"echo before", "cat @gone/file", "echo after"}
+	if got := f.log.argv(); !slices.Equal(got, want) {
+		t.Fatalf("dispatched %q want %q", got, want)
 	}
 }
 
 func TestPwdVariablesFollowEachFramesDirectory(t *testing.T) {
-	f, _ := newAddressedFixture(t)
+	f := newDirectoryFixture(t)
 	_, err := f.run(t, t.Context(), `echo "$PWD" "$OLDPWD"
 cd web
 echo "$PWD" "$OLDPWD"

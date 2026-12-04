@@ -466,6 +466,8 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"root_label", oarcore.TypeString, FactTierHost, ""},
 	{"root_status", oarcore.TypeString, FactTierHost, ""},
 	{"attached_folders", oarcore.TypeListString, FactTierHost, ""},
+	{"attached_folder_variables", oarcore.TypeListString, FactTierHost, ""},
+	{"address_in_command", oarcore.TypeBool, FactTierHost, ""},
 	{"port", oarcore.TypeString, FactTierHost, ""},
 	{"paths", oarcore.TypeListString, FactTierHost, ""},
 	{"pattern", oarcore.TypeString, FactTierHost, ""},
@@ -567,4 +569,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"purpose_dry_run_preview", oarcore.TypeBool, FactTierHost, ""},
 	{"purpose_check_patch", oarcore.TypeBool, FactTierHost, ""},
 	{"purpose_inspect_target", oarcore.TypeBool, FactTierHost, ""},
+	{"retired_word", oarcore.TypeString, FactTierHost, ""},
+	{"successor_word", oarcore.TypeString, FactTierHost, ""},
+	{"scratch_available", oarcore.TypeBool, FactTierHost, ""},
 }

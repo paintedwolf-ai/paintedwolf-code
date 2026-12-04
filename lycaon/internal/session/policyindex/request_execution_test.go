@@ -91,7 +91,7 @@ func TestFittedReachedRootExecutesThroughNativeHostedAndExternalDispatch(t *test
 				}
 			}
 			check := binding(fitted.Messages)
-			raw, err := f.Call(t, tools.WithAgentPolicy(t.Context(), check), "cd @library; pwd; tee native.txt; external -- /usr/bin/touch external.txt")
+			raw, err := f.Call(t, tools.WithAgentPolicy(t.Context(), check), `cd "$library"; pwd; tee native.txt; external -- /usr/bin/touch external.txt`)
 			testutil.FailErr(t, "execute fitted request", err)
 			var result struct {
 				Status int `json:"status"`

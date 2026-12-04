@@ -83,7 +83,8 @@ func (p *portablePythonRunner) Service() *portablepython.Service {
 }
 
 func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-	if _, err := pythoncatalog.ValidateDirectToolArgs(args); err != nil {
+	validated, err := pythoncatalog.ValidateDirectToolArgs(args)
+	if err != nil {
 		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
 	}
 	svc, boundary, http := p.snapshot()
@@ -91,8 +92,28 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", errors.New("portable python runtime is not configured")
 	}
 
+	resolvedArgs := make(map[string]any, len(args))
+	for k, v := range args {
+		resolvedArgs[k] = v
+	}
+	if validated.Cwd != "" {
+		guestCwd, err := resolvePythonGuestPath(tc, validated.Cwd, false)
+		if err != nil {
+			return "", err
+		}
+		resolvedArgs["cwd"] = guestCwd
+	}
+	if validated.Script != "" {
+		guestScript, err := resolvePythonGuestPath(tc, validated.Script, true)
+		if err != nil {
+			return "", err
+		}
+		resolvedArgs["script"] = guestScript
+	}
+
 	req := buildPortablePythonRequest(ctx, boundary, http, tc, "python", false)
-	req.RawArgs = args
+	req.RawArgs = resolvedArgs
+	req.Env = buildPythonFolderEnv(tc)
 	resp, err := svc.ExecuteTool(ctx, req)
 	if err != nil {
 		return "", err

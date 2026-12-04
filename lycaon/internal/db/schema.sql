@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS project_roots (
     git_remote_hash TEXT,
     added_at TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'attached' CHECK (kind IN ('attached', 'draft', 'outside')),
+    variable TEXT NOT NULL DEFAULT '',
     CHECK ((kind = 'outside') = (path = '')),
     CHECK (kind != 'outside' OR is_primary = 0),
     UNIQUE(project_id, path)
@@ -95,6 +96,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_project_roots_one_primary
     ON project_roots(project_id) WHERE is_primary = 1;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_project_roots_label
     ON project_roots(project_id, label COLLATE NOCASE) WHERE kind != 'outside';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_roots_variable
+    ON project_roots(project_id, variable) WHERE kind != 'outside' AND variable != '';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_project_roots_one_draft
     ON project_roots(project_id) WHERE kind = 'draft';
 

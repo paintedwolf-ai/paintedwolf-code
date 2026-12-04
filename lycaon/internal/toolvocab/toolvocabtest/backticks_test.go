@@ -23,6 +23,8 @@ func TestClosedBacktickVocabularyRejectsUnknownProtocolToken(t *testing.T) {
 		"capability_request.host_resources":  toolvocabtest.BacktickSchemaToken,
 		"next_worker_done":                   toolvocabtest.BacktickSchemaToken,
 		"[read#3]":                           toolvocabtest.BacktickHandleOrRoot,
+		"$scratch":                           toolvocabtest.BacktickHandleOrRoot,
+		"$output/out.json":                   toolvocabtest.BacktickHandleOrRoot,
 		"@scratch/out.json":                  toolvocabtest.BacktickHandleOrRoot,
 		"Code: COORDINATOR_WORKER_IN_FLIGHT": toolvocabtest.BacktickCodeOrCatalogID,
 		"implementer":                        toolvocabtest.BacktickCodeOrCatalogID,
