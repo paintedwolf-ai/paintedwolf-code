@@ -71,8 +71,8 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 	apiFile := filepath.Join(apiSub, `doc $val "x" \ `+"`y`"+`.txt`)
 	testutil.FailErr(t, "write api file", os.WriteFile(apiFile, []byte("from-api\n"), 0o600))
 
-	// Native replacement program built by toolreach.
-	nativeProg := toolreach.QuoteProgramWithFolders([]string{"cat", scratchFile, apiFile}, folders)
+	// Native replacement program built by toolreach (only path operand indices formatted).
+	nativeProg := toolreach.QuoteProgramPaths([]string{"cat", scratchFile, apiFile}, []int{1, 2}, folders)
 	if strings.Contains(nativeProg, "@") {
 		t.Fatalf("native replacement program contains @ address: %s", nativeProg)
 	}
@@ -85,7 +85,7 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 	}
 
 	// External interpreter program built by toolreach.
-	extProg := toolreach.QuoteProgramWithFolders([]string{"sh", "-c", `cat "$1" "$2"`, "_", scratchFile, apiFile}, folders)
+	extProg := toolreach.QuoteProgramPaths([]string{"sh", "-c", `cat "$1" "$2"`, "_", scratchFile, apiFile}, []int{4, 5}, folders)
 	if strings.Contains(extProg, "@") {
 		t.Fatalf("external replacement program contains @ address: %s", extProg)
 	}
@@ -95,6 +95,29 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 	extOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, extProg, "$other"))
 	if extOut.Status != 0 || extOut.Stdout != "from-scratch\nfrom-api\n" {
 		t.Fatalf("external replacement from $other = status %d stdout %q stderr %q", extOut.Status, extOut.Stdout, extOut.Stderr)
+	}
+
+	// Symlink inside attached folder: readlink on the suggested word must observe
+	// the symlink entry itself, not its referent.
+	linkTarget := filepath.Join(apiDir, "real-target.txt")
+	testutil.FailErr(t, "write link target", os.WriteFile(linkTarget, []byte("target\n"), 0o600))
+	linkPath := filepath.Join(apiDir, "entry-link")
+	testutil.FailErr(t, "create symlink", os.Symlink("real-target.txt", linkPath))
+	readlinkProg := toolreach.QuoteProgramPaths([]string{"readlink", linkPath}, []int{1}, folders)
+	if readlinkProg != `readlink "$api/entry-link"` {
+		t.Fatalf("readlink program = %q, want %q", readlinkProg, `readlink "$api/entry-link"`)
+	}
+	readlinkOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, readlinkProg, "$other"))
+	if readlinkOut.Status != 0 || strings.TrimSpace(readlinkOut.Stdout) != "real-target.txt" {
+		t.Fatalf("readlink from $other = status %d stdout %q stderr %q", readlinkOut.Status, readlinkOut.Stdout, readlinkOut.Stderr)
+	}
+
+	// Literal argument to printf survives QuoteProgram round trip even when it looks like an address.
+	printfProg := toolreach.QuoteProgram([]string{"printf", "%s\n", "$output/prog.stdout", "@output/prog.stdout", apiFile})
+	printfOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, printfProg, "$other"))
+	wantPrintf := "$output/prog.stdout\n@output/prog.stdout\n" + apiFile + "\n"
+	if printfOut.Status != 0 || printfOut.Stdout != wantPrintf {
+		t.Fatalf("printf round trip = status %d stdout %q want %q stderr %q", printfOut.Status, printfOut.Stdout, wantPrintf, printfOut.Stderr)
 	}
 }
 

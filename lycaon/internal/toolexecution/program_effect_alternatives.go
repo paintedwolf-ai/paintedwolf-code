@@ -132,7 +132,29 @@ func buildValidatedReadOnlyAlternative(ctx context.Context, surface ProgramSurfa
 	if !candidateTargetsReadable(ctx, candidateBound.Invocation(), candidateReview, tc) {
 		return "", ""
 	}
-	return toolreach.QuoteProgramWithFolders(freshArgv, projectpaths.FolderVariables(tc)), nextAction
+	return toolreach.QuoteProgramPaths(freshArgv, pathOperandIndices(freshArgv, candidateReview), projectpaths.FolderVariables(tc)), nextAction
+}
+
+func pathOperandIndices(argv []string, review commandprogram.ArgvReview) []int {
+	if len(review.PathTargets) == 0 || len(argv) < 2 {
+		return nil
+	}
+	targets := make(map[string]struct{}, len(review.PathTargets))
+	for _, target := range review.PathTargets {
+		if target.Path != "" {
+			targets[filepath.Clean(target.Path)] = struct{}{}
+		}
+	}
+	var indices []int
+	for i := 1; i < len(argv); i++ {
+		if argv[i] == "" {
+			continue
+		}
+		if _, ok := targets[filepath.Clean(argv[i])]; ok {
+			indices = append(indices, i)
+		}
+	}
+	return indices
 }
 
 func candidateTargetsReadable(ctx context.Context, inv toolcontract.OperationInvocation, review commandprogram.ArgvReview, tc tools.ToolContext) bool {

@@ -219,64 +219,130 @@ var doubleQuoteReplacer = strings.NewReplacer(
 	"`", "\\`",
 )
 
-// QuoteProgram renders words as one native program, quoting only where needed.
+// QuoteProgram renders words as one native program, quoting every word
+// literally so arguments (such as printf operands) round-trip unchanged.
 func QuoteProgram(words []string) string {
-	return QuoteProgramWithFolders(words, nil)
-}
-
-// QuoteProgramWithFolders renders words as one program, rewriting absolute
-// paths under folders (mapping variable name -> directory) to "$name/rel" words
-// and quoting any path outside every folder.
-func QuoteProgramWithFolders(words []string, folders map[string]string) string {
 	quoted := make([]string, len(words))
 	for i, word := range words {
-		quoted[i] = quoteWordWithFolders(word, folders)
+		quoted[i] = quoteWord(word)
 	}
 	return strings.Join(quoted, " ")
 }
 
-func quoteVarPath(name, rel string) string {
-	if rel == "" {
-		return `"$` + name + `"`
+// QuoteProgramPaths renders words as one program, applying folder-variable path
+// formatting (via QuotePath) only to the known path operand positions in
+// pathIndices while quoting all other words literally.
+func QuoteProgramPaths(words []string, pathIndices []int, folders map[string]string) string {
+	var isPath map[int]bool
+	if len(pathIndices) > 0 {
+		isPath = make(map[int]bool, len(pathIndices))
+		for _, idx := range pathIndices {
+			isPath[idx] = true
+		}
 	}
-	return `"$` + name + `/` + doubleQuoteReplacer.Replace(rel) + `"`
+	quoted := make([]string, len(words))
+	for i, word := range words {
+		if isPath[i] {
+			quoted[i] = QuotePath(word, folders)
+		} else {
+			quoted[i] = quoteWord(word)
+		}
+	}
+	return strings.Join(quoted, " ")
+}
+
+// QuotePath formats a known path operand for shell reuse: paths under folders
+// (mapping variable name -> directory) or session areas become "$name/rel" with
+// double-quote escaping, preserving symlinks and trailing slashes; paths
+// outside every folder become a single-quoted absolute path.
+func QuotePath(word string, folders map[string]string) string {
+	trailingSlash := len(word) > 1 && strings.HasSuffix(filepath.ToSlash(word), "/")
+	if filepath.IsAbs(word) {
+		if name, rel, ok := matchFolderVar(word, folders); ok {
+			return quoteVarPath(name, rel, trailingSlash)
+		}
+		return singleQuoteWord(word)
+	}
+	if area, rel, ok := projectroot.SessionAddress(word); ok {
+		return quoteVarPath(area, strings.TrimRight(rel, "/"), trailingSlash)
+	}
+	if name, rel, ok := projectroot.ParseVariablePrefix(word); ok {
+		if name == projectroot.VirtualScratchLabel || name == projectroot.VirtualOutputLabel {
+			return quoteVarPath(name, strings.TrimRight(rel, "/"), trailingSlash)
+		}
+		if _, known := folders[name]; known {
+			return quoteVarPath(name, strings.TrimRight(rel, "/"), trailingSlash)
+		}
+	}
+	return quoteWord(word)
+}
+
+func quoteVarPath(name, rel string, trailingSlash bool) string {
+	suffix := ""
+	if trailingSlash {
+		suffix = "/"
+	}
+	if rel == "" {
+		return `"$` + name + suffix + `"`
+	}
+	return `"$` + name + `/` + doubleQuoteReplacer.Replace(rel) + suffix + `"`
 }
 
 func singleQuoteWord(word string) string {
 	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
+func lexicalRel(root, target string) (string, bool) {
+	if root == "" || target == "" {
+		return "", false
+	}
+	if root == target {
+		return "", true
+	}
+	sep := string(filepath.Separator)
+	prefix := root
+	if !strings.HasSuffix(prefix, sep) {
+		prefix += sep
+	}
+	if !strings.HasPrefix(target, prefix) {
+		return "", false
+	}
+	return filepath.ToSlash(target[len(prefix):]), true
+}
+
+// matchFolderVar matches an absolute path lexically against folder roots
+// without resolving symlinks inside the target, preserving symlink entries,
+// missing final entries, sibling roots with overlapping prefixes, and deepest
+// nested-root precedence.
 func matchFolderVar(abs string, folders map[string]string) (name, rel string, ok bool) {
 	if len(folders) == 0 || !filepath.IsAbs(abs) {
 		return "", "", false
 	}
-	canonTarget := fspath.CanonicalPath(abs)
-	if canonTarget == "" {
-		canonTarget = filepath.Clean(abs)
-	}
+	cleanTarget := filepath.Clean(abs)
 	var bestName, bestRel string
 	bestLen := -1
+	consider := func(varName, candidateRoot string) {
+		r, matched := lexicalRel(candidateRoot, cleanTarget)
+		if !matched {
+			return
+		}
+		if len(candidateRoot) > bestLen || (len(candidateRoot) == bestLen && varName < bestName) {
+			bestLen = len(candidateRoot)
+			bestName = varName
+			bestRel = r
+		}
+	}
 	for varName, dir := range folders {
 		dir = strings.TrimSpace(dir)
 		if varName == "" || dir == "" {
 			continue
 		}
-		canonDir := fspath.CanonicalPath(dir)
-		if canonDir == "" {
-			canonDir = filepath.Clean(dir)
-		}
-		r, err := filepath.Rel(canonDir, canonTarget)
-		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-			continue
-		}
-		if len(canonDir) > bestLen || (len(canonDir) == bestLen && varName < bestName) {
-			bestLen = len(canonDir)
-			bestName = varName
-			if r == "." {
-				bestRel = ""
-			} else {
-				bestRel = filepath.ToSlash(r)
-			}
+		cleanDir := filepath.Clean(dir)
+		consider(varName, cleanDir)
+		// If the folder root itself sits behind a host symlink alias (e.g. /var -> /private/var),
+		// also match the canonical root prefix without ever dereferencing symlinks inside target.
+		if canonDir := fspath.CanonicalPath(dir); canonDir != "" && canonDir != cleanDir {
+			consider(varName, canonDir)
 		}
 	}
 	if bestLen < 0 {
@@ -285,41 +351,9 @@ func matchFolderVar(abs string, folders map[string]string) (name, rel string, ok
 	return bestName, bestRel, true
 }
 
-func quoteWordWithFolders(word string, folders map[string]string) string {
-	if filepath.IsAbs(word) {
-		if name, rel, ok := matchFolderVar(word, folders); ok {
-			return quoteVarPath(name, rel)
-		}
-		return singleQuoteWord(word)
-	}
-	if area, rel, ok := projectroot.SessionAddress(word); ok {
-		return quoteVarPath(area, rel)
-	}
-	if name, rel, ok := projectroot.ParseVariablePrefix(word); ok {
-		if name == projectroot.VirtualScratchLabel || name == projectroot.VirtualOutputLabel {
-			return quoteVarPath(name, rel)
-		}
-		if _, known := folders[name]; known {
-			return quoteVarPath(name, rel)
-		}
-	}
-	return quoteWord(word)
-}
-
-// quoteWord renders a single word for shell reuse: session addresses (@scratch,
-// @output, $scratch, $output) become "$name" or "$name/rel" with double-quote
-// escaping, absolute paths are single-quoted, and plain words pass through.
+// quoteWord renders a single literal word so it round-trips unchanged through
+// shell evaluation.
 func quoteWord(word string) string {
-	if area, rel, ok := projectroot.SessionAddress(word); ok {
-		return quoteVarPath(area, rel)
-	}
-	if name, rel, ok := projectroot.ParseVariablePrefix(word); ok &&
-		(name == projectroot.VirtualScratchLabel || name == projectroot.VirtualOutputLabel) {
-		return quoteVarPath(name, rel)
-	}
-	if filepath.IsAbs(word) {
-		return singleQuoteWord(word)
-	}
 	if plainWord.MatchString(word) && !strings.HasPrefix(word, "@") {
 		return word
 	}
