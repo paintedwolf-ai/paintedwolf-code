@@ -9,7 +9,8 @@ schema:
     code: {type: string, minLength: 1, description: Inline Python source.}
     script: {type: string, minLength: 1, description: Workspace script path.}
     module: {type: string, minLength: 1, description: Module name.}
-    cwd: {type: string, description: "Folder. Empty = session folder; `@label` or `@label/sub` = attached folder; `@scratch`/`@output` = session scratch/output; absolute paths accepted."}
+    purpose: {type: string, description: "Run purpose shown as the chat title."}
+    cwd: {type: string, description: "Default: session folder. Use `@label[/sub]`, `@scratch`, `@output`, or an absolute path."}
     args: {type: array, description: "Positional arguments for sys.argv[1:].", items: {type: string}}
   oneOf:
     - required: [code]

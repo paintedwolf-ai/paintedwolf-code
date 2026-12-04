@@ -9,8 +9,15 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
-	// The secret-variables transition adds one column and two partial unique
-	// indexes on managed_secrets. Plan.WriteBytes accounts for that write separately.
+	// The receipts table starts empty. Plan.WriteBytes accounts for its
+	// allocation and the secret-variable backfill and indexes separately.
+	if len(p.steps) == 5 && p.Target == pythonReceiptsStep.To {
+		last := p.steps[4]
+		if last.ID != pythonReceiptsStep.ID || last.Checksum != pythonReceiptsStep.Checksum || last.To != p.Target || last.From != pythonReceiptsStep.From {
+			return false
+		}
+		p.Target, p.steps = last.From, p.steps[:4]
+	}
 	if len(p.steps) == 4 && p.Target == secretVariablesStep.To {
 		last := p.steps[3]
 		if last.ID != secretVariablesStep.ID || last.Checksum != secretVariablesStep.Checksum || last.To != p.Target || last.From != secretVariablesStep.From {
@@ -18,8 +25,6 @@ func (p Plan) reviewedRetainedRoute() bool {
 		}
 		p.Target, p.steps = last.From, p.steps[:3]
 	}
-	// The format transition after the released route creates one empty metadata
-	// table. Plan.WriteBytes accounts for that write separately.
 	if len(p.steps) == 3 && p.Target == progressVerificationStep.To {
 		last := p.steps[2]
 		if last.ID != progressVerificationStep.ID || last.Checksum != progressVerificationStep.Checksum || last.To != p.Target || last.From != progressVerificationStep.From {

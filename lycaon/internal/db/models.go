@@ -1361,6 +1361,18 @@ type PromptSubmissions struct {
 	SubmittedBy  sql.NullString `json:"submitted_by"`
 }
 
+type PythonReceipts struct {
+	ExecutionID string `json:"execution_id"`
+	SessionID   string `json:"session_id"`
+	Actor       string `json:"actor"`
+	View        string `json:"view"`
+	CheckoutID  string `json:"checkout_id"`
+	PayloadJson string `json:"payload_json"`
+	Revision    string `json:"revision"`
+	StartedAt   string `json:"started_at"`
+	CompletedAt string `json:"completed_at"`
+}
+
 type RecoveryStorage struct {
 	Owner string `json:"owner"`
 	State string `json:"state"`

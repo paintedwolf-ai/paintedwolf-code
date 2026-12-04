@@ -27,9 +27,11 @@ type ActionContinuation struct {
 // ActionDescriptor The host's account of one visible action, composed from typed facts on the call, its result or its command activity. Den draws every action card from this and owns only copy and formatting.
 type ActionDescriptor struct {
 	// Verb-first action name from the tool presentation catalog.
-	Label  string    `json:"label"`
-	Status string    `json:"status"`
-	Ran    ActionRan `json:"ran"`
+	Label string `json:"label"`
+	// Optional one-line target shown muted on the row between the label and outcome.
+	RowTarget string    `json:"row_target,omitempty"`
+	Status    string    `json:"status"`
+	Ran       ActionRan `json:"ran"`
 	// At most four facts, in vocabulary order, at most one of each kind.
 	Facts []ActionFact `json:"facts"`
 	// Fact kinds whose compact form makes the row's outcome text, in order.
@@ -1697,6 +1699,8 @@ type CommandActivity struct {
 	Phase   string `json:"phase,omitempty"`
 	Label   string `json:"label"`
 	Subject string `json:"subject"`
+	// One-line screened process command for external processes and background launches; omitted for other activities.
+	ProcessTarget string `json:"process_target,omitempty"`
 	// Registered session-owned background job started by this activity.
 	JobHandle  string `json:"job_handle,omitempty"`
 	Directory  string `json:"directory,omitempty"`
@@ -9396,6 +9400,8 @@ type ToolResult struct {
 	Invocation     *InvocationReceipt `json:"invocation,omitempty"`
 	// Host portable-program receipt. Its presence excludes legacy stdout fingerprinting; only explicitly confirmed delivered source mappings establish native source observations. Execution pins are not reads.
 	CommandProgram *CommandProgramReceipt `json:"command_program,omitempty"`
+	// Durable Python receipt ID stored at settlement. Present only when the receipt row was stored; absent when storing failed or for legacy executions.
+	PythonReceiptID string `json:"python_receipt_id,omitempty"`
 	// Name of the tool that produced this result. Carried on the result row so Den renders completed tool cards after the host replaces the assistant tool_calls batch on a reused row.
 	Tool string `json:"tool,omitempty"`
 	// ID of the tool call this result answers, anchoring search reveal to the originating tool chicklet.

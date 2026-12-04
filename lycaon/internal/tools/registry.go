@@ -99,6 +99,8 @@ type ToolInvocationOut struct {
 	Verdict *api.VerdictOutcome
 	// CommandProgram is the settled command program receipt for a portable command call.
 	CommandProgram           *api.CommandProgramReceipt
+	// PythonReceiptID is the durable Python receipt ID stored at settlement; empty if not stored.
+	PythonReceiptID          string
 	ProgramRefusal           *ProgramRefusalVisibility
 	programProgressPublished atomic.Bool
 	planItemCompleted        atomic.Bool

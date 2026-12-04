@@ -8847,6 +8847,11 @@ export interface components {
             invocation?: components["schemas"]["InvocationReceipt"];
             /** @description Host portable-program receipt. Its presence excludes legacy stdout fingerprinting; only explicitly confirmed delivered source mappings establish native source observations. Execution pins are not reads. */
             command_program?: components["schemas"]["CommandProgramReceipt"];
+            /**
+             * Format: uuid
+             * @description Durable Python receipt ID stored at settlement. Present only when the receipt row was stored; absent when storing failed or for legacy executions.
+             */
+            python_receipt_id?: string;
             /** @description Name of the tool that produced this result. Carried on the result row so Den renders completed tool cards after the host replaces the assistant tool_calls batch on a reused row. */
             tool?: string;
             /** @description ID of the tool call this result answers, anchoring search reveal to the originating tool chicklet. */
@@ -8902,6 +8907,8 @@ export interface components {
         ActionDescriptor: {
             /** @description Verb-first action name from the tool presentation catalog. */
             label: string;
+            /** @description Optional one-line target shown muted on the row between the label and outcome. */
+            row_target?: string;
             /** @enum {string} */
             status: "running" | "done" | "error";
             ran: components["schemas"]["ActionRan"];
@@ -12080,6 +12087,8 @@ export interface components {
             phase?: "inspect" | "execute" | "mutate";
             label: string;
             subject: string;
+            /** @description One-line screened process command for external processes and background launches; omitted for other activities. */
+            process_target?: string;
             /** @description Registered session-owned background job started by this activity. */
             job_handle?: string;
             directory?: string;

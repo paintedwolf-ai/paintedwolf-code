@@ -47,7 +47,43 @@ describe("ActionCard", () => {
     const row = container.querySelector('[data-testid="action-card"] > button')!;
     expect(row.textContent).toContain(descriptor.label);
     expect(row.textContent).toContain(formatActionRow(descriptor));
+    expect(row.querySelector('[data-testid="tool-part-target"]')).toBeNull();
     expect(container.querySelector('[data-testid="action-card"]')?.getAttribute("data-status")).toBe("done");
+  });
+
+  it("draws row_target between the label and outcome without repeating it in the spoken label", () => {
+    const processDescriptor: ActionDescriptor = {
+      ...descriptor,
+      label: "Run process",
+      row_target: "swift test --filter AuthTests",
+      ran: { text: "/usr/bin/swift test --filter AuthTests", noun: "command" },
+      row: ["result"],
+    };
+    const { container } = render(() => <ActionCard part={part()} action={processDescriptor} layout="chat" />);
+    const main = container.querySelector(".den-tool-part-chicklet-main")!;
+    const classes = [...main.children].map((child) => child.className);
+    expect(classes).toEqual(["den-tool-part-name", "den-tool-part-target", "den-tool-part-outcome"]);
+    expect(main.querySelector('[data-testid="tool-part-target"]')?.textContent).toBe("swift test --filter AuthTests");
+    const button = container.querySelector('[data-testid="action-card"] > button')!;
+    const spoken = button.getAttribute("aria-label") ?? "";
+    expect(spoken).toContain("/usr/bin/swift test --filter AuthTests");
+    expect(spoken.split("swift test --filter AuthTests").length - 1).toBe(1);
+  });
+
+  it("keeps screened secret references in row_target without exposing secret values", () => {
+    const ref = "{{paintedwolf-secret:123e4567-e89b-42d3-a456-426614174000}}";
+    const processDescriptor: ActionDescriptor = {
+      ...descriptor,
+      label: "Run process",
+      row_target: `curl -H 'Authorization: ${ref}' https://example.test`,
+      ran: { text: `curl -H 'Authorization: ${ref}' https://example.test`, noun: "command" },
+      row: ["result"],
+    };
+    const { container } = render(() => <ActionCard part={part()} action={processDescriptor} layout="chat" />);
+    const row = container.querySelector('[data-testid="action-card"] > button')!;
+    expect(row.querySelector('[data-testid="tool-part-target"]')?.textContent).toContain(ref);
+    expect(row.getAttribute("aria-label")).toContain(ref);
+    expect(row.textContent).not.toContain("super-secret-token");
   });
 
   it("renders the host outcome for the exact background handle", () => {

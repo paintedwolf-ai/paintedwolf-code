@@ -103,7 +103,7 @@ def manifest_payload(payload: object, root: Path, observed: dict[Path, dict]) ->
 
 def manifest(root: Path, architecture: str) -> dict:
     path = root / "manifest.json"
-    if path.is_symlink() or path.stat().st_size > 4 << 20:
+    if path.is_symlink() or path.stat().st_size > 16 << 20:
         raise ValueError("installed manifest is not a bounded physical file")
     raw_manifest = json.loads(path.read_text())
     version = raw_manifest.get("format_version") if isinstance(raw_manifest, dict) else None

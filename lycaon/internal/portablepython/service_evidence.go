@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -71,6 +72,7 @@ func (s *Service) finalizeResponse(
 	ctx context.Context,
 	req ToolRequest,
 	resp *ToolResponse,
+	startedAt time.Time,
 	memAdm *pythonadmission.MemoryEvidenceStore,
 	memDoc *pythondocuments.EvidenceLog,
 ) {
@@ -93,6 +95,9 @@ func (s *Service) finalizeResponse(
 	parentOpID := strings.TrimSpace(req.CallID)
 	if parentOpID == "" {
 		parentOpID = resp.ExecutionID
+	}
+	if startedAt.IsZero() {
+		startedAt = s.clock.Now().UTC()
 	}
 
 	scope := pythonevidence.ViewerScope{
@@ -126,7 +131,7 @@ func (s *Service) finalizeResponse(
 		Surface:         req.Surface,
 		SubmittedSource: submittedSource,
 		RuntimeImageID:  s.runtimeManifest.ImageID,
-		StartedAt:       s.clock.Now().UTC(),
+		StartedAt:       startedAt.UTC(),
 	}
 	var ledger *pythonevidence.ExecutionLedger
 	if s.receiptSink != nil {
@@ -177,6 +182,31 @@ func (s *Service) finalizeResponse(
 		ledger.RecordDerivedOutput("stderr", resp.Stderr, resp.RetainedStderrArtifactID)
 	}
 	ledger.RecordCompletion(resp.CleanCompletion, resp.ExitCode, resp.Stop)
+
+	if receiptStore := s.ReceiptStore(); receiptStore != nil && strings.TrimSpace(req.SessionID) != "" {
+		var reads []pythondocuments.DocumentReadRecord
+		var pubs []pythondocuments.PublicationRecord
+		if memDoc != nil {
+			reads = memDoc.Reads()
+			pubs = memDoc.Publications()
+		}
+		var admissions []pythonadmission.AdmissionRecord
+		var httpRecords []pythonadmission.HTTPRecord
+		if memAdm != nil {
+			admissions = memAdm.Admissions()
+			httpRecords = memAdm.HTTPRecords()
+		}
+		receipt := pythonevidence.BuildReceipt(pythonevidence.ReceiptInput{
+			Execution:    ledger.Execution(),
+			Reads:        reads,
+			Publications: pubs,
+			Admissions:   admissions,
+			HTTPRecords:  httpRecords,
+		}, s.screener)
+		if err := receiptStore.SavePythonReceipt(ctx, receipt); err == nil {
+			resp.ReceiptID = receipt.ExecutionID
+		}
+	}
 
 	proj := pythonevidence.ProjectForDen(ledger, scope)
 	resp.EvidenceSummary = &proj

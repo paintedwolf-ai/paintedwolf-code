@@ -61,3 +61,12 @@ class CompletePayloadTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tree(root)
                 link.unlink()
+
+    def test_verify_tree_rejects_oversized_manifest_with_bounded_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "opt" / "painted-wolf-code"
+            root.mkdir(parents=True)
+            manifest_path = root / "manifest.json"
+            manifest_path.write_bytes(b" " * (OWNER.MAX_MANIFEST_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, "outside 1\\.\\."):
+                OWNER.verify_tree(types.SimpleNamespace(tree=Path(tmp), version=None, architecture=None))

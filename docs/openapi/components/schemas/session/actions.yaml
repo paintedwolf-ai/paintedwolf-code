@@ -13,6 +13,9 @@ components:
         label:
           type: string
           description: Verb-first action name from the tool presentation catalog.
+        row_target:
+          type: string
+          description: Optional one-line target shown muted on the row between the label and outcome.
         status:
           type: string
           enum: [running, done, error]
