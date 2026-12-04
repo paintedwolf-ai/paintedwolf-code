@@ -17,7 +17,7 @@ BIN_DIR="${PW_BIN_DIR}"
 DEADCODE="${BIN_DIR}/deadcode"
 GO_DIR="${ROOT}/lycaon"
 EXCLUDE_FILE="${GO_DIR}/.deadcode-exclude"
-DEADCODE_VERSION="v0.33.0"
+DEADCODE_VERSION="v0.53.0"
 # Include command and test roots so their helpers remain reachable.
 DEADCODE_PACKAGES=(./cmd/... ./internal/... ./pkg/... ./test/contract/... ./test/security/... ./test/wiring/... ./test/openapi/... ./test/integration/...)
 export GOTOOLCHAIN="go$(grep '^go ' "${GO_DIR}/go.mod" | awk '{print $2}')"
