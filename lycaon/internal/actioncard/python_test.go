@@ -14,6 +14,7 @@ func TestPythonTitleSanitizationAndFallbacks(t *testing.T) {
 	t.Parallel()
 
 	t.Run("purpose used identically in ForCall and ForResult", func(t *testing.T) {
+		t.Parallel()
 		args := map[string]any{"code": "print(1)", "purpose": "  Summarize\tQ4\n\rrevenue  "}
 		call := ForCall(api.ToolCall{ID: "c1", Name: "python", Args: args})
 		res := ForResult(api.ToolResult{Tool: "python", ToolCallID: "c1", ToolArgs: args}, nil)
@@ -29,6 +30,7 @@ func TestPythonTitleSanitizationAndFallbacks(t *testing.T) {
 	})
 
 	t.Run("strips control and bidi characters", func(t *testing.T) {
+		t.Parallel()
 		raw := "Check \x00\x07\u202e\u2066\u200f\u061cmetrics\u202c\u2069"
 		got := PythonTitle(map[string]any{"code": "x", "purpose": raw}, false)
 		if got != "Check metrics" {
@@ -37,6 +39,7 @@ func TestPythonTitleSanitizationAndFallbacks(t *testing.T) {
 	})
 
 	t.Run("cuts at 72 graphemes without splitting a grapheme cluster", func(t *testing.T) {
+		t.Parallel()
 		// 71 ASCII chars + 1 multi-rune ZWJ emoji + extra trailing char => 73 graphemes.
 		emoji := "👨‍👩‍👧‍👦"
 		raw := strings.Repeat("a", 71) + emoji + "Z"
@@ -58,6 +61,7 @@ func TestPythonTitleSanitizationAndFallbacks(t *testing.T) {
 	})
 
 	t.Run("enforces byte budget without splitting grapheme clusters and falls back when first cluster exceeds budget", func(t *testing.T) {
+		t.Parallel()
 		// Single grapheme cluster with 5,000 combining marks (> 10 KB) must fall back cleanly.
 		zalgo := "a" + strings.Repeat("\u0301", 5000)
 		if got := BoundPythonTitleValue(zalgo); got != "" {
@@ -85,6 +89,7 @@ func TestPythonTitleSanitizationAndFallbacks(t *testing.T) {
 	})
 
 	t.Run("fallbacks for blank, control-only, missing, and redacted purposes", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name     string
 			args     map[string]any
@@ -102,6 +107,7 @@ func TestPythonTitleSanitizationAndFallbacks(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				if got := PythonTitle(tc.args, tc.redacted); got != tc.want {
 					t.Fatalf("PythonTitle = %q, want %q", got, tc.want)
 				}
@@ -232,6 +238,7 @@ func TestPythonOutcomesAndRowRules(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			desc := ForResult(tc.result, nil)
 			if desc == nil {
 				t.Fatal("ForResult returned nil")

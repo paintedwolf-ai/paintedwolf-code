@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -51,11 +52,67 @@ func newReceiptDocumentRouter(t *testing.T, store *db.Store, legacyStore *portab
 	return r
 }
 
+func readAllAndSearchReceiptDocument(t *testing.T, router chi.Router, sessID, receiptScope string) (string, []wire.CommandReceiptRow, []wire.CommandReceiptMatch) {
+	t.Helper()
+	var rows []wire.CommandReceiptRow
+	var rev string
+	for offset := 0; ; {
+		q := url.Values{"scopes": {receiptScope}, "offset": {json.Number(string(rune('0' + offset))).String()}, "limit": {"2"}}
+		if offset >= 10 {
+			t.Fatalf("unexpected large offset %d", offset)
+		}
+		if rev != "" {
+			q.Set("revision", rev)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/"+sessID+"/program-receipt-document?"+q.Encode(), nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET receipt document status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var page wire.CommandReceiptDocumentPage
+		testutil.FailErr(t, "decode page", json.Unmarshal(rec.Body.Bytes(), &page))
+		if !page.Settled {
+			t.Fatal("expected settled=true")
+		}
+		if rev == "" {
+			rev = page.Revision
+		} else if page.Revision != rev {
+			t.Fatalf("revision changed across pages: %q vs %q", page.Revision, rev)
+		}
+		rows = append(rows, page.Rows...)
+		if page.Complete {
+			break
+		}
+		offset = page.EndOffset
+	}
+
+	var matches []wire.CommandReceiptMatch
+	cursor := ""
+	for {
+		q := url.Values{"scopes": {receiptScope}, "revision": {rev}, "q": {"needle"}, "limit": {"1"}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/"+sessID+"/program-receipt-document/search?"+q.Encode(), nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET receipt search status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var sp wire.CommandReceiptSearchPage
+		testutil.FailErr(t, "decode search page", json.Unmarshal(rec.Body.Bytes(), &sp))
+		matches = append(matches, sp.Matches...)
+		if sp.NextCursor == "" {
+			break
+		}
+		cursor = sp.NextCursor
+	}
+	return rev, rows, matches
+}
+
 func TestPythonReceiptDocumentA20OpenFromCardPageSearchAndReopen(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "store.db")
-	store, err := db.Open(dbPath)
-	testutil.FailErr(t, "open db", err)
+	store := testdbfixture.OpenPath(t, dbPath)
 
 	projects := project.NewSQLRegistry(store)
 	p, err := projecttest.CreateWithRoot(ctx, projects, t.TempDir())
@@ -139,63 +196,7 @@ func TestPythonReceiptDocumentA20OpenFromCardPageSearchAndReopen(t *testing.T) {
 		t.Fatalf("card receipt link scope = %q, want %q (links=%+v)", receiptScope, execID, card.Links)
 	}
 
-	readAllAndSearch := func(router chi.Router) (string, []wire.CommandReceiptRow, []wire.CommandReceiptMatch) {
-		var rows []wire.CommandReceiptRow
-		var rev string
-		for offset := 0; ; {
-			q := url.Values{"scopes": {receiptScope}, "offset": {json.Number(string(rune('0' + offset))).String()}, "limit": {"2"}}
-			if offset >= 10 {
-				t.Fatalf("unexpected large offset %d", offset)
-			}
-			if rev != "" {
-				q.Set("revision", rev)
-			}
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/"+sess.ID+"/program-receipt-document?"+q.Encode(), nil))
-			if rec.Code != http.StatusOK {
-				t.Fatalf("GET receipt document status=%d body=%s", rec.Code, rec.Body.String())
-			}
-			var page wire.CommandReceiptDocumentPage
-			testutil.FailErr(t, "decode page", json.Unmarshal(rec.Body.Bytes(), &page))
-			if !page.Settled {
-				t.Fatal("expected settled=true")
-			}
-			if rev == "" {
-				rev = page.Revision
-			} else if page.Revision != rev {
-				t.Fatalf("revision changed across pages: %q vs %q", page.Revision, rev)
-			}
-			rows = append(rows, page.Rows...)
-			if page.Complete {
-				break
-			}
-			offset = page.EndOffset
-		}
-
-		var matches []wire.CommandReceiptMatch
-		cursor := ""
-		for {
-			q := url.Values{"scopes": {receiptScope}, "revision": {rev}, "q": {"needle"}, "limit": {"1"}}
-			if cursor != "" {
-				q.Set("cursor", cursor)
-			}
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/"+sess.ID+"/program-receipt-document/search?"+q.Encode(), nil))
-			if rec.Code != http.StatusOK {
-				t.Fatalf("GET receipt search status=%d body=%s", rec.Code, rec.Body.String())
-			}
-			var sp wire.CommandReceiptSearchPage
-			testutil.FailErr(t, "decode search page", json.Unmarshal(rec.Body.Bytes(), &sp))
-			matches = append(matches, sp.Matches...)
-			if sp.NextCursor == "" {
-				break
-			}
-			cursor = sp.NextCursor
-		}
-		return rev, rows, matches
-	}
-
-	rev1, rows1, matches1 := readAllAndSearch(newReceiptDocumentRouter(t, store, nil))
+	rev1, rows1, matches1 := readAllAndSearchReceiptDocument(t, newReceiptDocumentRouter(t, store, nil), sess.ID, receiptScope)
 	if len(rows1) != 5 { // 1 program + 2 reads + 1 change + 1 network
 		t.Fatalf("rows1 = %d, want 5", len(rows1))
 	}
@@ -205,11 +206,9 @@ func TestPythonReceiptDocumentA20OpenFromCardPageSearchAndReopen(t *testing.T) {
 	testutil.FailErr(t, "close db before reopen", store.Close())
 
 	// Reopen DB and repeat paging + search -> identical revision, rows, and matches.
-	reopened, err := db.Open(dbPath)
-	testutil.FailErr(t, "reopen db", err)
-	defer func() { _ = reopened.Close() }()
+	reopened := testdbfixture.OpenPath(t, dbPath)
 
-	rev2, rows2, matches2 := readAllAndSearch(newReceiptDocumentRouter(t, reopened, nil))
+	rev2, rows2, matches2 := readAllAndSearchReceiptDocument(t, newReceiptDocumentRouter(t, reopened, nil), sess.ID, receiptScope)
 	if rev2 != rev1 {
 		t.Fatalf("revision after reopen = %q, want %q", rev2, rev1)
 	}
@@ -228,9 +227,7 @@ func TestPythonReceiptDocumentA20OpenFromCardPageSearchAndReopen(t *testing.T) {
 
 func TestPythonReceiptDocumentA21AccessLegacyIDAndMixedScopeRefusal(t *testing.T) {
 	ctx := t.Context()
-	store, err := db.Open(filepath.Join(t.TempDir(), "store.db"))
-	testutil.FailErr(t, "open db", err)
-	defer func() { _ = store.Close() }()
+	store := testdbfixture.Open(t, "store.db")
 
 	projects := project.NewSQLRegistry(store)
 	p, err := projecttest.CreateWithRoot(ctx, projects, t.TempDir())
@@ -285,7 +282,7 @@ func TestPythonReceiptDocumentA21AccessLegacyIDAndMixedScopeRefusal(t *testing.T
 	var ownPage wire.CommandReceiptDocumentPage
 	testutil.FailErr(t, "decode own page", json.Unmarshal(rec.Body.Bytes(), &ownPage))
 
-	// 2. Another session and sibling worker are refused (403 forbidden) on both document and search routes.
+	// 2. Another session and sibling worker are refused (404 not found) on both document and search routes.
 	for _, tc := range []struct {
 		name      string
 		sessionID string
@@ -297,11 +294,11 @@ func TestPythonReceiptDocumentA21AccessLegacyIDAndMixedScopeRefusal(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			docRec := httptest.NewRecorder()
 			router.ServeHTTP(docRec, httptest.NewRequest(http.MethodGet, "/v1/sessions/"+tc.sessionID+"/program-receipt-document?scopes="+execID, nil))
-			assertSessionRefusal(t, docRec, wire.ApiErrorCodeForbidden)
+			assertSessionRefusal(t, docRec, wire.ApiErrorCodeCommandProgramNotFound)
 
 			searchRec := httptest.NewRecorder()
 			router.ServeHTTP(searchRec, httptest.NewRequest(http.MethodGet, "/v1/sessions/"+tc.sessionID+"/program-receipt-document/search?scopes="+execID+"&revision="+ownPage.Revision+"&q=python", nil))
-			assertSessionRefusal(t, searchRec, wire.ApiErrorCodeForbidden)
+			assertSessionRefusal(t, searchRec, wire.ApiErrorCodeCommandProgramNotFound)
 		})
 	}
 
@@ -365,9 +362,7 @@ func indexOf(s, sub string) int {
 
 func TestPythonReceiptDocumentSecretsAbsentFromAPIAndSearch(t *testing.T) {
 	ctx := t.Context()
-	store, err := db.Open(filepath.Join(t.TempDir(), "store.db"))
-	testutil.FailErr(t, "open db", err)
-	defer func() { _ = store.Close() }()
+	store := testdbfixture.Open(t, "store.db")
 
 	projects := project.NewSQLRegistry(store)
 	p, err := projecttest.CreateWithRoot(ctx, projects, t.TempDir())

@@ -340,6 +340,10 @@ func TestPythonMutationDoorFileEditCapture(t *testing.T) {
 			t.Fatalf("recorded edits on conflict: %+v", out.FileEdits)
 		}
 	})
+}
+
+func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
+	ctx := context.Background()
 
 	t.Run("pure rename records no text edit", func(t *testing.T) {
 		dir, _, out, _, overlay := newPythonEditCaptureHarness(t)

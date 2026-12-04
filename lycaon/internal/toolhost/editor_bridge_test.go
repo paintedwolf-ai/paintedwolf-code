@@ -251,6 +251,10 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			t.Fatalf("absent.txt preview = %+v, want Created=true", previews[1])
 		}
 	})
+}
+
+func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
+	ctx := context.Background()
 
 	t.Run("A16 live editor conflict and publication error record no edit", func(t *testing.T) {
 		for _, tcCase := range []struct {

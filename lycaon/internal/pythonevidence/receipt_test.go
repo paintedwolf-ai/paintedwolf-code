@@ -2,6 +2,7 @@ package pythonevidence_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -18,15 +19,14 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func openReceiptTestDB(t *testing.T, dbPath string) (*db.Store, *pythonevidence.SQLReceiptStore) {
 	t.Helper()
-	store, err := db.Open(dbPath)
-	testutil.FailErr(t, "open sqlite store", err)
-	t.Cleanup(func() { _ = store.Close() })
+	store := testdbfixture.OpenPath(t, dbPath)
 	return store, pythonevidence.NewSQLReceiptStore(store)
 }
 
@@ -45,8 +45,7 @@ func seedTestSession(t *testing.T, store *db.Store) *wire.Session {
 func TestPythonReceiptA18ReadsChangesReopenAndCascade(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "store.db")
-	store, err := db.Open(dbPath)
-	testutil.FailErr(t, "open initial db", err)
+	store := testdbfixture.OpenPath(t, dbPath)
 	sess := seedTestSession(t, store)
 	receipts := pythonevidence.NewSQLReceiptStore(store)
 
@@ -165,7 +164,7 @@ func TestPythonReceiptA18ReadsChangesReopenAndCascade(t *testing.T) {
 	// Verify cascade deletion with session.
 	repos := sessionstore.NewSQL(reopened)
 	testutil.FailErr(t, "delete session", repos.Sessions.Delete(ctx, sess.ID))
-	if _, _, err := reopenedReceipts.LoadPythonReceipt(ctx, execID); err != pythonevidence.ErrReceiptNotFound {
+	if _, _, err := reopenedReceipts.LoadPythonReceipt(ctx, execID); !errors.Is(err, pythonevidence.ErrReceiptNotFound) {
 		t.Fatalf("receipt survived session delete: err = %v", err)
 	}
 }

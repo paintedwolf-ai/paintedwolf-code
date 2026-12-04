@@ -132,8 +132,8 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   await expect(runningPy).toContainText("Running");
   await snap("01-running-quiet.png");
 
-  // 2. Verify the settled command and both Python outcomes.
-  // The successful call has a receipt, and the failed call reports exit 1.
+  // 2. Settled state: compound command + succeeded Python call (2 files + Receipt)
+  // and failed Python call (Exited 1 · 2 files, error).
   const activities: CommandActivity[] = [
     {
       id: "act-proc-ok",
@@ -253,7 +253,8 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   await expect(pyRows.nth(1)).toHaveAttribute("data-status", "error");
   await snap("02-settled-chat.png");
 
-  // 3. Open the receipt in Files and use Find in file (A20).
+  // 3. Open the first Python card, click Receipt, verify visible rows in Files,
+  // and exercise Find in file (A20).
   await pyRows.nth(0).locator(":scope > .den-transcript-disclosure-header").click();
   const receiptButton = pyRows.nth(0).getByRole("button", { name: /receipt/i });
   await expect(receiptButton).toBeVisible();

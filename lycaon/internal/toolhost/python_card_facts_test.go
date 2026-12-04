@@ -25,6 +25,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	}
 
 	t.Run("exit 0", func(t *testing.T) {
+		t.Parallel()
 		out := &tools.ToolInvocationOut{}
 		statePythonCardFacts(out, &portablepython.ToolResponse{ExitCode: 0, CleanCompletion: true})
 		f, ok := findFact(out.CardFacts, api.ActionFactResult)
@@ -34,6 +35,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	})
 
 	t.Run("nonzero exit", func(t *testing.T) {
+		t.Parallel()
 		out := &tools.ToolInvocationOut{}
 		statePythonCardFacts(out, &portablepython.ToolResponse{ExitCode: 1})
 		f, ok := findFact(out.CardFacts, api.ActionFactResult)
@@ -43,6 +45,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	})
 
 	t.Run("stopped by host", func(t *testing.T) {
+		t.Parallel()
 		out := &tools.ToolInvocationOut{}
 		statePythonCardFacts(out, &portablepython.ToolResponse{
 			ExitCode: 1,
@@ -59,6 +62,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	})
 
 	t.Run("cancelled", func(t *testing.T) {
+		t.Parallel()
 		out := &tools.ToolInvocationOut{}
 		statePythonCardFacts(out, &portablepython.ToolResponse{
 			ExitCode: 1,
@@ -74,6 +78,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	})
 
 	t.Run("preview server started", func(t *testing.T) {
+		t.Parallel()
 		out := &tools.ToolInvocationOut{}
 		statePythonCardFacts(out, &portablepython.ToolResponse{
 			ExitCode:        0,
@@ -87,6 +92,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	})
 
 	t.Run("non-clean settlement with exit 0 fails and retains landed file count", func(t *testing.T) {
+		t.Parallel()
 		docLog := pythondocuments.NewEvidenceLog()
 		rev := pythondocuments.DocumentRevision{RootID: "root-1", DiskSHA256: "abc"}
 		docLog.RecordPublication(pythondocuments.PublicationRecord{
@@ -117,6 +123,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	})
 
 	t.Run("refused before Python ran states no card facts", func(t *testing.T) {
+		t.Parallel()
 		runner := &portablePythonRunner{}
 		out := &tools.ToolInvocationOut{}
 		var tc tools.ToolContext

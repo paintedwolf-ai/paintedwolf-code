@@ -175,7 +175,7 @@ func (s *Transcript) resolvePythonReceiptScope(
 		return pythonevidence.PythonReceipt{}, "", false, false
 	}
 	if !pythonevidence.AuthorizeExecutionAccess(matched.ExecutionScope(), ViewerScopeForSession(sess)) {
-		s.responses.Fail(w, wire.ApiErrorCodeForbidden, "python activity belongs to another session or worker")
+		s.responses.Fail(w, wire.ApiErrorCodeCommandProgramNotFound, "command program not found")
 		return pythonevidence.PythonReceipt{}, "", false, false
 	}
 	return matched, matchedRev, true, true

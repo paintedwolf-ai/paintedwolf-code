@@ -79,7 +79,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
-	stage, res, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
+	stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
 		Mode:        newFileMode(req.Mode),
 		Target:      target,
 		Source:      bytes.NewReader(req.Bytes),
@@ -100,7 +100,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	// aside an oversized existing file and rewrite stage.mutation.Op.
 	created := stage.mutation.Op == api.SourceChangeOpCreate
 	beforeRaw := stage.mutation.Before
-	res, err = stage.Commit(ctx, d.tctx)
+	res, err := stage.Commit(ctx, d.tctx)
 	if err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
