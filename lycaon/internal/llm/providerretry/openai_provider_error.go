@@ -160,21 +160,55 @@ func (e *ProviderStreamError) Error() string {
 	return "provider stream error"
 }
 
-// StreamError reads the error member of a stream frame. An absent or null
-// member is not an error.
+const (
+	maxStreamErrorCodeBytes    = 64
+	maxStreamErrorMessageBytes = 256
+)
+
+// StreamError reads the error member of a response or stream frame. An absent
+// or null member is not an error. Preserved fields are sanitized and bounded.
 func StreamError(member json.RawMessage) *ProviderStreamError {
 	member = bytes.TrimSpace(member)
 	if len(member) == 0 || bytes.Equal(member, []byte("null")) {
 		return nil
 	}
 	if parsed, ok := ParseOpenAICompatError(member); ok {
-		return &ProviderStreamError{Code: parsed.Code, Param: parsed.Param, Type: parsed.Type, Message: parsed.Message}
+		return &ProviderStreamError{
+			Code:    boundStreamErrorField(parsed.Code, maxStreamErrorCodeBytes),
+			Param:   boundStreamErrorField(parsed.Param, maxStreamErrorCodeBytes),
+			Type:    boundStreamErrorField(parsed.Type, maxStreamErrorCodeBytes),
+			Message: boundStreamErrorField(parsed.Message, maxStreamErrorMessageBytes),
+		}
 	}
 	var text string
 	if err := json.Unmarshal(member, &text); err == nil {
-		return &ProviderStreamError{Message: strings.TrimSpace(text)}
+		return &ProviderStreamError{Message: boundStreamErrorField(text, maxStreamErrorMessageBytes)}
 	}
-	return &ProviderStreamError{Message: string(member)}
+	return &ProviderStreamError{Message: boundStreamErrorField(string(member), maxStreamErrorMessageBytes)}
+}
+
+func boundStreamErrorField(s string, maxBytes int) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		n = i
+	}
+	if n == 0 {
+		return ""
+	}
+	return strings.TrimSpace(s[:n])
 }
 
 type ParsedProviderError struct {

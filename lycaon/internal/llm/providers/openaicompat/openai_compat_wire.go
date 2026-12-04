@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -108,8 +109,10 @@ type chatCompletionResponseWire struct {
 			ToolCalls        []toolCallWire    `json:"tool_calls"`
 		} `json:"message"`
 		FinishReason openai.FinishReason `json:"finish_reason"`
+		Error        json.RawMessage     `json:"error,omitempty"`
 	} `json:"choices"`
-	Usage *Usage `json:"usage"`
+	Usage *Usage          `json:"usage"`
+	Error json.RawMessage `json:"error,omitempty"`
 }
 
 type chatCompletionStreamChunkWire struct {
@@ -122,10 +125,56 @@ type chatCompletionStreamChunkWire struct {
 			ToolCalls        []toolCallWire         `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason openai.FinishReason `json:"finish_reason"`
+		Error        json.RawMessage     `json:"error,omitempty"`
 	} `json:"choices"`
 	Usage *Usage `json:"usage,omitempty"`
 	// Error is set when the provider fails after the stream has started.
 	Error json.RawMessage `json:"error,omitempty"`
+}
+
+func (r *chatCompletionResponseWire) envelopeError() (*providerretry.ProviderStreamError, string) {
+	if r == nil {
+		return nil, ""
+	}
+	var choiceErr json.RawMessage
+	var finishReason openai.FinishReason
+	if len(r.Choices) > 0 {
+		choiceErr = r.Choices[0].Error
+		finishReason = r.Choices[0].FinishReason
+	}
+	return responseEnvelopeError(r.Error, choiceErr, finishReason), strings.TrimSpace(string(finishReason))
+}
+
+func (c *chatCompletionStreamChunkWire) envelopeError() (*providerretry.ProviderStreamError, string) {
+	if c == nil {
+		return nil, ""
+	}
+	var choiceErr json.RawMessage
+	var finishReason openai.FinishReason
+	if len(c.Choices) > 0 {
+		choiceErr = c.Choices[0].Error
+		finishReason = c.Choices[0].FinishReason
+	}
+	return responseEnvelopeError(c.Error, choiceErr, finishReason), strings.TrimSpace(string(finishReason))
+}
+
+// responseEnvelopeError enforces one precedence rule across JSON completions
+// and SSE chunks: top-level error, then selected choice error, then an explicit
+// error finish_reason without details.
+func responseEnvelopeError(topError, choiceError json.RawMessage, finishReason openai.FinishReason) *providerretry.ProviderStreamError {
+	if err := providerretry.StreamError(topError); err != nil {
+		return err
+	}
+	if err := providerretry.StreamError(choiceError); err != nil {
+		return err
+	}
+	if strings.EqualFold(strings.TrimSpace(string(finishReason)), "error") {
+		return &providerretry.ProviderStreamError{
+			Code:    "error",
+			Message: "provider finished with error",
+		}
+	}
+	return nil
 }
 
 // toolChoiceNone keeps tool definitions while forbidding a call.

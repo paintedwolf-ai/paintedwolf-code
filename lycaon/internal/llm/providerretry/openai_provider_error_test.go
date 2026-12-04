@@ -3,6 +3,7 @@ package providerretry
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	openai "github.com/sashabaranov/go-openai"
@@ -187,5 +188,37 @@ func TestProviderStreamErrorNamesItsMostSpecificField(t *testing.T) {
 		if got := test.err.Error(); got != test.want {
 			t.Fatalf("Error() = %q, want %q", got, test.want)
 		}
+	}
+}
+
+func TestStreamErrorBoundsAndSanitizesFields(t *testing.T) {
+	longCode := strings.Repeat("c", maxStreamErrorCodeBytes+40)
+	longMsg := "line1\r\nline2\t" + strings.Repeat("x", maxStreamErrorMessageBytes+80)
+	raw, err := json.Marshal(map[string]any{
+		"code":    longCode,
+		"type":    "server\nerror",
+		"param":   "model\r\nid",
+		"message": longMsg,
+	})
+	if err != nil {
+		t.Fatalf("marshal error fixture: %v", err)
+	}
+	got := StreamError(raw)
+	if got == nil {
+		t.Fatal("expected non-nil ProviderStreamError")
+	}
+	if len(got.Code) > maxStreamErrorCodeBytes {
+		t.Fatalf("Code length = %d, want <= %d", len(got.Code), maxStreamErrorCodeBytes)
+	}
+	if len(got.Message) > maxStreamErrorMessageBytes {
+		t.Fatalf("Message length = %d, want <= %d", len(got.Message), maxStreamErrorMessageBytes)
+	}
+	for name, val := range map[string]string{"code": got.Code, "type": got.Type, "param": got.Param, "message": got.Message} {
+		if strings.ContainsAny(val, "\r\n\t\x00") {
+			t.Fatalf("%s retained control characters: %q", name, val)
+		}
+	}
+	if !strings.HasPrefix(got.Message, "line1  line2 ") {
+		t.Fatalf("Message = %q, want sanitized prefix", got.Message)
 	}
 }
