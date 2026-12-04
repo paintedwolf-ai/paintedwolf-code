@@ -277,8 +277,20 @@ func (r *SQLRegistry) PatchRoot(ctx context.Context, id, rootID string, params P
 			}
 		}
 		if current.Label != normalized {
+			occupied := make(map[string]struct{}, len(rows))
+			for _, row := range rows {
+				if row.ID != rootID && row.Variable != "" {
+					occupied[row.Variable] = struct{}{}
+				}
+			}
+			var retired map[string]struct{}
+			if current.Variable != "" {
+				retired = map[string]struct{}{current.Variable: {}}
+			}
+			newVariable := AllocateRootVariable(normalized, occupied, retired)
 			if err := q.UpdateProjectRootLabel(ctx, db.UpdateProjectRootLabelParams{
 				Label:     normalized,
+				Variable:  newVariable,
 				ID:        rootID,
 				ProjectID: id,
 			}); err != nil {
@@ -287,7 +299,7 @@ func (r *SQLRegistry) PatchRoot(ctx context.Context, id, rootID string, params P
 				}
 				return nil, err
 			}
-			// A rename retires the old @label spelling, so it is a new generation.
+			// A rename retires the old @label spelling and variable name, so it is a new generation.
 			changed = true
 			rootContextChanged = true
 		}
@@ -366,11 +378,19 @@ func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []
 		}
 		rootLabel = normalized
 	}
+	occupied := make(map[string]struct{}, len(roots))
+	for _, r := range roots {
+		if r.Variable != "" {
+			occupied[r.Variable] = struct{}{}
+		}
+	}
+	variable := AllocateRootVariable(rootLabel, occupied, nil)
 	root := Root{
 		ID:            uuid.NewString(),
 		ProjectID:     projectID,
 		Path:          abs,
 		Label:         rootLabel,
+		Variable:      variable,
 		IsPrimary:     wantPrimary,
 		GitRemoteHash: gitRemoteHash(ctx, abs),
 		AddedAt:       now,
@@ -385,6 +405,7 @@ func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []
 		GitRemoteHash: db.NullString(root.GitRemoteHash),
 		AddedAt:       timelayout.Format(root.AddedAt),
 		Kind:          string(root.Kind),
+		Variable:      root.Variable,
 	}); err != nil {
 		if db.IsUniqueConstraint(err) {
 			return Root{}, fmt.Errorf("%w: %s", ErrDuplicateRoot, abs)
@@ -421,6 +442,7 @@ func rootsFromRows(rows []db.ProjectRoots) ([]Root, error) {
 			ProjectID:     row.ProjectID,
 			Path:          row.Path,
 			Label:         row.Label,
+			Variable:      row.Variable,
 			IsPrimary:     row.IsPrimary != 0,
 			GitRemoteHash: db.StringFromNull(row.GitRemoteHash),
 			AddedAt:       addedAt,

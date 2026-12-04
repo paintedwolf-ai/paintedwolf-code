@@ -222,9 +222,12 @@ func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*P
 	if root.ID != promotion.RootID || !SamePath(root.Path, promotion.SourcePath) {
 		return nil, ErrDraftRootInvariant
 	}
+	promotedLabel := deriveUniqueRootLabel(nil, promotion.DestinationPath)
+	promotedVariable := AllocateRootVariable(promotedLabel, nil, nil)
 	if err := q.PromoteProjectRoot(ctx, db.PromoteProjectRootParams{
 		Path:      promotion.DestinationPath,
-		Label:     deriveUniqueRootLabel(nil, promotion.DestinationPath),
+		Label:     promotedLabel,
+		Variable:  promotedVariable,
 		ID:        promotion.RootID,
 		ProjectID: projectID,
 	}); err != nil {

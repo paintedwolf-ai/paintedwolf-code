@@ -301,6 +301,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		Clock:          r.clock(),
 		ResourceLimits: confineLimits{},
 		Environment:    run.baseEnv,
+		ShellVariables: paths.FolderVariables(),
 		ScratchDir:     tc.Host.SessionScratchDir,
 		Streams:        commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr},
 	}

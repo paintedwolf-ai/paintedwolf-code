@@ -137,7 +137,14 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	if cwd == "" {
 		cwd = "."
 	}
-	bound, err := p.Bind(ctx, cwd, false)
+	bindCwd := cwd
+	if expanded, matched, expandErr := projectroot.ExpandVariableAddress(tc.Source.Roots, bindCwd); matched {
+		if expandErr != nil {
+			return nil, callCwdReject(ctx, "CWD_OUT_OF_SCOPE", cwd, expandErr)
+		}
+		bindCwd = expanded
+	}
+	bound, err := p.Bind(ctx, bindCwd, false)
 	if err != nil {
 		return nil, callCwdReject(ctx, "CWD_OUT_OF_SCOPE", cwd, err)
 	}
@@ -180,6 +187,10 @@ func (p *ProgramPaths) adoptDirectories(from *ProgramPaths) {
 
 // ToolContext returns the path authority bound to this program frame.
 func (p *ProgramPaths) ToolContext() tools.ToolContext { return p.context }
+
+// FolderVariables returns the unexported shell variables seeded for this
+// program frame and its forks.
+func (p *ProgramPaths) FolderVariables() map[string]string { return FolderVariables(p.context) }
 
 // Bind resolves one exact native operand. A write binding checks mutation scope
 // but does not record a mutation before a complete operation actually runs.

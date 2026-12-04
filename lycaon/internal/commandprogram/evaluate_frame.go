@@ -3,6 +3,7 @@ package commandprogram
 import (
 	"context"
 	"io"
+	"sort"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -117,6 +118,19 @@ func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
 	vars, err := NewVariables(ctx, e.ports.Memory, e.programName, e.ports.Environment, nil)
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(e.ports.ShellVariables) > 0 {
+		names := make([]string, 0, len(e.ports.ShellVariables))
+		for name := range e.ports.ShellVariables {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if err := vars.Assign(ctx, name, e.ports.ShellVariables[name]); err != nil {
+				vars.Close()
+				return nil, nil, err
+			}
+		}
 	}
 	state := &frameState{vars: vars, functions: map[string]declaredFunction{}, latch: latch, control: control, dispatch: e.ports.Dispatch, limits: &childLimits{}}
 	f := &frame{e: e, state: state, parent: e.ports.Invocation, unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}

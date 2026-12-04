@@ -13,12 +13,15 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // expandCommandOperands resolves unquoted session addresses to their host
-// folders, then expands unquoted glob patterns within the
-// working directory. The new arguments match the call's pre-grant read
-// boundaries, and the call keeps the arguments as written for display.
+// folders, then expands unquoted glob patterns within the working directory.
+// Folder variables are NOT rewritten in the executable command source so
+// parameter expansion (including custom IFS and quoting) stays with the
+// evaluator; pre-run readers receive proven folder-variable values via
+// inspectionArgsForFolderVariables.
 func (e *Boundary) expandCommandOperands(
 	ctx context.Context,
 	tool, profileID string,
@@ -34,6 +37,71 @@ func (e *Boundary) expandCommandOperands(
 		return e.expandPlanOperands(ctx, tool, profileID, args, plan, tc)
 	}
 	return args, nil
+}
+
+// inspectionArgsForFolderVariables returns a read-only copy of args with
+// proven folder-variable references resolved for pre-run readers (detection,
+// approval, confinement, package preflight, secret inspection) without
+// mutating the executable command source passed to the evaluator.
+// Supports both the command string and pipeline array input forms.
+func (e *Boundary) inspectionArgsForFolderVariables(
+	ctx context.Context,
+	tool string,
+	args map[string]any,
+	tc tools.ToolContext,
+) map[string]any {
+	if tool != "command" && tool != "verify" && tool != "terminal_open" {
+		return args
+	}
+	vars := projectpaths.FolderVariables(tc)
+	if len(vars) == 0 {
+		return args
+	}
+	if cmd, _ := args["command"].(string); strings.TrimSpace(cmd) != "" {
+		if updated, changed := commandsurface.ResolveFolderVariables(ctx, cmd, vars); changed {
+			cloned := maps.Clone(args)
+			cloned["command"] = updated
+			return cloned
+		}
+		return args
+	}
+	switch raw := args["pipeline"].(type) {
+	case []any:
+		changed := false
+		out := make([]any, len(raw))
+		for i, item := range raw {
+			if s, ok := item.(string); ok {
+				if updated, ok := commandsurface.ResolveFolderVariables(ctx, s, vars); ok {
+					out[i] = updated
+					changed = true
+					continue
+				}
+			}
+			out[i] = item
+		}
+		if changed {
+			cloned := maps.Clone(args)
+			cloned["pipeline"] = out
+			return cloned
+		}
+	case []string:
+		changed := false
+		out := make([]string, len(raw))
+		for i, s := range raw {
+			if updated, ok := commandsurface.ResolveFolderVariables(ctx, s, vars); ok {
+				out[i] = updated
+				changed = true
+			} else {
+				out[i] = s
+			}
+		}
+		if changed {
+			cloned := maps.Clone(args)
+			cloned["pipeline"] = out
+			return cloned
+		}
+	}
+	return args
 }
 
 func (e *Boundary) expandPlanOperands(

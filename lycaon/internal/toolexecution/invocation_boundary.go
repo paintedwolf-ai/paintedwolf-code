@@ -38,10 +38,13 @@ func (e *Executor) applyPreInvokeBoundary(
 		return nil, tc, false, err
 	}
 	applyHostResourceResolution(&tc, hostResourceResolution)
-	if err := e.Boundary.preflightPackageExecution(ctx, tool, profileID, args, &tc); err != nil {
+	// Pre-run readers inspect proven folder-variable values as data while the
+	// executable command source stays intact for the evaluator.
+	inspectArgs := e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
+	if err := e.Boundary.preflightPackageExecution(ctx, tool, profileID, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
-	if err := e.Boundary.rejectPackageBoundaryWidening(ctx, tool, profileID, args, tc); err != nil {
+	if err := e.Boundary.rejectPackageBoundaryWidening(ctx, tool, profileID, inspectArgs, tc); err != nil {
 		return nil, tc, false, err
 	}
 	// A call that runs on the worker's private branch claims it before anything
@@ -67,8 +70,11 @@ func (e *Executor) applyPreInvokeBoundary(
 			return nil, tc, false, err
 		}
 	}
+	// Recompute inspection args after branch/operand preparation so readers see
+	// worker branch paths and expanded session operands, without mutating args.
+	inspectArgs = e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
 	// Capture one immutable version for both review and execution; cards retain references.
-	secrets, resolveErr := e.Secrets.resolveSecretReferences(ctx, tool, args, tc)
+	secrets, resolveErr := e.Secrets.resolveSecretReferences(ctx, tool, inspectArgs, tc)
 	if resolveErr != nil {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, secretReferenceReject(resolveErr))
 	}
@@ -88,17 +94,17 @@ func (e *Executor) applyPreInvokeBoundary(
 	if request != nil {
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	}
-	ctx, err = e.reviewInvocationCapabilities(ctx, tool, args, tc)
+	ctx, err = e.reviewInvocationCapabilities(ctx, tool, inspectArgs, tc)
 	if err != nil {
 		return nil, tc, false, err
 	}
-	if err := e.Boundary.preflightWriteRoot(ctx, tool, args, &tc); err != nil {
+	if err := e.Boundary.preflightWriteRoot(ctx, tool, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
-	if err := e.Boundary.preflightReadPath(ctx, tool, args, &tc); err != nil {
+	if err := e.Boundary.preflightReadPath(ctx, tool, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
-	if err := e.Boundary.preflightNativeControlPlaneReads(ctx, tool, args, &tc); err != nil {
+	if err := e.Boundary.preflightNativeControlPlaneReads(ctx, tool, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
 	if e.Boundary.sessionReadOverlay != nil {
@@ -158,7 +164,7 @@ func (e *Executor) applyPreInvokeBoundary(
 		tc.Local.LoopbackConnectGranted = true
 		tc.Local.LoopbackConnectPorts = append([]uint16(nil), connectPreflight.Ports...)
 	}
-	if err := e.Process.preflightExecutionCapability(ctx, tool, args, &tc); err != nil {
+	if err := e.Process.preflightExecutionCapability(ctx, tool, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
 	if permission, ok := ctx.Value(capabilityReviewSecretKey{}).(*hitl.SecretPermission); ok {
@@ -178,8 +184,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	boundaryApproved := (socketPreflight != nil && socketPreflight.ApprovalSatisfied) ||
 		(directPreflight != nil && directPreflight.ApprovalSatisfied) || tc.HasExecutionApproval()
 	// Socket/direct outer actions reach profile policy.Evaluate with BoundaryApprovalSatisfied via applyPreInvokePolicy.
-	args, err = e.applyPreInvokePolicy(ctx, tool, profileID, args, &tc, confReq, boundaryApproved)
-	if err != nil {
+	if _, err := e.applyPreInvokePolicy(ctx, tool, profileID, inspectArgs, &tc, confReq, boundaryApproved); err != nil {
 		return nil, tc, boundaryApproved, err
 	}
 	return args, tc, boundaryApproved, nil

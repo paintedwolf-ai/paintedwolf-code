@@ -120,23 +120,23 @@ SELECT (
 ) AS count;
 
 -- name: CreateProjectRoot :exec
-INSERT INTO project_roots (id, project_id, path, label, is_primary, git_remote_hash, added_at, kind)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO project_roots (id, project_id, path, label, is_primary, git_remote_hash, added_at, kind, variable)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListProjectRoots :many
-SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind
+SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind, variable
 FROM project_roots
 WHERE project_id = ? AND kind != 'outside'
 ORDER BY added_at;
 
 -- name: ListAllProjectRoots :many
-SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind
+SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind, variable
 FROM project_roots
 WHERE kind != 'outside'
 ORDER BY project_id, added_at;
 
 -- name: GetProjectRootByPath :one
-SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind
+SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind, variable
 FROM project_roots
 WHERE project_id = ? AND path = ?;
 
@@ -151,7 +151,7 @@ SET is_primary = 1
 WHERE id = ? AND project_id = ?;
 
 -- name: GetProjectRootByID :one
-SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind
+SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind, variable
 FROM project_roots
 WHERE id = ? AND project_id = ? AND kind != 'outside';
 
@@ -195,12 +195,12 @@ SELECT (
 
 -- name: UpdateProjectRootLabel :exec
 UPDATE project_roots
-SET label = ?
+SET label = ?, variable = ?
 WHERE id = ? AND project_id = ?;
 
 -- name: PromoteProjectRoot :exec
 UPDATE project_roots
-SET path = ?, label = ?, kind = 'attached'
+SET path = ?, label = ?, variable = ?, kind = 'attached'
 WHERE id = ? AND project_id = ? AND kind = 'draft';
 
 -- name: CreateProjectPromotion :exec

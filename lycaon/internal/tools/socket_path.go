@@ -20,6 +20,15 @@ func ApprovalFilePath(tc ToolContext, path string) (string, error) {
 	if filepath.IsAbs(path) {
 		return path, nil
 	}
+	if expanded, matched, err := projectroot.ExpandVariableAddress(tc.Source.Roots, path); matched {
+		if err != nil {
+			return "", err
+		}
+		path = expanded
+		if filepath.IsAbs(path) {
+			return path, nil
+		}
+	}
 	if area, rel, ok := projectroot.SessionAddress(path); ok {
 		dir := tc.Host.SessionScratchDir
 		unavailable := ErrSessionScratchUnavailable

@@ -21,6 +21,7 @@ func WorkspaceRootRows(roots []projectroot.RootRef, activeRootID string) ([]map[
 	for _, r := range roots[:limit] {
 		row := map[string]any{
 			"label":      r.Label,
+			"variable":   r.Variable,
 			"path":       r.Path,
 			"is_primary": r.IsPrimary,
 			"is_active":  active.ID != "" && r.ID == active.ID,
