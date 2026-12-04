@@ -293,14 +293,8 @@ func TestCrossTargetSelectionSigningAndUnknownTriples(t *testing.T) {
 	}
 }
 
-func TestPerArtifactProvenanceVerification(t *testing.T) {
-	t.Parallel()
-
-	baseCommit := strings.Repeat("a", 40)
-	arm64Commit := strings.Repeat("b", 40)
-	validSHA := strings.Repeat("c", 64)
-
-	manifest := &BundledEngineManifest{
+func testPerArtifactProvenanceManifest(baseCommit, arm64Commit, validSHA string) *BundledEngineManifest {
+	return &BundledEngineManifest{
 		Engine: EngineReleaseSpec{
 			Version:               "3.12.0+paintedwolf.5",
 			Origin:                "downstream",
@@ -341,6 +335,16 @@ func TestPerArtifactProvenanceVerification(t *testing.T) {
 			DescriptorSHA256: validSHA,
 		},
 	}
+}
+
+func TestPerArtifactProvenanceVerification(t *testing.T) {
+	t.Parallel()
+
+	baseCommit := strings.Repeat("a", 40)
+	arm64Commit := strings.Repeat("b", 40)
+	validSHA := strings.Repeat("c", 64)
+
+	manifest := testPerArtifactProvenanceManifest(baseCommit, arm64Commit, validSHA)
 	if err := ValidateBundledEngineManifest(manifest); err != nil {
 		t.Fatalf("ValidateBundledEngineManifest(valid per-artifact provenance): %v", err)
 	}
@@ -378,16 +382,45 @@ func TestPerArtifactProvenanceVerification(t *testing.T) {
 		t.Fatalf("VerifyEngineArtifactManifestFile(matching arm64): %v", err)
 	}
 
-	// Tampering source_commit to the baseCommit must fail arm64 verification.
-	tampered := arm64AM
-	tampered.SourceCommit = baseCommit
-	tamperedRaw, _ := json.Marshal(tampered)
-	tamperedPath := filepath.Join(dir, "tampered-manifest.json")
-	if err := os.WriteFile(tamperedPath, tamperedRaw, 0o644); err != nil {
-		t.Fatalf("write tampered artifact manifest: %v", err)
+	// Tampering or omitting per-artifact provenance must fail arm64 verification.
+	arm64RejectCases := []struct {
+		name    string
+		mutate  func(*EngineArtifactManifest)
+		wantErr string
+	}{
+		{name: "wrong source_commit", mutate: func(am *EngineArtifactManifest) { am.SourceCommit = baseCommit }, wantErr: "source_commit mismatch"},
+		{name: "missing source_commit", mutate: func(am *EngineArtifactManifest) { am.SourceCommit = "" }, wantErr: "missing required source_commit"},
+		{name: "wrong engine_tag", mutate: func(am *EngineArtifactManifest) { am.EngineTag = "pw-cpython-wasi-engine-v0.4.0" }, wantErr: "engine_tag mismatch"},
+		{name: "missing engine_tag", mutate: func(am *EngineArtifactManifest) { am.EngineTag = "" }, wantErr: "missing required engine_tag"},
 	}
-	if _, err := VerifyEngineArtifactManifestFile(tamperedPath, manifest, arm64Art); err == nil || !strings.Contains(err.Error(), "source_commit mismatch") {
-		t.Fatalf("expected source_commit mismatch error, got %v", err)
+	for _, tc := range arm64RejectCases {
+		bad := arm64AM
+		tc.mutate(&bad)
+		badRaw, err := json.Marshal(bad)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", tc.name, err)
+		}
+		badPath := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "_")+".json")
+		if err := os.WriteFile(badPath, badRaw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", tc.name, err)
+		}
+		if _, err := VerifyEngineArtifactManifestFile(badPath, manifest, arm64Art); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("%s: expected error containing %q, got %v", tc.name, tc.wantErr, err)
+		}
+	}
+
+	// Legacy compatibility: artifacts without per-artifact pins still allow omitted
+	// provenance fields in legacy artifact manifests.
+	legacyAM := amd64AM
+	legacyAM.EngineTag = ""
+	legacyAM.SourceCommit = ""
+	legacyRaw, _ := json.Marshal(legacyAM)
+	legacyPath := filepath.Join(dir, "legacy-amd64-manifest.json")
+	if err := os.WriteFile(legacyPath, legacyRaw, 0o644); err != nil {
+		t.Fatalf("write legacy artifact manifest: %v", err)
+	}
+	if _, err := VerifyEngineArtifactManifestFile(legacyPath, manifest, amd64Art); err != nil {
+		t.Fatalf("VerifyEngineArtifactManifestFile(legacy omitted provenance): %v", err)
 	}
 
 	// Invalid per-artifact source_commit must be rejected by manifest validation.

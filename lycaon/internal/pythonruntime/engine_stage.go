@@ -436,11 +436,25 @@ func VerifyEngineArtifactManifestFile(path string, m *BundledEngineManifest, art
 		return nil, fmt.Errorf("artifact manifest import_inventory_sha256 mismatch: got %s want %s", am.ImportInventorySHA256, m.Engine.ImportInventorySHA256)
 	}
 	wantTag, wantCommit := expectedArtifactProvenance(m, art)
-	if wantTag != "" && am.EngineTag != "" && am.EngineTag != wantTag {
-		return nil, fmt.Errorf("artifact manifest engine_tag mismatch: got %q want %q", am.EngineTag, wantTag)
+	requireTag := art != nil && strings.TrimSpace(art.EngineTag) != ""
+	requireCommit := art != nil && strings.TrimSpace(art.SourceCommit) != ""
+	if wantTag != "" {
+		if am.EngineTag == "" {
+			if requireTag {
+				return nil, fmt.Errorf("artifact manifest missing required engine_tag (want %q)", wantTag)
+			}
+		} else if am.EngineTag != wantTag {
+			return nil, fmt.Errorf("artifact manifest engine_tag mismatch: got %q want %q", am.EngineTag, wantTag)
+		}
 	}
-	if wantCommit != "" && am.SourceCommit != "" && !strings.EqualFold(am.SourceCommit, wantCommit) {
-		return nil, fmt.Errorf("artifact manifest source_commit mismatch: got %s want %s", am.SourceCommit, wantCommit)
+	if wantCommit != "" {
+		if am.SourceCommit == "" {
+			if requireCommit {
+				return nil, fmt.Errorf("artifact manifest missing required source_commit (want %s)", wantCommit)
+			}
+		} else if !strings.EqualFold(am.SourceCommit, wantCommit) {
+			return nil, fmt.Errorf("artifact manifest source_commit mismatch: got %s want %s", am.SourceCommit, wantCommit)
+		}
 	}
 	return am, nil
 }
