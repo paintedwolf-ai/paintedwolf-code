@@ -156,6 +156,9 @@ func runManagedPython(
 	}
 	resp, err := runner.ExecuteCommand(ctx, req)
 	if err != nil {
+		if reject := toolrejection.AsToolReject(err); reject != nil && reject.BeforeEffect {
+			return refusedResult(reject.Code), err
+		}
 		return toolcontract.ProducerResult{
 			Status:          1,
 			Terminal:        toolcontract.ProducerFailed,

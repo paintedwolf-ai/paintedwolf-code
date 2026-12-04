@@ -3,11 +3,13 @@ package toolexecution
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // SetSecretResolver installs host-side capability substitution.
@@ -51,6 +53,12 @@ func SecretBindingLoaderFrom(ctx context.Context) (func() (map[string]string, er
 	return val, ok && val != nil
 }
 
+// SecretBindingStoreError identifies a failed visibility query without exposing its inputs.
+type SecretBindingStoreError struct{ cause error }
+
+func (e *SecretBindingStoreError) Error() string { return "managed secret binding lookup failed" }
+func (e *SecretBindingStoreError) Unwrap() error { return e.cause }
+
 // SecretBindings returns the chat's visible secret variable -> reference map.
 func (e *Secrets) SecretBindings(ctx context.Context, projectID, chatSessionID string) (map[string]string, error) {
 	if e == nil || e.secretService == nil || strings.TrimSpace(projectID) == "" {
@@ -58,7 +66,16 @@ func (e *Secrets) SecretBindings(ctx context.Context, projectID, chatSessionID s
 	}
 	bindings, err := e.secretService.ResolvableVariables(ctx, projectID, chatSessionID)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		attrs := []slog.Attr{slog.String("cause_type", fmt.Sprintf("%T", err))}
+		var databaseError interface{ Code() int }
+		if errors.As(err, &databaseError) {
+			attrs = append(attrs, slog.Int("database_code", databaseError.Code()))
+		}
+		slog.LogAttrs(ctx, slog.LevelWarn, "visible managed secret bindings query failed", attrs...)
+		return nil, &SecretBindingStoreError{cause: err}
 	}
 	if len(bindings) == 0 {
 		return nil, nil
