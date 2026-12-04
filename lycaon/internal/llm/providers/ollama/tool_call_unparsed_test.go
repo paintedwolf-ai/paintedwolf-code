@@ -114,6 +114,28 @@ func TestShippedParserDiagnostics(t *testing.T) {
 	}
 }
 
+func TestShippedParserDiagnosticsAcrossGoVersions(t *testing.T) {
+	policy := shippedToolCallRejections(t)
+	for _, tc := range []struct{ message, diagnostic string }{
+		{`invalid character '\n' in string literal`, "unescaped_newline"},
+		{`invalid character 'q' in string escape code`, "invalid_escape"},
+		{`invalid character 'G' in \u hexadecimal character escape`, ""},
+		{`invalid character '\n' in string`, "unescaped_newline"},
+		{"invalid escape sequence `\\q` in string", "invalid_escape"},
+		{"invalid escape sequence `\\u12G4` in string", ""},
+		{`invalid escape sequence "\\ " in string`, "invalid_escape"},
+		{`invalid escape sequence "\\u12 4" in string`, ""},
+	} {
+		rejection, ok := policy.Match(tc.message)
+		if !ok || rejection.Kind != providerprofile.ToolCallArgumentsUnparsed || rejection.Diagnostic != tc.diagnostic {
+			t.Errorf("%q: got %+v (%v), want an unparsed-arguments error with diagnostic %q", tc.message, rejection, ok, tc.diagnostic)
+		}
+		if _, ok := policy.Match(tc.message + ": retry"); ok {
+			t.Errorf("grammar accepts trailing text after %q", tc.message)
+		}
+	}
+}
+
 func TestOllamaTypesDroppedToolCall(t *testing.T) {
 	write := tools.ToolMeta{Name: "write", ArgsSchema: map[string]any{"type": "object"}}
 	policy := shippedToolCallRejections(t)

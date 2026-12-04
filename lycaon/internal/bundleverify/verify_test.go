@@ -632,6 +632,17 @@ var verifyCases = []verifyCase{
 		},
 	},
 	{
+		name: "engine with library validation disabled is refused",
+		arrange: entitlementsOf(sidecarRelPath,
+			`<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>`),
+		requireSigned: true,
+		want:          []wantCode{{code: CodeEntitlementUnexpected, count: 1}},
+		inspect: func(t *testing.T, run verifyRun) {
+			findingAt(CodeEntitlementUnexpected, sidecarRelPath)(t, run)
+			findingDetail(CodeEntitlementUnexpected, "entitlement", "com.apple.security.cs.disable-library-validation")(t, run)
+		},
+	},
+	{
 		name:          "engine profile entitlements are accepted on the engine",
 		requireSigned: true,
 		want:          []wantCode{{code: CodeEntitlementUnexpected}, {code: CodeEntitlementMissing}},

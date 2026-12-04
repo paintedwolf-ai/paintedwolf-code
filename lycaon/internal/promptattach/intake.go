@@ -45,7 +45,7 @@ func Upload(ctx context.Context, store blobstore.Store, caps Caps, video VideoDe
 		}
 	}()
 
-	detected := format.Format{}
+	var detected format.Format
 	for depth := 0; ; depth++ {
 		buffered := bufio.NewReaderSize(reader, format.PeekBytes)
 		peek, err := buffered.Peek(format.PeekBytes)

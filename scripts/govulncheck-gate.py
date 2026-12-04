@@ -20,7 +20,7 @@ ALLOWLIST = GO_DIR / "govulncheck-allowlist.yaml"
 # The vendored database makes the verdict follow the source. Refresh the pin with
 # ./task lint:vuln:vendor; upstream drift is caught by lint:vuln:fresh.
 VULNDB = GO_DIR / "vulndb"
-GOVULNCHECK_VERSION = "v1.3.0"
+GOVULNCHECK_VERSION = "v1.10.0"
 VULN_RE = re.compile(r"^Vulnerability #\d+: (GO-\d{4}-\d+)")
 ALLOW_ID_RE = re.compile(r"^\s{2}(GO-\d{4}-\d+):")
 REASON_RE = re.compile(r"^\s{4}reason:\s*(.+)")
@@ -156,6 +156,10 @@ def main() -> int:
     env = os.environ.copy()
     env["GOTOOLCHAIN"] = compiler
     env.setdefault("GOMEMLIMIT", MEMORY_LIMIT)
+    # The package loader probes language tags with GO111MODULE=off, which
+    # disables toolchain switching through an older go executable on PATH.
+    goroot = subprocess.check_output(["go", "env", "GOROOT"], cwd=GO_DIR, env=env, text=True).strip()
+    env["PATH"] = os.pathsep.join([str(Path(goroot) / "bin"), *os.get_exec_path(env)])
     goos = subprocess.run(
         ["go", "env", "GOOS"], cwd=GO_DIR, env=env, check=True, capture_output=True, text=True
     ).stdout.strip()

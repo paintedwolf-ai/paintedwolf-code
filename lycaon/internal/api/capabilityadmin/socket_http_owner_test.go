@@ -163,7 +163,7 @@ func testUnixSocketRecipientLifetime(t *testing.T, tokens bool) {
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
 	executor.Approvals.SetCheckpointManager(ctx, review, authority)
 	executor.Approvals.SetAuthzRecorder(authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}})
-	defer confine.SetEgressResolver(nil)
+	defer func() { confine.SetEgressResolver(nil) }()
 	executor.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureStrict })
 	executor.Capabilities.SetSocketCapabilityRuntime(runtime)
 	executor.Secrets.SetSecretResolver(service)
@@ -230,8 +230,7 @@ func testUnixSocketRecipientLifetime(t *testing.T, tokens bool) {
 	review.denySecrets = true
 	tc.Identity.ToolCallID = "replacement"
 	_, err = executor.Invoke(ctx, "http_request", args, tc)
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil {
+	if toolrejection.AsToolReject(err) == nil {
 		t.Fatalf("changed recipient sent without fresh approval: %v", err)
 	}
 	if review.secretCards <= firstSecretCards {

@@ -18,11 +18,13 @@ import (
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type headerTimeoutError struct{}
@@ -313,7 +315,8 @@ func TestBedrockValidationIsARejectionNotATransportFault(t *testing.T) {
 }
 
 func TestBedrockInterruptedConverseResponseIsTypedFault(t *testing.T) {
-	srv, calls, _ := converseServer(t, func(w http.ResponseWriter) bool {
+	outboundBefore := descriptors.Process().Snapshot().ByClass[descriptors.Outbound]
+	srv, calls, stop := converseServer(t, func(w http.ResponseWriter) bool {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", "4096")
 		w.WriteHeader(http.StatusOK)
@@ -358,4 +361,11 @@ func TestBedrockInterruptedConverseResponseIsTypedFault(t *testing.T) {
 	if bedrockInterruptedResponse(&brtypes.ThrottlingException{}) {
 		t.Fatal("throttling exception must not be classified as interrupted")
 	}
+
+	// A response read can report its error before the HTTP read loop closes the socket.
+	p.CloseIdleConnections()
+	stop()
+	testutil.WaitFor(t, "the interrupted Bedrock connections release their descriptor leases", func() bool {
+		return descriptors.Process().Snapshot().ByClass[descriptors.Outbound] == outboundBefore
+	})
 }
