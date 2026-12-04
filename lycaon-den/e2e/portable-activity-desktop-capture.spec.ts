@@ -11,7 +11,7 @@ import {
   transcriptMessages,
 } from "./helpers.ts";
 
-modelIndependentWebE2e("portable activity desktop capture during execution, settlement, receipt view, and restart", async ({ page, request }) => {
+modelIndependentWebE2e("portable activity desktop capture during execution, settlement, receipt view, and restart", async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await bootstrapChatSession(page, request);
   const session = await settledChatSessionId(page);
@@ -20,6 +20,9 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
     mkdirSync(captureDir, { recursive: true });
   }
   const snap = async (name: string) => {
+    const outPath = testInfo.outputPath(name);
+    await page.screenshot({ path: outPath, fullPage: false });
+    await testInfo.attach(name, { path: outPath, contentType: "image/png" });
     if (captureDir) {
       await page.screenshot({ path: path.join(captureDir, name), fullPage: false });
     }
@@ -87,7 +90,12 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
     },
   ]));
 
-  const runningPy = liveChatStage(page).locator('[data-tool="python"]').first();
+  const runningGroup = liveChatStage(page).getByTestId("activity-span-card").first();
+  await expect(runningGroup).toBeVisible();
+  if ((await runningGroup.getAttribute("data-expanded")) !== "true") {
+    await runningGroup.locator(":scope > .den-transcript-disclosure-header").click();
+  }
+  const runningPy = runningGroup.locator('[data-tool="python"]').first();
   await expect(runningPy).toBeVisible();
   await expect(runningPy).toContainText("Update the renderer");
   await expect(runningPy).toContainText("Running");
