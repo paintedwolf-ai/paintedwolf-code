@@ -11,7 +11,7 @@ var folderVariablesStep = Step{
 	ID:       "folder-variables",
 	From:     Baseline{Revision: 5, Shape: progressVerificationShape},
 	To:       Baseline{Revision: 5, Shape: folderVariablesShape},
-	Checksum: "04102f6623029000bc5442db78d19d2c444e76a8f0e60df2d44db75af9985d16",
+	Checksum: "8e6749888c553ed8f9614c37d6156cc2636780253ddf094b9a61e664ffccec6c",
 }
 
 // WithFolderVariables extends every registered format through progress

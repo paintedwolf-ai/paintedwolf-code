@@ -9,8 +9,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	lycexec "github.com/lycaon/lycaon/internal/exec"
 )
 
 //go:embed folder_variables.go
@@ -104,7 +102,21 @@ func isReservedMigratedRootVariable(name string) bool {
 	if _, ok := folderVarReserved[name]; ok {
 		return true
 	}
-	return lycexec.IsLauncherOwnedEnvKey(name)
+	// Freeze the launcher's reserved names at this migration revision so
+	// later launcher changes cannot alter the names assigned on upgrade.
+	switch name {
+	case "bash_env", "env", "node_options", "perl5opt", "rubyopt", "sslkeylogfile",
+		"path", "home", "user", "logname", "tmpdir", "tmp", "temp",
+		"xdg_cache_home", "xdg_config_home", "xdg_data_home", "xdg_state_home",
+		"lang", "language", "no_color", "term", "pager", "scratch_dir":
+		return true
+	}
+	for _, prefix := range []string{"ld_", "dyld_", "git_", "lycaon_", "lc_"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func deriveMigratedRootVariable(label string) string {
