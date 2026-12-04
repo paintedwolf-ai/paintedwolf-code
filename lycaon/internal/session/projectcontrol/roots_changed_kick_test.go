@@ -92,7 +92,7 @@ func TestEnqueueRootsChangedKickExtendsPendingNoticeBeforeNextTurn(t *testing.T)
 	if next := kicks.TakePendingKickIDUnless("sess-1", nil); next != "" {
 		t.Fatalf("second roots changed kick queued: %q", next)
 	}
-	for _, want := range []string{"added $extra (“extra”);", "renamed $web (“web”) → $site (“site”)", "• $api", "• $site", "• $extra"} {
+	for _, want := range []string{"added $extra;", "renamed $web → $site", "• $api", "• $site", "• $extra"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("extended notice missing %q:\n%s", want, text)
 		}
@@ -119,7 +119,7 @@ func TestEnqueueRootsChangedKickExtendsPendingNoticeBeforeNextTurn(t *testing.T)
 	}
 	text2, lease2, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{Reader: postureReader(t, false, false)})
 	testutil.FailErr(t, "render second nudge", err)
-	if !ok || !strings.Contains(text2, "removed $extra (“extra”)") || strings.Contains(text2, "renamed $web") {
+	if !ok || !strings.Contains(text2, "removed $extra") || strings.Contains(text2, "renamed $web") {
 		t.Fatalf("second turn notice = %q", text2)
 	}
 	kicks.AckPendingNudge("sess-1", lease2)
@@ -406,9 +406,9 @@ func TestEnqueueRootsChangedKickNamesSessionFolderRename(t *testing.T) {
 	}
 	kicks.AckPendingNudge("sess-1", lease)
 	for _, want := range []string{
-		"renamed $web (“web”) → $site (“site”)",
-		"Your session folder changed to $site (“site”).",
-		"• $site   (session folder; the person calls it “site”)",
+		"renamed $web → $site",
+		"Your session folder changed to $site.",
+		"• $site (session folder)",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("rename notice missing %q:\n%s", want, text)
@@ -444,7 +444,7 @@ func TestEnqueueRootsChangedKickSessionFolderFallsBackAfterDetach(t *testing.T) 
 		t.Fatal("expected rendered detach nudge")
 	}
 	kicks.AckPendingNudge("sess-1", lease)
-	if !strings.Contains(text, "removed $web (“web”)") || !strings.Contains(text, "Your session folder changed to $api (“api”).") {
+	if !strings.Contains(text, "removed $web") || !strings.Contains(text, "Your session folder changed to $api.") {
 		t.Fatalf("detach notice missing removal or fallback folder:\n%s", text)
 	}
 	if strings.Contains(text, "(session folder)") {
@@ -483,9 +483,9 @@ func TestPromotionCommitEnqueuesRootsChangedKick(t *testing.T) {
 	}
 	kicks.AckPendingNudge("sess-1", lease)
 	for _, want := range []string{
-		"renamed $draft (“Draft”) → $promoted_app (“promoted-app”)",
-		"Your session folder changed to $promoted_app (“promoted-app”).",
-		"• $promoted_app   (session folder; the person calls it “promoted-app”)",
+		"renamed $draft (Draft) → $promoted_app (promoted-app)",
+		"Your session folder changed to $promoted_app (promoted-app).",
+		"• $promoted_app — promoted-app (session folder)",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("promotion notice missing %q:\n%s", want, text)
