@@ -91,8 +91,18 @@ func matchRetiredScratchWord(source string, word *syntax.Word) (RetiredScratchOp
 	if !ok || !strings.HasPrefix(firstLit.Value, "@") {
 		return RetiredScratchOperand{}, false
 	}
-	suffix, ok := consumeScratchLabel(source, word)
+	prefix, suffix, hasSlash, ok := splitStaticLabelPrefix(source, word)
 	if !ok {
+		return RetiredScratchOperand{}, false
+	}
+	probe := prefix
+	if hasSlash {
+		// Preserve the trailing slash so SessionAddress's TrimSpace does not
+		// trim whitespace between the label and '/' (matching v1.0.2).
+		probe += "/"
+	}
+	area, _, matched := projectroot.SessionAddress(probe)
+	if !matched || area != projectroot.VirtualScratchLabel {
 		return RetiredScratchOperand{}, false
 	}
 	return RetiredScratchOperand{
@@ -101,17 +111,16 @@ func matchRetiredScratchWord(source string, word *syntax.Word) (RetiredScratchOp
 	}, true
 }
 
-// consumeScratchLabel verifies that word decodes to `@scratch` (any case)
-// alone or followed by `/`, and returns the exact lexical suffix starting at
-// that `/` (preserving quoting, unquoted wildcards, and dynamic expansions
-// without duplicating any segment).
-func consumeScratchLabel(source string, word *syntax.Word) (string, bool) {
-	const target = "@" + projectroot.VirtualScratchLabel
+// splitStaticLabelPrefix decodes static word segments up to the first decoded
+// '/' (or end of word) and returns the decoded prefix plus the exact lexical
+// suffix starting at that '/' (preserving quoting, wildcards, and dynamic
+// expansions without duplicating any segment).
+func splitStaticLabelPrefix(source string, word *syntax.Word) (prefix, suffix string, hasSlash, ok bool) {
 	wordEnd := word.End().Offset()
 	if wordEnd > uint(len(source)) {
-		return "", false
+		return "", "", false, false
 	}
-	matched := 0
+	var b strings.Builder
 	for _, part := range word.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
@@ -130,41 +139,26 @@ func consumeScratchLabel(source string, word *syntax.Word) (string, bool) {
 				} else {
 					i++
 				}
-				if matched < len(target) {
-					if asciiLower(c) != target[matched] {
-						return "", false
-					}
-					matched++
-					continue
+				if c == '/' {
+					return b.String(), source[start+uint(charStart) : wordEnd], true, true
 				}
-				if c != '/' {
-					return "", false
-				}
-				return source[start+uint(charStart) : wordEnd], true
+				b.WriteByte(c)
 			}
 		case *syntax.SglQuoted:
 			// Opening single quote sits at p.Pos().Offset(); content starts at +1.
 			contentStart := p.Pos().Offset() + 1
 			val := p.Value
 			for i := 0; i < len(val); i++ {
-				c := val[i]
-				if matched < len(target) {
-					if asciiLower(c) != target[matched] {
-						return "", false
-					}
-					matched++
-					continue
+				if val[i] == '/' {
+					return b.String(), "'" + source[contentStart+uint(i):wordEnd], true, true
 				}
-				if c != '/' {
-					return "", false
-				}
-				return "'" + source[contentStart+uint(i):wordEnd], true
+				b.WriteByte(val[i])
 			}
 		case *syntax.DblQuoted:
 			for _, inner := range p.Parts {
 				lit, ok := inner.(*syntax.Lit)
 				if !ok {
-					return "", false
+					return "", "", false, false
 				}
 				start := lit.Pos().Offset()
 				val := lit.Value
@@ -181,34 +175,17 @@ func consumeScratchLabel(source string, word *syntax.Word) (string, bool) {
 					} else {
 						i++
 					}
-					if matched < len(target) {
-						if asciiLower(c) != target[matched] {
-							return "", false
-						}
-						matched++
-						continue
+					if c == '/' {
+						return b.String(), `"` + source[start+uint(charStart):wordEnd], true, true
 					}
-					if c != '/' {
-						return "", false
-					}
-					return `"` + source[start+uint(charStart):wordEnd], true
+					b.WriteByte(c)
 				}
 			}
 		default:
-			return "", false
+			return "", "", false, false
 		}
 	}
-	if matched == len(target) {
-		return "", true
-	}
-	return "", false
-}
-
-func asciiLower(c byte) byte {
-	if c >= 'A' && c <= 'Z' {
-		return c + ('a' - 'A')
-	}
-	return c
+	return b.String(), "", false, true
 }
 
 func isDoubleQuoteEscapable(c byte) bool {
