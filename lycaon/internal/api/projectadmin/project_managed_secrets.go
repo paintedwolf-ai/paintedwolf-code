@@ -76,7 +76,7 @@ func (s *Secrets) HandleCreateProjectManagedSecret(w http.ResponseWriter, r *htt
 	}
 	meta, err := s.ManagedSecrets.CreateSettingsSecret(r.Context(), secretcap.CreateSettingsSecretRequest{
 		ProjectID: p.ID, OperationID: operationID, PersonID: requestscope.Caller(r).ID,
-		Name: strings.TrimSpace(body.Name), Purpose: strings.TrimSpace(body.Purpose),
+		Name: strings.TrimSpace(body.Name), Variable: strings.TrimSpace(body.Variable), Purpose: strings.TrimSpace(body.Purpose),
 		Value: body.SecretValue, AgentUseEndsAt: strings.TrimSpace(body.AgentUseEndsAt),
 	})
 	if err != nil {

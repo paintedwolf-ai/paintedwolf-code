@@ -12,7 +12,7 @@ Run the engine's client in `command` and declare its id in `capability_request.h
 ## Rules for every engine
 
 1. **Take the connection from configuration** the user or project provides (a `DATABASE_URL`-style variable, service config, or the client's option file). Never guess hosts, databases, users, or passwords.
-2. **Never put a password on the command line.** Argv lands in process listings and the transcript. Use the client's option file or prompt, or a managed reference as an environment variable on the call (see use-secrets-without-reading-them).
+2. **Never put a password on the command line.** Argv lands in process listings and the transcript. Use the client's option file or prompt, or {% if secret_process_env_admitted %}pass a secret variable as an environment variable (`KEY="$NAME" cmd`) on the call{% else %}a managed reference as an environment variable on the call{% endif %} (see use-secrets-without-reading-them).
 3. **Read-only by default, and say so.** Open read-only or set a read-only session before the first query.
 4. **Map the schema before touching rows.** It often answers the question by itself.
 5. **Bound every exploratory query** with a limit, a time limit, or an aggregate, and select the fewest columns or fields that answer the question. Stores hold personal data.

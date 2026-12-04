@@ -1152,6 +1152,7 @@ type ManagedSecrets struct {
 	RevokedAt          sql.NullString `json:"revoked_at"`
 	RevokedBy          sql.NullString `json:"revoked_by"`
 	RevokedByPersonID  sql.NullString `json:"revoked_by_person_id"`
+	Variable           string         `json:"variable"`
 }
 
 type ManagedTokenJarSaves struct {
