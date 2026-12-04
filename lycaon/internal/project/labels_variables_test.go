@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -53,9 +53,7 @@ func TestFolderVariableDerivationAndAllocationFixture(t *testing.T) {
 func TestSQLRegistryAssignsStableVariablesAcrossReorderReopenAndDraft(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store, err := db.Open(filepath.Join(t.TempDir(), "store.db"))
-	testutil.FailErr(t, "open db", err)
-	defer func() { _ = store.Close() }()
+	store := testdbfixture.Open(t, "store.db")
 
 	reg := project.NewSQLRegistry(store)
 	base := t.TempDir()

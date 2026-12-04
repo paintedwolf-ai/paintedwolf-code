@@ -7,7 +7,7 @@ schema:
     code: {type: string, minLength: 1, description: Inline Python source.}
     script: {type: string, minLength: 1, description: "Script path: $name[/sub], @label/sub, relative, or absolute."}
     module: {type: string, minLength: 1, description: Module name.}
-    cwd: {type: string, description: "Folder. Empty = session folder; $name or $name/sub = attached folder or scratch; @label[/sub] and absolute paths accepted."}
+    cwd: {type: string, description: "Working directory: $name[/sub], @label[/sub], or absolute. Defaults to session folder."}
     args: {type: array, description: "Positional arguments for sys.argv[1:] unchanged; pass a file argument relative to cwd.", items: {type: string}}
   oneOf:
     - required: [code]

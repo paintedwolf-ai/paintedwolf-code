@@ -108,13 +108,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	if err := e.Boundary.preflightWriteRoot(ctx, tool, inspectArgs, &tc); err != nil {
-		return nil, tc, false, err
-	}
-	if err := e.Boundary.preflightReadPath(ctx, tool, inspectArgs, &tc); err != nil {
-		return nil, tc, false, err
-	}
-	if err := e.Boundary.preflightNativeControlPlaneReads(ctx, tool, inspectArgs, &tc); err != nil {
+	if err := e.Boundary.preflightFileAccess(ctx, tool, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
 	if e.Boundary.sessionReadOverlay != nil {
@@ -291,4 +285,14 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 	}
 	return args, nil
+}
+
+func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
+	if err := b.preflightWriteRoot(ctx, tool, args, tc); err != nil {
+		return err
+	}
+	if err := b.preflightReadPath(ctx, tool, args, tc); err != nil {
+		return err
+	}
+	return b.preflightNativeControlPlaneReads(ctx, tool, args, tc)
 }

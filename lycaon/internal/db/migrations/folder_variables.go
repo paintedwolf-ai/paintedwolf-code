@@ -14,6 +14,9 @@ import (
 //go:embed folder_variables.go
 var folderVariablesImplementation []byte
 
+//go:embed folder_variables.sql
+var folderVariablesSQL string
+
 var (
 	folderVarRepeatUnder = regexp.MustCompile(`_+`)
 	folderVarReserved    = map[string]struct{}{
@@ -29,7 +32,7 @@ var (
 
 func folderVariablesPart() Part {
 	return Part{
-		Source:   folderVariablesImplementation,
+		Source:   append(append([]byte{}, folderVariablesImplementation...), folderVariablesSQL...),
 		Apply:    migrateFolderVariables,
 		Validate: validateFolderVariables,
 		Writes:   func(context.Context, DBTX, uint64) (uint64, error) { return recoveryStorageWriteBytes, nil },
@@ -37,28 +40,11 @@ func folderVariablesPart() Part {
 }
 
 func migrateFolderVariables(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `ALTER TABLE project_roots ADD COLUMN variable TEXT NOT NULL DEFAULT ''`); err != nil {
-		return fmt.Errorf("add project_roots.variable column: %w", err)
+	if _, err := tx.ExecContext(ctx, folderVariablesSQL); err != nil {
+		return fmt.Errorf("prepare project root variables: %w", err)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, project_id, label FROM project_roots WHERE kind != 'outside' ORDER BY project_id, added_at, id`)
+	list, err := variableBackfillRows(ctx, tx)
 	if err != nil {
-		return fmt.Errorf("query project_roots for variable backfill: %w", err)
-	}
-	type rootRow struct {
-		id        string
-		projectID string
-		label     string
-	}
-	var list []rootRow
-	for rows.Next() {
-		var r rootRow
-		if err := rows.Scan(&r.id, &r.projectID, &r.label); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("scan project_roots row: %w", err)
-		}
-		list = append(list, r)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	occupiedByProject := map[string]map[string]struct{}{}
@@ -73,9 +59,6 @@ func migrateFolderVariables(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE project_roots SET variable = ? WHERE id = ?`, name, r.id); err != nil {
 			return fmt.Errorf("backfill project_roots.variable for %s: %w", r.id, err)
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_project_roots_variable ON project_roots(project_id, variable) WHERE kind != 'outside' AND variable != ''`); err != nil {
-		return fmt.Errorf("create idx_project_roots_variable: %w", err)
 	}
 	return nil
 }
@@ -161,4 +144,26 @@ func allocateMigratedRootVariable(label string, occupied map[string]struct{}) st
 			return candidate
 		}
 	}
+}
+
+type variableBackfillRow struct {
+	id        string
+	projectID string
+	label     string
+}
+
+func variableBackfillRows(ctx context.Context, tx *sql.Tx) (list []variableBackfillRow, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, project_id, label FROM project_roots WHERE kind != 'outside' ORDER BY project_id, added_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("query project_roots for variable backfill: %w", err)
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var r variableBackfillRow
+		if err := rows.Scan(&r.id, &r.projectID, &r.label); err != nil {
+			return nil, fmt.Errorf("scan project_roots row: %w", err)
+		}
+		list = append(list, r)
+	}
+	return list, rows.Err()
 }

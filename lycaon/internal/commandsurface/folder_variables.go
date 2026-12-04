@@ -26,9 +26,6 @@ func ResolveFolderVariables(ctx context.Context, source string, vars map[string]
 	if strings.TrimSpace(source) == "" || len(vars) == 0 || !strings.Contains(source, "$") {
 		return source, false
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	if err != nil {
 		return source, false
@@ -85,254 +82,241 @@ type varSpanEdit struct {
 // when a statement (eval, source, ., or dynamic write target) can write any
 // variable name.
 func collectWrittenVariables(stmts []Statement) (map[string]bool, bool) {
-	written := map[string]bool{}
-	writesAny := false
-	var walkStmts func([]Statement)
-	var walkStmt func(Statement)
-	var walkWord func(DeferredWord)
-	var walkNodes func([]WordNode)
-	var walkTest func(TestNode)
-	var walkArith func(ArithmeticNode)
+	writes := folderVariableWrites{written: map[string]bool{}}
+	writes.walkStmts(stmts)
+	return writes.written, writes.writesAny
+}
 
-	markName := func(name string) {
-		if name != "" {
-			written[name] = true
-		}
+type folderVariableWrites struct {
+	written   map[string]bool
+	writesAny bool
+}
+
+func (vset *folderVariableWrites) markName(name string) {
+	if name != "" {
+		vset.written[name] = true
 	}
+}
 
-	walkArith = func(n ArithmeticNode) {
-		switch v := n.(type) {
-		case ArithmeticOperand:
-			walkWord(v.Word)
-		case ArithmeticUnary:
-			if v.Operator == "++" || v.Operator == "--" {
-				if op, ok := v.Operand.(ArithmeticOperand); ok {
-					if name, static := staticWordText(op.Word); static {
-						markName(name)
-					} else {
-						writesAny = true
-					}
-				}
-			}
-			walkArith(v.Operand)
-		case ArithmeticBinary:
-			if arithmeticAssignOperators[v.Operator] {
-				if op, ok := v.Left.(ArithmeticOperand); ok {
-					if name, static := staticWordText(op.Word); static {
-						markName(name)
-					} else {
-						writesAny = true
-					}
-				}
-			}
-			walkArith(v.Left)
-			walkArith(v.Right)
-		}
-	}
-
-	walkNodes = func(nodes []WordNode) {
-		for _, node := range nodes {
-			switch v := node.(type) {
-			case DoubleQuotedPart:
-				walkNodes(v.Parts)
-			case BracePart:
-				for _, alt := range v.Alternatives {
-					walkWord(alt)
-				}
-			case ParameterPart:
-				if v.Operator == "=" || v.Operator == ":=" {
-					markName(v.Name)
-				}
-				for _, w := range v.Words() {
-					walkWord(w)
-				}
-			case SubstitutionPart:
-				walkStmts(v.Statements)
-			case ArithmeticPart:
-				walkArith(v.Expression)
-			}
-		}
-	}
-
-	walkWord = func(w DeferredWord) {
-		walkNodes(w.Parts)
-	}
-
-	walkTest = func(n TestNode) {
-		switch v := n.(type) {
-		case TestWord:
-			walkWord(v.Word)
-		case UnaryPredicate:
-			walkTest(v.Operand)
-		case BinaryPredicate:
-			walkTest(v.Left)
-			walkTest(v.Right)
-		case GroupedPredicate:
-			walkTest(v.Expression)
-		}
-	}
-
-	markDeclWords := func(words []DeferredWord, isRead bool) {
-		foundVar := false
-		for i := 0; i < len(words); i++ {
-			text, static := staticWordText(words[i])
-			if !static {
-				writesAny = true
-				continue
-			}
-			if text == "--" {
-				continue
-			}
-			if strings.HasPrefix(text, "-") && len(text) > 1 {
-				if isRead && readFlagTakesArg(text) && i+1 < len(words) {
-					i++
-				}
-				continue
-			}
-			foundVar = true
-			name := text
-			if eq := strings.IndexByte(name, '='); eq >= 0 {
-				name = name[:eq]
-			}
-			if br := strings.IndexByte(name, '['); br >= 0 {
-				name = name[:br]
-			}
-			name = strings.TrimSuffix(name, "+")
-			markName(name)
-		}
-		if isRead && !foundVar {
-			markName("REPLY")
-		}
-	}
-
-	walkStmt = func(stmt Statement) {
-		for _, redir := range stmt.Redirects {
-			walkWord(redir.Target)
-			if redir.HereDocument != nil {
-				walkWord(*redir.HereDocument)
-			}
-		}
-		switch cmd := stmt.Command.(type) {
-		case SimpleCommand:
-			for _, a := range cmd.Assignments {
-				markName(a.Name)
-				if a.Index != nil {
-					walkArith(a.Index)
-				}
-				walkWord(a.Value)
-				for _, elem := range a.Array {
-					walkWord(elem)
-				}
-			}
-			for _, w := range cmd.Words {
-				walkWord(w)
-			}
-			if len(cmd.Words) > 0 {
-				name, static := staticWordText(cmd.Words[0])
-				if !static {
-					// A dynamic command word may dispatch eval, source, read, or export.
-					writesAny = true
+func (vset *folderVariableWrites) walkArith(n ArithmeticNode) {
+	switch v := n.(type) {
+	case ArithmeticOperand:
+		vset.walkWord(v.Word)
+	case ArithmeticUnary:
+		if v.Operator == "++" || v.Operator == "--" {
+			if op, ok := v.Operand.(ArithmeticOperand); ok {
+				if name, static := staticWordText(op.Word); static {
+					vset.markName(name)
 				} else {
-					argStart := 1
-					if name == "builtin" || name == "command" {
-						// Skip wrapper flags to inspect the wrapped builtin name.
-						for argStart < len(cmd.Words) {
-							w, ok := staticWordText(cmd.Words[argStart])
-							if !ok {
-								writesAny = true
-								name = ""
-								break
-							}
-							if w == "--" {
-								argStart++
-								if argStart < len(cmd.Words) {
-									if next, ok := staticWordText(cmd.Words[argStart]); ok {
-										name = next
-										argStart++
-									} else {
-										writesAny = true
-										name = ""
-									}
-								}
-								break
-							}
-							if strings.HasPrefix(w, "-") && len(w) > 1 {
-								argStart++
-								continue
-							}
-							name = w
-							argStart++
-							break
-						}
-					}
-					switch name {
-					case "eval", "source", ".":
-						writesAny = true
-					case "read":
-						markDeclWords(cmd.Words[argStart:], true)
-					case "export", "unset", "local", "declare", "typeset":
-						markDeclWords(cmd.Words[argStart:], false)
-					}
+					vset.writesAny = true
 				}
 			}
-		case EnvironmentDeclaration:
-			for _, a := range cmd.Assignments {
-				markName(a.Name)
-				walkWord(a.Value)
-			}
-			for _, w := range cmd.Words {
-				walkWord(w)
-			}
-			markDeclWords(cmd.Words, false)
-		case StatementGroup:
-			walkStmts(cmd.Statements)
-		case BinaryCommand:
-			walkStmt(cmd.Left)
-			walkStmt(cmd.Right)
-		case Conditional:
-			walkStmts(cmd.Condition)
-			walkStmts(cmd.Then)
-			if cmd.Else != nil {
-				walkStmt(Statement{Command: *cmd.Else})
-			}
-		case WhileLoop:
-			walkStmts(cmd.Condition)
-			walkStmts(cmd.Body)
-		case CaseStatement:
-			walkWord(cmd.Word)
-			for _, item := range cmd.Items {
-				for _, pat := range item.Patterns {
-					walkWord(pat)
+		}
+		vset.walkArith(v.Operand)
+	case ArithmeticBinary:
+		if arithmeticAssignOperators[v.Operator] {
+			if op, ok := v.Left.(ArithmeticOperand); ok {
+				if name, static := staticWordText(op.Word); static {
+					vset.markName(name)
+				} else {
+					vset.writesAny = true
 				}
-				walkStmts(item.Body)
 			}
-		case ForLoop:
-			markName(cmd.Variable)
-			for _, item := range cmd.Items {
-				walkWord(item)
+		}
+		vset.walkArith(v.Left)
+		vset.walkArith(v.Right)
+	}
+}
+
+func (vset *folderVariableWrites) walkNodes(nodes []WordNode) {
+	for _, node := range nodes {
+		switch v := node.(type) {
+		case DoubleQuotedPart:
+			vset.walkNodes(v.Parts)
+		case BracePart:
+			for _, alt := range v.Alternatives {
+				vset.walkWord(alt)
 			}
-			walkStmts(cmd.Body)
-		case FunctionDeclaration:
-			walkStmt(cmd.Body)
-		case TestExpression:
-			walkTest(cmd.Expression)
-		case ArithmeticCommand:
-			walkArith(cmd.Expression)
-		case TrapCommand:
-			walkStmts(cmd.Statements)
-		case TimedCommand:
-			walkStmts(cmd.Pipeline)
+		case ParameterPart:
+			if v.Operator == "=" || v.Operator == ":=" {
+				vset.markName(v.Name)
+			}
+			for _, w := range v.Words() {
+				vset.walkWord(w)
+			}
+		case SubstitutionPart:
+			vset.walkStmts(v.Statements)
+		case ArithmeticPart:
+			vset.walkArith(v.Expression)
 		}
 	}
+}
 
-	walkStmts = func(list []Statement) {
-		for _, s := range list {
-			walkStmt(s)
+func (vset *folderVariableWrites) walkWord(w DeferredWord) {
+	vset.walkNodes(w.Parts)
+}
+
+func (vset *folderVariableWrites) walkTest(n TestNode) {
+	switch v := n.(type) {
+	case TestWord:
+		vset.walkWord(v.Word)
+	case UnaryPredicate:
+		vset.walkTest(v.Operand)
+	case BinaryPredicate:
+		vset.walkTest(v.Left)
+		vset.walkTest(v.Right)
+	case GroupedPredicate:
+		vset.walkTest(v.Expression)
+	}
+}
+
+func (vset *folderVariableWrites) markDeclWords(words []DeferredWord, isRead bool) {
+	foundVar := false
+	for i := 0; i < len(words); i++ {
+		text, static := staticWordText(words[i])
+		if !static {
+			vset.writesAny = true
+			continue
+		}
+		if text == "--" {
+			continue
+		}
+		if strings.HasPrefix(text, "-") && len(text) > 1 {
+			if isRead && readFlagTakesArg(text) && i+1 < len(words) {
+				i++
+			}
+			continue
+		}
+		foundVar = true
+		name := text
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			name = name[:eq]
+		}
+		if br := strings.IndexByte(name, '['); br >= 0 {
+			name = name[:br]
+		}
+		name = strings.TrimSuffix(name, "+")
+		vset.markName(name)
+	}
+	if isRead && !foundVar {
+		vset.markName("REPLY")
+	}
+}
+
+func (vset *folderVariableWrites) walkStmt(stmt Statement) {
+	for _, redir := range stmt.Redirects {
+		vset.walkWord(redir.Target)
+		if redir.HereDocument != nil {
+			vset.walkWord(*redir.HereDocument)
 		}
 	}
+	switch cmd := stmt.Command.(type) {
+	case SimpleCommand:
+		for _, a := range cmd.Assignments {
+			vset.markName(a.Name)
+			if a.Index != nil {
+				vset.walkArith(a.Index)
+			}
+			vset.walkWord(a.Value)
+			for _, elem := range a.Array {
+				vset.walkWord(elem)
+			}
+		}
+		for _, w := range cmd.Words {
+			vset.walkWord(w)
+		}
+		if len(cmd.Words) > 0 {
+			name, args, known := folderInspectionCommand(cmd.Words)
+			switch {
+			case !known, name == "eval", name == "source", name == ".":
+				vset.writesAny = true
+			case name == "read":
+				vset.markDeclWords(args, true)
+			case name == "export", name == "unset", name == "local", name == "declare", name == "typeset":
+				vset.markDeclWords(args, false)
+			}
+		}
+	case EnvironmentDeclaration:
+		for _, a := range cmd.Assignments {
+			vset.markName(a.Name)
+			vset.walkWord(a.Value)
+		}
+		for _, w := range cmd.Words {
+			vset.walkWord(w)
+		}
+		vset.markDeclWords(cmd.Words, false)
+	case StatementGroup:
+		vset.walkStmts(cmd.Statements)
+	case BinaryCommand:
+		vset.walkStmt(cmd.Left)
+		vset.walkStmt(cmd.Right)
+	case Conditional:
+		vset.walkStmts(cmd.Condition)
+		vset.walkStmts(cmd.Then)
+		if cmd.Else != nil {
+			vset.walkStmt(Statement{Command: *cmd.Else})
+		}
+	case WhileLoop:
+		vset.walkStmts(cmd.Condition)
+		vset.walkStmts(cmd.Body)
+	case CaseStatement:
+		vset.walkWord(cmd.Word)
+		for _, item := range cmd.Items {
+			for _, pat := range item.Patterns {
+				vset.walkWord(pat)
+			}
+			vset.walkStmts(item.Body)
+		}
+	case ForLoop:
+		vset.markName(cmd.Variable)
+		for _, item := range cmd.Items {
+			vset.walkWord(item)
+		}
+		vset.walkStmts(cmd.Body)
+	case FunctionDeclaration:
+		vset.walkStmt(cmd.Body)
+	case TestExpression:
+		vset.walkTest(cmd.Expression)
+	case ArithmeticCommand:
+		vset.walkArith(cmd.Expression)
+	case TrapCommand:
+		vset.walkStmts(cmd.Statements)
+	case TimedCommand:
+		vset.walkStmts(cmd.Pipeline)
+	}
+}
 
-	walkStmts(stmts)
-	return written, writesAny
+func (vset *folderVariableWrites) walkStmts(list []Statement) {
+	for _, s := range list {
+		vset.walkStmt(s)
+	}
+}
+
+// folderInspectionCommand identifies the command whose arguments may assign variables.
+func folderInspectionCommand(words []DeferredWord) (string, []DeferredWord, bool) {
+	name, known := staticWordText(words[0])
+	args := words[1:]
+	if !known || (name != "command" && name != "builtin") {
+		return name, args, known
+	}
+	for len(args) > 0 {
+		word, ok := staticWordText(args[0])
+		args = args[1:]
+		if !ok {
+			return "", nil, false
+		}
+		if word == "--" {
+			if len(args) == 0 {
+				break
+			}
+			name, known = staticWordText(args[0])
+			return name, args[1:], known
+		}
+		if !strings.HasPrefix(word, "-") || word == "-" {
+			return word, args, true
+		}
+	}
+	return name, nil, true
 }
 
 func readFlagTakesArg(flag string) bool {
@@ -549,9 +533,6 @@ func safeUnquotedFolderValue(value string) bool {
 func FindExpandedRetiredVariable(ctx context.Context, source string, retired map[string]struct{}) (name, rawRef string, found bool) {
 	if strings.TrimSpace(source) == "" || len(retired) == 0 || !strings.Contains(source, "$") {
 		return "", "", false
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	if err != nil {

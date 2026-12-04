@@ -2,12 +2,11 @@ package prompts_test
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/flosch/pongo2/v6"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -16,17 +15,10 @@ import (
 
 func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 	t.Parallel()
-	sharedDir := filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "shared")
-	loader, err := pongo2.NewLocalFileSystemLoader(sharedDir)
-	testutil.FailErr(t, "loader", err)
-	set, err := pongoplain.NewSet("fp01", loader, pongoplain.Composed)
-	testutil.FailErr(t, "pongoplain set", err)
-
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 	render := func(t *testing.T, name string, ctx map[string]any) string {
 		t.Helper()
-		tpl, err := set.FromFile(name)
-		testutil.FailErr(t, "load "+name, err)
-		out, err := pongoplain.Execute(t.Context(), tpl, ctx)
+		out, err := engine.Render(t.Context(), name, ctx)
 		testutil.FailErr(t, "render "+name, err)
 		return out
 	}
@@ -66,6 +58,7 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rows, omitted := prompts.WorkspaceRootRows(tc.roots, tc.activeID)
 			ctx := map[string]any{
 				"root_count":                    len(tc.roots),
