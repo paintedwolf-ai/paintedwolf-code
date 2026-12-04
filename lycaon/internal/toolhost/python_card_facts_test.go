@@ -87,7 +87,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	})
 
 	t.Run("non-clean settlement with exit 0 fails and retains landed file count", func(t *testing.T) {
-		docLog := pythondocuments.NewEvidenceLog("exec-nonclean")
+		docLog := pythondocuments.NewEvidenceLog()
 		rev := pythondocuments.DocumentRevision{RootID: "root-1", DiskSHA256: "abc"}
 		docLog.RecordPublication(pythondocuments.PublicationRecord{
 			OperationID:       "pub-ok",
