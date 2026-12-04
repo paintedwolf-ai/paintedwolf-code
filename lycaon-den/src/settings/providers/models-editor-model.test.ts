@@ -1074,6 +1074,26 @@ describe("providerStatusLabel", () => {
     ).toBe(MODELS_SETTINGS_COPY.statusUnavailable);
   });
 
+  it.each([
+    ["rate_limited", "Last test rate-limited"],
+    ["server_error", "Last test failed: server error"],
+    ["unreachable", "Last test unreachable"],
+    ["failed", "Last test failed"],
+  ] as const)("shows the latest %s outcome after an earlier successful probe", (status, label) => {
+    const checkedAt = "2026-09-01T12:05:00Z";
+    const provider: ProviderMeta = {
+      ...providers[0]!,
+      credential_verified_at: "2026-09-01T12:00:00Z",
+      last_connection_test: { status, checked_at: checkedAt },
+    };
+    const timestamp = new Date(checkedAt).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    expect(providerObservedStatusHints(provider)).toEqual([`${label} ${timestamp}`]);
+    expect(providerIsReady(provider)).toBe(true);
+  });
+
   it("distinguishes assignment readiness from connection test status after restart", () => {
     const openrouterAfterRestart: ProviderMeta = {
       id: "openrouter",
