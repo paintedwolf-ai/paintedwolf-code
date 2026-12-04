@@ -164,6 +164,8 @@ Every non-jar managed secret carries a shell `variable` identifier (1..64 ASCII 
 
 In `command` and `verify` programs, every visible managed secret starts bound as an **unexported** shell variable whose value is its opaque reference token (`{{paintedwolf-secret:…}}`). Expanding `"$NAME"` passes the reference into an authorized sink (`curl -u`, `-H`, `-d`/`--data*`/`--json`, `-F`, `-b`, `--pass`, or `KEY="$NAME" ./program`) without exporting it to child processes by default. Computing on a secret variable's value (length `${#VAR}`, slice, pattern/replacement, case conversion, comparison, arithmetic, array subscript, or `read`/`mapfile`) is refused with `SECRET_VALUE_OPAQUE`; set-ness checks (`[ -n "$VAR" ]`, `${VAR:+set}`) are allowed.
 
+Portable Python binds each visible secret's stored name to its reference in `os.environ`, including in the bundled `pytest` and `markdown-it` commands. The guest's runtime names take precedence. A chat binding shadows the same project name in that chat and its workers. For example, `os.getenv("GRAFANA_PASS")` returns the reference and `len(os.environ["GRAFANA_PASS"])` counts the characters in that reference. An unknown name has ordinary Python environment semantics. The machine's own Python follows the command export rules above.
+
 ```mermaid
 flowchart LR
     generated["Host-generated value"] --> values

@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -38,6 +39,7 @@ type portablePythonRunner struct {
 	service  *portablepython.Service
 	boundary *sandbox.Boundary
 	http     pythonhttp.HTTPAuthority
+	secrets  *toolexecution.Secrets
 }
 
 func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
@@ -86,13 +88,18 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	if _, err := pythoncatalog.ValidateDirectToolArgs(args); err != nil {
 		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
 	}
-	svc, boundary, http := p.snapshot()
+	svc, boundary, http, secrets := p.snapshot()
 	if svc == nil {
 		return "", errors.New("portable python runtime is not configured")
 	}
 
 	req := buildPortablePythonRequest(ctx, boundary, http, tc, "python", false)
 	req.RawArgs = args
+	env, err := guestEnvironment(ctx, secrets, tc, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Env = env
 	resp, err := svc.ExecuteTool(ctx, req)
 	if err != nil {
 		return "", err
@@ -113,7 +120,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 // mutation door, and egress/approval policy while recording "command" as the
 // initiating tool separately from Surface.
 func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
-	svc, boundary, http := p.snapshot()
+	svc, boundary, http, secrets := p.snapshot()
 	if svc == nil {
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
@@ -126,7 +133,11 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	req.CLI = cmdReq.CLI
 	req.CWD = cmdReq.CWD
 	req.Args = cmdReq.Args
-	req.Env = cmdReq.Env
+	env, err := guestEnvironment(ctx, secrets, cmdReq.ToolCtx, cmdReq.Env)
+	if err != nil {
+		return command.PythonExecutionResponse{}, err
+	}
+	req.Env = env
 	req.Stdin = cmdReq.Stdin
 	for i := range req.RootSpecs {
 		if req.RootSpecs[i].ID == cmdReq.RootID {
@@ -173,13 +184,13 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	return out, nil
 }
 
-func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority) {
+func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority, *toolexecution.Secrets) {
 	if p == nil {
-		return nil, nil, pythonhttp.HTTPAuthority{}
+		return nil, nil, pythonhttp.HTTPAuthority{}, nil
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.service, p.boundary, p.http
+	return p.service, p.boundary, p.http, p.secrets
 }
 
 // buildPortablePythonRequest is the single common trusted invocation builder

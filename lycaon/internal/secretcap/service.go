@@ -128,7 +128,7 @@ func New(database db.Handle, remember RememberFunc) (*Service, error) {
 }
 
 // NewWithStore constructs a service over an explicit value store.
-func NewWithStore(database db.Handle, values *credentialstore.Store, remember RememberFunc) *Service {
+func NewWithStore(database db.Handle, values ValueStore, remember RememberFunc) *Service {
 	repository := &repository{handle: database, queries: db.New(database), values: vaultValues{store: values}, remember: remember, now: time.Now}
 	return &Service{repository: repository, Jars: &Jars{repository: repository}, Reveals: &Reveals{repository: repository}}
 }
