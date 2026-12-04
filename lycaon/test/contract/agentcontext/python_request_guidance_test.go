@@ -87,7 +87,7 @@ func TestManagedSecretSkillVerificationWithPython(t *testing.T) {
 				text.WriteString(part.Text)
 				text.WriteByte('\n')
 			}
-			for _, native := range []string{"so it cannot be used as a check", "never verify by inspecting environment variables, headers, config contents, hashes, prefixes, suffixes, or lengths"} {
+			for _, native := range []string{"Printing, measuring, slicing, or comparing a secret variable is refused", "never verify by inspecting environment variables, headers, config contents, hashes, prefixes, suffixes, or lengths"} {
 				if !strings.Contains(text.String(), native) {
 					t.Errorf("missing native verification guidance with python_resolves_secrets=%t", resolves)
 				}

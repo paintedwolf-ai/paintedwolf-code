@@ -24,7 +24,7 @@ import (
 //	  -run '^TestPythonClosedPromptControls$/(coordinator_python|implementer_.*)$' -v -count=1
 //
 // The stock coordinator also renders the managed-secret tool guidance from the
-// companion milestone. Regenerate its digest at the card base 8a77fff334 with
+// companion milestone. Regenerate its digest at the integrated companion base ef2006e895 with
 // the same command with coordinator_stock or coordinator_project. Each row
 // reports the SHA-256 and byte count of the complete assembled prompt.
 func TestPythonClosedPromptControls(t *testing.T) {
@@ -35,8 +35,8 @@ func TestPythonClosedPromptControls(t *testing.T) {
 		mode                          api.SessionMode
 		digest                        string
 	}{
-		{"coordinator_stock", "coordinator", "coordinator", "", api.SessionModeAgent, "a4e50d5b0f6518367a0feb254d75ba7106693a45f56c15828fcdfd0824db7733"},
-		{"coordinator_project", "coordinator", "coordinator", "project", api.SessionModeAgent, "a4e50d5b0f6518367a0feb254d75ba7106693a45f56c15828fcdfd0824db7733"},
+		{"coordinator_stock", "coordinator", "coordinator", "", api.SessionModeAgent, "b3ebc8ff25025df09718821dcfac67664213951a2fe40105ac18a969c0dc5516"},
+		{"coordinator_project", "coordinator", "coordinator", "project", api.SessionModeAgent, "b3ebc8ff25025df09718821dcfac67664213951a2fe40105ac18a969c0dc5516"},
 		{"coordinator_python", "coordinator", "coordinator", "", api.SessionModeAgent, "097fd8feb4b208779fcd2b7b2f4c15bb0893ce0ffdf22893973825eb203dfbed"},
 		{"implementer_project", "implementer", "implement", "project", api.SessionModeAgent, "eec1f66096dafc7211936e4870323df631811860d9e5748eaaf5b521c6d3c6d9"},
 		{"implementer_ask", "implementer", "implement", "project", api.SessionModeAsk, "eec1f66096dafc7211936e4870323df631811860d9e5748eaaf5b521c6d3c6d9"},

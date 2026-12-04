@@ -144,7 +144,16 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: no coordinator CompletionRequest captured", variant)
 			}
-			metrics = computePromptMetrics(t, variant, req, python.Description)
+			wantDescription := python.Description
+			// The offered session has a writable project, the stock resolver and network authority.
+			if variant == "offered" && appInst.Commands.PortablePythonAvailable() {
+				clause := strings.TrimSpace(python.DescriptionEffects["python_resolves_secrets"])
+				if clause == "" {
+					t.Fatal("active manifest lacks the managed Python request clause")
+				}
+				wantDescription += " " + clause
+			}
+			metrics = computePromptMetrics(t, variant, req, wantDescription)
 		})
 		return metrics
 	}
@@ -242,7 +251,7 @@ func computePromptMetrics(t *testing.T, variant string, req modelcall.Completion
 		}
 		if tool.Name == "python" {
 			if m.PythonToolOffered || tool.Description != pythonDescription {
-				t.Fatalf("duplicate Python tool or description differs from the active manifest: %q", tool.Description)
+				t.Fatalf("duplicate Python tool or description differs from the expected request authority: %q", tool.Description)
 			}
 			m.PythonToolOffered = true
 			if b, err := json.Marshal(tool); err == nil {

@@ -8,8 +8,7 @@ A reference can also appear where the host found a managed value in a read or ot
 
 ## Repeated service use
 
-When {% for tool in runner_secret_use_tools %}{% if not forloop.First %}{% if forloop.Last %} or {% else %}, {% endif %}{% endif %}`{{ tool }}`{% endfor %} launches an external process that sends secrets to a service, include `secret_use: {"services": ["http://127.0.0.1:8080"]}` with the actual intended HTTP origins only (scheme, host, and optional port — never a secret reference, path, or credentials). Keep the secret variable or reference in the consumer arguments.{% if profile_command_network_egress %} Native `curl` records its recipient from the request URL and needs no `secret_use` declaration.{% endif %} This is explicit permission, not evidence that a daemon or process cannot retain or forward the value. A changed value or recipient may require review again.{% endif %}
-{% if python_resolves_secrets %}
+When {% for tool in runner_secret_use_tools %}{% if not forloop.First %}{% if forloop.Last %} or {% else %}, {% endif %}{% endif %}`{{ tool }}`{% endfor %} launches an external process that sends secrets to a service, include `secret_use: {"services": ["http://127.0.0.1:8080"]}` with the actual intended HTTP origins only (scheme, host, and optional port — never a secret reference, path, or credentials). Keep the secret variable or reference in the consumer arguments.{% if profile_command_network_egress %} Native `curl` records its recipient from the request URL and needs no `secret_use` declaration.{% endif %} This is explicit permission, not evidence that a daemon or process cannot retain or forward the value. A changed value or recipient may require review again.{% endif %}{% if python_resolves_secrets %}
 
 ## Portable Python
 
