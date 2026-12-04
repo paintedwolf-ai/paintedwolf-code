@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -16,6 +17,9 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 	}
 	if stop.Port != 0 {
 		data["port"] = stop.Port
+	}
+	if stop.InvalidPreparedURL {
+		data["python_invalid_prepared_url"] = true
 	}
 	if stop.ControlledHeader != "" {
 		data["controlled_header"] = stop.ControlledHeader
@@ -36,12 +40,10 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 				completedEffects++
 			}
 		}
-		for _, record := range receipts.Admissions() {
-			if record.OperationID == stop.OperationID {
-				data["stopped_operation"] = record.Operation
-				break
-			}
-		}
+	}
+	if record := stoppedPythonAdmission(resp); record.OperationID != "" {
+		data["stopped_operation"] = record.Operation
+		data["python_http_request"] = record.Family == pythonruntime.EffectHTTP
 	}
 	if settlement := resp.Settlement; settlement != nil {
 		completedEffects += len(settlement.Published)
@@ -56,4 +58,15 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 	}
 	data["prior_completed_effects"] = completedEffects
 	return &toolrejection.ToolReject{Code: string(stop.Code), Data: data}
+}
+
+func stoppedPythonAdmission(resp *portablepython.ToolResponse) pythonadmission.AdmissionRecord {
+	if resp.AdmissionEvidence != nil && resp.Stop != nil {
+		for _, admission := range resp.AdmissionEvidence.Admissions() {
+			if admission.OperationID == resp.Stop.OperationID {
+				return admission
+			}
+		}
+	}
+	return pythonadmission.AdmissionRecord{}
 }

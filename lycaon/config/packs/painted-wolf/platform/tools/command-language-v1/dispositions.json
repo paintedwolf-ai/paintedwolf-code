@@ -1336,7 +1336,7 @@
       "cleanup": "Retain structured Python tool and historical receipts.",
       "selected_disposition": "Retain bundled Python tool",
       "behavior_change_or_retention": "Direct Python uses the bundled runtime. Command uses its authorized installed interpreter.",
-      "existing_semantic_difference": "Curated immutable WASI CPython launch image with 13 public distributions and mediated workspace authority",
+      "existing_semantic_difference": "Curated immutable WASI CPython image with mediated workspace authority and managed secret delivery in requests",
       "implementing_issues": [
         "PY01"
       ],

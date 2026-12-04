@@ -438,15 +438,16 @@ type ToolRequest struct {
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
 
-	ExecutionID    string
-	CallID         string
-	SessionID      string
-	CheckoutID     string
-	Actor          string
-	View           string
-	Surface        string
-	InitiatingTool string
-	ReadOnly       bool
+	ExecutionID        string
+	CallID             string
+	SessionID          string
+	CheckoutID         string
+	Actor              string
+	View               string
+	Surface            string
+	InitiatingTool     string
+	ReadOnly           bool
+	ManagedRequestHelp bool
 
 	Mode         pythonruntime.ExecutionMode
 	Code         string
@@ -537,14 +538,14 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	// 1. Read-only pip inventory and on-demand package help directly from the
 	// verified manifest (no WASI startup required).
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "pip" {
-		return s.executePipModule(execID, req.Args)
+		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
 		var help string
 		if len(req.Args) == 0 {
 			help = s.PackageHelp()
 		} else {
-			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "))
+			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
 		}
 		return &ToolResponse{
 			ExecutionID:     execID,
@@ -820,7 +821,7 @@ func mergeProtectedPaths(defaults, extra []string) []string {
 	return out
 }
 
-func (s *Service) executePipModule(execID string, args []string) (*ToolResponse, error) {
+func (s *Service) executePipModule(execID string, args []string, managedRequestHelp bool) (*ToolResponse, error) {
 	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
 		return &ToolResponse{
 			ExecutionID:     execID,
@@ -829,7 +830,7 @@ func (s *Service) executePipModule(execID string, args []string) (*ToolResponse,
 			Stdout:          s.PackageHelp(),
 		}, nil
 	}
-	pipRes, err := pythoncatalog.ExecuteReadOnlyPip(s.catalogManifest, args)
+	pipRes, err := pythoncatalog.ExecuteReadOnlyPip(s.catalogManifest, args, managedRequestHelp)
 	if err != nil {
 		return nil, err
 	}

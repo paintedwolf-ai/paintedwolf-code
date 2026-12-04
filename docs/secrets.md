@@ -201,11 +201,17 @@ Resolution is closed to outbound tools that screen after substitution. `secret_r
 |---|---|---|
 | `command` | `command`, `verify` | Executor, over process arguments and environment |
 | `terminal` | `terminal_open`, `terminal_send` | Executor, over process arguments and terminal input |
-| `http_request` | `http_request`; `curl` in a command program | HTTP request construction. `curl` declares its slots: header values and `Host`, `-u` credentials, a body or form value written inline, and `--pass`. A `--pass` reference opens the key the request presents, so it is reviewed toward the request's recipient before the key is opened, as the values the request sends are. A reference anywhere else in its argv (the URL, a file path, `-A`, `-b`, `-G` or URL-encoded data) refuses with `SECRET_REFERENCE_OUTSIDE_SINK` |
+| `http_request` | `http_request`; `curl` in a command program; `requests` in portable Python | HTTP request construction. `curl` declares its slots: ordinary header values, `-u` credentials, a body or form value written inline, and `--pass`. A `--pass` reference opens the key the request presents, so it is reviewed toward the request's recipient before the key is opened, as the values the request sends are. A reference anywhere else in its argv (the URL or `Host` authority, a file path, `-A`, `-b`, `-G` or URL-encoded data) refuses with `SECRET_REFERENCE_OUTSIDE_SINK` |
 | `mcp` | every admitted MCP tool | MCP call arguments |
 | `file` | `write`, `edit`, `replace_lines`, `jq_edit` | Screened file save; slot resolution (`content`, `old_string`/`new_string`, `new_content`, `vars`) |
 
 The canonical call, transcript, approval action, receipt, result envelope, and run evidence keep the reference-bearing form; only the executing subsystem and outbound screen receive resolved bytes. For file writes, the host writes the value when the file is saved; custody and the approval posture decide whether the person is asked first.
+
+### Portable Python requests
+
+A script passes `os.environ["NAME"]` or a literal reference in a header value, Basic auth, JSON string value, form value, or text body. Only the HTTP owner resolves those fields. References in a URL, `Host` header, query, multipart upload, binary body, header name, JSON key, or form name stop the run with `SECRET_REFERENCE_OUTSIDE_SINK`. Resolution, recipient approval, version selection and delivery history follow native HTTP.
+
+The host decodes gzip and deflate and rewrites complete echoed values before returning the response head and body. The stream screen masks the base64 groups carrying an embedded value. A transfer ending between matching prefixes finishes screening before returning the transfer error. Printing or writing a reference leaves it literal and reports its location with `SECRET_REFERENCE_NOT_RESOLVED`.
 
 Every consumer hands resolved values off immediately before its transport: a process start, terminal input, an HTTP send, an MCP call, or a screened file save. Handoff is the vault's way out. For any person-held value the invocation resolved, it refuses with `OUTBOUND_SECRET_SCREEN_FAILED` at `held_unreleased` while no reviewed release covers it, and at `vault_locked` while its chat is locked. No approval path that forgets the unlock can let one leave.
 

@@ -45,7 +45,7 @@ func TaskSummaryForDistribution(normalizedName string) string {
 	case "markdown-it-py":
 		return "parse CommonMark Markdown with token line maps"
 	case "requests":
-		return "make host-mediated synchronous HTTPS requests"
+		return "send synchronous HTTP requests through the host under the native curl rules"
 	case "pypdf":
 		return "extract text, inspect metadata and merge PDFs"
 	case "json5":
@@ -180,6 +180,8 @@ func OnDemandExamples() []CapabilityExample {
 	}
 	return append(base, py12OnDemandExamples()...)
 }
+
+const managedRequestExample = "The environment holds the reference. Pass it to requests:\n```python\nimport os, requests\nrequests.get(url, auth=(\"admin\", os.environ[\"NAME\"]))\n```\n"
 
 // RenderPackageExamples renders concise on-demand usage examples filtered to
 // capabilities actually installed in manifest. When query is non-empty, only

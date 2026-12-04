@@ -26,6 +26,7 @@ func TestClosedBacktickVocabularyRejectsUnknownProtocolToken(t *testing.T) {
 		"@scratch/out.json":                  toolvocabtest.BacktickHandleOrRoot,
 		"Code: COORDINATOR_WORKER_IN_FLIGHT": toolvocabtest.BacktickCodeOrCatalogID,
 		"implementer":                        toolvocabtest.BacktickCodeOrCatalogID,
+		`os.environ["NAME"]`:                 toolvocabtest.BacktickSyntaxLiteral,
 		"## Scope":                           toolvocabtest.BacktickSyntaxLiteral,
 	}
 	for span, want := range classified {
@@ -53,6 +54,13 @@ func TestClosedBacktickVocabularyRejectsUnknownProtocolToken(t *testing.T) {
 
 	unclassifiedTokens := []string{
 		"`frobnicate(path=\"a.go\")`",
+		"`os.env[\"NAME\"]`",
+		"`os.environ[NAME]`",
+		"`os.environ['NAME']`",
+		"`os.environ[\"NAME\"]+suffix`",
+		"`unknown.environ[\"NAME\"]`",
+		"`os.unlisted[\"NAME\"]`",
+		"`os.environ(\"NAME\")`",
 		"`unknown_snake_protocol_token`",
 		"`camelCaseProtocolToken`",
 		"`capability_request.nonexistent_port`",

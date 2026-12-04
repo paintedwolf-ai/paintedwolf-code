@@ -61,6 +61,7 @@ var declaredReaderFactScalarNames = []string{
 	"profile_mutation_capable",
 	"progress_gated_tools",
 	"progress_ungated_lifecycle_tools",
+	"python_resolves_secrets",
 	"read_globs",
 	"recall_may_widen",
 	"reject_codes",
@@ -155,6 +156,7 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"profile_mutation_capable":           {Name: "profile_mutation_capable", Type: "bool", States: "At least one workspace-mutating tool or mutating command is reachable."},
 	"progress_gated_tools":               {Name: "progress_gated_tools", Type: "[]string", States: "Offered tools gated on an active progress checklist item."},
 	"progress_ungated_lifecycle_tools":   {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
+	"python_resolves_secrets":            {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
 	"read_globs":                         {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
 	"recall_may_widen":                   {Name: "recall_may_widen", Type: "bool", States: "Recall supports widening beyond the current leg."},
 	"reject_codes":                       {Name: "reject_codes", Type: "[]map[string]any", States: "Recoverable rejection codes reachable by this reader's tools."},
@@ -273,6 +275,7 @@ type ReaderFacts struct {
 	ProfileMutationCapable         bool
 	ProgressGatedTools             []string
 	ProgressUngatedLifecycleTools  []string
+	PythonResolvesSecrets          bool
 	ReadGlobs                      []string
 	RecallMayWiden                 bool
 	RejectCodes                    []map[string]any
@@ -321,7 +324,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 97+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 98+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -391,6 +394,7 @@ func (f ReaderFacts) Map() map[string]any {
 	} else {
 		out["progress_ungated_lifecycle_tools"] = []string(nil)
 	}
+	out["python_resolves_secrets"] = f.PythonResolvesSecrets
 	if f.ReadGlobs != nil {
 		out["read_globs"] = append([]string(nil), f.ReadGlobs...)
 	} else {

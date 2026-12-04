@@ -724,6 +724,26 @@ host_facts:
    type: bool
  - name: paintedwolf.secret_variable_admitted
    type: bool
+ - name: paintedwolf.python_guest
+   type: bool
+ - name: paintedwolf.python_invalid_prepared_url
+   type: bool
+ - name: paintedwolf.python_http_request
+   type: bool
+ - name: paintedwolf.secret_request_body
+   type: bool
+ - name: paintedwolf.secret_request_form_name
+   type: bool
+ - name: paintedwolf.secret_request_header
+   type: bool
+ - name: paintedwolf.secret_request_header_name
+   type: bool
+ - name: paintedwolf.secret_request_json_key
+   type: bool
+ - name: paintedwolf.secret_request_position
+   type: string
+ - name: paintedwolf.secret_request_url
+   type: bool
  - name: paintedwolf.secret_unresolved_places
    type: list<map<string, dyn>>
  - name: paintedwolf.secret_unresolved_places_total

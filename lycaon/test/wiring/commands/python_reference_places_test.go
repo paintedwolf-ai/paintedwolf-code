@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -161,12 +160,14 @@ if __name__ == '__main__':
 }
 
 func TestPythonBareCommandHasNoGuestAdvisory(t *testing.T) {
-	// Systems can install the host interpreter as python3 alone.
-	python3, err := exec.LookPath("python3")
-	testutil.FailErr(t, "locate host interpreter", err)
 	bin := t.TempDir()
-	testutil.FailErr(t, "provide host python name", os.Symlink(python3, filepath.Join(bin, "python")))
+	testutil.FailErr(t, "install shadow python3", os.WriteFile(filepath.Join(bin, "python3"), []byte("#!/bin/sh\nexit 72\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	python := os.Getenv("PW_TEST_HOST_PYTHON")
+	if !filepath.IsAbs(python) {
+		t.Fatal("test runner must supply the absolute host Python executable")
+	}
+	testutil.FailErr(t, "provide host python name", os.Symlink(python, filepath.Join(bin, "python")))
 	run, ref := pythonRecordSession(t)
 	run.seed(t, "places.py", fmt.Sprintf("print(%q)", ref))
 	result := runRecordSteps(t, run, wiring.CitableStep{Command: "python places.py"})[0]

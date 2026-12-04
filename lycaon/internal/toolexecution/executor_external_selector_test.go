@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -352,4 +354,65 @@ func TestCommandSchemaProjectsUntilCompleteByProfileParking(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	schemas, err := toolschema.LoadSchemaDir(filepath.Join(filepath.Dir(file), "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
+	testutil.FailErr(t, "load schema", err)
+	registry, err := tools.NewCatalogRegistry(schemas)
+	testutil.FailErr(t, "create registry", err)
+	err = registry.Register("python", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil })
+	testutil.FailErr(t, "register Python", err)
+	for _, missing := range []string{"none", "offer", "runtime", "resolver", "project", "ask", "mutation", "network", "read-only", "read-scope-with-branch", "worker-without-branch", "write-worker"} {
+		t.Run(missing, func(t *testing.T) {
+			classes := []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly}
+			if missing != "mutation" {
+				classes = append(classes, toolcontract.CommandMutation)
+			}
+			if missing != "network" {
+				classes = append(classes, toolcontract.CommandNetworkEgress)
+			}
+			policy := pythonOfferPolicy{fixedEffectsPolicy: fixedEffectsPolicy{effects: effectsOf(t, classes...)}, offered: missing != "offer"}
+			exec := toolexecution.NewExecutor(policy, registry, "implement")
+			exec.Metadata.SetPythonAvailability(func() bool { return missing != "runtime" })
+			if missing != "resolver" {
+				exec.Secrets.SetSecretResolver(new(secretcap.Service))
+			}
+			source := toolcontract.PythonSource{
+				ReadOnly: missing == "read-only" || missing == "read-scope-with-branch",
+				Worker:   missing == "read-scope-with-branch" || missing == "worker-without-branch" || missing == "write-worker",
+				OnBranch: missing == "read-scope-with-branch" || missing == "write-worker",
+			}
+			session := toolcontract.PythonSession{HasProject: missing != "project", AskMode: missing == "ask", Source: source}
+			metas, err := exec.Metadata.List(t.Context(), platform.ToolFilter{ProfileID: "implement", PythonSession: session})
+			testutil.FailErr(t, "list tool schema", err)
+			if missing == "offer" {
+				if len(metas) != 0 {
+					t.Fatal("unoffered Python schema published")
+				}
+				return
+			}
+			if len(metas) != 1 || metas[0].Name != "python" {
+				t.Fatal("expected Python schema")
+			}
+			want := missing == "none" || missing == "write-worker"
+			if strings.Contains(metas[0].Description, "os.environ") != want {
+				t.Fatal("schema clause differs from Python request authority")
+			}
+			const original = "Run scripts and process data with bundled Python. Includes the standard library and fixed packages. No subprocesses."
+			if !want && metas[0].Description != original {
+				t.Fatal("closed Python description differs from main")
+			}
+		})
+	}
+}
+
+type pythonOfferPolicy struct {
+	fixedEffectsPolicy
+	offered bool
+}
+
+func (p pythonOfferPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
+	return &platform.PolicyDecision{Allowed: p.offered}, nil
 }

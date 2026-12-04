@@ -21,13 +21,13 @@ func TestParseEntryRejectsUnknownDescriptionEffectKey(t *testing.T) {
 }
 
 func TestParseEntryAcceptsValidDescriptionEffects(t *testing.T) {
-	raw := []byte("description: base\ndescription_effects:\n  mutation: m\n  external_exec: e\n  external_exec_selector: s\n  network_egress: n\nschema: {}\n")
+	raw := []byte("description: base\ndescription_effects:\n  mutation: m\n  external_exec: e\n  external_exec_selector: s\n  network_egress: n\n  python_resolves_secrets: p\nschema: {}\n")
 	entry, err := toolschema.ParseEntry("render", raw)
 	if err != nil {
 		t.Fatalf("ParseEntry: %v", err)
 	}
-	if len(entry.DescriptionEffects) != 4 {
-		t.Fatalf("description_effects = %v, want 4 keys", entry.DescriptionEffects)
+	if len(entry.DescriptionEffects) != 5 {
+		t.Fatalf("description_effects = %v, want 5 keys", entry.DescriptionEffects)
 	}
 }
 

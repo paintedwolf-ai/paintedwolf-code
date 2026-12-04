@@ -108,7 +108,8 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 		}
 	}
 	if err != nil {
-		return refuse("invalid prepared request URL")
+		stop := pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopEffectNotAllowed, Reason: "invalid prepared request URL", InvalidPreparedURL: true}
+		return nil, a.stopRequest(stop, destination)
 	}
 	dec, err := a.observer.Admit(ctx, pythonruntime.ReachedOperation{HTTPDestination: destination, ExecutionID: a.executionID, OperationID: id, Family: pythonruntime.EffectHTTP, Operation: "http.request", Target: pythonruntime.CanonicalTarget{Namespace: "http", RootID: target.Host, RelPath: target.EscapedPath()}, Args: map[string]any{"method": outboundhttp.RecordMethod(req.Method)}})
 	if err != nil {
