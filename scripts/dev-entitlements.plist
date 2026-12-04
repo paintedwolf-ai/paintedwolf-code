@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Development builds run under the same hardened runtime as releases, so code
-  that only works without it fails here first. The one difference is that
-  debuggers may attach; release signing refuses get-task-allow.
+  Development builds allow debugger attachment and load the pinned Python
+  engine library without a matching Team ID. Release builds enforce library
+  validation and disallow debugger attachment.
 -->
 <plist version="1.0">
 <dict>
