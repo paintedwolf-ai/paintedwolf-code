@@ -39,21 +39,21 @@ type ReceiptDocumentCounts struct {
 }
 
 type pythonProgramRow struct {
-	Type            string                      `json:"type"`
-	Kind            string                      `json:"kind"`
-	ExecutionID     string                      `json:"execution_id"`
-	CallID          string                      `json:"call_id,omitempty"`
-	SessionID       string                      `json:"session_id"`
-	Actor           string                      `json:"actor"`
-	View            string                      `json:"view"`
-	Surface         string                      `json:"surface,omitempty"`
-	RuntimeImageID  string                      `json:"runtime_image_id,omitempty"`
-	CleanCompletion bool                        `json:"clean_completion"`
-	ExitCode        int                         `json:"exit_code"`
-	Stop            *pythonruntime.TerminalStop `json:"stop,omitempty"`
-	StartedAt       time.Time                   `json:"started_at"`
-	CompletedAt     time.Time                   `json:"completed_at"`
-	Counts          ReceiptDocumentCounts       `json:"counts"`
+	Type            string                `json:"type"`
+	Kind            string                `json:"kind"`
+	ExecutionID     string                `json:"execution_id"`
+	CallID          string                `json:"call_id,omitempty"`
+	SessionID       string                `json:"session_id"`
+	Actor           string                `json:"actor"`
+	View            string                `json:"view"`
+	Surface         string                `json:"surface,omitempty"`
+	RuntimeImageID  string                `json:"runtime_image_id,omitempty"`
+	CleanCompletion bool                  `json:"clean_completion"`
+	ExitCode        int                   `json:"exit_code"`
+	Stop            *ReceiptStop          `json:"stop,omitempty"`
+	StartedAt       time.Time             `json:"started_at"`
+	CompletedAt     time.Time             `json:"completed_at"`
+	Counts          ReceiptDocumentCounts `json:"counts"`
 }
 
 type pythonReadRow struct {
