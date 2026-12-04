@@ -9,12 +9,12 @@ description: >-
 schema:
   type: object
   properties:
-    secret_use: {type: object, additionalProperties: false, required: [services], properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
+    secret_use: {type: object, additionalProperties: false, required: [services], description: "Secret handoff.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
     inspection_note: {type: string, maxLength: 256, description: "Manual limits on execution_id."}
     execution_id: {type: string, description: "Child receipt; selector = operation_id@arguments_digest."}
     objective_id: {type: string, pattern: "^p[1-9][0-9]*$", description: "Progress objective to check."}
     command: {type: string, description: "Bash source. Leave empty for the default."}
-    cwd: {type: string, description: "Folder for the statement. Empty = the session folder; `@label` or `@label/sub` = any attached folder; `@scratch`/`@output` = session scratch/output; absolute paths are accepted."}
+    cwd: {type: string, description: "Default: session folder. Use `@label[/sub]`, `@scratch`, `@output`, or an absolute path."}
     socks_proxy: {type: boolean, default: false, description: SOCKS5h proxy.}
     capability_request:
       minProperties: 1

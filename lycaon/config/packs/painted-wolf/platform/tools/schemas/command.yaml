@@ -15,7 +15,7 @@ description_effects:
 schema:
   type: object
   properties:
-    secret_use: {type: object, additionalProperties: false, required: [services], properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
+    secret_use: {type: object, additionalProperties: false, required: [services], description: "Secret handoff.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
     verification: {type: boolean, default: false, description: Whole-program verdict.}
     until_complete: {type: boolean, default: false, description: "Park on timeout and resume with the terminal result."}
     command: {type: string, description: Bash source.}
