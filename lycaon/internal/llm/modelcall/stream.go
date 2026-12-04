@@ -16,6 +16,7 @@ func CollectStream(ch <-chan StreamChunk) (*Completion, []string, error) {
 	var reasoning strings.Builder
 	var tokens []string
 	var toolCalls []api.ToolCall
+	var finalizedToolCalls []api.ToolCall
 	var reasoningDetails []json.RawMessage
 	var usage TokenUsage
 	var attemptUsage *TokenUsage
@@ -28,6 +29,7 @@ func CollectStream(ch <-chan StreamChunk) (*Completion, []string, error) {
 			reasoning.Reset()
 			reasoningDetails = nil
 			toolCalls = nil
+			finalizedToolCalls = nil
 			attemptUsage = &TokenUsage{}
 			finishReason = ""
 		}
@@ -52,6 +54,9 @@ func CollectStream(ch <-chan StreamChunk) (*Completion, []string, error) {
 		}
 		if len(chunk.ToolCalls) > 0 {
 			toolCalls = chunk.ToolCalls
+			if !chunk.Progress {
+				finalizedToolCalls = chunk.ToolCalls
+			}
 		}
 		if chunk.Usage.Reported() {
 			usage = chunk.Usage
@@ -65,7 +70,7 @@ func CollectStream(ch <-chan StreamChunk) (*Completion, []string, error) {
 				Content:          content.String(),
 				Reasoning:        reasoning.String(),
 				ReasoningDetails: reasoningDetails,
-				ToolCalls:        toolCalls,
+				ToolCalls:        finalizedToolCalls,
 				Usage:            usage,
 				AttemptUsage:     attemptUsage,
 				ProviderID:       providerID,
@@ -100,19 +105,20 @@ func CollectStreamWithProgress(ch <-chan StreamChunk, onProgress func(*Completio
 	var reasoning strings.Builder
 	var tokens []string
 	var toolCalls []api.ToolCall
+	var finalizedToolCalls []api.ToolCall
 	var reasoningDetails []json.RawMessage
 	var usage TokenUsage
 	var attemptUsage *TokenUsage
 	var providerID, model, finishReason string
 	var fallback, scripted bool
 	var composingTokens int
-	snapshot := func() *Completion {
+	snapshot := func(calls []api.ToolCall) *Completion {
 		return &Completion{
 			ComposingTokens:  composingTokens,
 			Content:          content.String(),
 			Reasoning:        reasoning.String(),
 			ReasoningDetails: reasoningDetails,
-			ToolCalls:        append([]api.ToolCall(nil), toolCalls...),
+			ToolCalls:        append([]api.ToolCall(nil), calls...),
 			Usage:            usage,
 			AttemptUsage:     attemptUsage,
 			ProviderID:       providerID,
@@ -129,6 +135,7 @@ func CollectStreamWithProgress(ch <-chan StreamChunk, onProgress func(*Completio
 			reasoning.Reset()
 			reasoningDetails = nil
 			toolCalls = nil
+			finalizedToolCalls = nil
 			attemptUsage = &TokenUsage{}
 			finishReason = ""
 		}
@@ -153,6 +160,9 @@ func CollectStreamWithProgress(ch <-chan StreamChunk, onProgress func(*Completio
 		}
 		if len(chunk.ToolCalls) > 0 {
 			toolCalls = chunk.ToolCalls
+			if !chunk.Progress {
+				finalizedToolCalls = chunk.ToolCalls
+			}
 		}
 		if chunk.Usage.Reported() {
 			usage = chunk.Usage
@@ -164,16 +174,16 @@ func CollectStreamWithProgress(ch <-chan StreamChunk, onProgress func(*Completio
 		changed := composingTokens != chunk.ComposingTokens
 		composingTokens = chunk.ComposingTokens
 		if chunk.Err != nil {
-			return snapshot(), tokens, chunk.Err
+			return snapshot(finalizedToolCalls), tokens, chunk.Err
 		}
 		if onProgress != nil && (changed || chunk.ResetAttempt() || chunk.Content != "" || chunk.Reasoning != "" || len(chunk.ToolCalls) > 0) {
-			onProgress(snapshot())
+			onProgress(snapshot(toolCalls))
 		}
 		if chunk.Done {
 			break
 		}
 	}
-	out := snapshot()
+	out := snapshot(toolCalls)
 	if onProgress != nil {
 		onProgress(out)
 	}

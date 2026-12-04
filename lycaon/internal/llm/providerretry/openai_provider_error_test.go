@@ -3,6 +3,7 @@ package providerretry
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	openai "github.com/sashabaranov/go-openai"
@@ -187,5 +188,92 @@ func TestProviderStreamErrorNamesItsMostSpecificField(t *testing.T) {
 		if got := test.err.Error(); got != test.want {
 			t.Fatalf("Error() = %q, want %q", got, test.want)
 		}
+	}
+}
+
+func TestStreamErrorBoundsAndSanitizesFields(t *testing.T) {
+	longCode := strings.Repeat("c", maxStreamErrorCodeBytes+40)
+	longMsg := "line1\r\nline2\t" + strings.Repeat("x", maxStreamErrorMessageBytes+80)
+	raw, err := json.Marshal(map[string]any{
+		"code":    longCode,
+		"type":    "server\nerror",
+		"param":   "model\r\nid",
+		"message": longMsg,
+	})
+	if err != nil {
+		t.Fatalf("marshal error fixture: %v", err)
+	}
+	got := StreamError(raw)
+	if got == nil {
+		t.Fatal("expected non-nil ProviderStreamError")
+	}
+	if len(got.Code) > maxStreamErrorCodeBytes {
+		t.Fatalf("Code length = %d, want <= %d", len(got.Code), maxStreamErrorCodeBytes)
+	}
+	if len(got.Message) > maxStreamErrorMessageBytes {
+		t.Fatalf("Message length = %d, want <= %d", len(got.Message), maxStreamErrorMessageBytes)
+	}
+	for name, val := range map[string]string{"code": got.Code, "type": got.Type, "param": got.Param, "message": got.Message} {
+		if strings.ContainsAny(val, "\r\n\t\x00") {
+			t.Fatalf("%s retained control characters: %q", name, val)
+		}
+	}
+	if !strings.HasPrefix(got.Message, "line1  line2 ") {
+		t.Fatalf("Message = %q, want sanitized prefix", got.Message)
+	}
+}
+
+func TestStreamErrorWithholdsUnknownCompoundContentAndObjectCodes(t *testing.T) {
+	const marker = "SYNTHETIC_INTERNAL_MARKER_9481"
+	cases := []struct {
+		name        string
+		member      string
+		wantMessage string
+		wantCode    string
+	}{
+		{
+			name:   "metadata-only object",
+			member: `{"metadata":{"raw":"` + marker + `","provider_name":"hidden-backend"}}`,
+		},
+		{
+			name:   "object-valued code",
+			member: `{"code":{"detail":"` + marker + `"}}`,
+		},
+		{
+			name:   "array-valued code",
+			member: `{"code":["` + marker + `"]}`,
+		},
+		{
+			name:        "object-valued code alongside safe message",
+			member:      `{"code":{"detail":"` + marker + `"},"message":"upstream error"}`,
+			wantMessage: "upstream error",
+		},
+		{
+			name:   "arbitrary array member",
+			member: `["` + marker + `"]`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := StreamError(json.RawMessage(tc.member))
+			if got == nil {
+				t.Fatalf("StreamError(%s) = nil, want non-nil ProviderStreamError", tc.member)
+			}
+			if got.Message != tc.wantMessage || got.Code != tc.wantCode {
+				t.Fatalf("StreamError(%s) = %+v, want Message=%q Code=%q", tc.member, got, tc.wantMessage, tc.wantCode)
+			}
+			for field, value := range map[string]string{
+				"Error()": got.Error(),
+				"Code":    got.Code,
+				"Param":   got.Param,
+				"Type":    got.Type,
+				"Message": got.Message,
+			} {
+				if strings.Contains(value, marker) {
+					t.Fatalf("%s leaked synthetic marker: %q", field, value)
+				}
+			}
+		})
 	}
 }

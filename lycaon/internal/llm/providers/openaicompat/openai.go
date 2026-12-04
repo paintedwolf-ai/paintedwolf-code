@@ -159,6 +159,17 @@ func (p *Provider) completeWithGuards(ctx context.Context, req modelcall.Complet
 		return nil, err
 	}
 	model := p.ResolveModel(req)
+	if envErr, finishReason := resp.envelopeError(); envErr != nil {
+		var out *modelcall.Completion
+		usage := NormalizeUsage(resp.Usage)
+		if usage.Reported() || finishReason != "" {
+			out = &modelcall.Completion{
+				Usage:        usage,
+				FinishReason: finishReason,
+			}
+		}
+		return out, failure.InterruptedResponse(ctx, p.id, model, envErr)
+	}
 	out := mapChatCompletionWire(resp)
 	if out == nil {
 		return nil, &failure.ProviderEmptyCompletionError{
@@ -222,6 +233,15 @@ func (p *Provider) streamFromJSONResponse(ctx context.Context, req modelcall.Com
 		var wire chatCompletionResponseWire
 		if err := json.Unmarshal(respBody, &wire); err != nil {
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("openai-compatible: decode non-SSE stream response: %w", err), Done: true})
+			return
+		}
+		if envErr, finishReason := wire.envelopeError(); envErr != nil {
+			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
+				Err:          failure.InterruptedResponse(ctx, p.id, p.ResolveModel(req), envErr),
+				Usage:        NormalizeUsage(wire.Usage),
+				FinishReason: finishReason,
+				Done:         true,
+			})
 			return
 		}
 		completion := mapChatCompletionWire(&wire)
