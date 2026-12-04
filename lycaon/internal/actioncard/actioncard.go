@@ -180,6 +180,8 @@ func resultLinks(result api.ToolResult) []api.ActionLink {
 	}
 	if program := result.CommandProgram; program != nil {
 		links = append(links, api.ActionLink{Kind: linkReceipt, Receipts: []api.ActionReceiptScope{{ProgramID: program.ID}}})
+	} else if receiptID := strings.TrimSpace(result.PythonReceiptID); receiptID != "" {
+		links = append(links, api.ActionLink{Kind: linkReceipt, Receipts: []api.ActionReceiptScope{{ProgramID: receiptID}}})
 	}
 	return links
 }

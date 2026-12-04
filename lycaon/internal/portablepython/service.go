@@ -8,8 +8,6 @@ package portablepython
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
@@ -161,6 +160,9 @@ type ServiceConfig struct {
 	StreamPort pythonevidence.RetainedStreamPort
 	// ReceiptSink optionally persists durable execution/admission/publication receipts.
 	ReceiptSink pythonevidence.ReceiptSink
+	// ReceiptStore optionally persists one bounded, screened receipt row per call
+	// in the session SQLite store.
+	ReceiptStore pythonevidence.ReceiptStore
 	// InlineBudgetBytes caps inline stdout/stderr returned to the caller (default 65536).
 	InlineBudgetBytes int
 	// DefaultTLS supplies request-scoped trust for a test receiver.
@@ -182,12 +184,13 @@ type Service struct {
 	retainedStore   *pythonevidence.RetainedArtifactStore
 	streamPort      pythonevidence.RetainedStreamPort
 	receiptSink     pythonevidence.ReceiptSink
+	receiptStoreMu  sync.RWMutex
+	receiptStore    pythonevidence.ReceiptStore
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
 	previewMu       sync.Mutex
 	activePreviews  map[string]*pythonadmission.PreviewListener
-	execSeq         atomic.Uint64
 }
 
 // NewService discovers, loads, and verifies the Portable Python image, compiles
@@ -308,6 +311,7 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		retainedStore:   retained,
 		streamPort:      cfg.StreamPort,
 		receiptSink:     cfg.ReceiptSink,
+		receiptStore:    cfg.ReceiptStore,
 		inlineBudget:    inlineBudget,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
 	}
@@ -346,6 +350,20 @@ func (s *Service) StreamPort() pythonevidence.RetainedStreamPort { return s.stre
 
 // ReceiptSink returns the durable ReceiptSink configured on this Service.
 func (s *Service) ReceiptSink() pythonevidence.ReceiptSink { return s.receiptSink }
+
+// ReceiptStore returns the durable SQLite Python receipt store configured on this Service.
+func (s *Service) ReceiptStore() pythonevidence.ReceiptStore {
+	s.receiptStoreMu.RLock()
+	defer s.receiptStoreMu.RUnlock()
+	return s.receiptStore
+}
+
+// SetReceiptStore configures the durable SQLite Python receipt store on this Service.
+func (s *Service) SetReceiptStore(store pythonevidence.ReceiptStore) {
+	s.receiptStoreMu.Lock()
+	s.receiptStore = store
+	s.receiptStoreMu.Unlock()
+}
 
 // SecretScreener returns the active secret screener used by this Service.
 func (s *Service) SecretScreener() pythonevidence.SecretScreener { return s.screener }
@@ -499,6 +517,7 @@ type ToolResponse struct {
 	RuntimeDiagnostics       []string                                 `json:"runtime_diagnostics,omitempty"`
 	Usage                    pythonruntime.ResourceUsage              `json:"usage"`
 	EvidenceSummary          *pythonevidence.PythonActivityProjection `json:"evidence_summary,omitempty"`
+	ReceiptID                string                                   `json:"-"`
 	Preview                  *pythonadmission.PreviewListener         `json:"-"`
 	AdmissionEvidence        *pythonadmission.MemoryEvidenceStore     `json:"-"`
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
@@ -622,9 +641,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "http.server" {
 		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, overlay, req.CWD)
 		if selected {
+			startedAt := s.clock.Now().UTC()
 			resp, err := s.executePreview(execCtx, req, execID, overlay, observer, stopLatch, admEvidence, memAdm, memDoc)
 			if err == nil {
-				s.finalizeResponse(ctx, req, resp, memAdm, memDoc)
+				s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 			}
 			return resp, err
 		}
@@ -671,6 +691,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
 	}
+	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
 		return s.runtime.Execute(execCtx, inv)
@@ -699,7 +720,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		AdmissionEvidence:  memAdm,
 		DocumentEvidence:   memDoc,
 	}
-	s.finalizeResponse(ctx, req, resp, memAdm, memDoc)
+	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
 }
 
@@ -762,11 +783,7 @@ func (s *Service) executePreview(
 }
 
 func (s *Service) newDurableExecutionID() string {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err == nil {
-		return "py-exec-" + hex.EncodeToString(raw[:])
-	}
-	return fmt.Sprintf("py-exec-%d-%d", s.clock.Now().UnixNano(), s.execSeq.Add(1))
+	return uuid.NewString()
 }
 
 func applyDefaultLimits(in pythonruntime.ResourceLimits) pythonruntime.ResourceLimits {

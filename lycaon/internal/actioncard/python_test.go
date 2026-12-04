@@ -256,3 +256,43 @@ func TestPythonOutcomesAndRowRules(t *testing.T) {
 		})
 	}
 }
+
+func TestPythonCardReceiptLink(t *testing.T) {
+	t.Parallel()
+	zero := 0
+	const receiptID = "11111111-2222-3333-4444-555555555555"
+
+	withReceipt := ForResult(api.ToolResult{
+		Tool:            "python",
+		ToolArgs:        map[string]any{"code": "print(1)"},
+		CardFacts:       []api.ActionFact{{Kind: api.ActionFactResult, Outcome: "passed", ExitCode: &zero}},
+		PythonReceiptID: receiptID,
+	}, nil)
+	if withReceipt == nil {
+		t.Fatal("expected descriptor")
+	}
+	var gotReceiptLink *api.ActionLink
+	for i := range withReceipt.Links {
+		if withReceipt.Links[i].Kind == linkReceipt {
+			gotReceiptLink = &withReceipt.Links[i]
+		}
+	}
+	if gotReceiptLink == nil || len(gotReceiptLink.Receipts) != 1 || gotReceiptLink.Receipts[0].ProgramID != receiptID {
+		t.Fatalf("receipt link = %+v, want program_id=%q", gotReceiptLink, receiptID)
+	}
+
+	// A22 / legacy py-exec-...: no PythonReceiptID -> no Receipt link.
+	withoutReceipt := ForResult(api.ToolResult{
+		Tool:      "python",
+		ToolArgs:  map[string]any{"code": "print(1)"},
+		CardFacts: []api.ActionFact{{Kind: api.ActionFactResult, Outcome: "passed", ExitCode: &zero}},
+	}, nil)
+	if withoutReceipt == nil {
+		t.Fatal("expected descriptor without receipt")
+	}
+	for _, link := range withoutReceipt.Links {
+		if link.Kind == linkReceipt {
+			t.Fatalf("unexpected receipt link when PythonReceiptID is empty: %+v", link)
+		}
+	}
+}

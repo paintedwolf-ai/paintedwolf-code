@@ -112,6 +112,9 @@ func applyToolResultSidecars(
 	if captures.commandProgram != nil {
 		tr.CommandProgram = captures.commandProgram
 	}
+	if captures.pythonReceiptID != "" {
+		tr.PythonReceiptID = captures.pythonReceiptID
+	}
 	if captures.listener != nil {
 		tr.Listener = captures.listener
 	}

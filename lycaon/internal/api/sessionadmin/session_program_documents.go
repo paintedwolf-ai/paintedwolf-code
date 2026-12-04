@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/pagecursor"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/session/store"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,7 +22,7 @@ var (
 )
 
 func (s *Transcript) HandleGetCommandReceiptDocument(w http.ResponseWriter, r *http.Request) {
-	reader, scopes, ok := s.receiptDocumentRequest(w, r)
+	sess, reader, scopes, ok := s.receiptDocumentRequest(w, r)
 	if !ok {
 		return
 	}
@@ -46,7 +47,26 @@ func (s *Transcript) HandleGetCommandReceiptDocument(w http.ResponseWriter, r *h
 	if !present {
 		limit = receiptDocumentLimit.Default
 	}
-	page, err := reader.ReadReceiptDocument(r.Context(), chi.URLParam(r, "id"), scopes, revision, offset, limit)
+	if receipt, storedRev, isPython, ok := s.resolvePythonReceiptScope(w, r, sess, scopes); !ok {
+		return
+	} else if isPython {
+		if revision != "" && revision != storedRev {
+			s.receiptDocumentError(w, r, invocation.ErrReceiptChanged)
+			return
+		}
+		page, outOfRange, err := pythonevidence.RenderReceiptDocumentPage(receipt, storedRev, offset, limit)
+		if err != nil {
+			s.responses.InternalError(w, r, err)
+			return
+		}
+		if outOfRange {
+			s.receiptDocumentError(w, r, &invocation.ReceiptRequestError{Parameter: "offset", Reason: "is past the end of the document"})
+			return
+		}
+		httpio.WriteJSON(w, http.StatusOK, page)
+		return
+	}
+	page, err := reader.ReadReceiptDocument(r.Context(), sess.ID, scopes, revision, offset, limit)
 	if err != nil {
 		s.receiptDocumentError(w, r, err)
 		return
@@ -55,7 +75,7 @@ func (s *Transcript) HandleGetCommandReceiptDocument(w http.ResponseWriter, r *h
 }
 
 func (s *Transcript) HandleSearchCommandReceiptDocument(w http.ResponseWriter, r *http.Request) {
-	reader, scopes, ok := s.receiptDocumentRequest(w, r)
+	sess, reader, scopes, ok := s.receiptDocumentRequest(w, r)
 	if !ok {
 		return
 	}
@@ -85,7 +105,22 @@ func (s *Transcript) HandleSearchCommandReceiptDocument(w http.ResponseWriter, r
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	result, err := reader.SearchReceiptDocument(r.Context(), chi.URLParam(r, "id"), scopes, invocation.ReceiptSearch{
+	if receipt, storedRev, isPython, ok := s.resolvePythonReceiptScope(w, r, sess, scopes); !ok {
+		return
+	} else if isPython {
+		if revision != storedRev {
+			s.receiptDocumentError(w, r, invocation.ErrReceiptChanged)
+			return
+		}
+		result, err := pythonevidence.SearchReceiptDocument(r.Context(), sess.ID, receipt, storedRev, query, page.Cursor, sensitive, page.Limit)
+		if err != nil {
+			s.receiptDocumentError(w, r, err)
+			return
+		}
+		httpio.WriteJSON(w, http.StatusOK, result)
+		return
+	}
+	result, err := reader.SearchReceiptDocument(r.Context(), sess.ID, scopes, invocation.ReceiptSearch{
 		Revision: revision, Query: query, Cursor: page.Cursor, CaseSensitive: sensitive, Limit: page.Limit,
 	})
 	if err != nil {
@@ -95,26 +130,78 @@ func (s *Transcript) HandleSearchCommandReceiptDocument(w http.ResponseWriter, r
 	httpio.WriteJSON(w, http.StatusOK, result)
 }
 
-func (s *Transcript) receiptDocumentRequest(w http.ResponseWriter, r *http.Request) (invocation.ProgramReader, []invocation.ReceiptScope, bool) {
-	if _, err := s.SessionStore.Get(r.Context(), chi.URLParam(r, "id")); err != nil {
+func (s *Transcript) resolvePythonReceiptScope(
+	w http.ResponseWriter,
+	r *http.Request,
+	sess *wire.Session,
+	scopes []invocation.ReceiptScope,
+) (pythonevidence.PythonReceipt, string, bool, bool) {
+	if s.PythonReceipts == nil {
+		return pythonevidence.PythonReceipt{}, "", false, true
+	}
+	var (
+		matched    pythonevidence.PythonReceipt
+		matchedRev string
+		matchCount int
+	)
+	for _, scope := range scopes {
+		rec, rev, err := s.PythonReceipts.LoadPythonReceipt(r.Context(), scope.ProgramID)
+		if err != nil {
+			if errors.Is(err, pythonevidence.ErrReceiptNotFound) {
+				continue
+			}
+			s.responses.InternalError(w, r, err)
+			return pythonevidence.PythonReceipt{}, "", false, false
+		}
+		if matchCount == 0 {
+			matched = rec
+			matchedRev = rev
+		}
+		matchCount++
+	}
+	if matchCount == 0 {
+		return pythonevidence.PythonReceipt{}, "", false, true
+	}
+	if len(scopes) > 1 {
+		reason := "must not mix Python and command scopes"
+		if matchCount == len(scopes) {
+			reason = "Python receipts cannot be combined with other scopes"
+		}
+		s.responses.InvalidQueryParam(w, "scopes", reason)
+		return pythonevidence.PythonReceipt{}, "", false, false
+	}
+	if scopes[0].ActivityID != "" {
+		s.responses.InvalidQueryParam(w, "scopes", "Python receipts do not accept an activity id")
+		return pythonevidence.PythonReceipt{}, "", false, false
+	}
+	if !pythonevidence.AuthorizeExecutionAccess(matched.ExecutionScope(), ViewerScopeForSession(sess)) {
+		s.responses.Fail(w, wire.ApiErrorCodeForbidden, "python activity belongs to another session or worker")
+		return pythonevidence.PythonReceipt{}, "", false, false
+	}
+	return matched, matchedRev, true, true
+}
+
+func (s *Transcript) receiptDocumentRequest(w http.ResponseWriter, r *http.Request) (*wire.Session, invocation.ProgramReader, []invocation.ReceiptScope, bool) {
+	sess, err := s.SessionStore.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
 		if errors.Is(err, store.ErrSessionNotFound) {
 			s.responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "chat not found")
-			return nil, nil, false
+			return nil, nil, nil, false
 		}
 		s.responses.InternalError(w, r, err)
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	reader, ok := s.Invocations.(invocation.ProgramReader)
 	if !ok {
 		s.responses.InternalError(w, r, errors.New("program receipt reader is unavailable"))
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	scopes, err := invocation.ParseReceiptScopes(r.URL.Query()["scopes"])
 	if err != nil {
 		s.receiptDocumentError(w, r, err)
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
-	return reader, scopes, true
+	return sess, reader, scopes, true
 }
 
 func (s *Transcript) receiptDocumentError(w http.ResponseWriter, r *http.Request, err error) {

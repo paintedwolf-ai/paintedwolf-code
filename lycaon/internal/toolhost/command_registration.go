@@ -136,6 +136,9 @@ func statePythonCardFacts(out *tools.ToolInvocationOut, resp *portablepython.Too
 			out.StateCardFact(api.ActionFact{Kind: api.ActionFactChanged, Files: changed})
 		}
 	}
+	if receiptID := strings.TrimSpace(resp.ReceiptID); receiptID != "" {
+		out.PythonReceiptID = receiptID
+	}
 }
 
 // ExecuteCommand implements command.PythonRunner through the exact same
