@@ -191,17 +191,10 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
         content: "{}",
         outcome: "completed",
         python_receipt_id: receiptId,
-        action: {
-          label: "Update the renderer",
-          status: "done",
-          ran: { text: "open('src/renderer.go','w').write('ok')", noun: "command" },
-          facts: [
-            { kind: "result", outcome: "passed", exit_code: 0 },
-            { kind: "changed", files: 2 },
-          ],
-          row: ["changed"],
-          links: [{ kind: "receipt", receipts: [{ program_id: receiptId, activity_id: "" }] }],
-        },
+        card_facts: [
+          { kind: "result", outcome: "passed", exit_code: 0 },
+          { kind: "changed", files: 2 },
+        ],
       },
       created_at: "2026-12-03T12:00:02Z",
     },
@@ -217,17 +210,10 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
         tool_args: { purpose: "Check invoice pagination", code: "raise SystemExit(1)" },
         content: "{}",
         outcome: "completed",
-        action: {
-          label: "Check invoice pagination",
-          status: "error",
-          ran: { text: "raise SystemExit(1)", noun: "command" },
-          facts: [
-            { kind: "result", outcome: "failed", exit_code: 1 },
-            { kind: "changed", files: 2 },
-          ],
-          row: ["result", "changed"],
-          links: [],
-        },
+        card_facts: [
+          { kind: "result", outcome: "failed", exit_code: 1 },
+          { kind: "changed", files: 2 },
+        ],
       },
       created_at: "2026-12-03T12:00:03Z",
     },
