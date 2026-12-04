@@ -218,6 +218,7 @@ func TestPromptLoopInterruptedSSEPreservesRouteAttributionAndBlocksToolExecution
 		return "should-never-run", nil
 	})
 
+	var appended []api.Message
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
@@ -228,6 +229,21 @@ func TestPromptLoopInterruptedSSEPreservesRouteAttributionAndBlocksToolExecution
 			},
 		},
 		Model: ModelDeps{LLM: capturing},
+		Projection: ProjectionDeps{
+			AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
+				appended = append(appended, msgs...)
+				return nil
+			},
+			UpdateMessage: func(_ context.Context, _, messageID string, msg api.Message) error {
+				for i := range appended {
+					if appended[i].ID == messageID {
+						appended[i] = msg
+						return nil
+					}
+				}
+				return nil
+			},
+		},
 	})
 
 	sess := &api.Session{ID: "s-combined", Posture: api.SessionPostureBuild, Model: "fixture"}
