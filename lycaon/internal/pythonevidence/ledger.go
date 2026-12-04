@@ -35,6 +35,7 @@ var (
 type ReceiptSink interface {
 	PersistExecution(ctx context.Context, exec ExecutionRecord) error
 	PersistAdmission(ctx context.Context, adm LedgerAdmission) error
+	PersistHTTP(ctx context.Context, record LedgerHTTP) error
 	PersistPublication(ctx context.Context, pub LedgerPublication) error
 }
 
@@ -502,13 +503,18 @@ func (l *ExecutionLedger) RecordHTTP(rec pythonadmission.HTTPRecord, parentOpID 
 		return ErrMissingParentOperation
 	}
 	screened, n := ScreenHTTPRecord(l.screener, rec)
-	l.mu.Lock()
-	l.httpRecords = append(l.httpRecords, LedgerHTTP{
+	entry := LedgerHTTP{
 		ParentOperationID: parentOpID,
 		Record:            screened,
 		RedactedCount:     n,
-	})
+	}
+	l.mu.Lock()
+	l.httpRecords = append(l.httpRecords, entry)
+	sink := l.sink
 	l.mu.Unlock()
+	if sink != nil {
+		return sink.PersistHTTP(l.persist, entry)
+	}
 	return nil
 }
 

@@ -105,11 +105,11 @@ print("screened-location")`
 		wantURL, _, _ = strings.Cut(wantURL, "?")
 		wantURL = strings.ReplaceAll(wantURL, value, ref)
 		wantURL = strings.ReplaceAll(wantURL, "%zz", "%25zz")
-		if result.Stop.Reason != "HTTP_REQUEST_FAILED "+wantURL || !slices.Equal(result.Stop.RedirectSecretReferences, []string{ref}) || len(result.Stop.Redirects) != 1 {
+		if result.Stop.Reason != wantURL+": HTTP_REQUEST_FAILED" || !slices.Equal(result.Stop.RedirectSecretReferences, []string{ref}) || len(result.Stop.Redirects) != 1 {
 			t.Fatal("missing protected redirect facts")
 		}
-		hop, ok := result.Stop.Redirects[0].(map[string]any)
-		if !ok || hop["url"] != server.URL+"/start" || hop["location"] != wantURL {
+		hop := result.Stop.Redirects[0]
+		if hop.URL != server.URL+"/start" || hop.Location != wantURL {
 			t.Fatal("stop hop URLs differ from the reviewed origin and path")
 		}
 

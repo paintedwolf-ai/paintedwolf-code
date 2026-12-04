@@ -1,9 +1,13 @@
 package command
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"io"
+	"maps"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -58,6 +62,9 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		return ProgramOutcome{}, err
 	}
 	defer staged.close()
+	if err := collectPublishedPythonStreams(ctx, run, staged); err != nil {
+		return ProgramOutcome{}, err
+	}
 	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID(), ProjectDir: run.projectDir()}
 	for i := range staged {
 		if err := r.attachProgramStream(ctx, run, outputs, &staged[i]); err != nil {
@@ -338,4 +345,78 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 		}
 	}
 	return nil
+}
+
+// A stage may feed a pipe or redirection. Only count its references in the
+// screened streams the whole program actually delivers, under their final names.
+func collectPublishedPythonStreams(ctx context.Context, run *programRun, streams screenedProgramOutputs) error {
+	out := run.tc.Effects.Out
+	if out == nil {
+		return nil
+	}
+	var known map[string]struct{}
+	for _, obs := range out.Facts.PythonUnresolvedPlaces {
+		if len(obs.StreamReferences) > 0 {
+			if known == nil {
+				known = make(map[string]struct{}, len(obs.StreamReferences))
+			}
+			maps.Copy(known, obs.StreamReferences)
+		}
+	}
+	if len(known) == 0 {
+		return nil
+	}
+	delivered := guidance.PythonReferencePlaces{ExecutionID: run.root.Identity.ProgramID}
+	for _, stream := range streams {
+		body, err := stream.spill.Open(ctx)
+		if err != nil {
+			return err
+		}
+		count, err := countPublishedReferences(body, known)
+		if err := errors.Join(err, body.Close()); err != nil {
+			return err
+		}
+		if count > 0 {
+			delivered.Places = append(delivered.Places, pythonruntime.ReferencePlace{Kind: stream.name, Count: count})
+		}
+	}
+	if len(delivered.Places) > 0 {
+		out.Facts = out.Facts.WithPythonReferencePlaces(delivered)
+	}
+	return nil
+}
+
+func countPublishedReferences(body io.Reader, known map[string]struct{}) (int, error) {
+	// Every host reference has the same ASCII grammar and width.
+	width := 0
+	for token := range known {
+		width = len(token)
+		break
+	}
+	r := bufio.NewReader(body)
+	count := 0
+	for {
+		_, err := r.ReadSlice('{')
+		switch {
+		case errors.Is(err, io.EOF):
+			return count, nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case err != nil:
+			return 0, err
+		}
+		tail, err := r.Peek(width - 1)
+		if errors.Is(err, io.EOF) {
+			return count, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		if _, ok := known["{"+string(tail)]; ok {
+			count++
+			if _, err = r.Discard(len(tail)); err != nil {
+				return 0, err
+			}
+		}
+	}
 }

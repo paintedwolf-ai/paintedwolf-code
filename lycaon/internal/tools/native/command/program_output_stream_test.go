@@ -1,20 +1,28 @@
 package command
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func sedStreamAdmittedReach(t testing.TB) toolreach.Request {
@@ -347,5 +355,79 @@ func TestChildOutputCaptureRejectsCapacityAndReturnsRetentionFailure(t *testing.
 	testutil.FailErr(t, "write capture", err)
 	if err := finish(t.Context(), toolcontract.ProducerResult{Status: 1}, nil); !errors.Is(err, failed) || memory.InUse().Working != 0 {
 		t.Fatalf("retention failure=%v memory=%+v", err, memory.InUse())
+	}
+}
+
+const publishedRefA = "{{paintedwolf-secret:00000000-0000-4000-8000-000000000001}}"
+const publishedRefB = "{{paintedwolf-secret:00000000-0000-4000-8000-000000000002}}"
+const unpublishedRef = "{{paintedwolf-secret:00000000-0000-4000-8000-000000000003}}"
+
+func TestCountPublishedPythonReferences(t *testing.T) {
+	known := map[string]struct{}{publishedRefA: {}, publishedRefB: {}}
+	chunk := bufio.NewReader(strings.NewReader("")).Size()
+	for _, tc := range []struct {
+		name, text string
+		want       int
+	}{
+		{"at EOF", "end " + publishedRefA, 1},
+		{"partial at EOF", publishedRefA + publishedRefB[:len(publishedRefB)-1], 1},
+		{"braces before reference", strings.Repeat("{", 7) + publishedRefB, 1},
+		{"crosses buffer", strings.Repeat("x", chunk-2) + publishedRefA, 1},
+		{"two buffers without brace", strings.Repeat("x", 2*chunk) + publishedRefB, 1},
+		{"known and unknown", publishedRefA + unpublishedRef + publishedRefB + publishedRefA, 3},
+		{"unknown only", unpublishedRef, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := countPublishedReferences(strings.NewReader(tc.text), known)
+			testutil.FailErr(t, "count published references", err)
+			if got != tc.want {
+				t.Fatalf("count = %d, want %d", got, tc.want)
+			}
+		})
+	}
+	for _, prefix := range []string{"ordinary", "{partial"} {
+		failure := errors.New("interrupted read")
+		_, err := countPublishedReferences(io.MultiReader(strings.NewReader(prefix), iotest.ErrReader(failure)), known)
+		if !errors.Is(err, failure) {
+			t.Fatal("stream read error was lost")
+		}
+	}
+}
+
+func TestCollectPublishedPythonStreams(t *testing.T) {
+	ctx := t.Context()
+	run := &programRun{}
+	testutil.FailErr(t, "no output collector", collectPublishedPythonStreams(ctx, run, nil))
+	run.root.Identity.ProgramID = "program"
+	run.tc.Effects.Out = &tools.ToolInvocationOut{}
+	facts := &run.tc.Effects.Out.Facts
+	for _, pair := range []struct{ id, ref string }{{"first", publishedRefA}, {"second", publishedRefB}} {
+		*facts = facts.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: pair.id, StreamReferences: map[string]struct{}{pair.ref: {}}})
+	}
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "load program memory limits", err)
+	memory, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "create stream budget", err)
+	var outputs screenedProgramOutputs
+	for _, stream := range []struct{ name, body string }{{"stderr", unpublishedRef}, {"stdout", publishedRefA + publishedRefB}} {
+		spill, err := tooloutput.RetainScreenedStream(ctx, tooloutput.ScreenedReader(io.NopCloser(strings.NewReader(stream.body))), tooloutput.StreamSpillOptions{
+			Store: blobstore.Store{Root: t.TempDir()}, ClaimID: stream.name, MaximumBytes: 1024, Admission: &outputSpillAccount{}, WorkingMemory: memory, RetainedState: memory,
+		})
+		testutil.FailErr(t, "retain test stream", err)
+		t.Cleanup(func() { testutil.FailErr(t, "close test spill", spill.Close()) })
+		outputs = append(outputs, screenedProgramOutput{name: stream.name, spill: spill})
+	}
+	testutil.FailErr(t, "collect unknown-only stream", collectPublishedPythonStreams(ctx, run, outputs[:1]))
+	if len(facts.PythonUnresolvedPlaces) != 2 {
+		t.Fatal("unknown reference created a published observation")
+	}
+	testutil.FailErr(t, "collect final streams", collectPublishedPythonStreams(ctx, run, outputs))
+	want := []pythonruntime.ReferencePlace{{Kind: "stdout", Count: 2}}
+	if len(facts.PythonUnresolvedPlaces) != 3 || facts.PythonUnresolvedPlaces[2].ExecutionID != "program" || !reflect.DeepEqual(facts.PythonUnresolvedPlaces[2].Places, want) {
+		t.Fatal("published observation lost the program identity, final stream name or reference count")
+	}
+	bad := screenedProgramOutputs{{name: "stdout", spill: &tooloutput.StreamSpill{}}}
+	if collectPublishedPythonStreams(ctx, run, bad) == nil {
+		t.Fatal("unreadable spill was accepted")
 	}
 }

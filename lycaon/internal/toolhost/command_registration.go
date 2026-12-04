@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -100,10 +102,11 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	req.Env = env
-	resp, err := svc.ExecuteTool(ctx, req)
+	resp, err := executePortablePython(ctx, svc, tc, req)
 	if err != nil {
 		return "", err
 	}
+	recordDirectPythonPlaces(tc.Effects.Out, resp)
 	encoded, err := json.Marshal(resp)
 	if err != nil {
 		return "", err
@@ -163,10 +166,11 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		req.MutationDoor = native.NewPythonMutationDoor(cmdReq.ToolCtx, req.Roots)
 	}
 
-	resp, err := svc.ExecuteTool(ctx, req)
+	resp, err := executePortablePython(ctx, svc, cmdReq.ToolCtx, req)
 	if err != nil {
 		return command.PythonExecutionResponse{}, err
 	}
+	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
 	out := command.PythonExecutionResponse{
 		ExitCode: resp.ExitCode,
 		Stdout:   resp.Stdout,
@@ -182,6 +186,39 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
 	}
 	return out, nil
+}
+
+func recordDirectPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
+	if out != nil && len(resp.UnresolvedPlaces) > 0 {
+		out.Facts = out.Facts.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: resp.ExecutionID, Places: resp.UnresolvedPlaces})
+	}
+}
+
+func recordCommandPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
+	if out == nil || len(resp.UnresolvedPlaces) == 0 {
+		return
+	}
+
+	obs := guidance.PythonReferencePlaces{ExecutionID: resp.ExecutionID}
+	for _, p := range resp.UnresolvedPlaces {
+		if p.Kind == "file" {
+			obs.Places = append(obs.Places, p)
+		}
+	}
+	for _, stream := range []string{resp.Stdout, resp.Stderr} {
+		for _, span := range secretmatch.ReferenceTokenIndexes(stream) {
+			if obs.StreamReferences == nil {
+				obs.StreamReferences = map[string]struct{}{}
+			}
+			obs.StreamReferences[stream[span[0]:span[1]]] = struct{}{}
+		}
+	}
+	out.Facts = out.Facts.WithPythonReferencePlaces(obs)
+}
+
+func executePortablePython(ctx context.Context, svc *portablepython.Service, tc tools.ToolContext, req portablepython.ToolRequest) (*portablepython.ToolResponse, error) {
+	ctx = secretmatch.WithAskAttribution(ctx, secretmatch.AskAttribution{SessionID: tc.Identity.SessionID, RootSessionID: tc.ChatSessionID(), ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID})
+	return svc.ExecuteTool(ctx, req)
 }
 
 func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority, *toolexecution.Secrets) {

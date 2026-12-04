@@ -13,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+
+	"github.com/lycaon/lycaon/internal/httpevidence"
 )
 
 // PythonExecutionRequest carries a managed Portable Python command invocation
@@ -37,7 +39,7 @@ type PythonExecutionRequest struct {
 type PythonExecutionResponse struct {
 	Port                     uint16
 	ControlledHeader         string
-	Redirects                []any
+	Redirects                httpevidence.RedirectHops
 	ExitCode                 int
 	Stdout                   string
 	Stderr                   string
@@ -188,7 +190,7 @@ func runManagedPython(
 			facts["controlled_header"] = resp.ControlledHeader
 		}
 		if len(resp.Redirects) > 0 {
-			facts["redirects"] = resp.Redirects
+			facts["redirects"] = resp.Redirects.Facts()
 		}
 		if len(resp.RedirectSecretReferences) > 0 {
 			facts["redirect_secret_references"] = resp.RedirectSecretReferences

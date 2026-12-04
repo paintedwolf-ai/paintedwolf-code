@@ -149,3 +149,17 @@ func TestWorkflowAdvancementSurvivesFactEnrichmentWithoutSharingProducerState(t 
 		t.Fatal("explicit advancement was lost")
 	}
 }
+
+func TestPythonReferenceObservationsDeduplicateExecution(t *testing.T) {
+	first := PythonReferencePlaces{ExecutionID: "first", StreamReferences: map[string]struct{}{"original": {}}}
+	second := PythonReferencePlaces{ExecutionID: "second"}
+	original := ToolResultFacts{}.WithPythonReferencePlaces(first)
+	got := original.WithPythonReferencePlaces(PythonReferencePlaces{ExecutionID: "first"}, second, second)
+	if len(original.PythonUnresolvedPlaces) != 1 || len(got.PythonUnresolvedPlaces) != 2 ||
+		got.PythonUnresolvedPlaces[0].ExecutionID != "first" || got.PythonUnresolvedPlaces[1].ExecutionID != "second" {
+		t.Fatal("combining repeated executions changed ordering or multiplied observations")
+	}
+	if _, ok := got.PythonUnresolvedPlaces[0].StreamReferences["original"]; !ok {
+		t.Fatal("duplicate execution replaced its first observation")
+	}
+}
