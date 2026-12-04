@@ -341,6 +341,7 @@ func (a *OverlayAdapter) recordPublication(parentOpID string, m survivingMutatio
 		ParentOperationID: parentOpID,
 		Target:            m.target,
 		Operation:         m.op,
+		IsDir:             m.isDir,
 		PreviousTarget:    prevCopy,
 		BaseRevision:      baseRev,
 		CommittedRevision: committed,

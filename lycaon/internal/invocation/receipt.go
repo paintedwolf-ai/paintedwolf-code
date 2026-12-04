@@ -129,7 +129,7 @@ func (r *SQLRecorder) Begin(ctx context.Context, in Start) (*api.InvocationRecei
 	if strings.TrimSpace(in.Contract.Owner) == "" {
 		return nil, fmt.Errorf("invocation contract subsystem owner is required")
 	}
-	argsDigest, err := ArgsDigest(in.Args)
+	argsDigest, err := ToolArgsDigest(in.ToolName, in.Args)
 	if err != nil {
 		return nil, err
 	}
@@ -390,6 +390,23 @@ func ArgsDigest(args map[string]any) (string, error) {
 		return "", fmt.Errorf("canonical invocation args: %w", err)
 	}
 	return digest, nil
+}
+
+// ToolArgsDigest identifies the execution-relevant arguments for one tool call,
+// omitting display-only metadata such as python's purpose.
+func ToolArgsDigest(tool string, args map[string]any) (string, error) {
+	if strings.EqualFold(strings.TrimSpace(tool), "python") && args != nil {
+		if _, hasPurpose := args["purpose"]; hasPurpose {
+			filtered := make(map[string]any, len(args)-1)
+			for k, v := range args {
+				if k != "purpose" {
+					filtered[k] = v
+				}
+			}
+			return ArgsDigest(filtered)
+		}
+	}
+	return ArgsDigest(args)
 }
 
 func terminalStatus(status api.InvocationStatus) bool {

@@ -275,7 +275,7 @@ func (l *toolInvocations) executeToolCall(
 	if !ok {
 		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, toolrejection.ToolOwnerFailedCode, nil))
 	}
-	argsDigest, err := invocation.ArgsDigest(tc.Args)
+	argsDigest, err := invocation.ToolArgsDigest(tc.Name, tc.Args)
 	if err != nil {
 		return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(toolrejection.ToolOwnerFailedCode)}
 	}

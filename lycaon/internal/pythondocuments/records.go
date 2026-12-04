@@ -55,6 +55,7 @@ type PublicationRecord struct {
 	ParentOperationID string                          `json:"parent_operation_id,omitempty"`
 	Target            pythonruntime.CanonicalTarget   `json:"target"`
 	Operation         string                          `json:"operation"`
+	IsDir             bool                            `json:"is_dir,omitempty"`
 	PreviousTarget    *pythonruntime.CanonicalTarget  `json:"previous_target,omitempty"`
 	BaseRevision      DocumentRevision                `json:"base_revision"`
 	CommittedRevision *DocumentRevision               `json:"committed_revision,omitempty"`

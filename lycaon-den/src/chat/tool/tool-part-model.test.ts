@@ -584,3 +584,83 @@ it("uses explicit program state for a result with an empty output body", () => {
   expect(part.status).toBe(state==="running"||state==="waiting"?"running":state==="completed"?"completed":"error");
  }
 });
+
+it("takes a settled python part's status from its action descriptor so row and group agree", () => {
+  const call = {
+    id: "py-call-1",
+    name: "python",
+    args: { code: "raise RuntimeError('boom')", purpose: "Compute summary metrics for Q4" },
+    action: {
+      label: "Compute summary metrics for Q4",
+      status: "running" as const,
+      ran: { text: "raise RuntimeError('boom')", noun: "target" as const },
+      facts: [],
+      row: [],
+      links: [],
+    },
+  };
+  const running = toolPartFromCall(call, undefined, "asst-1");
+  expect(running.status).toBe("running");
+  expect(running.action?.label).toBe("Compute summary metrics for Q4");
+
+  const failedResult: Message = {
+    id: "py-res-1",
+    role: "tool",
+    origin: "tool",
+    authority: "none",
+    trust_tier: "untrusted",
+    content: '{"exit_code":1}',
+    created_at: "2026-12-03T10:00:00Z",
+    tool_result: {
+      tool: "python",
+      tool_call_id: "py-call-1",
+      content: '{"exit_code":1}',
+      outcome: "completed",
+      invocation: {
+        id: "inv-1",
+        tool: "python",
+        tool_call_id: "py-call-1",
+        contract_digest: "c",
+        args_digest: "a",
+        owner: "portable_python",
+        lifecycle: "effect_attempt",
+        reversibility: "reversible",
+        evidence_policy: "attempt",
+        recovery_policy: "none",
+        status: "completed",
+        invoked: true,
+        evidence: { kind: "structured" },
+        started_at: "2026-12-03T10:00:00Z",
+      },
+      action: {
+        label: "Compute summary metrics for Q4",
+        status: "error",
+        ran: { text: "raise RuntimeError('boom')", noun: "target" },
+        facts: [
+          { kind: "result", outcome: "failed", exit_code: 1 },
+          { kind: "changed", files: 2 },
+        ],
+        row: ["result", "changed"],
+        links: [],
+      },
+    },
+  };
+  const failedPart = toolPartFromCall(call, failedResult, "asst-1");
+  expect(failedPart.status).toBe("error");
+  expect(failedPart.action?.label).toBe("Compute summary metrics for Q4");
+
+  const doneResult: Message = {
+    ...failedResult,
+    tool_result: {
+      ...failedResult.tool_result!,
+      action: {
+        ...failedResult.tool_result!.action!,
+        status: "done",
+        facts: [{ kind: "result", outcome: "passed", exit_code: 0 }],
+        row: ["result"],
+      },
+    },
+  };
+  const donePart = toolPartFromCall(call, doneResult, "asst-1");
+  expect(donePart.status).toBe("completed");
+});
