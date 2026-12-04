@@ -79,6 +79,15 @@ type PythonHost struct {
 	Services  toolcontract.PythonServices
 }
 
+// installedPythonProject models the stock host with the packaged interpreter and managed resolver.
+func installedPythonProject(rootCount int) PythonHost {
+	host := PythonHost{Services: toolcontract.PythonServices{Runtime: true, Resolver: true}}
+	if rootCount > 0 {
+		host.ProjectID = "fixture-project"
+	}
+	return host
+}
+
 // CoordinatorState captures one requested coordinator fixture and its resolved turn profile.
 type CoordinatorState struct {
 	PythonHost            PythonHost
@@ -509,6 +518,7 @@ func resolveCoordinatorSeed(
 	}
 	return CoordinatorState{
 		ID: id, PackOverlayID: overlay.ID, SessionMode: seed.mode, Posture: seed.posture,
+		PythonHost:    installedPythonProject(len(roots)),
 		WorkflowState: seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
 		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
