@@ -38,6 +38,17 @@ func (r *SQLRegistry) AttachRoot(ctx context.Context, id string, params AttachRo
 		return nil, err
 	}
 	defer unlock()
+	change, err := r.attachRootLocked(ctx, id, params)
+	if err != nil {
+		return nil, err
+	}
+	r.notifyProjectEvents()
+	return change, nil
+}
+
+func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params AttachRootParams) (*RootChange, error) {
+	r.rootVarMu.Lock()
+	defer r.rootVarMu.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -58,7 +69,7 @@ func (r *SQLRegistry) AttachRoot(ctx context.Context, id string, params AttachRo
 	if blockers > 0 {
 		return nil, ErrProjectBusy
 	}
-	added, err := attachRootTx(ctx, q, id, before.Roots, params, RootKindAttached)
+	added, err := attachRootTx(ctx, q, id, before.Roots, r.retiredVariablesLocked(id), params, RootKindAttached)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +86,6 @@ func (r *SQLRegistry) AttachRoot(ctx context.Context, id string, params AttachRo
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.notifyProjectEvents()
 	return &RootChange{
 		Before: before, After: after, Added: &added, Changed: true, RootContextChanged: true,
 	}, nil
@@ -85,6 +95,17 @@ func (r *SQLRegistry) DetachRoot(ctx context.Context, id, rootID string) (*RootC
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	change, err := r.detachRootLocked(ctx, id, rootID)
+	if err != nil {
+		return nil, err
+	}
+	r.notifyProjectEvents()
+	return change, nil
+}
+
+func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (*RootChange, error) {
+	r.rootVarMu.Lock()
+	defer r.rootVarMu.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -210,7 +231,7 @@ func (r *SQLRegistry) DetachRoot(ctx context.Context, id, rootID string) (*RootC
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.notifyProjectEvents()
+	r.recordRetiredVariableLocked(id, removed.Variable)
 	return &RootChange{
 		Before: before, After: after, Removed: &removed, Changed: true, RootContextChanged: true,
 	}, nil
@@ -230,6 +251,19 @@ func (r *SQLRegistry) PatchRoot(ctx context.Context, id, rootID string, params P
 		}
 		return &RootChange{Before: p, After: cloneProject(p)}, nil
 	}
+	change, err := r.patchRootLocked(ctx, id, rootID, params)
+	if err != nil {
+		return nil, err
+	}
+	if change.Changed {
+		r.notifyProjectEvents()
+	}
+	return change, nil
+}
+
+func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, params PatchRootParams) (*RootChange, error) {
+	r.rootVarMu.Lock()
+	defer r.rootVarMu.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -261,6 +295,7 @@ func (r *SQLRegistry) PatchRoot(ctx context.Context, id, rootID string, params P
 	}
 	rootContextChanged := false
 	changed := false
+	retiredVar := ""
 	current, _ := rootByID(before.Roots, rootID)
 	if params.Label != nil {
 		normalized, err := NormalizeRootDisplayLabel(*params.Label)
@@ -283,9 +318,12 @@ func (r *SQLRegistry) PatchRoot(ctx context.Context, id, rootID string, params P
 					occupied[row.Variable] = struct{}{}
 				}
 			}
-			var retired map[string]struct{}
+			retired := r.retiredVariablesLocked(id)
 			if current.Variable != "" {
-				retired = map[string]struct{}{current.Variable: {}}
+				if retired == nil {
+					retired = map[string]struct{}{}
+				}
+				retired[current.Variable] = struct{}{}
 			}
 			newVariable := AllocateRootVariable(normalized, occupied, retired)
 			if err := q.UpdateProjectRootLabel(ctx, db.UpdateProjectRootLabelParams{
@@ -298,6 +336,9 @@ func (r *SQLRegistry) PatchRoot(ctx context.Context, id, rootID string, params P
 					return nil, fmt.Errorf("%w: %s", ErrDuplicateRootLabel, normalized)
 				}
 				return nil, err
+			}
+			if current.Variable != "" && current.Variable != newVariable {
+				retiredVar = current.Variable
 			}
 			// A rename retires the old @label spelling and variable name, so it is a new generation.
 			changed = true
@@ -335,13 +376,15 @@ func (r *SQLRegistry) PatchRoot(ctx context.Context, id, rootID string, params P
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.notifyProjectEvents()
+	if retiredVar != "" {
+		r.recordRetiredVariableLocked(id, retiredVar)
+	}
 	return &RootChange{
 		Before: before, After: after, Changed: true, RootContextChanged: rootContextChanged,
 	}, nil
 }
 
-func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []Root, params AttachRootParams, kind RootKind) (Root, error) {
+func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []Root, retired map[string]struct{}, params AttachRootParams, kind RootKind) (Root, error) {
 	abs, err := ResolveExistingDir(params.Path)
 	if err != nil {
 		return Root{}, err
@@ -384,7 +427,7 @@ func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []
 			occupied[r.Variable] = struct{}{}
 		}
 	}
-	variable := AllocateRootVariable(rootLabel, occupied, nil)
+	variable := AllocateRootVariable(rootLabel, occupied, retired)
 	root := Root{
 		ID:            uuid.NewString(),
 		ProjectID:     projectID,

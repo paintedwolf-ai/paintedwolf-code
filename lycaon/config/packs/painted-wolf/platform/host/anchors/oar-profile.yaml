@@ -1446,6 +1446,12 @@ host_facts:
    type: string
  - name: paintedwolf.attached_folders
    type: list<string>
+ - name: paintedwolf.attached_folder_variables
+   type: list<string>
+   observation: Attached folder shell variable words ($name), session folder first, then $scratch and $output.
+ - name: paintedwolf.address_in_command
+   type: bool
+   observation: True when the refused path or variable was a word in command source; false when it came from a tool field.
  - name: paintedwolf.port
    type: string
  - name: paintedwolf.paths

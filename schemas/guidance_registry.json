@@ -2422,7 +2422,7 @@
       "summary": "Tried to deliver the closing synthesis while the active review_loop phase's evidence gate is still open."
     },
     "ROOT_NOT_ATTACHED": {
-      "branch_instruction": "Address the folder by its current @label",
+      "branch_instruction": "{% if paintedwolf.address_in_command %}Address the folder with its current $variable{% else %}Address the folder by its current @label{% endif %}",
       "category": "recoverable",
       "emit": "guard:path",
       "summary": "{{ paintedwolf.path }} names folder {{ paintedwolf.root_label }}, which was {{ paintedwolf.root_status }}."

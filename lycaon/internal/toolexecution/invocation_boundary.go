@@ -38,6 +38,11 @@ func (e *Executor) applyPreInvokeBoundary(
 		return nil, tc, false, err
 	}
 	applyHostResourceResolution(&tc, hostResourceResolution)
+	// Refuse programs that expand a folder variable retired in this engine run
+	// before package preflight, worker branch claims, approval, or any effect.
+	if err := e.Boundary.rejectRetiredFolderVariables(ctx, tool, profileID, args, tc); err != nil {
+		return nil, tc, false, err
+	}
 	// Pre-run readers inspect proven folder-variable values as data while the
 	// executable command source stays intact for the evaluator.
 	inspectArgs := e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)

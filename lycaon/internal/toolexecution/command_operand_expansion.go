@@ -33,12 +33,70 @@ func (e *Boundary) expandCommandOperands(
 	if retired, ok := commandsurface.FindRetiredScratchOperand(args); ok {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, retiredScratchReject(retired))
 	}
+	if err := e.rejectRetiredFolderVariables(ctx, tool, profileID, args, *tc); err != nil {
+		return nil, err
+	}
 	// A plan that does not parse has nothing to expand: the handler refuses
 	// that call with its own structured reason.
 	if plan, err := commandsurface.ParsePlan(args); err == nil {
 		return e.expandPlanOperands(ctx, tool, profileID, args, plan, tc)
 	}
 	return args, nil
+}
+
+// rejectRetiredFolderVariables refuses a command, verify, or terminal_open
+// program before any effect when it expands a folder variable name retired in
+// this engine run (via projectroot.History). It inspects both the full typed
+// command program and pipeline stage forms so compound programs refuse before
+// their first statement runs, while preserving args as written for display.
+func (e *Boundary) rejectRetiredFolderVariables(
+	ctx context.Context,
+	tool, profileID string,
+	args map[string]any,
+	tc tools.ToolContext,
+) error {
+	if tool != "command" && tool != "verify" && tool != "terminal_open" {
+		return nil
+	}
+	retired := tc.Source.RootHistory.RetiredVariables()
+	if len(retired) == 0 {
+		return nil
+	}
+	checkSource := func(src string) error {
+		name, rawRef, found := commandsurface.FindExpandedRetiredVariable(ctx, src, retired)
+		if !found {
+			return nil
+		}
+		rec, stale := tc.Source.RootHistory.StaleVariable(tc.Source.Roots, name)
+		if !stale {
+			return nil
+		}
+		reject := tools.RootNotAttachedCommandReject(tc, rawRef, rec)
+		if e.Rejections != nil {
+			return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+		}
+		return reject
+	}
+	if cmd, _ := args["command"].(string); strings.TrimSpace(cmd) != "" {
+		return checkSource(cmd)
+	}
+	switch raw := args["pipeline"].(type) {
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok {
+				if err := checkSource(s); err != nil {
+					return err
+				}
+			}
+		}
+	case []string:
+		for _, s := range raw {
+			if err := checkSource(s); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // inspectionArgsForFolderVariables returns a read-only copy of args with

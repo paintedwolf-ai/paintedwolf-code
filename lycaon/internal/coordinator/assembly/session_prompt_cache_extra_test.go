@@ -85,7 +85,6 @@ func TestStablePromptKeyFollowsEveryRenderedRoot(t *testing.T) {
 	base := key("web", "/abs/web", "/scratch/s1", false, false)
 	for name, changed := range map[string]string{
 		"renamed":                 key("site", "/abs/web", "/scratch/s1", false, false),
-		"moved":                   key("web", "/abs/new-web", "/scratch/s1", false, false),
 		"scratch":                 key("web", "/abs/web", "/scratch/s2", false, false),
 		"reviews_confined_writes": key("web", "/abs/web", "/scratch/s1", true, false),
 		"command_external_hidden": key("web", "/abs/web", "/scratch/s1", false, true),
@@ -93,6 +92,11 @@ func TestStablePromptKeyFollowsEveryRenderedRoot(t *testing.T) {
 		if changed == base {
 			t.Fatalf("%s root set kept the cached stable prompt", name)
 		}
+	}
+	// A host path move under the same ID and label does not change the
+	// standing prompt or its cache key.
+	if moved := key("web", "/abs/new-web", "/scratch/s1", false, false); moved != base {
+		t.Fatalf("path-only moved root set changed the stable prompt key: got %q want %q", moved, base)
 	}
 	if key("web", "/abs/web", "/scratch/s1", false, false) != base {
 		t.Fatal("identical root set changed the stable prompt key")

@@ -47,7 +47,38 @@ func (in standingPromptInputs) withReader(reader prompts.Reader) standingPromptI
 }
 
 func (in standingPromptInputs) cacheKey() (string, error) {
-	b, err := json.Marshal(in)
+	// Standing templates never render host absolute paths (project_dir or
+	// workspace_roots[].path), so a folder move under the same ID and label
+	// preserves both the rendered standing prompt and its cache key.
+	keyed := in
+	if len(in.Vars) > 0 {
+		cleanVars := make(map[string]any, len(in.Vars))
+		for k, v := range in.Vars {
+			if k == "project_dir" {
+				continue
+			}
+			if k == "workspace_roots" {
+				if rows, ok := v.([]map[string]any); ok {
+					cleanRows := make([]map[string]any, len(rows))
+					for i, row := range rows {
+						cleanRow := make(map[string]any, len(row))
+						for rk, rv := range row {
+							if rk == "path" {
+								continue
+							}
+							cleanRow[rk] = rv
+						}
+						cleanRows[i] = cleanRow
+					}
+					cleanVars[k] = cleanRows
+					continue
+				}
+			}
+			cleanVars[k] = v
+		}
+		keyed.Vars = cleanVars
+	}
+	b, err := json.Marshal(keyed)
 	if err != nil {
 		return "", fmt.Errorf("marshal standing prompt inputs: %w", err)
 	}

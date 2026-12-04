@@ -76,7 +76,7 @@ func RenderPromptDump(
 	occ := map[string]any{"project_dir": sess.WorkspacePath}
 	var roots []projectroot.RootRef
 	if sess.WorkspacePath != "" {
-		roots = []projectroot.RootRef{{ID: promptDumpFixtureRootID, Path: sess.WorkspacePath, Label: "Fixture", IsPrimary: true}}
+		roots = []projectroot.RootRef{{ID: promptDumpFixtureRootID, Path: sess.WorkspacePath, Label: "Fixture", Variable: "fixture", IsPrimary: true}}
 	}
 	prompts.MergeWorkspaceRootsVars(occ, roots, promptDumpFixtureRootID)
 	delete(occ, "root_count")
