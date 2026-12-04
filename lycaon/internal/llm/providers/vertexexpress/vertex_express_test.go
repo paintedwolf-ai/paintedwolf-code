@@ -103,9 +103,13 @@ func TestVertexExpressThinkingConfigForEnabledReasoning(t *testing.T) {
 			if !cfg.ThinkingConfig.IncludeThoughts {
 				t.Errorf("level %v: includeThoughts must be on so reasoning stays out of content", tc.level)
 			}
-			if cfg.MaxOutputTokens <= *cfg.ThinkingConfig.ThinkingBudget {
+			budget := cfg.ThinkingConfig.ThinkingBudget
+			if budget == nil {
+				t.Fatalf("level %v: thinkingConfig must include a budget", tc.level)
+			}
+			if cfg.MaxOutputTokens <= *budget {
 				t.Errorf("level %v: maxOutputTokens %d must leave headroom above budget %d",
-					tc.level, cfg.MaxOutputTokens, cfg.ThinkingConfig.ThinkingBudget)
+					tc.level, cfg.MaxOutputTokens, *budget)
 			}
 		}
 	}
