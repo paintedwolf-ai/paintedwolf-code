@@ -5,6 +5,7 @@ import type { CommandActivity, CommandProgramReceipt } from "../src/api/types.ts
 import {
   apiSeedSessionTranscript,
   bootstrapChatSession,
+  expectShellReady,
   liveChatStage,
   modelIndependentWebE2e,
   settledChatSessionId,
@@ -166,6 +167,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
       id: crypto.randomUUID(),
       role: "tool",
       content: "",
+      seq: 2,
       ord: 2,
       tool_result: {
         tool: "command",
@@ -182,6 +184,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
       id: crypto.randomUUID(),
       role: "tool",
       content: "{}",
+      seq: 3,
       ord: 3,
       tool_result: {
         tool: "python",
@@ -202,6 +205,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
       id: crypto.randomUUID(),
       role: "tool",
       content: "{}",
+      seq: 4,
       ord: 4,
       tool_result: {
         tool: "python",
@@ -243,6 +247,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
 
   // 4. Reload / restart view and verify identical titles, statuses, targets, and Receipt link (A12 + A20).
   await page.reload();
+  await expectShellReady(page);
   const groupAfter = liveChatStage(page).getByTestId("activity-span-card").first();
   await expect(groupAfter).toBeVisible();
   if ((await groupAfter.getAttribute("data-expanded")) !== "true") {
