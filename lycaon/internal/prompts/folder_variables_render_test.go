@@ -2,12 +2,12 @@ package prompts_test
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/flosch/pongo2/v6"
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -31,9 +31,8 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 		return out
 	}
 
-	home, err := os.UserHomeDir()
-	testutil.FailErr(t, "home dir", err)
-	restricted := filepath.Join(home, ".ssh")
+	restricted, err := configdir.Root()
+	testutil.FailErr(t, "configdir.Root", err)
 
 	multiRoots := []projectroot.RootRef{
 		{ID: "r1", Label: "Grafana Dash", Variable: "grafana_dash", Path: "/work/Grafana Dash", IsPrimary: true},
@@ -81,6 +80,7 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 			}
 			ws := render(t, "partials/workspace-roots.md", ctx)
 			cs := render(t, "partials/command-surface.md", ctx)
+			t.Logf("%s: workspace-roots=%dB command-surface=%dB total=%dB", tc.name, len(ws), len(cs), len(ws)+len(cs))
 			combined := ws + "\n" + cs
 
 			if strings.Contains(combined, "@") {
@@ -103,7 +103,6 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 			if omitted > 0 && !strings.Contains(ws, "omitted from this prompt view") {
 				t.Fatalf("expected omitted folders notice in workspace-roots.md:\n%s", ws)
 			}
-			t.Logf("%s: workspace-roots=%dB command-surface=%dB", tc.name, len(ws), len(cs))
 		})
 	}
 }

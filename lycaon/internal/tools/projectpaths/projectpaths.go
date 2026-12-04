@@ -403,24 +403,17 @@ func QualifyAbs(tctx tools.ToolContext, root projectroot.RootRef, abs string) st
 // FolderVariables returns the shell variable bindings for the caller's
 // attached/draft folders plus scratch and output. Each value follows the
 // caller's own resolution (workers with a branch receive their branch
-// directories). The outside namespace receives no variable.
+// directories) via tools.CallerRootDir. The outside namespace receives no
+// variable.
 func FolderVariables(tctx tools.ToolContext) map[string]string {
 	vars := make(map[string]string, len(tctx.Source.Roots)+2)
-	branchRoot := strings.TrimSpace(tctx.Source.WorkerBranchRoot)
 	for _, r := range tctx.Source.Roots {
 		if r.Outside || r.Path == "" || r.Variable == "" {
 			continue
 		}
-		dir := filepath.Clean(r.Path)
-		if branchRoot != "" {
-			dir = filepath.Clean(branchRoot)
-			if len(tctx.Source.Roots) > 1 {
-				subdir, err := projectroot.BranchDirForID(r.ID)
-				if err != nil {
-					continue
-				}
-				dir = filepath.Join(dir, subdir)
-			}
+		dir, err := tools.CallerRootDir(tctx, r)
+		if err != nil {
+			continue
 		}
 		vars[r.Variable] = dir
 	}

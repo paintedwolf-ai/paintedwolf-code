@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func TestPythonFolderEnvExcludesRestrictedAndResolvesPaths(t *testing.T) {
@@ -71,5 +72,76 @@ func TestPythonFolderEnvExcludesRestrictedAndResolvesPaths(t *testing.T) {
 
 	if _, err := resolvePythonGuestPath(tc, "$nope", false); err == nil {
 		t.Fatal("expected unknown $nope cwd to fail")
+	}
+}
+
+func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	dashDir := filepath.Join(base, "dash")
+	apiDir := filepath.Join(base, "api")
+	branchRoot := filepath.Join(base, "worker-branch")
+	testutil.FailErr(t, "mkdir dash", os.MkdirAll(dashDir, 0o755))
+	testutil.FailErr(t, "mkdir api", os.MkdirAll(apiDir, 0o755))
+	testutil.FailErr(t, "mkdir branch", os.MkdirAll(branchRoot, 0o755))
+
+	outsideRoot := projectroot.RootRef{ID: "r-outside", Label: "outside", Outside: true}
+	var workerTC tools.ToolContext
+	workerTC.Source.Roots = []projectroot.RootRef{
+		{ID: "r-dash", Label: "dash", Variable: "dash", Path: dashDir, IsPrimary: true},
+		{ID: "r-api", Label: "api", Variable: "api", Path: apiDir},
+		outsideRoot,
+	}
+	workerTC.Source.ActiveRootID = "r-dash"
+	workerTC.Source.WorkerBranchRoot = branchRoot
+
+	// 1. Seeded command variable, cwd approval path, and @api approval path all agree.
+	seededVars := projectpaths.FolderVariables(workerTC)
+	apiSeeded := seededVars["api"]
+	if apiSeeded == "" {
+		t.Fatalf("expected seeded api variable for worker, got %+v", seededVars)
+	}
+	if _, hasOutside := seededVars["outside"]; hasOutside {
+		t.Fatalf("outside namespace must not appear in seeded vars: %+v", seededVars)
+	}
+	if _, err := tools.CallerRootDir(workerTC, outsideRoot); err == nil {
+		t.Fatal("expected CallerRootDir to reject outside namespace")
+	}
+
+	cwdApproval, err := tools.ApprovalFolderVariablePath(workerTC, "$api")
+	testutil.FailErr(t, "cwd approval $api", err)
+	labelApproval, err := tools.ApprovalFilePath(workerTC, "@api")
+	testutil.FailErr(t, "approval @api", err)
+	if apiSeeded != cwdApproval || cwdApproval != labelApproval {
+		t.Fatalf("worker root resolution diverged: seeded=%q cwd=%q label=%q", apiSeeded, cwdApproval, labelApproval)
+	}
+
+	// 2. Python script approval path matches the worker branch execution target.
+	scriptApproval, err := tools.ApprovalFolderVariablePath(workerTC, "$api/tools/check.py")
+	testutil.FailErr(t, "python script approval", err)
+	roots, _ := buildPythonRoots(t.Context(), nil, workerTC, false)
+	var apiHostDir string
+	for _, r := range roots {
+		if r.ID == "r-outside" {
+			t.Fatal("outside namespace must not be mounted in python roots")
+		}
+		if r.ID == "r-api" {
+			apiHostDir = r.Dir
+		}
+	}
+	if apiHostDir == "" {
+		t.Fatal("expected r-api in python roots")
+	}
+	guestScript, err := resolvePythonGuestPath(workerTC, "$api/tools/check.py", true)
+	testutil.FailErr(t, "resolve python guest script", err)
+	if guestScript != "/workspace/@api/tools/check.py" {
+		t.Fatalf("guestScript = %q, want /workspace/@api/tools/check.py", guestScript)
+	}
+	execTarget := filepath.Join(apiHostDir, "tools", "check.py")
+	if scriptApproval != execTarget {
+		t.Fatalf("worker python script approval=%q != execution target=%q", scriptApproval, execTarget)
+	}
+	if filepath.Dir(apiHostDir) != branchRoot {
+		t.Fatalf("worker python root %q does not live under worker branch %q", apiHostDir, branchRoot)
 	}
 }

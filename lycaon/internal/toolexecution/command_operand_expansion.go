@@ -145,7 +145,7 @@ func commandDir(plan commandsurface.Plan, tc tools.ToolContext) (string, bool) {
 	if cwd == "" {
 		cwd = "."
 	}
-	dir, err := tools.ApprovalFilePath(tc, cwd)
+	dir, err := tools.ApprovalFolderVariablePath(tc, cwd)
 	return dir, err == nil
 }
 

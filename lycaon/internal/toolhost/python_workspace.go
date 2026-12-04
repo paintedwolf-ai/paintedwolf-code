@@ -26,19 +26,12 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 	specs := make([]pythondocuments.RootSpec, 0, len(tc.Source.Roots))
 	active, _ := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
 	for _, root := range tc.Source.Roots {
-		if root.Path == "" || root.ID == "" {
+		if root.Outside || root.Path == "" || root.ID == "" {
 			continue
 		}
-		dir := root.Path
-		if branchRoot := tc.Source.WorkerBranchRoot; branchRoot != "" {
-			dir = branchRoot
-			if len(tc.Source.Roots) > 1 {
-				subdir, err := projectroot.BranchDirForID(root.ID)
-				if err != nil {
-					continue
-				}
-				dir = filepath.Join(dir, subdir)
-			}
+		dir, err := tools.CallerRootDir(tc, root)
+		if err != nil {
+			continue
 		}
 		branch, err := tc.SourceBranch(root.ID)
 		if err != nil {
@@ -179,14 +172,9 @@ func resolvePythonGuestPath(tc tools.ToolContext, raw string, forScript bool) (s
 			if r.Outside || r.Path == "" {
 				continue
 			}
-			dir := r.Path
-			if branchRoot := strings.TrimSpace(tc.Source.WorkerBranchRoot); branchRoot != "" {
-				dir = branchRoot
-				if len(tc.Source.Roots) > 1 {
-					if subdir, err := projectroot.BranchDirForID(r.ID); err == nil {
-						dir = filepath.Join(dir, subdir)
-					}
-				}
+			dir, err := tools.CallerRootDir(tc, r)
+			if err != nil {
+				continue
 			}
 			if rel, ok := relWithinDir(dir, trimmed); ok {
 				lbl := r.Label
