@@ -13,7 +13,7 @@ import (
 func TestCancellationSourcePreservesAttributionAndJoinedFailures(t *testing.T) {
 	user := Interruption{Source: api.TurnCancellationSourceUser, Cause: context.Canceled}
 	shutdown := Interruption{Source: api.TurnCancellationSourceShutdown, Cause: context.Canceled}
-	wrapped := fmt.Errorf("admission stopped: %w", &shutdown)
+	wrapped := fmt.Errorf("admission stopped: %w", shutdown)
 	for _, tc := range []struct {
 		name string
 		err  error
