@@ -134,7 +134,7 @@ display: inline-flex;
 }
 
 @utility den-tool-part-name {
-flex: 0 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -144,8 +144,20 @@ flex: 0 1 auto;
   letter-spacing: 0.02em;
 }
 
+/* Process command target on the row: gives up space first, before the title. */
+@utility den-tool-part-target {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-den-compact);
+  font-weight: 400;
+  color: var(--den-text-muted);
+}
+
 @utility den-tool-part-outcome {
-flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
   max-width: 55%;
   margin-left: auto;

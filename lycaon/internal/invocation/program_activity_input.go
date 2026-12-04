@@ -109,7 +109,7 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 	defer releaseArguments()
 	// Keep only bounded presentation fields after releasing the inspection value.
 	result := map[string]any{}
-	for _, name := range []string{"command", "cwd", "path", "pattern", "query", "url", "message", "task", "focus", "bundle"} {
+	for _, name := range []string{"command", "executable", "cwd", "path", "pattern", "query", "url", "message", "task", "focus", "bundle"} {
 		if value := stringArgument(arguments, name); value != "" {
 			result[name] = boundedActivityText(value)
 		}

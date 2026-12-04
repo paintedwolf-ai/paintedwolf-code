@@ -328,3 +328,31 @@ func TestCoverageGapAppearsOnCommandCardAndActivity(t *testing.T) {
 		})
 	}
 }
+
+func TestForActivityCopiesProcessTargetToRowTarget(t *testing.T) {
+	proc := api.CommandActivity{
+		ID:            "p",
+		Label:         "Run process",
+		Subject:       "/usr/bin/swift test",
+		ProcessTarget: "swift test",
+		State:         "completed",
+		StatusCode:    intPtr(0),
+		ExecutionIDs:  []string{"e"},
+	}
+	read := api.CommandActivity{
+		ID:           "r",
+		Label:        "Read file",
+		Subject:      "main.go",
+		State:        "completed",
+		ExecutionIDs: []string{"e2"},
+	}
+	p := program(time.Now(), nil, proc, read)
+	procDesc := ForActivity(p, proc, commandCall("/usr/bin/swift test"), nil)
+	if procDesc.RowTarget != "swift test" {
+		t.Fatalf("process row_target = %q, want %q", procDesc.RowTarget, "swift test")
+	}
+	readDesc := ForActivity(p, read, commandCall("cat main.go"), nil)
+	if readDesc.RowTarget != "" {
+		t.Fatalf("non-process row_target = %q, want empty", readDesc.RowTarget)
+	}
+}
