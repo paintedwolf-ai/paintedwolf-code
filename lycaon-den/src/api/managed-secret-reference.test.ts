@@ -1,25 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { managedSecretId } from "./managed-secret-reference.ts";
+import { previewDerivedSecretVariableName } from "./managed-secret-reference.ts";
 
-const ID = "123e4567-e89b-12d3-a456-426614174000";
-const REFERENCE = `{{paintedwolf-secret:${ID}}}`;
-
-describe("managedSecretId", () => {
-  it.each([REFERENCE, `  ${REFERENCE}\n`])("parses a complete reference: %s", (value) => {
-    expect(managedSecretId(value)).toBe(ID);
-  });
-
-  it.each([
-    "not a reference",
-    "{{paintedwolf-secret:abc}}",
-    "{{paintedwolf-secret:------------------------------------}}",
-    "{{paintedwolf-secret:123e4567e-89b-12d3-a456-426614174000}}",
-    `{{secret:${ID}}}`,
-    REFERENCE.replace("123e", "123E"),
-    `prefix ${REFERENCE}`,
-    `${REFERENCE} suffix`,
-    `${REFERENCE}${REFERENCE}`,
-  ])("rejects malformed or embedded references: %s", (value) => {
-    expect(managedSecretId(value)).toBeNull();
+describe("previewDerivedSecretVariableName", () => {
+  it("matches backend deterministic derivation and collision suffixing", () => {
+    expect(previewDerivedSecretVariableName("Grafana admin password")).toBe("GRAFANA_ADMIN_PASSWORD");
+    expect(previewDerivedSecretVariableName("  api-key / prod!!  ")).toBe("API_KEY_PROD");
+    expect(previewDerivedSecretVariableName("2fa token")).toBe("_2FA_TOKEN");
+    expect(previewDerivedSecretVariableName("!!!---***")).toBe("SECRET");
+    expect(previewDerivedSecretVariableName("日本語パスワード")).toBe("SECRET");
+    expect(previewDerivedSecretVariableName("café key")).toBe("CAF_KEY");
+    expect(previewDerivedSecretVariableName("a".repeat(80))).toBe("A".repeat(64));
+    expect(previewDerivedSecretVariableName("9" + "a".repeat(70))).toBe("_9" + "A".repeat(62));
+    expect(previewDerivedSecretVariableName("PATH")).toBe("PATH_2");
+    expect(previewDerivedSecretVariableName("Grafana admin password", ["GRAFANA_ADMIN_PASSWORD"])).toBe(
+      "GRAFANA_ADMIN_PASSWORD_2",
+    );
   });
 });

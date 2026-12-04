@@ -2770,6 +2770,8 @@ type CreateCustomScannerRequest struct {
 // CreateManagedSecretRequest Stores a value a person entered in project settings. This is the one managed-secret path where a credential travels in a request body: every other path either generates the bytes host-side or slices them from a document the host already holds. The response carries only the capability. Ordinary reads never return the value; authenticated reveal is the sole disclosure path.
 type CreateManagedSecretRequest struct {
 	Name string `json:"name"`
+	// Optional shell variable name. When omitted, derived deterministically from `name`.
+	Variable string `json:"variable,omitempty"`
 	// Required. A project-scoped capability outlives every chat, so the next chat can only tell what it is by reading this.
 	Purpose string `json:"purpose"`
 	// The credential. Never echoed back and never returned by an ordinary read. The field is named for what it holds so the host's own request-capture scrubber redacts it by name; renaming it would silently stop that. The floor is the length the screen can tell apart from ordinary text: below it the host refuses rather than mint a reference nothing would ever redact.
@@ -4880,8 +4882,10 @@ type ManagedSecret struct {
 	// True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it.
 	ChatDeleted bool   `json:"chat_deleted,omitempty"`
 	Name        string `json:"name"`
-	Purpose     string `json:"purpose,omitempty"`
-	Scope       string `json:"scope"`
+	// Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars.
+	Variable string `json:"variable,omitempty"`
+	Purpose  string `json:"purpose,omitempty"`
+	Scope    string `json:"scope"`
 	// How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses.
 	Origin string `json:"origin"`
 	// Who supplied the current value, recorded in the encrypted vault when the bytes entered. `person` means a person gave the value to Painted Wolf Code, which may hold the only copy, or chose to hold a value the host generated: revealing it or handing it to any file, process, service, or MCP server needs that person's verified presence on this device. `file` means a person marked bytes already in a project file, which governs them. `chat` means the host generated the value for one chat, which alone has held it. `host` means the host generated or captured the value for the agent's work beyond one chat. Absent when no value is readable.

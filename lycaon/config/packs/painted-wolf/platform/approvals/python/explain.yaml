@@ -6,8 +6,8 @@ approval_explanations:
         tool: python
         tier_hint: recoverable
         what_changes: Runs a Python script, inline code, or module in the curated Portable Python runtime.
-        who_affected: Project files and host-mediated resources reachable under the active session profile.
-        if_wrong: Surviving workspace file changes or mediated host effects may persist; review the Python target before allowing.
+        who_affected: Project files and host-mediated resources, including approved HTTP recipients of managed secrets.
+        if_wrong: File changes may persist and an approved recipient may receive a credential. Check the destination before allowing.
         allow_line: running Python `{{ command }}`
         scenarios:
             - id: default

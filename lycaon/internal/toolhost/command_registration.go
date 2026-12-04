@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
@@ -22,7 +23,9 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -38,6 +41,7 @@ type portablePythonRunner struct {
 	service  *portablepython.Service
 	boundary *sandbox.Boundary
 	http     pythonhttp.HTTPAuthority
+	secrets  *toolexecution.Secrets
 }
 
 func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
@@ -86,17 +90,24 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	if _, err := pythoncatalog.ValidateDirectToolArgs(args); err != nil {
 		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
 	}
-	svc, boundary, http := p.snapshot()
+	svc, boundary, http, secrets := p.snapshot()
 	if svc == nil {
 		return "", errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, http, tc, "python", false)
+	req := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
 	req.RawArgs = args
-	resp, err := svc.ExecuteTool(ctx, req)
+
+	env, err := guestEnvironment(ctx, secrets, tc, nil)
 	if err != nil {
 		return "", err
 	}
+	req.Env = env
+	resp, err := executePortablePython(ctx, svc, tc, req)
+	if err != nil {
+		return "", err
+	}
+	recordDirectPythonPlaces(tc.Effects.Out, resp)
 	encoded, err := json.Marshal(resp)
 	if err != nil {
 		return "", err
@@ -113,12 +124,12 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 // mutation door, and egress/approval policy while recording "command" as the
 // initiating tool separately from Surface.
 func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
-	svc, boundary, http := p.snapshot()
+	svc, boundary, http, secrets := p.snapshot()
 	if svc == nil {
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, http, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
@@ -126,7 +137,11 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	req.CLI = cmdReq.CLI
 	req.CWD = cmdReq.CWD
 	req.Args = cmdReq.Args
-	req.Env = cmdReq.Env
+	env, err := guestEnvironment(ctx, secrets, cmdReq.ToolCtx, cmdReq.Env)
+	if err != nil {
+		return command.PythonExecutionResponse{}, err
+	}
+	req.Env = env
 	req.Stdin = cmdReq.Stdin
 	for i := range req.RootSpecs {
 		if req.RootSpecs[i].ID == cmdReq.RootID {
@@ -152,17 +167,20 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		req.MutationDoor = native.NewPythonMutationDoor(cmdReq.ToolCtx, req.Roots)
 	}
 
-	resp, err := svc.ExecuteTool(ctx, req)
+	resp, err := executePortablePython(ctx, svc, cmdReq.ToolCtx, req)
 	if err != nil {
 		return command.PythonExecutionResponse{}, err
 	}
+	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
 	out := command.PythonExecutionResponse{
 		ExitCode: resp.ExitCode,
 		Stdout:   resp.Stdout,
 		Stderr:   resp.Stderr,
 	}
 	if resp.Stop != nil {
+		out.HTTPRequest = stoppedPythonAdmission(resp).Family == pythonruntime.EffectHTTP
 		out.Port = resp.Stop.Port
+		out.InvalidPreparedURL = resp.Stop.InvalidPreparedURL
 		out.ControlledHeader = resp.Stop.ControlledHeader
 		out.StopCode = string(resp.Stop.Code)
 		out.StopMsg = resp.Stop.Reason
@@ -173,13 +191,46 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	return out, nil
 }
 
-func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority) {
+func recordDirectPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
+	if out != nil && len(resp.UnresolvedPlaces) > 0 {
+		out.Facts = out.Facts.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: resp.ExecutionID, Places: resp.UnresolvedPlaces})
+	}
+}
+
+func recordCommandPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
+	if out == nil || len(resp.UnresolvedPlaces) == 0 {
+		return
+	}
+
+	obs := guidance.PythonReferencePlaces{ExecutionID: resp.ExecutionID}
+	for _, p := range resp.UnresolvedPlaces {
+		if p.Kind == "file" {
+			obs.Places = append(obs.Places, p)
+		}
+	}
+	for _, stream := range []string{resp.Stdout, resp.Stderr} {
+		for _, span := range secretmatch.ReferenceTokenIndexes(stream) {
+			if obs.StreamReferences == nil {
+				obs.StreamReferences = map[string]struct{}{}
+			}
+			obs.StreamReferences[stream[span[0]:span[1]]] = struct{}{}
+		}
+	}
+	out.Facts = out.Facts.WithPythonReferencePlaces(obs)
+}
+
+func executePortablePython(ctx context.Context, svc *portablepython.Service, tc tools.ToolContext, req portablepython.ToolRequest) (*portablepython.ToolResponse, error) {
+	ctx = secretmatch.WithAskAttribution(ctx, secretmatch.AskAttribution{SessionID: tc.Identity.SessionID, RootSessionID: tc.ChatSessionID(), ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID})
+	return svc.ExecuteTool(ctx, req)
+}
+
+func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority, *toolexecution.Secrets) {
 	if p == nil {
-		return nil, nil, pythonhttp.HTTPAuthority{}
+		return nil, nil, pythonhttp.HTTPAuthority{}, nil
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.service, p.boundary, p.http
+	return p.service, p.boundary, p.http, p.secrets
 }
 
 // buildPortablePythonRequest is the single common trusted invocation builder
@@ -188,18 +239,26 @@ func buildPortablePythonRequest(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
 	http pythonhttp.HTTPAuthority,
+	secrets *toolexecution.Secrets,
 	tc tools.ToolContext,
 	initiatingTool string,
 	readOnly bool,
 ) portablepython.ToolRequest {
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	allowedEffects := resolvePythonAllowedEffects(ctx, boundary, tc)
-	readOnly = readOnly || tc.Source.ReadOnly || tc.Source.AskMode || !allowedEffects.AllowMutation
-	if tc.Identity.WorkerJobID != "" && tc.Source.WorkerBranchRoot == "" {
-		readOnly = true
+	source := toolcontract.PythonSource{
+		Worker: tc.Identity.WorkerJobID != "", OnBranch: tc.Source.WorkerBranchRoot != "", ReadOnly: readOnly || tc.Source.ReadOnly,
 	}
+	session := toolcontract.NewPythonSession(tc.Identity.ProjectID, tc.Source.AskMode, source)
+	authority := session.RequestAuthority(true, toolcontract.PythonServices{Runtime: true, Resolver: secrets.ResolverAvailable()}, allowedEffects)
+	readOnly = authority.ReadOnly
 	if readOnly {
-		allowedEffects = &pythonadmission.AllowedEffects{}
+		allowedEffects = 0
+	}
+	runnerEffects := &pythonadmission.AllowedEffects{
+		AllowMutation:      allowedEffects.Allows(pyEffectMutation),
+		AllowNetworkEgress: allowedEffects.Allows(pyEffectNetwork),
+		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
 
@@ -211,20 +270,21 @@ func buildPortablePythonRequest(
 
 	http.Tool = tc
 	return portablepython.ToolRequest{
-		HTTP:           http,
-		CallID:         tc.Identity.ToolCallID,
-		SessionID:      tc.Identity.SessionID,
-		Actor:          tc.Identity.Agent,
-		View:           string(tc.Source.SourceWorkspaceKind),
-		Surface:        tc.Turn.TurnSurfaceID,
-		InitiatingTool: initiatingTool,
-		ReadOnly:       readOnly,
-		AllowedEffects: allowedEffects,
-		Policy:         buildPythonSessionPolicy(tc, readOnly),
-		Roots:          roots,
-		RootSpecs:      rootSpecs,
-		Editor:         editorBridge,
-		MutationDoor:   mutationDoor,
+		ManagedRequestHelp: authority.ResolvesSecrets,
+		HTTP:               http,
+		CallID:             tc.Identity.ToolCallID,
+		SessionID:          tc.Identity.SessionID,
+		Actor:              tc.Identity.Agent,
+		View:               string(tc.Source.SourceWorkspaceKind),
+		Surface:            tc.Turn.TurnSurfaceID,
+		InitiatingTool:     initiatingTool,
+		ReadOnly:           readOnly,
+		AllowedEffects:     runnerEffects,
+		Policy:             buildPythonSessionPolicy(tc, readOnly),
+		Roots:              roots,
+		RootSpecs:          rootSpecs,
+		Editor:             editorBridge,
+		MutationDoor:       mutationDoor,
 	}
 }
 
@@ -280,9 +340,9 @@ var (
 
 // resolvePythonAllowedEffects computes the effective command_effects posture
 // from the active profile (via sandbox.Boundary) and turn surface (via
-// surfacecatalog.RestrictCommandEffects), combined with tc.Source.ReadOnly and
-// tc.Source.AskMode. Always fails closed when an effect is absent.
-func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext) *pythonadmission.AllowedEffects {
+// surfacecatalog.RestrictCommandEffects). The shared request policy applies
+// the invocation workspace and root mode to these effects.
+func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext) toolcontract.CommandEffects {
 	hasProfile := boundary != nil
 	hasSurface := tc.Turn.TurnSurfaceID != ""
 	hasProfileOrSurface := hasProfile || hasSurface
@@ -309,27 +369,10 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 		}
 	}
 
-	var ae pythonadmission.AllowedEffects
-	if hasProfileOrSurface {
-		ae.AllowMutation = allowed.Allows(pyEffectMutation)
-		ae.AllowNetworkEgress = allowed.Allows(pyEffectNetwork)
-		ae.AllowExternalExec = allowed.Allows(pyEffectExternalExec)
-	} else {
-		ae.AllowMutation = true
-		ae.AllowNetworkEgress = false
-		ae.AllowExternalExec = false
+	if !hasProfileOrSurface {
+		return pyEffectMutation
 	}
-
-	if tc.Source.ReadOnly {
-		ae.AllowMutation = false
-	}
-	if tc.Source.AskMode {
-		ae.AllowMutation = false
-		ae.AllowNetworkEgress = false
-		ae.AllowExternalExec = false
-	}
-
-	return &ae
+	return allowed
 }
 
 // formTools are callable tools that run through their native command form.

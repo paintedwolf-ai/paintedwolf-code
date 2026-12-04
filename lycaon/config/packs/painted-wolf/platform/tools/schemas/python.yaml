@@ -1,6 +1,8 @@
 tags: [process]
 description: >-
   Run scripts and process data with bundled Python. Includes the standard library and fixed packages. No subprocesses.
+description_effects:
+  python_resolves_secrets: Secret variables in os.environ hold references that resolve in requests calls.
 schema:
   type: object
   properties:

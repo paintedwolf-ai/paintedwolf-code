@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -145,6 +146,20 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 				t.Errorf("whole facts crossed = %v at scope %v", got, scope)
 			}
 		})
+	}
+}
+
+func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
+	child := filledOut(t)
+	place := guidance.PythonReferencePlaces{ExecutionID: "child-stage", Places: []pythonruntime.ReferencePlace{{Kind: "stdout", Count: 2}}}
+	child.Facts = child.Facts.WithPythonReferencePlaces(place)
+	var parent tools.ToolInvocationOut
+	parent.MergeChild(child, tools.MergeStageFailed)
+	if !reflect.DeepEqual(parent.Facts.PythonUnresolvedPlaces, []guidance.PythonReferencePlaces{place}) {
+		t.Fatal("failed stage lost its published Python place or count")
+	}
+	if len(parent.Facts.Feedback) != 0 || parent.Facts.Confine.Applied || parent.Facts.ProviderErrorCode != "" {
+		t.Fatal("failed stage propagated successful-stage or whole-program facts")
 	}
 }
 

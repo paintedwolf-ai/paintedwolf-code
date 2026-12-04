@@ -1,13 +1,13 @@
 ---
 description: >-
   Creating, listing, or using a credential, API key, token, or password
-  through managed secret references, including a secret a human supplies.
+  through managed secret variables and references, including a secret a human supplies.
 slot: conduct
 order: 20
-attaches: [secret_generate, secret_list, secret_revoke]
+attaches: [secret_generate, secret_list, secret_revoke, command, verify, ask_user]
 hosts: [coordinator, worker]
 ---
 ### Managed secrets
 
-Prefer existing sign-in.{% if agent_has_skill_use_secrets_without_reading_them %} Read `use-secrets-without-reading-them` before handling credentials.{% endif %} {% if profile_has_secret_generate %}For new random material use `secret_generate`; reuse{% else %}Reuse{% endif %} existing `{% verbatim %}{{paintedwolf-secret:…}}{% endverbatim %}` references unchanged in consumer string arguments (env/stdin, HTTP header/body) — the host resolves them privately at execution, never in project files or model requests. Default to chat scope; revoke disposable test references afterward.{% if can_ask_user_secret %} Request human secrets via `ask_user` (`response_type: secret`, value-free metadata), never as text or choices.{% endif %}
-{% if runner_secret_use_tools %}When setting up a service, pass `secret_use.services` with only its needed HTTP origins alongside the reference on {% for tool in runner_secret_use_tools %}{% if not forloop.First %}{% if forloop.Last %} or {% else %}, {% endif %}{% endif %}`{{ tool }}`{% endfor %}, and reuse both on subsequent calls.{% endif %}
+Prefer existing sign-in.{% if agent_has_skill_use_secrets_without_reading_them %} Read `use-secrets-without-reading-them` first.{% endif %} {% if profile_has_secret_generate %}For new random material use `secret_generate`{% if can_name_secret_variable %} (set `variable`, e.g. DB_PASSWORD){% endif %}. {% endif %}{% if runner_secret_variable_tools %}In {% for tool in runner_secret_variable_tools %}{% if not forloop.First %} and {% endif %}`{{ tool }}`{% endfor %} (no `env` field), expand secret vars whole as `"$NAME"` in credential sinks (auth/header/data flags{% if secret_process_env_admitted %}, `KEY="$NAME" ./program`{% endif %}). {% endif %}{% if profile_has_terminal_open %}In `terminal_open`, pass `{% verbatim %}{{paintedwolf-secret:…}}{% endverbatim %}` in `env` (never $NAME in argv); {% else %}In argument tools, {% endif %}pass `{% verbatim %}{{paintedwolf-secret:…}}{% endverbatim %}` unchanged. Host resolves privately; use chat scope and revoke test secrets.{% if can_ask_user_secret %} Ask humans via `ask_user` (`response_type: secret`{% if can_name_secret_variable %}, optional `secret.variable`{% endif %}), never text.{% endif %}
+{% if runner_secret_use_tools %}For process-to-service handoff, pass `secret_use.services` with HTTP origins only (e.g. `http://127.0.0.1:8080`) on {% for tool in runner_secret_use_tools %}{% if not forloop.First %}{% if forloop.Last %} or {% else %}, {% endif %}{% endif %}`{{ tool }}`{% endfor %}.{% endif %}

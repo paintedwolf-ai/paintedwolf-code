@@ -94,6 +94,7 @@ export function ManagedSecretsPanel(props: Props) {
   const [busy, setBusy] = createSignal(false);
   const [pending, setPending] = createSignal<"promote" | "hold">();
   const [copied, setCopied] = createSignal(false);
+  const [variableCopied, setVariableCopied] = createSignal(false);
   const [page, setPage] = createSignal(0);
   const [filter, setFilter] = createSignal<SecretFilter>(DEFAULT_SECRET_FILTER);
   const [error, setError] = createSignal<AppNotice>();
@@ -116,6 +117,7 @@ export function ManagedSecretsPanel(props: Props) {
   let usesRequest = 0;
   let revealRequest = 0;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let variableCopiedTimer: ReturnType<typeof setTimeout> | undefined;
   let revealTimer: ReturnType<typeof setInterval> | undefined;
 
   const clearRevealTimer = () => {
@@ -152,6 +154,7 @@ export function ManagedSecretsPanel(props: Props) {
   onCleanup(() => {
     alive = false;
     clearTimeout(copiedTimer);
+    clearTimeout(variableCopiedTimer);
     hideReveal();
     if (typeof window !== "undefined") {
       window.removeEventListener("blur", hideOnBlur);
@@ -254,6 +257,7 @@ export function ManagedSecretsPanel(props: Props) {
       return;
     }
     setCopied(false);
+    setVariableCopied(false);
     hideReveal();
     setNote(undefined);
     setError(undefined);
@@ -288,6 +292,17 @@ export function ManagedSecretsPanel(props: Props) {
     clearTimeout(copiedTimer);
     copiedTimer = setTimeout(() => {
       if (alive) setCopied(false);
+    }, COPIED_MS);
+  };
+
+  const copyVariable = (secret: ManagedSecret) => {
+    const variable = secret.variable?.trim();
+    if (!variable) return;
+    void copyTextToClipboard(variable);
+    setVariableCopied(true);
+    clearTimeout(variableCopiedTimer);
+    variableCopiedTimer = setTimeout(() => {
+      if (alive) setVariableCopied(false);
     }, COPIED_MS);
   };
 
@@ -426,6 +441,7 @@ export function ManagedSecretsPanel(props: Props) {
 
   const addSecret = async (draft: {
     name: string;
+    variable?: string;
     purpose: string;
     value: string;
     agentUseEndsAt: string;
@@ -434,9 +450,11 @@ export function ManagedSecretsPanel(props: Props) {
     setError(undefined);
     setNote(undefined);
     try {
+      const chosenVariable = draft.variable?.trim();
       const created = await props.client.createProjectManagedSecret(props.projectId, {
         operation_id: crypto.randomUUID(),
         name: draft.name.trim(),
+        ...(chosenVariable ? { variable: chosenVariable } : {}),
         purpose: draft.purpose.trim(),
         secret_value: draft.value,
         ...(draft.agentUseEndsAt
@@ -750,6 +768,9 @@ export function ManagedSecretsPanel(props: Props) {
               fallback={
                 <ManagedSecretAddForm
                   busy={busy()}
+                  existingVariables={items()
+                    .filter((s) => s.scope === "project" && Boolean(s.variable))
+                    .map((s) => s.variable as string)}
                   onCancel={closeDetail}
                   onSubmit={(draft) => void addSecret(draft)}
                 />
@@ -764,6 +785,7 @@ export function ManagedSecretsPanel(props: Props) {
                       secretId={id}
                       mode={mode()}
                       copied={copied()}
+                      variableCopied={variableCopied()}
                       busy={busy()}
                       revealBusy={revealBusy()}
                       revealedValue={
@@ -779,6 +801,7 @@ export function ManagedSecretsPanel(props: Props) {
                       }}
                       form={detailForm(secret, id)}
                       onCopyReference={() => copyReference(secret)}
+                      onCopyVariable={() => copyVariable(secret)}
                       onReveal={() => void reveal(secret, id)}
                       onHideReveal={hideReveal}
                       onCopyValue={copyRevealedValue}

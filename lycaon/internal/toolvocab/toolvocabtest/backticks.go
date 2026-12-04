@@ -548,6 +548,9 @@ func (v *BacktickVocab) matchesDeclaredCode(code string) bool {
 }
 
 func isExplicitSyntaxLiteral(s string) bool {
+	if s == `os.environ["NAME"]` {
+		return true
+	}
 	if strings.HasPrefix(s, "{{paintedwolf-secret:") && strings.HasSuffix(s, "}}") {
 		return true
 	}

@@ -38,6 +38,7 @@ func (m *Service) PolicyDependencies() toolpolicy.EngineDeps {
 	}
 	return toolpolicy.EngineDeps{
 		ToolLister:       m.toolLister,
+		PythonSource:     m.PythonSource,
 		Rules:            m.rules,
 		Workflows:        m.policyWorkflows(),
 		Postures:         posturesFn,

@@ -88,6 +88,10 @@ func (r *expansionRun) resolveParameterValue(part commandsurface.ParameterPart) 
 	if part.Index != nil {
 		index, err := r.arithmeticValue(r.ctx, part.Index)
 		if err != nil {
+			var expErr *ExpansionError
+			if errors.As(err, &expErr) && expErr.Code == codeSecretValueOpaque {
+				expErr.OpaqueOperation = "subscript"
+			}
 			return "", err
 		}
 		if index < 0 {

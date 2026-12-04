@@ -35774,6 +35774,10 @@ components:
           description: True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it.
         name:
           type: string
+        variable:
+          type: string
+          maxLength: 64
+          description: Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars.
         purpose:
           type: string
         scope:
@@ -36505,6 +36509,10 @@ components:
           type: string
           minLength: 1
           maxLength: 80
+        variable:
+          type: string
+          pattern: ^[A-Za-z_][A-Za-z0-9_]{0,63}$
+          description: Optional shell variable name. When omitted, derived deterministically from `name`.
         purpose:
           type: string
           minLength: 1

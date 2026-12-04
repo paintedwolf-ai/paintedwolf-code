@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,6 +35,7 @@ const (
 
 // WorkerState captures one worker agent state across posture, branch, roots, and parent mode.
 type WorkerState struct {
+	PythonHost               PythonHost
 	ID                       string
 	AgentID                  string
 	ToolProfile              string
@@ -370,8 +372,11 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 		agent.ID, seed.Posture, bv, rootCount, seed.SecondaryRootGit, seed.Loading, seed.ParentSessionMode, seed.ParentUpgradedAskToAgent,
 		overlay.ID, seed.WebSearch, seed.Vision, seed.CommandExternalHidden, seed.ApprovalPosture, seed.TempState,
 	)
+	pythonHost := installedPythonProject(rootCount)
+	pythonHost.Source = toolcontract.PythonSource{Worker: true, OnBranch: onBranch, ReadOnly: parentAsk || !mutCapable}
 	return WorkerState{
-		ID: id, AgentID: agent.ID, ToolProfile: agent.ToolProfile, ExecMode: agent.ExecMode,
+		PythonHost: pythonHost,
+		ID:         id, AgentID: agent.ID, ToolProfile: agent.ToolProfile, ExecMode: agent.ExecMode,
 		Posture: seed.Posture, BranchView: bv, RootCount: rootCount, SecondaryRootGit: seed.SecondaryRootGit,
 		Loading: seed.Loading, ParentSessionMode: seed.ParentSessionMode, ParentUpgradedAskToAgent: seed.ParentUpgradedAskToAgent,
 		WebSearch: seed.WebSearch, Vision: seed.Vision, CommandExternalHidden: seed.CommandExternalHidden,

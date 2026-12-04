@@ -6,11 +6,11 @@ description: >-
 schema:
   type: object
   properties:
-    secret_use: {type: object, additionalProperties: false, required: [services], description: "Origins for `{{paintedwolf-secret:…}}`.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: Origin URLs., items: {type: string, maxLength: 1024}}}}
-    command: {type: string, description: "One program's argv; no `&&`, `||` or `;`."}
+    secret_use: {type: object, additionalProperties: false, required: [services], description: "Handoff.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
+    command: {type: string, description: "One program's argv (no shell, `&&`, `||`, `;`, or `$NAME`)."}
     cwd: {type: string, description: "Session folder path, `@label/...`, or `@scratch/...`; empty = session folder, then the terminal tracks its own directory."}
     winsize: {type: object, additionalProperties: false, required: [cols, rows], description: Dimensions; default 80x24., properties: {cols: {type: integer, minimum: 1, maximum: 240, description: Columns.}, rows: {type: integer, minimum: 1, maximum: 120, description: Rows.}}}
-    env: {type: object, additionalProperties: {type: string}, description: Inline env (sanitized).}
+    env: {type: object, additionalProperties: {type: string}, description: "Inline env; pass `{{paintedwolf-secret:…}}` here, not `$NAME` in command."}
     observe: {type: string, enum: [ack, delta, screen], default: screen, description: "Return ack, one output delta, or the settled screen."}
     socks_proxy: {type: boolean, description: SOCKS5h proxy.}
     capability_request:

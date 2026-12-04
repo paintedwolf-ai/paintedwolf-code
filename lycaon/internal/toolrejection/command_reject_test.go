@@ -33,8 +33,25 @@ func TestHTTPBodyRefusalRequiresValidatorProvenance(t *testing.T) {
 	}
 	for _, invalid := range []any{nil, 19, ""} {
 		typed.Data["reason"] = invalid
-		if _, ok := typed.HTTPFacts(); ok {
-			t.Fatal("malformed trusted body reason was admitted")
+		if facts, ok := typed.HTTPFacts(); !ok || facts.BodyReason != "request body exceeds 16 bytes" {
+			t.Fatal("generic feedback details changed the typed body reason")
+		}
+	}
+}
+
+func TestHTTPRefusalFactsComeFromNativeConstructors(t *testing.T) {
+	port := RefuseLoopbackPort(4123, "http://localhost")
+	port.Data["port"] = uint16(42)
+	header := RefuseControlledHeader("Upgrade")
+	header.Data["controlled_header"] = "changed"
+	pf, ok := port.HTTPFacts()
+	hf, valid := header.HTTPFacts()
+	if !ok || !valid || pf.Port != 4123 || hf.ControlledHeader != "Upgrade" {
+		t.Fatal("public details changed a native refusal fact")
+	}
+	for _, r := range []*ToolReject{{Code: port.Code, Data: port.Data}, {Code: header.Code, Data: header.Data}} {
+		if _, valid := r.HTTPFacts(); valid {
+			t.Fatal("generic details supplied native provenance")
 		}
 	}
 }

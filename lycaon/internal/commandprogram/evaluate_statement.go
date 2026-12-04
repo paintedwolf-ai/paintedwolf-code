@@ -420,6 +420,9 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 	if prevented || err != nil {
 		return signal{}, err
 	}
+	if containsSecretReferenceToken(subject) {
+		return signal{}, f.expansionRefusal(s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
+	}
 	patterns := f.predicates().Patterns
 	if patterns == nil {
 		return signal{}, f.refuse(s.SyntaxLocation, "COMMAND_SYNTAX_UNSUPPORTED", "a predicate pattern owner for case", nil)
