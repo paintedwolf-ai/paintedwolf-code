@@ -131,8 +131,8 @@ nothing carries to the next program, which starts in the session's folder
 (the primary root unless the session was reassigned).
 
 Real absolute paths are first-class. `pwd`, `$PWD` and `$OLDPWD` hold native
-absolute paths, and `cd` moves between attached folders by absolute path or
-`@label`, so `cd /abs/web && go test ./...` works as it would in a shell. `cd`
+absolute paths, and `cd` moves by relative or absolute path, so
+`cd /abs/web && go test ./...` works as it would in a shell. `cd`
 is logical by default: `..` applies to the directory text, as POSIX `cd -L`
 does, and `cd -P` and `pwd -P` follow the physical directory. `cd -` returns to
 `$OLDPWD`. Relative operands, redirect targets and an external program's
@@ -140,19 +140,22 @@ launch directory all resolve from the statement's current directory. A missing
 or non-directory `cd` target fails in the shell's own words with status 1; a
 path outside every folder is a host refusal.
 
-`@label/...`, `@scratch/...` and the saved output address `@output/...` are
-conveniences. Unquoted at the start of a word or assignment value, the prefix
-expands to the folder's absolute path in every argv, including an external
-program's; quoted, it stays literal. A label no folder carries stays literal too,
-so `npm install @types/node` reaches npm unchanged. Native path operands keep
-remaining relative names literal as well. Neither the
-expansion nor `native_path` grants anything: the operation or launch that uses
-the path checks authority exactly as for the absolute spelling, so a relative
-operand that leaves its folder (`../notes.txt`) reaches the same decision as
-its absolute form. `native_path -- PATH ...` stays available for explicit
-conversion of a computed path, including a host spill reference such as
-`tool-output/<hash>.txt`. A child process cannot open a converted spill; quote
-the substitution for native readers and pipe those into the child.
+Command source does not expand `@` addresses. Words starting with `@` reach
+external programs, native utilities, assignments, redirect targets and `cd`
+byte for byte, so `npm install @acme/ui`, `curl -d @data/body.json`, and
+`curl -d @output/result.json` keep their literal operands regardless of
+attached folder labels. The retired `v1.0.2` unquoted `@scratch` / `@scratch/<path>`
+command operand refuses before execution with `COMMAND_SCRATCH_OPERAND_RETIRED`
+and names `"$scratch"` or `"$scratch"/<path>` as its successor; quoted
+`"@scratch/..."` stays literal. `@label/...`, `@scratch/...` and `@output/...`
+continue to resolve in structured callable-tool path fields and `cwd`.
+`native_path -- PATH ...` stays available for explicit conversion of an operand
+it is given, including a host spill reference such as `tool-output/<hash>.txt`.
+Neither `native_path` nor any path resolution grants authority: the operation or
+launch that uses the path checks authority exactly as for the absolute spelling,
+so a relative operand that leaves its folder (`../notes.txt`) reaches the same
+decision as its absolute form. A child process cannot open a converted spill;
+quote the substitution for native readers and pipe those into the child.
 
 Native absolute operands retain their OS component order, including symlinks
 followed by `..`; the confined descriptor walk checks the actual reached
