@@ -98,7 +98,7 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 
 	t.Run("A13_outcomes_in_staged_guest", func(t *testing.T) {
 		ws := t.TempDir()
-		tc := workspaceTC(sessionID, "default", "chat", ws)
+		tc := workspaceTC(sessionID, "implement", "", ws)
 
 		// 1. Exit 0
 		_, _, desc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
@@ -122,12 +122,12 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 			t.Fatalf("A13 exception = status=%q fact=%+v", desc.Status, resFact)
 		}
 
-		// 3. Host stop (timeout_ms)
+		// 3. Host stop (mutation attempted on read-only worker profile)
+		roTC := workspaceTC(sessionID, "worker_readonly", "implement_investigate", ws)
 		_, _, desc, err = runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
-			"purpose":    "Check host stop",
-			"code":       "import time\ntime.sleep(5)",
-			"timeout_ms": 150,
-		}, tc)
+			"purpose": "Check host stop",
+			"code":    "open('blocked.txt', 'w').write('nope')",
+		}, roTC)
 		testutil.FailErr(t, "A13 host stop", err)
 		resFact, ok = factOfKind(desc.Facts, api.ActionFactResult)
 		stopFact, hasStop := factOfKind(desc.Facts, api.ActionFactStoppedBy)
@@ -175,7 +175,7 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 	t.Run("A14_distinct_landed_files_and_failed_script_with_changes", func(t *testing.T) {
 		ws := t.TempDir()
 		testutil.FailErr(t, "seed move src", os.WriteFile(filepath.Join(ws, "src.txt"), []byte("hello\n"), 0o644))
-		tc := workspaceTC(sessionID, "default", "chat", ws)
+		tc := workspaceTC(sessionID, "implement", "", ws)
 
 		// Failed script that changes 2 files then exits 1.
 		_, _, desc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
@@ -215,7 +215,7 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 				},
 			},
 		}
-		tc := workspaceTC(sessionID, "default", "chat", ws)
+		tc := workspaceTC(sessionID, "implement", "", ws)
 		tc.Source.EditorDocuments = editor
 
 		code := "open('disk.txt','w').write('disk-after\\n')\n" +
@@ -275,7 +275,7 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 		}
 		// Advance editor revision concurrently right after the script reads it by
 		// wrapping ApplyAgentEdit via a conflicting revision bump before settle.
-		tc := workspaceTC(sessionID, "default", "chat", ws)
+		tc := workspaceTC(sessionID, "implement", "", ws)
 		tc.Source.EditorDocuments = &bumpingConflictEditor{inner: editor, key: "root-main:conflict.txt"}
 
 		_, out, desc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
@@ -303,7 +303,7 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 			testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(ws, name), []byte(strings.Repeat("line\n", 10)), 0o644))
 		}
 		testutil.FailErr(t, "seed unread.txt", os.WriteFile(filepath.Join(ws, "unread.txt"), []byte("never read\n"), 0o644))
-		tc := workspaceTC(sessionID, "default", "chat", ws)
+		tc := workspaceTC(sessionID, "implement", "", ws)
 
 		code := "import json\n" +
 			"for i in range(20):\n" +
