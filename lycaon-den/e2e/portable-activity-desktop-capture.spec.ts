@@ -64,7 +64,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
     });
   });
 
-  // 1. Running state: Python call visible while running in both quiet and verbose chat (A12).
+  // 1. Running state: compound command + two Python calls visible while running (A12).
   await apiSeedSessionTranscript(request, session, transcriptMessages([
     {
       id: assistantId,
@@ -72,6 +72,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
       content: "",
       ord: 1,
       tool_calls: [
+        { id: cmdCallId, name: "command", args: { command: "swift test --filter Renderer && docker build ." } },
         {
           id: pyOkCallId,
           name: "python",
@@ -80,6 +81,19 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
             label: "Update the renderer",
             status: "running",
             ran: { text: "open('src/renderer.go','w').write('ok')", noun: "command" },
+            facts: [],
+            row: [],
+            links: [],
+          },
+        },
+        {
+          id: pyFailCallId,
+          name: "python",
+          args: { purpose: "Check invoice pagination", code: "raise SystemExit(1)" },
+          action: {
+            label: "Check invoice pagination",
+            status: "running",
+            ran: { text: "raise SystemExit(1)", noun: "command" },
             facts: [],
             row: [],
             links: [],
@@ -148,18 +162,6 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   await page.route("**/program-receipts/**", (route) => route.fulfill({ json: { program, executions: [], nodes: [], executions_omitted: 0, nodes_omitted: 0 } }));
 
   await apiSeedSessionTranscript(request, session, transcriptMessages([
-    {
-      id: assistantId,
-      role: "assistant",
-      content: "",
-      ord: 1,
-      tool_calls: [
-        { id: cmdCallId, name: "command", args: { command: "swift test --filter Renderer && docker build ." } },
-        { id: pyOkCallId, name: "python", args: { purpose: "Update the renderer", code: "open('src/renderer.go','w').write('ok')" } },
-        { id: pyFailCallId, name: "python", args: { purpose: "Check invoice pagination", code: "raise SystemExit(1)" } },
-      ],
-      created_at: "2026-12-03T12:00:00Z",
-    },
     {
       id: crypto.randomUUID(),
       role: "tool",
