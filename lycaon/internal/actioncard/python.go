@@ -10,7 +10,10 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-const pythonTitleMaxGraphemes = 72
+const (
+	pythonTitleMaxGraphemes = 72
+	pythonTitleMaxBytes     = 256
+)
 
 func init() {
 	register(pythonResult, "python")
@@ -26,17 +29,18 @@ func PythonTitle(args map[string]any, purposeRedacted bool) string {
 		}
 	}
 	if cleaned := BoundPythonTitleValue(stringArg(args, "script")); cleaned != "" {
-		return cutGraphemes("Run "+cleaned, pythonTitleMaxGraphemes)
+		return boundGraphemes("Run "+cleaned, pythonTitleMaxGraphemes, pythonTitleMaxBytes)
 	}
 	if cleaned := BoundPythonTitleValue(stringArg(args, "module")); cleaned != "" {
-		return cutGraphemes("Run module "+cleaned, pythonTitleMaxGraphemes)
+		return boundGraphemes("Run module "+cleaned, pythonTitleMaxGraphemes, pythonTitleMaxBytes)
 	}
 	return "Run Python"
 }
 
 // BoundPythonTitleValue returns the bounded plain-text display projection of a
 // screened Python title-bearing argument (purpose, script, or module), or "" if
-// it is blank, control-only, or contains a host redaction marker.
+// it is blank, control-only, contains a host redaction marker, or its first
+// grapheme cluster exceeds the byte budget.
 func BoundPythonTitleValue(raw string) string {
 	if raw == "" || strings.Contains(raw, secretmatch.RedactedMarker) {
 		return ""
@@ -45,7 +49,7 @@ func BoundPythonTitleValue(raw string) string {
 	if cleaned == "" {
 		return ""
 	}
-	return cutGraphemes(cleaned, pythonTitleMaxGraphemes)
+	return boundGraphemes(cleaned, pythonTitleMaxGraphemes, pythonTitleMaxBytes)
 }
 
 func stringArg(args map[string]any, key string) string {
@@ -89,8 +93,8 @@ func isBidiControl(r rune) bool {
 	}
 }
 
-func cutGraphemes(s string, limit int) string {
-	if limit <= 0 || s == "" {
+func boundGraphemes(s string, maxGraphemes, maxBytes int) string {
+	if maxGraphemes <= 0 || maxBytes <= 0 || s == "" {
 		return ""
 	}
 	rest := s
@@ -99,12 +103,11 @@ func cutGraphemes(s string, limit int) string {
 	cutAt := 0
 	for len(rest) > 0 {
 		cluster, next, _, nextState := uniseg.FirstGraphemeClusterInString(rest, state)
-		count++
-		if count <= limit {
-			cutAt += len(cluster)
-		} else {
+		if count >= maxGraphemes || cutAt+len(cluster) > maxBytes {
 			return strings.TrimRight(s[:cutAt], " ")
 		}
+		cutAt += len(cluster)
+		count++
 		rest, state = next, nextState
 	}
 	return s

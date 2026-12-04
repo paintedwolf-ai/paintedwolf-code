@@ -223,4 +223,55 @@ func TestPythonOversizedPurposeIsBoundedAndRespectsLateRedaction(t *testing.T) {
 			t.Fatalf("settled label with late redaction = %q, want %q", got, "Run invoices.py")
 		}
 	})
+
+	t.Run("single grapheme cluster with thousands of combining marks falls back and stays within InlineArgumentsBytes", func(t *testing.T) {
+		zalgo := "a" + strings.Repeat("\u0301", 5000) // 1 grapheme cluster, > 10 KB
+		args := map[string]any{
+			"code":    "print(1)",
+			"purpose": zalgo,
+		}
+		asst := api.Message{
+			ID:        "m-asst-zalgo",
+			Role:      api.MessageRoleAssistant,
+			ToolCalls: []api.ToolCall{{ID: "call-zalgo", Name: "python", Args: args}},
+		}
+		res := api.Message{
+			ID:   "m-res-zalgo",
+			Role: api.MessageRoleTool,
+			ToolResult: &api.ToolResult{
+				ToolCallID: "call-zalgo",
+				Tool:       "python",
+				ToolArgs:   args,
+				Content:    `{"exit_code":0}`,
+			},
+		}
+
+		running := TranscriptMessage(asst)
+		call := running.ToolCalls[0]
+		if call.ArgsRef == nil {
+			t.Fatal("expected ArgsRef for oversized combining-mark purpose")
+		}
+		if call.Action.Label != "Run Python" {
+			t.Fatalf("zalgo purpose running label = %q, want %q", call.Action.Label, "Run Python")
+		}
+		if _, kept := call.Args["purpose"]; kept {
+			t.Fatal("oversized single-cluster purpose must not be kept in inline preview")
+		}
+		previewBytes, err := json.Marshal(call.Args)
+		if err != nil {
+			t.Fatalf("marshal preview: %v", err)
+		}
+		if len(previewBytes) > InlineArgumentsBytes {
+			t.Fatalf("preview exceeded InlineArgumentsBytes: %d > %d", len(previewBytes), InlineArgumentsBytes)
+		}
+
+		settled := TranscriptMessage(res)
+		if settled.ToolResult.Action.Label != "Run Python" {
+			t.Fatalf("zalgo purpose settled label = %q, want %q", settled.ToolResult.Action.Label, "Run Python")
+		}
+		retained, _, err := RetainedContent(asst, "tool_args", "call-zalgo")
+		if err != nil || len(retained) <= InlineArgumentsBytes {
+			t.Fatalf("RetainedContent lost original arguments: len=%d err=%v", len(retained), err)
+		}
+	})
 }

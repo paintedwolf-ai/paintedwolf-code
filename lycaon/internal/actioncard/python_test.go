@@ -57,6 +57,33 @@ func TestPythonTitleSanitizationAndFallbacks(t *testing.T) {
 		}
 	})
 
+	t.Run("enforces byte budget without splitting grapheme clusters and falls back when first cluster exceeds budget", func(t *testing.T) {
+		// Single grapheme cluster with 5,000 combining marks (> 10 KB) must fall back cleanly.
+		zalgo := "a" + strings.Repeat("\u0301", 5000)
+		if got := BoundPythonTitleValue(zalgo); got != "" {
+			t.Fatalf("oversized single cluster returned %d bytes, want empty", len(got))
+		}
+		if got := PythonTitle(map[string]any{"script": "report.py", "purpose": zalgo}, false); got != "Run report.py" {
+			t.Fatalf("oversized single-cluster purpose = %q, want %q", got, "Run report.py")
+		}
+
+		// Multi-cluster string of 25-byte ZWJ emoji (20 clusters = 500 bytes, < 72 graphemes):
+		// must stop before the cluster that would exceed pythonTitleMaxBytes (256) without splitting.
+		emoji := "👨‍👩‍👧‍👦" // 25 bytes in UTF-8
+		multi := strings.Repeat(emoji, 20)
+		got := PythonTitle(map[string]any{"code": "x", "purpose": multi}, false)
+		if len(got) > pythonTitleMaxBytes {
+			t.Fatalf("multi-cluster title len = %d bytes, exceeds %d", len(got), pythonTitleMaxBytes)
+		}
+		wantClusters := pythonTitleMaxBytes / len(emoji)
+		if n := uniseg.GraphemeClusterCount(got); n != wantClusters {
+			t.Fatalf("multi-cluster title count = %d, want %d", n, wantClusters)
+		}
+		if got != strings.Repeat(emoji, wantClusters) {
+			t.Fatalf("multi-cluster title split a grapheme cluster: %q", got)
+		}
+	})
+
 	t.Run("fallbacks for blank, control-only, missing, and redacted purposes", func(t *testing.T) {
 		cases := []struct {
 			name     string
