@@ -140,19 +140,19 @@ func TestRenderCommandOutputOmittedPairedWitnesses(t *testing.T) {
 	})
 	withoutCommand := promptstest.StockToolReach(t, "recall")
 
-	pos, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", "@output/prog.stdout", 251, 400, 5000, 200000, true)
+	pos, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", "$output/prog.stdout", 251, 400, 5000, 200000, true)
 	testutil.FailErr(t, "render with sed admitted", err)
-	if !strings.Contains(pos, "(sed -n '251,400p' @output/prog.stdout)") {
+	if !strings.Contains(pos, `(sed -n '251,400p' "$output/prog.stdout")`) {
 		t.Fatalf("positive witness missing sed command hint: %q", pos)
 	}
 
-	quotedPath := "@output/my file's.stdout"
+	quotedPath := "$output/my file's.stdout"
 	quotedOut, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true)
 	testutil.FailErr(t, "render quoted path", err)
 	if !strings.Contains(quotedOut, quotedPath) {
 		t.Fatalf("quoted witness lost raw saved path: %q", quotedOut)
 	}
-	if !strings.Contains(quotedOut, `(sed -n '251,400p' @output/'my file'\''s.stdout')`) {
+	if !strings.Contains(quotedOut, `(sed -n '251,400p' "$output/my file's.stdout")`) {
 		t.Fatalf("quoted witness did not safely quote command operand: %q", quotedOut)
 	}
 
