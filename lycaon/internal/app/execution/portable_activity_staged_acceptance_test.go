@@ -15,26 +15,29 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/sessionstore"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func openStagedReceiptDB(t *testing.T, sessionID string) (string, *db.Store, *pythonevidence.SQLReceiptStore) {
+func openStagedReceiptDB(t *testing.T) (string, string, *db.Store, *pythonevidence.SQLReceiptStore) {
 	t.Helper()
+	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "portable-activity.db")
 	conn, err := db.Open(dbPath)
 	testutil.FailErr(t, "open receipt db", err)
-	now := time.Now().UTC().Format(time.RFC3339)
-	_, err = conn.ExecContext(
-		context.Background(),
-		`INSERT INTO sessions (id, title, agent, workspace_root, created_at, updated_at) VALUES (?, 'staged', 'default', ?, ?, ?)`,
-		sessionID, t.TempDir(), now, now,
-	)
-	testutil.FailErr(t, "seed session row", err)
-	return dbPath, conn, pythonevidence.NewSQLReceiptStore(conn)
+	projects := project.NewSQLRegistry(conn)
+	p, err := projecttest.CreateWithRoot(ctx, projects, t.TempDir())
+	testutil.FailErr(t, "create project", err)
+	repos := sessionstore.NewSQL(conn)
+	sess, err := repos.Sessions.CreateWithStatus(ctx, api.CreateSessionRequest{ProjectID: p.ID}, p.ID, api.SessionStatusIdle)
+	testutil.FailErr(t, "create session", err)
+	return dbPath, sess.ID, conn, pythonevidence.NewSQLReceiptStore(conn)
 }
 
 func runRegisteredPythonWithOut(
@@ -85,8 +88,7 @@ func factOfKind(facts []api.ActionFact, kind api.ActionFactKind) (api.ActionFact
 func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 	rt, _ := buildInstalledExecutionRuntime(t)
 	ctx := context.Background()
-	sessionID := "00000000-0000-4000-8000-00000000a001"
-	dbPath, conn, store := openStagedReceiptDB(t, sessionID)
+	dbPath, sessionID, conn, store := openStagedReceiptDB(t)
 	rt.Host.Commands.PortablePython().SetReceiptStore(store)
 	defer func() {
 		if conn != nil {
