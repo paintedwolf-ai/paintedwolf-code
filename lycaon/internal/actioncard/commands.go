@@ -40,9 +40,9 @@ func commandResult(result api.ToolResult) Parts {
 func programParts(parts Parts, program api.CommandProgramReceipt) Parts {
 	switch program.State {
 	case "completed":
-		parts.Facts = append(parts.Facts, exitFact(exitOutcome(program.StatusCode), program.StatusCode))
+		parts.Facts = append(parts.Facts, completedResultFact(program.StatusCode))
 	case "failed":
-		parts.Facts = append(parts.Facts, exitFact("failed", program.StatusCode))
+		parts.Facts = append(parts.Facts, failedResultFact(program.StatusCode))
 	case "refused", "rejected":
 		parts.Facts = append(parts.Facts, resultFact("refused"))
 	case "interrupted":
@@ -82,10 +82,10 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 	}
 	switch activity.State {
 	case "completed":
-		facts = append(facts, exitFact(exitOutcome(activity.StatusCode), activity.StatusCode))
+		facts = append(facts, completedResultFact(activity.StatusCode))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
 	case "failed":
-		facts = append(facts, exitFact("failed", activity.StatusCode))
+		facts = append(facts, failedResultFact(activity.StatusCode))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
 	case "refused":
 		facts = append(facts, resultFact("refused"))
@@ -97,15 +97,18 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 		facts = append(facts, resultFact("interrupted"))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
 	}
+	if activity.ExecutionCount > 1 {
+		facts = append(facts, stepsFact(activity.ExecutionCount, activity.FailedCount, "executions"))
+		if activity.Repetitions > 1 {
+			descriptor.Row = append(descriptor.Row, api.ActionFactSteps)
+		}
+	}
 	// A program's timing is the activity's only when the activity is the whole program.
 	if len(program.Activities) == 1 {
 		if took, ok := tookFact(program.StartedAt, program.SettledAt); ok {
 			facts = append(facts, took)
 			descriptor.Row = append(descriptor.Row, api.ActionFactTook)
 		}
-	}
-	if activity.ExecutionCount > 1 {
-		facts = append(facts, stepsFact(activity.ExecutionCount, activity.FailedCount, "executions"))
 	}
 	if activity.JobHandle != "" {
 		state := "finished"
@@ -116,7 +119,7 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 		descriptor.Opener = &api.ActionOpener{Kind: "running", ProcessHandle: activity.JobHandle}
 	}
 	descriptor.Facts = ordered(facts)
-	descriptor.Row = commandObservationRow(descriptor.Row, descriptor.Facts)
+	descriptor.Row = commandObservationRow(shownRow(descriptor.Row, descriptor.Facts), descriptor.Facts)
 	if len(activity.ExecutionIDs) > 0 {
 		descriptor.Preview = &api.ActionPreview{Kind: "output", Receipts: []api.ActionReceiptScope{{ProgramID: program.ID, ActivityID: activity.ID}}}
 	}
@@ -170,11 +173,18 @@ func activityStatus(state string) string {
 	return statusDone
 }
 
-func exitOutcome(code *int) string {
-	if code != nil && *code != 0 {
-		return "failed"
+func completedResultFact(code *int) api.ActionFact {
+	if code != nil && *code == 0 {
+		return exitFact("passed", code)
 	}
-	return "passed"
+	return exitFact("completed", code)
+}
+
+func failedResultFact(code *int) api.ActionFact {
+	if code != nil && *code != 0 {
+		return exitFact("failed", code)
+	}
+	return resultFact("failed")
 }
 
 func rejectedOutcome(result api.ToolResult) string {
