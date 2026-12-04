@@ -3,12 +3,13 @@ package policyfacts
 import (
 	"cmp"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
 // Limit the published labels to the same scale as the 16 source delivery tags.
@@ -70,9 +71,5 @@ func boundPythonPlacePath(path string) string {
 	if len(path) <= limit {
 		return path
 	}
-	end := limit - len("…")
-	for !utf8.RuneStart(path[end]) {
-		end--
-	}
-	return path[:end] + "…"
+	return runeclamp.ClampBytes(path, limit-len(runeclamp.Marker))
 }

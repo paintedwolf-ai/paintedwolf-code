@@ -58,6 +58,8 @@ func TestPythonReferencePlaceScreenedLabelTie(t *testing.T) {
 func TestBoundPythonPlacePath(t *testing.T) {
 	multi := strings.Repeat("a", 92) + "界" + strings.Repeat("b", 5)
 	for _, tc := range []struct{ name, path, want string }{
+		{"one below byte bound", strings.Repeat("z", 95), strings.Repeat("z", 95)},
+		{"one above byte bound", strings.Repeat("z", 97), strings.Repeat("z", 93) + "…"},
 		{"exact byte bound", strings.Repeat("z", 96), strings.Repeat("z", 96)},
 		{"cut inside rune", multi, strings.Repeat("a", 92) + "…"},
 		{"quoted control bytes", strings.Repeat("\x01", 120), strings.Repeat("\x01", 93) + "…"},
