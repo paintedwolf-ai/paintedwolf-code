@@ -145,11 +145,15 @@ func TestRunProviderTasksSkipsEarlyCancelDuringHostAsk(t *testing.T) {
 
 func TestEgressGateSkipsWithoutAttribution(t *testing.T) {
 	asks := 0
-	confine.SetEgressResolver(func(context.Context, confine.EgressCommand, egressproxy.Endpoint, *confine.EgressDetectionCitation) bool {
+	release := confine.SetEgressResolver(func(context.Context, confine.EgressCommand, egressproxy.Endpoint, *confine.EgressDetectionCitation) bool {
 		asks++
 		return false
 	})
-	defer confine.SetEgressResolver(nil)
+	defer func() {
+		if err := release(t.Context()); err != nil {
+			t.Errorf("release egress resolver: %v", err)
+		}
+	}()
 	confine.SetEgressPosture(confine.PostureAsk)
 	defer confine.SetEgressPosture(confine.PostureObserve)
 
@@ -163,14 +167,18 @@ func TestEgressGateSkipsWithoutAttribution(t *testing.T) {
 
 func TestEgressGateRaisesUnderAttribution(t *testing.T) {
 	var asked atomic.Int32
-	confine.SetEgressResolver(func(_ context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
+	release := confine.SetEgressResolver(func(_ context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
 		asked.Add(1)
 		if cmd.SessionID != "sess-1" || ep.Host != "api.example.test" {
 			t.Fatalf("unexpected ask cmd=%+v host=%s", cmd, ep.Host)
 		}
 		return true
 	})
-	defer confine.SetEgressResolver(nil)
+	defer func() {
+		if err := release(t.Context()); err != nil {
+			t.Errorf("release egress resolver: %v", err)
+		}
+	}()
 	confine.SetEgressPosture(confine.PostureAsk)
 	defer confine.SetEgressPosture(confine.PostureObserve)
 
@@ -194,10 +202,14 @@ func TestEgressGateRaisesUnderAttribution(t *testing.T) {
 }
 
 func TestEgressGateDenialRecordsAndRejects(t *testing.T) {
-	confine.SetEgressResolver(func(context.Context, confine.EgressCommand, egressproxy.Endpoint, *confine.EgressDetectionCitation) bool {
+	release := confine.SetEgressResolver(func(context.Context, confine.EgressCommand, egressproxy.Endpoint, *confine.EgressDetectionCitation) bool {
 		return false
 	})
-	defer confine.SetEgressResolver(nil)
+	defer func() {
+		if err := release(t.Context()); err != nil {
+			t.Errorf("release egress resolver: %v", err)
+		}
+	}()
 	confine.SetEgressPosture(confine.PostureAsk)
 	defer confine.SetEgressPosture(confine.PostureObserve)
 

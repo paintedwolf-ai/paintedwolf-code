@@ -73,7 +73,7 @@ func assertHostResourceSocketBinding(t *testing.T, operation string) {
 	executor.Approvals.SetAuthzRecorder(recorder)
 	review := &resourceSocketReview{runtime: runtime}
 	executor.Approvals.SetCheckpointManager(ctx, review, resourceSocketGate{})
-	defer confine.SetEgressResolver(nil)
+	defer func() { confine.SetEgressResolver(nil) }()
 	tc := httpRequestSocketContext(t, root)
 	tc.Host.RealizationSockets = []string{path}
 	tc.Host.HostResources = []string{"fixture-service"}

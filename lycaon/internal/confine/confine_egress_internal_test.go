@@ -95,13 +95,12 @@ func TestBrokerRecordsEgressPerCommand(t *testing.T) {
 	b := newTestBroker()
 	b.tokens["tok"] = EgressCommand{SessionID: "s1"}
 	b.resolver = func(context.Context, EgressCommand, egressproxy.Endpoint, *EgressDetectionCitation) bool { return true }
-	SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	defer SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
 		if host == "blocked.test" {
 			return EgressRuleResult{Effect: EgressRuleDeny, Pattern: "blocked.test"}
 		}
 		return EgressRuleResult{}
-	})
-	defer SetEgressRuleEvaluator(nil)
+	})()
 
 	decideHTTPConnect(b, context.Background(), "tok", "github.com")   // auto-allow → recorded allowed
 	decideHTTPConnect(b, context.Background(), "tok", "github.com")   // duplicate → not re-recorded
@@ -251,14 +250,18 @@ func TestDecideAttributedHostAsksAndCaches(t *testing.T) {
 	defer SetEgressPosture(PostureObserve)
 	forgetEgressSessionOnCleanup(t, "web-sess")
 	asks := 0
-	SetEgressResolver(func(_ context.Context, cmd EgressCommand, ep egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
+	release := SetEgressResolver(func(_ context.Context, cmd EgressCommand, ep egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
 		asks++
 		if cmd.SessionID != "web-sess" || ep.Host != "provider.test" {
 			t.Fatalf("unexpected ask %+v %s", cmd, ep.Host)
 		}
 		return true
 	})
-	defer SetEgressResolver(nil)
+	defer func() {
+		if err := release(t.Context()); err != nil {
+			t.Errorf("release egress resolver: %v", err)
+		}
+	}()
 
 	cmd := EgressCommand{SessionID: "web-sess", ToolCallID: "tc"}
 	if !DecideAttributedHTTPRequest(context.Background(), cmd, "provider.test", "", "") {
@@ -294,7 +297,7 @@ func TestBrokerRuleEvaluatorSeparatesDenyAndAsk(t *testing.T) {
 		cited = cmd.UserRule
 		return true
 	}
-	SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	defer SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
 		switch host {
 		case "asked.test":
 			return EgressRuleResult{Effect: EgressRuleAsk, Pattern: "asked.test"}
@@ -303,8 +306,7 @@ func TestBrokerRuleEvaluatorSeparatesDenyAndAsk(t *testing.T) {
 		default:
 			return EgressRuleResult{}
 		}
-	})
-	defer SetEgressRuleEvaluator(nil)
+	})()
 
 	if !decideHTTPConnect(b, context.Background(), "tok", "asked.test") {
 		t.Fatal("an ask policy should proceed after approval")
@@ -601,11 +603,15 @@ func TestHTTPRequestVerdictIsScopedToThePort(t *testing.T) {
 	defer SetEgressPosture(PostureObserve)
 	forgetEgressSessionOnCleanup(t, "redirect-sess")
 	var asked []uint16
-	SetEgressResolver(func(_ context.Context, _ EgressCommand, ep egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
+	release := SetEgressResolver(func(_ context.Context, _ EgressCommand, ep egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
 		asked = append(asked, ep.Port)
 		return true
 	})
-	defer SetEgressResolver(nil)
+	defer func() {
+		if err := release(t.Context()); err != nil {
+			t.Errorf("release egress resolver: %v", err)
+		}
+	}()
 
 	cmd := EgressCommand{SessionID: "redirect-sess", ToolCallID: "tc-redirect"}
 	for _, hostport := range []string{"api.test:80", "api.test:8443", "api.test:80"} {

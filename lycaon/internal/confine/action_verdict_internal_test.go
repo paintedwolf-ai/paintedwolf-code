@@ -73,14 +73,18 @@ func TestAttributedEgressCurrentActionDoesNotCoverSiblingChild(t *testing.T) {
 	SetEgressPosture(PostureAsk)
 	defer SetEgressPosture(PostureObserve)
 	asks := 0
-	SetEgressResolver(func(_ context.Context, cmd EgressCommand, _ egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
+	release := SetEgressResolver(func(_ context.Context, cmd EgressCommand, _ egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
 		asks++
 		if cmd.ToolCallID != "actual-model-call" {
 			t.Fatal("lost initiating model call")
 		}
 		return true
 	})
-	defer SetEgressResolver(nil)
+	defer func() {
+		if err := release(t.Context()); err != nil {
+			t.Errorf("release egress resolver: %v", err)
+		}
+	}()
 	cmd := EgressCommand{SessionID: "child-session", ToolCallID: "actual-model-call", ActionID: "first-child"}
 	defer ForgetEgressAction(cmd.SessionID, cmd.ActionID)
 	first := DecideAttributedHTTPRequest(t.Context(), cmd, "fixture.invalid", "", "")

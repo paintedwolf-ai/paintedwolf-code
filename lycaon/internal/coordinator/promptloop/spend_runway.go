@@ -257,7 +257,8 @@ func (l *modelTurn) recordUsage(
 	if l.Deps.Cost == nil {
 		return nil
 	}
-	usage, source := modelcall.TokenUsage{}, cost.UsageFromProvider
+	var usage modelcall.TokenUsage
+	source := cost.UsageFromProvider
 	switch {
 	case completion != nil && completion.Usage.Reported():
 		usage = completion.Usage
