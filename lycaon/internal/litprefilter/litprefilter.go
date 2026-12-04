@@ -198,11 +198,11 @@ func containsFold(hay, needle []byte) bool {
 	if len(needle) == 0 {
 		return true
 	}
-	needleRunes := []rune(string(needle))
+	needleText := string(needle)
 	for start := 0; start < len(hay); {
 		cursor := start
 		matched := true
-		for _, want := range needleRunes {
+		for _, want := range needleText {
 			if cursor >= len(hay) {
 				matched = false
 				break

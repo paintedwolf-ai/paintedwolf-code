@@ -80,11 +80,16 @@ var canonicalFoldTable = sync.OnceValue(func() map[rune]rune {
 			parent[ra] = ra
 		}
 	}
-	// Every rune with a case relation lies in CaseRanges; SimpleFold orbits
-	// (ſ, K, Ω …) are made of runes that also carry a case mapping.
+	// SimpleFold also joins runes without upper, lower, or title mappings.
+	// CaseRanges only bounds the search for those directional mappings.
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if related := unicode.SimpleFold(r); related != r {
+			union(r, related)
+		}
+	}
 	for _, cr := range unicode.CaseRanges {
 		for r := rune(cr.Lo); r <= rune(cr.Hi); r++ {
-			for _, related := range [...]rune{unicode.SimpleFold(r), unicode.ToLower(r), unicode.ToUpper(r), unicode.ToTitle(r)} {
+			for _, related := range [...]rune{unicode.ToLower(r), unicode.ToUpper(r), unicode.ToTitle(r)} {
 				if related != r {
 					union(r, related)
 				}

@@ -10,7 +10,7 @@ if ! bash "$ROOT/scripts/repo-snapshot-lock.sh" holding; then
 fi
 # shellcheck source=artifact-paths.sh
 source "$(dirname "$0")/artifact-paths.sh"
-GOLANGCI_VERSION="v2.12.2"
+GOLANGCI_VERSION="v2.13.2"
 BIN_DIR="${PW_BIN_DIR}"
 GOLANGCI="${BIN_DIR}/golangci-lint"
 GO_DIR="${ROOT}/lycaon"
