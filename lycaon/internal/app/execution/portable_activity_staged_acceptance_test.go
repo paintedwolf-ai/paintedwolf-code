@@ -22,13 +22,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func openStagedReceiptDB(t *testing.T, sessionID string) (string, *db.DB, *pythonevidence.SQLReceiptStore) {
+func openStagedReceiptDB(t *testing.T, sessionID string) (string, *db.Store, *pythonevidence.SQLReceiptStore) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "portable-activity.db")
 	conn, err := db.Open(dbPath)
 	testutil.FailErr(t, "open receipt db", err)
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err = conn.Exec(
+	_, err = conn.ExecContext(
+		context.Background(),
 		`INSERT INTO sessions (id, title, agent, workspace_root, created_at, updated_at) VALUES (?, 'staged', 'default', ?, ?, ?)`,
 		sessionID, t.TempDir(), now, now,
 	)
@@ -61,8 +62,11 @@ func runRegisteredPythonWithOut(
 		CardFacts:       out.CardFacts,
 		PythonReceiptID: out.PythonReceiptID,
 	}
-	desc := actioncard.ForResult(tr, nil, false)
-	return resp, out, desc, nil
+	desc := actioncard.ForResult(tr, nil)
+	if desc == nil {
+		t.Fatal("expected non-nil ActionDescriptor for python ToolResult")
+	}
+	return resp, out, *desc, nil
 }
 
 func factOfKind(facts []api.ActionFact, kind api.ActionFactKind) (api.ActionFact, bool) {
@@ -210,7 +214,7 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 			},
 		}
 		tc := workspaceTC(sessionID, "default", "chat", ws)
-		tc.Effects.EditorDocuments = editor
+		tc.Source.EditorDocuments = editor
 
 		code := "open('disk.txt','w').write('disk-after\\n')\n" +
 			"cur = open('open.txt').read()\n" +
@@ -246,10 +250,10 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 		if out.PythonReceiptID == "" {
 			t.Fatal("A15 expected stored PythonReceiptID")
 		}
-		rec, found, err := store.GetPythonReceipt(ctx, sessionID, out.PythonReceiptID)
+		rec, _, err := store.LoadPythonReceipt(ctx, out.PythonReceiptID)
 		testutil.FailErr(t, "A15 load receipt", err)
-		if !found || len(rec.Changes) != 3 {
-			t.Fatalf("A15 receipt found=%v changes=%d (want 3)", found, len(rec.Changes))
+		if rec.SessionID != sessionID || len(rec.Changes) != 3 {
+			t.Fatalf("A15 receipt session=%q changes=%d (want 3)", rec.SessionID, len(rec.Changes))
 		}
 	})
 
@@ -270,7 +274,7 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 		// Advance editor revision concurrently right after the script reads it by
 		// wrapping ApplyAgentEdit via a conflicting revision bump before settle.
 		tc := workspaceTC(sessionID, "default", "chat", ws)
-		tc.Effects.EditorDocuments = &bumpingConflictEditor{inner: editor, key: "root-main:conflict.txt"}
+		tc.Source.EditorDocuments = &bumpingConflictEditor{inner: editor, key: "root-main:conflict.txt"}
 
 		_, out, desc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
 			"purpose": "Trigger editor conflict",
@@ -283,10 +287,10 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 		if changed, ok := factOfKind(desc.Facts, api.ActionFactChanged); ok && changed.Files != 0 {
 			t.Fatalf("A16 conflict counted changed files: %+v", changed)
 		}
-		rec, found, err := store.GetPythonReceipt(ctx, sessionID, out.PythonReceiptID)
+		rec, _, err := store.LoadPythonReceipt(ctx, out.PythonReceiptID)
 		testutil.FailErr(t, "A16 load receipt", err)
-		if !found || len(rec.Changes) != 0 || len(rec.Conflicts) != 1 {
-			t.Fatalf("A16 receipt found=%v changes=%d conflicts=%d", found, len(rec.Changes), len(rec.Conflicts))
+		if rec.SessionID != sessionID || len(rec.Changes) != 0 || len(rec.Conflicts) != 1 {
+			t.Fatalf("A16 receipt session=%q changes=%d conflicts=%d", rec.SessionID, len(rec.Changes), len(rec.Conflicts))
 		}
 	})
 
@@ -318,10 +322,10 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 		if out.PythonReceiptID == "" || len(desc.Links) == 0 {
 			t.Fatalf("A18 expected receipt link: receiptID=%q links=%+v", out.PythonReceiptID, desc.Links)
 		}
-		before, found, err := store.GetPythonReceipt(ctx, sessionID, out.PythonReceiptID)
+		before, beforeRev, err := store.LoadPythonReceipt(ctx, out.PythonReceiptID)
 		testutil.FailErr(t, "A18 load before restart", err)
-		if !found || len(before.Reads) != 20 || len(before.Changes) != 2 {
-			t.Fatalf("A18 before restart: found=%v reads=%d changes=%d", found, len(before.Reads), len(before.Changes))
+		if before.SessionID != sessionID || len(before.Reads) != 20 || len(before.Changes) != 2 {
+			t.Fatalf("A18 before restart: session=%q reads=%d changes=%d", before.SessionID, len(before.Reads), len(before.Changes))
 		}
 		// Close and reopen SQLite DB to verify restart durability.
 		testutil.FailErr(t, "close db", conn.Close())
@@ -329,10 +333,10 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 		reopened, err := db.Open(dbPath)
 		testutil.FailErr(t, "reopen db", err)
 		defer func() { _ = reopened.Close() }()
-		after, found, err := pythonevidence.NewSQLReceiptStore(reopened).GetPythonReceipt(ctx, sessionID, out.PythonReceiptID)
+		after, afterRev, err := pythonevidence.NewSQLReceiptStore(reopened).LoadPythonReceipt(ctx, out.PythonReceiptID)
 		testutil.FailErr(t, "A18 load after restart", err)
-		if !found || len(after.Reads) != 20 || len(after.Changes) != 2 || after.Revision != before.Revision {
-			t.Fatalf("A18 after restart: found=%v reads=%d changes=%d rev=%q want %q", found, len(after.Reads), len(after.Changes), after.Revision, before.Revision)
+		if after.SessionID != sessionID || len(after.Reads) != 20 || len(after.Changes) != 2 || afterRev != beforeRev {
+			t.Fatalf("A18 after restart: session=%q reads=%d changes=%d rev=%q want %q", after.SessionID, len(after.Reads), len(after.Changes), afterRev, beforeRev)
 		}
 	})
 }
