@@ -89,15 +89,22 @@ webE2e("An outside text edit opens the recorded file from chat", async ({ page, 
       const quoted = "'" + destination.replaceAll("'", "'\\''") + "'";
       const readCall = await driver.invoke("command", { command: `cat ${quoted}` });
       const checkpoints = `/v1/sessions/${sessionId}/checkpoints`;
-      const settleOutsideCommand = async (callId: string) => {
+      const settleOutsideCommand = async (callId: string, requiredReason: string) => {
         const approved = new Set<string>();
         await expect.poll(async () => {
           const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
           if (transcript.messages.some((message) => message.tool_result?.tool_call_id === callId)) return true;
           const response = await apiJson<CheckpointListResponse>(request, "GET", `${checkpoints}?kind=tool_approval`);
           for (const approval of response.checkpoints) {
-            const optionId = approval.tool_approval?.plan?.recommended_option_id;
-            if (approval.status !== "pending" || approved.has(approval.id) || approval.tool_approval?.tool_call_id !== callId || !optionId) continue;
+            const plan = approval.tool_approval?.plan;
+            const optionId = plan?.recommended_option_id;
+            if (
+              approval.status !== "pending" ||
+              approved.has(approval.id) ||
+              approval.tool_approval?.tool_call_id !== callId ||
+              !plan?.reasons.includes(requiredReason) ||
+              !optionId
+            ) continue;
             await apiJson(request, "POST", `${checkpoints}/${approval.id}`, {
               kind: "tool_approval", action: "approve", option_id: optionId,
             });
@@ -107,11 +114,11 @@ webE2e("An outside text edit opens the recorded file from chat", async ({ page, 
         }, { timeout: 30_000 }).toBe(true);
         await driver.completed(callId);
       };
-      await settleOutsideCommand(readCall);
+      await settleOutsideCommand(readCall, "outside_roots_read");
       const call = await driver.invoke("command", {
         command: `edit --path ${quoted} --old-string 'Original report' --new-string 'Updated report'`,
       });
-      await settleOutsideCommand(call);
+      await settleOutsideCommand(call, "outside_roots_write");
       expect(readFileSync(destination, "utf8")).toBe("Updated report\n");
       const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
       const message = transcript.messages.find((entry) => entry.tool_result?.tool_call_id === call);
