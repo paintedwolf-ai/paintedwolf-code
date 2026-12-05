@@ -1,4 +1,4 @@
-/** Native file-attachment picker for Linux Tauri (routes through desktop portal instead of in-process WebKitGTK <input type="file">). */
+/** Pick Linux desktop attachments through the portal to avoid WebKitGTK's in-process chooser. */
 
 import { isTauriRuntime, tauriPlatform } from "../runtime.ts";
 import { nativePathDialog, type NativePick } from "./native-path-dialog.ts";
