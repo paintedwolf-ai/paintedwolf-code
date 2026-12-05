@@ -2,7 +2,6 @@ package browser
 
 import (
 	"net"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -32,25 +31,9 @@ func NewLoopbackPolicy(granted bool, ports []uint16) LoopbackPolicy {
 }
 
 // IsLocalTargetHost reports whether host names a local loopback or unspecified
-// destination that reaches local listeners (localhost, *.localhost per RFC 6761,
-// 127.0.0.0/8, ::1, ::ffff:127.0.0.0/8, 0.0.0.0, ::, ::ffff:0.0.0.0).
+// destination that reaches local listeners via internal/egress.
 func IsLocalTargetHost(host string) bool {
-	trimmed := strings.TrimSpace(host)
-	if trimmed == "" {
-		return false
-	}
-	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-		trimmed = trimmed[1 : len(trimmed)-1]
-	}
-	folded := strings.ToLower(strings.TrimRight(trimmed, "."))
-	if folded == "localhost" || strings.HasSuffix(folded, ".localhost") {
-		return true
-	}
-	if addr, err := netip.ParseAddr(trimmed); err == nil {
-		unmapped := addr.Unmap()
-		return unmapped.IsLoopback() || unmapped.IsUnspecified()
-	}
-	return egress.SyntacticLoopback(trimmed)
+	return egress.LocalTargetHost(host)
 }
 
 // AllowsURL reports whether u is permitted under p. Non-local URLs are not
