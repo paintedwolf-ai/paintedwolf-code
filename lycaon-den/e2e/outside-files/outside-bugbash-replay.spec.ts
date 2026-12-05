@@ -81,7 +81,7 @@ webE2e("home and shared temp redirects reach Files and Review", async ({ page, r
       await settle(request, sessionId, await driver.invoke("command", { command: `rm ${quotePath(shared)}` }));
       const afterRm = await settle(request, sessionId, await driver.invoke("command", {
         command: `cat ${quotePath(shared)}`,
-      }), "failed");
+      }), "error");
       expect(afterRm.content).toMatch(/no such file|not found/i);
       if (process.env.LYCAON_E2E_DOCKER_STACK !== "1") {
         expect(existsSync(shared)).toBe(false);
