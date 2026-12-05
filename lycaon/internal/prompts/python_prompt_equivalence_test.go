@@ -19,9 +19,9 @@ func TestPythonClosedAssembledPrompt(t *testing.T) {
 	body, err := RenderPersona(t.Context(), engine, "implementer", reader, nil)
 	testutil.FailErr(t, "assemble implementer prompt", err)
 	checksum := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
-	// Full stock implementer prompt at 3e69996c89 for this exact offer.
-	const mainDigest = "eec1f66096dafc7211936e4870323df631811860d9e5748eaaf5b521c6d3c6d9"
-	if checksum != mainDigest || len(body) != 7881 {
+	// Full stock implementer prompt for this offer with folder-variable guidance.
+	const expectedDigest = "b968add83cba3af111b76b67d6776803206ddd897649d3c254ed45bd3d4d91c5"
+	if checksum != expectedDigest || len(body) != 7780 {
 		t.Fatalf("closed Python-only prompt changed: bytes=%d sha256=%s", len(body), checksum)
 	}
 	t.Logf("assembled worker prompt bytes=%d sha256=%s", len(body), checksum)

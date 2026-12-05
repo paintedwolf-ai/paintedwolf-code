@@ -17,16 +17,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// To regenerate the main digests, copy this file into the same package at
-// 3e69996c8951f79cd5f3a9cfa4da55e2feccd905 and run from the repository root:
+// The pinned controls include the shared folder wording for each surface.
+// To inspect their digests after changing prompt copy, run:
 //
-//	./task test:digest -- ./internal/coordinator/assembly \
-//	  -run '^TestPythonClosedPromptControls$/(coordinator_python|implementer_.*)$' -v -count=1
-//
-// The stock coordinator also renders the managed-secret tool guidance from the
-// companion milestone. Regenerate its digest at the integrated companion base ef2006e895 with
-// the same command with coordinator_stock or coordinator_project. Each row
-// reports the SHA-256 and byte count of the complete assembled prompt.
+//	./task test:digest -- ./internal/coordinator/assembly -run '^TestPythonClosedPromptControls$' -v -count=1
 func TestPythonClosedPromptControls(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load control profiles", err)
@@ -35,11 +29,11 @@ func TestPythonClosedPromptControls(t *testing.T) {
 		mode                          api.SessionMode
 		digest                        string
 	}{
-		{"coordinator_stock", "coordinator", "coordinator", "", api.SessionModeAgent, "b3ebc8ff25025df09718821dcfac67664213951a2fe40105ac18a969c0dc5516"},
-		{"coordinator_project", "coordinator", "coordinator", "project", api.SessionModeAgent, "b3ebc8ff25025df09718821dcfac67664213951a2fe40105ac18a969c0dc5516"},
-		{"coordinator_python", "coordinator", "coordinator", "", api.SessionModeAgent, "097fd8feb4b208779fcd2b7b2f4c15bb0893ce0ffdf22893973825eb203dfbed"},
-		{"implementer_project", "implementer", "implement", "project", api.SessionModeAgent, "eec1f66096dafc7211936e4870323df631811860d9e5748eaaf5b521c6d3c6d9"},
-		{"implementer_ask", "implementer", "implement", "project", api.SessionModeAsk, "eec1f66096dafc7211936e4870323df631811860d9e5748eaaf5b521c6d3c6d9"},
+		{"coordinator_stock", "coordinator", "coordinator", "", api.SessionModeAgent, "2891ac4e2c02142aa2ca7a22c1b81a247b3386d0f87b11929ffdc93ba4b2aeed"},
+		{"coordinator_project", "coordinator", "coordinator", "project", api.SessionModeAgent, "2891ac4e2c02142aa2ca7a22c1b81a247b3386d0f87b11929ffdc93ba4b2aeed"},
+		{"coordinator_python", "coordinator", "coordinator", "", api.SessionModeAgent, "1095e35dfaa21be00b790c856eacb439db19269f20a0e7ca67b2214bc0fd2646"},
+		{"implementer_project", "implementer", "implement", "project", api.SessionModeAgent, "b968add83cba3af111b76b67d6776803206ddd897649d3c254ed45bd3d4d91c5"},
+		{"implementer_ask", "implementer", "implement", "project", api.SessionModeAsk, "b968add83cba3af111b76b67d6776803206ddd897649d3c254ed45bd3d4d91c5"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			session := &api.Session{ID: "render-control", ProjectID: row.project, Mode: row.mode, AgentType: row.agent, Posture: api.SessionPostureBuild}
