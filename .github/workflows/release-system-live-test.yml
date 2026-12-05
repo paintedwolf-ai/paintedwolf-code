@@ -217,6 +217,14 @@ jobs:
       - name: Install the pinned Nix
         run: python3 -c 'from scripts.linux_release.nix_runner import install; print(install())' >> "${GITHUB_PATH}"
 
+      - name: Grant the pinned Nix binary user namespaces
+        run: |
+          set -euo pipefail
+          nix_bin="$(readlink -f "$(command -v nix)")"
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile paintedwolf-nix-rehearsal "%s" flags=(unconfined) {\n  userns,\n}\n' "${nix_bin}" \
+            | sudo tee /etc/apparmor.d/paintedwolf-nix-rehearsal >/dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/paintedwolf-nix-rehearsal
+
       - name: Check S3 object transport
         run: aws --version
 
