@@ -110,18 +110,24 @@ struct MockPortal {
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
     recorded: Arc<Mutex<Option<RecordedCall>>>,
-    called_rx: mpsc::Receiver<()>,
 }
 
 impl MockPortal {
     fn new(bus: &Bus, behavior: MockBehavior) -> Self {
+        Self::with_call_notifier(bus, behavior, || {})
+    }
+
+    fn with_call_notifier(
+        bus: &Bus,
+        behavior: MockBehavior,
+        on_call: impl Fn() + Send + 'static,
+    ) -> Self {
         let address = bus.address.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let requested = stop.clone();
         let recorded = Arc::new(Mutex::new(None));
         let recorded_slot = recorded.clone();
         let (ready_tx, ready_rx) = mpsc::channel();
-        let (called_tx, called_rx) = mpsc::channel();
         let worker = thread::spawn(move || {
             let context = glib::MainContext::new();
             context
@@ -172,7 +178,7 @@ impl MockPortal {
                                 current_name: opts.lookup::<String>("current_name").ok().flatten(),
                                 has_filters: opts.contains("filters"),
                             });
-                            let _ = called_tx.send(());
+                            on_call();
                             if matches!(behavior, MockBehavior::Deny) {
                                 invocation.return_dbus_error(
                                     "org.freedesktop.DBus.Error.AccessDenied",
@@ -244,7 +250,6 @@ impl MockPortal {
             stop,
             worker: Some(worker),
             recorded,
-            called_rx,
         }
     }
 }
@@ -360,17 +365,46 @@ fn user_cancel_returns_cancelled() {
 
 #[test]
 fn portal_owner_loss_mid_dialog_reports_disconnected() {
+    enum Event {
+        PortalCalled,
+        ChooserFinished(std::io::Result<FileChooserResponse>),
+    }
+
     let bus = Bus::new();
-    let portal = MockPortal::new(&bus, MockBehavior::Hang);
+    let (tx, rx) = mpsc::channel();
+    let portal = MockPortal::with_call_notifier(&bus, MockBehavior::Hang, {
+        let tx = tx.clone();
+        move || {
+            let _ = tx.send(Event::PortalCalled);
+        }
+    });
     let mut child = bus.spawn_chooser(&FileChooserRequest {
         schema_version: 1,
         parent_window: String::new(),
         title: "Open Folder".into(),
         target: FileChooserTarget::Folder,
     });
-    portal.called_rx.recv().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let reader = thread::spawn(move || {
+        let result = read_response(&mut BufReader::new(stdout));
+        let _ = tx.send(Event::ChooserFinished(result));
+    });
+
+    match rx.recv().unwrap() {
+        Event::PortalCalled => {}
+        Event::ChooserFinished(result) => {
+            let status = child.wait().unwrap();
+            reader.join().unwrap();
+            panic!("chooser exited ({status}) before contacting portal: {result:?}");
+        }
+    }
+
     drop(portal);
-    let response = read_response(&mut BufReader::new(child.stdout.take().unwrap())).unwrap();
+    let response = match rx.recv().unwrap() {
+        Event::ChooserFinished(result) => result.unwrap(),
+        Event::PortalCalled => panic!("unexpected second portal call"),
+    };
+    reader.join().unwrap();
     assert_eq!(response.status, FileChooserStatus::Disconnected);
     assert!(child.wait().unwrap().success());
 }
