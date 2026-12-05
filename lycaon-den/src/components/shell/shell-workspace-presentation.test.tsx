@@ -103,21 +103,22 @@ it("veils a project unless its own foreground launch already painted it", async 
   const recents = createRecentsStore();
   const client = stubClient({ listProjectSessions: async () => ({ sessions: [], total: 0 }) });
   const projectSessions = createProjectSessionsStore(() => client, { onSessionEvent: () => () => undefined });
-  createRoot((dispose) => {
+  const { workspaceVeilKey, dispose } = createRoot((dispose) => {
     const { stageScope } = createWorkspaceIdentity({ appStore, shell, projects });
-    const { workspaceVeilKey } = createShellWorkspacePresentation({
+    const presentation = createShellWorkspacePresentation({
       appStore, shell, projects, recents, projectSessions, stageScope, nav: () => "projects",
     });
-    shell.beginStageSwitch({ projectId: "p", kind: "cross-project" });
-    expect(workspaceVeilKey()).toBe("project:p");
-
-    shell.openLaunch("l");
-    shell.bindLaunch("l", { projectId: "p", sessionId: "s" });
-    shell.beginStageSwitch({ projectId: "p", kind: "cross-project" });
-    expect(workspaceVeilKey()).toBeNull();
-
-    shell.closeLaunch("l");
-    expect(workspaceVeilKey()).toBe("project:p");
-    dispose();
+    return { workspaceVeilKey: presentation.workspaceVeilKey, dispose };
   });
+  shell.beginStageSwitch({ projectId: "p", kind: "cross-project" });
+  expect(workspaceVeilKey()).toBe("project:p");
+
+  shell.openLaunch("l");
+  shell.bindLaunch("l", { projectId: "p", sessionId: "s" });
+  shell.beginStageSwitch({ projectId: "p", kind: "cross-project" });
+  expect(workspaceVeilKey()).toBeNull();
+
+  shell.closeLaunch("l");
+  expect(workspaceVeilKey()).toBe("project:p");
+  dispose();
 });
