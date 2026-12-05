@@ -2,7 +2,7 @@
 #
 # Artifact provenance & development vs. release publication:
 #   - Selected from verified cumulative native engine release pw-cpython-wasi-engine-v0.6.0
-#     (producer commit 05778d55a49b88d97d2e8dc443d6369448b3d249, built-in
+#     (producer commit 9a3e544bc6ecd69bae8acebb0b42dbc8de774cc8, built-in
 #     Pillow 13.0.0 + lxml 5.3.0 + regex 2024.11.6 + NumPy 1.26.4 + pandas 2.2.3).
 #   - The separate image release pw-cpython-wasi-image-14afe504cf7590d5 supplies the
 #     checked-hash image pp-cpython-3.12.0-wasi-14afe504cf7590d5 (68 public distributions,
@@ -15,7 +15,7 @@ portable_python_engine:
   version: 3.12.0+paintedwolf.6
   origin: downstream
   upstream_version: 3.12.0
-  base_revision: 05778d55a49b88d97d2e8dc443d6369448b3d249
+  base_revision: 9a3e544bc6ecd69bae8acebb0b42dbc8de774cc8
   revision: 6
   abi_version: 1
   abi_header_sha256: 9ec5afc672cd5d76cf184b69ae37276f2becebd8a71276d64fda7f986f1d5dbd
@@ -30,20 +30,20 @@ portable_python_engine:
       library_name: libpw_cpython_wasi.dylib
       archive_name: pw-cpython-wasi-engine-v0.6.0-darwin-arm64.tar.gz
       url: https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-engine-v0.6.0/pw-cpython-wasi-engine-v0.6.0-darwin-arm64.tar.gz
-      sha256: a17af15112539e31a79a990802421e2b15a6d76029a24a0eeb805a773d345138
+      sha256: c06fc5cb16f01298277f9be7ebc96f53ac9ebece78c18857477d586e77de2ced
       bytes: 139381328
-      archive_sha256: 0f3b9ca3dd426c5b1a710ba00ced506234b57d5df72624e9023265db84b9d0eb
-      archive_bytes: 38813422
+      archive_sha256: 3a2bdb5ff181ce99014d7a7436069b33c5f06c5b57d614dcbab4e61065c3cc64
+      archive_bytes: 38813566
       codesign_hardened: true
     - goos: linux
       goarch: amd64
       library_name: libpw_cpython_wasi.so
       archive_name: pw-cpython-wasi-engine-v0.6.0-linux-amd64.tar.gz
       url: https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-engine-v0.6.0/pw-cpython-wasi-engine-v0.6.0-linux-amd64.tar.gz
-      sha256: 617b2daf3ecaa0cd41259d1d904721627ab4a14bd48fc719da7af6f867f57b71
+      sha256: 0565c4f34ebd71f1f5773d0a5687b6585a49a4d43fecf23a7e42850e2a07fcbd
       bytes: 91251008
-      archive_sha256: f35c28e558792a43f61bdec51d28a496565e765dce259188a383600ea90a04dd
-      archive_bytes: 31558547
+      archive_sha256: 8597ada06f79207e1d78f2ba44f32b9ec87364609cf581edf61bf78008865eda
+      archive_bytes: 31558249
       codesign_hardened: false
 portable_python_image:
   image_id: pp-cpython-3.12.0-wasi-14afe504cf7590d5
@@ -62,5 +62,5 @@ portable_python_image:
   url: https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-image-14afe504cf7590d5/portable-python-image-pyc-14afe504cf7590d5.tar.gz
 portable_python_engine_selection:
   tag: pw-cpython-wasi-engine-v0.6.0
-  producer_commit: 05778d55a49b88d97d2e8dc443d6369448b3d249
-  descriptor_sha256: 36e80ce9857e36e564063fff76cd81aac875a0d7575feedfe7b351fdfaf0d608
+  producer_commit: 9a3e544bc6ecd69bae8acebb0b42dbc8de774cc8
+  descriptor_sha256: cf46b2462fd03702db72363efccb815aae950b6814ff6789af94fe6680ec23a3
