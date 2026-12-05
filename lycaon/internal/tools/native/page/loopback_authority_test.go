@@ -106,7 +106,7 @@ func TestLoopbackPolicyMirrorsInvocationGrant(t *testing.T) {
 
 func TestHeldPageActAndSnapshotRefreshLoopbackPolicy(t *testing.T) {
 	t.Parallel()
-	pages := pagesession.NewRegistry()
+	pages := pagesession.NewRegistry(pagesession.Config{})
 	held := &browser.HeldPage{
 		Mount: &browser.CaptureFetch{},
 	}
