@@ -707,6 +707,7 @@ export function GitCheckout(props: Props) {
             worktree={worktree()}
             actionError={actionError()}
             blockerNav={blockerNav()}
+            fallbackFocus={() => trigger?.focus({ preventScroll: true })}
             onNameInput={(val) => {
               setName(val);
               setActionError(undefined);

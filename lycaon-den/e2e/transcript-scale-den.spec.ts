@@ -1,11 +1,18 @@
 import { expect, type Page } from "@playwright/test";
 import type { Message } from "../src/api/types.ts";
 import {
+  activateProject,
+  apiCreateProjectWithRoot,
   apiGetActiveWorkflowRun,
+  apiJson,
   apiSeedSessionTranscript,
   bootstrapChatSession,
+  e2eTempDir,
+  e2eUniqueLabel,
   expectShellReady,
+  gotoShell,
   liveChatStage,
+  openSessionRow,
   settledChatSessionId,
   transcriptMessages,
   webE2e,
@@ -466,6 +473,7 @@ webE2e.describe("transcript scale den", () => {
       await expect(page.getByText("anchor runway row 40")).toBeVisible({
         timeout: 15_000,
       });
+      await settleTranscriptLayout(page);
       const stream = liveChatStage(page).locator(".den-chat-stream");
       await stream.focus();
       await page.keyboard.press("PageUp");
@@ -763,13 +771,31 @@ webE2e.describe("transcript scale den", () => {
   webE2e(
     "older history lands above the reading row without moving it",
     async ({ page, request }) => {
-      await bootstrapChatSession(page, request);
-      const sessionId = await settledChatSessionId(page);
+      // Seed an unopened session via API so the browser boots cold with only the bootstrap tail.
+      const project = await apiCreateProjectWithRoot(
+        request,
+        e2eTempDir(request, "scale-older"),
+        e2eUniqueLabel("Older history"),
+      );
+      const { id: sessionId } = await apiJson<{ id: string }>(
+        request,
+        "POST",
+        "/v1/sessions",
+        { project_id: project.id, posture: "build" },
+      );
       await apiSeedSessionTranscript(
         request,
         sessionId,
-        transcriptMessages(synthMessages(260)),
+        transcriptMessages(synthMessages(400)),
       );
+      await gotoShell(page);
+      await activateProject(page, project.id);
+      await openSessionRow(page, sessionId);
+      await expect(page.getByText("scale row 400").first()).toBeVisible({
+        timeout: 30_000,
+      });
+      await settleTranscriptLayout(page);
+
       const isOlderPage = (url: URL) =>
         url.pathname.endsWith("/messages") && url.searchParams.has("before_message_id");
       let olderRequested = false;
@@ -781,12 +807,6 @@ webE2e.describe("transcript scale den", () => {
         });
         await route.continue();
       });
-      await page.reload();
-      await expectShellReady(page);
-      await expect(page.getByText("scale row 260").first()).toBeVisible({
-        timeout: 30_000,
-      });
-      await settleTranscriptLayout(page);
 
       // Fractional deltas take the trackpad path.
       await page.locator(".den-resident-surface:not([data-resident=idle]) .den-shell-stage--chat .den-chat-stream").first().hover();
