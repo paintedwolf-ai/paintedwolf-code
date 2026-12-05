@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -46,15 +47,43 @@ def conffile_digests(root: Path, conffiles: set[str]) -> dict[str, str]:
     return digests
 
 
+def _read_apparmor_profiles_via_sudo() -> str | None:
+    """Read kernel AppArmor profiles via passwordless sudo when securityfs denies non-root reads."""
+    try:
+        code, output, _ = command(["/usr/bin/sudo", "-n", "/usr/sbin/aa-status", "--json"])
+        if code == 0:
+            parsed = json.loads(output.decode("utf-8", errors="strict"))
+            profiles = parsed.get("profiles") if isinstance(parsed, dict) else None
+            if isinstance(profiles, dict) and all(
+                isinstance(k, str) and isinstance(v, str) for k, v in profiles.items()
+            ):
+                return "\n".join(f"{name} ({mode})" for name, mode in sorted(profiles.items()))
+    except (OSError, ValueError, CaseUnavailable):
+        pass
+    try:
+        code, output, _ = command(["/usr/bin/sudo", "-n", "/bin/cat", "/sys/kernel/security/apparmor/profiles"])
+        if code == 0:
+            return output.decode("utf-8", errors="strict")
+    except (OSError, ValueError, CaseUnavailable):
+        pass
+    return None
+
+
 def apparmor_profile_observation(
     apparmor_root: Path = Path("/sys/kernel/security/apparmor"),
     module_enabled: Path = Path("/sys/module/apparmor/parameters/enabled"),
     lsm_list: Path = Path("/sys/kernel/security/lsm"),
     profile: str = "painted-wolf-code",
 ) -> tuple[str, str | None]:
+    content: str | None = None
     try:
         content = (apparmor_root / "profiles").read_text(encoding="utf-8")
+    except PermissionError:
+        if apparmor_root == Path("/sys/kernel/security/apparmor"):
+            content = _read_apparmor_profiles_via_sudo()
     except OSError:
+        content = None
+    if content is None:
         try:
             if module_enabled.read_text(encoding="utf-8").strip().upper() == "N":
                 return "inapplicable", None
