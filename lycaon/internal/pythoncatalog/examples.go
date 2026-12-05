@@ -142,8 +142,22 @@ func OnDemandExamples() []CapabilityExample {
 			ID:           "fpdf2",
 			Title:        "Lay out a Unicode PDF report with bundled DejaVuSans font",
 			Distribution: "fpdf2",
-			TaskPhrases:  []string{"lay out a PDF report", "generate PDF", "fpdf2", "fpdf"},
+			TaskPhrases:  []string{"lay out a PDF report", "make a PDF report", "make a report in PDF", "generate PDF", "fpdf2", "fpdf"},
 			Snippet:      "from fpdf import FPDF\npdf = FPDF()\npdf.add_font('DejaVu', '', '/packages/fonts/DejaVuSans.ttf')\npdf.add_font('DejaVu', 'B', '/packages/fonts/DejaVuSans-Bold.ttf')\npdf.add_page()\npdf.set_font('DejaVu', 'B', 14)\npdf.cell(0, 10, 'Quarterly Report — Zurich & Tokyo', new_x='LMARGIN', new_y='NEXT')\npdf.output('report.pdf')",
+		},
+		{
+			ID:           "pypdf-inspect-pdf",
+			Title:        "Inspect PDF page count, text and link URIs read-only with pypdf",
+			Distribution: "pypdf",
+			TaskPhrases:  []string{"inspect PDF links", "verify PDF report", "extract PDF text", "check PDF pages", "pypdf"},
+			Snippet:      "from pypdf import PdfReader\nreader = PdfReader('report.pdf')\npage_count = len(reader.pages)\ntexts = [p.extract_text() or '' for p in reader.pages]\nlinks = []\nfor idx, p in enumerate(reader.pages, 1):\n    for ref in p.get('/Annots') or []:\n        obj = ref.get_object()\n        act = obj.get('/A')\n        uri = act.get_object().get('/URI') if act is not None else None\n        if obj.get('/Subtype') == '/Link' and uri:\n            links.append((idx, str(uri)))",
+		},
+		{
+			ID:           "pypdf-merge-pdf",
+			Title:        "Merge PDF files in order with pypdf",
+			Distribution: "pypdf",
+			TaskPhrases:  []string{"merge PDF", "combine PDFs", "rearrange PDF pages", "pypdf"},
+			Snippet:      "from pypdf import PdfWriter\nwriter = PdfWriter()\nfor src in ('part1.pdf', 'part2.pdf'):\n    writer.append(src)\nwith open('merged.pdf', 'wb') as out:\n    writer.write(out)",
 		},
 		{
 			ID:           "pygments",
@@ -233,5 +247,34 @@ func exampleMatchesQuery(ex CapabilityExample, q string) bool {
 			return true
 		}
 	}
+	queryTokens := strings.Fields(q)
+	if len(queryTokens) < 2 {
+		return false
+	}
+	if tokensMatchWholeText(queryTokens, ex.Title) {
+		return true
+	}
+	for _, phrase := range ex.TaskPhrases {
+		if tokensMatchWholeText(queryTokens, phrase) {
+			return true
+		}
+	}
 	return false
+}
+
+func tokensMatchWholeText(queryTokens []string, candidate string) bool {
+	fields := strings.Fields(strings.ToLower(candidate))
+	tokenSet := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		tokenSet[field] = struct{}{}
+		if trimmed := strings.Trim(field, ".,;:!?()[]{}\"'"); trimmed != field {
+			tokenSet[trimmed] = struct{}{}
+		}
+	}
+	for _, qt := range queryTokens {
+		if _, ok := tokenSet[qt]; !ok {
+			return false
+		}
+	}
+	return true
 }

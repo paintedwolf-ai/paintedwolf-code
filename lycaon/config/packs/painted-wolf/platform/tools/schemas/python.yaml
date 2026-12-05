@@ -1,6 +1,6 @@
 tags: [process]
 description: >-
-  Run scripts and process data with bundled Python. Includes the standard library and fixed packages. No subprocesses.
+  Run scripts, process data and write PDFs with bundled Python. Fixed packages and standard library. No subprocesses.
 schema:
   type: object
   properties:
