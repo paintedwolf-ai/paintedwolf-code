@@ -79,7 +79,7 @@ class DesktopOpsLauncherArgumentsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             desktop.execute(bad, "installation", "launcher-arguments", self.root)
 
-        cap, case = "external-files", "small-screen-folder-picker"
+        cap, case = "external-files", "unknown-desktop-case"
         res = desktop.execute(self._binding(), cap, case, self.root)
         self.assertEqual(res["status"], "unverified")
         self.assertEqual(
