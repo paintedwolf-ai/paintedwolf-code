@@ -405,8 +405,8 @@ describe("GitStrip checkout flow", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("git-branch")));
   });
 
-  it("disables branch options whenever canChangeBranch is false or entry matches active branch", async () => {
-    const [status, setStatus] = createSignal(loaded(dirty));
+  it("disables branch options while Git is busy or the entry matches the active branch", async () => {
+    const [busy, setBusy] = createSignal(false);
     const checkout = vi.fn(async () => {});
     const list = vi.fn(async () => [
       { name: "main", current: false },
@@ -415,7 +415,8 @@ describe("GitStrip checkout flow", () => {
     render(() => (
       <GitStrip
         {...base}
-        status={status()}
+        status={loaded(dirty)}
+        busy={busy}
         onListBranches={list}
         onCheckout={checkout}
       />
@@ -429,12 +430,13 @@ describe("GitStrip checkout flow", () => {
     expect(items[0].disabled).toBe(true);
     expect(items[1].disabled).toBe(false);
 
-    // When status becomes temporarily unavailable, all branch options must be disabled
-    setStatus(loaded({ ...dirty, available: false }));
+    setBusy(true);
     await waitFor(() => expect(items[1].disabled).toBe(true));
 
-    // Once available again, non-current option re-enables and dispatches checkout
-    setStatus(loaded(dirty));
+    click(items[1]);
+    expect(checkout).not.toHaveBeenCalled();
+
+    setBusy(false);
     await waitFor(() => expect(items[1].disabled).toBe(false));
     click(items[1]);
     await waitFor(() => expect(checkout).toHaveBeenCalledWith("feature/other", false));
