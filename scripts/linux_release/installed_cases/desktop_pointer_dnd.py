@@ -311,8 +311,12 @@ def execute_pointer_and_drag_drop(binding: dict, root: Path) -> dict:
             if health["status"] != 200:
                 raise CaseFailed(f"installed app engine /health returned {health['status']}")
 
+            session = app.observations.get("session", {})
+            if isinstance(session, dict) and session.get("Type") == "wayland":
+                raise CaseUnavailable("x11-pointer-driver-requires-x11-session")
+
             env = dict(os.environ)
-            env.update(session_environment(app.observations.get("session", {})))
+            env.update(session_environment(session))
             env["LC_ALL"] = "C"
 
             with DesktopUI(app) as ui:
@@ -396,7 +400,7 @@ def execute_pointer_and_drag_drop(binding: dict, root: Path) -> dict:
         app.stop()
         observations["desktop"] = app.observations
 
-    if status != "failed" and (
+    if status != "failed" and app.process is not None and (
         not app.observations.get("capture_complete") or app.observations.get("output_limit")
     ):
         status = "failed"

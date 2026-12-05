@@ -217,6 +217,38 @@ class PointerAndDragDropDriverTests(unittest.TestCase):
         self.assertIn("mousedown", calls[-1])
         self.assertIn("mouseup", calls[-1])
 
+    def test_prelaunch_unavailable_and_wayland_guard_preserve_unverified(self):
+        class _PreLaunchUnavailableApp:
+            def __init__(self):
+                # Mirrors real InstalledApp before launch(): process is None and capture_complete is absent.
+                self.process = None
+                self.observations = {}
+                self.stopped = False
+
+            def __enter__(self):
+                raise CaseUnavailable("guest already has a running engine")
+
+            def __exit__(self, *args):
+                return False
+
+            def stop(self) -> None:
+                self.stopped = True
+
+            def streams(self) -> dict[str, bytes]:
+                return {"stdout": b"", "stderr": b""}
+
+        app_pre = _PreLaunchUnavailableApp()
+        res_pre, obs_pre = self._run_case(app=app_pre)
+        self.assertEqual(res_pre["status"], "unverified")
+        self.assertEqual(obs_pre["reason"], "guest already has a running engine")
+        self.assertTrue(app_pre.stopped)
+
+        app_wl = _FakeApp()
+        app_wl.observations["session"] = {"Type": "wayland"}
+        res_wl, obs_wl = self._run_case(app=app_wl)
+        self.assertEqual(res_wl["status"], "unverified")
+        self.assertEqual(obs_wl["reason"], "x11-pointer-driver-requires-x11-session")
+
     def test_desktop_dispatcher_routes_pointer_and_drag_drop(self):
         sentinel = {"status": "unverified", "id": "pointer-and-drag-drop"}
         with tempfile.TemporaryDirectory() as tmp:
