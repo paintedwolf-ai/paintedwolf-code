@@ -91,7 +91,8 @@ class InstalledConfinementGuiTests(unittest.TestCase):
             evidence_root = Path(tmp) / "evidence"
             evidence_root.mkdir()
 
-            # Positive control 1: protected GUI launch (private_api_available=False) uses GuiToolTurn and passes.
+            # Positive control 1: protected GUI launch (private_api_available=False) uses GuiToolTurn;
+            # filesystem + loopback sub-assertions pass, but overall remains unverified while non-loopback is unverified.
             with patch.object(Path, "home", return_value=fake_home), \
                     patch.object(security, "require_owned_guest"), \
                     patch.object(drv, "ProviderFixture", _FakeProvider), \
@@ -99,7 +100,7 @@ class InstalledConfinementGuiTests(unittest.TestCase):
                     patch.object(drv, "interactive_window", return_value={"visible": True}), \
                     patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=good_obs, results=gui_results)):
                 res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", evidence_root)
-                self.assertEqual(res["status"], "passed")
+                self.assertEqual(res["status"], "unverified")
                 exec_doc = json.loads((evidence_root / "confinement/filesystem-and-egress-denial/execution.json").read_text())
                 obs = exec_doc["observations"]
                 self.assertTrue(obs["via_gui"])
@@ -108,7 +109,8 @@ class InstalledConfinementGuiTests(unittest.TestCase):
                 self.assertEqual(obs["sub_assertions"]["loopback_egress_denied"]["status"], "passed")
                 self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["status"], "unverified")
 
-            # Positive control 2: standalone token mode (private_api_available=True) uses ToolTurn and passes.
+            # Positive control 2: standalone token mode (private_api_available=True) uses ToolTurn;
+            # overall stays unverified while non_loopback_egress_denied is unverified.
             ev2 = Path(tmp) / "evidence2"
             ev2.mkdir()
             with patch.object(Path, "home", return_value=fake_home), \
@@ -118,7 +120,7 @@ class InstalledConfinementGuiTests(unittest.TestCase):
                     patch.object(drv, "interactive_window", return_value={"visible": True}), \
                     patch.object(drv, "ToolTurn", _make_fake_turn_class(witness_payload=good_obs, results=api_results)):
                 res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev2)
-                self.assertEqual(res["status"], "passed")
+                self.assertEqual(res["status"], "unverified")
                 obs = json.loads((ev2 / "confinement/filesystem-and-egress-denial/execution.json").read_text())["observations"]
                 self.assertFalse(obs["via_gui"])
 
@@ -220,7 +222,7 @@ class InstalledConfinementGuiTests(unittest.TestCase):
                 res = security.execute(BINDING, "confinement", "helper-boundary-and-descendants", ev3)
                 self.assertEqual(res["status"], "failed")
 
-            # Negative control 3: witness file omitted -> failed.
+            # Negative control 3: witness file omitted -> failed AND structured facts + streams retained.
             ev4 = Path(tmp) / "ev4"
             ev4.mkdir()
             with patch.object(Path, "home", return_value=fake_home), \
@@ -231,6 +233,40 @@ class InstalledConfinementGuiTests(unittest.TestCase):
                     patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=None, results=gui_results)):
                 res = security.execute(BINDING, "confinement", "helper-boundary-and-descendants", ev4)
                 self.assertEqual(res["status"], "failed")
+                obs = json.loads((ev4 / "confinement/helper-boundary-and-descendants/execution.json").read_text())["observations"]
+                self.assertEqual(obs["reason"], "helper-boundary-omitted-bounded-kernel-observation")
+                self.assertEqual(obs["interactive_window"], {"visible": True})
+                self.assertTrue((ev4 / "confinement/helper-boundary-and-descendants/app-stdout.bin").is_file())
+
+            # Negative control 4: descendant outside write NOT denied (outside_write_denied=False) -> failed.
+            ev4b = Path(tmp) / "ev4b"
+            ev4b.mkdir()
+            bad_write = {"child": {"seccomp": 2, "outside_write_denied": False}, "child_reaped": True}
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.object(drv, "ProviderFixture", _FakeProvider), \
+                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
+                    patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                    patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=bad_write, results=gui_results)):
+                res = security.execute(BINDING, "confinement", "helper-boundary-and-descendants", ev4b)
+                self.assertEqual(res["status"], "failed")
+
+            # Negative control 5: outside marker file mutated during command -> failed.
+            ev4c = Path(tmp) / "ev4c"
+            ev4c.mkdir()
+            fixed_hex = "deadbeef" * 4
+            expected_outside = fake_home / ("paintedwolf-helper-outside-" + fixed_hex)
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(drv.uuid, "uuid4", return_value=type("U", (), {"hex": fixed_hex})()), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.object(drv, "ProviderFixture", _FakeProvider), \
+                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
+                    patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                    patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=good_obs, results=gui_results, tamper_outside=expected_outside)):
+                res = security.execute(BINDING, "confinement", "helper-boundary-and-descendants", ev4c)
+                self.assertEqual(res["status"], "failed")
+                obs = json.loads((ev4c / "confinement/helper-boundary-and-descendants/execution.json").read_text())["observations"]
+                self.assertEqual(obs["sub_assertions"]["outside_marker_preserved"]["status"], "failed")
 
             # Unavailability control: desktop UI unavailable -> unverified.
             ev5 = Path(tmp) / "ev5"

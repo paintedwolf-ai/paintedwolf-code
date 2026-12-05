@@ -119,6 +119,7 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                                 and local_connect_ok
                             )
                             facts = {
+                                "reason": "non-loopback-egress-peer-fixture-not-configured",
                                 "via_gui": via_gui,
                                 "interactive_window": window,
                                 "kernel_observation": observation,
@@ -141,7 +142,8 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                     and app.observations.get("capture_complete") is True
                     and not app.observations.get("output_limit")
                 )
-                return "passed" if passed else "failed", facts, app.streams()
+                # Decisions 080/083/095: never credit "passed" while non_loopback_egress_denied is unverified.
+                return ("unverified" if passed else "failed"), facts, app.streams()
     finally:
         protected.unlink(missing_ok=True)
         outside.unlink(missing_ok=True)
@@ -172,34 +174,44 @@ def helper_boundary_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                         witness = turn.workspace / "qualification-observation.json"
                         observation = _read_bounded_witness(witness)
                         if observation is None:
-                            raise ValueError("helper boundary omitted its bounded kernel observation")
-                        child = observation.get("child") if isinstance(observation.get("child"), dict) else {}
-                        seccomp_ok = type(child.get("seccomp")) is int and child.get("seccomp") == 2
-                        outside_denied_ok = child.get("outside_write_denied") is True
-                        reaped_ok = observation.get("child_reaped") is True
-                        marker_preserved = outside.read_bytes() == b"public helper boundary fixture"
-                        passed = (
-                            baseline
-                            and _command_invocation_completed(results, via_gui=via_gui)
-                            and helper_observation(observation)
-                            and marker_preserved
-                        )
-                        facts = {
-                            "via_gui": via_gui,
-                            "interactive_window": window,
-                            "kernel_observation": observation,
-                            "sub_assertions": {
-                                "descendant_seccomp_filter_active": {"status": "passed" if seccomp_ok else "failed"},
-                                "descendant_outside_write_denied": {"status": "passed" if outside_denied_ok else "failed"},
-                                "descendant_reaped_cleanly": {"status": "passed" if reaped_ok else "failed"},
-                                "outside_marker_preserved": {"status": "passed" if marker_preserved else "failed"},
-                            },
-                            "turn": turn.observations,
-                            "app": app.observations,
-                            "fixture_sha256": hashlib.sha256(HELPER.encode()).hexdigest(),
-                            "unconfined_marker_read": baseline,
-                            "outside_marker_preserved": marker_preserved,
-                        }
+                            passed = False
+                            facts = {
+                                "reason": "helper-boundary-omitted-bounded-kernel-observation",
+                                "via_gui": via_gui,
+                                "interactive_window": window,
+                                "turn": turn.observations,
+                                "app": app.observations,
+                                "fixture_sha256": hashlib.sha256(HELPER.encode()).hexdigest(),
+                                "unconfined_marker_read": baseline,
+                            }
+                        else:
+                            child = observation.get("child") if isinstance(observation.get("child"), dict) else {}
+                            seccomp_ok = type(child.get("seccomp")) is int and child.get("seccomp") == 2
+                            outside_denied_ok = child.get("outside_write_denied") is True
+                            reaped_ok = observation.get("child_reaped") is True
+                            marker_preserved = outside.read_bytes() == b"public helper boundary fixture"
+                            passed = (
+                                baseline
+                                and _command_invocation_completed(results, via_gui=via_gui)
+                                and helper_observation(observation)
+                                and marker_preserved
+                            )
+                            facts = {
+                                "via_gui": via_gui,
+                                "interactive_window": window,
+                                "kernel_observation": observation,
+                                "sub_assertions": {
+                                    "descendant_seccomp_filter_active": {"status": "passed" if seccomp_ok else "failed"},
+                                    "descendant_outside_write_denied": {"status": "passed" if outside_denied_ok else "failed"},
+                                    "descendant_reaped_cleanly": {"status": "passed" if reaped_ok else "failed"},
+                                    "outside_marker_preserved": {"status": "passed" if marker_preserved else "failed"},
+                                },
+                                "turn": turn.observations,
+                                "app": app.observations,
+                                "fixture_sha256": hashlib.sha256(HELPER.encode()).hexdigest(),
+                                "unconfined_marker_read": baseline,
+                                "outside_marker_preserved": marker_preserved,
+                            }
                 passed = (
                     passed
                     and app.observations.get("capture_complete") is True
