@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/spf13/viper"
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
 	"github.com/zricethezav/gitleaks/v8/detect"
 	"gopkg.in/yaml.v3"
@@ -143,21 +144,33 @@ func findingRank(ruleID string) int {
 	return 1
 }
 
-// Default configuration parsing mutates process-wide state.
+// Default configuration is parsed once into an immutable base rule set.
 var (
 	defaultConfigOnce sync.Once
 	defaultConfig     gconfig.Config
 	defaultConfigErr  error
 )
 
+func parseGitleaksConfig(raw string) (gconfig.Config, error) {
+	v := viper.New()
+	v.SetConfigType("toml")
+	if err := v.ReadConfig(strings.NewReader(raw)); err != nil {
+		return gconfig.Config{}, fmt.Errorf("secretmatch: read gitleaks config: %w", err)
+	}
+	var vc gconfig.ViperConfig
+	if err := v.Unmarshal(&vc); err != nil {
+		return gconfig.Config{}, fmt.Errorf("secretmatch: unmarshal gitleaks config: %w", err)
+	}
+	cfg, err := vc.Translate()
+	if err != nil {
+		return gconfig.Config{}, fmt.Errorf("secretmatch: translate gitleaks config: %w", err)
+	}
+	return cfg, nil
+}
+
 func gitleaksDefaultConfig() (gconfig.Config, error) {
 	defaultConfigOnce.Do(func() {
-		detector, err := detect.NewDetectorDefaultConfig()
-		if err != nil {
-			defaultConfigErr = fmt.Errorf("secretmatch: gitleaks detector: %w", err)
-			return
-		}
-		defaultConfig = detector.Config
+		defaultConfig, defaultConfigErr = parseGitleaksConfig(gconfig.DefaultConfig)
 	})
 	return defaultConfig, defaultConfigErr
 }
