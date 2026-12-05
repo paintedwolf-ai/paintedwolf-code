@@ -277,6 +277,56 @@ class InstalledPackagesTests(unittest.TestCase):
             self.assertEqual(result["status"], "passed")
             self.assertNotIn("purge", obs)
 
+    def test_apparmor_sudo_fallback_observes_loaded_unloaded_and_fails_honestly(self):
+        real_aa = Path("/sys/kernel/security/apparmor")
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            mod_y = base / "enabled"
+            mod_y.write_text("Y\n")
+            lsm = base / "lsm"
+            lsm.write_text("lockdown,capability,yama,apparmor\n")
+
+            orig_read = Path.read_text
+
+            def deny_profiles(self_path, *args, **kwargs):
+                if self_path == real_aa / "profiles":
+                    raise PermissionError("EACCES")
+                return orig_read(self_path, *args, **kwargs)
+
+            # 1. Negative control: sudo aa-status --json reports profile still loaded -> ("loaded", ...)
+            loaded_json = json.dumps({"version": "2", "profiles": {"painted-wolf-code": "enforce", "/usr/bin/man": "enforce"}}).encode()
+            with patch.object(Path, "read_text", deny_profiles), \
+                    patch.object(packages.subprocess, "run",
+                                 return_value=packages.subprocess.CompletedProcess([], 0, loaded_json, b"")) as mock_run:
+                state, entry = packages.apparmor_profile_observation(real_aa, mod_y, lsm)
+            self.assertEqual((state, entry), ("loaded", "painted-wolf-code (enforce)"))
+            self.assertEqual(mock_run.call_args[0][0], ["/usr/bin/sudo", "-n", "/usr/sbin/aa-status", "--json"])
+
+            # 2. Unloaded via sudo aa-status --json -> ("unloaded", None)
+            unloaded_json = json.dumps({"version": "2", "profiles": {"/usr/bin/man": "enforce"}}).encode()
+            with patch.object(Path, "read_text", deny_profiles), \
+                    patch.object(packages.subprocess, "run",
+                                 return_value=packages.subprocess.CompletedProcess([], 0, unloaded_json, b"")):
+                self.assertEqual(packages.apparmor_profile_observation(real_aa, mod_y, lsm), ("unloaded", None))
+
+            # 3. aa-status fails, fallback to sudo cat /sys/kernel/security/apparmor/profiles -> ("loaded", ...)
+            replies = [
+                packages.subprocess.CompletedProcess([], 1, b"", b"no aa-status"),
+                packages.subprocess.CompletedProcess([], 0, b"painted-wolf-code (complain)\n", b""),
+            ]
+            with patch.object(Path, "read_text", deny_profiles), \
+                    patch.object(packages.subprocess, "run", side_effect=replies):
+                self.assertEqual(
+                    packages.apparmor_profile_observation(real_aa, mod_y, lsm),
+                    ("loaded", "painted-wolf-code (complain)"),
+                )
+
+            # 4. Both sudo probes fail -> honest ("unobservable", None), never fakes "unloaded"
+            with patch.object(Path, "read_text", deny_profiles), \
+                    patch.object(packages.subprocess, "run",
+                                 return_value=packages.subprocess.CompletedProcess([], 1, b"", b"sudo: a password is required")):
+                self.assertEqual(packages.apparmor_profile_observation(real_aa, mod_y, lsm), ("unobservable", None))
+
     def test_missing_driver_never_claims_an_interaction(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary).resolve()/"selected.deb"
