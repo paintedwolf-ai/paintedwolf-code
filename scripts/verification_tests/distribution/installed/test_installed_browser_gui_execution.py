@@ -331,16 +331,34 @@ class BrowserGuiDriversTests(unittest.TestCase):
         self.assertEqual(status_sib, "failed")
 
     def test_helpers_and_security_probes_dispatch(self):
-        # approve_loopback_once_via_ui happy + timeout -> CaseUnavailable
+        # approve_loopback_once_via_ui direct button + GrantMenu ('Other choices' -> '1: Allow once') + timeout
         ui_ok = mock.MagicMock()
         ui_ok.__enter__.return_value = ui_ok
         with mock.patch.object(dbg, "DesktopUI", return_value=ui_ok):
             res = dbg.approve_loopback_once_via_ui(_FakeApp(), timeout=1.0)
         self.assertEqual(res["button"], "Allow once")
 
+        ui_menu = mock.MagicMock()
+        ui_menu.__enter__.return_value = ui_menu
+        ui_menu.api.ROLE_COMBO_BOX = 20
+        ui_menu.api.ROLE_MENU_ITEM = 21
+        ui_menu.click.side_effect = CaseUnavailable("not top-level")
+        menu_node = mock.MagicMock()
+        menu_node.queryAction.return_value.doAction.return_value = True
+        item_node = mock.MagicMock()
+        item_node.queryAction.return_value.doAction.return_value = True
+        ui_menu.find.side_effect = lambda role, name: menu_node if (role == 20 and name == "Other choices") else (
+            item_node if (role == 21 and name == "1: Allow once") else (_ for _ in ()).throw(CaseUnavailable("no"))
+        )
+        with mock.patch.object(dbg, "DesktopUI", return_value=ui_menu):
+            res_menu = dbg.approve_loopback_once_via_ui(_FakeApp(), timeout=1.0)
+        self.assertEqual(res_menu["approved_via"], "atspi_grant_menu")
+        self.assertEqual(res_menu["button"], "1: Allow once")
+
         ui_none = mock.MagicMock()
         ui_none.__enter__.return_value = ui_none
         ui_none.click.side_effect = CaseUnavailable("missing")
+        ui_none.find.side_effect = CaseUnavailable("missing")
         with (
             mock.patch.object(dbg, "DesktopUI", return_value=ui_none),
             mock.patch.object(dbg.time, "monotonic", side_effect=[0.0, 0.5, 2.0]),
@@ -348,6 +366,16 @@ class BrowserGuiDriversTests(unittest.TestCase):
         ):
             with self.assertRaises(CaseUnavailable):
                 dbg.approve_loopback_once_via_ui(_FakeApp(), timeout=1.0)
+
+        # _parse_gui_page_open handles live [page#1]\n JSON prefix
+        prefixed = dbg._parse_gui_page_open([
+            {
+                "tool": "page_open",
+                "outcome": "completed",
+                "content": '[page#1]\n{"id":"pg-1","live_pages":["pg-1"],"final_url":"http://lycaon.capture/fixture.html"}',
+            }
+        ])
+        self.assertEqual(prefixed["page"]["id"], "pg-1")
 
         # _wait_session_idle
         with mock.patch.object(dbg, "sessions_for_project", return_value=[{"id": "s1", "status": "idle"}]):

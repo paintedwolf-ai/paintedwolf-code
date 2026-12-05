@@ -32,6 +32,8 @@ BROWSER_GUI_CASES = frozenset({
 })
 
 _LOOPBACK_APPROVE_LABELS = ("Allow once", "Approve once")
+_GRANT_MENU_LABELS = ("Other choices", "More durations")
+_GRANT_MENU_ONCE_LABELS = ("1: Allow once", "Allow once", "1: Approve once", "Approve once")
 
 
 def _wait_session_idle(app, project_id: str, session_id: str, timeout: float = 30.0) -> tuple[bool, str | None]:
@@ -56,8 +58,11 @@ def _parse_gui_page_open(results: list[dict]) -> dict:
     row = rows[0]
     if row.get("outcome") != "completed":
         raise CaseFailed(f"page_open did not complete (outcome={row.get('outcome')!r})")
+    raw_content = str(row.get("content") or "").strip()
+    if raw_content.startswith("[page#") and "\n" in raw_content:
+        raw_content = raw_content.split("\n", 1)[1].strip()
     try:
-        document = json.loads(row.get("content", ""))
+        document = json.loads(raw_content)
     except (TypeError, json.JSONDecodeError) as error:
         raise CaseFailed("page_open returned malformed JSON payload") from error
     if not isinstance(document, dict):
@@ -99,7 +104,7 @@ def _parse_gui_page_refusal(results: list[dict]) -> dict:
 
 
 def approve_loopback_once_via_ui(app, *, timeout: float = 30.0) -> dict:
-    """Click the one-shot 'Allow once' button on the visible loopback_connect approval card."""
+    """Click one-shot 'Allow once' directly or via the 'Other choices' GrantMenu ('1: Allow once')."""
     deadline = time.monotonic() + timeout
     with DesktopUI(app) as ui:
         while time.monotonic() < deadline:
@@ -109,6 +114,26 @@ def approve_loopback_once_via_ui(app, *, timeout: float = 30.0) -> dict:
                     return {"approved_via": "atspi", "button": label, "rung": "once"}
                 except CaseUnavailable:
                     continue
+            for menu_label in _GRANT_MENU_LABELS:
+                try:
+                    menu_btn = ui.find(ui.api.ROLE_COMBO_BOX, menu_label)
+                except CaseUnavailable:
+                    continue
+                if menu_btn.queryAction().doAction(0) is not True:
+                    raise CaseFailed(f"approval grant menu {menu_label!r} refused AT-SPI doAction(0)")
+                for item_label in _GRANT_MENU_ONCE_LABELS:
+                    try:
+                        item = ui.find(ui.api.ROLE_MENU_ITEM, item_label)
+                    except CaseUnavailable:
+                        continue
+                    if item.queryAction().doAction(0) is not True:
+                        raise CaseFailed(f"grant menu item {item_label!r} refused AT-SPI doAction(0)")
+                    return {
+                        "approved_via": "atspi_grant_menu",
+                        "menu": menu_label,
+                        "button": item_label,
+                        "rung": "once",
+                    }
             time.sleep(0.15)
     raise CaseUnavailable("installed-browser-loopback-approval-card-not-found")
 
@@ -121,7 +146,7 @@ def browser_sandbox_protected_gui(binding: dict) -> tuple[str, dict, dict]:
         with tempfile.TemporaryDirectory(prefix="paintedwolf-gui-browser-") as directory:
             project = Path(directory).resolve()
             (project / "fixture.html").write_text(HTML, encoding="utf-8")
-            with ProviderFixture.gui([{"name": "page_open", "arguments": {"path": "fixture.html"}}]) as provider:
+            with ProviderFixture.gui([{"name": "page_open", "arguments": {"project_dir": ".", "path": "fixture.html"}}]) as provider:
                 app = InstalledApp(binding)
                 try:
                     with app:
