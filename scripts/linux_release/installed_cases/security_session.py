@@ -40,6 +40,11 @@ def _parse_step_away_facts(stderr_bytes: bytes) -> dict | None:
 def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
     """Verify the installed app observes the real logind initial LockedHint state."""
     context = execution_session()
+    if context.get('Remote') or not context.get('Active') or context.get('Type') not in {'x11', 'wayland'}:
+        return 'unverified', {
+            'reason': 'initial-lock-state-requires-local-graphical-logind-session',
+            'execution_session': context,
+        }, {}
     session_obj = context.get('session_object')
     if not isinstance(session_obj, str) or not session_obj.startswith('/org/freedesktop/login1/session/'):
         raise CaseUnavailable('logind-session-object-unavailable')
@@ -62,6 +67,14 @@ def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
             'reason': 'step-away-capability-facts-not-emitted',
             'execution_session': context,
             'expected_locked': expected_locked,
+            'health_status': health.get('status'),
+        }, streams
+    if facts.get('session') is None and facts.get('session_error') == 'no_graphical_session':
+        return 'unverified', {
+            'reason': 'step-away-no-graphical-session-on-host',
+            'execution_session': context,
+            'expected_locked': expected_locked,
+            'step_away_facts': facts,
             'health_status': health.get('status'),
         }, streams
     session_facts = facts.get('session') or {}
