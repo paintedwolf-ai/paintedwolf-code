@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import subprocess
 
 from ..campaign.environment import graphical_session
@@ -49,6 +50,24 @@ def _verified_launcher_path(binding: dict) -> Path:
     return path
 
 
+def _is_expected_den_refusal_stderr(stderr: bytes) -> bool:
+    """Accept either silent Den exit(1) stderr or pw-launch's guardian exit(1) telemetry record."""
+    if stderr == b"":
+        return True
+    lines = [line.strip() for line in stderr.decode("utf-8", errors="replace").splitlines() if line.strip()]
+    if not lines:
+        return True
+    try:
+        records = [json.loads(line) for line in lines]
+    except json.JSONDecodeError:
+        return False
+    return all(isinstance(row, dict) for row in records) and any(
+        row.get("cause") == "desktop_pidfd_ready"
+        and (row.get("observation") or {}).get("exit") == {"code": 1, "status": 1, "wait_status": 256}
+        for row in records
+    )
+
+
 def _drive_launcher_arguments(binding: dict) -> tuple[dict, dict[str, bytes]]:
     """Verify the actual installed launcher forwards arguments fail-closed to Den and launches normally."""
     require_owned_guest(binding)
@@ -75,7 +94,7 @@ def _drive_launcher_arguments(binding: dict) -> tuple[dict, dict[str, bytes]]:
 
     if refusal.returncode == 0:
         raise CaseFailed("installed launcher accepted malformed --apply-update arguments with exit code 0")
-    if refusal.returncode != 1 or refusal.stdout != b"" or refusal.stderr != b"":
+    if refusal.returncode != 1 or refusal.stdout != b"" or not _is_expected_den_refusal_stderr(refusal.stderr):
         stderr_preview = refusal.stderr.decode("utf-8", errors="replace").strip()[:200]
         raise CaseFailed(
             f"installed launcher failed with unexpected exit/output instead of Den's malformed-argument refusal "

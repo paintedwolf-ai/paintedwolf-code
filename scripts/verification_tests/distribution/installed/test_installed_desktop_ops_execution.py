@@ -112,6 +112,24 @@ class DesktopOpsLauncherArgumentsTests(unittest.TestCase):
         self.assertTrue(obs["malformed_apply_update_rejected"])
         self.assertEqual(obs["malformed_apply_update_exit_code"], 1)
 
+        # Also accept live pw-launch guardian telemetry reporting desktop exit(1) (wait_status=256)
+        pw_stderr = (
+            b'{"version":1,"cause":"desktop_pidfd_ready","observation":'
+            b'{"cause":"desktop_pidfd_ready","exit":{"code":1,"status":1,"wait_status":256}}}\n'
+        )
+        subroot = self.root / "pw-launch-telemetry"
+        subroot.mkdir()
+        with patch.object(ops, "require_owned_guest"), \
+                patch.object(ops, "file_identity", return_value={**self.file_id, "header": b"ELF"}), \
+                patch.object(ops, "graphical_session", return_value={"id": "1", "Type": "x11", "Desktop": "GNOME", "Display": ":99"}), \
+                patch.object(ops, "session_environment", return_value=self.env), \
+                patch.object(ops.subprocess, "run", return_value=_completed(returncode=1, stderr=pw_stderr)), \
+                patch.object(ops, "InstalledApp", side_effect=lambda b, **kw: _FakeApp(b, **kw)), \
+                patch.object(ops, "process_identity", return_value=IDENTITY), \
+                patch.object(ops, "interactive_window", return_value={"visible": True}):
+            res_pw = desktop.execute(self._binding(), "installation", "launcher-arguments", subroot)
+        self.assertEqual(res_pw["status"], "passed")
+
     def test_negative_control_broken_launcher_accepting_malformed_args_fails(self):
         with patch.object(ops, "require_owned_guest"), \
                 patch.object(ops, "file_identity", return_value={**self.file_id, "header": b"ELF"}), \
