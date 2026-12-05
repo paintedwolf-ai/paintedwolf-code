@@ -257,3 +257,36 @@ class InstalledWorkspaceTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in ui.click.call_args_list], ['Skip'])
             self.assertLessEqual(len(refusal.exception.streams['project-open-stdout']), 512 << 10)
             self.assertEqual(refusal.exception.observations['project_open']['exit_code'], code)
+
+    def test_post_onboarding_shell_accepts_settings_without_open_a_folder(self):
+        ui = MagicMock()
+        ui.__enter__.return_value = ui
+        ui.api.ROLE_PUSH_BUTTON = 11
+
+        def click_gate(label: str):
+            if label in {'Continue', 'Get started', 'Files', 'qualification-雪.txt', 'Find in file'}:
+                return None
+            raise workspace.CaseUnavailable(f'missing:{label}')
+
+        def find_shell(role: int, label: str):
+            if label == 'Settings':
+                return MagicMock()
+            raise workspace.CaseUnavailable(f'missing:{label}')
+
+        ui.click.side_effect = click_gate
+        ui.find.side_effect = find_shell
+        with patch.object(workspace, 'DesktopUI', return_value=ui), \
+                patch.object(workspace, 'interactive_window', return_value={}), \
+                patch.object(workspace, 'run', return_value={'exit_code': 0, 'timed_out': False,
+                    'output_limit': False, 'stdout': b'', 'stderr': b''}), \
+                patch.object(workspace, 'fixed_editor_keyboard', return_value={'normal_keyboard_replace_and_save': True}), \
+                patch.object(workspace, 'observed_file', return_value={'expected_content': True, 'bytes': 57}):
+            obs, _ = workspace.edit_and_find(SimpleNamespace(binding={}), Path('/owned/qualification-雪.txt'))
+        self.assertEqual(obs['normal_onboarding_actions'], ['Continue', 'Get started'])
+        self.assertEqual(obs['normal_post_onboarding_shell'], 'Settings')
+
+        ui_empty = MagicMock()
+        ui_empty.api.ROLE_PUSH_BUTTON = 11
+        ui_empty.find.side_effect = workspace.CaseUnavailable('no-shell')
+        with self.assertRaises(workspace.CaseUnavailable):
+            workspace.wait_for_post_onboarding_shell(ui_empty)
