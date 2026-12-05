@@ -144,27 +144,24 @@ class LowDiskHelperTests(unittest.TestCase):
     def test_fill_to_enospc_handles_kernel_enospc(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             mount_pt = Path(tmp)
-            calls = {"n": 0}
+            calls = {"n": 0, "closed": False}
 
             class _FakeHandle:
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *args):
-                    return False
-
                 def write(self, data):
                     calls["n"] += 1
                     if calls["n"] > 1:
                         raise OSError(errno.ENOSPC, "No space left on device")
                     return len(data)
 
-                def flush(self):
-                    pass
+                def close(self):
+                    calls["closed"] = True
+                    raise OSError(errno.ENOSPC, "No space left on device")
 
-            with mock.patch.object(Path, "open", return_value=_FakeHandle()), \
+            with mock.patch.object(Path, "open", return_value=_FakeHandle()) as mock_open, \
                  mock.patch.object(desktop_low_disk, "_free_bytes", return_value=4096):
                 info = desktop_low_disk._fill_to_enospc(mount_pt)
+            mock_open.assert_called_once_with("wb", buffering=0)
+            self.assertTrue(calls["closed"])
             self.assertTrue(info["enospc_hit"])
             self.assertEqual(info["free_bytes_after_fill"], 4096)
 
