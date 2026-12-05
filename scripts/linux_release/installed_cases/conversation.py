@@ -73,8 +73,17 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                                         'provider_requests': provider.observations,
                                         'normal_onboarding_actions': nav,
                                         'via': 'atspi_ui_adapter',
-                                        'remaining_requirements': ['default-model-selection-and-first-turn',
-                                                                   'credential-provider-onboarding-and-reconnect']}
+                                        'sub_assertions': {
+                                            'keyless_provider_setup_observed': True,
+                                            'default_selection_observed': False,
+                                            'first_turn_observed': False,
+                                            'credential_provider_reconnect_observed': False,
+                                        },
+                                        'remaining_requirements': [
+                                            'default-selection',
+                                            'first-turn',
+                                            'credential-provider-reconnect',
+                                        ]}
                     finally:
                         observations_cleanup = remove_provider_via_ui(app, label)
                         observations['provider_ui_cleanup'] = observations_cleanup
@@ -93,8 +102,17 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                         observations = {'interactive': interactive, 'normal_provider_setup': witness,
                                         'provider_requests': provider.observations,
                                         'normal_optional_setup_skip': skipped,
-                                        'remaining_requirements': ['default-model-selection-and-first-turn',
-                                                                   'credential-provider-onboarding-and-reconnect']}
+                                        'sub_assertions': {
+                                            'keyless_provider_setup_observed': True,
+                                            'default_selection_observed': False,
+                                            'first_turn_observed': False,
+                                            'credential_provider_reconnect_observed': False,
+                                        },
+                                        'remaining_requirements': [
+                                            'default-selection',
+                                            'first-turn',
+                                            'credential-provider-reconnect',
+                                        ]}
                     finally:
                         removed = app.request('DELETE', '/v1/providers/' + witness['provider_id'])
                         if removed['status'] != 204:
