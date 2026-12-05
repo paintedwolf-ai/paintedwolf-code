@@ -406,7 +406,7 @@ describe("GitStrip checkout flow", () => {
   });
 
   it("disables branch options whenever canChangeBranch is false or entry matches active branch", async () => {
-    const [status, setStatus] = createSignal(loaded(dirty));
+    const [isBusy, setIsBusy] = createSignal(false);
     const checkout = vi.fn(async () => {});
     const list = vi.fn(async () => [
       { name: "main", current: false },
@@ -415,7 +415,8 @@ describe("GitStrip checkout flow", () => {
     render(() => (
       <GitStrip
         {...base}
-        status={status()}
+        status={loaded(dirty)}
+        busy={isBusy()}
         onListBranches={list}
         onCheckout={checkout}
       />
@@ -424,19 +425,24 @@ describe("GitStrip checkout flow", () => {
     await waitFor(() =>
       expect(screen.getAllByTestId("git-branch-item")).toHaveLength(2),
     );
-    const items = screen.getAllByTestId("git-branch-item") as HTMLButtonElement[];
+    const [mainItem, otherItem] = screen.getAllByTestId(
+      "git-branch-item",
+    ) as HTMLButtonElement[];
+    if (!mainItem || !otherItem) {
+      throw new Error("expected two git-branch-item buttons");
+    }
     // Active branch ("main") must be disabled even if branch list reports current: false
-    expect(items[0].disabled).toBe(true);
-    expect(items[1].disabled).toBe(false);
+    expect(mainItem.disabled).toBe(true);
+    expect(otherItem.disabled).toBe(false);
 
-    // When status becomes temporarily unavailable, all branch options must be disabled
-    setStatus(loaded({ ...dirty, available: false }));
-    await waitFor(() => expect(items[1].disabled).toBe(true));
+    // When canChangeBranch becomes false (busy), all branch options must be disabled
+    setIsBusy(true);
+    await waitFor(() => expect(otherItem.disabled).toBe(true));
 
     // Once available again, non-current option re-enables and dispatches checkout
-    setStatus(loaded(dirty));
-    await waitFor(() => expect(items[1].disabled).toBe(false));
-    click(items[1]);
+    setIsBusy(false);
+    await waitFor(() => expect(otherItem.disabled).toBe(false));
+    click(otherItem);
     await waitFor(() => expect(checkout).toHaveBeenCalledWith("feature/other", false));
   });
 
