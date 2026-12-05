@@ -109,7 +109,7 @@ func TestHeldPageActAndSnapshotRefreshLoopbackPolicy(t *testing.T) {
 	t.Parallel()
 	pages := pagesession.NewRegistry(pagesession.Config{})
 	held := &browser.HeldPage{
-		Page:  (&rod.Page{}).Context(context.Background()),
+		Page:  &rod.Page{},
 		Mount: &browser.CaptureFetch{},
 	}
 	t.Cleanup(func() {

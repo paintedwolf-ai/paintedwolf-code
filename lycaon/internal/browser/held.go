@@ -239,7 +239,7 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 
 // Snapshot returns the universal {state, snapshot, log, artifact} without closing the page.
 func (h *HeldPage) Snapshot(ctx context.Context, opts SnapshotOpts) (CaptureResult, error) {
-	if h == nil || h.Page == nil {
+	if h == nil || h.Page == nil || h.Page.GetContext() == nil {
 		return CaptureResult{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
 	}
 	ctx, cancel := pageOperationContext(ctx, h.Page, RasterizeTimeout)
