@@ -504,8 +504,9 @@ export async function resolveLegacyLiveCandidates(args: {
 }): Promise<NavigationReference> {
   const projectId = args.projectId.trim();
   const relPath = args.path.trim().replace(/^\/+/, "");
+  const isRootFolder = relPath === "" || relPath === ".";
   const slash = relPath.lastIndexOf("/");
-  const dir = slash < 0 ? "." : relPath.slice(0, slash);
+  const dir = isRootFolder || slash < 0 ? "." : relPath.slice(0, slash);
   const leaf = slash < 0 ? relPath : relPath.slice(slash + 1);
   const candidates: NavigationTarget[] = [];
   const seen = new Set<string>();
@@ -564,6 +565,17 @@ export async function resolveLegacyLiveCandidates(args: {
             args.sessionId,
             wt.worktreeId,
           );
+          if (isRootFolder) {
+            pushCandidate({
+              project_id: projectId,
+              root_id: root.id,
+              repo_id: wt.repoId,
+              worktree_id: wt.worktreeId,
+              path: ".",
+              entry_kind: "folder",
+            });
+            continue;
+          }
           const match = listing.entries.find((entry) => entry.name === leaf);
           if (match) {
             pushCandidate({
@@ -586,6 +598,15 @@ export async function resolveLegacyLiveCandidates(args: {
     for (const root of args.roots) {
       try {
         const listing = await args.client.browseProjectSource(projectId, { rootId: root.id, dir }, args.sessionId);
+        if (isRootFolder) {
+          pushCandidate({
+            project_id: projectId,
+            root_id: root.id,
+            path: ".",
+            entry_kind: "folder",
+          });
+          continue;
+        }
         const match = listing.entries.find((entry) => entry.name === leaf);
         if (match) {
           pushCandidate({
