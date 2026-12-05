@@ -22,10 +22,12 @@ type ResidencyDependencies = Pick<ShellScope, "activeProjectId" | "nav"> & {
   presentedChat: () => ActiveChat | null;
   workspaceMounted: () => boolean;
   projectPresentation: () => ProjectPresentation;
+  /** Holds a chat behind the surface it replaces until its workspace can paint with it. */
+  canPublishChat: (key: string) => boolean;
 };
 
 export function createShellResidency({ activeProjectId, nav, showHome, launchSurface, placeableStageId,
-  stageColumn, showChatTabRail, presentedChat, workspaceMounted, projectPresentation }: ResidencyDependencies) {
+  stageColumn, showChatTabRail, presentedChat, workspaceMounted, projectPresentation, canPublishChat }: ResidencyDependencies) {
   const splitLive = () => stageColumn().splitLive;
   const stageColumnStageId = () => stageColumn().stageId;
   const requestedStageSurfaceKey = (): string | null => {
@@ -74,6 +76,7 @@ export function createShellResidency({ activeProjectId, nav, showHome, launchSur
   const chatStack = useResidentStack(chatSurfaceKey, {
     retain: (key) =>
       key === launchSurface() || retainChatSurface(key, activeProjectId()),
+    canPublish: canPublishChat,
   });
   const launchPresented = () => {
     const launch = launchSurface();

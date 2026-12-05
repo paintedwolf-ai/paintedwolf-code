@@ -303,6 +303,10 @@ export function Shell(props: ShellProps) {
     presentedStageColumn, markStageSurfaceReady, stageColDual, chatColDual } = createShellResidency({
     ...scope, showHome, launchSurface, placeableStageId, stageColumn, showChatTabRail, presentedChat,
     workspaceMounted, projectPresentation,
+    canPublishChat: (key) => {
+      const bound = props.shell.state.launch?.bound;
+      return !bound || key !== chatSessionKey(bound.projectId, bound.sessionId) || workspaceOpen();
+    },
   });
   traceShellPresentation({ veiled: () => workspaceVeilKey() != null && !workspaceRevealed(),
     stageStack, chatStack, showStageColumn, contextHidden, conversationHidden, nav, stageScope, presentedSplitLive,
@@ -316,7 +320,7 @@ export function Shell(props: ShellProps) {
     const launch = props.shell.state.launch;
     if (!launch?.bound) return null;
     const key = chatSessionKey(launch.bound.projectId, launch.bound.sessionId);
-    return chatStack.presence(key) === "active" && chatStack.displayed() === key ? launch.launchId : null;
+    return chatStack.displayed() === key && workspaceRevealed() ? launch.launchId : null;
   }, (launchId) => {
     if (launchId) untrack(() => props.shell.settleLaunch(launchId));
   });
