@@ -317,7 +317,7 @@ func TestWritePDFReportsReadOnlyAndPythonOnlyRendering(t *testing.T) {
 	testutil.FailErr(t, "SkillVars readonly", err)
 	roRendered, err := pongoplain.Execute(context.Background(), tpl, roVars)
 	testutil.FailErr(t, "render write-pdf-reports readonly", err)
-	if !strings.Contains(roRendered, "inspecting existing PDFs") || !strings.Contains(roRendered, "without claiming authority to publish") {
+	if !strings.Contains(roRendered, "inspect existing PDFs") || !strings.Contains(roRendered, "without claiming authority to publish") {
 		t.Fatalf("read-only rendered body did not distinguish inspection from publishing:\n%s", roRendered)
 	}
 
