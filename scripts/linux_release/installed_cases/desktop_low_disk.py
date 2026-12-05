@@ -14,6 +14,7 @@ from __future__ import annotations
 import errno
 import os
 from pathlib import Path
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -162,8 +163,10 @@ def _check_sqlite_integrity(db_paths: list[Path]) -> list[dict]:
     for path in db_paths:
         entry: dict = {"path": str(path), "ok": False, "rows": []}
         try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
+            conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5.0)
             try:
+                conn.execute("PRAGMA query_only = ON")
+                conn.execute("PRAGMA trusted_schema = OFF")
                 rows = [row[0] for row in conn.execute("PRAGMA integrity_check").fetchall()]
             finally:
                 conn.close()
@@ -173,6 +176,11 @@ def _check_sqlite_integrity(db_paths: list[Path]) -> list[dict]:
             entry["error"] = f"{type(exc).__name__}: {exc}"
         results.append(entry)
     return results
+
+
+def _assert_capture_complete(app: InstalledApp, reason: str) -> None:
+    if app.observations.get("capture_complete") is not True or app.observations.get("output_limit"):
+        raise CaseFailed(reason)
 
 
 def _detect_fatal_signal(returncode: int | None) -> int | None:
@@ -246,6 +254,7 @@ def execute_low_and_full_disk(binding: dict, root: Path) -> dict:
             observations["baseline_desktop"] = baseline_app.observations
             for key, raw in baseline_app.streams().items():
                 streams[f"baseline_{key}"] = raw
+        _assert_capture_complete(baseline_app, "baseline-launch-capture-incomplete")
 
         baseline_dbs = _find_sqlite_databases(tmpfs_dir)
         baseline_checks = _check_sqlite_integrity(baseline_dbs)
@@ -269,6 +278,8 @@ def execute_low_and_full_disk(binding: dict, root: Path) -> dict:
         try:
             with pressure_app:
                 pressure_health = pressure_app.request("GET", "/health")
+        except (CaseUnavailable, CaseFailed):
+            raise
         except (OSError, ValueError) as exc:
             pressure_error = exc
         finally:
@@ -326,6 +337,7 @@ def execute_low_and_full_disk(binding: dict, root: Path) -> dict:
             observations["recovery_desktop"] = recovery_app.observations
             for key, raw in recovery_app.streams().items():
                 streams[f"recovery_{key}"] = raw
+        _assert_capture_complete(recovery_app, "recovery-launch-capture-incomplete")
 
         recovery_rev = observations["recovery_health"].get("body", {}).get("store_revision")
         if (
@@ -351,13 +363,12 @@ def execute_low_and_full_disk(binding: dict, root: Path) -> dict:
             os.environ.pop("XAUTHORITY", None)
         else:
             os.environ["XAUTHORITY"] = orig_xauth
+        unmounted_ok = not mounted
         if mounted:
-            observations["tmpfs_unmount"] = _unmount_bounded_tmpfs(
-                tmpfs_dir, used_sudo=used_sudo
-            )
-        try:
-            tmpfs_dir.rmdir()
-        except OSError:
-            pass
+            umount_res = _unmount_bounded_tmpfs(tmpfs_dir, used_sudo=used_sudo)
+            observations["tmpfs_unmount"] = umount_res
+            unmounted_ok = umount_res.get("returncode") == 0
+        if unmounted_ok:
+            shutil.rmtree(tmpfs_dir, ignore_errors=True)
 
     return retain(binding, CAPABILITY, CASE, root, status, observations, streams)

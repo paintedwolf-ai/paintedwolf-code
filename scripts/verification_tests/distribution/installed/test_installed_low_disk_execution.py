@@ -37,13 +37,18 @@ def _create_sqlite_db(path: Path) -> None:
 
 class _FakeApp:
     def __init__(self, *, health_status=200, store_revision=1, enter_error=None,
-                 returncode=0, stderr=b"", create_db=False, corrupt_db=False):
+                 returncode=0, stderr=b"", create_db=False, corrupt_db=False,
+                 capture_complete=True, output_limit=False):
         self._health_status = health_status
         self._store_revision = store_revision
         self._enter_error = enter_error
         self._create_db = create_db
         self._corrupt_db = corrupt_db
-        self.observations = {"returncode": returncode, "capture_complete": True, "output_limit": False}
+        self.observations = {
+            "returncode": returncode,
+            "capture_complete": capture_complete,
+            "output_limit": output_limit,
+        }
         self._streams = {"stderr": stderr}
         self.stopped = False
 
@@ -258,6 +263,30 @@ class LowDiskDriverExecutionTests(unittest.TestCase):
         result, doc = self._run_with_apps(apps)
         self.assertEqual(result["status"], "failed")
         self.assertIn("store-revision-regressed", doc["observations"]["reason"])
+
+    def test_phase2_case_unavailable_returns_unverified(self) -> None:
+        apps = [
+            _FakeApp(health_status=200, store_revision=1, create_db=True),
+            _FakeApp(enter_error=CaseUnavailable("graphical-session-lost")),
+        ]
+        result, doc = self._run_with_apps(apps)
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(doc["observations"]["reason"], "graphical-session-lost")
+
+    def test_negative_control_fails_on_incomplete_capture(self) -> None:
+        apps = [_FakeApp(health_status=200, store_revision=1, create_db=True, capture_complete=False)]
+        result, doc = self._run_with_apps(apps)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(doc["observations"]["reason"], "baseline-launch-capture-incomplete")
+
+        apps_rec = [
+            _FakeApp(health_status=200, store_revision=1, create_db=True),
+            _FakeApp(enter_error=ValueError("ENOSPC"), returncode=1, stderr=b"ENOSPC"),
+            _FakeApp(health_status=200, store_revision=2, output_limit=True),
+        ]
+        result_rec, doc_rec = self._run_with_apps(apps_rec)
+        self.assertEqual(result_rec["status"], "failed")
+        self.assertEqual(doc_rec["observations"]["reason"], "recovery-launch-capture-incomplete")
 
 
 if __name__ == "__main__":
