@@ -314,6 +314,65 @@ class BucketTransportTests(unittest.TestCase):
             self.assertEqual(r2_objects.current("prefix/current.json", Path(".")), {"version": "0.0.1"})
             read.assert_called_once_with("prefix/current.json")
 
+    def test_cleanup_rehearsal_prefix_paginates_verifies_empty_and_refuses_production(self):
+        from scripts.linux_release import r2_objects
+
+        prefix = "release-system-tests/native-repositories-abc123"
+        with patch.object(s3, "request") as request:
+            for bad in ("linux", "updates/stable"):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    r2_objects.cleanup_rehearsal_prefix(bad)
+            with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "wrangler"}), self.assertRaises(ValueError):
+                r2_objects.cleanup_rehearsal_prefix(prefix)
+            request.assert_not_called()
+
+        pages = [
+            {"Contents": [{"Key": prefix + "/a"}], "IsTruncated": True, "NextContinuationToken": "page-2"},
+            {"Contents": [{"Key": prefix + "/b"}], "IsTruncated": False},
+            {"Contents": [], "IsTruncated": False},
+        ]
+        deleted = []
+        with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
+                patch.object(s3, "request", side_effect=pages), \
+                patch.object(r2_objects, "delete_fixture_object", side_effect=deleted.append):
+            self.assertEqual(r2_objects.cleanup_rehearsal_prefix(prefix), 2)
+        self.assertEqual(deleted, [prefix + "/a", prefix + "/b"])
+
+        for bad_pages in (
+            [{"Contents": [{"Key": "linux/escaped"}], "IsTruncated": False}],
+            [{"Contents": [], "IsTruncated": True, "NextContinuationToken": ""}],
+            [{"Contents": [{"Key": prefix + "/a"}], "IsTruncated": False}, {"Contents": [{"Key": prefix + "/a"}]}],
+        ):
+            with self.subTest(bad_pages=bad_pages), patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
+                    patch.object(s3, "request", side_effect=bad_pages), \
+                    patch.object(r2_objects, "delete_fixture_object"), self.assertRaises(ValueError):
+                r2_objects.cleanup_rehearsal_prefix(prefix)
+
+    def test_native_and_pacman_rehearsals_clean_up_r2_prefix_on_success_and_failure(self):
+        from scripts.linux_release import pacman_rehearsal, repository_rehearsal
+
+        for module, call in (
+            (repository_rehearsal, lambda r2: repository_rehearsal.rehearse(Path("."), "https://127.0.0.1:1", Path("."), r2)),
+            (pacman_rehearsal, lambda r2: pacman_rehearsal.rehearse(Path("."), r2)),
+        ):
+            with self.subTest(module=module.__name__, outcome="success"), \
+                    patch.object(module, "_rehearse_with_prefix", return_value={"ok": True}), \
+                    patch.object(module, "cleanup_rehearsal_prefix", return_value=5) as cleanup:
+                self.assertEqual(call("https://rehearsal.example.invalid"), {"ok": True})
+                cleanup.assert_called_once()
+                self.assertTrue(cleanup.call_args.args[0].startswith("release-system-tests/"))
+            with self.subTest(module=module.__name__, outcome="failure"), \
+                    patch.object(module, "_rehearse_with_prefix", side_effect=ValueError("mid-run failure")), \
+                    patch.object(module, "cleanup_rehearsal_prefix", return_value=2) as cleanup:
+                with self.assertRaisesRegex(ValueError, "mid-run failure"):
+                    call("https://rehearsal.example.invalid")
+                cleanup.assert_called_once()
+            with self.subTest(module=module.__name__, outcome="local-only"), \
+                    patch.object(module, "_rehearse_with_prefix", return_value={"ok": True}), \
+                    patch.object(module, "cleanup_rehearsal_prefix") as cleanup:
+                call(None)
+                cleanup.assert_not_called()
+
 
 class RetainedPrefixListingTests(unittest.TestCase):
     def test_s3_and_cloudflare_pagination_cover_the_same_immediate_prefixes(self):

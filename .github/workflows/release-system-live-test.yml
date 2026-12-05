@@ -14,6 +14,7 @@ on:
           - updater
           - native-repositories
           - pacman-repositories
+          - nix-cache
 
 permissions:
   contents: read
@@ -196,3 +197,44 @@ jobs:
           name: pacman-repository-rehearsal
           path: /tmp/pacman-repositories.json
           if-no-files-found: warn
+
+  r2-nix-cache:
+    needs: [r2-release-controls, r2-native-repositories, r2-pacman-repositories]
+    if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.mode == 'nix-cache' }}
+    runs-on: ubuntu-24.04
+    environment: release-rehearsal
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lycaon/go.mod
+          cache: false
+
+      - name: Install the pinned Nix
+        run: python3 -c 'from scripts.linux_release.nix_runner import install; print(install())' >> "${GITHUB_PATH}"
+
+      - name: Check S3 object transport
+        run: aws --version
+
+      - name: Write isolated R2 rehearsal configuration
+        env:
+          RELEASE_TEST_R2_ENDPOINT_URL: ${{ vars.RELEASE_TEST_R2_ENDPOINT_URL }}
+          RELEASE_TEST_R2_ACCESS_KEY_ID: ${{ secrets.RELEASE_TEST_R2_ACCESS_KEY_ID }}
+          RELEASE_TEST_R2_SECRET_ACCESS_KEY: ${{ secrets.RELEASE_TEST_R2_SECRET_ACCESS_KEY }}
+          RELEASE_TEST_R2_SESSION_TOKEN: ${{ secrets.RELEASE_TEST_R2_SESSION_TOKEN }}
+          RELEASE_TEST_R2_ACCOUNT_ID: ${{ vars.RELEASE_TEST_R2_ACCOUNT_ID }}
+          RELEASE_TEST_R2_API_TOKEN: ${{ secrets.RELEASE_TEST_R2_API_TOKEN }}
+          RELEASE_TEST_R2_BUCKET: ${{ vars.RELEASE_TEST_R2_BUCKET }}
+          RELEASE_TEST_DOWNLOAD_BASE_URL: ${{ vars.RELEASE_TEST_DOWNLOAD_BASE_URL }}
+        run: python3 scripts/release_storage/rehearsal.py --write-config
+
+      - name: Exercise isolated R2 Nix binary cache rehearsal
+        run: ./task release:live-test -- --r2-nix-cache
+
+      - name: Remove isolated R2 rehearsal configuration
+        if: ${{ always() }}
+        run: rm -f "${HOME}/.config/paintedwolf/release-rehearsal.json"
