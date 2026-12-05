@@ -134,7 +134,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 
 	// 1. socket_capability.go:206 — socket approved without runtime permit.
-	sockDir, mkErr := os.MkdirTemp("/tmp", "b9-")
+	sockDir, mkErr := os.MkdirTemp("/tmp", "b9-") //nolint:usetesting // Short socket path.
 	if mkErr != nil {
 		t.Fatalf("mktemp socket dir: %v", mkErr)
 	}
