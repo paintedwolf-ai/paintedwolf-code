@@ -19,6 +19,7 @@ import {
   type DroppedItem,
 } from "../platform/files/file-drop.ts";
 import { importPathKind } from "../platform/files/read-path-bytes.ts";
+import { attachmentCapabilitiesLoaded } from "../platform/persistence/preflight-store.ts";
 
 export type HomeIdeaAttachment =
   | {
@@ -147,6 +148,7 @@ export async function intakeHomeIdeaDrop(
   items: readonly DroppedItem[],
   current: readonly HomeIdeaAttachment[],
 ): Promise<HomeIdeaAttachment[]> {
+  await attachmentCapabilitiesLoaded();
   const added: HomeIdeaAttachment[] = [];
   for (const item of items) {
     const taken = [...current, ...added];

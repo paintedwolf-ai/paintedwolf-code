@@ -101,14 +101,14 @@ describe("shell residency with a launch subject", () => {
     expect(view.residency.launchPresented()).toBe(false);
   });
 
-  it("moves dropped focus to the composer", () => {
+  it("moves dropped focus to the composer as soon as the chat replaces the launch", () => {
     const view = mountResidency();
     cleanup = view.dispose;
     bindAndPrepare(view);
-    flush(() => {
-      view.setWorkspaceOpen(true);
-      view.setWorkspaceRevealed(true);
-    });
+    flush(() => view.setWorkspaceOpen(true));
+    expect(view.focusComposer).toHaveBeenCalledOnce();
+    expect(view.shell.state.launch?.launchId).toBe("l1");
+    flush(() => view.setWorkspaceRevealed(true));
     expect(view.focusComposer).toHaveBeenCalledOnce();
   });
 

@@ -97,17 +97,18 @@ export function createShellResidency({ shell, activeProjectId, nav, showHome, la
     const launch = launchSurface();
     return launch != null && chatStack.keys().includes(launch);
   };
-  createEffect(() => {
+  /** The launch whose bound chat has replaced it on screen. */
+  const replacedLaunch = () => {
     const launch = shell.state.launch;
     const chat = boundLaunchChat();
-    return launch && chat && chatStack.displayed() === chat && workspaceRevealed() ? launch.launchId : null;
-  }, (launchId) => {
-    if (!launchId) return;
-    untrack(() => {
-      // Focus follows the conversation unless the person moved it elsewhere.
-      if (focusLeftWith(launchSurfaceKey(launchId))) focusComposer();
-      shell.closeLaunch(launchId);
-    });
+    return launch && chat && chatStack.displayed() === chat ? launch.launchId : null;
+  };
+  // Focus follows the conversation unless the person moved it elsewhere.
+  createEffect(replacedLaunch, (launchId) => {
+    if (launchId && untrack(() => focusLeftWith(launchSurfaceKey(launchId)))) untrack(focusComposer);
+  });
+  createEffect(() => (workspaceRevealed() ? replacedLaunch() : null), (launchId) => {
+    if (launchId) untrack(() => shell.closeLaunch(launchId));
   });
   const presentedChatCurrent = () => {
     if (!workspaceMounted()) return null;
