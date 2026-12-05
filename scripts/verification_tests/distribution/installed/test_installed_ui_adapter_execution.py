@@ -281,6 +281,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
         ui_ok = MagicMock()
         ui_ok.__enter__.return_value = ui_ok
         ui_ok.click.side_effect = [CaseUnavailable('wait'), None]
+        ui_ok.find.side_effect = CaseUnavailable('no menu')
         with patch.object(ui_adapter, 'DesktopUI', return_value=ui_ok), patch.object(ui_adapter.time, 'sleep'):
             res = ui_adapter.approve_redacted_send_via_ui(app, timeout=5.0)
         self.assertEqual(res['status'], 'approved')
@@ -288,6 +289,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
         ui_miss = MagicMock()
         ui_miss.__enter__.return_value = ui_miss
         ui_miss.click.side_effect = CaseUnavailable('missing')
+        ui_miss.find.side_effect = CaseUnavailable('missing')
         with patch.object(ui_adapter, 'DesktopUI', return_value=ui_miss), \
                 patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 10.0]):
             with self.assertRaises(CaseUnavailable):
