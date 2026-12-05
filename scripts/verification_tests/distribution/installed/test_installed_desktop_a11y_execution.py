@@ -478,3 +478,50 @@ class InstalledDesktopA11yTests(unittest.TestCase):
                  patch.object(a11y, "graphical_session", side_effect=CaseUnavailable("no-graphical-session")):
                 result = a11y.execute(BINDING, "accessibility", case, Path(tmp))
                 self.assertEqual(result["status"], "unverified")
+
+    def test_atspi_text_attributes_parses_webkitgtk_semicolon_string_and_rejects_missing_keys(self):
+        webkit_str = (
+            "style:normal;direction:ltr;size:11pt;invisible:false;weight:400;"
+            "fg-color:28,27,26;editable:false;language:en;family-name:Inter;indent:0"
+        )
+        parsed = a11y.parse_atspi_attributes(webkit_str)
+        self.assertEqual(parsed["family-name"], "Inter")
+        self.assertEqual(parsed["size"], "11pt")
+        self.assertEqual(parsed["fg-color"], "28,27,26")
+        self.assertEqual(parsed["weight"], "400")
+
+        rich_api = _make_api([
+            FakeNode(
+                API.ROLE_HEADING,
+                "Starting Painted Wolf Code",
+                text="Starting Painted Wolf Code",
+                attrs=webkit_str,
+                role_name="paragraph",
+            ),
+        ])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ui, "load_api", return_value=rich_api):
+            root = Path(tmp)
+            result = a11y.execute(BINDING, "accessibility", "atspi-text-attributes", root)
+            self.assertEqual(result["status"], "passed")
+            obs = _read_execution(root, "atspi-text-attributes")["observations"]
+            self.assertEqual(obs["rich_sample_count"], 1)
+
+        # Missing required key in semicolon string must still fail closed.
+        missing_weight = "style:normal;size:11pt;fg-color:28,27,26;family-name:Inter"
+        poor_api = _make_api([
+            FakeNode(
+                API.ROLE_HEADING,
+                "Starting Painted Wolf Code",
+                text="Starting Painted Wolf Code",
+                attrs=missing_weight,
+                role_name="paragraph",
+            ),
+        ])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ui, "load_api", return_value=poor_api):
+            root = Path(tmp)
+            result = a11y.execute(BINDING, "accessibility", "atspi-text-attributes", root)
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(
+                _read_execution(root, "atspi-text-attributes")["observations"]["reason"],
+                "atspi-text-attributes-missing-required-keys",
+            )

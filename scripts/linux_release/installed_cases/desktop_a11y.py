@@ -24,13 +24,14 @@ _SIZE_PATTERN = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(?:pt|px)?\s*$")
 
 
 def parse_atspi_attributes(raw) -> dict[str, str]:
-    """Parse pyatspi attribute mappings or 'key:value' string lists into a clean dict."""
+    """Parse pyatspi attribute mappings, 'key:value' lists, or semicolon-delimited strings."""
     if isinstance(raw, dict):
         return {str(k).strip(): str(v).strip() for k, v in raw.items() if str(k).strip()}
     parsed: dict[str, str] = {}
     if not raw:
         return parsed
-    for item in raw:
+    items = raw.split(";") if isinstance(raw, str) else raw
+    for item in items:
         if not isinstance(item, str) or ":" not in item:
             continue
         key, value = item.split(":", 1)
@@ -257,6 +258,14 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
         failure.observations = {
             "default_controls": default_controls,
             "large_controls": large_controls,
+            "default_text_sizes": {
+                s["text"][:40]: s["default_attributes"].get("size")
+                for s in default_metrics["text_samples"][:4]
+            },
+            "large_text_sizes": {
+                s["text"][:40]: s["default_attributes"].get("size")
+                for s in large_metrics["text_samples"][:4]
+            },
         }
         raise failure
 
