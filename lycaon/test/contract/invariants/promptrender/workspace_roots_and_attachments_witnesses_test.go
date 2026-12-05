@@ -64,6 +64,7 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 			Ref: projectroot.RootRef{
 				ID:        fmt.Sprintf("ov-%d", i),
 				Label:     fmt.Sprintf("workspace %d", i),
+				Variable:  fmt.Sprintf("workspace_%d", i),
 				Path:      fmt.Sprintf("/abs/workspace-%d", i),
 				IsPrimary: i == 0,
 			},
@@ -108,36 +109,36 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 		{
 			name: "root_count_1_standard",
 			st: withRoots(baseOne, []hoststate.RootSpec{
-				{Ref: projectroot.RootRef{ID: "r1", Label: "repo", Path: "/abs/repo", IsPrimary: true}, HasGit: true},
+				{Ref: projectroot.RootRef{ID: "r1", Label: "repo", Variable: "repo", Path: "/abs/repo", IsPrimary: true}, HasGit: true},
 			}),
-			wantSubstrs:    []string{"Workspace folders:", "• @repo", "(session folder)"},
+			wantSubstrs:    []string{"Workspace folders:", "• $repo", "(session folder)"},
 			forbidSubstrs:  []string{"requires approval", "additional folders are omitted"},
 			wantProjectDir: true,
 		},
 		{
 			name: "root_count_1_restricted_active",
 			st: withRoots(baseOne, []hoststate.RootSpec{
-				{Ref: projectroot.RootRef{ID: "r1", Label: "ssh keys", Path: restrictedPath, IsPrimary: true}, HasGit: false},
+				{Ref: projectroot.RootRef{ID: "r1", Label: "ssh keys", Variable: "ssh_keys", Path: restrictedPath, IsPrimary: true}, HasGit: false},
 			}),
-			wantSubstrs:    []string{"Workspace folders:", "• @ssh keys (exact item access requires approval)"},
+			wantSubstrs:    []string{"Workspace folders:", "• $ssh_keys — ssh keys (exact item access requires approval)"},
 			forbidSubstrs:  []string{restrictedPath, "(session folder)"},
 			wantProjectDir: false,
 		},
 		{
 			name: "root_count_2_spaces_and_restricted_secondary",
 			st: withRoots(baseOne, []hoststate.RootSpec{
-				{Ref: projectroot.RootRef{ID: "r1", Label: "client app", Path: "/abs/client-app", IsPrimary: true}, HasGit: true},
-				{Ref: projectroot.RootRef{ID: "r2", Label: "secret store", Path: restrictedPath}, HasGit: false},
+				{Ref: projectroot.RootRef{ID: "r1", Label: "client app", Variable: "client_app", Path: "/abs/client-app", IsPrimary: true}, HasGit: true},
+				{Ref: projectroot.RootRef{ID: "r2", Label: "secret store", Variable: "secret_store", Path: restrictedPath}, HasGit: false},
 			}),
-			wantSubstrs:    []string{"• @client app", "(session folder)", "• @secret store (exact item access requires approval)"},
+			wantSubstrs:    []string{"• $client_app — client app", "(session folder)", "• $secret_store — secret store (exact item access requires approval)"},
 			forbidSubstrs:  []string{restrictedPath, "additional folders are omitted"},
 			wantProjectDir: true,
 		},
 		{
 			name:           "root_count_exceeds_max_collection_items",
 			st:             withRoots(baseOne, overflowRoots),
-			wantSubstrs:    []string{"Workspace folders:", "• @workspace 0", "3 additional folders are omitted from this prompt view"},
-			forbidSubstrs:  []string{fmt.Sprintf("@workspace %d", pongoplain.MaxCollectionItems)},
+			wantSubstrs:    []string{"Workspace folders:", "• $workspace_0 — workspace 0", "3 additional folders are omitted from this prompt view"},
+			forbidSubstrs:  []string{fmt.Sprintf("$workspace_%d", pongoplain.MaxCollectionItems)},
 			wantProjectDir: true,
 		},
 	}

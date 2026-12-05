@@ -363,8 +363,8 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			if err != nil {
 				t.Fatalf("RenderPersona(%s): %v", ws.ID, err)
 			}
-			if got, want := strings.Contains(text, "@scratch"), ws.SessionScratchDir != ""; got != want {
-				t.Errorf("%s: worker persona @scratch=%t, want %t", ws.ID, got, want)
+			if got, want := strings.Contains(text, "$scratch"), ws.SessionScratchDir != ""; got != want {
+				t.Errorf("%s: worker persona $scratch=%t, want %t", ws.ID, got, want)
 			}
 			if viols := promptrender.EvaluateClaimsForTest(s, "flip/worker-temp ("+ws.ID+")", text, auth, ws.ParentSessionMode, ws.Posture, toolvocabtest.SubjectSelfNow(), true); len(viols) > 0 {
 				t.Errorf("%s: worker claim violations: %v", ws.ID, viols[0])
@@ -408,10 +408,10 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 
 		restrictedPath := firstRestrictedTestPath(t)
 
-		primary := projectroot.RootRef{ID: "r1", Label: "primary", Path: "/abs/primary", IsPrimary: true}
-		spaced := projectroot.RootRef{ID: "r2", Label: "client app", Path: "/abs/client-app"}
-		renamed := projectroot.RootRef{ID: "r2", Label: "web client", Path: "/abs/client-app"}
-		restricted := projectroot.RootRef{ID: "r3", Label: "keys", Path: restrictedPath}
+		primary := projectroot.RootRef{ID: "r1", Label: "primary", Variable: "primary", Path: "/abs/primary", IsPrimary: true}
+		spaced := projectroot.RootRef{ID: "r2", Label: "client app", Variable: "client_app", Path: "/abs/client-app"}
+		renamed := projectroot.RootRef{ID: "r2", Label: "web client", Variable: "web_client", Path: "/abs/client-app"}
+		restricted := projectroot.RootRef{ID: "r3", Label: "keys", Variable: "keys", Path: restrictedPath}
 		movedPrimary := primary
 		movedPrimary.Path = "/abs/relocated-primary"
 
@@ -431,6 +431,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			manyRoots[i] = projectroot.RootRef{
 				ID:        fmt.Sprintf("ov-%d", i),
 				Label:     fmt.Sprintf("folder %d", i),
+				Variable:  fmt.Sprintf("folder_%d", i),
 				Path:      fmt.Sprintf("/abs/folder-%d", i),
 				IsPrimary: i == 0,
 			}
@@ -448,7 +449,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:        []projectroot.RootRef{primary},
 				after:         []projectroot.RootRef{primary, spaced, restricted},
 				activeID:      primary.ID,
-				wantSubstrs:   []string{"added @client app", "added @keys", "• @client app", "• @keys (exact item access requires approval)"},
+				wantSubstrs:   []string{"added $client_app (client app)", "added $keys", "• $client_app — client app", "• $keys (exact item access requires approval)"},
 				forbidSubstrs: []string{"/abs/client-app", restrictedPath},
 			},
 			{
@@ -456,7 +457,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:        []projectroot.RootRef{primary, spaced},
 				after:         []projectroot.RootRef{primary, renamed},
 				activeID:      primary.ID,
-				wantSubstrs:   []string{"renamed @client app → @web client", "labels no longer resolve"},
+				wantSubstrs:   []string{"renamed $client_app (client app) → $web_client (web client)", "variables no longer resolve"},
 				forbidSubstrs: []string{"/abs/client-app"},
 			},
 			{
@@ -464,7 +465,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:        []projectroot.RootRef{primary, spaced},
 				after:         []projectroot.RootRef{primary},
 				activeID:      primary.ID,
-				wantSubstrs:   []string{"removed @client app", "labels no longer resolve"},
+				wantSubstrs:   []string{"removed $client_app (client app)", "variables no longer resolve"},
 				forbidSubstrs: []string{"/abs/client-app"},
 			},
 			{
@@ -472,7 +473,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:      []projectroot.RootRef{primary},
 				after:       nil,
 				activeID:    "",
-				wantSubstrs: []string{"removed @primary", "No folder is attached now."},
+				wantSubstrs: []string{"removed $primary", "No folder is attached now."},
 			},
 			{
 				name:        "overflow_exceeds_max_collection_items",
