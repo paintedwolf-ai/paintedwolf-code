@@ -109,24 +109,32 @@ def _unmount_bounded_tmpfs(mount_point: Path, *, used_sudo: bool) -> dict:
 
 
 def _fill_to_enospc(mount_point: Path) -> dict:
-    """Fill the bounded tmpfs until the kernel returns ENOSPC."""
+    """Fill the bounded tmpfs until the kernel returns ENOSPC (unbuffered so close() never re-raises)."""
     ballast = mount_point / BALLAST_FILENAME
     written = 0
     enospc_hit = False
     chunk = b"\x00" * BALLAST_CHUNK_BYTES
     small_chunk = b"\x00" * 4096
-    with ballast.open("wb") as handle:
+    handle = ballast.open("wb", buffering=0)
+    try:
         for block in (chunk, small_chunk, b"\x00" * 512):
             while True:
                 try:
-                    handle.write(block)
-                    handle.flush()
-                    written += len(block)
+                    n = handle.write(block)
+                    written += int(n) if n is not None else len(block)
                 except OSError as exc:
                     if exc.errno == errno.ENOSPC:
                         enospc_hit = True
                         break
                     raise
+    finally:
+        try:
+            handle.close()
+        except OSError as exc:
+            if exc.errno == errno.ENOSPC:
+                enospc_hit = True
+            else:
+                raise
     free_after = _free_bytes(mount_point)
     return {
         "ballast_path": str(ballast),
