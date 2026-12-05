@@ -164,6 +164,26 @@ def _visible_menu_items(ui: DesktopUI, deadline: float) -> list[str]:
     return items
 
 
+def _focus_first_visible_menu_item(ui: DesktopUI, deadline: float) -> bool:
+    """Best-effort AT-SPI focus on an open menu item so Escape reaches the menu DOM."""
+    menu_roles = {
+        int(ui.api.ROLE_MENU_ITEM),
+        int(ui.api.ROLE_CHECK_MENU_ITEM),
+        int(ui.api.ROLE_RADIO_MENU_ITEM),
+        int(ui.api.ROLE_LIST_ITEM),
+    }
+    for _, window in ui.windows(deadline):
+        for node in ui.descendants(window, deadline):
+            if int(node.getRole()) in menu_roles and ui.visible(node):
+                try:
+                    comp = node.queryComponent()
+                    if comp is not None and comp.grabFocus():
+                        return True
+                except Exception:
+                    return False
+    return False
+
+
 def _check_notification_bus_owner(env: dict[str, str], gdbus_bin: str) -> bool:
     result = subprocess.run(
         [
@@ -249,6 +269,9 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                     for pid in (identity.get("pid"), getattr(app.process, "pid", None))
                     if isinstance(pid, int) and pid > 0
                 ]
+                observations["menu_item_focused_via_atspi"] = _focus_first_visible_menu_item(
+                    ui, time.monotonic() + 2.0
+                )
                 observations["dismiss_target_window_id"] = _send_window_key(
                     env,
                     xdotool_bin,
@@ -256,8 +279,10 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                     window_id=identity.get("window_id"),
                     pids=candidate_pids,
                 )
+                escape_attempts = 1
 
                 dismissed = False
+                after_items: list[str] = []
                 deadline = time.monotonic() + 5.0
                 while time.monotonic() < deadline:
                     after_items = _visible_menu_items(ui, time.monotonic() + 2.0)
@@ -265,9 +290,22 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                         dismissed = True
                         observations["after_dismiss_menu_items_count"] = len(after_items)
                         break
+                    if escape_attempts < 2:
+                        # Retry once in case the first X11 Escape only woke an idle screensaver.
+                        _focus_first_visible_menu_item(ui, time.monotonic() + 1.0)
+                        _send_window_key(
+                            env,
+                            xdotool_bin,
+                            "Escape",
+                            window_id=observations["dismiss_target_window_id"] or identity.get("window_id"),
+                            pids=candidate_pids,
+                        )
+                        escape_attempts += 1
                     time.sleep(0.1)
+                observations["escape_attempts"] = escape_attempts
                 observations["menu_dismissed_by_escape"] = dismissed
                 if not dismissed:
+                    observations["after_dismiss_menu_items"] = after_items[:20]
                     raise CaseFailed("installed app menu did not dismiss after Escape shortcut")
 
             post_health = app.request("GET", "/health")
