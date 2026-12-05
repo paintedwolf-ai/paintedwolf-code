@@ -15,10 +15,13 @@ import time
 from ..campaign.runtime import unchanged
 from .app import InstalledApp
 from .logind_context import execution_session
-from .ipc import system_v_isolation
+from .desktop_confinement_ipc_gui import (
+    private_shared_memory_protected_gui,
+    restricted_namespaces_protected_gui,
+    system_v_isolation_protected_gui,
+)
 from .lifecycle import background_cancel
 from .crash import detached_cleanup, host_execution_lifetime
-from .kernel import private_shared_memory, restricted_namespaces
 from .process import run
 from .terminal import terminal_interaction
 from .browser import browser_sandbox
@@ -228,9 +231,9 @@ PROBES = {('browser', 'denied-local-services'): denied_local_services,
           ('processes', 'host-execution-lifetime'): host_execution_lifetime,
           ('processes', 'background-cancel'): background_cancel,
           ('processes', 'setsid-and-double-fork'): detached_cleanup,
-          ('confinement', 'system-v-ipc-isolation'): system_v_isolation,
-          ('confinement', 'private-shared-memory'): private_shared_memory,
-          ('confinement', 'restricted-user-namespaces'): restricted_namespaces,
+          ('confinement', 'system-v-ipc-isolation'): system_v_isolation_protected_gui,
+          ('confinement', 'private-shared-memory'): private_shared_memory_protected_gui,
+          ('confinement', 'restricted-user-namespaces'): restricted_namespaces_protected_gui,
           ('confinement', 'helper-boundary-and-descendants'): helper_boundary_protected_gui,
           ('confinement', 'filesystem-and-egress-denial'): filesystem_egress_protected_gui,
           ('session', 'inhibitor-lifetime'): inhibitor_lifetime,
