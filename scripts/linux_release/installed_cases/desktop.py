@@ -16,6 +16,7 @@ from .desktop_menu_notifications import MENU_AND_NOTIFICATION_CASES, execute_men
 from .desktop_primary_selection import execute_primary_selection
 from .desktop_networking import NETWORKING_CASES, execute_networking_case
 from .desktop_kconfig_proxy import execute_inherited_and_immutable_kconfig
+from .desktop_low_disk import execute_low_and_full_disk
 from .desktop_ui import interactive_window
 from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
 from .records import CaseUnavailable, retain
@@ -131,6 +132,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return execute_networking_case(binding, capability, case, root)
     if (capability, case) == ("networking", "inherited-and-immutable-kconfig"):
         return execute_inherited_and_immutable_kconfig(binding, root)
+    if (capability, case) == ("recovery", "low-and-full-disk"):
+        return execute_low_and_full_disk(binding, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
         from . import desktop_git_recovery
         if (capability, case) in desktop_git_recovery.CASES:
