@@ -402,3 +402,90 @@ class InstalledUiAdapterTests(unittest.TestCase):
             gen_bin.write_bytes(b'tampered-pw-engine-XXXX')
             with self.assertRaisesRegex(ValueError, 'sealed candidate image'):
                 profile_observer._expected_engine_image(app)
+
+    def test_single_pass_desktop_ui_onboarding_and_settings_navigation(self):
+        class FakeAction:
+            def __init__(self, on_click):
+                self.nActions = 1
+                self._on_click = on_click
+
+            def doAction(self, idx):
+                assert idx == 0
+                self._on_click()
+                return True
+
+        class FakeNode:
+            def __init__(self, role, name, on_click=None):
+                self._role = role
+                self.name = name
+                self._on_click = on_click or (lambda: None)
+
+            def getRole(self):
+                return self._role
+
+            def queryAction(self):
+                return FakeAction(self._on_click)
+
+        api = SimpleNamespace(ROLE_PUSH_BUTTON=43, ROLE_RADIO_BUTTON=44)
+
+        def make_ui(screen_fn):
+            ui = object.__new__(ui_adapter.DesktopUI)
+            ui.api = api
+            ui.app = SimpleNamespace(process=SimpleNamespace(poll=lambda: None), observations={})
+            ui.windows = lambda deadline=None: [(None, 'win')]
+            ui.descendants = lambda win, deadline=None: iter(screen_fn())
+            ui.visible = lambda node: True
+            return ui
+
+        # 1. Already settled workspace -> returns [] immediately without clicking anything.
+        ui_settled = make_ui(lambda: [FakeNode(43, 'Settings'), FakeNode(43, 'All projects')])
+        self.assertEqual(ui_adapter.dismiss_first_run_gate(ui_settled, timeout=2.0), [])
+
+        # 2. Onboarding Step 1 (radio -> Continue) -> Step 2 (Get started) -> Workspace (Settings).
+        state = {'step': 0}
+        def step_nodes():
+            if state['step'] == 0:
+                return [FakeNode(44, 'Files and chat Your project files', lambda: state.__setitem__('step', 1))]
+            if state['step'] == 1:
+                return [FakeNode(43, 'Continue', lambda: state.__setitem__('step', 2))]
+            if state['step'] == 2:
+                return [FakeNode(43, 'Get started', lambda: state.__setitem__('step', 3))]
+            return [FakeNode(43, 'Settings')]
+
+        with patch.object(ui_adapter.time, 'sleep'):
+            actions = ui_adapter.dismiss_first_run_gate(make_ui(step_nodes), timeout=5.0)
+        self.assertEqual(actions, ['Files and chat', 'Continue', 'Get started'])
+
+        # 3. Settings already open (both 'Settings' and 'AI providers' visible): must click
+        #    'AI providers' directly and NEVER toggle 'Settings' closed!
+        nav_state = {'step': 'settings_open', 'clicked': []}
+        def settings_open_nodes():
+            if nav_state['step'] == 'settings_open':
+                return [
+                    FakeNode(43, 'Settings', lambda: (nav_state['clicked'].append('Settings'), nav_state.__setitem__('step', 'closed'))),
+                    FakeNode(43, 'AI providers', lambda: (nav_state['clicked'].append('AI providers'), nav_state.__setitem__('step', 'providers'))),
+                ]
+            if nav_state['step'] == 'providers':
+                return [FakeNode(43, 'Add AI provider')]
+            return []
+
+        with patch.object(ui_adapter.time, 'sleep'):
+            nav = ui_adapter.open_ai_providers_settings(make_ui(settings_open_nodes), timeout=5.0)
+        self.assertEqual(nav, ['AI providers'])
+        self.assertEqual(nav_state['clicked'], ['AI providers'])
+
+        # 4. Workspace -> Settings -> AI providers -> Add AI provider
+        full_state = {'step': 'workspace'}
+        def full_nodes():
+            if full_state['step'] == 'workspace':
+                return [FakeNode(43, 'Settings', lambda: full_state.__setitem__('step', 'settings'))]
+            if full_state['step'] == 'settings':
+                return [
+                    FakeNode(43, 'Settings'),
+                    FakeNode(43, 'AI providers', lambda: full_state.__setitem__('step', 'providers')),
+                ]
+            return [FakeNode(43, 'Add AI provider')]
+
+        with patch.object(ui_adapter.time, 'sleep'):
+            nav_full = ui_adapter.open_ai_providers_settings(make_ui(full_nodes), timeout=5.0)
+        self.assertEqual(nav_full, ['Settings', 'AI providers'])
