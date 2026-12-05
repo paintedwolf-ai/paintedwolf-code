@@ -105,23 +105,29 @@ type stateObservation struct {
 	WebSearch             bool
 	Vision                bool
 	ExternalHidden        bool
-	MCPAttached           bool
-	MCPReadOnly           bool
-	Activated             []string
-	Remaining             []string
+	MCPAttached              bool
+	MCPReadOnly              bool
+	PythonResolvesSecrets    bool
+	SecretProcessEnvAdmitted bool
+	CanNameSecretVariable    bool
+	Activated                []string
+	Remaining                []string
 }
 
 func observe(loaded map[string]bool, auth hoststate.TurnAuthority) stateObservation {
 	facts := auth.Reader.Facts()
 	flag := func(name string) bool { v, _ := facts[name].(bool); return v }
 	obs := stateObservation{
-		ReviewsConfinedWrites: flag("reviews_confined_writes"),
-		HasGit:                flag("has_git"),
-		HasAnyGitRoot:         flag("has_any_git_root"),
-		MultiRoot:             flag("multi_root"),
-		WebSearch:             flag("web_search_enabled"),
-		ExternalHidden:        flag("command_external_hidden"),
-		Remaining:             auth.Reader.Requestable(),
+		ReviewsConfinedWrites:    flag("reviews_confined_writes"),
+		HasGit:                   flag("has_git"),
+		HasAnyGitRoot:            flag("has_any_git_root"),
+		MultiRoot:                flag("multi_root"),
+		WebSearch:                flag("web_search_enabled"),
+		ExternalHidden:           flag("command_external_hidden"),
+		PythonResolvesSecrets:    flag("python_resolves_secrets"),
+		SecretProcessEnvAdmitted: flag("secret_process_env_admitted"),
+		CanNameSecretVariable:    flag("can_name_secret_variable"),
+		Remaining:                auth.Reader.Requestable(),
 	}
 	for _, meta := range auth.Metas {
 		if meta.IsMCP() {
