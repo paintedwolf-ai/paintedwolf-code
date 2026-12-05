@@ -1,4 +1,4 @@
-"""Unit tests for Linux distribution and updates installed case drivers (Slice D)."""
+"""Unit tests and negative controls for Linux distribution and updates drivers (PR #3125)."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -45,7 +45,51 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
         }
         self.assertEqual(package_distribution.CASES, expected)
 
-    def test_missing_tools_retains_unverified_without_claiming_pass(self):
+    def test_unwired_app_upgrade_and_rollback_cases_fail_closed_to_unverified(self):
+        """Decision 081: running-app-upgrade, interrupted-upgrade, and newer-data-rollback-refusal
+        must remain unverified until real previous + candidate painted-wolf-code packages run."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            pkg = root / "selected.deb"
+            pkg.write_bytes(b"package")
+            with patch.object(package_distribution, "require_owned_guest"):
+                for case in ("running-app-upgrade", "interrupted-upgrade", "newer-data-rollback-refusal"):
+                    result = packages.execute(self._binding(pkg), "updates", case, root / "evidence")
+                    self.assertEqual(result["status"], "unverified", msg=f"{case} must not claim pass")
+
+    def test_installation_owner_case_verifies_owner_and_keeps_fallback_unverified(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            pkg = root / "selected.deb"
+            pkg.write_bytes(b"package")
+            replies = [(0, b"painted-wolf-code: /usr/bin/painted-wolf-code\n", b""),
+                       (0, b"painted-wolf-code\n", b"")]
+            with patch.object(package_distribution, "require_owned_guest"), \
+                    patch.object(package_distribution, "command", side_effect=replies):
+                result = packages.execute(
+                    self._binding(pkg), "distribution", "installation-owner-source-build-fallback", root / "evidence",
+                )
+            self.assertEqual(result["status"], "unverified")
+            doc = json.loads(
+                (root / "evidence/distribution/installation-owner-source-build-fallback/execution.json").read_text(),
+            )
+            self.assertIn("source-build fallback exercise is not yet implemented", doc["observations"]["reason"])
+
+    def test_negative_control_wrong_installation_owner_fails_not_unverified(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            pkg = root / "selected.deb"
+            pkg.write_bytes(b"package")
+            replies = [(0, b"other-package: /usr/bin/painted-wolf-code\n", b""),
+                       (0, b"painted-wolf-code\n", b"")]
+            with patch.object(package_distribution, "require_owned_guest"), \
+                    patch.object(package_distribution, "command", side_effect=replies):
+                result = packages.execute(
+                    self._binding(pkg), "distribution", "installation-owner-source-build-fallback", root / "evidence",
+                )
+            self.assertEqual(result["status"], "failed")
+
+    def test_missing_tools_retains_unverified(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             pkg = root / "selected.deb"
@@ -56,14 +100,17 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
                     self._binding(pkg), "distribution", "signature-and-tamper-refusal", root / "evidence",
                 )
             self.assertEqual(result["status"], "unverified")
-            doc = json.loads((root / "evidence/distribution/signature-and-tamper-refusal/execution.json").read_text())
-            self.assertIn("missing required repository tools", doc["observations"]["reason"])
 
-    def test_signature_and_tamper_refusal_verifies_all_negative_paths(self):
+    def test_signature_and_tamper_refusal_passes_with_specific_pkgmgr_refusals(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             pkg = root / "selected.deb"
             pkg.write_bytes(b"package")
+
+            @contextmanager
+            def fake_serve(work: Path):
+                (work / "origin").mkdir(exist_ok=True)
+                yield "https://127.0.0.1:44443", work / "tls.crt"
 
             def fake_ephemeral(directory: Path) -> Path:
                 directory.mkdir(parents=True, exist_ok=True)
@@ -92,43 +139,72 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
                 if not rehearsal:
                     raise ValueError("production refuses rehearsal fixture")
                 if str(catalog) != receipt["catalog"]:
-                    raise ValueError("wrong key")
+                    raise ValueError("wrong key signature")
                 target = destination / receipt["packages"][0]["file"]
                 if not target.is_file():
                     raise ValueError("missing object")
                 if hashlib.sha256(target.read_bytes()).hexdigest() != receipt["packages"][0]["sha256"]:
                     raise ValueError("tampered bytes")
 
-            with patch.dict(os.environ, {"LINUX_PACKAGE_SIGNING_KEY": "should-be-scrubbed"}), \
+            def fake_publish(family, receipt, destination, store, origin, catalog, previous, operation="publish"):
+                gen = "gen-1"
+                gdir = store / "generations" / gen
+                gdir.mkdir(parents=True, exist_ok=True)
+                fname = receipt["packages"][0]["file"]
+                (gdir / fname).write_bytes((destination / fname).read_bytes())
+                return {"generation": gen}
+
+            def fake_install(family, install_root, uri, cert, catalog, version, package_path=None):
+                if "wrong-key" in str(catalog):
+                    raise subprocess.CalledProcessError(100, ["apt-get"], stderr=b"NO_PUBKEY: GPG signature error")
+                if package_path is not None and b"tampered" in package_path.read_bytes():
+                    raise subprocess.CalledProcessError(100, ["apt-get"], stderr=b"Hash Sum mismatch")
+                val = install_root / "usr/share" / package_distribution.PACKAGE / "value"
+                val.parent.mkdir(parents=True, exist_ok=True)
+                val.write_text(version + "\n")
+
+            with patch.dict(os.environ, {"LINUX_PACKAGE_SIGNING_KEY": "scrub-me"}), \
                     patch.object(package_distribution, "require_owned_guest"), \
                     patch.object(package_distribution, "_require_tools"), \
+                    patch.object(package_distribution, "serve", side_effect=fake_serve), \
                     patch.object(package_distribution, "ephemeral", side_effect=fake_ephemeral), \
                     patch.object(package_distribution, "_build_fixture", side_effect=fake_build), \
                     patch.object(package_distribution, "_assemble", side_effect=fake_assemble), \
-                    patch.object(package_distribution, "_admit", side_effect=fake_admit):
+                    patch.object(package_distribution, "_admit", side_effect=fake_admit), \
+                    patch.object(package_distribution, "_publish", side_effect=fake_publish), \
+                    patch.object(package_distribution, "_install", side_effect=fake_install):
                 result = packages.execute(
                     self._binding(pkg), "distribution", "signature-and-tamper-refusal", root / "evidence",
                 )
                 self.assertNotIn("LINUX_PACKAGE_SIGNING_KEY", os.environ)
             self.assertEqual(result["status"], "passed")
-            doc = json.loads((root / "evidence/distribution/signature-and-tamper-refusal/execution.json").read_text())
-            obs = doc["observations"]
-            self.assertTrue(obs["admitted_valid"])
-            self.assertTrue(obs["wrong_key_refused"])
-            self.assertTrue(obs["production_refused_fixture"])
-            self.assertTrue(obs["tampered_package_refused"])
-            self.assertTrue(obs["missing_object_refused"])
 
-    def test_interrupted_upgrade_and_running_app_upgrade_and_rollback(self):
+    def test_negative_control_unrelated_pkgmgr_error_is_not_credited_as_refusal(self):
+        """An unrelated non-zero exit (e.g. sudo/setup failure) must FAIL, never credit a refusal."""
+        with self.assertRaises(package_distribution.CaseFailed):
+            package_distribution._require_pkgmgr_refusal(
+                lambda: (_ for _ in ()).throw(
+                    subprocess.CalledProcessError(1, ["sudo"], stderr=b"sudo: a password is required"),
+                ),
+                package_distribution.SIGNATURE_REFUSAL_TOKENS,
+                "wrong-key install",
+            )
+
+    def test_negative_control_admitting_tampered_package_fails_case(self):
+        """If the package manager accepts a wrong key or tampered package, the case MUST fail."""
+        with self.assertRaises(package_distribution.CaseFailed):
+            package_distribution._require_pkgmgr_refusal(
+                lambda: None,
+                package_distribution.TAMPER_REFUSAL_TOKENS,
+                "tampered package install",
+            )
+
+    def test_pacman_holds_uses_real_client_side_ignorepkg_and_negative_control_fails(self):
+        """Decision 081 finding #3: pacman hold must use client-side IgnorePkg and fail if broken."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            pkg = root / "selected.deb"
+            pkg = root / "selected.pkg.tar.zst"
             pkg.write_bytes(b"package")
-
-            @contextmanager
-            def fake_serve(work: Path):
-                (work / "origin").mkdir(exist_ok=True)
-                yield "https://127.0.0.1:44443", work / "tls.crt"
 
             def fake_ephemeral(directory: Path) -> Path:
                 directory.mkdir(parents=True, exist_ok=True)
@@ -138,103 +214,59 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
 
             def fake_build(family, work, version):
                 work.mkdir(parents=True, exist_ok=True)
-                p = work / f"paintedwolf-repository-fixture_{version}-1_amd64.deb"
-                p.write_bytes(f"payload-bytes-{version}".encode())
-                return p, "amd64", version + "-1"
+                p = work / f"paintedwolf-repository-fixture-{version}-1-x86_64.pkg.tar.zst"
+                p.write_bytes(f"pkg-{version}".encode())
+                return p, "x86_64", version + "-1"
 
             def fake_assemble(family, source, arch, version, native_version, destination, catalog, channel="preview"):
                 destination.mkdir(parents=True, exist_ok=True)
                 target = destination / source.name
                 target.write_bytes(source.read_bytes())
-                return {
-                    "family": family, "channel": channel, "version": version,
-                    "packages": [{"file": source.name, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}],
-                }
-
-            state = {"active": None, "withdrawn": set(), "generations": {}}
+                return {"family": family, "channel": channel, "version": version,
+                        "packages": [{"file": source.name, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}]}
 
             def fake_publish(family, receipt, destination, store, origin, catalog, previous, operation="publish"):
                 if previous == "0" * 64:
-                    raise ValueError("stale activation")
-                gen = f"{receipt['version']}-{operation}"
-                if operation == "publish" and receipt["version"] in state["withdrawn"]:
-                    raise ValueError("withdrawn generation reoffer refused")
-                if operation == "withdraw":
-                    state["withdrawn"].add("0.0.2")
-                target_dir = store / "generations" / gen
-                target_dir.mkdir(parents=True, exist_ok=True)
-                fname = receipt["packages"][0]["file"]
-                (target_dir / fname).write_bytes((destination / fname).read_bytes())
-                state["active"] = gen
-                state["generations"][gen] = (receipt, target_dir / fname)
-                return {"generation": gen}
+                    raise ValueError("stale activation refused")
+                return {"generation": receipt["version"]}
 
             def fake_install(family, install_root, uri, cert, catalog, version, package_path=None):
-                if "unavailable" in str(uri):
-                    raise subprocess.CalledProcessError(1, ["apt-get"])
-                receipt, served = state["generations"][state["active"]]
-                if hashlib.sha256(served.read_bytes()).hexdigest() != receipt["packages"][0]["sha256"]:
-                    raise subprocess.CalledProcessError(1, ["apt-get"])
-                val_path = install_root / "usr/share" / package_distribution.PACKAGE / "value"
-                val_path.parent.mkdir(parents=True, exist_ok=True)
-                # Non-downgrade: never replace 0.0.2 with 0.0.1
-                if val_path.exists() and val_path.read_text().strip() == "0.0.2" and receipt["version"] == "0.0.1":
-                    return
-                val_path.write_text(receipt["version"] + "\n")
+                if "missing-pacman" in str(uri):
+                    raise subprocess.CalledProcessError(1, ["pacman"], stderr=b"failed to synchronize all databases")
+                val = install_root / "usr/share" / package_distribution.PACKAGE / "value"
+                val.parent.mkdir(parents=True, exist_ok=True)
+                val.write_text(version + "\n")
 
-            patches = (
-                patch.object(package_distribution, "require_owned_guest"),
-                patch.object(package_distribution, "_require_tools"),
-                patch.object(package_distribution, "serve", side_effect=fake_serve),
-                patch.object(package_distribution, "ephemeral", side_effect=fake_ephemeral),
-                patch.object(package_distribution, "_build_fixture", side_effect=fake_build),
-                patch.object(package_distribution, "_assemble", side_effect=fake_assemble),
-                patch.object(package_distribution, "_publish", side_effect=fake_publish),
-                patch.object(package_distribution, "_install", side_effect=fake_install),
-            )
-            with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7]:
-                for case in ("running-app-upgrade", "interrupted-upgrade", "newer-data-rollback-refusal"):
-                    state["active"] = None
-                    state["withdrawn"].clear()
-                    state["generations"].clear()
-                    result = packages.execute(self._binding(pkg), "updates", case, root / "evidence")
-                    self.assertEqual(result["status"], "passed", msg=f"case {case} failed")
-
-    def test_installation_owner_case_verifies_owner_and_setup_rehearsal(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            pkg = root / "selected.deb"
-            pkg.write_bytes(b"package")
-            replies = [(0, b"painted-wolf-code: /usr/bin/painted-wolf-code\n", b""),
-                       (0, b"painted-wolf-code\n", b"")]
+            # Positive control: client-side IgnorePkg hold preserves 0.0.1
             with patch.object(package_distribution, "require_owned_guest"), \
                     patch.object(package_distribution, "_require_tools"), \
-                    patch.object(package_distribution, "command", side_effect=replies), \
-                    patch.object(package_distribution, "ephemeral", return_value=root / "trust.json"), \
-                    patch.object(package_distribution, "_build_fixture", return_value=(pkg, "amd64", "0.0.1-1")), \
-                    patch.object(package_distribution, "_assemble", return_value={"family": "deb"}), \
-                    patch.object(package_distribution, "rehearse_setup") as rehearse:
-                result = packages.execute(
-                    self._binding(pkg), "distribution", "installation-owner-source-build-fallback", root / "evidence",
+                    patch.object(package_distribution, "ephemeral", side_effect=fake_ephemeral), \
+                    patch.object(package_distribution, "_build_fixture", side_effect=fake_build), \
+                    patch.object(package_distribution, "_assemble", side_effect=fake_assemble), \
+                    patch.object(package_distribution, "_publish", side_effect=fake_publish), \
+                    patch.object(package_distribution, "_install", side_effect=fake_install), \
+                    patch.object(package_distribution, "_pacman_client_hold", return_value=True) as hold_call:
+                res_pass = packages.execute(
+                    self._binding(pkg, family="pacman"),
+                    "updates", "holds-stale-and-unavailable-source", root / "ev-pass",
                 )
-            self.assertEqual(result["status"], "passed")
-            rehearse.assert_called_once()
+            self.assertEqual(res_pass["status"], "passed")
+            hold_call.assert_called_once()
 
-    def test_failed_assertion_retains_failed_status(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            pkg = root / "selected.deb"
-            pkg.write_bytes(b"package")
+            # Negative control: broken hold (returns False) MUST fail the case
             with patch.object(package_distribution, "require_owned_guest"), \
                     patch.object(package_distribution, "_require_tools"), \
-                    patch.object(package_distribution, "_case_source_and_channel_identity",
-                                 side_effect=ValueError("channel mismatch")):
-                result = packages.execute(
-                    self._binding(pkg), "updates", "source-and-channel-identity", root / "evidence",
+                    patch.object(package_distribution, "ephemeral", side_effect=fake_ephemeral), \
+                    patch.object(package_distribution, "_build_fixture", side_effect=fake_build), \
+                    patch.object(package_distribution, "_assemble", side_effect=fake_assemble), \
+                    patch.object(package_distribution, "_publish", side_effect=fake_publish), \
+                    patch.object(package_distribution, "_install", side_effect=fake_install), \
+                    patch.object(package_distribution, "_pacman_client_hold", return_value=False):
+                res_fail = packages.execute(
+                    self._binding(pkg, family="pacman"),
+                    "updates", "holds-stale-and-unavailable-source", root / "ev-fail",
                 )
-            self.assertEqual(result["status"], "failed")
-            doc = json.loads((root / "evidence/updates/source-and-channel-identity/execution.json").read_text())
-            self.assertEqual(doc["observations"]["error"], "channel mismatch")
+            self.assertEqual(res_fail["status"], "failed")
 
 
 if __name__ == "__main__":

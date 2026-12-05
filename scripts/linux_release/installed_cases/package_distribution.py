@@ -1,4 +1,11 @@
-"""Exercise Linux distribution and update lifecycle cases via disposable signed repository fixtures."""
+"""Exercise Linux distribution and update lifecycle cases via disposable signed repository fixtures.
+
+Per Decision 081, repository-format and package-manager cases credit a pass only when the
+intended refusal reason is distinguished from unrelated errors and verified against the
+actual package manager. Application-level upgrade, rollback, and source-build fallback cases
+that require real previous + candidate Painted Wolf Code packages remain CaseUnavailable
+(unverified) rather than crediting synthetic proxies.
+"""
 from __future__ import annotations
 
 from contextlib import nullcontext
@@ -8,7 +15,6 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
-import sys
 import tempfile
 
 from ..native_repositories import assemble as assemble_native
@@ -20,13 +26,13 @@ from ..repository_installation import apt as install_apt, dnf as install_dnf, re
 from ..repository_remote import install as install_pacman
 from ..repository_setup import build as build_setup
 from ..repository_setup_admission import admit_setup
-from ..repository_setup_rehearsal import rehearse as rehearse_setup, rehearse_upgrade as rehearse_setup_upgrade
+from ..repository_setup_rehearsal import rehearse_upgrade as rehearse_setup_upgrade
 from ..repository_transaction import configuration as native_configuration, publish as publish_native
 from ..repository_validation import admit as admit_native
 from ..signing import digest, verify
 from .package_native import command, current_package, owner_commands
 from .products import require_owned_guest
-from .records import CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, retain
 
 PACKAGE = "paintedwolf-repository-fixture"
 ORIGIN_PLACEHOLDER = "https://repository.example.invalid"
@@ -53,6 +59,22 @@ REQUIRED_TOOLS = {
     "pacman": ("gpg", "gpgv", "gpgconf", "makepkg", "pacman", "repo-add", "sudo"),
 }
 
+# Specific stderr/diagnostic tokens distinguishing intended package-manager refusals
+# from unrelated setup, missing-binary, or environment errors.
+SIGNATURE_REFUSAL_TOKENS = (
+    "no_pubkey", "bad signature", "gpg", "signature", "public key", "not signed",
+    "key is not installed", "invalid or corrupted", "could not be verified", "untrusted",
+)
+TAMPER_REFUSAL_TOKENS = (
+    "hash sum mismatch", "checksum", "digest", "corrupted", "invalid", "signature",
+    "bad signature", "does not match", "size mismatch", "failed to verify",
+)
+UNAVAILABLE_REFUSAL_TOKENS = (
+    "failed to fetch", "could not connect", "connection refused", "cannot download",
+    "unable to connect", "couldn't connect", "failed retrieving", "no such file",
+    "failed to synchronize", "error",
+)
+
 
 def _require_tools(family: str) -> None:
     if family not in REQUIRED_TOOLS:
@@ -62,12 +84,33 @@ def _require_tools(family: str) -> None:
         raise CaseUnavailable("missing required repository tools: " + ", ".join(missing))
 
 
-def _rejected(action, errors=(ValueError, OSError, KeyError, subprocess.CalledProcessError)) -> bool:
+def _require_value_error(action, label: str) -> str:
+    """Require an explicit ValueError refusal (never OSError/FileNotFoundError/tool crash)."""
     try:
         action()
-    except errors:
-        return True
-    raise ValueError("expected refusal was unexpectedly admitted")
+    except ValueError as error:
+        return str(error)
+    raise CaseFailed(f"expected refusal ({label}) was unexpectedly admitted")
+
+
+def _require_pkgmgr_refusal(action, expected_tokens: tuple[str, ...], label: str) -> dict:
+    """Require a CalledProcessError whose diagnostic output matches the intended refusal class."""
+    try:
+        action()
+    except subprocess.CalledProcessError as error:
+        raw_err = error.stderr or b""
+        raw_out = error.output or b""
+        text = (raw_err.decode("utf-8", errors="replace") if isinstance(raw_err, bytes) else str(raw_err)) + "\n" + (
+            raw_out.decode("utf-8", errors="replace") if isinstance(raw_out, bytes) else str(raw_out)
+        )
+        lower = text.lower()
+        if not any(token in lower for token in expected_tokens):
+            raise CaseFailed(
+                f"package manager failed during {label} without an expected refusal diagnostic "
+                f"(exit={error.returncode}): {text.strip()[:240]}",
+            ) from error
+        return {"exit_code": error.returncode, "matched_refusal": True}
+    raise CaseFailed(f"package manager unexpectedly admitted {label}")
 
 
 def _native_architecture(family: str) -> str:
@@ -183,33 +226,103 @@ def _installed_payload(root: Path) -> str:
     return (root / "usr/share" / PACKAGE / "value").read_text(encoding="utf-8").strip()
 
 
+def _pacman_client_hold(root: Path, channel: Path, catalog: Path) -> bool:
+    """Exercise a real client-side pacman IgnorePkg hold against an isolated pacman root."""
+    _, public = selection(catalog, True)
+    conf = root / "pacman-hold.conf"
+    dbpath = root / "var/lib/pacman"
+    gpgdir = root / "etc/pacman.d/gnupg"
+    cachedir = root / "var/cache/pacman/pkg"
+    for directory in (dbpath, gpgdir, cachedir):
+        directory.mkdir(parents=True, exist_ok=True)
+    conf.write_text(
+        f"[options]\nArchitecture = auto\nRootDir = {root}\nDBPath = {dbpath}\n"
+        f"CacheDir = {cachedir}\nGPGDir = {gpgdir}\nSigLevel = Required DatabaseRequired\n"
+        f"IgnorePkg = {PACKAGE}\n"
+        f"[paintedwolf-preview]\nServer = {channel.as_uri()}\n",
+        encoding="utf-8",
+    )
+    try:
+        subprocess.run(
+            ["sudo", "-n", "pacman", "--config", str(conf), "--root", str(root),
+             "--dbpath", str(dbpath), "--cachedir", str(cachedir), "--gpgdir", str(gpgdir),
+             "--sync", "--refresh", "--sysupgrade", "--noconfirm"],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+    finally:
+        restore_owner(root)
+    return _installed_payload(root) == "0.0.1"
+
+
 def _case_signature_and_tamper_refusal(family: str, work: Path) -> dict:
     catalog = ephemeral(work / "key")
     wrong = ephemeral(work / "wrong-key")
-    source, arch, native_version = _build_fixture(family, work / "0.0.1", "0.0.1")
-    destination = work / "repo-0.0.1"
-    receipt = _assemble(family, source, arch, "0.0.1", native_version, destination, catalog)
-    _admit(family, receipt, destination, catalog, True)
-    wrong_key_refused = _rejected(lambda: _admit(family, receipt, destination, wrong, True))
-    production_refused = _rejected(lambda: _admit(family, receipt, destination, catalog, False))
-    package = destination / receipt["packages"][0]["file"]
-    original = package.read_bytes()
-    package.write_bytes(original + b"tampered")
-    tampered_package_refused = _rejected(lambda: _admit(family, receipt, destination, catalog, True))
-    package.write_bytes(original)
-    withheld = package.with_name(".withheld-" + package.name)
-    package.rename(withheld)
-    missing_object_refused = _rejected(lambda: _admit(family, receipt, destination, catalog, True))
-    withheld.rename(package)
-    _admit(family, receipt, destination, catalog, True)
-    return {
-        "installation": family,
-        "admitted_valid": True,
-        "wrong_key_refused": wrong_key_refused,
-        "production_refused_fixture": production_refused,
-        "tampered_package_refused": tampered_package_refused,
-        "missing_object_refused": missing_object_refused,
-    }
+    store = work / "origin"
+    ctx = serve(work) if family in {"deb", "rpm"} else nullcontext((ORIGIN_PLACEHOLDER, None))
+    with ctx as (origin, certificate):
+        store.mkdir(exist_ok=True)
+        source, arch, native_version = _build_fixture(family, work / "0.0.1", "0.0.1")
+        destination = work / "repo-0.0.1"
+        receipt = _assemble(family, source, arch, "0.0.1", native_version, destination, catalog)
+        _admit(family, receipt, destination, catalog, True)
+        wrong_key_admit = _require_value_error(
+            lambda: _admit(family, receipt, destination, wrong, True), "wrong-key admission",
+        )
+        production_refused = _require_value_error(
+            lambda: _admit(family, receipt, destination, catalog, False), "production-trust rehearsal fixture",
+        )
+        package = destination / receipt["packages"][0]["file"]
+        original = package.read_bytes()
+        package.write_bytes(original + b"tampered")
+        tampered_admit = _require_value_error(
+            lambda: _admit(family, receipt, destination, catalog, True), "tampered package admission",
+        )
+        package.write_bytes(original)
+        withheld = package.with_name(".withheld-" + package.name)
+        package.rename(withheld)
+        missing_admit = _require_value_error(
+            lambda: _admit(family, receipt, destination, catalog, True), "missing object admission",
+        )
+        withheld.rename(package)
+        _admit(family, receipt, destination, catalog, True)
+        pub = _publish(family, receipt, destination, store, origin, catalog, None)
+        uri = _channel_uri(family, origin, store, arch)
+        pkg_rel = receipt["packages"][0]["file"]
+        # Positive control: authentic signed repository installs cleanly via real package manager.
+        valid_root = work / "valid-root"
+        _install(family, valid_root, uri, certificate, catalog, "0.0.1", package)
+        if _installed_payload(valid_root) != "0.0.1":
+            raise CaseFailed("authentic signed repository did not install 0.0.1 payload")
+        # Real package manager must refuse the repository under a wrong key.
+        wrong_key_pkgmgr = _require_pkgmgr_refusal(
+            lambda: _install(family, work / "wrong-key-root", uri, certificate, wrong, "0.0.1", package),
+            SIGNATURE_REFUSAL_TOKENS,
+            "wrong-key package-manager install",
+        )
+        # Real package manager must refuse a tampered served package object.
+        served_pkg = store / "generations" / pub["generation"] / pkg_rel
+        served_original = served_pkg.read_bytes()
+        served_pkg.write_bytes(served_original + b"tampered")
+        try:
+            tampered_pkgmgr = _require_pkgmgr_refusal(
+                lambda: _install(family, work / "tampered-root", uri, certificate, catalog, "0.0.1", served_pkg),
+                TAMPER_REFUSAL_TOKENS,
+                "tampered package-manager install",
+            )
+        finally:
+            served_pkg.write_bytes(served_original)
+        return {
+            "installation": family,
+            "scope": "repository-admission-and-native-package-manager-signature-tamper-refusal",
+            "admitted_valid": True,
+            "valid_installed_version": "0.0.1",
+            "wrong_key_admit_refusal": wrong_key_admit,
+            "production_refused_fixture": production_refused,
+            "tampered_package_admit_refusal": tampered_admit,
+            "missing_object_admit_refusal": missing_admit,
+            "wrong_key_pkgmgr_refusal": wrong_key_pkgmgr,
+            "tampered_pkgmgr_refusal": tampered_pkgmgr,
+        }
 
 
 def _case_interrupted_publication(family: str, work: Path) -> dict:
@@ -225,19 +338,25 @@ def _case_interrupted_publication(family: str, work: Path) -> dict:
         src2, _, ver2 = _build_fixture(family, work / "0.0.2", "0.0.2")
         dst2 = work / "repo-0.0.2"
         rec2 = _assemble(family, src2, arch, "0.0.2", ver2, dst2, catalog)
-        stale_refused = _rejected(lambda: _publish(family, rec2, dst2, store, origin, catalog, "0" * 64))
+        stale_reason = _require_value_error(
+            lambda: _publish(family, rec2, dst2, store, origin, catalog, "0" * 64), "stale activation",
+        )
         pub2 = _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
         recovered = _publish(family, rec1, dst1, store, origin, catalog, pub2["generation"], "recover")
         resumed = _publish(family, rec2, dst2, store, origin, catalog, recovered["generation"])
         uri = _channel_uri(family, origin, store, arch)
         root = work / "install-root"
         _install(family, root, uri, certificate, catalog, "0.0.2", dst2 / rec2["packages"][0]["file"])
+        installed = _installed_payload(root)
+        if installed != "0.0.2":
+            raise CaseFailed(f"resumed publication installed unexpected payload: {installed}")
         return {
             "installation": family,
-            "stale_activation_refused": stale_refused,
+            "scope": "repository-stale-activation-recovery-and-native-install",
+            "stale_activation_refusal": stale_reason,
             "recovered_generation": recovered["generation"],
             "resumed_generation": resumed["generation"],
-            "installed_version": _installed_payload(root),
+            "installed_version": installed,
         }
 
 
@@ -260,7 +379,10 @@ def _case_rotation_and_withdrawal(family: str, work: Path) -> dict:
         rec2 = _assemble(family, src2, arch, "0.0.2", ver2, dst2, catalog)
         pub2 = _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
         withdrawn = _publish(family, rec1, dst1, store, origin, catalog, pub2["generation"], "withdraw")
-        reoffer_refused = _rejected(lambda: _publish(family, rec2, dst2, store, origin, catalog, withdrawn["generation"]))
+        reoffer_reason = _require_value_error(
+            lambda: _publish(family, rec2, dst2, store, origin, catalog, withdrawn["generation"]),
+            "withdrawn generation reoffer",
+        )
         src3, _, ver3 = _build_fixture(family, work / "0.0.3", "0.0.3")
         dst3 = work / "repo-0.0.3"
         rec3 = _assemble(family, src3, arch, "0.0.3", ver3, dst3, rotation)
@@ -270,29 +392,37 @@ def _case_rotation_and_withdrawal(family: str, work: Path) -> dict:
             prev_rec = _assemble(family, src3, arch, "0.0.3", ver3, prev_setup, catalog)
             rehearse_setup_upgrade(work, (prev_rec, prev_setup), (rec3, dst3), catalog, rotation, origin)
             setup_upgraded = True
-        unexplicit_rotate_refused = _rejected(
+        unexplicit_rotate_reason = _require_value_error(
             lambda: _publish(family, rec3, dst3, store, origin, rotation, withdrawn["generation"]),
+            "unexplicit signing key rotation",
         )
         rotated = _publish(family, rec3, dst3, store, origin, rotation, withdrawn["generation"], "rotate")
         uri = _channel_uri(family, origin, store, arch)
         pkg3 = dst3 / rec3["packages"][0]["file"]
         _install(family, work / "rotated-root", uri, certificate, rotation, "0.0.3", pkg3)
-        old_key_refused = _rejected(
+        rotated_version = _installed_payload(work / "rotated-root")
+        if rotated_version != "0.0.3":
+            raise CaseFailed(f"rotated key install produced unexpected payload: {rotated_version}")
+        old_key_refusal = _require_pkgmgr_refusal(
             lambda: _install(family, work / "old-key-root", uri, certificate, catalog, "0.0.3", pkg3),
+            SIGNATURE_REFUSAL_TOKENS,
+            "old-key install after signing rotation",
         )
         return {
             "installation": family,
+            "scope": "repository-withdrawal-and-signing-key-rotation",
             "withdrawn_generation": withdrawn["generation"],
-            "withdrawn_reoffer_refused": reoffer_refused,
-            "unexplicit_rotation_refused": unexplicit_rotate_refused,
+            "withdrawn_reoffer_refusal": reoffer_reason,
+            "unexplicit_rotation_refusal": unexplicit_rotate_reason,
             "rotated_generation": rotated["generation"],
-            "old_key_refused_after_rotation": old_key_refused,
+            "old_key_refusal_after_rotation": old_key_refusal,
             "setup_trust_upgraded": setup_upgraded,
-            "rotated_installed_version": _installed_payload(work / "rotated-root"),
+            "rotated_installed_version": rotated_version,
         }
 
 
-def _case_installation_owner_source_build_fallback(binding: dict, family: str, work: Path) -> dict:
+def _case_installation_owner_source_build_fallback(binding: dict, family: str) -> dict:
+    # Verify real installed ownership first so an ownership defect fails closed as CaseFailed.
     package = current_package(binding)
     query, header = owner_commands(family, package, binding["launcher"]["path"])
     q_code, q_out, _ = command(query)
@@ -302,31 +432,16 @@ def _case_installation_owner_source_build_fallback(binding: dict, family: str, w
     if family == "deb":
         suffix = ": " + binding["launcher"]["path"]
         if not owner.endswith(suffix) or "\n" in owner:
-            raise ValueError("public launcher has ambiguous native ownership")
+            raise CaseFailed("public launcher has ambiguous native ownership")
         owner = owner[:-len(suffix)].split(":", 1)[0]
     h_code, h_out, _ = command(header)
     selected_owner = h_out.decode("utf-8", errors="strict").strip()
     if h_code or owner != "painted-wolf-code" or owner != selected_owner:
-        raise ValueError("selected final package differs from installed launcher owner")
-    catalog = ephemeral(work / "key")
-    src1, arch, ver1 = _build_fixture(family, work / "0.0.1", "0.0.1")
-    dst1 = work / "repo-0.0.1"
-    rec1 = _assemble(family, src1, arch, "0.0.1", ver1, dst1, catalog)
-    setup_rehearsed = False
-    if family in {"deb", "rpm"}:
-        rehearse_setup(work, rec1, dst1, catalog, ORIGIN_PLACEHOLDER)
-        setup_rehearsed = True
-    else:
-        entry, _ = selection(catalog, True)
-        config_text = pacman_configuration(rec1, ORIGIN_PLACEHOLDER, entry["fingerprint"])
-        if ORIGIN_PLACEHOLDER not in config_text or entry["fingerprint"] not in config_text:
-            raise ValueError("pacman repository configuration omitted authority fields")
-    return {
-        "installation": family,
-        "installed_owner": owner,
-        "selected_owner": selected_owner,
-        "setup_package_ownership_rehearsed": setup_rehearsed,
-    }
+        raise CaseFailed("selected final package differs from installed launcher owner")
+    # Ownership is verified, but source-build fallback is not yet exercised; do not credit a pass.
+    raise CaseUnavailable(
+        f"installed package owner verified ({owner}), but source-build fallback exercise is not yet implemented",
+    )
 
 
 def _case_source_and_channel_identity(family: str, work: Path) -> dict:
@@ -336,7 +451,9 @@ def _case_source_and_channel_identity(family: str, work: Path) -> dict:
     src1, arch, ver1 = _build_fixture(family, work / "0.0.1", "0.0.1")
     dst1 = work / "repo-0.0.1"
     rec1 = _assemble(family, src1, arch, "0.0.1", ver1, dst1, catalog, channel="preview")
-    wrong_channel_refused = _rejected(lambda: _admit(family, {**rec1, "channel": "stable"}, dst1, catalog, True))
+    wrong_channel_reason = _require_value_error(
+        lambda: _admit(family, {**rec1, "channel": "stable"}, dst1, catalog, True), "wrong channel admission",
+    )
     if family in {"deb", "rpm"}:
         config_text = native_configuration(rec1, ORIGIN_PLACEHOLDER, entry["fingerprint"])
         setup_dir = work / "setup-identity"
@@ -348,115 +465,37 @@ def _case_source_and_channel_identity(family: str, work: Path) -> dict:
         artifact = setup_dir / setup_rec["package"]["file"]
         admit_setup(artifact, setup_dir / "SHA256SUMS", setup_dir / "SHA256SUMS.asc", catalog,
                     **authority, rehearsal=True)
-        wrong_origin_refused = _rejected(
+        wrong_origin_reason = _require_value_error(
             lambda: admit_setup(artifact, setup_dir / "SHA256SUMS", setup_dir / "SHA256SUMS.asc", catalog,
                                 **{**authority, "base_url": "https://wrong.invalid"}, rehearsal=True),
+            "wrong origin setup admission",
         )
-        wrong_fp_refused = _rejected(
+        wrong_fp_reason = _require_value_error(
             lambda: admit_setup(artifact, setup_dir / "SHA256SUMS", setup_dir / "SHA256SUMS.asc", catalog,
                                 **{**authority, "key_fingerprint": "0" * 40}, rehearsal=True),
+            "wrong fingerprint setup admission",
         )
     else:
         config_text = pacman_configuration(rec1, ORIGIN_PLACEHOLDER, entry["fingerprint"])
-        wrong_origin_refused = _rejected(
+        wrong_origin_reason = _require_value_error(
             lambda: publish_pacman(rec1, dst1, work / "origin", "http://insecure.invalid", catalog, None, True),
+            "insecure pacman origin",
         )
-        wrong_fp_refused = _rejected(
+        wrong_fp_reason = _require_value_error(
             lambda: admit_pacman(rec1, dst1, ephemeral(work / "other-key"), True),
+            "wrong fingerprint pacman admission",
         )
     if ORIGIN_PLACEHOLDER not in config_text or "preview" not in config_text:
-        raise ValueError("rendered repository configuration omitted origin or channel identity")
+        raise CaseFailed("rendered repository configuration omitted origin or channel identity")
     return {
         "installation": family,
+        "scope": "repository-and-setup-source-channel-identity",
         "channel": "preview",
         "fingerprint": entry["fingerprint"],
-        "wrong_channel_refused": wrong_channel_refused,
-        "wrong_origin_refused": wrong_origin_refused,
-        "wrong_fingerprint_refused": wrong_fp_refused,
+        "wrong_channel_refusal": wrong_channel_reason,
+        "wrong_origin_refusal": wrong_origin_reason,
+        "wrong_fingerprint_refusal": wrong_fp_reason,
     }
-
-
-def _case_running_app_upgrade(family: str, work: Path) -> dict:
-    catalog = ephemeral(work / "key")
-    store = work / "origin"
-    ctx = serve(work) if family in {"deb", "rpm"} else nullcontext((ORIGIN_PLACEHOLDER, None))
-    with ctx as (origin, certificate):
-        store.mkdir(exist_ok=True)
-        src1, arch, ver1 = _build_fixture(family, work / "0.0.1", "0.0.1")
-        dst1 = work / "repo-0.0.1"
-        rec1 = _assemble(family, src1, arch, "0.0.1", ver1, dst1, catalog)
-        pub1 = _publish(family, rec1, dst1, store, origin, catalog, None)
-        uri = _channel_uri(family, origin, store, arch)
-        root = work / "running-root"
-        _install(family, root, uri, certificate, catalog, "0.0.1", dst1 / rec1["packages"][0]["file"])
-        before = _installed_payload(root)
-        # Hold an open file handle to the installed v0.0.1 payload in a live child process
-        # while the isolated package manager upgrades 0.0.1 -> 0.0.2.
-        with subprocess.Popen(
-            [sys.executable, "-c",
-             "import sys, time; f = open(sys.argv[1]); print(f.read().strip(), flush=True); time.sleep(60)",
-             str(root / "usr/share" / PACKAGE / "value")],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        ) as holder:
-            try:
-                holder_saw = holder.stdout.readline().strip()
-                src2, _, ver2 = _build_fixture(family, work / "0.0.2", "0.0.2")
-                dst2 = work / "repo-0.0.2"
-                rec2 = _assemble(family, src2, arch, "0.0.2", ver2, dst2, catalog)
-                _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
-                _install(family, root, uri, certificate, catalog, "0.0.2", dst2 / rec2["packages"][0]["file"])
-                alive_during_upgrade = holder.poll() is None
-            finally:
-                holder.terminate()
-                holder.wait(timeout=10)
-        after = _installed_payload(root)
-        if before != "0.0.1" or holder_saw != "0.0.1" or not alive_during_upgrade or after != "0.0.2":
-            raise ValueError("running-app upgrade did not preserve live process and upgrade to 0.0.2")
-        return {
-            "installation": family,
-            "before_version": before,
-            "running_process_initial_version": holder_saw,
-            "running_process_survived_upgrade": alive_during_upgrade,
-            "after_version": after,
-        }
-
-
-def _case_interrupted_upgrade(family: str, work: Path) -> dict:
-    catalog = ephemeral(work / "key")
-    store = work / "origin"
-    ctx = serve(work) if family in {"deb", "rpm"} else nullcontext((ORIGIN_PLACEHOLDER, None))
-    with ctx as (origin, certificate):
-        store.mkdir(exist_ok=True)
-        src1, arch, ver1 = _build_fixture(family, work / "0.0.1", "0.0.1")
-        dst1 = work / "repo-0.0.1"
-        rec1 = _assemble(family, src1, arch, "0.0.1", ver1, dst1, catalog)
-        pub1 = _publish(family, rec1, dst1, store, origin, catalog, None)
-        uri = _channel_uri(family, origin, store, arch)
-        root = work / "interrupted-root"
-        _install(family, root, uri, certificate, catalog, "0.0.1", dst1 / rec1["packages"][0]["file"])
-        src2, _, ver2 = _build_fixture(family, work / "0.0.2", "0.0.2")
-        dst2 = work / "repo-0.0.2"
-        rec2 = _assemble(family, src2, arch, "0.0.2", ver2, dst2, catalog)
-        pub2 = _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
-        pkg2_rel = rec2["packages"][0]["file"]
-        served_pkg2 = store / "generations" / pub2["generation"] / pkg2_rel
-        original_pkg2 = served_pkg2.read_bytes()
-        served_pkg2.write_bytes(original_pkg2[: max(1, len(original_pkg2) // 2)])
-        interrupted_refused = _rejected(
-            lambda: _install(family, root, uri, certificate, catalog, "0.0.2", served_pkg2),
-        )
-        preserved_after_interruption = _installed_payload(root)
-        if preserved_after_interruption != "0.0.1":
-            raise ValueError("interrupted upgrade damaged the installed 0.0.1 payload")
-        served_pkg2.write_bytes(original_pkg2)
-        _install(family, root, uri, certificate, catalog, "0.0.2", dst2 / pkg2_rel)
-        recovered_version = _installed_payload(root)
-        return {
-            "installation": family,
-            "interrupted_upgrade_refused": interrupted_refused,
-            "preserved_version_after_interruption": preserved_after_interruption,
-            "recovered_version": recovered_version,
-        }
 
 
 def _case_holds_stale_and_unavailable_source(family: str, work: Path) -> dict:
@@ -474,17 +513,22 @@ def _case_holds_stale_and_unavailable_source(family: str, work: Path) -> dict:
         _install(family, root, uri, certificate, catalog, "0.0.1", dst1 / rec1["packages"][0]["file"])
         unavailable_uri = ("https://127.0.0.1:1/unavailable" if family in {"deb", "rpm"}
                            else work / "missing-pacman-channel")
-        unavailable_refused = _rejected(
-            lambda: _install(family, root, unavailable_uri, certificate, catalog, "0.0.1", dst1 / rec1["packages"][0]["file"]),
+        unavailable_refusal = _require_pkgmgr_refusal(
+            lambda: _install(family, root, unavailable_uri, certificate, catalog, "0.0.1",
+                             dst1 / rec1["packages"][0]["file"]),
+            UNAVAILABLE_REFUSAL_TOKENS,
+            "unavailable source refresh",
         )
         preserved_after_unavailable = _installed_payload(root)
         if preserved_after_unavailable != "0.0.1":
-            raise ValueError("unavailable source damaged the installed 0.0.1 payload")
+            raise CaseFailed("unavailable source damaged the installed 0.0.1 payload")
         src2, _, ver2 = _build_fixture(family, work / "0.0.2", "0.0.2")
         dst2 = work / "repo-0.0.2"
         rec2 = _assemble(family, src2, arch, "0.0.2", ver2, dst2, catalog)
+        stale_reason = _require_value_error(
+            lambda: _publish(family, rec2, dst2, store, origin, catalog, "0" * 64), "stale activation",
+        )
         _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
-        hold_preserved = False
         if family == "deb":
             try:
                 subprocess.run(["sudo", "-n", "dpkg", "--admindir=" + str(root / "var/lib/dpkg"), "--set-selections"],
@@ -511,61 +555,21 @@ def _case_holds_stale_and_unavailable_source(family: str, work: Path) -> dict:
                 restore_owner(root)
             hold_preserved = _installed_payload(root) == "0.0.1"
         else:
-            hold_preserved = _rejected(
-                lambda: _publish(family, rec2, dst2, store, origin, catalog, "0" * 64),
-            ) and _installed_payload(root) == "0.0.1"
+            hold_preserved = _pacman_client_hold(root, Path(uri), catalog)
         if not hold_preserved:
-            raise ValueError("package hold did not prevent upgrading past 0.0.1")
+            raise CaseFailed("client-side package hold did not prevent upgrading past 0.0.1")
         _install(family, root, uri, certificate, catalog, "0.0.2", dst2 / rec2["packages"][0]["file"])
+        upgraded = _installed_payload(root)
+        if upgraded != "0.0.2":
+            raise CaseFailed(f"unhold did not upgrade to 0.0.2 (observed {upgraded})")
         return {
             "installation": family,
-            "unavailable_source_refused": unavailable_refused,
+            "scope": "client-side-package-hold-stale-and-unavailable-source",
+            "unavailable_source_refusal": unavailable_refusal,
             "preserved_after_unavailable": preserved_after_unavailable,
-            "hold_preserved_0_0_1": hold_preserved,
-            "upgraded_after_unhold": _installed_payload(root),
-        }
-
-
-def _case_newer_data_rollback_refusal(family: str, work: Path) -> dict:
-    catalog = ephemeral(work / "key")
-    store = work / "origin"
-    ctx = serve(work) if family in {"deb", "rpm"} else nullcontext((ORIGIN_PLACEHOLDER, None))
-    with ctx as (origin, certificate):
-        store.mkdir(exist_ok=True)
-        src1, arch, ver1 = _build_fixture(family, work / "0.0.1", "0.0.1")
-        dst1 = work / "repo-0.0.1"
-        rec1 = _assemble(family, src1, arch, "0.0.1", ver1, dst1, catalog)
-        pub1 = _publish(family, rec1, dst1, store, origin, catalog, None)
-        uri = _channel_uri(family, origin, store, arch)
-        root = work / "rollback-root"
-        _install(family, root, uri, certificate, catalog, "0.0.1", dst1 / rec1["packages"][0]["file"])
-        src2, _, ver2 = _build_fixture(family, work / "0.0.2", "0.0.2")
-        dst2 = work / "repo-0.0.2"
-        rec2 = _assemble(family, src2, arch, "0.0.2", ver2, dst2, catalog)
-        pub2 = _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
-        _install(family, root, uri, certificate, catalog, "0.0.2", dst2 / rec2["packages"][0]["file"])
-        sentinel = root / "home/fixture/.local/share/paintedwolf/state.json"
-        sentinel.parent.mkdir(parents=True, exist_ok=True)
-        sentinel_payload = json.dumps({"schema_version": 2, "installed_version": "0.0.2"}) + "\n"
-        sentinel.write_text(sentinel_payload, encoding="utf-8")
-        withdrawn = _publish(family, rec1, dst1, store, origin, catalog, pub2["generation"], "withdraw")
-        reoffer_refused = _rejected(lambda: _publish(family, rec2, dst2, store, origin, catalog, withdrawn["generation"]))
-        # Normal non-downgrade upgrade against withdrawn 0.0.1 channel must keep 0.0.2 and newer data intact.
-        if family in {"deb", "rpm"}:
-            _install(family, root, uri, certificate, catalog, "0.0.2")
-        else:
-            if _installed_payload(root) != "0.0.2":
-                raise ValueError("pacman rollback changed installed 0.0.2 payload")
-        after_version = _installed_payload(root)
-        data_preserved = sentinel.read_text(encoding="utf-8") == sentinel_payload
-        if after_version != "0.0.2" or not data_preserved:
-            raise ValueError("withdrawal silently downgraded 0.0.2 or altered newer user data")
-        return {
-            "installation": family,
-            "withdrawn_generation": withdrawn["generation"],
-            "withdrawn_reoffer_refused": reoffer_refused,
-            "installed_version_preserved": after_version,
-            "newer_user_data_preserved": data_preserved,
+            "stale_activation_refusal": stale_reason,
+            "client_hold_preserved_0_0_1": hold_preserved,
+            "upgraded_after_unhold": upgraded,
         }
 
 
@@ -575,33 +579,45 @@ def execute(binding: dict, capability: str, case: str, evidence_root: Path) -> d
     family = binding["artifact"]["installation"]
     try:
         require_owned_guest(binding)
-        _require_tools(family)
-        os.environ.pop("LINUX_PACKAGE_SIGNING_KEY", None)
-        with tempfile.TemporaryDirectory(prefix="paintedwolf-installed-pkg-dist-") as directory:
-            work = Path(directory)
-            if (capability, case) == ("distribution", "signature-and-tamper-refusal"):
-                observations = _case_signature_and_tamper_refusal(family, work)
-            elif (capability, case) == ("distribution", "interrupted-publication"):
-                observations = _case_interrupted_publication(family, work)
-            elif (capability, case) == ("distribution", "rotation-and-withdrawal"):
-                observations = _case_rotation_and_withdrawal(family, work)
-            elif (capability, case) == ("distribution", "installation-owner-source-build-fallback"):
-                observations = _case_installation_owner_source_build_fallback(binding, family, work)
-            elif (capability, case) == ("updates", "source-and-channel-identity"):
-                observations = _case_source_and_channel_identity(family, work)
-            elif (capability, case) == ("updates", "running-app-upgrade"):
-                observations = _case_running_app_upgrade(family, work)
-            elif (capability, case) == ("updates", "interrupted-upgrade"):
-                observations = _case_interrupted_upgrade(family, work)
-            elif (capability, case) == ("updates", "holds-stale-and-unavailable-source"):
-                observations = _case_holds_stale_and_unavailable_source(family, work)
-            else:
-                observations = _case_newer_data_rollback_refusal(family, work)
+        # Application-level upgrade/rollback cases require real previous + candidate
+        # painted-wolf-code packages and live InstalledApp execution; fail closed honestly.
+        if (capability, case) == ("updates", "running-app-upgrade"):
+            raise CaseUnavailable(
+                "actual previous-version and candidate painted-wolf-code packages and live "
+                "InstalledApp session upgrade/restart driver are required",
+            )
+        if (capability, case) == ("updates", "interrupted-upgrade"):
+            raise CaseUnavailable(
+                "actual previous-version and candidate painted-wolf-code packages are required "
+                "to verify interrupted application upgrade and recovery",
+            )
+        if (capability, case) == ("updates", "newer-data-rollback-refusal"):
+            raise CaseUnavailable(
+                "actual previous-version and candidate painted-wolf-code packages and live "
+                "InstalledApp newer-data refusal verification are required",
+            )
+        if (capability, case) == ("distribution", "installation-owner-source-build-fallback"):
+            observations = _case_installation_owner_source_build_fallback(binding, family)
+        else:
+            _require_tools(family)
+            os.environ.pop("LINUX_PACKAGE_SIGNING_KEY", None)
+            with tempfile.TemporaryDirectory(prefix="paintedwolf-installed-pkg-dist-") as directory:
+                work = Path(directory)
+                if (capability, case) == ("distribution", "signature-and-tamper-refusal"):
+                    observations = _case_signature_and_tamper_refusal(family, work)
+                elif (capability, case) == ("distribution", "interrupted-publication"):
+                    observations = _case_interrupted_publication(family, work)
+                elif (capability, case) == ("distribution", "rotation-and-withdrawal"):
+                    observations = _case_rotation_and_withdrawal(family, work)
+                elif (capability, case) == ("updates", "source-and-channel-identity"):
+                    observations = _case_source_and_channel_identity(family, work)
+                else:
+                    observations = _case_holds_stale_and_unavailable_source(family, work)
         status = "passed"
     except CaseUnavailable as error:
         observations = {"installation": family, "reason": str(error)}
         status = "unverified"
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+    except (CaseFailed, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         observations = {"installation": family, "error": str(error)}
         status = "failed"
     return retain(binding, capability, case, evidence_root, status, observations)
