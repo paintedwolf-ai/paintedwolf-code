@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 
 from ..campaign.runtime import bind
 from .package_payload import inspect, name as payload_name
@@ -49,22 +50,37 @@ def conffile_digests(root: Path, conffiles: set[str]) -> dict[str, str]:
 
 def _read_apparmor_profiles_via_sudo() -> str | None:
     """Read kernel AppArmor profiles via passwordless sudo when securityfs denies non-root reads."""
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
     try:
-        code, output, _ = command(["/usr/bin/sudo", "-n", "/usr/sbin/aa-status", "--json"])
-        if code == 0:
-            parsed = json.loads(output.decode("utf-8", errors="strict"))
+        proc = subprocess.run(
+            ["/usr/bin/sudo", "-n", "/usr/sbin/aa-status", "--json"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=10,
+            check=False,
+            env=env,
+        )
+        if proc.returncode == 0:
+            parsed = json.loads(proc.stdout.decode("utf-8", errors="strict"))
             profiles = parsed.get("profiles") if isinstance(parsed, dict) else None
             if isinstance(profiles, dict) and all(
                 isinstance(k, str) and isinstance(v, str) for k, v in profiles.items()
             ):
                 return "\n".join(f"{name} ({mode})" for name, mode in sorted(profiles.items()))
-    except (OSError, ValueError, CaseUnavailable):
+    except (OSError, ValueError, subprocess.SubprocessError):
         pass
     try:
-        code, output, _ = command(["/usr/bin/sudo", "-n", "/bin/cat", "/sys/kernel/security/apparmor/profiles"])
-        if code == 0:
-            return output.decode("utf-8", errors="strict")
-    except (OSError, ValueError, CaseUnavailable):
+        proc = subprocess.run(
+            ["/usr/bin/sudo", "-n", "/bin/cat", "/sys/kernel/security/apparmor/profiles"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=10,
+            check=False,
+            env=env,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.decode("utf-8", errors="strict")
+    except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return None
 
