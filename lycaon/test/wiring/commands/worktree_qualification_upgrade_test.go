@@ -179,12 +179,12 @@ func materializeUpgradeCorpusData(t *testing.T, corpusDir, targetDataDir, dbFile
 
 func TestWorktreeQualificationPreFeatureStoreUpgradeAndRestart(t *testing.T) {
 	const (
-		corpusProjectID   = "664320c2-ad53-479a-aa43-e0f19e1b49b3"
-		corpusRootID      = "8b626d13-2d5d-41ca-8c78-bfda0bcf6e26"
-		corpusSessionID   = "e057114f-4162-40a2-b9ee-f77ebdb92ffc"
-		corpusDirtyDocID  = "6102f96e-29ff-4072-b614-04dd2f3795f1"
-		corpusDirtyFileID = "f848cfe6-d8b0-4914-8260-577dfc5149cc"
-		corpusCleanDocID  = "17bc47b9-954f-41cc-92c5-e833ceaa617a"
+		corpusProjectID   = "a7a2e5e1-913a-4b4e-b284-979b631957a2"
+		corpusRootID      = "715a7f9f-5149-4afb-962e-2f21803efcd0"
+		corpusSessionID   = "69e9e4ac-fede-4bfd-aadb-bafc1c535598"
+		corpusDirtyDocID  = "2703fca7-78f7-4415-aec9-82a4d54fdfe8"
+		corpusDirtyFileID = "2a508d7d-af66-4044-9811-dffd469faa51"
+		corpusCleanDocID  = "eb321a97-fa22-4ebb-a585-830aa394352b"
 		preWorktreeID     = "00000000-0000-4000-8000-000000000099"
 	)
 
@@ -210,7 +210,7 @@ func TestWorktreeQualificationPreFeatureStoreUpgradeAndRestart(t *testing.T) {
 	}
 	repoID := repos[0].ID
 
-	corpusSrc := filepath.Join(configlayout.FindModuleRoot(), "testdata", "upgrade-corpus", "1.0.3-rc1")
+	corpusSrc := filepath.Join(configlayout.FindModuleRoot(), "testdata", "upgrade-corpus", "1.0.2")
 	materializeUpgradeCorpusData(t, corpusSrc, testDir, "wiring-test.db")
 	dbPath := filepath.Join(testDir, "wiring-test.db")
 

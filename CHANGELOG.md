@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 for the host/desktop stream (`VERSION` + `v*` git tags). See
 [`docs/dev-tasks.md`](docs/dev-tasks.md) § Release & versioning.
 
-## [1.0.3-rc2]
+## [1.1.0-rc1]
 
 ### Added
 
@@ -18,6 +18,11 @@ for the host/desktop stream (`VERSION` + `v*` git tags). See
 - Watches follow command output, file changes, and other project events. Standing watches can run again and keep their run history.
 - Start a new chat from Home. The draft and its attachments survive a restart or a lost connection.
 - Open attached Git checkouts in Files, inspect their changes separately, and use Save As when an open file's checkout is unavailable.
+- Linux OCR ships a verified eight-language profile (English, German, French,
+  Spanish, Russian, Arabic, simplified Chinese, and Japanese) pinned by
+  immutable source commit, SHA-256, and byte size.
+- Linux desktop settings observation runs in an isolated read-only helper
+  (`pw-desktop-settings`) sealed in the native payload manifest.
 
 ### Changed
 
@@ -42,19 +47,6 @@ for the host/desktop stream (`VERSION` + `v*` git tags). See
 - Managed secrets reach `curl` only through its request slots.
 - Web research keeps its limits on every request it sends.
 - A client certificate is presented only to its own origin.
-
-## [1.0.3-rc1]
-
-### Added
-
-- Linux OCR ships a verified eight-language profile (English, German, French,
-  Spanish, Russian, Arabic, simplified Chinese, and Japanese) pinned by
-  immutable source commit, SHA-256, and byte size.
-- Linux desktop settings observation runs in an isolated read-only helper
-  (`pw-desktop-settings`) sealed in the native payload manifest.
-
-### Security
-
 - The engine and desktop app no longer trust the eight eMudhra intermediate
   certificates whose private keys are recoverable, on Go 1.26.10,
   rustls-webpki 0.103.16, and webpki-roots 1.0.10. On Linux, bundled Git

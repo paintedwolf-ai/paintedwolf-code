@@ -19,7 +19,7 @@ func TestRecoveryFormatFencesEarlierRCWithoutChangingItsArchive(t *testing.T) {
 }
 
 func TestRecoveryFormatRetainsTheComposedMilestoneArchive(t *testing.T) {
-	archive := filepath.Join(corpusDir(), "1.0.3-rc2", "store.db")
+	archive := filepath.Join(corpusDir(), "1.1.0-rc1", "store.db")
 	baseline := migrations.Baseline{Revision: 5, Shape: "7e46fe7aec6166d625259a5b5e0de4528203dd725c494902878a9621452803d6"}
 	assertRecoveryFormatTransition(t, archive, baseline)
 }
