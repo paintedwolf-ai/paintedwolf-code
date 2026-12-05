@@ -3,9 +3,11 @@ import type { Message, Session } from "../src/api/types.ts";
 import {
   apiJson,
   apiPostPrompt,
+  apiSeedSessionTranscript,
   bootstrapChatSession,
   liveChatStage,
   settledChatSessionId,
+  transcriptMessages,
   waitForSessionReady,
   webE2e,
 } from "./helpers.ts";
@@ -57,26 +59,52 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
 
   await bootstrapChatSession(page, request);
   const sessionId = await settledChatSessionId(page);
-  await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
+  const manualHarness = process.env.LYCAON_LLM_MANUAL === "1";
+  if (manualHarness) {
+    await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
+  }
 
   try {
-    const prompt = await apiPostPrompt(request, sessionId, {
-      text: "TB02 native Den desktop keyboard navigation verification.",
-    });
-    expect(prompt.ok(), await prompt.text()).toBe(true);
+    if (manualHarness) {
+      const prompt = await apiPostPrompt(request, sessionId, {
+        text: "TB02 native Den desktop keyboard navigation verification.",
+      });
+      expect(prompt.ok(), await prompt.text()).toBe(true);
 
-    const pending = await apiJson<PendingTurn>(
-      request,
-      "GET",
-      `/harness/llm/pending?wait=30000&session_id=${sessionId}`,
-    );
-    expect(pending.pending).toBe(true);
+      const pending = await apiJson<PendingTurn>(
+        request,
+        "GET",
+        `/harness/llm/pending?wait=30000&session_id=${sessionId}`,
+      );
+      expect(pending.pending).toBe(true);
 
-    await apiJson(request, "POST", "/harness/llm/respond", {
-      id: pending.id,
-      content: "TB02 native Den desktop navigation ready.",
-    });
-    await waitForSessionReady(request, sessionId);
+      await apiJson(request, "POST", "/harness/llm/respond", {
+        id: pending.id,
+        content: "TB02 native Den desktop navigation ready.",
+      });
+      await waitForSessionReady(request, sessionId);
+    } else {
+      await apiSeedSessionTranscript(
+        request,
+        sessionId,
+        transcriptMessages([
+          {
+            id: crypto.randomUUID(),
+            role: "user",
+            content: "TB02 native Den desktop keyboard navigation verification.",
+            seq: 1,
+            ord: 1,
+          },
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            content: "TB02 native Den desktop navigation ready.",
+            seq: 2,
+            ord: 2,
+          },
+        ]),
+      );
+    }
     const stage = liveChatStage(page);
     await expect(stage.getByTestId("transcript-article-assistant").last()).toContainText(
       "TB02 native Den desktop navigation ready.",
@@ -144,10 +172,12 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
     };
     console.log("WEA_NATIVE_DEN_EVIDENCE:" + JSON.stringify(evidence));
   } finally {
-    await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Done." }).catch(() => undefined);
-    const pending = await apiJson<PendingTurn>(request, "GET", "/harness/llm/pending").catch(() => undefined);
-    if (pending?.pending) {
-      await apiJson(request, "POST", "/harness/llm/respond", { id: pending.id, content: "Done." }).catch(() => undefined);
+    if (manualHarness) {
+      await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Done." }).catch(() => undefined);
+      const pending = await apiJson<PendingTurn>(request, "GET", "/harness/llm/pending").catch(() => undefined);
+      if (pending?.pending) {
+        await apiJson(request, "POST", "/harness/llm/respond", { id: pending.id, content: "Done." }).catch(() => undefined);
+      }
     }
   }
 });
