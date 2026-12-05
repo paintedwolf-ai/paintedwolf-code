@@ -11,3 +11,8 @@ painted-wolf-code: interpreter-in-usr-local * [opt/painted-wolf-code/engine-root
 painted-wolf-code: no-code-sections [opt/painted-wolf-code/engine-root/portable-python/image/lib/python3.12/config-3.12-wasm32-wasi/libpython3.12.a]
 painted-wolf-code: package-installs-python-pycache-dir [opt/painted-wolf-code/engine-root/portable-python/image/*]
 painted-wolf-code: python3-script-but-no-python3-dep * [opt/painted-wolf-code/engine-root/portable-python/image/*]
+
+# Debian ReportLab 5.1.0-1 overrides this tag for the same font bytes.
+# The package ships their attribution, and the release audit checks the font hashes.
+painted-wolf-code: license-problem-font-adobe-copyrighted-fragment [opt/painted-wolf-code/engine-root/portable-python/image/packages/reportlab/fonts/DarkGardenMK.pfb]
+painted-wolf-code: license-problem-font-adobe-copyrighted-fragment [opt/painted-wolf-code/engine-root/portable-python/image/packages/reportlab/fonts/callig15.pfb]

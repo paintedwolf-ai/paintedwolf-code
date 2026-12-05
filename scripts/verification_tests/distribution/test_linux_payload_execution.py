@@ -111,6 +111,16 @@ class LinuxPayloadTests(unittest.TestCase):
                 with self.assertRaisesRegex((ValueError, FileNotFoundError), missing):
                     manifest.generate(args)
 
+    def test_deb_includes_the_audited_reportlab_font_notices(self):
+        config = module("linux-package-config")
+        deb = config.optional_files(ROOT, "deb")
+        rpm = config.optional_files(ROOT, "rpm")
+        doc = "/usr/share/doc/painted-wolf-code"
+        self.assertEqual(deb[f"{doc}/reportlab-fonts-copyright"],
+                         ROOT / "packaging/linux/deb/reportlab-fonts-copyright")
+        self.assertEqual(deb[f"{doc}/Apache-2.0.txt"], ROOT / "LICENSE")
+        self.assertNotIn(f"{doc}/reportlab-fonts-copyright", rpm)
+
     def test_optional_fragments_never_stage_a_selinux_module(self):
         config = module("linux-package-config")
         with tempfile.TemporaryDirectory() as directory:

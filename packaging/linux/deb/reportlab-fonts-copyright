@@ -1,0 +1,17 @@
+ReportLab 5.1.3 bundled Type 1 fonts
+
+DarkGardenMK.pfb
+Copyright 1999, 2000, 2004 Michal Kosmulski.
+The font uses GPL version 2 or later with a font embedding exception.
+The bundled ReportLab font directory contains the license, exception, and
+DarkGarden.sfd source. The Adobe fragments are copyright 1987–1990 and 2014
+Adobe Systems Incorporated and use Apache License 2.0. See Apache-2.0.txt.
+
+callig15.pfb
+Copyright 1992 Peter Vanroose, 1999 S. Dachian.
+You may freely use, modify and/or distribute this file, as long as this
+copyright notice is retained.
+
+The two bundled files match the ReportLab 5.1.0-1 files documented by Debian.
+https://sources.debian.org/src/python-reportlab/5.1.0-1/debian/copyright/
+https://sources.debian.org/src/python-reportlab/5.1.0-1/debian/python3-reportlab.lintian-overrides/
