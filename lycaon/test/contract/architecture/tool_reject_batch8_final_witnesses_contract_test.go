@@ -99,7 +99,18 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		Pipeline: postTurnPipeline,
 		Renderer: oar.NewRenderer(nil, nil),
 	}
+	emptyEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	if err := emptyEngine.Register("guidance/reject/_reject.md", ""); err != nil {
+		t.Fatalf("register empty reject template: %v", err)
+	}
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(emptyEngine))
 	err = bpEmptyRenderer.Evaluate(ctx, oar.AnchorCoordinatorPostTurn, "read", "implement", nil, nil)
+	guidance.SetGuidanceRenderer(
+		prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})),
+	)
+	if toolrejection.AsToolReject(err) == nil {
+		t.Fatalf("empty rendered block must use the structured fallback, got %v", err)
+	}
 	recordReject(
 		"block_plane empty rendered block fallback",
 		err,
@@ -125,9 +136,6 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	// 4. session/workercompletion/report_acceptance.go:26 — worker report rejected.
-	guidance.SetGuidanceRenderer(
-		prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})),
-	)
 	workerRule := &oar.Rule{
 		ID:          "WORKER_TURN_NO_PROSE",
 		Kind:        oar.KindPolicy,
