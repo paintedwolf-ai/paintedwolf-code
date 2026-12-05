@@ -213,7 +213,6 @@ func refusalWitnessSocket(t *testing.T) string {
 }
 
 func TestBatch3AuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	t.Parallel()
 	inv := scanToolRejectEmission(t)
 	inScopeTotal := 0
 	for _, s := range inv.Sites {
@@ -237,7 +236,6 @@ func TestBatch3AuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 // fail rejectinventory.UnwitnessedDecisions and identify the affected site by
 // file, code, and decision route.
 func TestBatch3AuthorityRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	t.Parallel()
 	inv := scanToolRejectEmission(t)
 	witnesses := collectBatch3AuthorityWitnesses(t)
 	if got := rejectinventory.UnwitnessedDecisions(inv, batch3AuthorityScope, witnesses); len(got) != 0 {
