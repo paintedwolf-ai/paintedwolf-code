@@ -300,19 +300,21 @@ class BucketTransportTests(unittest.TestCase):
 
     def test_r2_objects_current_resolves_release_distribution_without_scripts_on_sys_path(self):
         from scripts.linux_release import r2_objects
+        from scripts.release_storage import s3 as scripts_s3
 
         scripts_dir = str(r2_objects.ROOT / "scripts")
         trimmed = [entry for entry in sys.path if entry != scripts_dir]
         with patch.object(sys, "path", trimmed), \
                 patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
-                patch.object(s3, "read_bytes", return_value=b'{"version":"0.0.1"}'):
+                patch.object(scripts_s3, "read_bytes", return_value=b'{"version":"0.0.1"}'):
             self.assertEqual(r2_objects.current("prefix/current.json", Path(".")), {"version": "0.0.1"})
 
     def test_cleanup_rehearsal_prefix_paginates_verifies_empty_and_refuses_production(self):
         from scripts.linux_release import r2_objects
+        from scripts.release_storage import s3 as scripts_s3
 
         prefix = "release-system-tests/native-repositories-abc123"
-        with patch.object(s3, "request") as request:
+        with patch.object(scripts_s3, "request") as request:
             for bad in ("linux", "updates/stable"):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     r2_objects.cleanup_rehearsal_prefix(bad)
@@ -327,7 +329,7 @@ class BucketTransportTests(unittest.TestCase):
         ]
         deleted = []
         with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
-                patch.object(s3, "request", side_effect=pages), \
+                patch.object(scripts_s3, "request", side_effect=pages), \
                 patch.object(r2_objects, "delete_fixture_object", side_effect=deleted.append):
             self.assertEqual(r2_objects.cleanup_rehearsal_prefix(prefix), 2)
         self.assertEqual(deleted, [prefix + "/a", prefix + "/b"])
@@ -338,7 +340,7 @@ class BucketTransportTests(unittest.TestCase):
             [{"Contents": [{"Key": prefix + "/a"}], "IsTruncated": False}, {"Contents": [{"Key": prefix + "/a"}]}],
         ):
             with self.subTest(bad_pages=bad_pages), patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
-                    patch.object(s3, "request", side_effect=bad_pages), \
+                    patch.object(scripts_s3, "request", side_effect=bad_pages), \
                     patch.object(r2_objects, "delete_fixture_object"), self.assertRaises(ValueError):
                 r2_objects.cleanup_rehearsal_prefix(prefix)
 
