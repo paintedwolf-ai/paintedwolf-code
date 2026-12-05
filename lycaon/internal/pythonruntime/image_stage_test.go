@@ -72,11 +72,8 @@ func TestEmbeddedBundledManifestPinsImageAndEngine(t *testing.T) {
 	}
 }
 
-func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
-	ctx := context.Background()
-	work := t.TempDir()
-
-	// Build a minimal valid checked-hash CPython 3.12 image directory first to compute exact hashes.
+func buildTestCheckedHashImageFixture(t *testing.T, work string) (*BundledEngineManifest, string, []byte) {
+	t.Helper()
 	srcImg := filepath.Join(work, "src-image")
 	for _, sub := range []string{"bin", "lib", "packages/__pycache__"} {
 		if err := os.MkdirAll(filepath.Join(srcImg, sub), 0o755); err != nil {
@@ -92,17 +89,15 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 		0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
 		0xe3, 0x00, 0x00, 0x00,
 	}
-	if err := os.WriteFile(filepath.Join(srcImg, "bin", "python.wasm"), wasmBytes, 0o644); err != nil {
-		testutil.FailErr(t, "write file", err)
-	}
-	if err := os.WriteFile(filepath.Join(srcImg, "lib", "site.py"), siteBytes, 0o644); err != nil {
-		testutil.FailErr(t, "write file", err)
-	}
-	if err := os.WriteFile(filepath.Join(srcImg, "packages", "mod.py"), pkgBytes, 0o644); err != nil {
-		testutil.FailErr(t, "write file", err)
-	}
-	if err := os.WriteFile(filepath.Join(srcImg, "packages", "__pycache__", "mod.cpython-312.pyc"), validPyc, 0o644); err != nil {
-		testutil.FailErr(t, "write file", err)
+	for rel, content := range map[string][]byte{
+		filepath.Join("bin", "python.wasm"):                         wasmBytes,
+		filepath.Join("lib", "site.py"):                             siteBytes,
+		filepath.Join("packages", "mod.py"):                         pkgBytes,
+		filepath.Join("packages", "__pycache__", "mod.cpython-312.pyc"): validPyc,
+	} {
+		if err := os.WriteFile(filepath.Join(srcImg, rel), content, 0o644); err != nil {
+			testutil.FailErr(t, "write file", err)
+		}
 	}
 
 	wasmSHA := sha256Hex(wasmBytes)
@@ -195,6 +190,13 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 			URL:                      "https://example.invalid/portable-python-image-pyc.tar.gz",
 		},
 	}
+	return m, devDir, pkgBytes
+}
+
+func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	work := t.TempDir()
+	m, devDir, pkgBytes := buildTestCheckedHashImageFixture(t, work)
 
 	// Pre-populate a stale file in <stageRoot>/portable-python/image to prove clean replacement.
 	stageRoot := filepath.Join(work, "stage-root")
