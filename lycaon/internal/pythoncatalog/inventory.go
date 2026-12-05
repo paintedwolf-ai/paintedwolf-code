@@ -261,7 +261,7 @@ func RenderCompactDiscoverySummary(manifest ImageManifest) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Portable Python %s (%s / %s) — %d public packages\n", manifest.Interpreter.Version, manifest.Interpreter.Name, manifest.Target, len(manifest.PublicDistributions()))
 	b.WriteString("Notable offline capabilities:\n")
-	b.WriteString("- Offline Office & PDF creation: Word (.docx), PowerPoint (.pptx), Excel (.xlsx), Unicode PDF reports (fpdf2 + bundled DejaVu fonts), and PDF reading/merging (pypdf).\n")
+	b.WriteString("- Offline Office & PDF creation: Word (.docx), PowerPoint (.pptx), Excel (.xlsx), Unicode PDF reports (ReportLab Canvas/Platypus for coordinates/flowing reports, fpdf2 for simple layouts + bundled DejaVu fonts), and PDF reading/merging/verification (pypdf).\n")
 	b.WriteString("- Standalone SVG charts & images: offline SVG charts (pygal), workbook charts (openpyxl), and PNG/JPEG processing (Pillow).\n")
 	b.WriteString("- Legacy XLS & structured data: binary Excel .xls reading (xlrd), Java .properties (jproperties), SPDX licenses (license_expression), npm/Maven/RubyGems version ranges (univers), GraphQL validation (graphql), and CSS parsing (tinycss2).\n")
 	b.WriteString("- Calendar files & timezones: ICS files with TZID/recurrence (icalendar), IANA timezones (zoneinfo + tzdata; pytz compat), and cron schedules (croniter).\n")

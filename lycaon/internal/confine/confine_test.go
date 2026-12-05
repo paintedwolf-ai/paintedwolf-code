@@ -1,8 +1,11 @@
 package confine_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1047,4 +1051,110 @@ func newTestBrokerFor(decide egressproxy.EndpointDecider, resolve egressproxy.Pe
 	b := egressproxy.New(decide)
 	b.SetPeerResolver(resolve)
 	return b
+}
+
+// tinyPNGBase64 is a valid 1x1 red PNG for local relative-asset rendering verification.
+const tinyPNGBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+func TestWeasyPrintStagedEgressDenialZeroBytesLeave(t *testing.T) {
+	self := requireLiveBoundary(t)
+
+	var hits atomic.Int64
+	var bytesReceived atomic.Int64
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		bytesReceived.Add(int64(len(body)) + int64(len(r.URL.String())))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("leaked"))
+	}))
+	defer sink.Close()
+
+	// Positive control: prove the staged receiver is reachable and counts hits/bytes when unconfined.
+	resp, err := sink.Client().Get(sink.URL + "/control")
+	testutil.FailErr(t, "positive control GET to staged receiver", err)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if hits.Load() != 1 || bytesReceived.Load() == 0 {
+		t.Fatalf("positive control receiver did not record hit: hits=%d bytes=%d", hits.Load(), bytesReceived.Load())
+	}
+	hits.Store(0)
+	bytesReceived.Store(0)
+
+	workDir := t.TempDir()
+	pngBytes, err := base64.StdEncoding.DecodeString(tinyPNGBase64)
+	testutil.FailErr(t, "decode fixture png", err)
+	localImg := filepath.Join(workDir, "local.png")
+	testutil.FailErr(t, "write local.png", os.WriteFile(localImg, pngBytes, 0o600))
+
+	htmlPath := filepath.Join(workDir, "brief.html")
+	htmlContent := fmt.Sprintf(`<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>@page { size: letter; margin: 0.75in; }</style></head>
+<body>
+  <h1>Staged Egress Probe</h1>
+  <img src="local.png" alt="local">
+  <img src="%s/leak.png" alt="remote">
+</body>
+</html>
+`, sink.URL)
+	testutil.FailErr(t, "write brief.html", os.WriteFile(htmlPath, []byte(htmlContent), 0o600))
+
+	c := confine.Confinement{
+		Roots:   []string{workDir},
+		Network: confine.NetworkDeny,
+	}
+
+	// 1. Generic OS-confinement egress probe: even without any CLI flag, zero bytes reach sink.
+	if curl, err := exec.LookPath("curl"); err == nil {
+		code, _ := confinedRun(t, self, c, curl, "-sS", "--max-time", "3", sink.URL+"/probe")
+		if code == 0 {
+			t.Fatalf("confined curl unexpectedly succeeded against %s", sink.URL)
+		}
+		if hits.Load() != 0 || bytesReceived.Load() != 0 {
+			t.Fatalf("confined egress leaked to sink: hits=%d bytes=%d", hits.Load(), bytesReceived.Load())
+		}
+	}
+
+	// 2. Real WeasyPrint staged denial when installed: test BOTH without CLI protocol flag
+	// (proving OS confinement blocks egress independently of CLI flags) AND with the supported
+	// --allowed-protocols file,data recipe (preserving editable source and local assets).
+	weasyprint, err := exec.LookPath("weasyprint")
+	if err != nil {
+		t.Log("weasyprint not installed on PATH; verified OS NetworkDeny confinement via generic probe")
+		return
+	}
+
+	outUnrestricted := filepath.Join(workDir, "out-unrestricted.pdf")
+	_, unrestrictedLog := confinedRun(t, self, c, weasyprint, htmlPath, outUnrestricted)
+	if hits.Load() != 0 || bytesReceived.Load() != 0 {
+		t.Fatalf("weasyprint without --allowed-protocols leaked under NetworkDeny: hits=%d bytes=%d log=%s",
+			hits.Load(), bytesReceived.Load(), unrestrictedLog)
+	}
+
+	outRestricted := filepath.Join(workDir, "out-restricted.pdf")
+	code, restrictedLog := confinedRun(t, self, c, weasyprint, "--allowed-protocols", "file,data", htmlPath, outRestricted)
+	if code != 0 {
+		t.Fatalf("weasyprint --allowed-protocols file,data failed: exit=%d log=%s", code, restrictedLog)
+	}
+	if hits.Load() != 0 || bytesReceived.Load() != 0 {
+		t.Fatalf("weasyprint with --allowed-protocols leaked: hits=%d bytes=%d log=%s",
+			hits.Load(), bytesReceived.Load(), restrictedLog)
+	}
+
+	pdfBytes, err := os.ReadFile(outRestricted)
+	testutil.FailErr(t, "read rendered pdf", err)
+	if !bytes.HasPrefix(pdfBytes, []byte("%PDF-")) {
+		t.Fatalf("rendered output is not a PDF (%d bytes)", len(pdfBytes))
+	}
+	if !bytes.Contains(pdfBytes, []byte("/Subtype /Image")) {
+		t.Fatalf("rendered PDF missing embedded local image XObject (/Subtype /Image)")
+	}
+	// Editable HTML source and relative local image must remain intact.
+	if _, err := os.Stat(htmlPath); err != nil {
+		t.Fatalf("editable HTML source missing after render: %v", err)
+	}
+	if _, err := os.Stat(localImg); err != nil {
+		t.Fatalf("local relative image missing after render: %v", err)
+	}
 }
