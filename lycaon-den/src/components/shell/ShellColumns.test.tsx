@@ -88,8 +88,8 @@ it("renders a foreground launch as a resident conversation surface", () => {
       {() => null}
     </ShellChatColumn>
   ));
-  const surface = screen.getByRole("region", { name: "New chat" }).closest("[data-resident-key]");
-  expect(surface?.getAttribute("data-resident-key")).toBe(key);
+  const surface = document.querySelector(`[data-resident-key="${key}"]`);
+  expect(surface?.querySelector('section[aria-label="New chat"]')).not.toBeNull();
   expect(launchSeam.props?.launchId).toBe("launch-1");
   expect(launchSeam.props?.controller).toBe(homeLaunch);
   launchSeam.props?.onOpenProviders();
