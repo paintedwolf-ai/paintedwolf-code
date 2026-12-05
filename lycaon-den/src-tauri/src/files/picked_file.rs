@@ -250,15 +250,6 @@ pub(crate) fn read_picked_file(
 ) -> Result<PickedFileBytes, String> {
     use std::io::Read;
     let source = redeem(&grant, GrantMode::Read)?;
-    let meta =
-        std::fs::metadata(&source).map_err(|e| format!("Could not read selected file: {e}"))?;
-    if !meta.is_file() {
-        return Err("The selected location is not a regular file".to_string());
-    }
-    let limit = max_bytes.min(MAX_PICKED_READ_BYTES) as u64;
-    if meta.len() > limit {
-        return Err(format!("Selected file exceeds the {limit} byte limit"));
-    }
     let name = source
         .file_name()
         .and_then(|n| n.to_str())
@@ -267,6 +258,16 @@ pub(crate) fn read_picked_file(
         .to_string();
     let file =
         std::fs::File::open(&source).map_err(|e| format!("Could not open selected file: {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("Could not inspect selected file: {e}"))?;
+    if !meta.is_file() {
+        return Err("The selected location is not a regular file".to_string());
+    }
+    let limit = max_bytes.min(MAX_PICKED_READ_BYTES) as u64;
+    if meta.len() > limit {
+        return Err(format!("Selected file exceeds the {limit} byte limit"));
+    }
     let mut bytes = Vec::with_capacity(meta.len().min(limit) as usize);
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
