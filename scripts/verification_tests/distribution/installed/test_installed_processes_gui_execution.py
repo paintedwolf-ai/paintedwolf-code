@@ -156,7 +156,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
         self.assertEqual(obs["sub_assertions"]["pty_confined_roundtrip"], "passed")
         self.assertEqual(obs["sub_assertions"]["terminal_close_completed"], "passed")
 
-        # Negative controls: missing witness, non-TTY, NoNewPrivs=0, missing terminal_close, unhealthy engine, incomplete capture
+        # Incomplete evidence and failed terminal operations must be rejected.
         for bad_witness, kwargs in [
             (None, {}),
             ({**good_witness, "stdin_tty": False}, {}),
