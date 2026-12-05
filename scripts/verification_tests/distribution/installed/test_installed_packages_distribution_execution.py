@@ -151,7 +151,12 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
                 gdir = store / "generations" / gen
                 gdir.mkdir(parents=True, exist_ok=True)
                 fname = receipt["packages"][0]["file"]
-                (gdir / fname).write_bytes((destination / fname).read_bytes())
+                data = (destination / fname).read_bytes()
+                (gdir / fname).write_bytes(data)
+                if family == "deb":
+                    cdir = store / "channels" / "deb" / "preview"
+                    cdir.mkdir(parents=True, exist_ok=True)
+                    (cdir / fname).write_bytes(data)
                 return {"generation": gen}
 
             def fake_install(family, install_root, uri, cert, catalog, version, package_path=None):
@@ -528,6 +533,60 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
                     "updates", "holds-stale-and-unavailable-source", root / "ev-fail",
                 )
             self.assertEqual(res_fail["status"], "failed")
+
+    def test_served_package_path_and_apt_update_error_mode_regressions(self):
+        store = Path("/tmp/origin")
+        self.assertEqual(
+            package_distribution._served_package_path("deb", store, "gen-1", "amd64", "pool/main/p/pkg.deb"),
+            store / "channels" / "deb" / "preview" / "pool/main/p/pkg.deb",
+        )
+        self.assertEqual(
+            package_distribution._served_package_path("rpm", store, "gen-1", "amd64", "packages/pkg.rpm"),
+            store / "generations" / "gen-1" / "packages/pkg.rpm",
+        )
+        self.assertEqual(
+            package_distribution._served_package_path("pacman", store, "gen-1", "x86_64", "pool/pkg.pkg.tar.zst"),
+            store / "channels" / "pacman" / "preview" / "x86_64" / "pkg.pkg.tar.zst",
+        )
+
+        # Verify repository_installation.apt passes Error-Mode=any and Retries=0 to apt-get update
+        from linux_release import repository_installation
+
+        seen_cmds = []
+
+        def fake_run(cmd, **kwargs):
+            seen_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "apt-root"
+            pub = Path(tmp) / "pub.asc"
+            pub.write_text("key", encoding="utf-8")
+            val = root / "usr/share/paintedwolf-repository-fixture/value"
+            val.parent.mkdir(parents=True, exist_ok=True)
+            val.write_text("0.0.1\n", encoding="utf-8")
+            with (
+                patch.object(repository_installation, "selection", return_value=({"fingerprint": "0" * 40}, pub)),
+                patch.object(repository_installation, "restore_owner"),
+                patch.object(
+                    repository_installation.subprocess,
+                    "check_output",
+                    side_effect=["amd64\n", "paintedwolf-repository-fixture 0.0.1-1"],
+                ),
+                patch.object(repository_installation.subprocess, "run", side_effect=fake_run),
+            ):
+                repository_installation.apt(
+                    root,
+                    "https://127.0.0.1:44443/channels/deb/preview",
+                    None,
+                    Path(tmp) / "trust.json",
+                    "paintedwolf-repository-fixture",
+                    "0.0.1",
+                )
+        update_cmd = seen_cmds[0]
+        self.assertIn("APT::Update::Error-Mode=any", update_cmd)
+        self.assertIn("Acquire::Retries=0", update_cmd)
+        self.assertEqual(update_cmd[-1], "update")
 
 
 if __name__ == "__main__":

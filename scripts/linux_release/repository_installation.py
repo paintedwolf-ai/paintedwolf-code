@@ -73,7 +73,12 @@ DPkg::Options {{ "--root={root}"; "--log={root}/dpkg.log"; }};
     command = ["sudo", "-n", "env", "APT_CONFIG=" + str(config), "apt-get", "--assume-yes",
                "--no-install-recommends"]
     try:
-        subprocess.run([*command, "update"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(
+            [*command, "-o", "Acquire::Retries=0", "-o", "APT::Update::Error-Mode=any", "update"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
         action = ["upgrade"] if (root / "usr/share" / package / "value").exists() else ["install", package]
         subprocess.run([*command, *action], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     finally:
