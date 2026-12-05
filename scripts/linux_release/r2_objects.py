@@ -7,6 +7,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -109,6 +110,9 @@ def public_bytes(url: str, source: Path, mutable=False, *, expected_identity=Non
 
 
 def current(key: str, directory: Path) -> dict | None:
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
     from release_distribution import decode_storage
     if os.environ.get("RELEASE_R2_TRANSPORT") == "s3":
         from scripts.release_storage.s3 import read_bytes

@@ -298,6 +298,16 @@ class BucketTransportTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "^S3 delete-object failed; check bucket credentials, endpoint and object permissions$"):
                 s3.request("delete-object", "--key", "key")
 
+    def test_r2_objects_current_resolves_release_distribution_without_scripts_on_sys_path(self):
+        from scripts.linux_release import r2_objects
+
+        scripts_dir = str(r2_objects.ROOT / "scripts")
+        trimmed = [entry for entry in sys.path if entry != scripts_dir]
+        with patch.object(sys, "path", trimmed), \
+                patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
+                patch.object(s3, "read_bytes", return_value=b'{"version":"0.0.1"}'):
+            self.assertEqual(r2_objects.current("prefix/current.json", Path(".")), {"version": "0.0.1"})
+
 
 class RetainedPrefixListingTests(unittest.TestCase):
     def test_s3_and_cloudflare_pagination_cover_the_same_immediate_prefixes(self):
