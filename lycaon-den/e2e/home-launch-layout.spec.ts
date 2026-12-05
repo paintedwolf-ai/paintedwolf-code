@@ -43,14 +43,14 @@ async function launchJourney(page: Page, request: APIRequestContext, testInfo: T
   await goHome(page);
   // The window narrows on Home, so the idea opens at a width the workspace never settled at.
   if (journey.viewport) await page.setViewportSize(journey.viewport);
-  const admitted = firstPrompt(page);
+  const admitted = journey.held.after === "admission" ? firstPrompt(page) : null;
   const release = await hold(page, journey.held.pattern, journey.held.method);
   await ideaInput(page).fill(IDEA);
   await observeFrames(page, IDEA);
   await ideaInput(page).press("Enter");
 
   await expect(pendingIdea(page)).toBeVisible();
-  if (journey.held.after === "admission") await admitted;
+  await admitted;
   await phase(page, journey.held.phase, 40);
   const from = await journey.during?.(page);
   release();
@@ -167,16 +167,19 @@ webE2e("a resize and a layout change during a held launch take effect at once", 
   });
 });
 
+const companionControl = (page: Page) =>
+  page.getByTestId("split-col-stage").getByRole("button", { name: "Hide context", exact: true });
+
 webE2e("focus moved to the companion stays there when the chat binds", async ({ page, request }, testInfo) => {
   await launchJourney(page, request, testInfo, {
     held: RESERVATION,
     during: async (page) => {
-      await page.getByTestId("split-col-stage").evaluate((column) => (column as HTMLElement).focus());
-      await expect(page.getByTestId("split-col-stage")).toBeFocused();
+      await companionControl(page).focus();
+      await expect(companionControl(page)).toBeFocused();
       return undefined;
     },
   });
-  await expect(page.getByTestId("split-col-stage")).toBeFocused();
+  await expect(companionControl(page)).toBeFocused();
 });
 
 webE2e("Stop, remove, edit on Home and a new start keep the conversation pane", async ({ page, request }, testInfo) => {
@@ -284,5 +287,6 @@ webE2e("a reloaded window reopens a pending launch in the conversation pane", as
   await phase(page, RESERVATION.phase, 40);
   release();
   await settleBound(page);
-  expectStableWorkspace(await collectFrames(page, testInfo, "home-launch-frames"));
+  // A reloaded page has nothing focused until the reopened launch takes focus.
+  expectStableWorkspace(await collectFrames(page, testInfo, "home-launch-frames"), { coldStart: true });
 });
