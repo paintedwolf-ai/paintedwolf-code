@@ -15,23 +15,33 @@ import (
 // reserved address space against RLIMIT_AS, including the executable's own
 // mapping and the runtime's arena reservations, so that limit fails a worker
 // before it parses anything; RLIMIT_DATA counts private writable memory as it
-// is committed, like the Windows job limit. Adding the worker's pre-parse
-// VmData baseline keeps the parser's own allocation budget intact even when
-// test instrumentation (such as -race) maps large private runtime regions
-// before parsing begins.
-func applyWorkerMemoryLimit(limit int64) {
+// is committed, like the Windows job limit. Ordinary builds apply the exact
+// configured limit; -race builds add the pre-parse VmData baseline so TSan's
+// runtime mappings do not exhaust the parser budget. Any inherited lower hard
+// limit is preserved rather than failing with EPERM.
+func applyWorkerMemoryLimit(limit int64) error {
 	if limit <= 0 {
-		return
+		return nil
 	}
-	value := effectiveWorkerDataLimit(currentProcessDataBytes(), uint64(limit))
-	_ = unix.Setrlimit(unix.RLIMIT_DATA, &unix.Rlimit{Cur: value, Max: value})
+	var current unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_DATA, &current); err != nil {
+		return err
+	}
+	value := effectiveWorkerDataLimit(workerDataBaselineBytes(), uint64(limit), current.Max)
+	return unix.Setrlimit(unix.RLIMIT_DATA, &unix.Rlimit{Cur: value, Max: value})
 }
 
-func effectiveWorkerDataLimit(baseline, limit uint64) uint64 {
+func effectiveWorkerDataLimit(baseline, limit, inheritedHard uint64) uint64 {
+	target := limit
 	if baseline > math.MaxUint64-limit {
-		return math.MaxUint64
+		target = math.MaxUint64
+	} else {
+		target = baseline + limit
 	}
-	return baseline + limit
+	if inheritedHard != unix.RLIM_INFINITY && target > inheritedHard {
+		return inheritedHard
+	}
+	return target
 }
 
 func currentProcessDataBytes() uint64 {
