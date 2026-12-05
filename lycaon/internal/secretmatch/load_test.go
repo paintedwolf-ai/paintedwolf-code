@@ -1,9 +1,12 @@
 package secretmatch
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -336,5 +339,90 @@ func TestBuildMatcherBundledSharesDetectorWithIsolatedState(t *testing.T) {
 	first.SetScreenWindow(1024, 128)
 	if second.screenWindowBytes() == 1024 {
 		t.Fatal("mutating screen window on one bundled Matcher affected another")
+	}
+}
+
+func TestBuildMatcherBundledConcurrentIsolationAndRaceSafety(t *testing.T) {
+	alpha, err := BuildMatcher(Bundled())
+	testutil.FailErr(t, "build alpha matcher", err)
+	beta, err := BuildMatcher(Bundled())
+	testutil.FailErr(t, "build beta matcher", err)
+
+	const (
+		alphaHarvested = "pw_harvested_alpha_secret_9876543210"
+		betaHarvested  = "pw_harvested_beta_secret_0123456789"
+	)
+	alpha.SetIgnoredSource(func(_ context.Context, value string) bool {
+		return value == plantAWS
+	})
+	alpha.SetHarvestSource(func(context.Context) []HarvestedValue {
+		return []HarvestedValue{{Secret: alphaHarvested, Name: "ALPHA_KEY", RuleID: "harvest:alpha", Source: "env"}}
+	})
+	alpha.SetScreenWindow(1024, 128)
+
+	beta.SetHarvestSource(func(context.Context) []HarvestedValue {
+		return []HarvestedValue{{Secret: betaHarvested, Name: "BETA_KEY", RuleID: "harvest:beta", Source: "env"}}
+	})
+
+	payload := "aws=" + plantAWS + " a=" + alphaHarvested + " b=" + betaHarvested + "\n"
+	bounds := StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 36}
+	policy := StreamPolicy{Catalog: true, Harvest: true}
+
+	var wg sync.WaitGroup
+	errs := make(chan string, 16)
+	run := func(name string, m *Matcher, wantAWS bool, wantHarvest, forbidHarvest string) {
+		defer wg.Done()
+		for range 8 {
+			matches := m.ScreenContext(t.Context(), payload)
+			gotAWS := hasRule(matches, "gitleaks:aws-access-token")
+			if gotAWS != wantAWS {
+				errs <- name + " ScreenContext AWS mismatch"
+				return
+			}
+			var gotWant, gotForbid bool
+			for _, match := range matches {
+				if match.Value == wantHarvest {
+					gotWant = true
+				}
+				if match.Value == forbidHarvest {
+					gotForbid = true
+				}
+			}
+			if !gotWant || gotForbid {
+				errs <- name + " ScreenContext harvest isolation mismatch"
+				return
+			}
+
+			var out bytes.Buffer
+			_, streamErr := m.ScreenBytes(t.Context(), strings.NewReader(payload), &out, name, policy, bounds, nil, nil, nil)
+			if streamErr != nil {
+				errs <- name + " ScreenBytes error: " + streamErr.Error()
+				return
+			}
+			rendered := out.String()
+			if wantAWS && strings.Contains(rendered, plantAWS) {
+				errs <- name + " ScreenBytes failed to redact AWS key"
+				return
+			}
+			if !wantAWS && !strings.Contains(rendered, plantAWS) {
+				errs <- name + " ScreenBytes redacted ignored AWS key"
+				return
+			}
+			if strings.Contains(rendered, wantHarvest) || !strings.Contains(rendered, forbidHarvest) {
+				errs <- name + " ScreenBytes harvest isolation mismatch"
+				return
+			}
+		}
+	}
+
+	for range 4 {
+		wg.Add(2)
+		go run("alpha", alpha, false, alphaHarvested, betaHarvested)
+		go run("beta", beta, true, betaHarvested, alphaHarvested)
+	}
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Fatal(msg)
 	}
 }
