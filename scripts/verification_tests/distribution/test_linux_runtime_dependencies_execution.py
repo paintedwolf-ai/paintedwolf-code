@@ -26,6 +26,8 @@ REQUIRED = {
         "ALSA": {"libasound2t64", "libasound2"},
         "APT adapter": {"python3-apt"},
         "FUSE helper": {"fuse3"},
+        "Desktop portal": {"xdg-desktop-portal"},
+        "Desktop portal backend": {"xdg-desktop-portal-gtk", "xdg-desktop-portal-backend"},
     },
     "rpm": {
         "NSS": {"nss"},
@@ -35,6 +37,8 @@ REQUIRED = {
         "xkbcommon": {"libxkbcommon"},
         "ALSA": {"alsa-lib"},
         "FUSE helper": {"fuse3"},
+        "Desktop portal": {"xdg-desktop-portal"},
+        "Desktop portal backend": {"xdg-desktop-portal-gtk"},
     },
     "pacman": {
         "NSS": {"nss"},
@@ -44,6 +48,8 @@ REQUIRED = {
         "xkbcommon": {"libxkbcommon"},
         "ALSA": {"alsa-lib"},
         "FUSE helper": {"fuse3"},
+        "Desktop portal": {"xdg-desktop-portal"},
+        "Desktop portal backend": {"xdg-desktop-portal-impl"},
     },
 }
 PACKAGE_NAME = re.compile(r"\s*([^\s(<>=]+)")
