@@ -134,3 +134,35 @@ class ProfileObserverTests(unittest.TestCase):
             path.chmod(0o600)
         self.assertEqual(observer.sessions_for_project(self.app, PROJECT), [])
         self.assertEqual(observer.invocations(self.app, SESSION, ['command']), [])
+
+    def test_invocations_include_result_returns_bounded_content_and_codes_for_page_open(self):
+        msg_ok = '00000000-0000-4000-8000-000000000010'
+        msg_rej = '00000000-0000-4000-8000-000000000011'
+        ok_content = '[page#1]\n{"id":"page-1","live_pages":["page-1"]}'
+        rej_content = 'Rejected: local service requires grant. Code: SANDBOX_TRY_LOOPBACK_CONNECT'
+        self.writer.execute(
+            'INSERT INTO messages VALUES(?,?,?,?,?)',
+            (msg_ok, SESSION, 'tool', json.dumps({
+                'tool_call_id': 'page-open-1', 'tool': 'page_open', 'outcome': 'completed', 'content': ok_content,
+            }), ''),
+        )
+        self.writer.execute(
+            'INSERT INTO messages VALUES(?,?,?,?,?)',
+            (msg_rej, SESSION, 'tool', json.dumps({
+                'tool_call_id': 'page-open-2', 'tool': 'page_open', 'outcome': 'rejected',
+                'content': rej_content, 'codes': ['SANDBOX_TRY_LOOPBACK_CONNECT'],
+            }), ''),
+        )
+        self.writer.commit()
+
+        found = observer.invocations(self.app, SESSION, ['page_open'], include_result=True)
+        self.assertEqual(found, [
+            {
+                'message_id': msg_ok, 'tool_call_id': 'page-open-1', 'tool': 'page_open',
+                'outcome': 'completed', 'content': ok_content, 'codes': [],
+            },
+            {
+                'message_id': msg_rej, 'tool_call_id': 'page-open-2', 'tool': 'page_open',
+                'outcome': 'rejected', 'content': rej_content, 'codes': ['SANDBOX_TRY_LOOPBACK_CONNECT'],
+            },
+        ])
