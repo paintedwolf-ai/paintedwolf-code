@@ -55,7 +55,13 @@ class InstalledL4bDriversTests(unittest.TestCase):
             browser_capture.capture_and_download({})
 
     def test_session_initial_lock_state_positive_and_negative_controls(self):
-        ctx = {'Active': True, 'session_object': '/org/freedesktop/login1/session/1'}
+        ctx = {'Active': True, 'Remote': False, 'Type': 'x11', 'session_object': '/org/freedesktop/login1/session/1'}
+        # Headless SSH/TTY session returns unverified instead of false-failing
+        tty_ctx = {'Active': True, 'Remote': True, 'Type': 'tty', 'session_object': '/org/freedesktop/login1/session/_38569'}
+        with patch.object(security_session, 'execution_session', return_value=tty_ctx):
+            st_tty, obs_tty, _ = security_session.initial_lock_state({})
+        self.assertEqual(st_tty, 'unverified')
+        self.assertEqual(obs_tty['reason'], 'initial-lock-state-requires-local-graphical-logind-session')
         facts_false = b'Step-away capability facts: ' + json.dumps({
             'mode': 'logind', 'system_connected': True, 'session': {'locked': False, 'can_lock': True},
         }).encode() + b'\n'
@@ -292,7 +298,7 @@ class InstalledL4bDriversTests(unittest.TestCase):
         self.assertFalse(obs_rr_err['pre_restart_turn_completed'])
 
         # Negative control: incomplete capture fails all 4 passing drivers
-        ctx = {'Active': True, 'session_object': '/org/freedesktop/login1/session/1'}
+        ctx = {'Active': True, 'Remote': False, 'Type': 'x11', 'session_object': '/org/freedesktop/login1/session/1'}
         facts_false = b'Step-away capability facts: {"mode":"logind","system_connected":true,"session":{"locked":false,"can_lock":true}}\n'
         with patch.object(security_session, 'execution_session', return_value=ctx), \
                 patch.object(security_session, '_bus_property', return_value=False), \
