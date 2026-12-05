@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -307,6 +309,154 @@ func checkManagedSecretUnitText(label, rendered string, envAdmitted bool) error 
 	hasInlineEnv := strings.Contains(rendered, `KEY="$NAME" ./program`)
 	if hasInlineEnv != envAdmitted {
 		return fmt.Errorf("%s: KEY=\"$NAME\" ./program present=%t, want secret_process_env_admitted=%t", label, hasInlineEnv, envAdmitted)
+	}
+	return nil
+}
+
+// TestSecretUsageForTurnOfferedToolMatrix closes GAP-12 by verifying
+// native.SecretUsageForTurn across both explicit offered-tool combinations
+// (command, verify, terminal_open, terminal_send, python, arg tools) and real
+// production FreezeTurnAuthority / FreezeWorkerAuthority turns (Agent, Ask,
+// mutating and read-only workers), plus a negative control proving broken
+// secret-usage disclosure fails the gate.
+func TestSecretUsageForTurnOfferedToolMatrix(t *testing.T) {
+	t.Cleanup(hoststate.HoldAuthorityMemos())
+	ctx := t.Context()
+	domains, err := hoststate.DefaultSeedDomains()
+	contractcheck.FailErr(t, "seed domains", err)
+
+	// 1. Explicit offered-tool matrix covering every branch of SecretUsageForTurn.
+	explicitCases := []struct {
+		name     string
+		offered  []string
+		variable string
+	}{
+		{"verify_only", []string{"verify", "secret_generate"}, "API_TOKEN"},
+		{"command_and_verify", []string{"command", "verify", "secret_generate"}, "API_TOKEN"},
+		{"terminal_open_named", []string{"terminal_open", "secret_generate"}, "API_TOKEN"},
+		{"terminal_open_default_key", []string{"terminal_open", "secret_generate"}, ""},
+		{"terminal_send_only", []string{"terminal_send", "secret_generate"}, "API_TOKEN"},
+		{"terminal_open_and_send", []string{"terminal_open", "terminal_send", "secret_generate"}, "API_TOKEN"},
+		{"python_only", []string{"python", "secret_generate"}, "API_TOKEN"},
+		{"python_command_edit", []string{"python", "command", "edit", "secret_generate"}, "API_TOKEN"},
+		{"http_request_arg_tool", []string{"http_request", "secret_generate"}, "API_TOKEN"},
+	}
+	for _, tc := range explicitCases {
+		var tctx tools.ToolContext
+		tctx.Turn.TurnOfferedToolNames = tc.offered
+		got := native.SecretUsageForTurn(tctx, tc.variable)
+		if err := checkSecretUsageForOffered(tc.name, tc.offered, tc.variable, got); err != nil {
+			t.Error(err)
+		}
+	}
+
+	// 2. Real production coordinator and worker turns (Agent, Ask, mutating, read-only).
+	coordSeeds := []struct {
+		name    string
+		mode    api.SessionMode
+		posture api.SessionPosture
+		loading hoststate.LoadingMode
+	}{
+		{"coord_agent_build_all", api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingAllLoaded},
+		{"coord_ask_build_floor", api.SessionModeAsk, api.SessionPostureBuild, hoststate.LoadingFloorOnly},
+		{"coord_agent_spec_floor", api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingFloorOnly},
+	}
+	for _, cs := range coordSeeds {
+		st, err := hoststate.ResolveCoordinatorSeed(domains, hoststate.CoordinatorSeed{
+			OverlayIndex: 0, SessionMode: cs.mode, Posture: cs.posture,
+			WorkflowState: hoststate.WorkflowAmbientIdle, RootTopology: hoststate.RootsSingleGit,
+			Loading: cs.loading, WebSearch: true, ApprovalPosture: gate.PostureBalanced,
+			TempState: hoststate.TempScratchOnly, MCPState: hoststate.MCPNone,
+			PythonHostClass: hoststate.PythonHostInstalledProject,
+		})
+		contractcheck.FailErr(t, "resolve "+cs.name, err)
+		auth, err := hoststate.FreezeTurnAuthority(ctx, st)
+		contractcheck.FailErr(t, "freeze "+cs.name, err)
+		var tctx tools.ToolContext
+		tctx.Turn.TurnOfferedToolNames = auth.Offered
+		got := native.SecretUsageForTurn(tctx, "SERVICE_KEY")
+		if err := checkSecretUsageForOffered(cs.name, auth.Offered, "SERVICE_KEY", got); err != nil {
+			t.Error(err)
+		}
+	}
+
+	workerSeeds := []struct {
+		name       string
+		agentID    string
+		parentMode api.SessionMode
+		posture    api.SessionPosture
+		branch     hoststate.WorkerBranchView
+	}{
+		{"worker_impl_agent", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker},
+		{"worker_researcher_ask", "repo-researcher", api.SessionModeAsk, api.SessionPostureSpec, hoststate.BranchMainGit},
+	}
+	for _, wsCase := range workerSeeds {
+		ws, err := hoststate.ResolveWorkerSeed(ctx, domains, hoststate.WorkerSeed{
+			OverlayIndex: 0, AgentID: wsCase.agentID, Posture: wsCase.posture,
+			BranchView: wsCase.branch, RootCount: 1, Loading: hoststate.WorkerLoadingAllLoaded,
+			ParentSessionMode: wsCase.parentMode, WebSearch: true, ApprovalPosture: gate.PostureBalanced,
+			TempState: hoststate.TempNone, MCPState: hoststate.MCPNone,
+			PythonHostClass: hoststate.PythonHostInstalledProject,
+		})
+		contractcheck.FailErr(t, "resolve "+wsCase.name, err)
+		auth, err := hoststate.FreezeWorkerAuthority(ctx, ws)
+		contractcheck.FailErr(t, "freeze "+wsCase.name, err)
+		var tctx tools.ToolContext
+		tctx.Turn.TurnOfferedToolNames = auth.Offered
+		got := native.SecretUsageForTurn(tctx, "SERVICE_KEY")
+		if err := checkSecretUsageForOffered(wsCase.name, auth.Offered, "SERVICE_KEY", got); err != nil {
+			t.Error(err)
+		}
+	}
+
+	// 3. Negative control: naming an unoffered tool or omitting "$VAR" when command is offered must fail.
+	if err := checkSecretUsageForOffered("neg_unoffered_terminal", []string{"python", "secret_generate"}, "API_TOKEN",
+		"In terminal_open, pass the reference token. The host resolves it only after policy and approval checks."); err == nil {
+		t.Fatal("negative control failed: checkSecretUsageForOffered accepted unoffered terminal_open")
+	}
+	if err := checkSecretUsageForOffered("neg_missing_var", []string{"command", "secret_generate"}, "API_TOKEN",
+		"Pass the reference token to a supported tool field. The host resolves it only after policy and approval checks."); err == nil {
+		t.Fatal("negative control failed: checkSecretUsageForOffered accepted missing $API_TOKEN when command is offered")
+	}
+}
+
+func checkSecretUsageForOffered(label string, offered []string, variable, got string) error {
+	has := func(name string) bool { return slices.Contains(offered, name) }
+	if !strings.Contains(got, "after policy and approval checks.") {
+		return fmt.Errorf("%s: missing approval/policy footer in %q", label, got)
+	}
+	hasCmd, hasVerify := has("command"), has("verify")
+	hasTermOpen, hasTermSend := has("terminal_open"), has("terminal_send")
+	hasArg := has("edit") || has("write") || has("replace_lines") || has("jq_edit") || has("http_request")
+
+	if variable != "" && (hasCmd || hasVerify) {
+		if !strings.Contains(got, fmt.Sprintf(`"$%s"`, variable)) {
+			return fmt.Errorf("%s: expected \"$%s\" when command/verify offered, got %q", label, variable, got)
+		}
+		if hasCmd && !strings.Contains(got, "command") {
+			return fmt.Errorf("%s: expected command mention, got %q", label, got)
+		}
+		if hasVerify && !strings.Contains(got, "verify") {
+			return fmt.Errorf("%s: expected verify mention, got %q", label, got)
+		}
+	} else if !hasTermOpen && strings.Contains(got, `"$`+variable+`"`) && variable != "" {
+		return fmt.Errorf("%s: unexpected \"$%s\" when neither command nor verify offered: %q", label, variable, got)
+	}
+	if !hasCmd && strings.Contains(got, "In command") {
+		return fmt.Errorf("%s: named unoffered command: %q", label, got)
+	}
+	if !hasVerify && strings.Contains(got, "verify") {
+		return fmt.Errorf("%s: named unoffered verify: %q", label, got)
+	}
+	if hasTermOpen != strings.Contains(got, "terminal_open") {
+		return fmt.Errorf("%s: terminal_open mention=%t, want %t in %q", label, strings.Contains(got, "terminal_open"), hasTermOpen, got)
+	}
+	wantTermSend := !hasTermOpen && hasTermSend
+	if wantTermSend != strings.Contains(got, "terminal_send") {
+		return fmt.Errorf("%s: terminal_send mention=%t, want %t in %q", label, strings.Contains(got, "terminal_send"), wantTermSend, got)
+	}
+	if hasArg != strings.Contains(got, "argument tools") {
+		return fmt.Errorf("%s: argument tools mention=%t, want %t in %q", label, strings.Contains(got, "argument tools"), hasArg, got)
 	}
 	return nil
 }
