@@ -14,19 +14,20 @@ import time
 
 from ..campaign.runtime import unchanged
 from .app import InstalledApp
+from .desktop_processes_gui import PROCESSES_GUI_PROBES
 from .logind_context import execution_session
-from .ipc import system_v_isolation
-from .lifecycle import background_cancel
-from .crash import detached_cleanup, host_execution_lifetime
-from .kernel import private_shared_memory, restricted_namespaces, helper_boundary
+from .desktop_confinement_ipc_gui import (
+    private_shared_memory_protected_gui,
+    restricted_namespaces_protected_gui,
+    system_v_isolation_protected_gui,
+)
 from .process import run
-from .terminal import terminal_interaction
 from .browser import browser_sandbox
 from .browser_capture import capture_and_download
 from .browser_network import denied_local_services, allowed_local_server
 from .products import require_owned_guest
 from .records import CaseUnavailable, CaseFailed, retain
-from .security_boundary import filesystem_egress
+from .desktop_confinement_gui import filesystem_egress_protected_gui, helper_boundary_protected_gui
 from .security_session import (
     initial_lock_state,
     lock_during_presence,
@@ -224,15 +225,15 @@ PROBES = {('browser', 'denied-local-services'): denied_local_services,
           ('browser', 'allowed-local-server'): allowed_local_server,
           ('browser', 'browser-sandbox-composition'): browser_sandbox,
           ('browser', 'capture-and-download'): capture_and_download,
-          ('processes', 'terminal-interaction'): terminal_interaction,
-          ('processes', 'host-execution-lifetime'): host_execution_lifetime,
-          ('processes', 'background-cancel'): background_cancel,
-          ('processes', 'setsid-and-double-fork'): detached_cleanup,
-          ('confinement', 'system-v-ipc-isolation'): system_v_isolation,
-          ('confinement', 'private-shared-memory'): private_shared_memory,
-          ('confinement', 'restricted-user-namespaces'): restricted_namespaces,
-          ('confinement', 'helper-boundary-and-descendants'): helper_boundary,
-          ('confinement', 'filesystem-and-egress-denial'): filesystem_egress,
+          ('processes', 'terminal-interaction'): PROCESSES_GUI_PROBES[('processes', 'terminal-interaction')],
+          ('processes', 'host-execution-lifetime'): PROCESSES_GUI_PROBES[('processes', 'host-execution-lifetime')],
+          ('processes', 'background-cancel'): PROCESSES_GUI_PROBES[('processes', 'background-cancel')],
+          ('processes', 'setsid-and-double-fork'): PROCESSES_GUI_PROBES[('processes', 'setsid-and-double-fork')],
+          ('confinement', 'system-v-ipc-isolation'): system_v_isolation_protected_gui,
+          ('confinement', 'private-shared-memory'): private_shared_memory_protected_gui,
+          ('confinement', 'restricted-user-namespaces'): restricted_namespaces_protected_gui,
+          ('confinement', 'helper-boundary-and-descendants'): helper_boundary_protected_gui,
+          ('confinement', 'filesystem-and-egress-denial'): filesystem_egress_protected_gui,
           ('session', 'inhibitor-lifetime'): inhibitor_lifetime,
           ('session', 'initial-lock-state'): initial_lock_state,
           ('session', 'lock-during-presence'): lock_during_presence,

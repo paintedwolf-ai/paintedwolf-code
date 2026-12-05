@@ -154,93 +154,104 @@ class InstalledAppTests(unittest.TestCase):
                 self.assertEqual(failure.exception.observations['engine_identity'], identity)
 
     def test_engine_lineage_accepts_direct_1hop_and_sealed_pw_launch_chains_and_refuses_unsealed(self):
-        root = "/opt/painted-wolf-code"
-        images = {
-            f"{root}/bin/pw": {"device": 1, "inode": 10, "bytes": 100},
-            f"{root}/bin/painted-wolf-code": {"device": 1, "inode": 20, "bytes": 200},
-            f"{root}/bin/pw-launch-entry": {"device": 1, "inode": 30, "bytes": 300},
-        }
-        api = Mock()
-        api.request.return_value = {"status": 200, "body": {"ready": True}}
+        with tempfile.TemporaryDirectory(prefix="pw-lineage-root-") as tmp:
+            root = str(Path(tmp).resolve() / "opt" / "painted-wolf-code")
+            images = {
+                f"{root}/bin/pw": {"device": 1, "inode": 10, "bytes": 100},
+                f"{root}/bin/painted-wolf-code": {"device": 1, "inode": 20, "bytes": 200},
+                f"{root}/bin/pw-launch-entry": {"device": 1, "inode": 30, "bytes": 300},
+            }
+            api = Mock()
+            api.request.return_value = {"status": 200, "body": {"ready": True}}
 
-        def bind_with(launcher_path, procs, imgs):
-            app = InstalledApp({'artifact': {}, 'source_commit': 'a' * 40})
-            app.process = SimpleNamespace(pid=100)
-            app.binding = {"install_root": root, "launcher": {"path": launcher_path}, "images": images}
-            with patch('scripts.linux_release.installed_cases.app.LAUNCH_POLICY', Path('/nonexistent/launch.json')), patch(
-                    'scripts.linux_release.installed_cases.app.process_identity', side_effect=lambda p: procs[p]), patch(
-                    'scripts.linux_release.installed_cases.app.engine_image', side_effect=lambda p: imgs[p]), patch(
-                    'scripts.linux_release.installed_cases.app.EngineAPI', return_value=api), patch(
-                    'scripts.linux_release.installed_cases.app.os.open', side_effect=FileNotFoundError):
-                return app._bind_engine({"pid": 400, "port": 12345, "host": "127.0.0.1"}, Path('/unused')), app
+            def bind_with(launcher_path, procs, imgs):
+                app = InstalledApp({'artifact': {}, 'source_commit': 'a' * 40})
+                app.process = SimpleNamespace(pid=100)
+                app.binding = {"install_root": root, "launcher": {"path": launcher_path}, "images": images}
+                with patch('scripts.linux_release.installed_cases.app.LAUNCH_POLICY', Path(tmp) / 'nonexistent-launch.json'), patch(
+                        'scripts.linux_release.installed_cases.app.process_identity', side_effect=lambda p: procs[p]), patch(
+                        'scripts.linux_release.installed_cases.app.engine_image', side_effect=lambda p: imgs[p]), patch(
+                        'scripts.linux_release.installed_cases.app.EngineAPI', return_value=api), patch(
+                        'scripts.linux_release.installed_cases.app.os.open', side_effect=FileNotFoundError):
+                    return app._bind_engine({"pid": 400, "port": 12345, "host": "127.0.0.1"}, Path('/unused')), app
 
-        # 1. Valid direct 1-hop (Nix launcher -> engine)
-        ok, _ = bind_with(
-            "/nix/store/00000000000000000000000000000000-app/bin/painted-wolf-code",
-            {400: {"pid": 400, "parent_pid": 100, "start_time_ticks": 4}},
-            {400: (1, 10, 100)},
-        )
-        self.assertTrue(ok)
-
-        # 2. Valid sealed 2-hop (pw-launch -> sealed painted-wolf-code -> engine)
-        ok, app2 = bind_with(
-            "/usr/libexec/painted-wolf-code/pw-launch",
-            {300: {"pid": 300, "parent_pid": 100, "start_time_ticks": 3},
-             400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
-            {300: (1, 20, 200), 400: (1, 10, 100)},
-        )
-        self.assertTrue(ok)
-        self.assertEqual(app2.observations["shell_identity"]["pid"], 300)
-
-        # 3. Valid sealed 3-hop (pw-launch -> sealed pw-launch-entry -> sealed painted-wolf-code -> engine)
-        ok, app3 = bind_with(
-            "/usr/libexec/painted-wolf-code/pw-launch",
-            {200: {"pid": 200, "parent_pid": 100, "start_time_ticks": 2},
-             300: {"pid": 300, "parent_pid": 200, "start_time_ticks": 3},
-             400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
-            {200: (1, 30, 300), 300: (1, 20, 200), 400: (1, 10, 100)},
-        )
-        self.assertTrue(ok)
-        self.assertEqual(app3.observations["shell_identity"]["pid"], 300)
-        self.assertEqual(app3.observations["guardian_identity"]["pid"], 200)
-
-        # 4. Rejected: unsealed intermediate shell image under pw-launch
-        with self.assertRaisesRegex(ValueError, "selected final application image"):
-            bind_with(
-                "/usr/libexec/painted-wolf-code/pw-launch",
-                {300: {"pid": 300, "parent_pid": 100, "start_time_ticks": 3},
-                 400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
-                {300: (9, 99, 999), 400: (1, 10, 100)},
-            )
-
-        # 5. Rejected: unsealed guardian image under pw-launch
-        with self.assertRaisesRegex(ValueError, "captured application's child"):
-            bind_with(
-                "/usr/libexec/painted-wolf-code/pw-launch",
-                {200: {"pid": 200, "parent_pid": 100, "start_time_ticks": 2},
-                 300: {"pid": 300, "parent_pid": 200, "start_time_ticks": 3},
-                 400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
-                {200: (9, 99, 999), 300: (1, 20, 200), 400: (1, 10, 100)},
-            )
-
-        # 6. Rejected: unrelated parent (neither 2-hop nor 3-hop from pw-launch)
-        with self.assertRaisesRegex(ValueError, "captured application's child"):
-            bind_with(
-                "/usr/libexec/painted-wolf-code/pw-launch",
-                {200: {"pid": 200, "parent_pid": 999, "start_time_ticks": 2},
-                 300: {"pid": 300, "parent_pid": 200, "start_time_ticks": 3},
-                 400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
-                {200: (1, 30, 300), 300: (1, 20, 200), 400: (1, 10, 100)},
-            )
-
-        # 7. Rejected: direct Nix launcher does NOT allow 2-hop
-        with self.assertRaisesRegex(ValueError, "captured application's child"):
-            bind_with(
+            # 1. Valid direct 1-hop (Nix launcher -> engine)
+            ok, _ = bind_with(
                 "/nix/store/00000000000000000000000000000000-app/bin/painted-wolf-code",
+                {400: {"pid": 400, "parent_pid": 100, "start_time_ticks": 4}},
+                {400: (1, 10, 100)},
+            )
+            self.assertTrue(ok)
+
+            # 2. Valid sealed 2-hop (pw-launch -> sealed painted-wolf-code -> engine)
+            ok, app2 = bind_with(
+                "/usr/libexec/painted-wolf-code/pw-launch",
                 {300: {"pid": 300, "parent_pid": 100, "start_time_ticks": 3},
                  400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
                 {300: (1, 20, 200), 400: (1, 10, 100)},
             )
+            self.assertTrue(ok)
+            self.assertEqual(app2.observations["shell_identity"]["pid"], 300)
+
+            # 3. Valid sealed 3-hop (pw-launch -> sealed pw-launch-entry -> sealed painted-wolf-code -> engine)
+            ok, app3 = bind_with(
+                "/usr/libexec/painted-wolf-code/pw-launch",
+                {200: {"pid": 200, "parent_pid": 100, "start_time_ticks": 2},
+                 300: {"pid": 300, "parent_pid": 200, "start_time_ticks": 3},
+                 400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
+                {200: (1, 30, 300), 300: (1, 20, 200), 400: (1, 10, 100)},
+            )
+            self.assertTrue(ok)
+            self.assertEqual(app3.observations["shell_identity"]["pid"], 300)
+            self.assertEqual(app3.observations["guardian_identity"]["pid"], 200)
+
+            # 4. Rejected: unsealed intermediate shell image under pw-launch
+            with self.assertRaisesRegex(ValueError, "selected final application image"):
+                bind_with(
+                    "/usr/libexec/painted-wolf-code/pw-launch",
+                    {300: {"pid": 300, "parent_pid": 100, "start_time_ticks": 3},
+                     400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
+                    {300: (9, 99, 999), 400: (1, 10, 100)},
+                )
+
+            # 5. Rejected: unsealed guardian image under pw-launch
+            with self.assertRaisesRegex(ValueError, "captured application's child"):
+                bind_with(
+                    "/usr/libexec/painted-wolf-code/pw-launch",
+                    {200: {"pid": 200, "parent_pid": 100, "start_time_ticks": 2},
+                     300: {"pid": 300, "parent_pid": 200, "start_time_ticks": 3},
+                     400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
+                    {200: (9, 99, 999), 300: (1, 20, 200), 400: (1, 10, 100)},
+                )
+
+            # 6. Rejected: unrelated parent (neither 2-hop nor 3-hop from pw-launch)
+            with self.assertRaisesRegex(ValueError, "captured application's child"):
+                bind_with(
+                    "/usr/libexec/painted-wolf-code/pw-launch",
+                    {200: {"pid": 200, "parent_pid": 999, "start_time_ticks": 2},
+                     300: {"pid": 300, "parent_pid": 200, "start_time_ticks": 3},
+                     400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
+                    {200: (1, 30, 300), 300: (1, 20, 200), 400: (1, 10, 100)},
+                )
+
+            # 7. Rejected: direct Nix launcher does NOT allow 2-hop
+            with self.assertRaisesRegex(ValueError, "captured application's child"):
+                bind_with(
+                    "/nix/store/00000000000000000000000000000000-app/bin/painted-wolf-code",
+                    {300: {"pid": 300, "parent_pid": 100, "start_time_ticks": 3},
+                     400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
+                    {300: (1, 20, 200), 400: (1, 10, 100)},
+                )
+
+            # 8. Regression witness: when generations dir exists without launch policy, fail closed
+            (Path(root) / "generations").mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "installed generations exist without an administrator launch policy"):
+                bind_with(
+                    "/usr/libexec/painted-wolf-code/pw-launch",
+                    {300: {"pid": 300, "parent_pid": 100, "start_time_ticks": 3},
+                     400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
+                    {300: (1, 20, 200), 400: (1, 10, 100)},
+                )
 
     def test_two_generation_fixture_refuses_older_generation_with_reused_executables_and_records_generation_id(self):
         import hashlib, json

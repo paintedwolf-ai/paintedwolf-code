@@ -14,6 +14,7 @@ from ..installed_input.focus import EntryFocus
 from ..installed_input.protocol import EDITOR_TEXT
 from .records import CaseFailed, CaseUnavailable, retain
 from .process import run
+from .workspace_trash import TRASH_CASE, execute_same_and_cross_volume_trash
 from .ui_adapter import dismiss_first_run_gate
 
 BEFORE = 'Installed editor fixture.\nFind the qualification needle.\n'
@@ -81,6 +82,22 @@ def fixed_editor_keyboard(app, ui, path: Path, native=None) -> dict:
             'active_owned_frame': True, 'ui_identity': identity, 'text_readback': False}
 
 
+POST_ONBOARDING_SHELL_BUTTONS = ('Settings', 'All projects', 'Open a folder…')
+
+
+def wait_for_post_onboarding_shell(ui) -> str:
+    """Confirm the workspace shell settled after dismissing first-run onboarding."""
+    last_error: CaseUnavailable | None = None
+    for label in POST_ONBOARDING_SHELL_BUTTONS:
+        try:
+            ui.find(ui.api.ROLE_PUSH_BUTTON, label)
+            return label
+        except CaseUnavailable as error:
+            last_error = error
+    assert last_error is not None
+    raise last_error
+
+
 def edit_and_find(app, path: Path) -> tuple[dict, dict]:
     observations, streams = {'interactive': interactive_window(app)}, {}
     try:
@@ -90,7 +107,7 @@ def edit_and_find(app, path: Path) -> tuple[dict, dict]:
             observations['normal_optional_setup_skip'] = skipped
             observations['normal_onboarding_actions'] = actions
             if skipped:
-                ui.find(ui.api.ROLE_PUSH_BUTTON, 'Open a folder…')
+                observations['normal_post_onboarding_shell'] = wait_for_post_onboarding_shell(ui)
             opened = run(app.binding, 'pw', ['open', str(path.parent)], timeout=30)
             observations['project_open'] = {key: value for key, value in opened.items() if key not in {'stdout', 'stderr'}}
             streams = {'project-open-' + name: opened[name][:512 << 10] for name in ('stdout', 'stderr')}
@@ -189,17 +206,6 @@ def watch_exhaustion_recovery(binding: dict, root: Path) -> tuple[str, dict, dic
     }, streams
 
 
-def same_and_cross_volume_trash(binding: dict, root: Path) -> tuple[str, dict, dict]:
-    """Fail closed until the installed app's own trash action and secondary mount are driven.
-
-    Per Coordinator Decision 080, calling gio trash directly from the test harness
-    is a proxy and does not verify the installed application's trash behavior.
-    """
-    return 'unverified', {
-        'reason': 'installed-app-trash-action-and-secondary-mount-required',
-    }, {}
-
-
 def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
     """Verify the installed product persists and restores the opened project across restart."""
     from .profile_observer import project_for_owned_root
@@ -283,9 +289,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if case == 'watch-exhaustion-recovery':
         status, observations, streams = watch_exhaustion_recovery(binding, root)
         return retain(binding, capability, case, root, status, observations, streams)
-    if case == 'same-and-cross-volume-trash':
-        status, observations, streams = same_and_cross_volume_trash(binding, root)
-        return retain(binding, capability, case, root, status, observations, streams)
+    if (capability, case) == TRASH_CASE:
+        return execute_same_and_cross_volume_trash(binding, root)
     if case == 'restore-after-restart':
         status, observations, streams = restore_after_restart(binding, root)
         return retain(binding, capability, case, root, status, observations, streams)

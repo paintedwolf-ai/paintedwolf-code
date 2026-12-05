@@ -220,3 +220,39 @@ def provider_for_endpoint(app, label: str, endpoint: str) -> dict | None:
         raise ValueError('normal provider setup differs from its keyless fixture identity')
     return {'provider_id': provider_id, 'kind': 'openai-compatible', 'configured': True,
             'requires_api_key': False, 'credential_present': False, 'witness_source': 'profile_observer'}
+
+
+def default_model_policy(app) -> dict | None:
+    """Read-only nonsecret witness of coordinator default model in model-policy.yaml."""
+    with profile(app) as directory:
+        path = directory / 'model-policy.yaml'
+        try:
+            before = physical(path)
+        except FileNotFoundError:
+            return None
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            raw = os.read(descriptor, (1 << 20) + 1)
+        finally:
+            os.close(descriptor)
+        if len(raw) > 1 << 20 or physical(path) != before:
+            raise ValueError('model-policy.yaml exceeded bound or changed during observation')
+    text = raw.decode('utf-8', 'strict')
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError:
+        raise ValueError('model-policy.yaml is not valid YAML') from None
+    if document is None:
+        return None
+    if not isinstance(document, dict):
+        raise ValueError('model-policy.yaml root must be a mapping')
+    coordinator = document.get('coordinator')
+    if coordinator is None:
+        return None
+    if not isinstance(coordinator, dict):
+        raise ValueError('model-policy.yaml coordinator entry must be a mapping')
+    provider_id, model = coordinator.get('provider_id'), coordinator.get('model')
+    if (type(provider_id) is not str or not 1 <= len(provider_id) <= 128
+            or type(model) is not str or not 1 <= len(model) <= 128):
+        raise ValueError('model-policy.yaml coordinator identity exceeds its typed bound')
+    return {'provider_id': provider_id, 'model': model, 'witness_source': 'profile_observer'}

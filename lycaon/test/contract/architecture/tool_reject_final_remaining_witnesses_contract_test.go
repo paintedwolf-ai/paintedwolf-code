@@ -236,7 +236,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	// 4. socket_approval.go:132 — socket checkpoint rejected.
-	sockDir, mkErr := os.MkdirTemp("/tmp", "b7-")
+	sockDir, mkErr := os.MkdirTemp("/tmp", "b7-") //nolint:usetesting // Kernel Unix socket addresses are bounded.
 	if mkErr != nil {
 		t.Fatalf("mktemp socket dir: %v", mkErr)
 	}
