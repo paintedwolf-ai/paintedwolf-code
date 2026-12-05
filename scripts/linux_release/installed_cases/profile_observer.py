@@ -39,7 +39,7 @@ def physical(path, directory=False):
 
 
 def schema(connection):
-    if connection.execute('PRAGMA user_version').fetchone() != (4,):
+    if connection.execute('PRAGMA user_version').fetchone() not in {(4,), (5,)}:
         raise ValueError('profile observer does not support this store revision')
     for table, required in COLUMNS.items():
         row = connection.execute('SELECT type, sql FROM sqlite_schema WHERE name = ?', (table,)).fetchone()

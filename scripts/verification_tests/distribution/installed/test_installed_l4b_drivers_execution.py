@@ -221,6 +221,32 @@ class InstalledL4bDriversTests(unittest.TestCase):
             self.assertEqual(st_r, 'passed')
             self.assertTrue(obs_r['project_restored'])
 
+            # restore_after_restart: pw open requiring GUI confirmation clicks "Open project" via DesktopUI
+            open_confirm = {'exit_code': 0, 'timed_out': False, 'output_limit': False,
+                            'stdout': b'Confirm the new project in Painted Wolf Code.\n', 'stderr': b''}
+            fake_ui = MagicMock()
+            fake_ui.__enter__.return_value = fake_ui
+            with patch.object(workspace, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=2001), _fake_app(rev=4, pid=2002)]), \
+                    patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(workspace, 'run', return_value=open_confirm), \
+                    patch.object(workspace, 'DesktopUI', return_value=fake_ui), \
+                    patch.object(profile_observer, 'project_for_owned_root', side_effect=[proj, proj]):
+                st_rc, obs_rc, _ = workspace.restore_after_restart({}, root)
+            self.assertEqual(st_rc, 'passed')
+            fake_ui.click.assert_called_once_with('Open project')
+
+            # restore_after_restart: unavailable AT-SPI confirmation UI fails closed to unverified
+            fake_ui_missing = MagicMock()
+            fake_ui_missing.__enter__.return_value = fake_ui_missing
+            fake_ui_missing.click.side_effect = CaseUnavailable('normal-native-control-is-missing-or-ambiguous')
+            with patch.object(workspace, 'InstalledApp', return_value=_fake_app(rev=4, pid=2001)), \
+                    patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(workspace, 'run', return_value=open_confirm), \
+                    patch.object(workspace, 'DesktopUI', return_value=fake_ui_missing):
+                st_ru, obs_ru, _ = workspace.restore_after_restart({}, root)
+            self.assertEqual(st_ru, 'unverified')
+            self.assertEqual(obs_ru['reason'], 'project-open-confirmation-ui-unavailable')
+
             # Negative control: project NOT restored after restart -> failed
             with patch.object(workspace, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=2001), _fake_app(rev=4, pid=2002)]), \
                     patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
