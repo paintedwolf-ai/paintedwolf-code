@@ -60,7 +60,7 @@ webE2e("walk keeps the selected chat item visible after virtual rows settle", as
       const walk = await import(/* @vite-ignore */ url) as typeof import("../src/files/walk/walk-store.ts");
       walk.setWalkAt("walk-scroll-fixture", at);
     }, index * 2);
-    const activity = page.locator(`.den-activity-span:has([data-tool-call-id="call-${index}"])`);
+    const activity = page.locator(`[data-tool-call-ids~="call-${index}"] .den-activity-span`);
     const marked = activity.and(page.locator(".den-walk-step-mark"));
     await expect(marked).toHaveCount(1).catch(async (error: unknown) => {
       const diagnostic = await page.evaluate(async () => {
