@@ -39,7 +39,7 @@ def physical(path, directory=False):
 
 
 def schema(connection):
-    if connection.execute('PRAGMA user_version').fetchone() != (4,):
+    if connection.execute('PRAGMA user_version').fetchone() not in {(4,), (5,)}:
         raise ValueError('profile observer does not support this store revision')
     for table, required in COLUMNS.items():
         row = connection.execute('SELECT type, sql FROM sqlite_schema WHERE name = ?', (table,)).fetchone()
@@ -157,3 +157,45 @@ def invocations(app, session_id, tool_names):
             raise ValueError('profile observer encountered an undeclared tool identity or outcome')
         result.append({'message_id': identifier(message_id), 'tool_call_id': call_id, 'tool': tool, 'outcome': outcome})
     return result
+
+
+def provider_for_endpoint(app, label: str, endpoint: str) -> dict | None:
+    """Read-only nonsecret witness of a keyless custom provider in providers.local.yaml."""
+    if not isinstance(label, str) or not 1 <= len(label) <= 128 or not isinstance(endpoint, str) or not endpoint:
+        raise ValueError('provider observer requires bounded label and endpoint')
+    with profile(app) as directory:
+        path = directory / 'providers.local.yaml'
+        try:
+            before = physical(path)
+        except FileNotFoundError:
+            return None
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            raw = os.read(descriptor, (1 << 20) + 1)
+        finally:
+            os.close(descriptor)
+        if len(raw) > 1 << 20 or physical(path) != before:
+            raise ValueError('providers.local.yaml exceeded bound or changed during observation')
+    text = raw.decode('utf-8', 'strict')
+    blocks = re.split(r'(?m)^(?=\s*-\s+id:|\s*[a-zA-Z0-9_.-]+:\s*$)', text)
+    matches = []
+    for block in blocks:
+        fields = {}
+        for key in ('id', 'label', 'kind', 'base_url', 'requires_api_key'):
+            m = re.search(rf'(?m)^\s*(?:-\s+)?{key}:\s*["\']?([^"\'\r\n#]+?)["\']?\s*$', block)
+            if m:
+                fields[key] = m.group(1).strip()
+        if fields.get('label') == label:
+            matches.append(fields)
+    if len(matches) > 1:
+        raise ValueError('normal provider setup created ambiguous identity')
+    if not matches:
+        return None
+    row = matches[0]
+    provider_id = row.get('id')
+    if (not isinstance(provider_id, str) or re.fullmatch(r'[a-zA-Z0-9_.-]{1,128}', provider_id) is None
+            or row.get('kind') != 'openai-compatible' or row.get('base_url') != endpoint
+            or row.get('requires_api_key', 'false').lower() != 'false'):
+        raise ValueError('normal provider setup differs from its keyless fixture identity')
+    return {'provider_id': provider_id, 'kind': 'openai-compatible', 'configured': True,
+            'requires_api_key': False, 'credential_present': False, 'witness_source': 'profile_observer'}
