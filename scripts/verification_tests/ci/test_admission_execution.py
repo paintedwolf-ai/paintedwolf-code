@@ -481,3 +481,47 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(module.check(), 0)
                 (db / 'index/modules.json').write_text('[]')
                 self.assertEqual(module.check(), 1)
+
+    def test_vendor_vulndb_reuses_unchanged_entries_and_refetches_modified(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('vulndb', Path(__file__).resolve().parents[2] / 'vendor-vulndb.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root / 'db'
+            (db / 'ID').mkdir(parents=True)
+            unchanged = {'id': 'GO-2026-0001', 'modified': '2026-11-01T00:00:00Z', 'summary': 'kept'}
+            stale = {'id': 'GO-2026-0002', 'modified': '2026-10-01T00:00:00Z', 'summary': 'old'}
+            (db / 'ID/GO-2026-0001.json').write_text(json.dumps(unchanged))
+            (db / 'ID/GO-2026-0002.json').write_text(json.dumps(stale))
+            pin = root / 'pin.json'
+
+            fetched: list[str] = []
+            responses = {
+                'index/modules': [{'path': 'stdlib', 'vulns': [{'id': 'GO-2026-0001'}, {'id': 'GO-2026-0002'}]},
+                                  {'path': 'toolchain', 'vulns': [{'id': 'GO-2026-0003'}]}],
+                'index/db': {'modified': '2026-12-01T00:00:00Z'},
+                'index/vulns': [
+                    {'id': 'GO-2026-0001', 'modified': '2026-11-01T00:00:00Z'},
+                    {'id': 'GO-2026-0002', 'modified': '2026-11-15T00:00:00Z'},
+                    {'id': 'GO-2026-0003', 'modified': '2026-11-20T00:00:00Z'},
+                ],
+                'ID/GO-2026-0002': {'id': 'GO-2026-0002', 'modified': '2026-11-15T00:00:00Z', 'summary': 'updated'},
+                'ID/GO-2026-0003': {'id': 'GO-2026-0003', 'modified': '2026-11-20T00:00:00Z', 'summary': 'new'},
+            }
+
+            def fake_fetch(endpoint: str) -> bytes:
+                fetched.append(endpoint)
+                return json.dumps(responses[endpoint]).encode()
+
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=fake_fetch):
+                self.assertEqual(module.refresh(), 0)
+                self.assertEqual(module.check(), 0)
+
+            self.assertNotIn('ID/GO-2026-0001', fetched)
+            self.assertIn('ID/GO-2026-0002', fetched)
+            self.assertIn('ID/GO-2026-0003', fetched)
+            self.assertEqual(json.loads((db / 'ID/GO-2026-0002.json').read_text())['summary'], 'updated')
+            self.assertEqual(json.loads((db / 'ID/GO-2026-0003.json').read_text())['summary'], 'new')
