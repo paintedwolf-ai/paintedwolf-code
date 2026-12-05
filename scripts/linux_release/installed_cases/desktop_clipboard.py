@@ -60,10 +60,47 @@ def _set_x11_clipboard(text: str, env: dict[str, str], xclip_bin: str) -> None:
             )
 
 
+def _descendant_pids(root_pids: list[int], proc_root: Path = Path("/proc")) -> list[int]:
+    children: dict[int, list[int]] = {}
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            rparen = stat.rfind(")")
+            if rparen < 0:
+                continue
+            fields = stat[rparen + 2 :].split()
+            if len(fields) < 2:
+                continue
+            pid = int(entry.name)
+            ppid = int(fields[1])
+            children.setdefault(ppid, []).append(pid)
+        except (OSError, ValueError):
+            continue
+    ordered: list[int] = []
+    seen: set[int] = set()
+    queue = [pid for pid in root_pids if isinstance(pid, int) and pid > 0]
+    while queue:
+        pid = queue.pop(0)
+        if pid in seen:
+            continue
+        seen.add(pid)
+        ordered.append(pid)
+        for child in sorted(children.get(pid, ())):
+            if child not in seen:
+                queue.append(child)
+    return ordered
+
+
 def _find_x11_window_id(
     env: dict[str, str], xdotool_bin: str, pids: list[int]
 ) -> str | None:
-    for pid in pids:
+    for pid in _descendant_pids(pids):
         result = subprocess.run(
             [xdotool_bin, "search", "--onlyvisible", "--pid", str(pid)],
             stdin=subprocess.DEVNULL,
