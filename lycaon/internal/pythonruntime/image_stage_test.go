@@ -55,8 +55,8 @@ func TestEmbeddedBundledManifestPinsImageAndEngine(t *testing.T) {
 	if m.Image.BytecodeInvalidationMode != "checked-hash" || m.Image.PycCount <= 0 {
 		t.Fatalf("unexpected bundled image bytecode spec: %+v", m.Image)
 	}
-	if m.Selection == nil || m.Selection.Tag != "pw-cpython-wasi-engine-v0.6.0" {
-		t.Fatalf("expected v0.6.0 engine selection, got %+v", m.Selection)
+	if m.Selection == nil || m.Selection.Tag != "pw-cpython-wasi-engine-v0.6.1" {
+		t.Fatalf("expected v0.6.1 engine selection, got %+v", m.Selection)
 	}
 	const releasePrefix = "https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/"
 	for _, art := range m.Engine.Artifacts {
