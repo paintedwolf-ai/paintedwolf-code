@@ -244,6 +244,19 @@ func TestPythonCatalogRenderersCartesianWitness(t *testing.T) {
 	if got := pythoncatalog.RenderTargetedHelp(manifest, "zz_nonexistent_capability_xyz", false); !strings.Contains(got, "python -m pip list") {
 		t.Errorf("RenderTargetedHelp(miss) missing pip list fallback:\n%s", got)
 	}
+	if _, hasRequests := manifest.FindDistribution("requests"); hasRequests {
+		pubReq := pythoncatalog.RenderTargetedHelp(manifest, "requests", false)
+		managedReq := pythoncatalog.RenderTargetedHelp(manifest, "requests", true)
+		if !strings.Contains(pubReq, "requests") || !strings.Contains(managedReq, "requests") {
+			t.Errorf("RenderTargetedHelp(requests) missing package name")
+		}
+		if strings.Contains(pubReq, "References resolve in header values") {
+			t.Errorf("RenderTargetedHelp(requests, managedRequestHelp=false) leaked managed-request guidance")
+		}
+		if !strings.Contains(managedReq, "References resolve in header values") {
+			t.Errorf("RenderTargetedHelp(requests, managedRequestHelp=true) missing managed-request guidance")
+		}
+	}
 
 	// Curated examples: every example whose distribution/stdlib is present in manifest is discoverable.
 	for _, ex := range pythoncatalog.OnDemandExamples() {
