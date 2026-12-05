@@ -29,9 +29,18 @@ function FittedName(props: { name: string }) {
       if (!element) return;
       return observeSharedContentBox(element, ({ width }) => {
         const measure = textMeasure(element);
-        // Keep exact-fit names whole; leave a 2px margin for truncated names.
+        // Keep exact-fit names whole; fit truncated names inside floor(width).
         if (measure) {
-          setShown(measure(name) <= Math.ceil(width) ? name : fitName(name, Math.max(0, Math.floor(width) - 2), measure));
+          const fitted = measure(name) <= Math.ceil(width) ? name : fitName(name, Math.floor(width), measure);
+          setShown(fitted);
+          if (fitted !== name) {
+            queueMicrotask(() => {
+              const inner = element.firstElementChild as HTMLElement | null;
+              if (!inner || inner.scrollWidth <= inner.clientWidth) return;
+              const slack = inner.scrollWidth - inner.clientWidth;
+              setShown(fitName(name, Math.max(0, Math.floor(width) - slack), measure));
+            });
+          }
         }
       });
     },
