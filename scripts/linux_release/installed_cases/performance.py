@@ -11,8 +11,9 @@ import tempfile
 import time
 
 from .app import InstalledApp, process_identity
+from .desktop_workflow_latency_gui import workflow_samples_gui
 from .provider import ProviderFixture
-from .records import CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, retain
 from .security_boundary import successful_invocation
 from .workflow import ToolTurn, accepted, wait_settled
 
@@ -169,7 +170,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     native = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     if platform.system() != 'Linux' or native != binding['artifact']['architecture']:
         raise CaseUnavailable('installed performance requires the selected native Linux architecture')
-    drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_samples,
+    drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_samples_gui,
                'memory-and-sustained-load': resource_samples}
     if case == 'architecture-specific-thresholds':
         observations, streams = {'absolute_limits': limits(), 'architecture': native,
@@ -177,7 +178,13 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             'remaining_requirements': ['qualified-hardware-and-driver-baseline', 'qualified-macos-reference',
                                        'complete-installed-measurement-table']}, {}
     elif case in drivers:
-        observations, streams = drivers[case](binding)
+        try:
+            observations, streams = drivers[case](binding)
+        except CaseFailed as error:
+            observations = getattr(error, 'observations', {'failures': [{'reason': str(error)}]})
+            if not observations.get('failures'):
+                observations = {**observations, 'failures': [{'reason': str(error)}]}
+            streams = getattr(error, 'streams', {})
     else:
         raise ValueError('installed performance case is not declared')
     # These probes cover their named measurements, not the wider catalog case.
