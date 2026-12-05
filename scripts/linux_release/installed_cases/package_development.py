@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -19,7 +22,7 @@ from .lifecycle import handle, mirror
 from .nix_cancellation import scenario as nix_cancellation_scenario
 from .nix_fixture import load as load_nix_fixture
 from .nix_remote import scenario as nix_remote_scenario
-from .nix_workflows import SCRIPT as NIX_SCRIPT, SOCKET as NIX_SOCKET, daemon_facts, source_target, witness
+from .nix_workflows import SCRIPT as NIX_SCRIPT, SOCKET as NIX_SOCKET, daemon_facts, witness
 from .products import require_owned_guest
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
@@ -75,19 +78,74 @@ def native_nix_client(socket_path: Path = Path(NIX_SOCKET)) -> Path:
     return physical
 
 
+def native_source_target(binding: dict, program: Path) -> tuple[str, str]:
+    """Validate case_inputs['nix'] for native (deb/rpm/pacman) bindings without requiring nix-closure lock_sha256."""
+    inputs = binding.get("case_inputs", {}).get("nix")
+    allowed_keys = {"format_version", "source_root", "store_path"}
+    if (not isinstance(inputs, dict)
+            or not {"format_version", "source_root"}.issubset(inputs)
+            or not set(inputs).issubset(allowed_keys)
+            or type(inputs["format_version"]) is not int or inputs["format_version"] != 1
+            or not isinstance(inputs["source_root"], str)):
+        raise CaseUnavailable("Nix dev shell requires explicit format_version:1 and source_root")
+    root = Path(inputs["source_root"])
+    if not root.is_absolute() or root.resolve(strict=True) != root:
+        raise ValueError("Nix source root must be a physical absolute checkout")
+    source = binding["source_commit"]
+    if not re.fullmatch("[0-9a-f]{40}", source):
+        raise ValueError("Nix source must identify a full selected commit")
+    result = subprocess.run(
+        ["git", "-c", "core.fsmonitor=false", "-C", str(root), "show", source + ":flake.lock"],
+        capture_output=True,
+        timeout=10,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1"},
+    )
+    if result.returncode or not result.stdout or len(result.stdout) > 1 << 20:
+        raise ValueError("Nix dev shell source lacks readable flake.lock at selected commit")
+    expected_lock = binding.get("artifact", {}).get("identity", {}).get("lock_sha256")
+    if isinstance(expected_lock, str) and hashlib.sha256(result.stdout).hexdigest() != expected_lock:
+        raise ValueError("Nix dev shell source differs from the final artifact lock")
+
+    store_path = inputs.get("store_path")
+    if store_path is not None:
+        if not isinstance(store_path, str) or not store_path.startswith("/nix/store/"):
+            raise ValueError("Nix dev shell store_path must be a /nix/store/ path")
+    else:
+        resolved_str = str(program)
+        if resolved_str.startswith("/nix/store/"):
+            store_path = str(Path("/nix/store") / program.relative_to("/nix/store").parts[0])
+        else:
+            raise CaseUnavailable("Nix dev shell requires a /nix/store/ client or explicit case_inputs.nix.store_path")
+    target = root.as_uri().replace("file:", "git+file:", 1) + "?rev=" + source
+    return target, store_path
+
+
+def native_store_facts(store_path: str, observed: dict) -> bool:
+    """Verify the Nix daemon returned valid path-info metadata with a sha256 NAR hash for store_path."""
+    try:
+        rows = json.loads(observed["store_stdout"])
+    except (ValueError, KeyError, TypeError):
+        return False
+    if observed.get("store_exit_code") != 0 or not isinstance(rows, dict):
+        return False
+    entry = rows.get(store_path)
+    return isinstance(entry, dict) and isinstance(entry.get("narHash"), str) and entry["narHash"].startswith("sha256-")
+
+
 def _host_pid_namespace() -> int:
     return Path("/proc/self/ns/pid").stat().st_ino
 
 
 def _exercise_nix_daemon_or_dev_shell(binding: dict, mode: str) -> tuple[str, dict, dict]:
     program = native_nix_client()
-    target = source_target(binding) if mode == "develop" else ""
+    target, store_path = native_source_target(binding, program) if mode == "develop" else ("", "")
     namespace = _host_pid_namespace()
     observations = {
         "installation": binding["artifact"]["installation"],
         "client": str(program),
         "mode": mode,
         "source_target": target,
+        "store_path": store_path,
         "host_pid_namespace": namespace,
         "phases": [],
     }
@@ -109,7 +167,7 @@ def _exercise_nix_daemon_or_dev_shell(binding: dict, mode: str) -> tuple[str, di
                         nonce,
                         mode,
                         target,
-                        "",
+                        store_path,
                     ]),
                 }
                 if approved:
@@ -123,7 +181,7 @@ def _exercise_nix_daemon_or_dev_shell(binding: dict, mode: str) -> tuple[str, di
                         rows = [row for row in results if row.get("tool") == "command"]
                         if (len(rows) != 1 or rows[0].get("outcome") != "completed"
                                 or rows[0].get("invocation", {}).get("invoked") is not True):
-                            raise CaseUnavailable("installed development Nix command did not complete its invocation")
+                            raise CaseFailed("installed development Nix command did not complete its invocation")
                         observed = witness(turn, nonce)
                         wait_settled(app, turn.session_id)
                         observations["phases"].append({
@@ -144,7 +202,11 @@ def _exercise_nix_daemon_or_dev_shell(binding: dict, mode: str) -> tuple[str, di
                     and second["exit_code"] == 0
                     and second["pid_namespace"] == namespace
                     and second["stdout"] == "paintedwolf-nix-dev-shell"
+                    and native_store_facts(store_path, second)
                 )
+            # Re-verify the Nix client post-run so tampering during execution fails closed.
+            if native_nix_client() != program:
+                raise CaseFailed("host Nix client changed during installed development run")
             observations["app"] = app.observations
             return ("passed" if passed else "failed"), observations, app.streams()
 
@@ -157,14 +219,42 @@ def _exercise_remote_builder(binding: dict) -> tuple[str, dict, dict]:
     return nix_remote_scenario(binding)
 
 
+def _run_confinement_probe(app, project: Path, probe_script: Path, host_namespace: int) -> tuple[dict, bool]:
+    nonce = uuid.uuid4().hex
+    probe_path = project / "dev-probe.json"
+    if probe_path.exists():
+        probe_path.unlink()
+    probe_args = {"command": shlex.join([str(Path(sys.executable).resolve()), str(probe_script), nonce])}
+    with ProviderFixture([{"name": "command", "arguments": probe_args}]) as provider:
+        with ToolTurn(app, provider, project) as turn:
+            turn.submit()
+            results = turn.wait(timeout=120)
+            rows = [row for row in results if row.get("tool") == "command"]
+            if (len(rows) != 1 or rows[0].get("outcome") != "completed"
+                    or rows[0].get("invocation", {}).get("invoked") is not True):
+                raise CaseFailed("confined development probe did not complete")
+            if not probe_path.is_file() or probe_path.is_symlink():
+                raise CaseFailed("confined development probe produced no observation file")
+            probe = json.loads(probe_path.read_text(encoding="utf-8"))
+            wait_settled(app, turn.session_id)
+    confined = (
+        probe.get("nonce") == nonce
+        and probe.get("uid") == os.getuid()
+        and type(probe.get("pid_namespace")) is int
+        and probe["pid_namespace"] != host_namespace
+    )
+    return probe, confined
+
+
 def _exercise_cancellation_and_no_silent_escalation(binding: dict) -> tuple[str, dict, dict]:
-    # Prefer the full Nix daemon cancellation scenario when the Nix cancellation fixture is provisioned.
-    try:
-        load_nix_fixture(binding)
-    except (FileNotFoundError, ValueError, CaseUnavailable):
-        pass
-    else:
-        return nix_cancellation_scenario(binding)
+    # Only delegate to nix_cancellation_scenario on nix-closure bindings (it requires nix_workflows.client).
+    if binding.get("artifact", {}).get("identity", {}).get("kind") == "nix-closure":
+        try:
+            load_nix_fixture(binding)
+        except (FileNotFoundError, ValueError, CaseUnavailable):
+            pass
+        else:
+            return nix_cancellation_scenario(binding)
 
     host_namespace = _host_pid_namespace()
     observations: dict = {
@@ -178,34 +268,15 @@ def _exercise_cancellation_and_no_silent_escalation(binding: dict) -> tuple[str,
         probe_script.write_text(CONFINEMENT_PROBE_SCRIPT, encoding="utf-8")
         cancel_script = project / "dev-cancel.py"
         cancel_script.write_text(CANCEL_PROBE_SCRIPT, encoding="utf-8")
-        nonce = uuid.uuid4().hex
 
         with InstalledApp(binding) as app:
             if app.observations.get("private_api_available") is False:
                 raise CaseUnavailable("installed-development-case-requires-private-api-or-atspi-turn-adapter")
-            # Phase 1: Ordinary command must remain confined (separate PID namespace, no silent host escalation).
-            probe_args = {"command": shlex.join([str(Path(sys.executable).resolve()), str(probe_script), nonce])}
-            with ProviderFixture([{"name": "command", "arguments": probe_args}]) as provider:
-                with ToolTurn(app, provider, project) as turn:
-                    turn.submit()
-                    results = turn.wait(timeout=120)
-                    rows = [row for row in results if row.get("tool") == "command"]
-                    if (len(rows) != 1 or rows[0].get("outcome") != "completed"
-                            or rows[0].get("invocation", {}).get("invoked") is not True):
-                        raise CaseUnavailable("confined development probe did not complete")
-                    probe_path = project / "dev-probe.json"
-                    if not probe_path.is_file() or probe_path.is_symlink():
-                        raise CaseFailed("confined development probe produced no observation file")
-                    probe = json.loads(probe_path.read_text(encoding="utf-8"))
-                    wait_settled(app, turn.session_id)
-            no_silent_escalation = (
-                probe.get("nonce") == nonce
-                and probe.get("uid") == os.getuid()
-                and type(probe.get("pid_namespace")) is int
-                and probe["pid_namespace"] != host_namespace
-            )
-            observations["confinement_probe"] = probe
-            observations["no_silent_escalation"] = no_silent_escalation
+
+            # Phase 1: Ordinary command must remain confined before cancellation (no silent host escalation).
+            probe_before, confined_before = _run_confinement_probe(app, project, probe_script, host_namespace)
+            observations["confinement_probe_before"] = probe_before
+            observations["no_silent_escalation_before"] = confined_before
 
             # Phase 2: Background development command must cancel cleanly without writing post-sleep output.
             started = project / "started.flag"
@@ -224,7 +295,7 @@ def _exercise_cancellation_and_no_silent_escalation(binding: dict) -> tuple[str,
                     while not started.exists() and time.monotonic() < deadline:
                         time.sleep(0.1)
                     if not started.exists():
-                        raise CaseUnavailable("background development command did not start within deadline")
+                        raise CaseFailed("background development command did not start within deadline")
                     stop = accepted(app, "POST", f"/v1/sessions/{turn.session_id}/background/{process_id}/stop", {}, {200})
                     if stop.get("process_id") != process_id or stop.get("stop_requested") is not True:
                         raise CaseFailed("cancellation did not target the exact background development process")
@@ -235,11 +306,18 @@ def _exercise_cancellation_and_no_silent_escalation(binding: dict) -> tuple[str,
                         final = mirror(app, turn.session_id, process_id)
                     observations["background_process"] = final
                     observations["incomplete_output_refused"] = not completed.exists()
+
+            # Phase 3: Post-cancellation follow-up command must still be confined (no silent escalation after cancel).
+            probe_after, confined_after = _run_confinement_probe(app, project, probe_script, host_namespace)
+            observations["confinement_probe_after"] = probe_after
+            observations["no_silent_escalation_after"] = confined_after
+
             health = app.request("GET", "/health")
             observations["engine_health_after_cancel"] = {"status": health["status"]}
             observations["app"] = app.observations
             passed = (
-                no_silent_escalation
+                confined_before
+                and confined_after
                 and final.get("running") is False
                 and type(final.get("exit_code")) is int
                 and final["exit_code"] != 0
