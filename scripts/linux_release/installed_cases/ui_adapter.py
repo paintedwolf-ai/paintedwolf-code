@@ -24,6 +24,18 @@ from .records import CaseFailed, CaseUnavailable
 
 ONBOARDING_MODEL_DISMISS = ('Continue without a local model', 'Continue without configuring a model')
 ONBOARDING_STEPS = ('Continue', 'Get started')
+PROVIDER_NAME_FIELDS = ('Name (optional)', 'Name (optional) e.g. GPU box, Work account')
+PROVIDER_URL_FIELDS = ('Endpoint URL', 'Endpoint URL http://127.0.0.1:8080/v1')
+
+
+def _fill_first(ui, labels: tuple[str, ...], value: str) -> str:
+    for name in labels:
+        try:
+            ui.fill(ui.api.ROLE_ENTRY, name, value)
+            return name
+        except CaseUnavailable:
+            continue
+    raise CaseUnavailable(f'installed UI entry unavailable: {labels[0]}')
 
 
 def dismiss_first_run_gate(ui) -> list[str]:
@@ -51,11 +63,16 @@ def dismiss_first_run_gate(ui) -> list[str]:
 
 
 def open_ai_providers_settings(ui) -> list[str]:
-    """Navigate to Settings -> AI providers if Add AI provider is not already visible."""
+    """Navigate to AI providers if Add AI provider is not already visible."""
     nav: list[str] = []
     try:
         ui.find(ui.api.ROLE_PUSH_BUTTON, 'Add AI provider')
         return nav
+    except CaseUnavailable:
+        pass
+    try:
+        ui.click('Add a provider')
+        return ['Add a provider']
     except CaseUnavailable:
         pass
     for label in ('Settings', 'AI providers'):
@@ -75,8 +92,8 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
         nav = open_ai_providers_settings(ui)
         ui.click('Add AI provider')
         ui.click('OpenAI-compatible')
-        ui.fill(ui.api.ROLE_ENTRY, 'Name (optional)', label)
-        ui.fill(ui.api.ROLE_ENTRY, 'Endpoint URL', fixture.base_url)
+        _fill_first(ui, PROVIDER_NAME_FIELDS, label)
+        _fill_first(ui, PROVIDER_URL_FIELDS, fixture.base_url)
         ui.click('Add AI provider')
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
