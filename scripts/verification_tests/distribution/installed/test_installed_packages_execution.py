@@ -87,15 +87,27 @@ class InstalledPackagesTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 packages.parse_deb_conffiles(bad)
         with tempfile.TemporaryDirectory() as temporary:
-            apparmor = Path(temporary) / "apparmor"
-            self.assertEqual(packages.apparmor_profile_state(apparmor), "inapplicable")
+            base = Path(temporary)
+            apparmor, mod_enabled, lsm = base / "apparmor", base / "enabled", base / "lsm"
+            # Masked securityfs (apparmor_dir absent, no kernel disabled fact) -> unobservable
+            self.assertEqual(packages.apparmor_profile_observation(apparmor, mod_enabled, lsm), ("unobservable", None))
+            # Explicit disabled via /sys/module/apparmor/parameters/enabled == "N" -> inapplicable
+            mod_enabled.write_text("N\n")
+            self.assertEqual(packages.apparmor_profile_observation(apparmor, mod_enabled, lsm), ("inapplicable", None))
+            # Enabled via module ("Y") but profiles absent -> unobservable
+            mod_enabled.write_text("Y\n")
+            self.assertEqual(packages.apparmor_profile_observation(apparmor, mod_enabled, lsm), ("unobservable", None))
+            # Explicit disabled via /sys/kernel/security/lsm excluding apparmor -> inapplicable
+            lsm.write_text("capability,yama,selinux\n")
+            self.assertEqual(packages.apparmor_profile_observation(apparmor, mod_enabled, lsm), ("inapplicable", None))
+            # Readable profiles -> unloaded / loaded with matched profile line
             apparmor.mkdir()
-            self.assertEqual(packages.apparmor_profile_state(apparmor), "unobservable")
             profiles = apparmor / "profiles"
             profiles.write_text("other-profile (enforce)\n")
-            self.assertEqual(packages.apparmor_profile_state(apparmor), "unloaded")
+            self.assertEqual(packages.apparmor_profile_observation(apparmor, mod_enabled, lsm), ("unloaded", None))
             profiles.write_text("other-profile (enforce)\npainted-wolf-code (enforce)\n")
-            self.assertEqual(packages.apparmor_profile_state(apparmor), "loaded")
+            self.assertEqual(packages.apparmor_profile_observation(apparmor, mod_enabled, lsm),
+                             ("loaded", "painted-wolf-code (enforce)"))
 
     def test_deb_remove_preserves_conffile_and_purge_cleans_it_for_unmodified_and_modified_files(self):
         md5 = "0123456789abcdef0123456789abcdef"
@@ -107,15 +119,16 @@ class InstalledPackagesTests(unittest.TestCase):
             (False, "unloaded", "passed"),
             (True, "unloaded", "passed"),
             (False, "inapplicable", "passed"),
-            (False, "unobservable", "unverified"),
+            (False, "masked-securityfs", "unverified"),
         ):
             with self.subTest(modified=modified, aa_mode=aa_mode), tempfile.TemporaryDirectory() as temporary:
                 base = Path(temporary).resolve()
-                root, apparmor = base / "root", base / "apparmor"
-                if aa_mode != "inapplicable":
+                root, apparmor, mod_enabled, lsm = base / "root", base / "apparmor", base / "enabled", base / "lsm"
+                if aa_mode == "unloaded":
                     apparmor.mkdir()
-                    if aa_mode == "unloaded":
-                        (apparmor / "profiles").write_text("unrelated (enforce)\n")
+                    (apparmor / "profiles").write_text("unrelated (enforce)\npainted-wolf-code (enforce)\n")
+                elif aa_mode == "inapplicable":
+                    mod_enabled.write_text("N\n")
                 payload = root / "opt/painted-wolf-code/bin/pw"
                 conffile = root / "etc/apparmor.d/painted-wolf-code"
                 payload.parent.mkdir(parents=True)
@@ -137,6 +150,8 @@ class InstalledPackagesTests(unittest.TestCase):
                         return 0, f" /etc/apparmor.d/painted-wolf-code {md5}\n".encode(), b""
                     if args[:4] == ["sudo", "-n", "dpkg", "--remove"]:
                         payload.unlink()
+                        if aa_mode == "unloaded":
+                            (apparmor / "profiles").write_text("unrelated (enforce)\n")
                         return 0, b"", b""
                     if args[:4] == ["sudo", "-n", "dpkg", "--purge"]:
                         conffile.unlink()
@@ -149,8 +164,11 @@ class InstalledPackagesTests(unittest.TestCase):
                         patch.object(packages, "command", side_effect=fake_command), \
                         patch.object(packages, "inspect", return_value=entries), \
                         patch.object(packages, "bind", return_value={"payload": {"status": "passed"}}):
-                    result = packages.removal(binding, "installation", "package-ownership-and-removal",
-                                              base / "evidence", root=root, apparmor_root=apparmor)
+                    result = packages.removal(
+                        binding, "installation", "package-ownership-and-removal",
+                        base / "evidence", root=root, apparmor_root=apparmor,
+                        apparmor_module_enabled=mod_enabled, apparmor_lsm_list=lsm,
+                    )
                 obs = json.loads((base / "evidence/installation/package-ownership-and-removal/execution.json").read_text())["observations"]
                 self.assertEqual(result["status"], expected_status)
                 self.assertEqual(obs["remaining_payload_paths"], [])
@@ -158,7 +176,11 @@ class InstalledPackagesTests(unittest.TestCase):
                                  {"etc/apparmor.d/painted-wolf-code": expected_digest})
                 self.assertEqual(obs["post_remove_conffiles"],
                                  {"etc/apparmor.d/painted-wolf-code": expected_digest})
-                self.assertEqual(obs["apparmor_state"], aa_mode)
+                expected_aa_state = "unobservable" if aa_mode == "masked-securityfs" else aa_mode
+                self.assertEqual(obs["apparmor_state"], expected_aa_state)
+                if aa_mode == "unloaded":
+                    self.assertEqual(obs["pre_remove_apparmor_profile"], "painted-wolf-code (enforce)")
+                    self.assertIsNone(obs["post_remove_apparmor_profile"])
                 self.assertEqual(obs["remaining_after_purge"], [])
                 self.assertTrue(obs["restored"])
 
