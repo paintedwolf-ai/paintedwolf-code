@@ -7,6 +7,11 @@ import time
 import uuid
 
 from .app import InstalledApp
+from .conversation_gui import (
+    approvals_and_mcp_protected_gui,
+    chat_and_workflow_protected_gui,
+    restart_and_reconnect_protected_gui,
+)
 from .desktop_ui import DesktopUI, interactive_window
 from .provider import ProviderFixture
 from .records import CaseUnavailable, retain
@@ -56,6 +61,15 @@ def add_keyless_provider(app, fixture) -> dict:
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if binding.get('case_inputs', {}).get('desktop', {}) not in ({}, {'format_version': 1}):
         raise ValueError('conversation driver refuses arbitrary fixture and command inputs')
+    if capability == 'conversation' and case == 'chat-and-workflow':
+        status, observations, streams = chat_and_workflow_protected_gui(binding)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if capability == 'conversation' and case == 'restart-and-reconnect':
+        status, observations, streams = restart_and_reconnect_protected_gui(binding)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if capability == 'conversation' and case == 'approvals-and-mcp':
+        status, observations, streams = approvals_and_mcp_protected_gui(binding)
+        return retain(binding, capability, case, root, status, observations, streams)
     if capability != 'conversation' or case != 'provider-onboarding':
         return retain(binding, capability, case, root, 'unverified',
                       {'reason': 'remaining-native-conversation-interaction-required'})
