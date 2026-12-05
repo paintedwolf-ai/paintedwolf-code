@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/go-rod/rod"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -108,8 +109,13 @@ func TestHeldPageActAndSnapshotRefreshLoopbackPolicy(t *testing.T) {
 	t.Parallel()
 	pages := pagesession.NewRegistry(pagesession.Config{})
 	held := &browser.HeldPage{
+		Page:  (&rod.Page{}).Context(context.Background()),
 		Mount: &browser.CaptureFetch{},
 	}
+	t.Cleanup(func() {
+		held.Page = nil
+		pages.Close(context.Background())
+	})
 	held.SetLoopbackPolicy(browser.NewLoopbackPolicy(true, nil))
 	entry, err := pages.Open(context.Background(), "sess-1", held)
 	if err != nil {
@@ -126,7 +132,7 @@ func TestHeldPageActAndSnapshotRefreshLoopbackPolicy(t *testing.T) {
 	act := ActHandler(pages, nil)
 	_, _ = act(context.Background(), map[string]any{
 		"id":      entry.ID,
-		"actions": []any{map[string]any{"kind": "wait", "ms": 1}},
+		"actions": []any{map[string]any{"kind": "invalid_noop"}},
 	}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
 		Local: tools.InvocationLocal{
@@ -139,8 +145,10 @@ func TestHeldPageActAndSnapshotRefreshLoopbackPolicy(t *testing.T) {
 	}
 
 	// page_snapshot with no grant must immediately revoke loopback reach.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
 	snap := SnapshotHandler(pages, nil)
-	_, _ = snap(context.Background(), map[string]any{
+	_, _ = snap(canceledCtx, map[string]any{
 		"id": entry.ID,
 	}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
