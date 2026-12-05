@@ -28,6 +28,8 @@ Filters = [
     # or host linker. Its stdlib shebangs, empty placeholder modules, vendored
     # package files, and wasm32-wasi archive are verified parts of the image.
     "(non-executable-script|version-control-internal-file|zero-length|readelf-failed|wrong-script-interpreter|env-script-interpreter) /opt/painted-wolf-code/engine-root/portable-python/image/",
+    # Preserve the original notices and editable DarkGarden source verbatim.
+    "incorrect-fsf-address /opt/painted-wolf-code/engine-root/portable-python/image/packages/reportlab/fonts/DarkGarden(-copying(-gpl)?\\.txt|\\.sfd)$",
     # Domain vocabulary in the package summary and description.
     "spelling-error \\('(Agentic|toolchain)',",
 ]

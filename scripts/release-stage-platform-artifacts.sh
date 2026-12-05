@@ -305,6 +305,8 @@ case "${GOOS}" in
     done
     audit_linux_tree ".rpm" "${RPM_TREE}"
     assert_sockets_enabled ".rpm" "${RPM_TREE}" "${RPM_SCRIPTS}"
+    # Only the upstream DarkGarden notice and source bytes carry the historical FSF address.
+    (cd "${RPM_TREE}" && sha256sum --check "${ROOT}/packaging/linux/rpm/reportlab-fsf-address.sha256")
     if command -v rpmlint >/dev/null 2>&1; then
       rpmlint --config "${ROOT}/packaging/linux/rpm/rpmlint.toml" "${RPM_PACKAGE}" || {
         echo "error: rpmlint reported errors for ${RPM_PACKAGE}" >&2
