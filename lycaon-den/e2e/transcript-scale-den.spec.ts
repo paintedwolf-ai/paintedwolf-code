@@ -786,8 +786,16 @@ webE2e.describe("transcript scale den", () => {
       await apiSeedSessionTranscript(
         request,
         sessionId,
-        transcriptMessages(synthMessages(260)),
+        transcriptMessages(synthMessages(400)),
       );
+      await gotoShell(page);
+      await activateProject(page, project.id);
+      await openSessionRow(page, sessionId);
+      await expect(page.getByText("scale row 400").first()).toBeVisible({
+        timeout: 30_000,
+      });
+      await settleTranscriptLayout(page);
+
       const isOlderPage = (url: URL) =>
         url.pathname.endsWith("/messages") && url.searchParams.has("before_message_id");
       let olderRequested = false;
@@ -799,13 +807,6 @@ webE2e.describe("transcript scale den", () => {
         });
         await route.continue();
       });
-      await gotoShell(page);
-      await activateProject(page, project.id);
-      await openSessionRow(page, sessionId);
-      await expect(page.getByText("scale row 260").first()).toBeVisible({
-        timeout: 30_000,
-      });
-      await settleTranscriptLayout(page);
 
       // Fractional deltas take the trackpad path.
       await page.locator(".den-resident-surface:not([data-resident=idle]) .den-shell-stage--chat .den-chat-stream").first().hover();

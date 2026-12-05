@@ -34,11 +34,11 @@ function FittedName(props: { name: string }) {
           const fitted = measure(name) <= Math.ceil(width) ? name : fitName(name, Math.floor(width), measure);
           setShown(fitted);
           if (fitted !== name) {
-            queueMicrotask(() => {
+            requestAnimationFrame(() => {
               const inner = element.firstElementChild as HTMLElement | null;
               if (!inner || inner.scrollWidth <= inner.clientWidth) return;
               const slack = inner.scrollWidth - inner.clientWidth;
-              setShown(fitName(name, Math.max(0, Math.floor(width) - slack), measure));
+              setShown(fitName(name, Math.max(0, Math.floor(width) - slack - 1), measure));
             });
           }
         }
