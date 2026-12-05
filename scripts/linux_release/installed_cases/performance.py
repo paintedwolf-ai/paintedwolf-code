@@ -13,7 +13,7 @@ import time
 from .app import InstalledApp, process_identity
 from .desktop_workflow_latency_gui import workflow_samples_gui
 from .provider import ProviderFixture
-from .records import CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, retain
 from .security_boundary import successful_invocation
 from .workflow import ToolTurn, accepted, wait_settled
 
@@ -178,7 +178,13 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             'remaining_requirements': ['qualified-hardware-and-driver-baseline', 'qualified-macos-reference',
                                        'complete-installed-measurement-table']}, {}
     elif case in drivers:
-        observations, streams = drivers[case](binding)
+        try:
+            observations, streams = drivers[case](binding)
+        except CaseFailed as error:
+            observations = getattr(error, 'observations', {'failures': [{'reason': str(error)}]})
+            if not observations.get('failures'):
+                observations = {**observations, 'failures': [{'reason': str(error)}]}
+            streams = getattr(error, 'streams', {})
     else:
         raise ValueError('installed performance case is not declared')
     # These probes cover their named measurements, not the wider catalog case.

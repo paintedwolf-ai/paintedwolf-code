@@ -15,11 +15,24 @@ BINDING = {
     "artifact": {"id": "deb-amd64", "architecture": "amd64", "kind": "deb", "version": "1.1.0"},
 }
 
+GUI_RESULTS = [
+    {"message_id": "msg-1", "tool_call_id": "call-1", "tool": "command", "outcome": "completed"}
+]
+API_RESULTS = [
+    {
+        "tool": "command",
+        "tool_call_id": "call-1",
+        "outcome": "completed",
+        "invocation": {"tool": "command", "invoked": True, "status": "completed"},
+    }
+]
+
 
 class _FakeApp:
     def __init__(
         self,
         *,
+        private_api_available: bool = False,
         health_status: int = 200,
         post_health: int | None = None,
         capture_complete: bool = True,
@@ -28,7 +41,11 @@ class _FakeApp:
         self._health = health_status
         self._post_health = health_status if post_health is None else post_health
         self._calls = 0
-        self.observations = {"capture_complete": capture_complete, "output_limit": output_limit}
+        self.observations = {
+            "private_api_available": private_api_available,
+            "capture_complete": capture_complete,
+            "output_limit": output_limit,
+        }
         self.stopped = False
 
     def __enter__(self):
@@ -45,7 +62,7 @@ class _FakeApp:
         self.stopped = True
 
     def streams(self) -> dict[str, bytes]:
-        return {"stdout": b"", "stderr": b""}
+        return {"app-stdout": b"perf-stdout", "app-stderr": b"perf-stderr"}
 
 
 class _FakeProvider:
@@ -61,7 +78,7 @@ class _FakeProvider:
 
 class _FakeTurn:
     def __init__(self, app, provider, project: Path, *, results=None, raise_on_enter=None):
-        self._results = [{"status": "completed", "exit_code": 0}] if results is None else results
+        self._results = list(GUI_RESULTS) if results is None else results
         self._raise_on_enter = raise_on_enter
         self.observations = {"via": "atspi_ui_adapter", "project": str(project)}
 
@@ -81,14 +98,16 @@ class _FakeTurn:
 
 
 class WorkflowLatencyGuiTests(unittest.TestCase):
-    def _run_samples(
+    def _execute(
         self,
+        root: Path,
         *,
         app: _FakeApp | None = None,
         results=None,
         step_sec: float = 0.05,
         raise_on_enter=None,
-    ):
+        window_unavailable: bool = False,
+    ) -> tuple[dict, dict, _FakeApp]:
         app = app or _FakeApp()
         clock = {"t": 100.0}
 
@@ -96,76 +115,109 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             clock["t"] += step_sec
             return clock["t"]
 
+        window_mock = (
+            mock.patch.object(
+                wlg,
+                "interactive_window",
+                side_effect=CaseUnavailable("desktop-window-unavailable"),
+            )
+            if window_unavailable
+            else mock.patch.object(wlg, "interactive_window", return_value={"window": "den"})
+        )
+
         with (
+            mock.patch.object(performance.platform, "system", return_value="Linux"),
+            mock.patch.object(performance.platform, "machine", return_value="x86_64"),
             mock.patch.object(wlg, "InstalledApp", return_value=app),
             mock.patch.object(wlg, "ProviderFixture", _FakeProvider),
+            window_mock,
             mock.patch.object(
                 wlg,
                 "GuiToolTurn",
                 side_effect=lambda a, p, d: _FakeTurn(a, p, d, results=results, raise_on_enter=raise_on_enter),
             ),
+            mock.patch.object(
+                wlg,
+                "ToolTurn",
+                side_effect=lambda a, p, d: _FakeTurn(
+                    a,
+                    p,
+                    d,
+                    results=API_RESULTS if results is None else results,
+                    raise_on_enter=raise_on_enter,
+                ),
+            ),
             mock.patch.object(wlg.time, "monotonic", side_effect=mono),
         ):
-            return wlg.workflow_samples_gui(BINDING)
+            res = performance.execute(BINDING, "performance", "workflow-and-bialy-latency", root)
+        doc = json.loads((root / "performance" / "workflow-and-bialy-latency" / "execution.json").read_text())
+        return res, doc, app
 
     def test_workflow_samples_gui_passes_sub_assertion_and_honestly_marks_bialy_unverified(self):
-        obs, streams = self._run_samples(step_sec=0.05)
-        self.assertEqual(obs["via"], "protected_gui_atspi")
-        self.assertEqual(obs["failures"], [])
-        self.assertEqual(obs["sub_assertions"]["protected_gui_workflow_turn_latency"], "passed")
-        self.assertIn("unverified", obs["sub_assertions"]["bialy_decision_latency"])
-        self.assertEqual(obs["measurements_ms"]["session.prepare"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
-        self.assertEqual(obs["measurements_ms"]["prompt.settle"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
-        self.assertEqual(streams, {"stdout": b"", "stderr": b""})
-
-    def test_performance_execute_returns_unverified_when_clean_and_failed_when_budget_exceeded(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # Clean measurement -> overall status 'unverified' (never fakes 'passed' while Bialy/macOS baseline unverified)
-            clean_obs, clean_streams = self._run_samples(step_sec=0.05)
-            with (
-                mock.patch.object(performance.platform, "system", return_value="Linux"),
-                mock.patch.object(performance.platform, "machine", return_value="x86_64"),
-                mock.patch.object(performance, "workflow_samples_gui", return_value=(clean_obs, clean_streams)),
-            ):
-                res_clean = performance.execute(BINDING, "performance", "workflow-and-bialy-latency", root / "clean")
-            self.assertEqual(res_clean["status"], "unverified")
+            res, doc, app = self._execute(root / "gui", step_sec=0.05)
+            self.assertEqual(res["status"], "unverified")
+            self.assertTrue(app.stopped)
+            obs = doc["observations"]
+            self.assertEqual(obs["via"], "protected_gui_atspi")
+            self.assertTrue(obs["via_gui"])
+            self.assertEqual(obs["failures"], [])
+            self.assertEqual(obs["sub_assertions"]["protected_gui_workflow_turn_latency"], "passed")
+            self.assertIn("unverified", obs["sub_assertions"]["bialy_decision_latency"])
+            self.assertIn("unverified", obs["sub_assertions"]["qualified_macos_reference"])
+            self.assertEqual(obs["measurements_ms"]["session.prepare"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
+            self.assertEqual(obs["measurements_ms"]["prompt.settle"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
 
-            # Latency budget exceeded (step_sec=70s > 60s limit) -> failures non-empty -> status 'failed'
-            slow_obs, slow_streams = self._run_samples(step_sec=70.0)
-            self.assertEqual(slow_obs["sub_assertions"]["protected_gui_workflow_turn_latency"], "failed")
-            self.assertTrue(len(slow_obs["failures"]) >= 1)
-            with (
-                mock.patch.object(performance.platform, "system", return_value="Linux"),
-                mock.patch.object(performance.platform, "machine", return_value="x86_64"),
-                mock.patch.object(performance, "workflow_samples_gui", return_value=(slow_obs, slow_streams)),
-            ):
-                res_slow = performance.execute(BINDING, "performance", "workflow-and-bialy-latency", root / "slow")
-            self.assertEqual(res_slow["status"], "failed")
+            # Standalone private API fallback selects ToolTurn
+            res_api, doc_api, _ = self._execute(
+                root / "api", app=_FakeApp(private_api_available=True), step_sec=0.05
+            )
+            self.assertEqual(res_api["status"], "unverified")
+            self.assertEqual(doc_api["observations"]["via"], "standalone_private_api")
+            self.assertFalse(doc_api["observations"]["via_gui"])
+            self.assertEqual(
+                doc_api["observations"]["sub_assertions"]["protected_gui_workflow_turn_latency"], "passed"
+            )
 
-    def test_broken_app_negative_controls_raise_case_failed(self):
-        # Missing/failed tool invocation witness -> CaseFailed
-        with self.assertRaises(CaseFailed):
-            self._run_samples(results=[])
-        with self.assertRaises(CaseFailed):
-            self._run_samples(results=[{"status": "failed", "exit_code": 1}])
+    def test_broken_app_negative_controls_fail_closed_through_performance_execute_with_streams(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases = [
+                ("budget_exceeded", {"step_sec": 70.0}),
+                ("empty_results", {"results": []}),
+                ("legacy_schema_without_outcome", {"results": [{"status": "completed", "exit_code": 0}]}),
+                ("tool_error_outcome", {"results": [{"tool": "command", "tool_call_id": "c1", "outcome": "error"}]}),
+                ("unhealthy_before", {"app": _FakeApp(health_status=500)}),
+                ("unhealthy_after", {"app": _FakeApp(health_status=200, post_health=503)}),
+                ("incomplete_capture", {"app": _FakeApp(capture_complete=False)}),
+                ("output_limit", {"app": _FakeApp(output_limit=True)}),
+            ]
+            for name, kwargs in cases:
+                with self.subTest(case=name):
+                    case_root = root / name
+                    res, doc, app = self._execute(case_root, **kwargs)
+                    self.assertEqual(res["status"], "failed")
+                    self.assertTrue(app.stopped)
+                    obs = doc["observations"]
+                    self.assertTrue(len(obs["failures"]) >= 1)
+                    self.assertEqual(obs["sub_assertions"]["protected_gui_workflow_turn_latency"], "failed")
+                    # Verify app streams were retained on failure
+                    evidence_dir = case_root / "performance" / "workflow-and-bialy-latency"
+                    self.assertEqual((evidence_dir / "app-stdout.bin").read_bytes(), b"perf-stdout")
+                    self.assertEqual((evidence_dir / "app-stderr.bin").read_bytes(), b"perf-stderr")
 
-        # Unhealthy engine before or after turns -> CaseFailed
-        with self.assertRaises(CaseFailed):
-            self._run_samples(app=_FakeApp(health_status=500))
-        with self.assertRaises(CaseFailed):
-            self._run_samples(app=_FakeApp(health_status=200, post_health=503))
-
-        # Incomplete capture or output_limit -> CaseFailed
-        with self.assertRaises(CaseFailed):
-            self._run_samples(app=_FakeApp(capture_complete=False))
-        with self.assertRaises(CaseFailed):
-            self._run_samples(app=_FakeApp(output_limit=True))
-
-        # Invalid negative latency distribution -> CaseFailed
-        with self.assertRaises(CaseFailed):
-            wlg._distribution([-1.0])
+            # Invalid negative latency distribution raises CaseFailed
+            with self.assertRaises(CaseFailed):
+                wlg._distribution([-1.0])
 
     def test_case_unavailable_propagates_without_corrupting_to_failed(self):
-        with self.assertRaises(CaseUnavailable):
-            self._run_samples(raise_on_enter=CaseUnavailable("installed-gui-composer-unavailable"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(CaseUnavailable):
+                self._execute(root / "no-window", window_unavailable=True)
+            with self.assertRaises(CaseUnavailable):
+                self._execute(
+                    root / "no-composer",
+                    raise_on_enter=CaseUnavailable("installed-gui-composer-unavailable"),
+                )
