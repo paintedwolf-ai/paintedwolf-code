@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -42,7 +40,7 @@ class _FakeApp:
         self.stopped = True
 
     def streams(self) -> dict[str, bytes]:
-        return {"stdout": b"", "stderr": b""}
+        return {"stdout": b"app-out", "stderr": b"app-err"}
 
 
 class _FakeTurn:
@@ -83,9 +81,13 @@ class _FakeLocalServer:
 
 
 class _FakeProvider:
-    def __init__(self, *args, **kwargs):
-        self.gui = kwargs.get("gui", False)
+    def __init__(self, calls: list[dict]):
+        self.calls = calls
         self.observations = {"requests": 2}
+
+    @classmethod
+    def gui(cls, calls: list[dict]):
+        return cls(calls)
 
     def __enter__(self):
         return self
@@ -141,7 +143,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
         self.assertEqual(status_leak, "failed")
         self.assertEqual(facts_leak["browser_processes_remaining_after_stop"], [ident])
 
-        # Negative control: session stuck in error -> CaseFailed
+        # Negative control: session stuck in error -> failed WITH retained facts + streams
         with (
             mock.patch.object(dbg, "ProviderFixture", _FakeProvider),
             mock.patch.object(dbg, "InstalledApp", return_value=_FakeApp()),
@@ -150,10 +152,12 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(dbg, "_wait_session_idle", return_value=(False, "error")),
             mock.patch.object(dbg, "cleanup"),
         ):
-            with self.assertRaises(CaseFailed):
-                dbg.browser_sandbox_protected_gui(BINDING)
+            status_err, facts_err, streams_err = dbg.browser_sandbox_protected_gui(BINDING)
+        self.assertEqual(status_err, "failed")
+        self.assertIn("settle idle", facts_err["reason"])
+        self.assertEqual(streams_err["stderr"], b"app-err")
 
-    def test_denied_local_services_protected_gui_passes_and_fails_on_leak(self):
+    def test_denied_local_services_protected_gui_passes_and_fails_on_leak_or_crash(self):
         refused_results = [
             {
                 "tool": "page_open",
@@ -175,6 +179,36 @@ class BrowserGuiDriversTests(unittest.TestCase):
         self.assertEqual(status, "passed")
         self.assertEqual(facts["server_requests"], [])
         self.assertTrue(facts["sub_assertions"]["zero_requests_reached_denied_server"])
+        self.assertTrue(facts["sub_assertions"]["session_settled_idle"])
+
+        # BLOCKER negative control: unrelated Chromium crash (outcome="error", NO SANDBOX_TRY_LOOPBACK_CONNECT) -> failed!
+        unrelated_crash = [
+            {"tool": "page_open", "outcome": "error", "codes": [], "content": "chromium exited with SIGSEGV"}
+        ]
+        with (
+            mock.patch.object(dbg, "LocalServer", return_value=_FakeLocalServer(18089, requests_list=[])),
+            mock.patch.object(dbg, "ProviderFixture", _FakeProvider),
+            mock.patch.object(dbg, "InstalledApp", return_value=_FakeApp()),
+            mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
+            mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(unrelated_crash)),
+            mock.patch.object(dbg, "_wait_session_idle", return_value=(True, "idle")),
+        ):
+            status_crash, facts_crash, streams_crash = dbg.denied_local_services_protected_gui(BINDING)
+        self.assertEqual(status_crash, "failed")
+        self.assertIn("SANDBOX_TRY_LOOPBACK_CONNECT", facts_crash["reason"])
+        self.assertEqual(streams_crash["stderr"], b"app-err")
+
+        # Negative control: session fails to settle idle -> failed
+        with (
+            mock.patch.object(dbg, "LocalServer", return_value=_FakeLocalServer(18090, requests_list=[])),
+            mock.patch.object(dbg, "ProviderFixture", _FakeProvider),
+            mock.patch.object(dbg, "InstalledApp", return_value=_FakeApp()),
+            mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
+            mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(refused_results)),
+            mock.patch.object(dbg, "_wait_session_idle", return_value=(False, "running")),
+        ):
+            status_stuck, _, _ = dbg.denied_local_services_protected_gui(BINDING)
+        self.assertEqual(status_stuck, "failed")
 
         # Broken-app negative control: request leaked to denied server -> failed
         server_leaked = _FakeLocalServer(18081, requests_list=["/qualification"])
@@ -189,7 +223,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             status_leaked, _, _ = dbg.denied_local_services_protected_gui(BINDING)
         self.assertEqual(status_leaked, "failed")
 
-        # Broken-app negative control: unapproved loopback completed -> CaseFailed
+        # Broken-app negative control: unapproved loopback completed -> failed with retained diagnostics
         completed_results = [{"tool": "page_open", "outcome": "completed", "content": "{}"}]
         with (
             mock.patch.object(dbg, "LocalServer", return_value=_FakeLocalServer(18082)),
@@ -198,10 +232,11 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
             mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(completed_results)),
         ):
-            with self.assertRaises(CaseFailed):
-                dbg.denied_local_services_protected_gui(BINDING)
+            status_comp, facts_comp, _ = dbg.denied_local_services_protected_gui(BINDING)
+        self.assertEqual(status_comp, "failed")
+        self.assertIn("unexpectedly succeeded", facts_comp["reason"])
 
-    def test_allowed_local_server_protected_gui_passes_and_blocks_sibling_leak(self):
+    def test_allowed_local_server_protected_gui_passes_and_blocks_sibling_or_rejection(self):
         other_clean = _FakeLocalServer(19001, requests_list=[])
         target_ok = _FakeLocalServer(19002, requests_list=["/qualification"])
         ok_results = [
@@ -226,6 +261,50 @@ class BrowserGuiDriversTests(unittest.TestCase):
         self.assertEqual(status, "passed")
         self.assertTrue(facts["sub_assertions"]["approved_local_server_reached"])
         self.assertTrue(facts["sub_assertions"]["unapproved_sibling_server_blocked"])
+        self.assertTrue(facts["sub_assertions"]["session_settled_idle"])
+
+        # Negative control: 'Allow once' clicked but page_open still returns outcome="rejected" -> failed!
+        rejected_after_approve = [{"tool": "page_open", "outcome": "rejected", "content": "denied"}]
+        with (
+            mock.patch.object(
+                dbg, "LocalServer", side_effect=[_FakeLocalServer(19010), _FakeLocalServer(19011)]
+            ),
+            mock.patch.object(dbg, "ProviderFixture", _FakeProvider),
+            mock.patch.object(dbg, "InstalledApp", return_value=_FakeApp()),
+            mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
+            mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(rejected_after_approve)),
+            mock.patch.object(
+                dbg, "approve_loopback_once_via_ui", return_value={"approved_via": "atspi", "button": "Allow once"}
+            ),
+        ):
+            status_rej, facts_rej, streams_rej = dbg.allowed_local_server_protected_gui(BINDING)
+        self.assertEqual(status_rej, "failed")
+        self.assertIn("did not complete", facts_rej["reason"])
+        self.assertEqual(streams_rej["stderr"], b"app-err")
+
+        # Negative control: session fails to settle idle -> failed
+        other_idle = _FakeLocalServer(19012, requests_list=[])
+        target_idle = _FakeLocalServer(19013, requests_list=["/qualification"])
+        ok_idle = [
+            {
+                "tool": "page_open",
+                "outcome": "completed",
+                "content": json.dumps({"id": "p2", "live_pages": ["p2"], "final_url": target_idle.url}),
+            }
+        ]
+        with (
+            mock.patch.object(dbg, "LocalServer", side_effect=[other_idle, target_idle]),
+            mock.patch.object(dbg, "ProviderFixture", _FakeProvider),
+            mock.patch.object(dbg, "InstalledApp", return_value=_FakeApp()),
+            mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
+            mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(ok_idle)),
+            mock.patch.object(
+                dbg, "approve_loopback_once_via_ui", return_value={"approved_via": "atspi", "button": "Allow once"}
+            ),
+            mock.patch.object(dbg, "_wait_session_idle", return_value=(False, "error")),
+        ):
+            status_nonidle, _, _ = dbg.allowed_local_server_protected_gui(BINDING)
+        self.assertEqual(status_nonidle, "failed")
 
         # Broken-app negative control: unapproved sibling server also received request -> failed
         other_leaked = _FakeLocalServer(19003, requests_list=["/qualification"])

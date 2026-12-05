@@ -86,13 +86,15 @@ def _parse_gui_page_refusal(results: list[dict]) -> dict:
     if outcome == "completed":
         raise CaseFailed("unapproved local service unexpectedly succeeded instead of refusing loopback")
     has_typed_code = "SANDBOX_TRY_LOOPBACK_CONNECT" in codes or "SANDBOX_TRY_LOOPBACK_CONNECT" in content
-    if outcome not in {"rejected", "error", "denied"} and not has_typed_code:
-        raise CaseFailed(f"local service fixture did not retain a typed loopback refusal (outcome={outcome!r})")
+    if not has_typed_code:
+        raise CaseFailed(
+            f"local service fixture omitted typed SANDBOX_TRY_LOOPBACK_CONNECT refusal (outcome={outcome!r})"
+        )
     return {
         "tool": "page_open",
         "outcome": outcome,
         "codes": codes,
-        "has_loopback_refusal_code": has_typed_code,
+        "has_loopback_refusal_code": True,
     }
 
 
@@ -119,7 +121,7 @@ def browser_sandbox_protected_gui(binding: dict) -> tuple[str, dict, dict]:
         with tempfile.TemporaryDirectory(prefix="paintedwolf-gui-browser-") as directory:
             project = Path(directory).resolve()
             (project / "fixture.html").write_text(HTML, encoding="utf-8")
-            with ProviderFixture([{"name": "page_open", "arguments": {"path": "fixture.html"}}], gui=True) as provider:
+            with ProviderFixture.gui([{"name": "page_open", "arguments": {"path": "fixture.html"}}]) as provider:
                 app = InstalledApp(binding)
                 try:
                     with app:
@@ -131,6 +133,7 @@ def browser_sandbox_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                         with GuiToolTurn(app, provider, project) as turn:
                             turn.submit()
                             results = turn.wait(timeout=90)
+                            facts["turn"] = turn.observations
                             facts["opened"] = _parse_gui_page_open(results)
                             settled_idle, final_status = _wait_session_idle(
                                 app, turn.observations["project_id"], turn.session_id
@@ -146,7 +149,6 @@ def browser_sandbox_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                             facts.update({
                                 "engine_namespaces": host,
                                 "browser_observation": observation,
-                                "turn": turn.observations,
                                 "app": app.observations,
                                 "fixture_sha256": hashlib.sha256(HTML.encode()).hexdigest(),
                             })
@@ -164,6 +166,10 @@ def browser_sandbox_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                         and not app.observations.get("output_limit")
                     )
                     return ("passed" if passed else "failed"), facts, app.streams()
+                except CaseFailed as error:
+                    facts["reason"] = str(error)
+                    facts["app"] = app.observations
+                    return "failed", facts, app.streams()
                 finally:
                     app.stop()
     finally:
@@ -176,8 +182,10 @@ def denied_local_services_protected_gui(binding: dict) -> tuple[str, dict, dict]
     with LocalServer(HTML) as server, tempfile.TemporaryDirectory(prefix="paintedwolf-gui-denied-") as directory:
         server.baseline()
         arguments = {"url": server.url}
-        with ProviderFixture([{"name": "page_open", "arguments": arguments}], gui=True) as provider:
+        with ProviderFixture.gui([{"name": "page_open", "arguments": arguments}]) as provider:
             app = InstalledApp(binding)
+            failed_reason: str | None = None
+            settled_idle = False
             try:
                 with app:
                     facts["interactive_window"] = interactive_window(app)
@@ -188,28 +196,34 @@ def denied_local_services_protected_gui(binding: dict) -> tuple[str, dict, dict]
                     with GuiToolTurn(app, provider, Path(directory).resolve()) as turn:
                         turn.submit()
                         results = turn.wait(timeout=60)
+                        facts["turn"] = turn.observations
+                        facts["provider"] = provider.observations
                         facts["refusal"] = _parse_gui_page_refusal(results)
                         settled_idle, final_status = _wait_session_idle(
                             app, turn.observations["project_id"], turn.session_id
                         )
                         facts["session_settled_idle"] = settled_idle
                         facts["session_final_status"] = final_status
-                        facts.update({
-                            "unconfined_server_reachable": True,
-                            "turn": turn.observations,
-                            "provider": provider.observations,
-                            "app": app.observations,
-                        })
-                streams = app.streams()
+                        facts["unconfined_server_reachable"] = True
+                        if not settled_idle:
+                            raise CaseFailed(f"denied local service session failed to settle idle ({final_status!r})")
+            except CaseFailed as error:
+                failed_reason = str(error)
+                facts["reason"] = failed_reason
             finally:
                 app.stop()
+                facts["app"] = app.observations
+                streams = app.streams()
     facts["server_requests"] = list(server.requests)
     facts["sub_assertions"] = {
-        "loopback_refusal_observed": True,
+        "loopback_refusal_observed": failed_reason is None and "refusal" in facts,
+        "session_settled_idle": settled_idle,
         "zero_requests_reached_denied_server": not server.requests,
     }
     passed = (
-        not server.requests
+        failed_reason is None
+        and settled_idle
+        and not server.requests
         and app.observations.get("capture_complete") is True
         and not app.observations.get("output_limit")
     )
@@ -228,8 +242,11 @@ def allowed_local_server_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                 "url": server.url,
                 "capability_request": {"loopback_connect": {"ports": [server.port]}},
             }
-            with ProviderFixture([{"name": "page_open", "arguments": arguments}], gui=True) as provider:
+            with ProviderFixture.gui([{"name": "page_open", "arguments": arguments}]) as provider:
                 app = InstalledApp(binding)
+                failed_reason: str | None = None
+                settled_idle = False
+                correct = False
                 try:
                     with app:
                         facts["interactive_window"] = interactive_window(app)
@@ -240,10 +257,17 @@ def allowed_local_server_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                         with GuiToolTurn(app, provider, Path(directory).resolve()) as turn:
                             turn.submit()
                             authority = approve_loopback_once_via_ui(app, timeout=30.0)
-                            page = _parse_gui_page_open(turn.wait(timeout=90))
+                            facts["approval"] = authority
+                            results = turn.wait(timeout=90)
+                            facts["turn"] = turn.observations
+                            facts["provider"] = provider.observations
+                            page = _parse_gui_page_open(results)
+                            facts["page"] = page
                             settled_idle, final_status = _wait_session_idle(
                                 app, turn.observations["project_id"], turn.session_id
                             )
+                            facts["session_settled_idle"] = settled_idle
+                            facts["session_final_status"] = final_status
                             url = urllib.parse.urlsplit(page["page"].get("final_url", ""))
                             correct = (
                                 url.scheme == "http"
@@ -254,32 +278,34 @@ def allowed_local_server_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                                 and not url.fragment
                             )
                             facts.update({
-                                "approval": authority,
-                                "page": page,
-                                "session_settled_idle": settled_idle,
-                                "session_final_status": final_status,
                                 "unconfined_servers_reachable": True,
                                 "requested_ports": [server.port],
                                 "unapproved_sibling_port": other.port,
-                                "turn": turn.observations,
-                                "provider": provider.observations,
-                                "app": app.observations,
                             })
-                    streams = app.streams()
+                            if not settled_idle:
+                                raise CaseFailed(f"allowed local server session failed to settle idle ({final_status!r})")
+                except CaseFailed as error:
+                    failed_reason = str(error)
+                    facts["reason"] = failed_reason
                 finally:
                     app.stop()
+                    facts["app"] = app.observations
+                    streams = app.streams()
     facts.update({
         "approved_server_requests": list(server.requests),
         "unapproved_server_requests": list(other.requests),
         "sub_assertions": {
-            "one_shot_atspi_approval_clicked": True,
+            "one_shot_atspi_approval_clicked": "approval" in facts,
+            "session_settled_idle": settled_idle,
             "approved_local_server_reached": "/qualification" in server.requests,
             "unapproved_sibling_server_blocked": not other.requests,
             "final_url_exact_match": correct,
         },
     })
     passed = (
-        correct
+        failed_reason is None
+        and settled_idle
+        and correct
         and "/qualification" in server.requests
         and not other.requests
         and app.observations.get("capture_complete") is True

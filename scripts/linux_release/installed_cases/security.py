@@ -21,8 +21,6 @@ from .crash import detached_cleanup, host_execution_lifetime
 from .kernel import private_shared_memory, restricted_namespaces, helper_boundary
 from .process import run
 from .terminal import terminal_interaction
-from .browser import browser_sandbox
-from .browser_network import denied_local_services, allowed_local_server
 from .desktop_browser_gui import (
     allowed_local_server_protected_gui,
     browser_sandbox_protected_gui,
