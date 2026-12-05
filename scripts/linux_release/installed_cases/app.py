@@ -114,8 +114,18 @@ def session_environment(session: dict) -> dict:
 
 
 class InstalledApp:
-    def __init__(self, binding: dict, *, arguments: list[str] | None = None, timeout: float = 60):
+    def __init__(
+        self,
+        binding: dict,
+        *,
+        arguments: list[str] | None = None,
+        timeout: float = 60,
+        dbus_session_bus_address: str | None = None,
+        at_spi_bus_address: str | None = None,
+    ):
         self.binding, self.arguments, self.timeout = binding, arguments or [], timeout
+        self.dbus_session_bus_address = dbus_session_bus_address
+        self.at_spi_bus_address = at_spi_bus_address
         if not 0 < timeout <= 300:
             raise ValueError("installed launcher readiness timeout exceeds its bound")
         for value in self.arguments:
@@ -156,6 +166,23 @@ class InstalledApp:
         require_owned_guest(self.binding)
         session = graphical_session()
         environment = session_environment(session)
+        if self.dbus_session_bus_address is not None:
+            prefix = "unix:path="
+            if not self.dbus_session_bus_address.startswith(prefix):
+                raise ValueError("isolated session bus address must use unix:path=")
+            bus_path = Path(self.dbus_session_bus_address[len(prefix):])
+            bus_info = bus_path.stat()
+            if bus_info.st_uid != os.getuid() or not stat.S_ISSOCK(bus_info.st_mode):
+                raise CaseUnavailable("isolated session bus socket is unavailable")
+            environment["DBUS_SESSION_BUS_ADDRESS"] = self.dbus_session_bus_address
+        if self.at_spi_bus_address is not None:
+            if (
+                not isinstance(self.at_spi_bus_address, str)
+                or not self.at_spi_bus_address.startswith("unix:")
+                or "\0" in self.at_spi_bus_address
+            ):
+                raise ValueError("AT-SPI bus address must use unix: transport")
+            environment["AT_SPI_BUS_ADDRESS"] = self.at_spi_bus_address
         config = Path.home() / ".config/paintedwolf"
         daemon = config / "daemon.json"
         if daemon.exists():

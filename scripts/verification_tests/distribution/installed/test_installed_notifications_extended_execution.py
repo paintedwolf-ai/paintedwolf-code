@@ -1,0 +1,390 @@
+"""Unit and broken-app negative-control tests for extended notification drivers."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import socket
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from linux_release.installed_cases import app as app_mod, desktop, desktop_notifications_extended as ne
+from linux_release.installed_cases.records import CaseUnavailable
+
+BINDING = {
+    "source_commit": "0" * 40,
+    "artifact": {"id": "deb-amd64", "kind": "deb", "arch": "x86_64", "version": "1.1.0"},
+}
+
+
+class _FakeApp:
+    def __init__(
+        self,
+        *,
+        health_status: int = 200,
+        post_health: int | None = None,
+        crash_on_second_check: bool = False,
+        capture_complete: bool = True,
+    ):
+        self._health = health_status
+        self._post_health = health_status if post_health is None else post_health
+        self._crash_on_second = crash_on_second_check
+        self._checks = 0
+        self.observations = {"capture_complete": capture_complete, "output_limit": False}
+        self.process = SimpleNamespace(poll=self._poll, returncode=-11)
+        self.stopped = False
+
+    def _poll(self):
+        self._checks += 1
+        if self._crash_on_second and self._checks >= 2:
+            return -11
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def request(self, method: str, path: str) -> dict:
+        return {"status": self._health if self._checks <= 1 else self._post_health}
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def streams(self) -> dict[str, bytes]:
+        return {"stdout": b"", "stderr": b""}
+
+
+class _FakeBus:
+    def __init__(
+        self,
+        *,
+        events: list[dict] | None = None,
+        bus_address: str = "unix:path=/tmp/fake-notif-bus",
+        at_spi_bus_address: str | None = "unix:path=/run/user/1002/at-spi/bus_0",
+    ):
+        self._events = list(events or [])
+        self.bus_address = bus_address
+        self.at_spi_bus_address = at_spi_bus_address
+        self.dropped = False
+        self.emitted = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def events(self) -> list[dict]:
+        return list(self._events)
+
+    def drop_service(self) -> None:
+        self.dropped = True
+
+    def emit_activation_and_action(self) -> None:
+        self.emitted = True
+
+
+class IsolatedNotificationsBusTests(unittest.TestCase):
+    def test_bus_lifecycle_signals_drop_and_cleanup_on_enter_failure(self):
+        class _FakeProc:
+            def __init__(self, *, exit_rc=None):
+                self.exit_rc = exit_rc
+                self.terminated = False
+
+            def poll(self):
+                return self.exit_rc
+
+            def terminate(self):
+                self.terminated = True
+
+            def wait(self, timeout=None):
+                return 0
+
+            def kill(self):
+                self.terminated = True
+
+        # Missing dbus-daemon -> CaseUnavailable
+        with mock.patch.object(ne.shutil, "which", return_value=None):
+            with self.assertRaises(CaseUnavailable):
+                with ne._IsolatedNotificationsBus(capabilities=["body"]):
+                    pass
+
+        # Happy enter + events + emit + drop + exit cleanup
+        procs = []
+
+        def fake_popen(argv, **kwargs):
+            if argv[0] == "dbus-daemon":
+                sock = Path(argv[2].split("unix:path=", 1)[1])
+                sock.write_text("", encoding="utf-8")
+                p = _FakeProc()
+                procs.append(p)
+                return p
+            trace = Path(argv[2])
+            trace.write_text(json.dumps({"event": "ready"}) + "\n", encoding="utf-8")
+            p = _FakeProc()
+            procs.append(p)
+            return p
+
+        with (
+            mock.patch.object(ne.shutil, "which", return_value="/usr/bin/dbus-daemon"),
+            mock.patch.object(
+                ne,
+                "_discover_real_session_and_atspi_buses",
+                return_value=("unix:path=/run/user/1002/bus", "unix:path=/run/user/1002/at-spi/bus_0"),
+            ),
+            mock.patch.object(ne.subprocess, "Popen", side_effect=fake_popen),
+            mock.patch.object(ne.time, "sleep", return_value=None),
+        ):
+            bus = ne._IsolatedNotificationsBus(capabilities=["body", "actions"], inhibited=True)
+            with bus as active:
+                tmpdir = active.tmpdir
+                self.assertIsNotNone(tmpdir)
+                self.assertTrue(tmpdir.exists())
+                # Simulate signal completion trace before emit check
+                assert active.trace_path is not None
+                with active.trace_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps({"event": "emitted_activation_and_action"}) + "\n")
+                active.emit_activation_and_action()
+                with active.trace_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps({"event": "notifications_service_dropped"}) + "\n")
+                active.drop_service()
+            self.assertTrue(all(p.terminated for p in procs))
+            self.assertFalse(tmpdir.exists())
+
+        # Service exits prematurely during __enter__ -> dbus-daemon terminated & tmpdir deleted (no leak!)
+        leaked_dirs = []
+        orig_mkdtemp = ne.tempfile.mkdtemp
+
+        def track_mkdtemp(**kwargs):
+            d = orig_mkdtemp(**kwargs)
+            leaked_dirs.append(Path(d))
+            return d
+
+        def failing_service_popen(argv, **kwargs):
+            if argv[0] == "dbus-daemon":
+                sock = Path(argv[2].split("unix:path=", 1)[1])
+                sock.write_text("", encoding="utf-8")
+                p = _FakeProc()
+                procs.append(p)
+                return p
+            p = _FakeProc(exit_rc=1)
+            procs.append(p)
+            return p
+
+        with (
+            mock.patch.object(ne.shutil, "which", return_value="/usr/bin/dbus-daemon"),
+            mock.patch.object(
+                ne,
+                "_discover_real_session_and_atspi_buses",
+                return_value=("unix:path=/run/user/1002/bus", "unix:path=/run/user/1002/at-spi/bus_0"),
+            ),
+            mock.patch.object(ne.tempfile, "mkdtemp", side_effect=track_mkdtemp),
+            mock.patch.object(ne.subprocess, "Popen", side_effect=failing_service_popen),
+            mock.patch.object(ne.time, "sleep", return_value=None),
+        ):
+            with self.assertRaises(CaseUnavailable):
+                with ne._IsolatedNotificationsBus(capabilities=["body"]):
+                    pass
+        self.assertTrue(procs[-2].terminated)
+        self.assertFalse(leaked_dirs[-1].exists())
+
+
+class ExtendedNotificationExecutionTests(unittest.TestCase):
+    def _exec(self, case: str, *, app: _FakeApp | None = None, bus: _FakeBus | None = None, window_ok: bool = True) -> dict:
+        app = app or _FakeApp()
+        bus = bus or _FakeBus()
+        win = {"visible": window_ok, "defunct": not window_ok, "sensitive": window_ok}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                mock.patch.object(ne, "InstalledApp", return_value=app) as app_cls,
+                mock.patch.object(ne, "_IsolatedNotificationsBus", return_value=bus),
+                mock.patch.object(ne, "interactive_window", return_value=win),
+                mock.patch.object(ne.time, "sleep", return_value=None),
+            ):
+                res = desktop.execute(BINDING, "notifications", case, root)
+            app_cls.assert_called_once_with(
+                BINDING,
+                dbus_session_bus_address=bus.bus_address,
+                at_spi_bus_address=bus.at_spi_bus_address,
+            )
+            doc = json.loads((root / "notifications" / case / "execution.json").read_text())
+            return {**res, "observations": doc["observations"]}
+
+    def test_missing_actions_honest_unverified_full_pass_and_negative_controls(self):
+        # Honest unverified when no active-turn notification fired
+        partial = self._exec("missing-actions")
+        self.assertEqual(partial["status"], "unverified")
+        self.assertEqual(partial["observations"]["sub_assertions"]["installed_app_alive_without_actions_cap"], "passed")
+        self.assertIn("unverified", partial["observations"]["sub_assertions"]["installed_app_missing_actions_fallback"])
+
+        # Full pass when Notify observed on connected isolated bus with empty actions
+        passed = self._exec("missing-actions", bus=_FakeBus(events=[{"method": "Notify", "actions": []}]))
+        self.assertEqual(passed["status"], "passed")
+
+        # Broken-app negative control: app sends actions despite missing 'actions' capability -> failed
+        bad_actions = self._exec("missing-actions", bus=_FakeBus(events=[{"method": "Notify", "actions": ["default", "Open"]}]))
+        self.assertEqual(bad_actions["status"], "failed")
+
+    def test_inhibition_and_service_loss_honest_unverified_and_negative_controls(self):
+        bus = _FakeBus()
+        partial = self._exec("inhibition-and-service-loss", bus=bus)
+        self.assertEqual(partial["status"], "unverified")
+        self.assertTrue(bus.dropped)
+        self.assertEqual(partial["observations"]["sub_assertions"]["installed_app_survives_service_loss"], "passed")
+
+        # Reading Inhibited alone MUST NOT falsely pass (Decisions 080/083/095)
+        still_unverified = self._exec(
+            "inhibition-and-service-loss",
+            bus=_FakeBus(events=[{"property": "Inhibited", "value": True}]),
+        )
+        self.assertEqual(still_unverified["status"], "unverified")
+        self.assertIn(
+            "unverified",
+            still_unverified["observations"]["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"],
+        )
+
+        # Broken-app negative control: app emits Notify while Inhibited=True -> failed
+        leaked_notify = self._exec(
+            "inhibition-and-service-loss",
+            bus=_FakeBus(events=[{"method": "Notify", "id": 1, "actions": []}]),
+        )
+        self.assertEqual(leaked_notify["status"], "failed")
+
+        # Broken-app negative control: app crashes on D-Bus service disconnect -> failed
+        crashed = self._exec("inhibition-and-service-loss", app=_FakeApp(crash_on_second_check=True))
+        self.assertEqual(crashed["status"], "failed")
+
+        # Unhealthy engine after disconnect -> failed
+        unhealthy = self._exec("inhibition-and-service-loss", app=_FakeApp(health_status=200, post_health=503))
+        self.assertEqual(unhealthy["status"], "failed")
+
+    def test_activation_token_and_chat_honest_unverified_and_negative_controls(self):
+        bus = _FakeBus()
+        partial = self._exec("activation-token-and-chat", bus=bus)
+        self.assertEqual(partial["status"], "unverified")
+        self.assertTrue(bus.emitted)
+        self.assertEqual(
+            partial["observations"]["sub_assertions"]["installed_app_handles_activation_and_action_signals"],
+            "passed",
+        )
+
+        # Observing Notify alone without focus/chat-routing proof MUST NOT falsely pass (Decisions 080/083/095)
+        still_unverified = self._exec("activation-token-and-chat", bus=_FakeBus(events=[{"method": "Notify", "id": 1}]))
+        self.assertEqual(still_unverified["status"], "unverified")
+        self.assertIn(
+            "unverified",
+            still_unverified["observations"]["sub_assertions"]["installed_app_activation_and_chat_navigation"],
+        )
+
+        # Broken-app negative controls: crash on signal / defunct window / incomplete capture -> failed
+        self.assertEqual(self._exec("activation-token-and-chat", app=_FakeApp(crash_on_second_check=True))["status"], "failed")
+        self.assertEqual(self._exec("activation-token-and-chat", window_ok=False)["status"], "failed")
+        self.assertEqual(self._exec("activation-token-and-chat", app=_FakeApp(capture_complete=False))["status"], "failed")
+
+    def test_case_unavailable_before_app_launch_stays_unverified(self):
+        class _FailingBus:
+            def __enter__(self):
+                raise CaseUnavailable("dbus-daemon-unavailable")
+
+            def __exit__(self, *args):
+                return False
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(ne, "_IsolatedNotificationsBus", return_value=_FailingBus()):
+                res = desktop.execute(BINDING, "notifications", "missing-actions", root)
+            doc = json.loads((root / "notifications/missing-actions/execution.json").read_text())
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(doc["observations"]["reason"], "dbus-daemon-unavailable")
+
+    def test_unknown_notification_case_returns_unverified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res = ne.execute_extended_notification_case(BINDING, "notifications", "unknown", Path(tmp))
+        self.assertEqual(res["status"], "unverified")
+
+    def test_installed_app_isolated_dbus_session_bus_address_validation(self):
+        with tempfile.TemporaryDirectory(prefix="pw-dbus-app-") as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            fake_home.mkdir()
+            launcher_path = root / "pw-launch"
+            launcher_path.write_text("#!/bin/sh\n", encoding="utf-8")
+            launcher_identity = {"sha256": "0" * 64, "bytes": 10, "mode": 0o755, "device": 1, "inode": 1}
+            binding = {**BINDING, "launcher": {"path": str(launcher_path), **launcher_identity}}
+
+            class _StopAtPopen(RuntimeError):
+                def __init__(self, env: dict):
+                    super().__init__("captured")
+                    self.env = env
+
+            def run_launch(bus_addr: str, atspi_addr: str | None = None):
+                inst = app_mod.InstalledApp(
+                    binding,
+                    dbus_session_bus_address=bus_addr,
+                    at_spi_bus_address=atspi_addr,
+                )
+                with (
+                    mock.patch.object(app_mod, "require_owned_guest", return_value=None),
+                    mock.patch.object(app_mod, "graphical_session", return_value={"display": ":99"}),
+                    mock.patch.object(app_mod, "session_environment", return_value={"DISPLAY": ":99"}),
+                    mock.patch.object(app_mod.Path, "home", return_value=fake_home),
+                    mock.patch.object(
+                        app_mod,
+                        "file_identity",
+                        return_value={"header": b"", **launcher_identity},
+                    ),
+                    mock.patch.object(
+                        app_mod.subprocess,
+                        "Popen",
+                        side_effect=lambda *a, **kw: (_ for _ in ()).throw(_StopAtPopen(kw["env"])),
+                    ),
+                ):
+                    inst.launch()
+
+            # 1. Invalid scheme -> ValueError
+            with self.assertRaisesRegex(ValueError, "unix:path="):
+                run_launch("tcp:host=127.0.0.1,port=1234")
+
+            # 2. Nonexistent socket path -> FileNotFoundError
+            with self.assertRaises(FileNotFoundError):
+                run_launch(f"unix:path={root / 'missing.sock'}")
+
+            # 3. Regular file (not a socket) -> CaseUnavailable
+            not_a_sock = root / "regular.file"
+            not_a_sock.write_text("not-a-socket", encoding="utf-8")
+            with self.assertRaisesRegex(CaseUnavailable, "isolated session bus socket is unavailable"):
+                run_launch(f"unix:path={not_a_sock}")
+
+            # 4. Valid user-owned Unix domain socket -> injects DBUS_SESSION_BUS_ADDRESS and AT_SPI_BUS_ADDRESS
+            sock_path = root / "bus.sock"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
+                srv.bind(str(sock_path))
+                expected_addr = f"unix:path={sock_path}"
+                expected_atspi = "unix:path=/run/user/1002/at-spi/bus_0"
+                with self.assertRaises(_StopAtPopen) as captured:
+                    run_launch(expected_addr, expected_atspi)
+                # 5. Invalid AT-SPI bus address -> ValueError
+                with self.assertRaisesRegex(ValueError, "unix:"):
+                    run_launch(expected_addr, "tcp:host=127.0.0.1,port=1234")
+            self.assertEqual(captured.exception.env["DBUS_SESSION_BUS_ADDRESS"], expected_addr)
+            self.assertEqual(captured.exception.env["AT_SPI_BUS_ADDRESS"], expected_atspi)
+
+    def test_discover_real_session_and_atspi_buses_via_busctl(self):
+        import types
+
+        fake_res = types.SimpleNamespace(
+            returncode=0,
+            stdout=b'{"type":"s","data":["unix:path=/run/user/1002/at-spi/bus_0"]}\n',
+        )
+        with (
+            mock.patch.dict(ne.os.environ, {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}, clear=True),
+            mock.patch.object(ne.shutil, "which", return_value="/usr/bin/busctl"),
+            mock.patch.object(ne.subprocess, "run", return_value=fake_res),
+        ):
+            real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+        self.assertEqual(real_sess, "unix:path=/run/user/1002/bus")
+        self.assertEqual(atspi, "unix:path=/run/user/1002/at-spi/bus_0")
