@@ -220,7 +220,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	_, err = execSocketDirectIP.Invoke(ctx, "command", map[string]any{
 		"command": "echo socket-directip",
 		"capability_request": map[string]any{
-			"socket_paths": []any{"/tmp/batch6-test.sock"},
+			"socket_paths": []any{refusalWitnessSocket(t)},
 			"direct_ip": map[string]any{
 				"declared_destinations": []any{"1.2.3.4:443"},
 			},

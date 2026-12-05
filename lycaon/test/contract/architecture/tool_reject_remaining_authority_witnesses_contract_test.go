@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -69,15 +70,16 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		})
 	}
 
-	stateRoot, err := configdir.Root()
-	contractcheck.FailErr(t, "resolve control-plane configdir root", err)
-	controlPlaneFile := filepath.Join(stateRoot, "secrets", "vault.db")
+	stateRoot := t.TempDir()
+	t.Setenv(configdir.EnvConfigDir, stateRoot)
+	controlPlaneFile := filepath.Join(stateRoot, "fixture.txt")
+	contractcheck.FailErr(t, "write isolated control-plane fixture", os.WriteFile(controlPlaneFile, []byte("fixture"), 0o600))
 
 	// 1. internal/tools/confine_roots.go:89 (ValidateAttachedRootsForAction).
 	add("confine_roots_control_plane", "command",
 		"param github.com/lycaon/lycaon/internal/tools.writeRootRefusalReject.err",
 		isolation.CodeControlPlaneDenied,
-		tools.ValidateAttachedRootsForAction([]string{controlPlaneFile}))
+		tools.ValidateAttachedRootsForAction([]string{stateRoot}))
 
 	// 2. internal/tools/projectpaths/projectpaths.go:58 (ResolveRead).
 	profiles, err := sandbox.LoadToolProfiles()
@@ -96,10 +98,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		isolation.CodeControlPlaneDenied, resolveRej)
 
 	// 3. internal/tools/socket_spawn.go (all 5 sites: lines 40, 47, 53, 77, 83).
-	sockPath := filepath.Join(t.TempDir(), "fixture.sock")
-	ln, err := net.Listen("unix", sockPath)
-	contractcheck.FailErr(t, "listen fixture unix socket", err)
-	t.Cleanup(func() { _ = ln.Close() })
+	sockPath := refusalWitnessSocket(t)
 
 	grant, err := confine.ResolveSocketRequest(sockPath)
 	contractcheck.FailErr(t, "resolve fixture unix socket", err)
@@ -201,6 +200,18 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 // TestBatch3AuthorityRefusalSitesHaveExecutableWitnesses enforces executable
 // production occurrence witnesses across all 12 spawn-boundary, execution-permit,
 // project-path, loopback-wait, and loopback-port authority refusal sites.
+func refusalWitnessSocket(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "pw-refusal-") //nolint:usetesting // Unix socket paths have a kernel byte limit.
+	contractcheck.FailErr(t, "create short socket fixture directory", err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "fixture.sock")
+	listener, err := net.Listen("unix", path)
+	contractcheck.FailErr(t, "listen on fixture unix socket", err)
+	t.Cleanup(func() { _ = listener.Close() })
+	return path
+}
+
 func TestBatch3AuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 	t.Parallel()
 	inv := scanToolRejectEmission(t)
