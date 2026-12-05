@@ -1,5 +1,6 @@
 """Native lifecycle admission and restoration are exercised without host mutations."""
 import hashlib
+import json
 from contextlib import nullcontext
 from pathlib import Path
 import tempfile
@@ -150,15 +151,16 @@ class InstalledPackagesTests(unittest.TestCase):
                         patch.object(packages, "bind", return_value={"payload": {"status": "passed"}}):
                     result = packages.removal(binding, "installation", "package-ownership-and-removal",
                                               base / "evidence", root=root, apparmor_root=apparmor)
+                obs = json.loads((base / "evidence/installation/package-ownership-and-removal/execution.json").read_text())["observations"]
                 self.assertEqual(result["status"], expected_status)
-                self.assertEqual(result["observations"]["remaining_payload_paths"], [])
-                self.assertEqual(result["observations"]["pre_remove_conffiles"],
+                self.assertEqual(obs["remaining_payload_paths"], [])
+                self.assertEqual(obs["pre_remove_conffiles"],
                                  {"etc/apparmor.d/painted-wolf-code": expected_digest})
-                self.assertEqual(result["observations"]["post_remove_conffiles"],
+                self.assertEqual(obs["post_remove_conffiles"],
                                  {"etc/apparmor.d/painted-wolf-code": expected_digest})
-                self.assertEqual(result["observations"]["apparmor_state"], aa_mode)
-                self.assertEqual(result["observations"]["remaining_after_purge"], [])
-                self.assertTrue(result["observations"]["restored"])
+                self.assertEqual(obs["apparmor_state"], aa_mode)
+                self.assertEqual(obs["remaining_after_purge"], [])
+                self.assertTrue(obs["restored"])
 
     def test_deb_removal_rejects_leftover_payload_altered_or_vanished_conffile_loaded_apparmor_or_leftover_purge(self):
         md5 = "0123456789abcdef0123456789abcdef"
@@ -211,18 +213,18 @@ class InstalledPackagesTests(unittest.TestCase):
                         patch.object(packages, "bind", return_value={"payload": {"status": "passed"}}):
                     result = packages.removal(binding, "installation", "package-ownership-and-removal",
                                               base / "evidence", root=root, apparmor_root=apparmor)
+                obs = json.loads((base / "evidence/installation/package-ownership-and-removal/execution.json").read_text())["observations"]
                 self.assertEqual(result["status"], "failed")
                 if scenario == "leftover-after-purge":
-                    self.assertEqual(result["observations"]["remaining_after_purge"], ["etc/apparmor.d/painted-wolf-code"])
+                    self.assertEqual(obs["remaining_after_purge"], ["etc/apparmor.d/painted-wolf-code"])
                 else:
                     self.assertFalse(any("--purge" in cmd for cmd in seen))
                     if scenario == "leftover-payload":
-                        self.assertEqual(result["observations"]["remaining_payload_paths"], ["opt/painted-wolf-code/bin/pw"])
+                        self.assertEqual(obs["remaining_payload_paths"], ["opt/painted-wolf-code/bin/pw"])
                     elif scenario == "loaded-apparmor":
-                        self.assertEqual(result["observations"]["apparmor_state"], "loaded")
+                        self.assertEqual(obs["apparmor_state"], "loaded")
                     else:
-                        self.assertNotEqual(result["observations"]["post_remove_conffiles"],
-                                            result["observations"]["pre_remove_conffiles"])
+                        self.assertNotEqual(obs["post_remove_conffiles"], obs["pre_remove_conffiles"])
 
     def test_deb_conffiles_query_failure_refuses_and_rpm_removal_passes_without_purge(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -249,8 +251,9 @@ class InstalledPackagesTests(unittest.TestCase):
                     patch.object(packages, "bind", return_value={"payload": {"status": "passed"}}):
                 result = packages.removal(rpm_binding, "installation", "package-ownership-and-removal",
                                           base / "evidence", root=base / "empty-root")
+            obs = json.loads((base / "evidence/installation/package-ownership-and-removal/execution.json").read_text())["observations"]
             self.assertEqual(result["status"], "passed")
-            self.assertNotIn("purge", result["observations"])
+            self.assertNotIn("purge", obs)
 
     def test_missing_driver_never_claims_an_interaction(self):
         with tempfile.TemporaryDirectory() as temporary:
