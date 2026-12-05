@@ -110,7 +110,7 @@ describe("live file references", () => {
   it("enforces the reference count and shared image allowance", () => {
     setPreflightReport({ overall: "ok", probes: [], attachment_capabilities: { ...mockAttachmentCapabilities, max_references: 1, max_images: 1 } });
     expect(addPendingAttachments("chat", [{ ...file, mediaType: "image/png" }]).ok).toBe(true);
-    expect(addPendingAttachments("chat", [{ ...file, id: "second" }]).ok).toBe(false);
+    expect(addPendingAttachments("chat", [{ ...file, id: "second", path: "/outside/other.txt" }]).ok).toBe(false);
     expect(addPendingAttachments("chat", [{ id: "upload", kind: "image", name: "shot", mime: "image/png", blobId: "blob", byteLength: 1 }]).ok).toBe(false);
   });
 
