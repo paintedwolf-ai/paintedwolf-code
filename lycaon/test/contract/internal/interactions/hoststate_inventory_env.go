@@ -124,13 +124,59 @@ func (inv *HostStateInventory) envToggleRows(ctx context.Context) []DomainClassR
 		}
 		rows = append(rows, w)
 	}
-	for _, mcp := range d.MCPStates {
+	mcpObserved := func(mcp hoststate.MCPState, obs stateObservation) bool {
+		switch mcp {
+		case hoststate.MCPNone:
+			return !obs.MCPAttached
+		case hoststate.MCPReadOnlyHint:
+			return obs.MCPAttached && obs.MCPReadOnly
+		case hoststate.MCPMutating:
+			return obs.MCPAttached && !obs.MCPReadOnly
+		default:
+			return false
+		}
+	}
+	workerAdmitsMCP := false
+	if len(d.Overlays) > 0 {
+		byProfile := make(map[string]bool, len(d.Overlays[0].Profiles))
+		for _, p := range d.Overlays[0].Profiles {
+			byProfile[p.ID] = p.ToolAllowed("mcp_fixture_inspect")
+		}
+		for _, ag := range d.Overlays[0].WorkerAgents {
+			if byProfile[ag.ToolProfile] {
+				workerAdmitsMCP = true
+				break
+			}
+		}
+	}
+	for _, mcp := range hoststate.AllMCPStates() {
 		c := row("mcp_attachment", "internal/tools:PlanMCPTools", string(mcp), RecipientCoordinator)
 		c.FuzzSelectable = coordinatorResolvesTo(d, func(s *hoststate.CoordinatorSeed) { s.MCPState = mcp }, func(st hoststate.CoordinatorState) bool { return st.MCPState == mcp })
-		if st, _, ok := inv.coordWitness(func(st hoststate.CoordinatorState, _ stateObservation) bool { return st.MCPState == mcp }); ok {
-			c = c.witness(st.ID, string(mcp), "mcp="+string(st.MCPState))
+		if st, obs, ok := inv.coordWitness(func(st hoststate.CoordinatorState, obs stateObservation) bool {
+			return st.MCPState == mcp && mcpObserved(mcp, obs)
+		}); ok {
+			c = c.witness(st.ID, string(mcp), fmt.Sprintf("mcp_attached=%t readonly=%t", obs.MCPAttached, obs.MCPReadOnly))
 		}
-		rows = append(rows, c)
+		w := row("mcp_attachment", "internal/coordinator/promptloop/worker_tool_plan.go:mcpToolPlan", string(mcp), RecipientWorker)
+		w.FuzzSelectable = workerResolvesTo(ctx, d, func(s *hoststate.WorkerSeed) { s.MCPState = mcp }, func(ws hoststate.WorkerState) bool { return ws.MCPState == mcp })
+		if ws, obs, ok := inv.workerWitness(func(ws hoststate.WorkerState, obs stateObservation) bool {
+			if ws.MCPState != mcp {
+				return false
+			}
+			if workerAdmitsMCP {
+				return mcpObserved(mcp, obs)
+			}
+			// No stock worker profile admits mcp_* (sandbox.ToolProfile.ToolAllowed
+			// is deny-by-default), so verify MCP tools are withheld from workers.
+			return !obs.MCPAttached
+		}); ok {
+			res := fmt.Sprintf("agent=%s mcp_attached=%t readonly=%t", ws.AgentID, obs.MCPAttached, obs.MCPReadOnly)
+			if !workerAdmitsMCP && mcp != hoststate.MCPNone {
+				res += " (withheld_by_worker_profile)"
+			}
+			w = w.witness(ws.ID, string(mcp), res)
+		}
+		rows = append(rows, c, w)
 	}
 	return rows
 }
@@ -167,7 +213,7 @@ func workerBases(d *hoststate.SeedDomains, overlay int) []hoststate.WorkerSeed {
 			out = append(out, hoststate.WorkerSeed{
 				OverlayIndex: overlay, AgentID: ag.ID, Posture: api.SessionPostureBuild, BranchView: hoststate.BranchMainGit,
 				RootCount: 1, Loading: ld, ParentSessionMode: api.SessionModeAgent, WebSearch: true, ApprovalPosture: gate.PostureBalanced,
-				TempState: hoststate.TempNone,
+				TempState: hoststate.TempNone, MCPState: hoststate.MCPNone,
 			})
 		}
 	}
