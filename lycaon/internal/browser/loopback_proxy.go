@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/egress"
 )
 
 // loopbackProxy is a per-page local HTTP/CONNECT proxy attached to an enforced
@@ -28,8 +30,8 @@ type loopbackProxy struct {
 	conns     map[net.Conn]struct{}
 }
 
-func startLoopbackProxy(policy LoopbackPolicy) (*loopbackProxy, error) {
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+func startLoopbackProxy(ctx context.Context, policy LoopbackPolicy) (*loopbackProxy, error) {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +136,7 @@ func (p *loopbackProxy) Close() error {
 }
 
 func (p *loopbackProxy) allowedDialTarget(host string, port uint16) (string, bool) {
-	if !IsLocalTargetHost(host) || port == 0 || (p.selfPort != 0 && port == p.selfPort) {
+	if !egress.LocalTargetHost(host) || port == 0 || (p.selfPort != 0 && port == p.selfPort) {
 		return "", false
 	}
 	if !p.currentPolicy().AllowsHostPort(host, port) {

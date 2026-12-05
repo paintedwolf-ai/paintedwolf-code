@@ -30,12 +30,6 @@ func NewLoopbackPolicy(granted bool, ports []uint16) LoopbackPolicy {
 	}
 }
 
-// IsLocalTargetHost reports whether host names a local loopback or unspecified
-// destination that reaches local listeners via internal/egress.
-func IsLocalTargetHost(host string) bool {
-	return egress.LocalTargetHost(host)
-}
-
 // AllowsURL reports whether u is permitted under p. Non-local URLs are not
 // governed by this policy and return true.
 func (p LoopbackPolicy) AllowsURL(u *url.URL) bool {
@@ -46,7 +40,7 @@ func (p LoopbackPolicy) AllowsURL(u *url.URL) bool {
 		return true
 	}
 	host := u.Hostname()
-	if !IsLocalTargetHost(host) {
+	if !egress.LocalTargetHost(host) {
 		return true
 	}
 	port, ok := loopbackURLPort(u)
@@ -62,7 +56,7 @@ func (p LoopbackPolicy) AllowsHostPort(host string, port uint16) bool {
 	if !p.Enforced {
 		return true
 	}
-	if !IsLocalTargetHost(host) {
+	if !egress.LocalTargetHost(host) {
 		return true
 	}
 	if !p.Granted || port == 0 {
@@ -130,5 +124,5 @@ func IsLoopbackURL(raw string) bool {
 	if scheme != "http" && scheme != "https" {
 		return false
 	}
-	return IsLocalTargetHost(u.Hostname())
+	return egress.LocalTargetHost(u.Hostname())
 }

@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/go-rod/rod/lib/proto"
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -41,8 +42,8 @@ func TestIsLocalTargetHostCoversSubdomainsAndWildcards(t *testing.T) {
 		"[::ffff:0.0.0.0]",
 	}
 	for _, h := range localHosts {
-		if !IsLocalTargetHost(h) {
-			t.Fatalf("expected IsLocalTargetHost(%q) = true", h)
+		if !egress.LocalTargetHost(h) {
+			t.Fatalf("expected egress.LocalTargetHost(%q) = true", h)
 		}
 	}
 	remoteHosts := []string{
@@ -55,8 +56,8 @@ func TestIsLocalTargetHostCoversSubdomainsAndWildcards(t *testing.T) {
 		"8.8.8.8",
 	}
 	for _, h := range remoteHosts {
-		if IsLocalTargetHost(h) {
-			t.Fatalf("expected IsLocalTargetHost(%q) = false", h)
+		if egress.LocalTargetHost(h) {
+			t.Fatalf("expected egress.LocalTargetHost(%q) = false", h)
 		}
 	}
 }
@@ -236,7 +237,7 @@ func TestLoopbackProxyEnforcesPortScopeForHTTPConnectAndBlocksExternalEgress(t *
 	allowedPort := serverPort(t, allowedSrv.URL)
 	siblingPort := serverPort(t, siblingSrv.URL)
 
-	proxy, err := startLoopbackProxy(NewLoopbackPolicy(true, []uint16{allowedPort}))
+	proxy, err := startLoopbackProxy(t.Context(), NewLoopbackPolicy(true, []uint16{allowedPort}))
 	testutil.FailErr(t, "startLoopbackProxy", err)
 	defer func() { _ = proxy.Close() }()
 
@@ -324,7 +325,7 @@ func TestLoopbackProxyEnforcesPortScopeForHTTPConnectAndBlocksExternalEgress(t *
 
 func TestLoopbackProxyRejectsSelfTargetEvenUnderUnnarrowedGrant(t *testing.T) {
 	t.Parallel()
-	proxy, err := startLoopbackProxy(NewLoopbackPolicy(true, nil))
+	proxy, err := startLoopbackProxy(t.Context(), NewLoopbackPolicy(true, nil))
 	testutil.FailErr(t, "startLoopbackProxy", err)
 	defer func() { _ = proxy.Close() }()
 
