@@ -375,6 +375,35 @@ class ClipboardDriverTests(unittest.TestCase):
             ],
         )
 
+    def test_descendant_pids_bfs_finds_3hop_painted_wolf_code_under_pw_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            # 100 (pw-launch) -> 200 (wrapper) -> 300 (painted-wolf-code)
+            for pid, comm, ppid in (
+                (100, "pw-launch", 1),
+                (200, "sh", 100),
+                (300, "painted-wolf-code", 200),
+                (999, "unrelated", 1),
+            ):
+                pdir = proc / str(pid)
+                pdir.mkdir()
+                (pdir / "stat").write_text(f"{pid} ({comm}) S {ppid} 1 1 0\n")
+            self.assertEqual(desktop_clipboard._descendant_pids([100], proc_root=proc), [100, 200, 300])
+
+            def fake_run(cmd, **kwargs):
+                if cmd[-1] == "300":
+                    return SimpleNamespace(returncode=0, stdout=b"0x777\n", stderr=b"")
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+
+            with (
+                mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[100, 200, 300]),
+                mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run),
+            ):
+                self.assertEqual(
+                    desktop_clipboard._find_x11_window_id({"DISPLAY": ":99"}, "/usr/bin/xdotool", [100]),
+                    "0x777",
+                )
+
     def test_send_paste_keystroke_nonzero_raises_unavailable(self):
         def fake_run(cmd, **kwargs):
             if cmd[1] == "key":
