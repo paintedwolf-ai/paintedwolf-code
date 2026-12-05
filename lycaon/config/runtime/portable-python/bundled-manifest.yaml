@@ -2,11 +2,11 @@
 #
 # Artifact provenance & development vs. release publication:
 #   - Selected from verified cumulative native engine release pw-cpython-wasi-engine-v0.6.0
-#     (producer commit 3c414555d141e16639468c16ac6a0d4145eea646, built-in
+#     (producer commit 05778d55a49b88d97d2e8dc443d6369448b3d249, built-in
 #     Pillow 13.0.0 + lxml 5.3.0 + regex 2024.11.6 + NumPy 1.26.4 + pandas 2.2.3).
-#   - The separate image release pw-cpython-wasi-image-d34ca24924327e84 supplies the
-#     checked-hash image pp-cpython-3.12.0-wasi-d34ca24924327e84 (68 public distributions,
-#     100 total, 7931 .pyc files, ReportLab 5.1.3, bundled DejaVu 2.37 Unicode TrueType fonts).
+#   - The separate image release pw-cpython-wasi-image-14afe504cf7590d5 supplies the
+#     checked-hash image pp-cpython-3.12.0-wasi-14afe504cf7590d5 (68 public distributions,
+#     100 total, 8026 .pyc files, ReportLab 5.1.3, bundled DejaVu 2.37 Unicode TrueType fonts).
 #   - The published HTTPS release is used for normal staging. Development can
 #     use matching retained archives via PW_PORTABLE_PYTHON_ARTIFACT_DIR or
 #     ~/.local/share/paintedwolf-portable-python/results/cumulative/{image,engine}/.
@@ -15,12 +15,12 @@ portable_python_engine:
   version: 3.12.0+paintedwolf.6
   origin: downstream
   upstream_version: 3.12.0
-  base_revision: 3c414555d141e16639468c16ac6a0d4145eea646
+  base_revision: 05778d55a49b88d97d2e8dc443d6369448b3d249
   revision: 6
   abi_version: 1
   abi_header_sha256: 9ec5afc672cd5d76cf184b69ae37276f2becebd8a71276d64fda7f986f1d5dbd
-  cpython_wasm_sha256: 269babdcdbe7835ce7ada23e25d4e80a3f864b6014cdc39d115f57f2aad76490
-  metered_wasm_sha256: 07de8a482f33b20a4b91a2959099b67397ecac2821209ba462ab69854ef9283b
+  cpython_wasm_sha256: be0a1d02d3fae2b9e69513f76bab1ae98f2981729ca6ed0ff78b08c644cf18df
+  metered_wasm_sha256: a699cd6448c346ff92c60c8869cec49a358b9cf27b79795e810139163e868a21
   import_inventory_count: 43
   import_inventory_sha256: d4dca3e9def0586bdc7c43af04340073fcbd99b28a87f26f33341b30f00d623b
   license: PSF-2.0 AND Apache-2.0 AND MIT-CMU AND BSD-3-Clause
@@ -30,37 +30,37 @@ portable_python_engine:
       library_name: libpw_cpython_wasi.dylib
       archive_name: pw-cpython-wasi-engine-v0.6.0-darwin-arm64.tar.gz
       url: https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-engine-v0.6.0/pw-cpython-wasi-engine-v0.6.0-darwin-arm64.tar.gz
-      sha256: 31728c28aab85b4131d02424e662464ccabd7e122ccd87100bbd6e7932fd4bbe
-      bytes: 139465792
-      archive_sha256: ca16e53ce4dba41017c0b8db3ca48e27ccfe3ee1bbbb656e520813dfaefd87b2
-      archive_bytes: 38844576
+      sha256: a17af15112539e31a79a990802421e2b15a6d76029a24a0eeb805a773d345138
+      bytes: 139381328
+      archive_sha256: 0f3b9ca3dd426c5b1a710ba00ced506234b57d5df72624e9023265db84b9d0eb
+      archive_bytes: 38813422
       codesign_hardened: true
     - goos: linux
       goarch: amd64
       library_name: libpw_cpython_wasi.so
       archive_name: pw-cpython-wasi-engine-v0.6.0-linux-amd64.tar.gz
       url: https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-engine-v0.6.0/pw-cpython-wasi-engine-v0.6.0-linux-amd64.tar.gz
-      sha256: 5ef18776313e434a6561a7f4fb86f896de1dad34dc6a481c9db024a179759d79
-      bytes: 91274960
-      archive_sha256: 245cfaa1cb22db0b36c49df9d01d0bb39796e80a2d5e18b539c011903457db0e
-      archive_bytes: 31839455
+      sha256: 617b2daf3ecaa0cd41259d1d904721627ab4a14bd48fc719da7af6f867f57b71
+      bytes: 91251008
+      archive_sha256: f35c28e558792a43f61bdec51d28a496565e765dce259188a383600ea90a04dd
+      archive_bytes: 31558547
       codesign_hardened: false
 portable_python_image:
-  image_id: pp-cpython-3.12.0-wasi-d34ca24924327e84
-  archive_name: portable-python-image-pyc-d34ca24924327e84.tar.gz
-  archive_sha256: ad7a42d89c42c2a922e2840b606e6d47df2a7b2fe0a6fe8b521b05916cacc3ad
-  archive_bytes: 93184313
-  manifest_sha256: bff565eb326e46a73295e84ff9a08d6c617c6e2ffed995f83bcb3285ffb82048
+  image_id: pp-cpython-3.12.0-wasi-14afe504cf7590d5
+  archive_name: portable-python-image-pyc-14afe504cf7590d5.tar.gz
+  archive_sha256: f1dc89a7184431319c9cbe981f55c9fc23a633eb6cfc32d0469617402e33894a
+  archive_bytes: 94233812
+  manifest_sha256: b790dce26cb19bb3f500f0aecfbb952e3281103cec114d0f9fe2427a5eb8dbf3
   packages_tree_sha256: 950a727b9e6c143a0d20dacc76d069d2c76fd7f8c74f72d177c6ca1094f06a99
-  cpython_wasm_sha256: 269babdcdbe7835ce7ada23e25d4e80a3f864b6014cdc39d115f57f2aad76490
-  metered_wasm_sha256: 07de8a482f33b20a4b91a2959099b67397ecac2821209ba462ab69854ef9283b
+  cpython_wasm_sha256: be0a1d02d3fae2b9e69513f76bab1ae98f2981729ca6ed0ff78b08c644cf18df
+  metered_wasm_sha256: a699cd6448c346ff92c60c8869cec49a358b9cf27b79795e810139163e868a21
   import_inventory_sha256: d4dca3e9def0586bdc7c43af04340073fcbd99b28a87f26f33341b30f00d623b
   bytecode_invalidation_mode: checked-hash
   bytecode_magic_hex: cb0d0d0a
-  pyc_count: 7931
-  pyc_tree_sha256: 883f5dd3d8cdaa34befdcfd2e73e1ab2f18b2eafaf79f8399808c5f05c8dd18b
-  url: https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-image-d34ca24924327e84/portable-python-image-pyc-d34ca24924327e84.tar.gz
+  pyc_count: 8026
+  pyc_tree_sha256: 3a68a42be9d87dce5ef350330b2ebf24fdfdc25eca7353f7aa4b97b5456ae4bf
+  url: https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-image-14afe504cf7590d5/portable-python-image-pyc-14afe504cf7590d5.tar.gz
 portable_python_engine_selection:
   tag: pw-cpython-wasi-engine-v0.6.0
-  producer_commit: 3c414555d141e16639468c16ac6a0d4145eea646
-  descriptor_sha256: 783c709ae25b7f771276c13b2f996e317d53d3dcb9f4cc696e6a21dc9ea3d0f7
+  producer_commit: 05778d55a49b88d97d2e8dc443d6369448b3d249
+  descriptor_sha256: 36e80ce9857e36e564063fff76cd81aac875a0d7575feedfe7b351fdfaf0d608
