@@ -167,7 +167,8 @@ class InstalledAppTests(unittest.TestCase):
             app = InstalledApp({'artifact': {}, 'source_commit': 'a' * 40})
             app.process = SimpleNamespace(pid=100)
             app.binding = {"install_root": root, "launcher": {"path": launcher_path}, "images": images}
-            with patch('scripts.linux_release.installed_cases.app.process_identity', side_effect=lambda p: procs[p]), patch(
+            with patch('scripts.linux_release.installed_cases.app.LAUNCH_POLICY', Path('/nonexistent/launch.json')), patch(
+                    'scripts.linux_release.installed_cases.app.process_identity', side_effect=lambda p: procs[p]), patch(
                     'scripts.linux_release.installed_cases.app.engine_image', side_effect=lambda p: imgs[p]), patch(
                     'scripts.linux_release.installed_cases.app.EngineAPI', return_value=api), patch(
                     'scripts.linux_release.installed_cases.app.os.open', side_effect=FileNotFoundError):
@@ -241,18 +242,39 @@ class InstalledAppTests(unittest.TestCase):
                 {300: (1, 20, 200), 400: (1, 10, 100)},
             )
 
-    def test_pw_launch_accepts_root_owned_sealed_generation_copy_and_refuses_tampered_generation(self):
+    def test_two_generation_fixture_refuses_older_generation_with_reused_executables_and_records_generation_id(self):
+        import hashlib, json
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            (root / "bin").mkdir()
-            gen_ok = root / "generations" / ("a" * 64) / "bin"
-            gen_bad = root / "generations" / ("b" * 64) / "bin"
-            gen_ok.mkdir(parents=True)
-            gen_bad.mkdir(parents=True)
+            tmp = Path(directory).resolve()
+            root = tmp / "opt" / "painted-wolf-code"
+            (root / "bin").mkdir(parents=True)
+            # Two generations share identical executable bytes, but differ in resources (manifest.json).
+            old_manifest_bytes = json.dumps({"format_version": 2, "resources": "v1-old"}).encode()
+            new_manifest_bytes = json.dumps({"format_version": 2, "resources": "v2-current"}).encode()
+            old_gen_id = hashlib.sha256(old_manifest_bytes).hexdigest()
+            new_gen_id = hashlib.sha256(new_manifest_bytes).hexdigest()
+            self.assertNotEqual(old_gen_id, new_gen_id)
+
+            (root / "manifest.json").write_bytes(new_manifest_bytes)
+            gen_old_dir = root / "generations" / old_gen_id
+            gen_new_dir = root / "generations" / new_gen_id
+            (gen_old_dir / "bin").mkdir(parents=True)
+            (gen_new_dir / "bin").mkdir(parents=True)
+            (gen_old_dir / "manifest.json").write_bytes(old_manifest_bytes)
+            (gen_new_dir / "manifest.json").write_bytes(new_manifest_bytes)
+
+            policy_dir = tmp / "etc" / "paintedwolf"
+            policy_dir.mkdir(parents=True)
+            policy_file = policy_dir / "launch.json"
+            policy_file.write_text(json.dumps({
+                "version": 1,
+                "generation_root": str(gen_new_dir),
+                "manifest_sha256": new_gen_id,
+                "logical_install_root": str(root),
+            }))
+
             from scripts.linux_release.campaign.runtime import file_identity
-            images = {}
-            gen_ok_ids = {}
-            gen_bad_ids = {}
+            images, old_ids, new_ids = {}, {}, {}
             for name, payload in (("pw", b"engine-bytes"), ("painted-wolf-code", b"shell-bytes"), ("pw-launch-entry", b"guardian-bytes")):
                 p = root / "bin" / name
                 p.write_bytes(payload)
@@ -260,16 +282,12 @@ class InstalledAppTests(unittest.TestCase):
                 ident = file_identity(p)
                 ident.pop("header")
                 images[str(p)] = ident
-                g_ok = gen_ok / name
-                g_ok.write_bytes(payload)
-                g_ok.chmod(0o755)
-                ok_id = file_identity(g_ok)
-                gen_ok_ids[name] = (ok_id["device"], ok_id["inode"], ok_id["bytes"])
-                g_bad = gen_bad / name
-                g_bad.write_bytes(payload + b"-tampered")
-                g_bad.chmod(0o755)
-                bad_id = file_identity(g_bad)
-                gen_bad_ids[name] = (bad_id["device"], bad_id["inode"], bad_id["bytes"])
+                for gen_dir, bucket in ((gen_old_dir, old_ids), (gen_new_dir, new_ids)):
+                    copy = gen_dir / "bin" / name
+                    copy.write_bytes(payload)  # Identical executable bytes in both generations!
+                    copy.chmod(0o755)
+                    cid = file_identity(copy)
+                    bucket[name] = (cid["device"], cid["inode"], cid["bytes"])
 
             api = Mock()
             api.request.return_value = {"status": 200, "body": {"ready": True}}
@@ -279,29 +297,46 @@ class InstalledAppTests(unittest.TestCase):
                 400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4},
             }
             orig_lstat = Path.lstat
+            root_owned_paths = {policy_dir, policy_file, root / "generations", gen_old_dir, gen_new_dir}
 
             def root_owned_lstat(path):
                 st = orig_lstat(path)
-                if path == root / "generations" or path.parent == root / "generations":
+                if path in root_owned_paths:
                     return SimpleNamespace(st_mode=st.st_mode & ~0o022, st_uid=0, st_gid=0, st_dev=st.st_dev, st_ino=st.st_ino, st_size=st.st_size)
                 return st
 
-            # Matching root-owned generation copy (different inode, identical SHA-256/bytes/mode) passes!
-            app = InstalledApp({'artifact': {}, 'source_commit': 'a' * 40})
-            app.process = SimpleNamespace(pid=100)
-            app.binding = {"install_root": str(root), "launcher": {"path": "/usr/libexec/painted-wolf-code/pw-launch"}, "images": images}
-            with patch.object(Path, "lstat", root_owned_lstat), patch(
-                    'scripts.linux_release.installed_cases.app.process_identity', side_effect=lambda p: procs[p]), patch(
-                    'scripts.linux_release.installed_cases.app.engine_image', side_effect=lambda p: {200: gen_ok_ids["pw-launch-entry"], 300: gen_ok_ids["painted-wolf-code"], 400: gen_ok_ids["pw"]}[p]), patch(
-                    'scripts.linux_release.installed_cases.app.EngineAPI', return_value=api):
-                self.assertTrue(app._bind_engine({"pid": 400, "port": 12345, "host": "127.0.0.1"}, root / "no-token-dir"))
+            def run_bind(img_map):
+                app = InstalledApp({'artifact': {}, 'source_commit': 'a' * 40})
+                app.process = SimpleNamespace(pid=100)
+                app.binding = {"install_root": str(root), "launcher": {"path": "/usr/libexec/painted-wolf-code/pw-launch"}, "images": images}
+                with patch('scripts.linux_release.installed_cases.app.LAUNCH_POLICY', policy_file), patch.object(
+                        Path, "lstat", root_owned_lstat), patch(
+                        'scripts.linux_release.installed_cases.app.process_identity', side_effect=lambda p: procs[p]), patch(
+                        'scripts.linux_release.installed_cases.app.engine_image', side_effect=lambda p: img_map[p]), patch(
+                        'scripts.linux_release.installed_cases.app.EngineAPI', return_value=api):
+                    return app._bind_engine({"pid": 400, "port": 12345, "host": "127.0.0.1"}, tmp / "no-token-dir"), app
 
-            # Tampered generation copy (different SHA-256) fails closed!
-            app_bad = InstalledApp({'artifact': {}, 'source_commit': 'a' * 40})
-            app_bad.process = SimpleNamespace(pid=100)
-            app_bad.binding = {"install_root": str(root), "launcher": {"path": "/usr/libexec/painted-wolf-code/pw-launch"}, "images": images}
-            with patch.object(Path, "lstat", root_owned_lstat), patch(
-                    'scripts.linux_release.installed_cases.app.process_identity', side_effect=lambda p: procs[p]), patch(
-                    'scripts.linux_release.installed_cases.app.engine_image', side_effect=lambda p: {200: gen_ok_ids["pw-launch-entry"], 300: gen_bad_ids["painted-wolf-code"], 400: gen_ok_ids["pw"]}[p]):
-                with self.assertRaisesRegex(ValueError, "selected final application image"):
-                    app_bad._bind_engine({"pid": 400, "port": 12345, "host": "127.0.0.1"}, Path('/unused'))
+            # 1. All three hops from the single selected generation (new_gen_id) pass and record selected_generation_id.
+            ok, app_ok = run_bind({200: new_ids["pw-launch-entry"], 300: new_ids["painted-wolf-code"], 400: new_ids["pw"]})
+            self.assertTrue(ok)
+            self.assertEqual(app_ok.observations["selected_generation_id"], new_gen_id)
+
+            # 2. Any hop running from the older generation (same executable bytes, different resources) is refused!
+            for label, bad_map, msg in (
+                ("old-guardian", {200: old_ids["pw-launch-entry"], 300: new_ids["painted-wolf-code"], 400: new_ids["pw"]}, "captured application's child"),
+                ("old-shell", {200: new_ids["pw-launch-entry"], 300: old_ids["painted-wolf-code"], 400: new_ids["pw"]}, "selected final application image"),
+                ("old-engine", {200: new_ids["pw-launch-entry"], 300: new_ids["painted-wolf-code"], 400: old_ids["pw"]}, "selected final installed image"),
+                ("all-old", {200: old_ids["pw-launch-entry"], 300: old_ids["painted-wolf-code"], 400: old_ids["pw"]}, "selected final application image"),
+            ):
+                with self.subTest(case=label), self.assertRaisesRegex(ValueError, msg):
+                    run_bind(bad_map)
+
+            # 3. Policy pointing to old_gen_id while candidate manifest.json is new_gen_id fails closed!
+            policy_file.write_text(json.dumps({
+                "version": 1,
+                "generation_root": str(gen_old_dir),
+                "manifest_sha256": old_gen_id,
+                "logical_install_root": str(root),
+            }))
+            with self.assertRaisesRegex(ValueError, "current candidate manifest"):
+                run_bind({200: old_ids["pw-launch-entry"], 300: old_ids["painted-wolf-code"], 400: old_ids["pw"]})
