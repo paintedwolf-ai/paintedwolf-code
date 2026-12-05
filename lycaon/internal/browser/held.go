@@ -40,6 +40,7 @@ type OpenOpts struct {
 	Wait         string
 	Routes       []RouteRule
 	CaptureScope captureprojection.Scope
+	Loopback     LoopbackPolicy
 }
 
 // SnapshotOpts configures one settled screenshot of a held page.
@@ -95,7 +96,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
-	mount, merr := AttachCaptureFetch(ctx, page, target.RootDir, drive.routes, evidence)
+	mount, merr := AttachCaptureFetch(ctx, page, target.RootDir, drive.routes, evidence, opts.Loopback)
 	if merr != nil {
 		_ = closePage(ctx, page)
 		return nil, merr
@@ -125,6 +126,14 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		Width: width, Height: height, WaitIdle: idle,
 		Projector: projector, CaptureScope: opts.CaptureScope,
 	}, nil
+}
+
+// SetLoopbackPolicy updates the loopback port policy enforced on this held page.
+func (h *HeldPage) SetLoopbackPolicy(policy LoopbackPolicy) {
+	if h == nil || h.Mount == nil {
+		return
+	}
+	h.Mount.SetLoopbackPolicy(policy)
 }
 
 // Reload re-navigates the held page with a new route table, re-injecting its driver.
@@ -292,6 +301,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait,
 		Routes: req.Routes, CaptureScope: req.CaptureScope,
+		Loopback: req.Loopback,
 	})
 	if err != nil {
 		return CaptureResult{}, err

@@ -36,6 +36,7 @@ type MeasureRequest struct {
 	Annotate     bool
 	Caption      string
 	CaptureScope captureprojection.Scope
+	Loopback     LoopbackPolicy
 }
 
 // ElementRect is getBoundingClientRect in CSS pixels.
@@ -146,6 +147,7 @@ func (m *MeasurePool) Measure(ctx context.Context, req MeasureRequest) (MeasureR
 	held, err := OpenHeld(ctx, m.Pool, OpenOpts{
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait, CaptureScope: req.CaptureScope,
+		Loopback: req.Loopback,
 	})
 	if err != nil {
 		return MeasureResult{}, err

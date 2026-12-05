@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-rod/rod"
@@ -41,12 +42,14 @@ type CaptureFetch struct {
 	evidence *pageEvidence
 	page     *rod.Page
 	cancel   context.CancelFunc
+	mu       sync.RWMutex
+	loopback LoopbackPolicy
 }
 
 // AttachCaptureFetch pauses every request the page makes so the host can answer it.
 //
 //nolint:contextcheck // Request interception follows the page lifetime.
-func AttachCaptureFetch(ctx context.Context, page *rod.Page, root string, routes *routeTable, evidence *pageEvidence) (*CaptureFetch, error) {
+func AttachCaptureFetch(ctx context.Context, page *rod.Page, root string, routes *routeTable, evidence *pageEvidence, policy ...LoopbackPolicy) (*CaptureFetch, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -68,7 +71,11 @@ func AttachCaptureFetch(ctx context.Context, page *rod.Page, root string, routes
 	defer stopRequest()
 	timer := time.AfterFunc(RasterizeTimeout, cancel)
 	defer timer.Stop()
-	m := &CaptureFetch{Root: root, Origin: origin, routes: routes, evidence: evidence, page: page.Context(fetchCtx), cancel: cancel}
+	var lb LoopbackPolicy
+	if len(policy) > 0 {
+		lb = policy[0]
+	}
+	m := &CaptureFetch{Root: root, Origin: origin, routes: routes, evidence: evidence, page: page.Context(fetchCtx), cancel: cancel, loopback: lb}
 	enable := proto.FetchEnable{Patterns: []*proto.FetchRequestPattern{{URLPattern: "*", RequestStage: proto.FetchRequestStageRequest}}}
 	if err := enable.Call(m.page); err != nil {
 		cancel()
@@ -119,9 +126,35 @@ func (m *CaptureFetch) answer(e *proto.FetchRequestPaused) {
 	}
 }
 
+// SetLoopbackPolicy updates the loopback port policy enforced on subsequent requests.
+func (m *CaptureFetch) SetLoopbackPolicy(policy LoopbackPolicy) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.loopback = policy
+	m.mu.Unlock()
+}
+
+func (m *CaptureFetch) allowsLoopback(u *url.URL) bool {
+	if m == nil {
+		return true
+	}
+	m.mu.RLock()
+	policy := m.loopback
+	m.mu.RUnlock()
+	return policy.AllowsURL(u)
+}
+
 func (m *CaptureFetch) decide(method, rawURL string) fetchAnswer {
 	reqURL, err := url.Parse(rawURL)
-	if err != nil || !httpURLScheme(reqURL.Scheme) {
+	if err != nil {
+		return fetchAnswer{pass: true}
+	}
+	if !httpURLScheme(reqURL.Scheme) {
+		if !m.allowsLoopback(reqURL) {
+			return fetchAnswer{fail: proto.NetworkErrorReasonBlockedByClient}
+		}
 		return fetchAnswer{pass: true}
 	}
 	if rule, index, ok := m.routes.match(method, reqURL); ok {
@@ -132,6 +165,9 @@ func (m *CaptureFetch) decide(method, rawURL string) fetchAnswer {
 			return fetchAnswer{fail: proto.NetworkErrorReasonBlockedByClient, servedBy: networkServedByFont}
 		}
 		return fetchAnswer{status: font.Status, headers: font.Headers, body: font.Body, servedBy: networkServedByFont}
+	}
+	if !m.allowsLoopback(reqURL) {
+		return fetchAnswer{fail: proto.NetworkErrorReasonBlockedByClient}
 	}
 	if m.Root == "" {
 		return fetchAnswer{pass: true}

@@ -2,9 +2,10 @@ package page
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"net/url"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -62,5 +63,33 @@ func TestNonSocketTargetsNeedNoLocalGrant(t *testing.T) {
 		if err := requireLoopbackAuthority(target, tools.ToolContext{}); err != nil {
 			t.Fatalf("target %q must not need a local-network grant: %v", target, err)
 		}
+	}
+}
+
+func TestLoopbackPolicyMirrorsInvocationGrant(t *testing.T) {
+	t.Parallel()
+	allowedURL, _ := url.Parse("http://127.0.0.1:38875/qualification")
+	siblingURL, _ := url.Parse("http://127.0.0.1:39999/qualification")
+
+	narrowed := loopbackPolicy(tools.ToolContext{
+		Local: tools.InvocationLocal{
+			LoopbackConnectGranted: true,
+			LoopbackConnectPorts:   []uint16{38875},
+		},
+	})
+	if !narrowed.Enforced || !narrowed.AllowsURL(allowedURL) || narrowed.AllowsURL(siblingURL) {
+		t.Fatalf("narrowed loopbackPolicy mismatch: %+v", narrowed)
+	}
+
+	ungranted := loopbackPolicy(tools.ToolContext{})
+	if !ungranted.Enforced || ungranted.AllowsURL(allowedURL) {
+		t.Fatalf("ungranted loopbackPolicy must enforce deny: %+v", ungranted)
+	}
+
+	unnarrowed := loopbackPolicy(tools.ToolContext{
+		Local: tools.InvocationLocal{LoopbackConnectGranted: true},
+	})
+	if !unnarrowed.Enforced || !unnarrowed.AllowsURL(siblingURL) {
+		t.Fatalf("unnarrowed loopbackPolicy must allow loopback: %+v", unnarrowed)
 	}
 }

@@ -87,6 +87,7 @@ func measurePage(ctx context.Context, mp *browser.MeasurePool, pages *pagesessio
 		URL: in.URL, ProjectDir: in.ProjectDir, Path: in.Path, Selectors: in.Selectors,
 		Metrics: in.Metrics, Wait: in.Wait, Annotate: in.Annotate, Caption: in.Caption,
 		CaptureScope: captureScope(tctx),
+		Loopback:     loopbackPolicy(tctx),
 	}
 	if in.Viewport != nil {
 		req.Width, req.Height = in.Viewport.Width, in.Viewport.Height
