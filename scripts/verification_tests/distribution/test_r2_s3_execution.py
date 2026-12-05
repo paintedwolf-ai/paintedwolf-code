@@ -316,10 +316,11 @@ class BucketTransportTests(unittest.TestCase):
 
     def test_cleanup_rehearsal_prefix_paginates_verifies_empty_and_refuses_production(self):
         from scripts.linux_release import r2_objects
+        from scripts.release_storage import s3 as release_s3
 
-        prefix = "release-system-tests/native-repositories-abc123"
-        with patch.object(s3, "request") as request:
-            for bad in ("linux", "updates/stable"):
+        prefix = "release-system-tests/native-repositories-" + "a" * 32
+        with patch.object(release_s3, "request") as request:
+            for bad in ("linux", "updates/stable", "release-system-tests", prefix + "/subdir"):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     r2_objects.cleanup_rehearsal_prefix(bad)
             with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "wrangler"}), self.assertRaises(ValueError):
@@ -333,10 +334,11 @@ class BucketTransportTests(unittest.TestCase):
         ]
         deleted = []
         with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
-                patch.object(s3, "request", side_effect=pages), \
+                patch.object(release_s3, "request", side_effect=pages) as request, \
                 patch.object(r2_objects, "delete_fixture_object", side_effect=deleted.append):
             self.assertEqual(r2_objects.cleanup_rehearsal_prefix(prefix), 2)
         self.assertEqual(deleted, [prefix + "/a", prefix + "/b"])
+        self.assertTrue(all("--no-paginate" in call.args for call in request.call_args_list))
 
         for bad_pages in (
             [{"Contents": [{"Key": "linux/escaped"}], "IsTruncated": False}],
@@ -344,7 +346,7 @@ class BucketTransportTests(unittest.TestCase):
             [{"Contents": [{"Key": prefix + "/a"}], "IsTruncated": False}, {"Contents": [{"Key": prefix + "/a"}]}],
         ):
             with self.subTest(bad_pages=bad_pages), patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
-                    patch.object(s3, "request", side_effect=bad_pages), \
+                    patch.object(release_s3, "request", side_effect=bad_pages), \
                     patch.object(r2_objects, "delete_fixture_object"), self.assertRaises(ValueError):
                 r2_objects.cleanup_rehearsal_prefix(prefix)
 

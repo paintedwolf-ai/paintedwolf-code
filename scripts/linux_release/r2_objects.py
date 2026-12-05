@@ -62,32 +62,42 @@ def delete_fixture_object(key: str):
 
 def cleanup_rehearsal_prefix(storage_prefix: str) -> int:
     """Delete every object under a run-owned release-system-tests/ prefix and verify emptiness."""
-    prefix(storage_prefix, True)
+    if not re.fullmatch(r"release-system-tests/(native|pacman)-repositories-[a-f0-9]{32}", storage_prefix):
+        raise ValueError("rehearsal cleanup requires a run-owned repository prefix")
     if os.environ.get("RELEASE_R2_TRANSPORT") != "s3":
         raise ValueError("rehearsal prefix cleanup requires S3 transport")
     from scripts.release_storage.s3 import request
     scope = storage_prefix + "/"
-    deleted, token, seen_tokens = 0, None, set()
-    while True:
-        args = ["list-objects-v2", "--prefix", scope]
-        if token is not None:
-            args += ["--continuation-token", token]
+    listing = ("list-objects-v2", "--prefix", scope, "--max-keys", "1000", "--no-paginate")
+    keys, token, seen_tokens = set(), None, set()
+    for _ in range(64):
+        args = (*listing, "--continuation-token", token) if token is not None else listing
         response = request(*args)
-        for item in response.get("Contents") or []:
+        rows = response.get("Contents", []) if isinstance(response, dict) else None
+        truncated = response.get("IsTruncated", False) if isinstance(response, dict) else None
+        if not isinstance(rows, list) or len(rows) > 1000 or type(truncated) is not bool:
+            raise ValueError("rehearsal cleanup listing returned an invalid page")
+        for item in rows:
             key = item.get("Key") if isinstance(item, dict) else None
             if not isinstance(key, str) or not key.startswith(scope):
                 raise ValueError("rehearsal cleanup listing returned a key outside the run-owned prefix")
-            delete_fixture_object(key)
-            deleted += 1
-        if not response.get("IsTruncated"):
+            prefix(key, True)
+            keys.add(key)
+        if not truncated:
             break
         token = response.get("NextContinuationToken")
         if not isinstance(token, str) or not token or token in seen_tokens:
             raise ValueError("rehearsal cleanup listing returned an invalid continuation token")
         seen_tokens.add(token)
-    if request("list-objects-v2", "--prefix", scope).get("Contents"):
-        raise ValueError("rehearsal prefix cleanup left objects behind")
-    return deleted
+    else:
+        raise ValueError("rehearsal cleanup listing exceeds its page bound")
+    for key in sorted(keys):
+        delete_fixture_object(key)
+    remaining = request(*listing)
+    if (not isinstance(remaining, dict) or remaining.get("Contents", []) != []
+            or remaining.get("IsTruncated", False) is not False):
+        raise ValueError("rehearsal prefix cleanup could not verify emptiness")
+    return len(keys)
 
 
 def tamper_fixture_object(key: str, source: Path, destination: Path):
