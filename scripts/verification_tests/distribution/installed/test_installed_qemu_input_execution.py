@@ -114,8 +114,20 @@ class QemuInputTests(unittest.TestCase):
 
 @unittest.skipUnless(platform.system() == 'Linux', 'actual Linux peer credentials and proc identity required')
 class QemuSocketTests(unittest.TestCase):
+    def test_ancestors_rejects_group_writable_non_sticky_parent(self):
+        with tempfile.TemporaryDirectory(dir='/tmp', prefix='pw-qemu-unsafe-') as directory:
+            unsafe_parent = Path(directory).resolve() / 'group-writable'
+            unsafe_parent.mkdir(mode=0o775)
+            os.chmod(unsafe_parent, 0o775)
+            child = unsafe_parent / 'private'
+            child.mkdir(mode=0o700)
+            with self.assertRaisesRegex(ValueError, 'unsafe physical ancestor'):
+                qemu.ancestors(child / 'qmp.sock', {0, os.getuid()})
+
     def test_actual_peer_connection_binds_process_socket_and_exact_qmp_ack(self):
-        with tempfile.TemporaryDirectory() as directory:
+        # Create the socket directory under root-owned sticky /tmp rather than an inherited
+        # runner TMPDIR whose cache parent may be group-writable (0775).
+        with tempfile.TemporaryDirectory(dir='/tmp', prefix='pw-qemu-sock-') as directory:
             root = Path(directory).resolve()
             endpoint, lease_path = root / 'qmp.sock', root / 'lease'
             server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
