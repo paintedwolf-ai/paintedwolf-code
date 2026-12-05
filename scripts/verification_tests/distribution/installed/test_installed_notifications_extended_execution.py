@@ -284,7 +284,8 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         self.assertEqual(res["status"], "unverified")
 
     def test_installed_app_isolated_dbus_session_bus_address_validation(self):
-        with tempfile.TemporaryDirectory(prefix="pw-dbus-app-") as tmp:
+        # Keep the AF_UNIX socket path short even when TMPDIR is deeply nested.
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="pw-dbus-app-") as tmp:
             root = Path(tmp)
             fake_home = root / "home"
             fake_home.mkdir()
