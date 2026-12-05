@@ -112,6 +112,7 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
         action_ok: bool = True,
         has_menu_control: bool = True,
         xdotool_path: str | None = "/usr/bin/xdotool",
+        session_locked: bool = False,
     ) -> tuple[dict, dict]:
         state = {"open": False, "escape_calls": 0}
 
@@ -146,6 +147,8 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
                 mock.patch.object(dmn, "session_environment", return_value={"DISPLAY": ":99"}),
                 mock.patch.object(dmn, "DesktopUI", side_effect=lambda a: _FakeDesktopUI(a, get_nodes)),
                 mock.patch.object(dmn, "_send_window_key", side_effect=fake_send_key),
+                mock.patch.object(dmn, "_active_x11_window_id", return_value="0x555"),
+                mock.patch.object(dmn, "_is_session_locked", return_value=session_locked),
                 mock.patch.object(dmn.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
                 mock.patch.object(dmn.time, "sleep", return_value=None),
             ):
@@ -263,3 +266,47 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
                     out = desktop.execute(BINDING, cap, case, Path(tmp))
                 self.assertEqual(out, sentinel)
                 m.assert_called_once()
+
+    def test_app_menu_locked_session_returns_unverified_and_helpers_cover_lock_probes(self):
+        res, obs = self._run_menu(app=_FakeApp(), menu_dismisses=False, session_locked=True)
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(obs["reason"], "desktop-session-locked-blocks-x11-keyboard-delivery")
+        self.assertIs(obs["session_locked"], True)
+        self.assertEqual(obs["active_window_id_after_escape"], "0x555")
+
+        # _active_x11_window_id success and failure
+        with mock.patch.object(
+            dmn.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"18874383\n")
+        ):
+            self.assertEqual(dmn._active_x11_window_id({"DISPLAY": ":0"}, "/usr/bin/xdotool"), "18874383")
+        with mock.patch.object(
+            dmn.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout=b"")
+        ):
+            self.assertIsNone(dmn._active_x11_window_id({"DISPLAY": ":0"}, "/usr/bin/xdotool"))
+
+        # _is_session_locked via loginctl LockedHint=yes
+        with (
+            mock.patch.object(dmn.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(
+                dmn.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"yes\n")
+            ),
+        ):
+            self.assertTrue(dmn._is_session_locked({}, {"id": "3"}))
+
+        # _is_session_locked via gdbus org.gnome.ScreenSaver.GetActive (true,)
+        with (
+            mock.patch.object(dmn.shutil, "which", side_effect=lambda name: "/usr/bin/gdbus" if name == "gdbus" else None),
+            mock.patch.object(
+                dmn.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"(true,)\n")
+            ),
+        ):
+            self.assertTrue(dmn._is_session_locked({}, {}))
+
+        # _is_session_locked returns False when unlocked
+        with (
+            mock.patch.object(dmn.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(
+                dmn.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"no\n")
+            ),
+        ):
+            self.assertFalse(dmn._is_session_locked({}, {"id": "3"}))
