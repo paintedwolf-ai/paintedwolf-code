@@ -132,6 +132,15 @@ def tree_digest(directory: Path) -> str:
     return digest.hexdigest()
 
 
+def pinned_cache_available() -> bool:
+    try:
+        pin = json.loads(PROVENANCE.read_text(encoding="utf-8"))
+        return (VENDOR.is_dir() and isinstance(pin, dict) and pin.get("source") == UPSTREAM
+                and pin.get("coverage") == "complete" and pin.get("tree_sha256") == tree_digest(VENDOR))
+    except (OSError, ValueError):
+        return False
+
+
 def write_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8")
@@ -151,8 +160,9 @@ def refresh() -> int:
     upstream_modified = {v["id"]: v.get("modified", "") for v in vulns if v.get("id")}
     entries: dict[str, dict] = {}
     to_fetch: list[str] = []
+    reuse_cache = pinned_cache_available()
     for ident in ids:
-        reused_entry = cached_entry(ident, upstream_modified.get(ident, ""))
+        reused_entry = cached_entry(ident, upstream_modified.get(ident, "")) if reuse_cache else None
         if reused_entry is not None:
             entries[ident] = reused_entry
         else:

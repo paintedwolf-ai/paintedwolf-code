@@ -496,6 +496,8 @@ class AdmissionTests(unittest.TestCase):
             (db / 'ID/GO-2026-0001.json').write_text(json.dumps(unchanged))
             (db / 'ID/GO-2026-0002.json').write_text(json.dumps(stale))
             pin = root / 'pin.json'
+            pin.write_text(json.dumps({'source': module.UPSTREAM, 'coverage': 'complete',
+                                       'tree_sha256': module.tree_digest(db)}))
 
             fetched: list[str] = []
             responses = {
@@ -507,6 +509,7 @@ class AdmissionTests(unittest.TestCase):
                     {'id': 'GO-2026-0002', 'modified': '2026-11-15T00:00:00Z'},
                     {'id': 'GO-2026-0003', 'modified': '2026-11-20T00:00:00Z'},
                 ],
+                'ID/GO-2026-0001': unchanged,
                 'ID/GO-2026-0002': {'id': 'GO-2026-0002', 'modified': '2026-11-15T00:00:00Z', 'summary': 'updated'},
                 'ID/GO-2026-0003': {'id': 'GO-2026-0003', 'modified': '2026-11-20T00:00:00Z', 'summary': 'new'},
             }
@@ -525,3 +528,14 @@ class AdmissionTests(unittest.TestCase):
             self.assertIn('ID/GO-2026-0003', fetched)
             self.assertEqual(json.loads((db / 'ID/GO-2026-0002.json').read_text())['summary'], 'updated')
             self.assertEqual(json.loads((db / 'ID/GO-2026-0003.json').read_text())['summary'], 'new')
+
+            kept = db / 'ID/GO-2026-0001.json'
+            kept.write_text(json.dumps({**unchanged, 'summary': 'edited locally'}))
+            fetched.clear()
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=fake_fetch):
+                self.assertEqual(module.refresh(), 0)
+                self.assertEqual(module.check(), 0)
+
+            self.assertIn('ID/GO-2026-0001', fetched)
+            self.assertEqual(json.loads(kept.read_text()), unchanged)
