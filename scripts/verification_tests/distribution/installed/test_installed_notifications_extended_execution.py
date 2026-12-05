@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import socket
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from linux_release.installed_cases import desktop, desktop_notifications_extended as ne
+from linux_release.installed_cases import app as app_mod, desktop, desktop_notifications_extended as ne
 from linux_release.installed_cases.records import CaseUnavailable
 
 BINDING = {
@@ -281,3 +282,61 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             res = ne.execute_extended_notification_case(BINDING, "notifications", "unknown", Path(tmp))
         self.assertEqual(res["status"], "unverified")
+
+    def test_installed_app_isolated_dbus_session_bus_address_validation(self):
+        with tempfile.TemporaryDirectory(prefix="pw-dbus-app-") as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            fake_home.mkdir()
+            launcher_path = root / "pw-launch"
+            launcher_path.write_text("#!/bin/sh\n", encoding="utf-8")
+            launcher_identity = {"sha256": "0" * 64, "bytes": 10, "mode": 0o755, "device": 1, "inode": 1}
+            binding = {**BINDING, "launcher": {"path": str(launcher_path), **launcher_identity}}
+
+            class _StopAtPopen(RuntimeError):
+                def __init__(self, env: dict):
+                    super().__init__("captured")
+                    self.env = env
+
+            def run_launch(bus_addr: str):
+                inst = app_mod.InstalledApp(binding, dbus_session_bus_address=bus_addr)
+                with (
+                    mock.patch.object(app_mod, "require_owned_guest", return_value=None),
+                    mock.patch.object(app_mod, "graphical_session", return_value={"display": ":99"}),
+                    mock.patch.object(app_mod, "session_environment", return_value={"DISPLAY": ":99"}),
+                    mock.patch.object(app_mod.Path, "home", return_value=fake_home),
+                    mock.patch.object(
+                        app_mod,
+                        "file_identity",
+                        return_value={"header": b"", **launcher_identity},
+                    ),
+                    mock.patch.object(
+                        app_mod.subprocess,
+                        "Popen",
+                        side_effect=lambda *a, **kw: (_ for _ in ()).throw(_StopAtPopen(kw["env"])),
+                    ),
+                ):
+                    inst.launch()
+
+            # 1. Invalid scheme -> ValueError
+            with self.assertRaisesRegex(ValueError, "unix:path="):
+                run_launch("tcp:host=127.0.0.1,port=1234")
+
+            # 2. Nonexistent socket path -> FileNotFoundError
+            with self.assertRaises(FileNotFoundError):
+                run_launch(f"unix:path={root / 'missing.sock'}")
+
+            # 3. Regular file (not a socket) -> CaseUnavailable
+            not_a_sock = root / "regular.file"
+            not_a_sock.write_text("not-a-socket", encoding="utf-8")
+            with self.assertRaisesRegex(CaseUnavailable, "isolated session bus socket is unavailable"):
+                run_launch(f"unix:path={not_a_sock}")
+
+            # 4. Valid user-owned Unix domain socket -> injects DBUS_SESSION_BUS_ADDRESS into env
+            sock_path = root / "bus.sock"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
+                srv.bind(str(sock_path))
+                expected_addr = f"unix:path={sock_path}"
+                with self.assertRaises(_StopAtPopen) as captured:
+                    run_launch(expected_addr)
+            self.assertEqual(captured.exception.env["DBUS_SESSION_BUS_ADDRESS"], expected_addr)
