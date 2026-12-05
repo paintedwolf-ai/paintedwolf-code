@@ -53,10 +53,133 @@ def add_keyless_provider(app, fixture) -> dict:
     raise ValueError('normal provider form did not create the selected installed API identity')
 
 
+def chat_and_workflow(binding: dict) -> tuple[str, dict, dict]:
+    """Run a deterministic ProviderFixture tool workflow through InstalledApp + ToolTurn."""
+    import tempfile
+    from .workflow import ToolTurn, wait_settled
+    app = InstalledApp(binding)
+    with tempfile.TemporaryDirectory(prefix='pw-chat-workflow-') as directory:
+        with ProviderFixture([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}]) as provider:
+            try:
+                with app:
+                    window = interactive_window(app)
+                    if app.observations.get('private_api_available') is False:
+                        return 'unverified', {
+                            'reason': 'chat-workflow-requires-private-api-or-atspi-turn-adapter',
+                            'interactive_window': window,
+                        }, app.streams()
+                    with ToolTurn(app, provider, Path(directory)) as turn:
+                        turn.submit()
+                        results = turn.wait(timeout=60)
+                        wait_settled(app, turn.session_id)
+                    passed = bool(results) and all(row.get('outcome') == 'completed' for row in results)
+                    return ('passed' if passed else 'failed', {
+                        'interactive_window': window,
+                        'turn': turn.observations,
+                        'provider_requests': provider.observations,
+                    }, app.streams())
+            finally:
+                app.stop()
+
+
+def approvals_and_mcp(binding: dict) -> tuple[str, dict, dict]:
+    """Verify InstalledApp health and fail closed when disposable MCP server fixture is absent."""
+    app = InstalledApp(binding)
+    try:
+        with app:
+            window = interactive_window(app)
+            health = app.request('GET', '/health')
+            if health.get('status') != 200:
+                return 'failed', {
+                    'reason': 'installed-app-health-failed',
+                    'interactive_window': window,
+                    'health_status': health.get('status'),
+                }, app.streams()
+            return 'unverified', {
+                'reason': 'disposable-mcp-server-and-approval-fixture-required',
+                'interactive_window': window,
+                'health_status': health.get('status'),
+            }, app.streams()
+    finally:
+        app.stop()
+
+
+def restart_and_reconnect(binding: dict) -> tuple[str, dict, dict]:
+    """Verify process restart + session continuity across two InstalledApp lifecycles."""
+    import tempfile
+    from .workflow import ToolTurn, wait_settled
+    app1 = InstalledApp(binding)
+    session_id = None
+    with tempfile.TemporaryDirectory(prefix='pw-restart-reconnect-') as directory:
+        with ProviderFixture([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}]) as provider:
+            try:
+                with app1:
+                    w1 = interactive_window(app1)
+                    h1 = app1.request('GET', '/health')
+                    rev1 = (h1.get('body') or {}).get('store_revision')
+                    pid1 = (app1.observations.get('engine_identity') or {}).get('pid')
+                    if app1.observations.get('private_api_available') is not False:
+                        with ToolTurn(app1, provider, Path(directory)) as turn:
+                            session_id = turn.session_id
+                            turn.submit()
+                            turn.wait(timeout=60)
+                            wait_settled(app1, session_id)
+                    streams1 = app1.streams()
+            finally:
+                app1.stop()
+    app2 = InstalledApp(binding)
+    session_retained = False
+    try:
+        with app2:
+            w2 = interactive_window(app2)
+            h2 = app2.request('GET', '/health')
+            rev2 = (h2.get('body') or {}).get('store_revision')
+            pid2 = (app2.observations.get('engine_identity') or {}).get('pid')
+            if session_id is not None and app2.observations.get('private_api_available') is not False:
+                res = accepted(app2, 'GET', '/v1/sessions/' + session_id, None, {200})
+                session_retained = res.get('id') == session_id
+            streams2 = app2.streams()
+    finally:
+        app2.stop()
+    process_restarted = (
+        h1.get('status') == 200 and h2.get('status') == 200
+        and isinstance(rev1, int) and isinstance(rev2, int) and rev2 >= rev1
+        and pid1 != pid2
+        and isinstance(w1, dict) and w1.get('visible') is True
+        and isinstance(w2, dict) and w2.get('visible') is True
+    )
+    observations = {
+        'first_launch': {'health_status': h1.get('status'), 'store_revision': rev1, 'engine_pid': pid1},
+        'second_launch': {'health_status': h2.get('status'), 'store_revision': rev2, 'engine_pid': pid2},
+        'process_restarted': process_restarted,
+        'pre_restart_session_id': session_id,
+        'pre_restart_session_retained': session_retained,
+    }
+    streams = {**{'first-' + k: v for k, v in streams1.items()}, **{'second-' + k: v for k, v in streams2.items()}}
+    if not process_restarted:
+        return 'failed', observations, streams
+    if session_id is None:
+        observations['reason'] = 'pre-restart-conversation-continuity-unverified'
+        return 'unverified', observations, streams
+    return ('passed' if session_retained else 'failed', observations, streams)
+
+
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if binding.get('case_inputs', {}).get('desktop', {}) not in ({}, {'format_version': 1}):
         raise ValueError('conversation driver refuses arbitrary fixture and command inputs')
-    if capability != 'conversation' or case != 'provider-onboarding':
+    if capability != 'conversation':
+        return retain(binding, capability, case, root, 'unverified',
+                      {'reason': 'remaining-native-conversation-interaction-required'})
+    if case == 'chat-and-workflow':
+        status, observations, streams = chat_and_workflow(binding)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if case == 'approvals-and-mcp':
+        status, observations, streams = approvals_and_mcp(binding)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if case == 'restart-and-reconnect':
+        status, observations, streams = restart_and_reconnect(binding)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if case != 'provider-onboarding':
         return retain(binding, capability, case, root, 'unverified',
                       {'reason': 'remaining-native-conversation-interaction-required'})
     app = InstalledApp(binding)

@@ -22,10 +22,23 @@ from .kernel import private_shared_memory, restricted_namespaces, helper_boundar
 from .process import run
 from .terminal import terminal_interaction
 from .browser import browser_sandbox
+from .browser_capture import capture_and_download
 from .browser_network import denied_local_services, allowed_local_server
 from .products import require_owned_guest
 from .records import CaseUnavailable, CaseFailed, retain
 from .security_boundary import filesystem_egress
+from .security_session import (
+    initial_lock_state,
+    lock_during_presence,
+    provider_loss_and_reconnect,
+    suspend_and_resume,
+)
+from .security_vault import (
+    presence_cancel_and_expiry,
+    reinstall_with_healthy_credentials,
+    service_and_password_onboarding,
+    service_unavailable_retry,
+)
 
 SOCKET = Path('/run/painted-wolf-code/vault-identity.sock')
 UNIT = 'paintedwolf-vault-identity.service'
@@ -210,6 +223,7 @@ def wrong_launcher_memory(binding: dict) -> tuple[str, dict, dict]:
 PROBES = {('browser', 'denied-local-services'): denied_local_services,
           ('browser', 'allowed-local-server'): allowed_local_server,
           ('browser', 'browser-sandbox-composition'): browser_sandbox,
+          ('browser', 'capture-and-download'): capture_and_download,
           ('processes', 'terminal-interaction'): terminal_interaction,
           ('processes', 'host-execution-lifetime'): host_execution_lifetime,
           ('processes', 'background-cancel'): background_cancel,
@@ -220,7 +234,15 @@ PROBES = {('browser', 'denied-local-services'): denied_local_services,
           ('confinement', 'helper-boundary-and-descendants'): helper_boundary,
           ('confinement', 'filesystem-and-egress-denial'): filesystem_egress,
           ('session', 'inhibitor-lifetime'): inhibitor_lifetime,
-          ('vault', 'wrong-launcher-and-memory'): wrong_launcher_memory}
+          ('session', 'initial-lock-state'): initial_lock_state,
+          ('session', 'lock-during-presence'): lock_during_presence,
+          ('session', 'suspend-and-resume'): suspend_and_resume,
+          ('session', 'provider-loss-and-reconnect'): provider_loss_and_reconnect,
+          ('vault', 'wrong-launcher-and-memory'): wrong_launcher_memory,
+          ('vault', 'service-and-password-onboarding'): service_and_password_onboarding,
+          ('vault', 'presence-cancel-and-expiry'): presence_cancel_and_expiry,
+          ('vault', 'service-unavailable-retry'): service_unavailable_retry,
+          ('vault', 'reinstall-with-healthy-credentials'): reinstall_with_healthy_credentials}
 
 
 def execute(binding: dict, capability: str, case: str, evidence_root: Path) -> dict:
