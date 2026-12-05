@@ -65,6 +65,7 @@ type WorkerSeed struct {
 	CommandExternalHidden    bool
 	ApprovalPosture          gate.Posture
 	TempState                TempState
+	MCPState                 MCPState
 }
 
 var (
@@ -103,7 +104,7 @@ var (
 			LoadingModes:     []LoadingMode{LoadingAllLoaded, LoadingFloorOnly, LoadingPartlyLoaded},
 			ApprovalPostures: gate.AllPostures(),
 			TempStates:       []TempState{TempNone, TempScratchOnly},
-			MCPStates:        []MCPState{MCPMutating, MCPNone, MCPReadOnlyHint},
+			MCPStates:        AllMCPStates(),
 			WorkerBranches:   []WorkerBranchView{BranchIsolatedWorker, BranchLinkedWorktreeGit, BranchMainGit, BranchMainNonGit},
 			WorkerLoadings:   []WorkerLoadingMode{WorkerLoadingAllLoaded, WorkerLoadingPartlyLoaded, WorkerLoadingStickyOnly},
 		}, nil
