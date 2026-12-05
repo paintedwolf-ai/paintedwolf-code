@@ -1,3 +1,4 @@
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { DenNumberInput } from "./DenNumberInput.tsx";
@@ -36,5 +37,40 @@ describe("DenNumberInput", () => {
     fireEvent.input(input, { target: { value: "" } });
     expect(onNumber.mock.calls).toEqual([[12.5], [null]]);
     expect(onInput).toHaveBeenCalledTimes(3);
+  });
+
+  it("preserves focused decimal drafts across reactive updates and reconciles on blur", () => {
+    const [value, setValue] = createSignal(5);
+    const onBlur = vi.fn();
+    render(() => (
+      <DenNumberInput
+        aria-label="Spend ceiling"
+        step="0.01"
+        value={value()}
+        onNumber={(next) => { if (next !== null) setValue(next); }}
+        onBlur={onBlur}
+      />
+    ));
+    const input = screen.getByRole("spinbutton", { name: "Spend ceiling" }) as HTMLInputElement;
+    input.focus();
+    fireEvent.input(input, { target: { value: "" } });
+    flush();
+    expect(input.value).toBe("");
+    fireEvent.input(input, { target: { value: "12" } });
+    flush();
+    expect(value()).toBe(12);
+    expect(input.value).toBe("12");
+    // Simulate focused incomplete decimal ("12.") while prop updates.
+    Object.defineProperty(input, "validity", { configurable: true, value: { badInput: true } });
+    setValue(12);
+    flush();
+    expect(input.value).toBe("12");
+    Object.defineProperty(input, "validity", { configurable: true, value: { badInput: false } });
+    fireEvent.input(input, { target: { value: "12.5" } });
+    flush();
+    expect(value()).toBe(12.5);
+    fireEvent.blur(input);
+    expect(onBlur).toHaveBeenCalledOnce();
+    expect(input.value).toBe("12.5");
   });
 });
