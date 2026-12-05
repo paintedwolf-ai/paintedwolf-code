@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	expectedNativeEngineTag    = "pw-cpython-wasi-engine-v0.6.0"
-	expectedNativeEngineCommit = "9a3e544bc6ecd69bae8acebb0b42dbc8de774cc8"
+	expectedNativeEngineTag    = "pw-cpython-wasi-engine-v0.6.1"
+	expectedNativeEngineCommit = "6a55cbd00d0b5137e64046b1fe7b40093819f818"
 	expectedNativeEngineABI    = uint32(1)
 )
 
