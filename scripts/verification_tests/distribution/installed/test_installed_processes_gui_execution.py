@@ -93,7 +93,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             clock = {"t": 0.0}
 
             def fast_mono():
-                clock["t"] += 10.0
+                clock["t"] += 5.0
                 return clock["t"]
 
             with (
@@ -138,7 +138,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             clock = {"t": 0.0}
 
             def fast_mono():
-                clock["t"] += 10.0
+                clock["t"] += 5.0
                 return clock["t"]
 
             with (
@@ -193,7 +193,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             clock = {"t": 0.0}
 
             def fast_mono():
-                clock["t"] += 10.0
+                clock["t"] += 5.0
                 return clock["t"]
 
             with (
@@ -247,7 +247,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             clock = {"t": 0.0}
 
             def fast_mono():
-                clock["t"] += 10.0
+                clock["t"] += 5.0
                 return clock["t"]
 
             with (
