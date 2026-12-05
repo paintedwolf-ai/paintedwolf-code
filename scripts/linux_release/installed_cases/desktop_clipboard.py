@@ -13,8 +13,10 @@ from .app import InstalledApp, session_environment
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .records import CaseFailed, CaseUnavailable, retain
 
+_ONBOARDING_LAYOUT_LABELS = ("Files and chat", "Chat only")
 _ONBOARDING_SKIP_LABELS = (
     "Skip",
+    "Skip for now",
     "Continue without a local model",
     "Continue without configuring a model",
 )
@@ -165,23 +167,51 @@ def _send_paste_keystroke(
     return target_wid
 
 
+def _invoke_named_control(ui: DesktopUI, labels: tuple[str, ...], timeout: float = 2.0) -> str | None:
+    deadline = time.monotonic() + timeout
+    try:
+        for _, window in ui.windows(deadline):
+            for node in ui.descendants(window, deadline):
+                if not ui.visible(node):
+                    continue
+                name = (node.name or "").strip()
+                if not name:
+                    continue
+                for label in labels:
+                    if name == label or name.startswith(label):
+                        try:
+                            action = node.queryAction()
+                            if action.nActions > 0 and action.doAction(0) is True:
+                                return label
+                        except Exception:
+                            pass
+                        try:
+                            ui.click(label)
+                            return label
+                        except CaseUnavailable:
+                            continue
+    except Exception:
+        return None
+    return None
+
+
 def _dismiss_onboarding_if_present(ui: DesktopUI) -> list[str]:
     clicked: list[str] = []
-    button_role = int(ui.api.ROLE_PUSH_BUTTON)
-    for label in _ONBOARDING_SKIP_LABELS:
-        try:
-            ui.click(button_role, label)
-            clicked.append(label)
-            break
-        except CaseUnavailable:
-            continue
-    if clicked:
-        for label in _ONBOARDING_ADVANCE_LABELS:
-            try:
-                ui.click(button_role, label)
-                clicked.append(label)
-            except CaseUnavailable:
-                continue
+    # Step 1/2: "How do you want to work?" layout choice -> Continue
+    layout = _invoke_named_control(ui, _ONBOARDING_LAYOUT_LABELS, timeout=2.0)
+    if layout:
+        clicked.append(layout)
+        time.sleep(0.3)
+        cont = _invoke_named_control(ui, ("Continue",), timeout=3.0)
+        if cont:
+            clicked.append(cont)
+            time.sleep(0.5)
+    # Step 2/2: Model / local-model skip or Get started
+    for step_labels in (_ONBOARDING_SKIP_LABELS, _ONBOARDING_ADVANCE_LABELS):
+        chosen = _invoke_named_control(ui, step_labels, timeout=2.0)
+        if chosen:
+            clicked.append(chosen)
+            time.sleep(0.4)
     return clicked
 
 
