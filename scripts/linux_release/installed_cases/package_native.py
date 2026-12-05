@@ -89,9 +89,13 @@ def current_package(binding: dict) -> Path:
     return path
 
 
-def operations(family: str, package: Path, owner: str) -> tuple[list[str], list[str]]:
+def validate_owner(owner: str) -> None:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+._-]*", owner):
         raise ValueError("native package ownership has an invalid name")
+
+
+def operations(family: str, package: Path, owner: str) -> tuple[list[str], list[str]]:
+    validate_owner(owner)
     commands = {
         "deb": (["dpkg", "--remove", owner], ["dpkg", "--install", str(package)]),
         "rpm": (["rpm", "--erase", owner], ["rpm", "--install", str(package)]),
@@ -100,6 +104,20 @@ def operations(family: str, package: Path, owner: str) -> tuple[list[str], list[
     if family not in commands:
         raise CaseUnavailable("native package manager is not selected")
     return tuple(["sudo", "-n", *arguments] for arguments in commands[family])
+
+
+def purge_operation(family: str, owner: str) -> list[str] | None:
+    validate_owner(owner)
+    if family == "deb":
+        return ["sudo", "-n", "dpkg", "--purge", owner]
+    return None
+
+
+def conffiles_command(family: str, owner: str) -> list[str] | None:
+    validate_owner(owner)
+    if family == "deb":
+        return ["dpkg-query", "-W", "-f=${Conffiles}\n", owner]
+    return None
 
 
 def owner_commands(family: str, package: Path, launcher: str) -> tuple[list[str], list[str]]:
