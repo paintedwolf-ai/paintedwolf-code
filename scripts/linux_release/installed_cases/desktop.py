@@ -110,6 +110,9 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return desktop_a11y.execute(binding, capability, case, root)
     if (capability, case) == ("clipboard", "text-and-image-clipboard"):
         return execute_text_and_image_clipboard(binding, root)
+    if (capability, case) in {("external-files", "unicode-and-uri-paths"), ("recovery", "credential-preservation")}:
+        from . import desktop_unicode_recovery
+        return desktop_unicode_recovery.execute(binding, capability, case, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
         return retain(binding, capability, case, root, "unverified",
                       {"reason": "native-desktop-interaction-driver-required"})
