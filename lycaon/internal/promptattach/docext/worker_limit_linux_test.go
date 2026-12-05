@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // The limit binds memory the worker uses, so a runaway parse fails rather than
@@ -44,5 +46,33 @@ func TestParseProcStatusVmDataAndEffectiveLimit(t *testing.T) {
 	}
 	if got := effectiveWorkerDataLimit(math.MaxUint64-10, 100); got != math.MaxUint64 {
 		t.Fatalf("effectiveWorkerDataLimit overflow = %d, want MaxUint64", got)
+	}
+}
+
+func TestWorkerMemoryLimitPreservesInheritedSoftLimit(t *testing.T) {
+	if os.Getenv("DOCEXT_INHERITED_LIMIT_HELPER") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestWorkerMemoryLimitPreservesInheritedSoftLimit$")
+		cmd.Env = append(os.Environ(), "DOCEXT_INHERITED_LIMIT_HELPER=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("worker limit fixture failed: %v\n%s", err, output)
+		}
+		return
+	}
+
+	var inherited unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_DATA, &inherited); err != nil {
+		t.Fatal(err)
+	}
+	inherited.Cur = min(inherited.Cur, effectiveWorkerDataLimit(currentProcessDataBytes(), 32<<20))
+	if err := unix.Setrlimit(unix.RLIMIT_DATA, &inherited); err != nil {
+		t.Fatal(err)
+	}
+	applyWorkerMemoryLimit(512 << 20)
+	var applied unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_DATA, &applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied.Cur != inherited.Cur || applied.Max != inherited.Cur {
+		t.Fatalf("worker limit = %+v, want both limits at %d", applied, inherited.Cur)
 	}
 }

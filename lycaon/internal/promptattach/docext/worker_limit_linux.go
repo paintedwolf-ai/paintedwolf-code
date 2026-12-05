@@ -24,6 +24,10 @@ func applyWorkerMemoryLimit(limit int64) {
 		return
 	}
 	value := effectiveWorkerDataLimit(currentProcessDataBytes(), uint64(limit))
+	var inherited unix.Rlimit
+	if unix.Getrlimit(unix.RLIMIT_DATA, &inherited) == nil {
+		value = min(value, inherited.Cur)
+	}
 	_ = unix.Setrlimit(unix.RLIMIT_DATA, &unix.Rlimit{Cur: value, Max: value})
 }
 
