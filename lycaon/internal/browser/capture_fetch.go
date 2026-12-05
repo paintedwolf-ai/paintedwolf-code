@@ -136,6 +136,17 @@ func (m *CaptureFetch) SetLoopbackPolicy(policy LoopbackPolicy) {
 	m.mu.Unlock()
 }
 
+// LoopbackPolicy returns the currently active loopback port policy.
+func (m *CaptureFetch) LoopbackPolicy() LoopbackPolicy {
+	if m == nil {
+		return LoopbackPolicy{}
+	}
+	m.mu.RLock()
+	policy := m.loopback
+	m.mu.RUnlock()
+	return policy
+}
+
 func (m *CaptureFetch) allowsLoopback(u *url.URL) bool {
 	if m == nil {
 		return true
@@ -146,9 +157,22 @@ func (m *CaptureFetch) allowsLoopback(u *url.URL) bool {
 	return policy.AllowsURL(u)
 }
 
+func (m *CaptureFetch) loopbackEnforced() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	enforced := m.loopback.Enforced
+	m.mu.RUnlock()
+	return enforced
+}
+
 func (m *CaptureFetch) decide(method, rawURL string) fetchAnswer {
 	reqURL, err := url.Parse(rawURL)
 	if err != nil {
+		if m.loopbackEnforced() {
+			return fetchAnswer{fail: proto.NetworkErrorReasonBlockedByClient}
+		}
 		return fetchAnswer{pass: true}
 	}
 	if !httpURLScheme(reqURL.Scheme) {

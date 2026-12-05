@@ -19,6 +19,10 @@ var pageContexts sync.Map // proto.TargetTargetID -> proto.BrowserBrowserContext
 // createPage opens a target in a browser context of its own, so its cookies, storage, and
 // cache are shared with no other page. Setup is bounded; the page lives until teardown.
 func createPage(ctx context.Context, b *rod.Browser) (*rod.Page, error) {
+	return createPageWithProxy(ctx, b, "")
+}
+
+func createPageWithProxy(ctx context.Context, b *rod.Browser, proxyServer string) (*rod.Page, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -28,7 +32,12 @@ func createPage(ctx context.Context, b *rod.Browser) (*rod.Page, error) {
 	stopRequest := context.AfterFunc(ctx, cancel)
 	timer := time.AfterFunc(RasterizeTimeout, cancel)
 	var target *proto.TargetCreateTargetResult
-	browserContext, err := proto.TargetCreateBrowserContext{DisposeOnDetach: true}.Call(b.Context(lifetime))
+	createCtxReq := proto.TargetCreateBrowserContext{DisposeOnDetach: true}
+	if proxyServer != "" {
+		createCtxReq.ProxyServer = proxyServer
+		createCtxReq.ProxyBypassList = "<-loopback>"
+	}
+	browserContext, err := createCtxReq.Call(b.Context(lifetime))
 	if err == nil {
 		target, err = (proto.TargetCreateTarget{URL: "about:blank", BrowserContextID: browserContext.BrowserContextID}).Call(b.Context(lifetime))
 	}

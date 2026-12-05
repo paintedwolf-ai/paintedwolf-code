@@ -1,10 +1,13 @@
 package page
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/browser"
+	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -18,9 +21,16 @@ func TestURLModeRequiresTheLoopbackConnectGrant(t *testing.T) {
 	ungranted := tools.ToolContext{}
 	for _, target := range []string{
 		"http://127.0.0.1:11434/api/tags",
+		"http://127.0.0.2:11434/api/tags",
 		"http://localhost:9200/_search",
+		"http://foo.localhost:9200/_search",
+		"http://SUB.LOCALHOST.:9200/_search",
+		"http://0.0.0.0:9200/_search",
+		"http://[::]:9200/_search",
+		"http://[::ffff:0.0.0.0]:9200/_search",
 		"https://127.0.0.1:8443/",
 		"http://[::1]:3000/",
+		"http://[::ffff:127.0.0.1]:3000/",
 	} {
 		err := requireLoopbackAuthority(target, ungranted)
 		var reject *toolrejection.ToolReject
@@ -91,5 +101,51 @@ func TestLoopbackPolicyMirrorsInvocationGrant(t *testing.T) {
 	})
 	if !unnarrowed.Enforced || !unnarrowed.AllowsURL(siblingURL) {
 		t.Fatalf("unnarrowed loopbackPolicy must allow loopback: %+v", unnarrowed)
+	}
+}
+
+func TestHeldPageActAndSnapshotRefreshLoopbackPolicy(t *testing.T) {
+	t.Parallel()
+	pages := pagesession.NewRegistry()
+	held := &browser.HeldPage{
+		Mount: &browser.CaptureFetch{},
+	}
+	held.SetLoopbackPolicy(browser.NewLoopbackPolicy(true, nil))
+	entry, err := pages.Open(context.Background(), "sess-1", held)
+	if err != nil {
+		t.Fatalf("pages.Open: %v", err)
+	}
+
+	allowedURL, _ := url.Parse("http://127.0.0.1:38875/qualification")
+	siblingURL, _ := url.Parse("http://127.0.0.1:39999/qualification")
+	if !held.LoopbackPolicy().AllowsURL(siblingURL) {
+		t.Fatal("initial unnarrowed policy should allow sibling port before narrowing")
+	}
+
+	// page_act with a narrowed grant must immediately override the broader grant from page_open.
+	act := ActHandler(pages, nil)
+	_, _ = act(context.Background(), map[string]any{
+		"id":      entry.ID,
+		"actions": []any{map[string]any{"kind": "wait", "ms": 1}},
+	}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Local: tools.InvocationLocal{
+			LoopbackConnectGranted: true,
+			LoopbackConnectPorts:   []uint16{38875},
+		},
+	})
+	if !held.LoopbackPolicy().AllowsURL(allowedURL) || held.LoopbackPolicy().AllowsURL(siblingURL) {
+		t.Fatalf("ActHandler did not refresh held page loopback policy: %+v", held.LoopbackPolicy())
+	}
+
+	// page_snapshot with no grant must immediately revoke loopback reach.
+	snap := SnapshotHandler(pages, nil)
+	_, _ = snap(context.Background(), map[string]any{
+		"id": entry.ID,
+	}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+	})
+	if held.LoopbackPolicy().AllowsURL(allowedURL) {
+		t.Fatalf("SnapshotHandler did not refresh held page loopback policy: %+v", held.LoopbackPolicy())
 	}
 }

@@ -97,6 +97,7 @@ func measurePage(ctx context.Context, mp *browser.MeasurePool, pages *pagesessio
 		if err != nil {
 			return browser.MeasureResult{}, err
 		}
+		entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
 		return browser.MeasureHeld(ctx, entry.Held, in.ID, req)
 	}
 	if err := requireCaptureProcess(bg, tctx.Identity.SessionID, in.URL, in.ProcessHandle); err != nil {
