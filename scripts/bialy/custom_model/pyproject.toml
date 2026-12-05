@@ -7,11 +7,10 @@ dependencies = ["torch>=2.13,<3", "transformers>=5.9,<6", "peft>=0.18,<1", "safe
 [tool.uv]
 package = false
 
-# The training host runs NVIDIA driver 580 (CUDA 13.0 capable); pin Linux to
-# the official PyTorch CUDA 12.9 index (torch 2.13.0+cu129, minimum driver 575)
-# to clear GHSA-rrmf-rvhw-rf47 (<= 2.12.1) and lift the setuptools<82 cap while
-# keeping broad 575+/580+ driver compatibility. macOS keeps the PyPI wheel for
-# CPU/MPS fixtures.
+# Linux training workers (rented H200s on driver 615+ and 580-series hosts)
+# take the official PyTorch CUDA 12.9 wheel (torch 2.13.0+cu129, min driver 575)
+# to clear GHSA-rrmf-rvhw-rf47 (<= 2.12.1) and lift the setuptools<82 cap.
+# Non-Linux platforms keep the PyPI wheel for CPU/MPS fixtures.
 [[tool.uv.index]]
 name = "pytorch-cu129"
 url = "https://download.pytorch.org/whl/cu129"
