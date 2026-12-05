@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -25,7 +26,10 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/pongoplain"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
@@ -37,6 +41,9 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -185,9 +192,11 @@ type FuzzCaseReport struct {
 	FailedProperty       string `json:"failed_property,omitempty"`
 }
 
+const fuzzTransitionFamilyCount = 6
+
 func mutateCoordinatorSeed(d *hoststate.SeedDomains, s hoststate.CoordinatorSeed, axisSel, valSel uint8) hoststate.CoordinatorSeed {
 	out := s
-	switch axisSel % 9 {
+	switch axisSel % 12 {
 	case 0:
 		out.SessionMode = d.SessionModes[(slices.Index(d.SessionModes, s.SessionMode)+1+int(valSel))%len(d.SessionModes)]
 	case 1:
@@ -206,6 +215,14 @@ func mutateCoordinatorSeed(d *hoststate.SeedDomains, s hoststate.CoordinatorSeed
 		out.MCPState = d.MCPStates[int(valSel)%len(d.MCPStates)]
 	case 8:
 		out.CommandExternalHidden = !s.CommandExternalHidden
+	case 9:
+		out.WebSearch = !s.WebSearch
+	case 10:
+		out.Vision = !s.Vision
+	case 11:
+		if len(d.WorkflowStates) > 0 {
+			out.WorkflowState = d.WorkflowStates[int(valSel)%len(d.WorkflowStates)]
+		}
 	}
 	return out
 }
@@ -213,7 +230,7 @@ func mutateCoordinatorSeed(d *hoststate.SeedDomains, s hoststate.CoordinatorSeed
 func mutateWorkerSeed(d *hoststate.SeedDomains, s hoststate.WorkerSeed, axisSel, valSel uint8) hoststate.WorkerSeed {
 	out := s
 	ov := d.Overlays[s.OverlayIndex]
-	switch axisSel % 8 {
+	switch axisSel % 12 {
 	case 0:
 		if len(ov.WorkerAgents) > 0 {
 			out.AgentID = ov.WorkerAgents[int(valSel)%len(ov.WorkerAgents)].ID
@@ -234,6 +251,19 @@ func mutateWorkerSeed(d *hoststate.SeedDomains, s hoststate.WorkerSeed, axisSel,
 	case 7:
 		if out.RootCount == 2 {
 			out.SecondaryRootGit = !s.SecondaryRootGit
+		}
+	case 8:
+		out.WebSearch = !s.WebSearch
+	case 9:
+		out.Vision = !s.Vision
+	case 10:
+		out.TempState = d.TempStates[int(valSel)%len(d.TempStates)]
+	case 11:
+		if out.RootCount == 2 {
+			out.RootCount = 1
+			out.SecondaryRootGit = false
+		} else {
+			out.RootCount = 2
 		}
 	}
 	return out
@@ -256,7 +286,7 @@ func executeFuzzRecipientCase(ctx context.Context, env *fuzzWorkerEnv, data []by
 	}
 	isWorker := sc.Worker
 	numChanges := int(sc.Tail.ChangeCount) % 3
-	familyIdx := int(sc.Tail.Family) % 3
+	familyIdx := int(sc.Tail.Family) % fuzzTransitionFamilyCount
 	itemSel := int(sc.Tail.Item)
 	changes := sc.Tail.Changes
 
@@ -427,6 +457,15 @@ func runCoordinatorTwoTurnProperties(
 			return rep, err
 		}
 		return runOARTwoTurnFuzzCheck(ctx, env, bundle, stA.ID, stB.ID, "coordinator", stA.TurnProfile.SurfaceID, stB.TurnProfile.SurfaceID, "coordinator", "coordinator", authA, authB, stA.SessionMode, stB.SessionMode, stA.Posture, stB.Posture, resA, resB, itemSel, rep)
+
+	case 3:
+		return runCoordinatorInjectTwoTurnFuzzCheck(ctx, env, bundle, stA, stB, authA, authB, itemSel, rep)
+
+	case 4:
+		return runCoordinatorKickTwoTurnFuzzCheck(ctx, env, bundle, stA, stB, authA, authB, itemSel, rep)
+
+	case 5:
+		return runCompactionTwoTurnFuzzCheck(ctx, env, bundle, stA.ID, stB.ID, authA, authB, stA.SessionMode, stB.SessionMode, stA.Posture, stB.Posture, false, itemSel, rep)
 	}
 
 	env.confirmedRuns.Add(1)
@@ -507,6 +546,15 @@ func runWorkerTwoTurnProperties(
 			}
 		}
 		return runOARTwoTurnFuzzCheck(ctx, env, bundle, stA.ID, stB.ID, "worker", "", "", stA.ToolProfile, stB.ToolProfile, authA, authB, stA.ParentSessionMode, stB.ParentSessionMode, stA.Posture, stB.Posture, workerNoDelegate(stA.ToolProfile), workerNoDelegate(stB.ToolProfile), itemSel, rep)
+
+	case 3:
+		return runWorkerInjectTwoTurnFuzzCheck(ctx, env, bundle, stA, stB, authA, authB, itemSel, rep)
+
+	case 4:
+		return runWorkerKickTwoTurnFuzzCheck(ctx, env, bundle, stA, stB, authA, authB, itemSel, rep)
+
+	case 5:
+		return runCompactionTwoTurnFuzzCheck(ctx, env, bundle, stA.ID, stB.ID, authA, authB, stA.ParentSessionMode, stB.ParentSessionMode, stA.Posture, stB.Posture, true, itemSel, rep)
 	}
 
 	env.confirmedRuns.Add(1)
@@ -1060,6 +1108,465 @@ func runOARTwoTurnFuzzCheck(
 	}
 	if warmB.outcome != "matched_selected_rule" {
 		rep.OmittedOutcome = true
+	}
+	env.confirmedRuns.Add(1)
+	rep.PropertyExecuted = true
+	return rep, nil
+}
+
+func fuzzRootsForCount(count int) []projectroot.RootRef {
+	switch {
+	case count <= 0:
+		return nil
+	case count == 1:
+		return []projectroot.RootRef{
+			{ID: "r-primary", Label: "primary", Path: "/abs/primary", IsPrimary: true},
+		}
+	default:
+		return []projectroot.RootRef{
+			{ID: "r-primary", Label: "primary", Path: "/abs/primary", IsPrimary: true},
+			{ID: "r-secondary", Label: "client app", Path: "/abs/client-app"},
+		}
+	}
+}
+
+func runCoordinatorInjectTwoTurnFuzzCheck(
+	ctx context.Context,
+	env *fuzzWorkerEnv,
+	bundle fuzzOverlayBundle,
+	stA, stB hoststate.CoordinatorState,
+	authA, authB hoststate.TurnAuthority,
+	itemSel int,
+	rep FuzzCaseReport,
+) (FuzzCaseReport, error) {
+	kinds := []string{"turn-state", "board-orientation", "implement-spawn", "tool-procedures", "source-changes"}
+	kind := kinds[itemSel%len(kinds)]
+	rep.SelectedContribution = "inject:coordinator:" + kind
+
+	renderOne := func(st hoststate.CoordinatorState, auth hoststate.TurnAuthority, cache *hoststate.RenderCache) (string, error) {
+		key := hoststate.RenderCacheKey("fuzz-cinj:"+kind+":"+st.ID, bundle.overlay.Catalog.Revision, nil, map[string]any{
+			"auth":       auth.Digest,
+			"root_count": st.RootCount,
+			"has_git":    st.HasGit || st.HasAnyGitRoot,
+		})
+		text, _, err := cache.RenderOrReuse(key, func() (string, error) {
+			switch kind {
+			case "turn-state":
+				return inject.RenderTurnStateBlock(ctx, bundle.injRender, "sess-fuzz-inj", inject.TurnStateInjectInput{
+					Reader:           auth.Reader,
+					ProgressSnapshot: "- [ ] inspect",
+					VerifyRequired:   st.Posture == api.SessionPostureBuild,
+					Workers: workerroster.Roster{Rows: []workerroster.Row{
+						{Name: "w1", Agent: "implementer", State: workerstate.Working},
+					}}.Vars(),
+				})
+			case "board-orientation":
+				snap := api.BoardSnapshot{Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 12}}
+				return inject.RenderBoardOrientationInject(ctx, bundle.injRender, auth.Reader, "sess-fuzz-inj", snap, packboard.InjectScopeFull, false, true, jobClock)
+			case "implement-spawn":
+				return inject.RenderImplementSpawnInject(ctx, bundle.injRender, "sess-fuzz-inj", st.SpawnAllowlist, spawn.MaxInFlightTaskWorkers, auth.Reader, false)
+			case "tool-procedures":
+				return inject.RenderToolProceduresBlock(ctx, bundle.injRender, "sess-fuzz-inj", auth.Reader)
+			case "source-changes":
+				if st.RootCount == 0 {
+					return "", nil
+				}
+				return inject.RenderSourceChangesBlock(ctx, bundle.injRender, auth.Reader, "sess-fuzz-inj", inject.SourceChangeBrief{
+					Files: []inject.SourceChangeFile{{Path: "a.go", Actor: "user", Op: "modify", At: "14:00 UTC", Effects: 1, WorkingSet: true}},
+				}), nil
+			default:
+				return "", nil
+			}
+		})
+		if err != nil {
+			return "", err
+		}
+		return text, cache.CheckAuthority(key, auth.Digest, func() error { return nil })
+	}
+
+	warmCache := hoststate.NewRenderCache()
+	if _, err := renderOne(stA, authA, warmCache); err != nil {
+		rep.FailedProperty = "inject_coord_turn_a"
+		return rep, err
+	}
+	warmB, err := renderOne(stB, authB, warmCache)
+	if err != nil {
+		rep.FailedProperty = "inject_coord_turn_b_warm"
+		return rep, err
+	}
+	freshB, err := renderOne(stB, authB, hoststate.NewRenderCache())
+	if err != nil {
+		rep.FailedProperty = "inject_coord_turn_b_fresh"
+		return rep, err
+	}
+	if warmB != freshB {
+		rep.FailedProperty = "inject_coord_warm_vs_fresh_parity"
+		return rep, fmt.Errorf("coord inject %s warm vs fresh mismatch on %s", kind, stB.ID)
+	}
+	if strings.TrimSpace(warmB) == "" {
+		rep.OmittedOutcome = true
+	} else {
+		if viols := promptrender.EvaluateClaimsForTest(bundle.stock, "fuzz/cinj/"+kind+" ("+stB.ID+")", warmB, authB, stB.SessionMode, stB.Posture, toolvocabtest.SubjectSelfNow(), false); len(viols) > 0 {
+			rep.FailedProperty = "inject_coord_turn_b_claim_authority"
+			return rep, fmt.Errorf("coord inject %s claim violation on %s: %v", kind, stB.ID, viols[0])
+		}
+	}
+	env.confirmedRuns.Add(1)
+	rep.PropertyExecuted = true
+	return rep, nil
+}
+
+func runWorkerInjectTwoTurnFuzzCheck(
+	ctx context.Context,
+	env *fuzzWorkerEnv,
+	bundle fuzzOverlayBundle,
+	stA, stB hoststate.WorkerState,
+	authA, authB hoststate.TurnAuthority,
+	itemSel int,
+	rep FuzzCaseReport,
+) (FuzzCaseReport, error) {
+	kinds := []string{"worker-board", "worker-leg", "worker-task-assignment", "worker-task-preamble"}
+	kind := kinds[itemSel%len(kinds)]
+	rep.SelectedContribution = "inject:worker:" + kind
+
+	renderOne := func(st hoststate.WorkerState, auth hoststate.TurnAuthority, cache *hoststate.RenderCache) (string, error) {
+		if st.ParentSessionMode == api.SessionModeAsk && st.MutationCapable {
+			return "", nil
+		}
+		key := hoststate.RenderCacheKey("fuzz-winj:"+kind+":"+st.ID, bundle.overlay.Catalog.Revision, nil, map[string]any{
+			"auth":    auth.Digest,
+			"has_git": st.HasGit,
+			"elide":   itemSel%2 == 1,
+		})
+		text, _, err := cache.RenderOrReuse(key, func() (string, error) {
+			mode := api.TaskScopeModeRead
+			if auth.Reader.Held()["command_mutation"] {
+				mode = api.TaskScopeModeWrite
+			}
+			switch kind {
+			case "worker-board":
+				return inject.RenderWorkerBoardInject(ctx, bundle.injRender, auth.Reader, "wsess-fuzz", api.BoardSnapshot{
+					Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 12},
+				}, packboard.InjectScopeFull, true, false, jobClock)
+			case "worker-leg":
+				return inject.RenderWorkerLegInject(ctx, bundle.injRender, auth.Reader, "wsess-fuzz", inject.WorkerLegContext{
+					LegID: "leg-fuzz", AgentType: st.AgentID, WorkflowID: "implement", PhaseID: "execute",
+					LegTools: auth.Offered, Checklist: []string{"Verify slice"},
+				})
+			case "worker-task-assignment":
+				atts := []promptattach.ForwardedAttachment{
+					{Filename: "brief.pdf", MIME: "application/pdf", Path: "prompt-attachments/brief.pdf", SizeBytes: 1024, Kind: promptattach.ForwardedPayload},
+					{Filename: "shot.png", MIME: "image/png", Path: "prompt-attachments/shot.png", SizeBytes: 2048, Kind: promptattach.ForwardedPayload},
+				}
+				if itemSel%2 == 1 {
+					for i := len(atts); i < inject.MaxForwardedAttachments+3; i++ {
+						atts = append(atts, promptattach.ForwardedAttachment{
+							Filename: fmt.Sprintf("extra-%d.txt", i), MIME: "text/plain",
+							Path: fmt.Sprintf("prompt-attachments/extra-%d.txt", i), SizeBytes: 64, Kind: promptattach.ForwardedPayload,
+						})
+					}
+				}
+				return inject.RenderWorkerTaskAssignment(ctx, bundle.injRender, inject.WorkerTaskAssignmentInput{
+					Reader:      auth.Reader,
+					SessionID:   "wsess-fuzz",
+					WorkerName:  "w-fuzz",
+					AgentType:   st.AgentID,
+					HasGit:      st.HasGit,
+					Charter:     api.WorkerTaskCharter{Goal: "Inspect assigned slice", DoneWhen: []string{"Verified"}},
+					Scope:       api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}},
+					Attachments: atts,
+				})
+			case "worker-task-preamble":
+				return worker.RenderWorkerTaskPreamble(ctx, bundle.injRender, auth.Reader, "wsess-fuzz", "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
+			default:
+				return "", nil
+			}
+		})
+		if err != nil {
+			return "", err
+		}
+		return text, cache.CheckAuthority(key, auth.Digest, func() error { return nil })
+	}
+
+	warmCache := hoststate.NewRenderCache()
+	if _, err := renderOne(stA, authA, warmCache); err != nil {
+		rep.FailedProperty = "inject_worker_turn_a"
+		return rep, err
+	}
+	warmB, err := renderOne(stB, authB, warmCache)
+	if err != nil {
+		rep.FailedProperty = "inject_worker_turn_b_warm"
+		return rep, err
+	}
+	freshB, err := renderOne(stB, authB, hoststate.NewRenderCache())
+	if err != nil {
+		rep.FailedProperty = "inject_worker_turn_b_fresh"
+		return rep, err
+	}
+	if warmB != freshB {
+		rep.FailedProperty = "inject_worker_warm_vs_fresh_parity"
+		return rep, fmt.Errorf("worker inject %s warm vs fresh mismatch on %s", kind, stB.ID)
+	}
+	if strings.TrimSpace(warmB) == "" {
+		rep.OmittedOutcome = true
+	} else {
+		if viols := promptrender.EvaluateClaimsForTest(bundle.stock, "fuzz/winj/"+kind+" ("+stB.ID+")", warmB, authB, stB.ParentSessionMode, stB.Posture, toolvocabtest.SubjectSelfNow(), true); len(viols) > 0 {
+			rep.FailedProperty = "inject_worker_turn_b_claim_authority"
+			return rep, fmt.Errorf("worker inject %s claim violation on %s: %v", kind, stB.ID, viols[0])
+		}
+	}
+	env.confirmedRuns.Add(1)
+	rep.PropertyExecuted = true
+	return rep, nil
+}
+
+func runCoordinatorKickTwoTurnFuzzCheck(
+	ctx context.Context,
+	env *fuzzWorkerEnv,
+	bundle fuzzOverlayBundle,
+	stA, stB hoststate.CoordinatorState,
+	authA, authB hoststate.TurnAuthority,
+	itemSel int,
+	rep FuzzCaseReport,
+) (FuzzCaseReport, error) {
+	kicks := []string{"coordinator-roots-changed", "coordinator-posture-changed", "coordinator-root-detach-canceled"}
+	stem := kicks[itemSel%len(kicks)]
+	rep.SelectedContribution = "kick:coordinator:" + stem
+
+	kickData := func(before, after hoststate.CoordinatorState) map[string]any {
+		switch stem {
+		case "coordinator-roots-changed":
+			beforeRoots := fuzzRootsForCount(before.RootCount)
+			afterRoots := fuzzRootsForCount(after.RootCount)
+			change := projectroot.DiffRoots(beforeRoots, afterRoots)
+			if !change.ModelVisible() {
+				afterRoots = append(slices.Clone(afterRoots), projectroot.RootRef{ID: "r-added", Label: "docs", Path: "/abs/docs"})
+				change = projectroot.DiffRoots(beforeRoots, afterRoots)
+			}
+			return prompts.RootsChangedKickData(change, afterRoots, "")
+		case "coordinator-posture-changed":
+			return map[string]any{
+				"command_external_changed": before.CommandExternalHidden != after.CommandExternalHidden,
+			}
+		default:
+			return map[string]any{"label": "primary"}
+		}
+	}
+
+	renderOne := func(before, after hoststate.CoordinatorState, auth hoststate.TurnAuthority, cache *hoststate.RenderCache) (string, error) {
+		data := kickData(before, after)
+		key := hoststate.RenderCacheKey("fuzz-ckick:"+stem+":"+before.ID+"->"+after.ID, bundle.overlay.Catalog.Revision, nil, map[string]any{
+			"auth": auth.Digest,
+			"data": data,
+		})
+		text, _, err := cache.RenderOrReuse(key, func() (string, error) {
+			return bundle.engine.RenderKick(ctx, auth.Reader, stem, data)
+		})
+		if err != nil {
+			return "", err
+		}
+		return text, cache.CheckAuthority(key, auth.Digest, func() error { return nil })
+	}
+
+	warmCache := hoststate.NewRenderCache()
+	if _, err := renderOne(stA, stA, authA, warmCache); err != nil {
+		rep.FailedProperty = "kick_coord_turn_a"
+		return rep, err
+	}
+	warmB, err := renderOne(stA, stB, authB, warmCache)
+	if err != nil {
+		rep.FailedProperty = "kick_coord_turn_b_warm"
+		return rep, err
+	}
+	freshB, err := renderOne(stA, stB, authB, hoststate.NewRenderCache())
+	if err != nil {
+		rep.FailedProperty = "kick_coord_turn_b_fresh"
+		return rep, err
+	}
+	if warmB != freshB {
+		rep.FailedProperty = "kick_coord_warm_vs_fresh_parity"
+		return rep, fmt.Errorf("coord kick %s warm vs fresh mismatch on %s", stem, stB.ID)
+	}
+	if strings.TrimSpace(warmB) == "" {
+		rep.OmittedOutcome = true
+	} else {
+		if viols := promptrender.EvaluateClaimsForTest(bundle.stock, "fuzz/ckick/"+stem+" ("+stB.ID+")", warmB, authB, stB.SessionMode, stB.Posture, toolvocabtest.SubjectSelfNow(), false); len(viols) > 0 {
+			rep.FailedProperty = "kick_coord_turn_b_claim_authority"
+			return rep, fmt.Errorf("coord kick %s claim violation on %s: %v", stem, stB.ID, viols[0])
+		}
+	}
+	env.confirmedRuns.Add(1)
+	rep.PropertyExecuted = true
+	return rep, nil
+}
+
+func runWorkerKickTwoTurnFuzzCheck(
+	ctx context.Context,
+	env *fuzzWorkerEnv,
+	bundle fuzzOverlayBundle,
+	stA, stB hoststate.WorkerState,
+	authA, authB hoststate.TurnAuthority,
+	itemSel int,
+	rep FuzzCaseReport,
+) (FuzzCaseReport, error) {
+	kicks := []anchor.ID{anchor.WorkerCloseout, anchor.WorkerCancelCloseout}
+	id := kicks[itemSel%len(kicks)]
+	rep.SelectedContribution = "kick:worker:" + string(id)
+
+	renderOne := func(st hoststate.WorkerState, auth hoststate.TurnAuthority, cache *hoststate.RenderCache) (string, error) {
+		if st.ParentSessionMode == api.SessionModeAsk && st.MutationCapable {
+			return "", nil
+		}
+		key := hoststate.RenderCacheKey("fuzz-wkick:"+string(id)+":"+st.ID, bundle.overlay.Catalog.Revision, nil, map[string]any{
+			"auth": auth.Digest,
+		})
+		text, _, err := cache.RenderOrReuse(key, func() (string, error) {
+			return anchor.RenderInformWithReader(ctx, id, anchor.MatchContext{Surface: "worker", SessionID: "wsess-fuzz"}, bundle.injRender, auth.Reader, map[string]any{
+				"worker_name": "w-fuzz",
+			})
+		})
+		if err != nil {
+			return "", err
+		}
+		return text, cache.CheckAuthority(key, auth.Digest, func() error { return nil })
+	}
+
+	warmCache := hoststate.NewRenderCache()
+	if _, err := renderOne(stA, authA, warmCache); err != nil {
+		rep.FailedProperty = "kick_worker_turn_a"
+		return rep, err
+	}
+	warmB, err := renderOne(stB, authB, warmCache)
+	if err != nil {
+		rep.FailedProperty = "kick_worker_turn_b_warm"
+		return rep, err
+	}
+	freshB, err := renderOne(stB, authB, hoststate.NewRenderCache())
+	if err != nil {
+		rep.FailedProperty = "kick_worker_turn_b_fresh"
+		return rep, err
+	}
+	if warmB != freshB {
+		rep.FailedProperty = "kick_worker_warm_vs_fresh_parity"
+		return rep, fmt.Errorf("worker kick %s warm vs fresh mismatch on %s", id, stB.ID)
+	}
+	if strings.TrimSpace(warmB) == "" {
+		rep.OmittedOutcome = true
+	} else {
+		if viols := promptrender.EvaluateClaimsForTest(bundle.stock, "fuzz/wkick/"+string(id)+" ("+stB.ID+")", warmB, authB, stB.ParentSessionMode, stB.Posture, toolvocabtest.SubjectSelfNow(), true); len(viols) > 0 {
+			rep.FailedProperty = "kick_worker_turn_b_claim_authority"
+			return rep, fmt.Errorf("worker kick %s claim violation on %s: %v", id, stB.ID, viols[0])
+		}
+	}
+	env.confirmedRuns.Add(1)
+	rep.PropertyExecuted = true
+	return rep, nil
+}
+
+func runCompactionTwoTurnFuzzCheck(
+	ctx context.Context,
+	env *fuzzWorkerEnv,
+	bundle fuzzOverlayBundle,
+	idA, idB string,
+	authA, authB hoststate.TurnAuthority,
+	modeA, modeB api.SessionMode,
+	postA, postB api.SessionPosture,
+	isWorker bool,
+	itemSel int,
+	rep FuzzCaseReport,
+) (FuzzCaseReport, error) {
+	type compactionCase struct {
+		name string
+		ref  string
+		occ  map[string]any
+	}
+	cases := []compactionCase{
+		{
+			name: "continuation-references",
+			ref:  "compaction/continuation-record",
+			occ: map[string]any{
+				"level": "references", "omitted_from_ord": 1, "omitted_through_ord": 6, "through_ord": 10,
+				"compacted_sources": []map[string]any{
+					{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"},
+				},
+			},
+		},
+		{
+			name: "continuation-summary",
+			ref:  "compaction/continuation-record",
+			occ: map[string]any{
+				"level": "summary", "summary_through_ord": 8, "through_ord": 10,
+				"facts":     []string{"inspected main.go"},
+				"completed": []string{"read package"},
+				"pending":   []string{"verify"},
+				"compacted_sources": []map[string]any{
+					{"tool": "command", "message_id": "m-2"},
+				},
+			},
+		},
+		{
+			name: "recall-history-continuation",
+			ref:  "recall/history-continuation",
+			occ:  map[string]any{},
+		},
+		{
+			name: "recall-record-request",
+			ref:  "recall/record-request",
+			occ:  map[string]any{"through_ord": 10, "message_id": "m-3"},
+		},
+	}
+	tc := cases[itemSel%len(cases)]
+	rep.SelectedContribution = "compaction:" + tc.name
+	gr := prompts.NewGuidanceRenderer(bundle.engine)
+
+	renderOne := func(turnID string, auth hoststate.TurnAuthority, cache *hoststate.RenderCache) (string, error) {
+		occ := tc.occ
+		if tc.name == "continuation-references" && !auth.Plan.Addressable("read") {
+			occ = map[string]any{
+				"level": "references", "omitted_from_ord": 1, "omitted_through_ord": 6, "through_ord": 10,
+				"compacted_sources": []map[string]any{
+					{"message_id": "m-1"},
+				},
+			}
+		}
+		key := hoststate.RenderCacheKey("fuzz-compact:"+tc.name+":"+turnID, bundle.overlay.Catalog.Revision, nil, map[string]any{
+			"auth": auth.Digest,
+		})
+		text, _, err := cache.RenderOrReuse(key, func() (string, error) {
+			return gr.RenderWithReach(ctx, auth.Reach, tc.ref, occ)
+		})
+		if err != nil {
+			return "", err
+		}
+		return text, cache.CheckAuthority(key, auth.Digest, func() error { return nil })
+	}
+
+	warmCache := hoststate.NewRenderCache()
+	if _, err := renderOne(idA, authA, warmCache); err != nil {
+		rep.FailedProperty = "compaction_turn_a"
+		return rep, err
+	}
+	warmB, err := renderOne(idB, authB, warmCache)
+	if err != nil {
+		rep.FailedProperty = "compaction_turn_b_warm"
+		return rep, err
+	}
+	freshB, err := renderOne(idB, authB, hoststate.NewRenderCache())
+	if err != nil {
+		rep.FailedProperty = "compaction_turn_b_fresh"
+		return rep, err
+	}
+	if warmB != freshB {
+		rep.FailedProperty = "compaction_warm_vs_fresh_parity"
+		return rep, fmt.Errorf("compaction %s warm vs fresh mismatch on %s", tc.name, idB)
+	}
+	if strings.TrimSpace(warmB) == "" {
+		rep.OmittedOutcome = true
+	} else {
+		if viols := promptrender.EvaluateClaimsForTest(bundle.stock, "fuzz/compaction/"+tc.name+" ("+idB+")", warmB, authB, modeB, postB, toolvocabtest.SubjectSelfNow(), isWorker); len(viols) > 0 {
+			rep.FailedProperty = "compaction_turn_b_claim_authority"
+			return rep, fmt.Errorf("compaction %s claim violation on %s: %v", tc.name, idB, viols[0])
+		}
 	}
 	env.confirmedRuns.Add(1)
 	rep.PropertyExecuted = true
