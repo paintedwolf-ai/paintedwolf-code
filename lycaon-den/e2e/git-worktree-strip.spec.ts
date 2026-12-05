@@ -363,13 +363,14 @@ webE2e(
     );
     await page.getByTestId("git-worktree-unbind-confirm").click();
     expect((await unbound).status()).toBe(204);
+    await expect(page.getByTestId("git-worktree-unbind-modal")).toHaveCount(0);
     await expect(page.getByTestId("git-checkout-location")).toContainText(
       "Project folder",
     );
     await expect(page.getByTestId("git-branch")).toContainText("main");
-    expect((await fetchWorktree(request, sessionId)).bound).toBe(
-      false,
-    );
+    await expect
+      .poll(async () => (await fetchWorktree(request, sessionId)).bound, { timeout: 15_000 })
+      .toBe(false);
     runGit(root, "show-ref", "--verify", `refs/heads/${wt.branch!}`);
   },
 );

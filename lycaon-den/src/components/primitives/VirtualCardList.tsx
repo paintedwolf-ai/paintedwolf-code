@@ -240,7 +240,7 @@ export function VirtualCardList<T>(props: {
     else scroller.scrollTop += top - before;
     // Mount the range at the carried offset before the frame paints.
     deliverScrollOffset?.();
-  }));
+  }), { schedule: true });
   createEffect(() => ({ element: host(), ancestor: scrollsAncestor() }), ({ element, ancestor }) => {
     if (!element) { setScrollHost(undefined); return; }
     if (!ancestor) {
