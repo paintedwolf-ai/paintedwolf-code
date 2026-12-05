@@ -70,7 +70,8 @@ func TestExpandFieldsQuotingSplittingAndParameters(t *testing.T) {
 
 func TestCustomIFSOnlySplitsUnquotedExpansion(t *testing.T) {
 	memory := testMemory(t)
-	scope := testScope(t, memory, []string{"IFS=:-", "PARTS=a:b-c", "SECRET=" + secretToken})
+	scope := testScope(t, memory, []string{"PARTS=a:b-c", "SECRET=" + secretToken})
+	testutil.FailErr(t, "set invocation IFS", scope.Assign(t.Context(), "IFS", ":-"))
 	expander, _ := fixtureExpander(t, commandsurface.OSGlobFiles{Dir: t.TempDir()}, memory)
 	words := parsedWords(t, `: admin:$SECRET plain:literal $PARTS`)[1:]
 	got := fieldValues(t, expander, scope, words)
