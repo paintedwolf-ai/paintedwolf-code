@@ -216,3 +216,131 @@ class InstalledUiAdapterTests(unittest.TestCase):
         approve_ui.assert_called_once_with(app)
         self.assertEqual(obs['redacted_send']['via'], 'atspi_ui')
         self.assertEqual(obs['result']['via'], 'atspi_ui_adapter')
+
+    def test_open_ai_providers_settings_and_add_remove_provider_via_ui(self):
+        # Already visible
+        ui_ready = MagicMock()
+        self.assertEqual(ui_adapter.open_ai_providers_settings(ui_ready), [])
+
+        # Navigate Settings -> AI providers (skipping missing item)
+        ui_nav = MagicMock()
+        ui_nav.find.side_effect = CaseUnavailable('not visible')
+        self.assertEqual(ui_adapter.open_ai_providers_settings(ui_nav), ['Settings', 'AI providers'])
+
+        ui_partial = MagicMock()
+        ui_partial.find.side_effect = CaseUnavailable('not visible')
+        ui_partial.click.side_effect = [CaseUnavailable('no settings'), None]
+        self.assertEqual(ui_adapter.open_ai_providers_settings(ui_partial), ['AI providers'])
+
+        # add_keyless_provider_via_ui happy path
+        ui_add = MagicMock()
+        ui_add.__enter__.return_value = ui_add
+        ui_add.api.ROLE_ENTRY = 'entry'
+        app = MagicMock()
+        fixture = SimpleNamespace(base_url='http://127.0.0.1:4444/v1')
+        witness = {'provider_id': 'p-1', 'witness_source': 'profile_observer'}
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_add), \
+                patch.object(ui_adapter, 'dismiss_first_run_gate', return_value=['Skip']), \
+                patch.object(ui_adapter, 'open_ai_providers_settings', return_value=['Settings']), \
+                patch.object(ui_adapter, 'provider_for_endpoint', side_effect=[None, witness]), \
+                patch.object(ui_adapter.time, 'sleep'):
+            label, got, nav = ui_adapter.add_keyless_provider_via_ui(app, fixture)
+        self.assertTrue(label.startswith('Installed UI '))
+        self.assertEqual(got, witness)
+        self.assertEqual(nav, ['Skip', 'Settings'])
+
+        # add_keyless_provider_via_ui timeout fails closed
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_add), \
+                patch.object(ui_adapter, 'dismiss_first_run_gate', return_value=[]), \
+                patch.object(ui_adapter, 'open_ai_providers_settings', return_value=[]), \
+                patch.object(ui_adapter, 'provider_for_endpoint', return_value=None), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 31.0]):
+            with self.assertRaises(ValueError):
+                ui_adapter.add_keyless_provider_via_ui(app, fixture)
+
+        # remove_provider_via_ui happy + absent paths
+        ui_rm = MagicMock()
+        ui_rm.__enter__.return_value = ui_rm
+        ui_rm.click.side_effect = [CaseUnavailable('nope'), None]
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_rm):
+            self.assertTrue(ui_adapter.remove_provider_via_ui(app, 'Installed UI x'))
+
+        ui_rm_none = MagicMock()
+        ui_rm_none.__enter__.return_value = ui_rm_none
+        ui_rm_none.click.side_effect = CaseUnavailable('nope')
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_rm_none):
+            self.assertFalse(ui_adapter.remove_provider_via_ui(app, 'Installed UI x'))
+
+    def test_approve_redacted_send_and_gui_tool_turn_happy_and_failure_paths(self):
+        from linux_release.installed_cases.records import CaseFailed
+
+        app = MagicMock(binding={'install_root': '/opt/painted-wolf-code'})
+        provider = SimpleNamespace(base_url='http://127.0.0.1:4444/v1', calls=[{'name': 'view_image'}])
+
+        # approve_redacted_send_via_ui happy + timeout
+        ui_ok = MagicMock()
+        ui_ok.__enter__.return_value = ui_ok
+        ui_ok.click.side_effect = [CaseUnavailable('wait'), None]
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_ok), patch.object(ui_adapter.time, 'sleep'):
+            res = ui_adapter.approve_redacted_send_via_ui(app, timeout=5.0)
+        self.assertEqual(res['status'], 'approved')
+
+        ui_miss = MagicMock()
+        ui_miss.__enter__.return_value = ui_miss
+        ui_miss.click.side_effect = CaseUnavailable('missing')
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_miss), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 10.0]):
+            with self.assertRaises(CaseUnavailable):
+                ui_adapter.approve_redacted_send_via_ui(app, timeout=1.0)
+
+        # GuiToolTurn non-bool vision rejected
+        with self.assertRaises(ValueError):
+            ui_adapter.GuiToolTurn(app, provider, Path('/tmp'), vision='yes')
+
+        # GuiToolTurn full happy lifecycle (__enter__ -> submit -> wait -> __exit__)
+        ui_chat = MagicMock()
+        ui_chat.__enter__.return_value = ui_chat
+        ui_chat.api.ROLE_ENTRY = 'entry'
+        ui_chat.fill.side_effect = [CaseUnavailable('not Message'), None]
+        with patch.object(ui_adapter, 'add_keyless_provider_via_ui',
+                          return_value=('Installed UI 1', {'provider_id': 'p1'}, ['Skip'])), \
+                patch.object(ui_adapter, 'run', return_value={'exit_code': 0, 'timed_out': False, 'output_limit': False}), \
+                patch.object(ui_adapter, 'project_for_owned_root', side_effect=[None, {'project_id': 'proj-1'}]), \
+                patch.object(ui_adapter, 'sessions_for_project', return_value=[{'id': 'sess-1'}]), \
+                patch.object(ui_adapter, 'DesktopUI', return_value=ui_chat), \
+                patch.object(ui_adapter, 'invocations', side_effect=[[], [{'tool': 'view_image', 'outcome': 'completed'}]]), \
+                patch.object(ui_adapter, 'remove_provider_via_ui', return_value=True) as rm_mock, \
+                patch.object(ui_adapter.time, 'sleep'):
+            with ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj'), vision=True) as turn:
+                turn.submit()
+                found = turn.wait(timeout=5.0)
+            self.assertEqual(found[0]['outcome'], 'completed')
+            self.assertEqual(turn.observations['session_id'], 'sess-1')
+            rm_mock.assert_called_once_with(app, 'Installed UI 1')
+
+        # GuiToolTurn failure paths: pw open refused, session timeout, composer unavailable, wait timeout
+        with patch.object(ui_adapter, 'add_keyless_provider_via_ui', return_value=('L', {}, [])), \
+                patch.object(ui_adapter, 'run', return_value={'exit_code': 1, 'timed_out': False, 'output_limit': False}):
+            with self.assertRaises(CaseFailed):
+                ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj')).__enter__()
+
+        with patch.object(ui_adapter, 'add_keyless_provider_via_ui', return_value=('L', {}, [])), \
+                patch.object(ui_adapter, 'run', return_value={'exit_code': 0, 'timed_out': False, 'output_limit': False}), \
+                patch.object(ui_adapter, 'project_for_owned_root', return_value=None), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 31.0]):
+            with self.assertRaises(CaseUnavailable):
+                ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj')).__enter__()
+
+        turn_err = ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj'))
+        turn_err.session_id = 'sess-1'
+        ui_no_entry = MagicMock()
+        ui_no_entry.__enter__.return_value = ui_no_entry
+        ui_no_entry.api.ROLE_ENTRY = 'entry'
+        ui_no_entry.fill.side_effect = CaseUnavailable('missing')
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_no_entry):
+            with self.assertRaises(CaseUnavailable):
+                turn_err.submit()
+        with patch.object(ui_adapter, 'invocations', return_value=[]), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 91.0]):
+            with self.assertRaises(CaseUnavailable):
+                turn_err.wait(timeout=1.0)
