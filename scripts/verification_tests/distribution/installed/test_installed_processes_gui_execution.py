@@ -17,15 +17,30 @@ BINDING = {
 
 
 class _FakeApp:
-    def __init__(self, *, health_status: int = 200, capture_complete: bool = True, output_limit: bool = False):
+    """Mirrors real InstalledApp: capture_complete is ONLY populated inside stop() / __exit__."""
+
+    def __init__(
+        self,
+        *,
+        health_status: int = 200,
+        capture_complete: bool = True,
+        output_limit: bool = False,
+        private_api_available: bool = False,
+    ):
         self._health = health_status
-        self.observations = {"capture_complete": capture_complete, "output_limit": output_limit}
+        self._capture_complete_on_stop = capture_complete
+        self._output_limit_on_stop = output_limit
+        self.observations = {
+            "private_api_available": private_api_available,
+            "engine_identity": {"pid": 7777, "parent_pid": 7000, "start_time_ticks": 12345},
+        }
         self.stopped = False
 
     def __enter__(self):
         return self
 
     def __exit__(self, *args):
+        self.stop()
         return False
 
     def request(self, method: str, path: str) -> dict:
@@ -33,14 +48,16 @@ class _FakeApp:
 
     def stop(self) -> None:
         self.stopped = True
+        self.observations["capture_complete"] = self._capture_complete_on_stop
+        self.observations["output_limit"] = self._output_limit_on_stop
 
     def streams(self) -> dict[str, bytes]:
         return {"stdout": b"", "stderr": b""}
 
 
 class _FakeProvider:
-    def __init__(self, *args, **kwargs):
-        pass
+    def __init__(self, calls=None, *args, **kwargs):
+        self.calls = calls or []
 
     def __enter__(self):
         return self
@@ -55,6 +72,7 @@ class _FakeTurn:
         self.provider = provider
         self.workspace = workspace
         self._on_submit = on_submit
+        self.session_id = "11111111-1111-4111-8111-111111111111"
         self.observations = {"via": "atspi_ui_adapter"}
 
     def __enter__(self):
@@ -71,6 +89,21 @@ class _FakeTurn:
         return [{"tool": "ok"}]
 
 
+class _FakeSleeper:
+    def __init__(self, *, alive: bool = True):
+        self.pid = 8888
+        self._alive = alive
+
+    def poll(self):
+        return None if self._alive else 0
+
+    def wait(self, timeout: float = 5):
+        return 0
+
+    def kill(self):
+        self._alive = False
+
+
 class ProcessesGuiDriverTests(unittest.TestCase):
     # 1. processes/terminal-interaction
     def test_terminal_interaction_gui_passes_and_negative_controls_fail_closed(self):
@@ -82,8 +115,19 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             "seccomp": 2,
             "effective_capabilities": 0,
         }
+        all_four_invocations = [
+            {"tool": name, "outcome": "completed", "tool_call_id": f"c-{i}"}
+            for i, name in enumerate(dpg.TERMINAL_TOOLS)
+        ]
+        missing_close_invocations = all_four_invocations[:-1]
 
-        def run_term(witness: dict | None, *, health: int = 200, capture_complete: bool = True):
+        def run_term(
+            witness: dict | None,
+            *,
+            invocations_rows=None,
+            health: int = 200,
+            capture_complete: bool = True,
+        ):
             app = _FakeApp(health_status=health, capture_complete=capture_complete)
 
             def on_submit(ws: Path):
@@ -93,13 +137,15 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             clock = {"t": 0.0}
 
             def fast_mono():
-                clock["t"] += 5.0
+                clock["t"] += 25.0
                 return clock["t"]
 
             with (
                 mock.patch.object(dpg, "InstalledApp", return_value=app),
+                mock.patch.object(dpg, "interactive_window", return_value={"visible": True}),
                 mock.patch.object(dpg, "TerminalProvider", _FakeProvider),
                 mock.patch.object(dpg, "GuiToolTurn", side_effect=lambda a, p, w: _FakeTurn(a, p, w, on_submit=on_submit)),
+                mock.patch.object(dpg, "observe_invocations", return_value=all_four_invocations if invocations_rows is None else invocations_rows),
                 mock.patch.object(dpg.time, "sleep", return_value=None),
                 mock.patch.object(dpg.time, "monotonic", side_effect=fast_mono),
             ):
@@ -108,69 +154,108 @@ class ProcessesGuiDriverTests(unittest.TestCase):
         status, obs, _ = run_term(good_witness)
         self.assertEqual(status, "passed")
         self.assertEqual(obs["sub_assertions"]["pty_confined_roundtrip"], "passed")
+        self.assertEqual(obs["sub_assertions"]["terminal_close_completed"], "passed")
 
-        # Negative controls: missing witness, non-TTY, NoNewPrivs=0, unhealthy engine, incomplete capture
+        # Negative controls: missing witness, non-TTY, NoNewPrivs=0, missing terminal_close, unhealthy engine, incomplete capture
         for bad_witness, kwargs in [
             (None, {}),
             ({**good_witness, "stdin_tty": False}, {}),
             ({**good_witness, "no_new_privs": 0}, {}),
+            (good_witness, {"invocations_rows": missing_close_invocations}),
             (good_witness, {"health": 500}),
             (good_witness, {"capture_complete": False}),
         ]:
             with self.assertRaises(CaseFailed):
                 run_term(bad_witness, **kwargs)
 
-    # 2. processes/setsid-and-double-fork
-    def test_setsid_and_double_fork_gui_passes_and_surviving_daemon_fails_closed(self):
+    # 2. processes/setsid-and-double-fork (BOTH normal AND engine_sigkill + unrelated survival)
+    def test_setsid_and_double_fork_gui_passes_and_negative_controls_fail_closed(self):
         good_witness = {
             "namespace": 4026532200,
             "members": [{"inner_pid": 1, "start_ticks": "10"}, {"inner_pid": 2, "start_ticks": "11"}],
             "first_child_reaped": True,
         }
         captured = [{"pid": 9001, "start_ticks": "10"}, {"pid": 9002, "start_ticks": "11"}]
+        outside_id = {"pid": 8888, "parent_pid": 1, "start_time_ticks": 555}
 
-        def run_setsid(witness: dict, *, survivor: bool = False):
-            app = _FakeApp()
+        def run_setsid(witness: dict, *, survivor_phase: str | None = None, unrelated_alive: bool = True):
+            phase_idx = {"n": 0}
+            killed = []
+            cleaned = []
+
+            def make_app(_b):
+                return _FakeApp()
 
             def on_submit(ws: Path):
                 (ws / "qualification-observation.json").write_text(json.dumps(witness), encoding="utf-8")
 
+            def fake_kill(identity):
+                killed.append(identity)
+                return {"identity": identity, "signal": "SIGKILL", "exit_observed": True}
+
+            def fake_state(m):
+                cur = "normal" if phase_idx["n"] == 1 else "sigkill"
+                if survivor_phase == cur and m["pid"] == 9002:
+                    return "S"
+                return None
+
+            def fake_spawn():
+                phase_idx["n"] += 1
+                return _FakeSleeper(alive=unrelated_alive), outside_id
+
             clock = {"t": 0.0}
 
             def fast_mono():
-                clock["t"] += 5.0
+                clock["t"] += 10.0
                 return clock["t"]
 
             with (
-                mock.patch.object(dpg, "InstalledApp", return_value=app),
+                mock.patch.object(dpg, "InstalledApp", side_effect=make_app),
+                mock.patch.object(dpg, "interactive_window", return_value={"visible": True}),
                 mock.patch.object(dpg, "ProviderFixture", _FakeProvider),
                 mock.patch.object(dpg, "GuiToolTurn", side_effect=lambda a, p, w: _FakeTurn(a, p, w, on_submit=on_submit)),
                 mock.patch.object(dpg, "capture_lifecycle", return_value=captured),
-                mock.patch.object(dpg, "process_state", side_effect=lambda m: "S" if (survivor and m["pid"] == 9002) else None),
+                mock.patch.object(dpg, "cleanup_lifecycle", side_effect=lambda rows: cleaned.append(list(rows))),
+                mock.patch.object(dpg, "kill_engine", side_effect=fake_kill),
+                mock.patch.object(dpg, "_spawn_unrelated_sleeper", side_effect=fake_spawn),
+                mock.patch.object(dpg, "process_identity", return_value=outside_id),
+                mock.patch.object(dpg, "process_state", side_effect=fake_state),
                 mock.patch.object(dpg.time, "sleep", return_value=None),
                 mock.patch.object(dpg.time, "monotonic", side_effect=fast_mono),
             ):
-                return dpg.setsid_and_double_fork_gui(BINDING)
+                res = dpg.setsid_and_double_fork_gui(BINDING)
+                return res, killed, cleaned
 
-        status, obs, _ = run_setsid(good_witness, survivor=False)
+        (status, obs, _), killed, cleaned = run_setsid(good_witness)
         self.assertEqual(status, "passed")
-        self.assertEqual(obs["sub_assertions"]["setsid_descendants_reaped"], "passed")
+        self.assertEqual(len(killed), 1)
+        self.assertEqual(len(cleaned), 2)
+        self.assertEqual(obs["sub_assertions"]["setsid_descendants_reaped_normal"], "passed")
+        self.assertEqual(obs["sub_assertions"]["setsid_descendants_reaped_sigkill"], "passed")
 
-        # Broken-app negative control: setsid daemon survives turn completion -> CaseFailed
+        # Broken-app negative controls: normal survivor, sigkill survivor, unrelated killed, first child not reaped
         with self.assertRaises(CaseFailed):
-            run_setsid(good_witness, survivor=True)
-
-        # Broken-app negative control: first child not reaped -> CaseFailed
+            run_setsid(good_witness, survivor_phase="normal")
         with self.assertRaises(CaseFailed):
-            run_setsid({**good_witness, "first_child_reaped": False}, survivor=False)
+            run_setsid(good_witness, survivor_phase="sigkill")
+        with self.assertRaises(CaseFailed):
+            run_setsid(good_witness, unrelated_alive=False)
+        with self.assertRaises(CaseFailed):
+            run_setsid({**good_witness, "first_child_reaped": False})
 
     # 3. processes/background-cancel
-    def test_background_cancel_gui_passes_fails_on_survivor_and_unverified_without_cancel_button(self):
+    def test_background_cancel_gui_launches_background_and_cleans_up(self):
         witness = {"namespace": 4026532200, "members": [{"inner_pid": 1, "start_ticks": "10"}], "first_child_reaped": True}
         captured = [{"pid": 9100, "start_ticks": "10"}]
 
         def run_cancel(*, click_ok: bool = True, survivor: bool = False):
             app = _FakeApp()
+            seen_calls = []
+            cleaned = []
+
+            def make_provider(calls):
+                seen_calls.extend(calls)
+                return _FakeProvider(calls)
 
             def on_submit(ws: Path):
                 (ws / "qualification-observation.json").write_text(json.dumps(witness), encoding="utf-8")
@@ -193,24 +278,29 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             clock = {"t": 0.0}
 
             def fast_mono():
-                clock["t"] += 5.0
+                clock["t"] += 10.0
                 return clock["t"]
 
             with (
                 mock.patch.object(dpg, "InstalledApp", return_value=app),
-                mock.patch.object(dpg, "ProviderFixture", _FakeProvider),
+                mock.patch.object(dpg, "interactive_window", return_value={"visible": True}),
+                mock.patch.object(dpg, "ProviderFixture", side_effect=make_provider),
                 mock.patch.object(dpg, "GuiToolTurn", side_effect=lambda a, p, w: _FakeTurn(a, p, w, on_submit=on_submit)),
                 mock.patch.object(dpg, "DesktopUI", _FakeUI),
                 mock.patch.object(dpg, "capture_lifecycle", return_value=captured),
+                mock.patch.object(dpg, "cleanup_lifecycle", side_effect=lambda rows: cleaned.append(list(rows))),
                 mock.patch.object(dpg, "process_state", return_value="S" if survivor else None),
                 mock.patch.object(dpg.time, "sleep", return_value=None),
                 mock.patch.object(dpg.time, "monotonic", side_effect=fast_mono),
             ):
-                return dpg.background_cancel_gui(BINDING)
+                return dpg.background_cancel_gui(BINDING), seen_calls, cleaned
 
-        status, obs, _ = run_cancel(click_ok=True, survivor=False)
+        (status, obs, _), seen_calls, cleaned = run_cancel(click_ok=True, survivor=False)
         self.assertEqual(status, "passed")
         self.assertEqual(obs["cancel_button_clicked"], "Stop")
+        self.assertTrue(seen_calls[0]["arguments"]["background"])
+        self.assertEqual(seen_calls[0]["arguments"]["wait_ms"], 1)
+        self.assertEqual(len(cleaned), 1)
 
         with self.assertRaises(CaseFailed):
             run_cancel(click_ok=True, survivor=True)
@@ -218,14 +308,17 @@ class ProcessesGuiDriverTests(unittest.TestCase):
         with self.assertRaises(CaseUnavailable):
             run_cancel(click_ok=False, survivor=False)
 
-    # 4. processes/host-execution-lifetime
+    # 4. processes/host-execution-lifetime (BOTH normal AND engine_sigkill)
     def test_host_execution_lifetime_gui_passes_fails_on_survivor_and_unverified_without_approval(self):
-        witness = {"namespace": 4026531836, "members": [{"inner_pid": 9200, "start_ticks": "10"}], "first_child_reaped": True}
-        captured = [{"pid": 9200, "start_ticks": "10"}]
+        witness = {
+            "namespace": 4026531836,
+            "members": [{"inner_pid": 9200, "start_ticks": "10"}, {"inner_pid": 9201, "start_ticks": "11"}],
+            "first_child_reaped": True,
+        }
+        captured = [{"pid": 9200, "start_ticks": "10"}, {"pid": 9201, "start_ticks": "11"}]
+        outside_id = {"pid": 8888, "parent_pid": 1, "start_time_ticks": 555}
 
         def run_host(*, approve_ok: bool = True, survivor: bool = False):
-            app = _FakeApp()
-
             def on_submit(ws: Path):
                 (ws / "qualification-observation.json").write_text(json.dumps(witness), encoding="utf-8")
 
@@ -247,15 +340,20 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             clock = {"t": 0.0}
 
             def fast_mono():
-                clock["t"] += 5.0
+                clock["t"] += 10.0
                 return clock["t"]
 
             with (
-                mock.patch.object(dpg, "InstalledApp", return_value=app),
+                mock.patch.object(dpg, "InstalledApp", side_effect=lambda _b: _FakeApp()),
+                mock.patch.object(dpg, "interactive_window", return_value={"visible": True}),
                 mock.patch.object(dpg, "ProviderFixture", _FakeProvider),
                 mock.patch.object(dpg, "GuiToolTurn", side_effect=lambda a, p, w: _FakeTurn(a, p, w, on_submit=on_submit)),
                 mock.patch.object(dpg, "DesktopUI", _FakeUI),
                 mock.patch.object(dpg, "capture_lifecycle", return_value=captured),
+                mock.patch.object(dpg, "cleanup_lifecycle"),
+                mock.patch.object(dpg, "kill_engine", return_value={"signal": "SIGKILL", "exit_observed": True}),
+                mock.patch.object(dpg, "_spawn_unrelated_sleeper", side_effect=lambda: (_FakeSleeper(), outside_id)),
+                mock.patch.object(dpg, "process_identity", return_value=outside_id),
                 mock.patch.object(dpg, "process_state", return_value="S" if survivor else None),
                 mock.patch.object(dpg.time, "sleep", return_value=None),
                 mock.patch.object(dpg.time, "monotonic", side_effect=fast_mono),
@@ -264,7 +362,9 @@ class ProcessesGuiDriverTests(unittest.TestCase):
 
         status, obs, _ = run_host(approve_ok=True, survivor=False)
         self.assertEqual(status, "passed")
-        self.assertEqual(obs["approval_button_clicked"], "Approve")
+        self.assertEqual(obs["normal"]["approval_button_clicked"], "Approve")
+        self.assertEqual(obs["sub_assertions"]["host_execution_reaped_normal"], "passed")
+        self.assertEqual(obs["sub_assertions"]["host_execution_reaped_sigkill"], "passed")
 
         with self.assertRaises(CaseFailed):
             run_host(approve_ok=True, survivor=True)

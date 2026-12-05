@@ -17,11 +17,8 @@ from .app import InstalledApp
 from .desktop_processes_gui import PROCESSES_GUI_PROBES
 from .logind_context import execution_session
 from .ipc import system_v_isolation
-from .lifecycle import background_cancel
-from .crash import detached_cleanup, host_execution_lifetime
 from .kernel import private_shared_memory, restricted_namespaces, helper_boundary
 from .process import run
-from .terminal import terminal_interaction
 from .browser import browser_sandbox
 from .browser_network import denied_local_services, allowed_local_server
 from .products import require_owned_guest
