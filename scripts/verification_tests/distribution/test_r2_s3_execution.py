@@ -52,7 +52,9 @@ class RehearsalCredentialsTests(unittest.TestCase):
                 rehearsal.load_file(path)
         for change in [{"schema_version": True}, {"unexpected": "private"},
                        {"endpoint_url": "https://attacker.example"},
-                       {"download_base_url": "https://user:secret@test.example"}]:
+                       {"download_base_url": "https://user:secret@test.example"},
+                       {"bucket": "paintedwolf"},
+                       {"download_base_url": "https://downloads.paintedwolf.dev"}]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 rehearsal.validate({**self.config, **change})
 

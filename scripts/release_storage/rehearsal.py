@@ -17,6 +17,8 @@ ENVIRONMENT = {"endpoint_url": "RELEASE_TEST_R2_ENDPOINT_URL", "bucket": "RELEAS
                "download_base_url": "RELEASE_TEST_DOWNLOAD_BASE_URL", "session_token": "RELEASE_TEST_R2_SESSION_TOKEN"}
 S3_FIELDS = {"endpoint_url", "access_key_id", "secret_access_key"}
 TOKEN_ENVIRONMENT = ("RELEASE_TEST_R2_ACCOUNT_ID", "RELEASE_TEST_R2_API_TOKEN")
+PRODUCTION_BUCKET = "paintedwolf"
+PRODUCTION_DOWNLOAD_HOST = "downloads.paintedwolf.dev"
 
 
 class MissingFields(ValueError):
@@ -75,6 +77,8 @@ def validate(config):
     if (url.scheme != "https" or not url.hostname or url.username or url.password
             or url.path not in {"", "/"} or url.query or url.fragment):
         raise ValueError("download_base_url must be an HTTPS origin without credentials, path, query or fragment")
+    if config["bucket"] == PRODUCTION_BUCKET or url.hostname.lower() == PRODUCTION_DOWNLOAD_HOST:
+        raise ValueError("rehearsal configuration cannot target the production bucket or download origin")
     return config
 
 
