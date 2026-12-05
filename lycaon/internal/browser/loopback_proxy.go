@@ -18,10 +18,13 @@ import (
 // so it can never act as an egress bypass for confined Chromium.
 type loopbackProxy struct {
 	ln        net.Listener
+	selfPort  uint16
 	server    *http.Server
 	transport *http.Transport
 	mu        sync.RWMutex
 	policy    LoopbackPolicy
+	closed    bool
+	conns     map[net.Conn]struct{}
 }
 
 func startLoopbackProxy(policy LoopbackPolicy) (*loopbackProxy, error) {
@@ -29,9 +32,15 @@ func startLoopbackProxy(policy LoopbackPolicy) (*loopbackProxy, error) {
 	if err != nil {
 		return nil, err
 	}
+	var selfPort uint16
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 && tcpAddr.Port <= 65535 {
+		selfPort = uint16(tcpAddr.Port)
+	}
 	p := &loopbackProxy{
-		ln:     ln,
-		policy: policy,
+		ln:       ln,
+		selfPort: selfPort,
+		policy:   policy,
+		conns:    make(map[net.Conn]struct{}),
 		transport: &http.Transport{
 			Proxy:                 nil,
 			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
@@ -74,9 +83,42 @@ func (p *loopbackProxy) currentPolicy() LoopbackPolicy {
 	return pol
 }
 
+func (p *loopbackProxy) trackConn(c net.Conn) bool {
+	if p == nil || c == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
+	p.conns[c] = struct{}{}
+	return true
+}
+
+func (p *loopbackProxy) untrackConn(c net.Conn) {
+	if p == nil || c == nil {
+		return
+	}
+	p.mu.Lock()
+	delete(p.conns, c)
+	p.mu.Unlock()
+}
+
 func (p *loopbackProxy) Close() error {
 	if p == nil {
 		return nil
+	}
+	p.mu.Lock()
+	p.closed = true
+	active := make([]net.Conn, 0, len(p.conns))
+	for c := range p.conns {
+		active = append(active, c)
+	}
+	clear(p.conns)
+	p.mu.Unlock()
+	for _, c := range active {
+		_ = c.Close()
 	}
 	if p.transport != nil {
 		p.transport.CloseIdleConnections()
@@ -91,7 +133,7 @@ func (p *loopbackProxy) Close() error {
 }
 
 func (p *loopbackProxy) allowedDialTarget(host string, port uint16) (string, bool) {
-	if !IsLocalTargetHost(host) || port == 0 {
+	if !IsLocalTargetHost(host) || port == 0 || (p.selfPort != 0 && port == p.selfPort) {
 		return "", false
 	}
 	if !p.currentPolicy().AllowsHostPort(host, port) {
@@ -153,9 +195,20 @@ func (p *loopbackProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		_ = upstream.Close()
 		return
 	}
-	if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
+	if !p.trackConn(client) || !p.trackConn(upstream) {
+		p.untrackConn(client)
+		p.untrackConn(upstream)
 		_ = client.Close()
 		_ = upstream.Close()
+		return
+	}
+	defer func() {
+		p.untrackConn(client)
+		p.untrackConn(upstream)
+		_ = client.Close()
+		_ = upstream.Close()
+	}()
+	if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
 		return
 	}
 	var wg sync.WaitGroup
@@ -178,8 +231,6 @@ func (p *loopbackProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	wg.Wait()
-	_ = client.Close()
-	_ = upstream.Close()
 }
 
 func (p *loopbackProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {

@@ -322,6 +322,28 @@ func TestLoopbackProxyEnforcesPortScopeForHTTPConnectAndBlocksExternalEgress(t *
 	}
 }
 
+func TestLoopbackProxyRejectsSelfTargetEvenUnderUnnarrowedGrant(t *testing.T) {
+	t.Parallel()
+	proxy, err := startLoopbackProxy(NewLoopbackPolicy(true, nil))
+	testutil.FailErr(t, "startLoopbackProxy", err)
+	defer func() { _ = proxy.Close() }()
+
+	proxyURL, err := url.Parse(proxy.Addr())
+	testutil.FailErr(t, "parse proxy addr", err)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+
+	resp, err := client.Get(proxy.Addr() + "/self")
+	testutil.FailErr(t, "GET proxy self", err)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("GET proxy self = %d, want 403", resp.StatusCode)
+	}
+
+	if status := sendConnect(t, proxy.ln.Addr().String(), proxy.ln.Addr().String()); status != http.StatusForbidden {
+		t.Fatalf("CONNECT proxy self = %d, want 403", status)
+	}
+}
+
 func serverPort(t *testing.T, rawURL string) uint16 {
 	t.Helper()
 	u, err := url.Parse(rawURL)
