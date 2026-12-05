@@ -322,7 +322,15 @@ export function Shell(props: ShellProps) {
     const key = chatSessionKey(launch.bound.projectId, launch.bound.sessionId);
     return chatStack.displayed() === key && workspaceRevealed() ? launch.launchId : null;
   }, (launchId) => {
-    if (launchId) untrack(() => props.shell.settleLaunch(launchId));
+    if (!launchId) return;
+    untrack(() => {
+      // Focus follows the conversation unless the person moved it elsewhere.
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || focused.closest('[data-testid="launch-conversation"]')) {
+        setPendingRegionFocus("composer");
+      }
+      props.shell.settleLaunch(launchId);
+    });
   });
 
   const publishedChatWidthPx = () => effectiveChatWidthPx(splitHostWidthPx());
