@@ -75,14 +75,15 @@ class InstalledRuntimeTests(unittest.TestCase):
                          for role, row in zip(roles, entries)]]
             data = {"format_version": 2, "package": "painted-wolf-code", "version": "1.0.3",
                     "architecture": "x86_64", "install_root": str(root), "executables": entries, "payload": payload}
-            raw = json.dumps(data)
+            raw = json.dumps(data).encode()
             self.assertEqual(MANIFEST_LIMIT, 16 << 20)
             path = root / "manifest.json"
-            path.write_text(raw + " " * ((6 << 20) - len(raw)))
+            path.write_bytes(raw + b" " * (MANIFEST_LIMIT - len(raw)))
             self.assertEqual(manifest(root, "amd64")["version"], "1.0.3")
-            with patch.object(Path, "stat", return_value=SimpleNamespace(st_size=MANIFEST_LIMIT + 1)):
-                with self.assertRaisesRegex(ValueError, "bounded physical file"):
-                    manifest(root, "amd64")
+            with path.open("ab") as oversized:
+                oversized.write(b" ")
+            with self.assertRaisesRegex(ValueError, "bounded physical file"):
+                manifest(root, "amd64")
 
     def test_native_manifest_allows_sealed_resource_scripts_but_no_foreign_image(self):
         with tempfile.TemporaryDirectory() as directory:
