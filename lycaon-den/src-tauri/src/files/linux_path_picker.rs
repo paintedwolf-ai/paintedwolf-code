@@ -5,8 +5,8 @@
 use gtk::{prelude::*, ResponseType};
 use std::path::PathBuf;
 use std::sync::mpsc;
-use super::linux_portal_picker::{self, PortalOutcome};
-use super::pick_path::{valid_selection, PickOptions, PickTarget};
+use super::linux_portal_picker::{self, PortalManyOutcome, PortalOutcome};
+use super::pick_path::{valid_selection, PickFilter, PickOptions, PickTarget};
 type Selection = Option<PathBuf>;
 
 /// Runs the desktop-owned portal chooser first; falls back to in-process GTK3
@@ -24,6 +24,129 @@ pub(super) fn pick(window: &tauri::WebviewWindow, options: PickOptions) -> Resul
         }
     }
     pick_in_process(window, options)
+}
+
+/// Multi-file variant of `pick`: prefers the desktop-owned portal chooser with
+/// `multiple = true`, failing closed under `pw-launch` if unavailable.
+pub(super) fn pick_many(
+    window: &tauri::WebviewWindow,
+    title: String,
+    filter: Option<PickFilter>,
+) -> Result<Vec<PathBuf>, String> {
+    match linux_portal_picker::pick_many(window, &title, filter.as_ref()) {
+        PortalManyOutcome::Selected(paths) => return Ok(paths),
+        PortalManyOutcome::Error(message) => return Err(message),
+        PortalManyOutcome::Unavailable(reason) => {
+            if crate::protected_launch::broker().is_some() {
+                return Err(format!(
+                    "The desktop file chooser portal is unavailable ({reason}). Ensure xdg-desktop-portal and a desktop portal backend are running."
+                ));
+            }
+        }
+    }
+    pick_many_in_process(window, title, filter)
+}
+
+fn pick_many_in_process(
+    window: &tauri::WebviewWindow,
+    title: String,
+    filter: Option<PickFilter>,
+) -> Result<Vec<PathBuf>, String> {
+    let (send, receive) = mpsc::channel();
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let parent = match target.gtk_window() {
+                Ok(parent) => parent,
+                Err(error) => {
+                    let _ = send.send(Err(error.to_string()));
+                    return;
+                }
+            };
+            show_many(parent.upcast_ref(), title, filter, send);
+        })
+        .map_err(|error| error.to_string())?;
+    receive
+        .recv()
+        .map_err(|_| "The file chooser window closed".to_owned())?
+}
+
+fn show_many(
+    parent: &gtk::Window,
+    title: String,
+    filter: Option<PickFilter>,
+    send: mpsc::Sender<Result<Vec<PathBuf>, String>>,
+) {
+    let dialog = gtk::Dialog::builder()
+        .title(title.as_str())
+        .transient_for(parent)
+        .modal(true)
+        .destroy_with_parent(true)
+        .use_header_bar(0)
+        .build();
+    dialog.add_buttons(&[("Cancel", ResponseType::Cancel), ("Open", ResponseType::Accept)]);
+    dialog.set_default_response(ResponseType::Accept);
+    let chooser = gtk::FileChooserWidget::new(gtk::FileChooserAction::Open);
+    chooser.set_local_only(true);
+    chooser.set_select_multiple(true);
+    if let Some(filter) = filter {
+        let selected = gtk::FileFilter::new();
+        selected.set_name(Some(&filter.name));
+        for extension in &filter.extensions {
+            selected.add_pattern(&format!("*.{extension}"));
+        }
+        chooser.add_filter(selected);
+    }
+    let viewport = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+    viewport.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    viewport.set_min_content_width(0);
+    viewport.set_min_content_height(0);
+    viewport.set_propagate_natural_width(false);
+    viewport.set_propagate_natural_height(false);
+    viewport.add(&chooser);
+    dialog.content_area().pack_start(&viewport, true, true, 0);
+    let display = WidgetExt::display(parent);
+    let monitor = parent
+        .window()
+        .and_then(|surface| display.monitor_at_window(&surface))
+        .or_else(|| display.primary_monitor());
+    let (width, height) = monitor
+        .map(|monitor| {
+            let area = monitor.workarea();
+            dimensions(area.width(), area.height())
+        })
+        .unwrap_or((464, 336));
+    dialog.set_default_size(width, height);
+    let selected = chooser.clone();
+    let reply = send.clone();
+    dialog.connect_response(move |dialog, response| {
+        if response == ResponseType::Accept {
+            let paths: Vec<PathBuf> = selected
+                .filenames()
+                .into_iter()
+                .filter(|path| valid_selection(path, Some(super::picked_file::GrantMode::Read)))
+                .collect();
+            if paths.is_empty() {
+                return;
+            }
+            let _ = reply.send(Ok(paths));
+        } else {
+            let _ = reply.send(Ok(Vec::new()));
+        }
+        unsafe {
+            dialog.destroy();
+        }
+    });
+    dialog.connect_destroy(move |_| {
+        let _ = send.send(Ok(Vec::new()));
+    });
+    let weak_dialog = dialog.downgrade();
+    chooser.connect_file_activated(move |_| {
+        if let Some(dialog) = weak_dialog.upgrade() {
+            dialog.response(ResponseType::Accept);
+        }
+    });
+    dialog.show_all();
 }
 
 /// This worker waits for GTK response signals without nesting the shell's loop.

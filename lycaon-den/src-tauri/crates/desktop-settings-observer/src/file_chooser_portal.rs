@@ -1,6 +1,7 @@
 //! Linux `org.freedesktop.portal.FileChooser` client run outside `pw-launch`'s Landlock domain.
 use desktop_settings_observer::file_chooser::{
     read_request, FileChooserRequest, FileChooserResponse, FileChooserStatus, FileChooserTarget,
+    MAX_CHOOSER_PATHS,
 };
 use glib::{prelude::ToVariant, Variant, VariantDict, VariantTy};
 use std::{
@@ -149,7 +150,10 @@ fn build_options(token: &str, target: &FileChooserTarget) -> Variant {
         FileChooserTarget::Folder => {
             dict.insert("directory", true);
         }
-        FileChooserTarget::File { filter } => {
+        FileChooserTarget::File { filter, multiple } => {
+            if *multiple {
+                dict.insert("multiple", true);
+            }
             if let Some(filter) = filter {
                 let patterns: Vec<(u32, String)> = filter
                     .extensions
@@ -168,7 +172,7 @@ fn build_options(token: &str, target: &FileChooserTarget) -> Variant {
     dict.end()
 }
 
-fn parse_response(parameters: &Variant) -> FileChooserResponse {
+fn parse_response(parameters: &Variant, multiple: bool) -> FileChooserResponse {
     if parameters.type_().as_str() != "(ua{sv})" {
         return FileChooserResponse::failure(
             FileChooserStatus::Failed,
@@ -184,21 +188,39 @@ fn parse_response(parameters: &Variant) -> FileChooserResponse {
     let Some(uris) = uris.and_then(|v| v.get::<Vec<String>>()) else {
         return FileChooserResponse::cancelled();
     };
-    let Some(uri) = uris.into_iter().next() else {
+    if uris.is_empty() {
         return FileChooserResponse::cancelled();
-    };
-    match glib::filename_from_uri(&uri) {
-        Ok((path, _)) if path.is_absolute() => {
-            FileChooserResponse::selected(path.to_string_lossy().into_owned())
+    }
+    if multiple && uris.len() > MAX_CHOOSER_PATHS {
+        return FileChooserResponse::failure(
+            FileChooserStatus::Failed,
+            format!("portal returned more than {MAX_CHOOSER_PATHS} files"),
+        );
+    }
+    let mut paths = Vec::with_capacity(if multiple { uris.len() } else { 1 });
+    for uri in uris.into_iter().take(if multiple { MAX_CHOOSER_PATHS } else { 1 }) {
+        match glib::filename_from_uri(&uri) {
+            Ok((path, _)) if path.is_absolute() => {
+                paths.push(path.to_string_lossy().into_owned());
+            }
+            Ok(_) => {
+                return FileChooserResponse::failure(
+                    FileChooserStatus::Failed,
+                    "portal returned a non-absolute path",
+                );
+            }
+            Err(error) => {
+                return FileChooserResponse::failure(
+                    FileChooserStatus::Failed,
+                    format!("portal returned an invalid file URI: {error}"),
+                );
+            }
         }
-        Ok(_) => FileChooserResponse::failure(
-            FileChooserStatus::Failed,
-            "portal returned a non-absolute path",
-        ),
-        Err(error) => FileChooserResponse::failure(
-            FileChooserStatus::Failed,
-            format!("portal returned an invalid file URI: {error}"),
-        ),
+    }
+    if multiple {
+        FileChooserResponse::selected_many(paths)
+    } else {
+        FileChooserResponse::selected(paths.remove(0))
     }
 }
 
@@ -238,6 +260,7 @@ fn execute(
     );
     let expected_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
 
+    let multiple = matches!(request.target, FileChooserTarget::File { multiple: true, .. });
     let loop_ = glib::MainLoop::new(Some(context), false);
     let outcome: Rc<RefCell<Option<FileChooserResponse>>> = Rc::new(RefCell::new(None));
 
@@ -252,7 +275,7 @@ fn execute(
         gio::DBusSignalFlags::NONE,
         move |signal| {
             if resp_outcome.borrow().is_none() {
-                *resp_outcome.borrow_mut() = Some(parse_response(signal.parameters));
+                *resp_outcome.borrow_mut() = Some(parse_response(signal.parameters, multiple));
                 resp_loop.quit();
             }
         },
@@ -336,7 +359,7 @@ fn execute(
             gio::DBusSignalFlags::NONE,
             move |signal| {
                 if alt_outcome.borrow().is_none() {
-                    *alt_outcome.borrow_mut() = Some(parse_response(signal.parameters));
+                    *alt_outcome.borrow_mut() = Some(parse_response(signal.parameters, multiple));
                     alt_loop.quit();
                 }
             },
@@ -420,5 +443,56 @@ mod tests {
         for (err, expected) in cases {
             assert_eq!(classify_dbus_error(&err).0, expected);
         }
+    }
+
+    #[test]
+    fn build_options_sets_multiple_only_when_requested() {
+        let single = build_options(
+            "tok1",
+            &FileChooserTarget::File {
+                filter: None,
+                multiple: false,
+            },
+        );
+        let single_dict = VariantDict::new(Some(&single));
+        assert_eq!(single_dict.lookup::<bool>("multiple").unwrap(), None);
+
+        let multi = build_options(
+            "tok2",
+            &FileChooserTarget::File {
+                filter: None,
+                multiple: true,
+            },
+        );
+        let multi_dict = VariantDict::new(Some(&multi));
+        assert_eq!(multi_dict.lookup::<bool>("multiple").unwrap(), Some(true));
+        assert_eq!(multi_dict.lookup::<bool>("directory").unwrap(), None);
+    }
+
+    #[test]
+    fn parse_response_preserves_multiple_uris_and_fails_closed_on_invalid_uri() {
+        let dict = VariantDict::new(None);
+        dict.insert(
+            "uris",
+            vec!["file:///tmp/first.md".to_owned(), "file:///tmp/second.png".to_owned()],
+        );
+        let params = Variant::tuple_from_iter([0u32.to_variant(), dict.end()]);
+
+        let multi = parse_response(&params, true);
+        assert_eq!(multi.status, FileChooserStatus::Selected);
+        assert_eq!(multi.selected_paths(), vec!["/tmp/first.md", "/tmp/second.png"]);
+
+        let single = parse_response(&params, false);
+        assert_eq!(single.status, FileChooserStatus::Selected);
+        assert_eq!(single.selected_paths(), vec!["/tmp/first.md"]);
+
+        let bad_dict = VariantDict::new(None);
+        bad_dict.insert(
+            "uris",
+            vec!["file:///tmp/ok.md".to_owned(), "http://example.com/not-local".to_owned()],
+        );
+        let bad_params = Variant::tuple_from_iter([0u32.to_variant(), bad_dict.end()]);
+        let bad = parse_response(&bad_params, true);
+        assert_eq!(bad.status, FileChooserStatus::Failed);
     }
 }

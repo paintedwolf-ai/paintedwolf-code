@@ -5,10 +5,10 @@
 //! can identify the caller via `/proc/<pid>/root` and the desktop portal backend
 //! runs `glycin`'s real `bwrap` decoder sandbox natively.
 use crate::external_launch::brokered::{self, Call};
-use crate::files::pick_path::{PickOptions, PickTarget};
+use crate::files::pick_path::{PickFilter, PickOptions, PickTarget};
 use desktop_settings_observer::file_chooser::{
-    read_response, FileChooserFilter, FileChooserRequest, FileChooserStatus, FileChooserTarget,
-    FILE_CHOOSER_FLAG,
+    read_response, FileChooserFilter, FileChooserRequest, FileChooserResponse, FileChooserStatus,
+    FileChooserTarget, FILE_CHOOSER_FLAG,
 };
 use desktop_settings_observer::process::{chooser_environment, open_verified_image};
 use gtk::glib::translate::ToGlibPtr;
@@ -24,6 +24,12 @@ use std::time::Duration;
 
 pub(super) enum PortalOutcome {
     Selected(Option<PathBuf>),
+    Unavailable(String),
+    Error(String),
+}
+
+pub(super) enum PortalManyOutcome {
+    Selected(Vec<PathBuf>),
     Unavailable(String),
     Error(String),
 }
@@ -212,9 +218,12 @@ fn export_parent_window(window: &tauri::WebviewWindow) -> ParentWindowHandle {
     }
 }
 
-pub(super) fn pick(window: &tauri::WebviewWindow, options: &PickOptions) -> PortalOutcome {
+fn run_portal_request(
+    window: &tauri::WebviewWindow,
+    build: impl FnOnce(&str) -> FileChooserRequest,
+) -> Result<FileChooserResponse, Result<String, String>> {
     let parent_handle = export_parent_window(window);
-    let request = to_request(&parent_handle.identifier, options);
+    let request = build(&parent_handle.identifier);
     let started = match crate::protected_launch::broker() {
         Some(broker) => start_brokered(broker),
         None => start_local(),
@@ -222,21 +231,19 @@ pub(super) fn pick(window: &tauri::WebviewWindow, options: &PickOptions) -> Port
     let (mut input, output, mut process) = match started {
         Ok(parts) => parts,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return PortalOutcome::Unavailable(error.to_string());
+            return Err(Ok(error.to_string()));
         }
         Err(error) => {
-            return PortalOutcome::Error(format!(
+            return Err(Err(format!(
                 "Could not start desktop file chooser helper: {error}"
-            ));
+            )));
         }
     };
 
     if let Err(error) = request.write(&mut input) {
         drop(input);
         process.finish();
-        return PortalOutcome::Error(format!(
-            "Could not send file chooser request: {error}"
-        ));
+        return Err(Err(format!("Could not send file chooser request: {error}")));
     }
 
     let mut reader = BufReader::new(output);
@@ -245,10 +252,30 @@ pub(super) fn pick(window: &tauri::WebviewWindow, options: &PickOptions) -> Port
     process.finish();
 
     match response {
-        Ok(resp) => map_response(resp.status, resp.path, resp.detail),
-        Err(error) => PortalOutcome::Error(format!(
+        Ok(resp) => Ok(resp),
+        Err(error) => Err(Err(format!(
             "Desktop file chooser helper returned an invalid response: {error}"
-        )),
+        ))),
+    }
+}
+
+pub(super) fn pick(window: &tauri::WebviewWindow, options: &PickOptions) -> PortalOutcome {
+    match run_portal_request(window, |parent| to_request(parent, options)) {
+        Ok(resp) => map_response(resp.status, resp.path, resp.detail),
+        Err(Ok(reason)) => PortalOutcome::Unavailable(reason),
+        Err(Err(message)) => PortalOutcome::Error(message),
+    }
+}
+
+pub(super) fn pick_many(
+    window: &tauri::WebviewWindow,
+    title: &str,
+    filter: Option<&PickFilter>,
+) -> PortalManyOutcome {
+    match run_portal_request(window, |parent| to_multi_request(parent, title, filter)) {
+        Ok(resp) => map_many_response(resp),
+        Err(Ok(reason)) => PortalManyOutcome::Unavailable(reason),
+        Err(Err(message)) => PortalManyOutcome::Error(message),
     }
 }
 
@@ -260,6 +287,7 @@ fn to_request(parent_window: &str, options: &PickOptions) -> FileChooserRequest 
                 name: f.name.clone(),
                 extensions: f.extensions.clone(),
             }),
+            multiple: false,
         },
         PickTarget::Save { file_name } => FileChooserTarget::Save {
             file_name: file_name.clone(),
@@ -270,6 +298,25 @@ fn to_request(parent_window: &str, options: &PickOptions) -> FileChooserRequest 
         parent_window: parent_window.to_owned(),
         title: options.title.clone(),
         target,
+    }
+}
+
+fn to_multi_request(
+    parent_window: &str,
+    title: &str,
+    filter: Option<&PickFilter>,
+) -> FileChooserRequest {
+    FileChooserRequest {
+        schema_version: 1,
+        parent_window: parent_window.to_owned(),
+        title: title.to_owned(),
+        target: FileChooserTarget::File {
+            filter: filter.map(|f| FileChooserFilter {
+                name: f.name.clone(),
+                extensions: f.extensions.clone(),
+            }),
+            multiple: true,
+        },
     }
 }
 
@@ -293,6 +340,33 @@ fn map_response(
             "Desktop file chooser portal disconnected: {reason}"
         )),
         FileChooserStatus::Failed => PortalOutcome::Error(format!(
+            "Desktop file chooser failed: {reason}"
+        )),
+    }
+}
+
+fn map_many_response(resp: FileChooserResponse) -> PortalManyOutcome {
+    let paths = resp.selected_paths();
+    let reason = resp
+        .detail
+        .unwrap_or_else(|| "portal service unavailable".to_owned());
+    match resp.status {
+        FileChooserStatus::Selected => {
+            if paths.is_empty() {
+                PortalManyOutcome::Error("Desktop file chooser returned no paths".to_owned())
+            } else {
+                PortalManyOutcome::Selected(paths.into_iter().map(PathBuf::from).collect())
+            }
+        }
+        FileChooserStatus::Cancelled => PortalManyOutcome::Selected(Vec::new()),
+        FileChooserStatus::Unavailable => PortalManyOutcome::Unavailable(reason),
+        FileChooserStatus::Denied => PortalManyOutcome::Error(format!(
+            "Desktop file chooser portal denied access: {reason}"
+        )),
+        FileChooserStatus::Disconnected => PortalManyOutcome::Error(format!(
+            "Desktop file chooser portal disconnected: {reason}"
+        )),
+        FileChooserStatus::Failed => PortalManyOutcome::Error(format!(
             "Desktop file chooser failed: {reason}"
         )),
     }
@@ -407,5 +481,34 @@ mod tests {
             map_response(FileChooserStatus::Disconnected, None, Some("gone".into())),
             PortalOutcome::Error(msg) if msg.contains("disconnected")
         ));
+    }
+
+    #[test]
+    fn multi_request_and_many_response_preserve_all_paths_and_cancel() {
+        let req = to_multi_request("wayland:tok", "Attach files", None);
+        assert_eq!(req.parent_window, "wayland:tok");
+        assert_eq!(req.title, "Attach files");
+        assert_eq!(
+            req.target,
+            FileChooserTarget::File {
+                filter: None,
+                multiple: true,
+            }
+        );
+
+        match map_many_response(FileChooserResponse::selected_many(vec![
+            "/tmp/one.md".into(),
+            "/tmp/two.png".into(),
+        ])) {
+            PortalManyOutcome::Selected(paths) => {
+                assert_eq!(paths, vec![PathBuf::from("/tmp/one.md"), PathBuf::from("/tmp/two.png")]);
+            }
+            _ => panic!("expected multiple selected paths"),
+        }
+
+        match map_many_response(FileChooserResponse::cancelled()) {
+            PortalManyOutcome::Selected(paths) => assert!(paths.is_empty()),
+            _ => panic!("expected empty selection on cancel"),
+        }
     }
 }
