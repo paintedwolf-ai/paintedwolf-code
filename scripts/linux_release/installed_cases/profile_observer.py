@@ -51,6 +51,27 @@ def schema(connection):
             raise ValueError('profile observer required column contract differs')
 
 
+def _expected_engine_image(app) -> tuple[int, int, int]:
+    root = Path(app.binding['install_root'])
+    expected = app.binding['images'][str(root / 'bin/pw')]
+    gen_id = app.observations.get('selected_generation_id')
+    if isinstance(gen_id, str) and re.fullmatch(r'[0-9a-f]{64}', gen_id):
+        gen_dir = root / 'generations' / gen_id
+        resolver = getattr(app, '_expected_image_identity', None)
+        if callable(resolver):
+            resolved = resolver('bin/pw', (gen_id, gen_dir))
+            if resolved is not None:
+                return resolved
+        from ..campaign.runtime import file_identity
+        candidate = file_identity(gen_dir / 'bin/pw')
+        if (candidate['sha256'] != expected['sha256']
+                or candidate['bytes'] != expected['bytes']
+                or candidate['mode'] != expected['mode']):
+            raise ValueError('profile observer selected generation executable differs from the sealed candidate image')
+        return candidate['device'], candidate['inode'], candidate['bytes']
+    return expected['device'], expected['inode'], expected['bytes']
+
+
 @contextmanager
 def profile(app):
     require_owned_guest(app.binding)
@@ -60,8 +81,7 @@ def profile(app):
     if not isinstance(engine, dict):
         raise ValueError('profile observer requires the captured ready engine')
     engine = dict(engine)
-    expected = app.binding['images'][str(Path(app.binding['install_root']) / 'bin/pw')]
-    image = expected['device'], expected['inode'], expected['bytes']
+    image = _expected_engine_image(app)
     if engine_image(engine['pid']) != image:
         raise ValueError('profile observer engine image differs from the installed artifact')
     directory = Path.home() / '.config/paintedwolf'

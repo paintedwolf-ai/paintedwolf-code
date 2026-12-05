@@ -364,3 +364,41 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 91.0]):
             with self.assertRaises(CaseUnavailable):
                 turn_err.wait(timeout=1.0)
+
+    def test_profile_observer_accepts_sealed_generation_engine_image_and_refuses_tampered(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / 'opt' / 'painted-wolf-code'
+            gen_id = 'a' * 64
+            payload = b'sealed-pw-engine-binary'
+            sha = hashlib.sha256(payload).hexdigest()
+            gen_bin = root / 'generations' / gen_id / 'bin' / 'pw'
+            gen_bin.parent.mkdir(parents=True)
+            gen_bin.write_bytes(payload)
+            gen_bin.chmod(0o755)
+            st = gen_bin.stat()
+
+            app = SimpleNamespace(
+                binding={
+                    'install_root': str(root),
+                    'images': {
+                        str(root / 'bin/pw'): {
+                            'device': 999,
+                            'inode': 888,
+                            'bytes': len(payload),
+                            'sha256': sha,
+                            'mode': 0o755,
+                        },
+                    },
+                },
+                observations={'selected_generation_id': gen_id, 'engine_identity': {'pid': 42}},
+            )
+            self.assertEqual(
+                profile_observer._expected_engine_image(app),
+                (st.st_dev, st.st_ino, st.st_size),
+            )
+
+            # Tampered generation executable -> refused
+            gen_bin.write_bytes(b'tampered-pw-engine-XXXX')
+            with self.assertRaisesRegex(ValueError, 'sealed candidate image'):
+                profile_observer._expected_engine_image(app)
