@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { getLycaonClient } from "../connection/app-connection.ts";
-import { setPreflightReport } from "./preflight-report.ts";
+import { preflightReport, setPreflightReport } from "./preflight-report.ts";
 
 const [refreshing, setRefreshing] = createSignal(false);
 
@@ -35,6 +35,13 @@ export function refreshPreflight(): Promise<PreflightRefreshOutcome> {
     });
   inFlight = flight;
   return flight.promise;
+}
+
+/** Attachment limits come from readiness; a file offered before it arrives waits for it. */
+export async function attachmentCapabilitiesLoaded(): Promise<boolean> {
+  if (preflightReport()?.attachment_capabilities) return true;
+  await refreshPreflight();
+  return preflightReport()?.attachment_capabilities != null;
 }
 
 export function resetPreflightStore(): void {
