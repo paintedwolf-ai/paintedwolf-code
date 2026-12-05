@@ -126,7 +126,7 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
         confirm_action_ok: bool = True,
     ) -> tuple[dict, dict, Path]:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             xdg_data = root / "xdg-data"
             xdg_data.mkdir()
             state = {"files_open": False, "ctx_open": False, "dialog_open": False}
