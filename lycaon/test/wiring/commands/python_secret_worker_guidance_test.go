@@ -114,8 +114,8 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 			if description == "" || prompt == "" || managementCount != 0 {
 				t.Fatalf("issued Python description=%t prompt=%t management tools=%d", description != "", prompt != "", managementCount)
 			}
-			if strings.Contains(prompt, `os.environ["NAME"]`) != writable || strings.Contains(description, "references that resolve in requests") != writable {
-				t.Fatalf("worker guidance differs from HTTP authority: prompt clause=%t schema clause=%t", strings.Contains(prompt, `os.environ["NAME"]`), strings.Contains(description, "references that resolve in requests"))
+			if strings.Contains(prompt, `os.environ["NAME"]`) != writable || strings.Contains(description, "secret references resolve in requests calls") != writable {
+				t.Fatalf("worker guidance differs from HTTP authority: prompt clause=%t schema clause=%t", strings.Contains(prompt, `os.environ["NAME"]`), strings.Contains(description, "secret references resolve in requests calls"))
 			}
 			if len(calls) != 2 {
 				t.Fatalf("Python calls = %d, want help and one request", len(calls))

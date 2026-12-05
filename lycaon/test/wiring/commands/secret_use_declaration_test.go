@@ -139,7 +139,7 @@ func TestSecretUseDeclaration_CallLevelValidation(t *testing.T) {
 				return "curl -s -u admin:" + ref + " " + target + "/"
 			}},
 			{"realpath_then_curl_entry_62", func(ref, target string) string {
-				return "SCRATCH=$(realpath @scratch) && curl -s -u admin:" + ref + " " + target + "/"
+				return "SCRATCH=$(realpath \"$scratch\") && curl -s -u admin:" + ref + " " + target + "/"
 			}},
 			{"pipeline_with_curl", func(ref, target string) string {
 				return "curl -s -u admin:" + ref + " " + target + "/ | cat"
@@ -231,14 +231,14 @@ func TestSecretUseDeclaration_CallLevelValidation(t *testing.T) {
 				{
 					Tool: "command",
 					Args: map[string]any{
-						"command":    "SCRATCH=$(realpath @scratch) && curl -s -u admin:" + ref + " " + target + "/",
+						"command":    "SCRATCH=$(realpath \"$scratch\") && curl -s -u admin:" + ref + " " + target + "/",
 						"secret_use": map[string]any{"services": []any{ref}},
 					},
 				},
 				{
 					Tool: "command",
 					Args: map[string]any{
-						"command":    "SCRATCH=$(realpath @scratch) && curl -s -u admin:" + ref + " " + target + "/",
+						"command":    "SCRATCH=$(realpath \"$scratch\") && curl -s -u admin:" + ref + " " + target + "/",
 						"secret_use": map[string]any{"services": []any{target}},
 					},
 				},
@@ -260,7 +260,7 @@ func TestSecretUseDeclaration_CallLevelValidation(t *testing.T) {
 			return []wiring.CitableStep{{
 				Tool: "command",
 				Args: map[string]any{
-					"command":    "SCRATCH=$(realpath @scratch) && TOKEN='" + ref + "' /bin/sh -c 'exit 0'",
+					"command":    "SCRATCH=$(realpath \"$scratch\") && TOKEN='" + ref + "' /bin/sh -c 'exit 0'",
 					"secret_use": map[string]any{"services": []any{target}},
 				},
 			}}

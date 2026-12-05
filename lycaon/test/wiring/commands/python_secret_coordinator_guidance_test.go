@@ -28,7 +28,7 @@ func TestPythonSecretCoordinatorManagedRequestGuidance(t *testing.T) {
 			promptShowsVariable = strings.Contains(req.SystemPrompt(), `os.environ["NAME"]`)
 			for _, tool := range req.Tools {
 				if tool.Name == "python" {
-					schemaShowsResolution = strings.Contains(tool.Description, "references that resolve in requests")
+					schemaShowsResolution = strings.Contains(tool.Description, "secret references resolve in requests calls")
 				}
 			}
 			return ""
@@ -70,7 +70,7 @@ func TestCoordinatorPythonOfferTracksInstalledRuntime(t *testing.T) {
 					for _, tool := range req.Tools {
 						if tool.Name == "python" {
 							pythonOffered = true
-							descriptionShowsResolution = strings.Contains(tool.Description, "references that resolve in requests")
+							descriptionShowsResolution = strings.Contains(tool.Description, "secret references resolve in requests calls")
 						}
 					}
 					return ""

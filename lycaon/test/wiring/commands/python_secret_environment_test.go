@@ -50,9 +50,9 @@ func TestPythonSecretEnvironmentP4(t *testing.T) {
 	requirePythonSecretGuest(t, run)
 	tc := run.h.CoordinatorToolContext(t, t.Context(), sess, run.dir)
 	const keys = "import os; print(sorted(os.environ))"
-	const four = "['PYTHONDONTWRITEBYTECODE', 'TEMP', 'TMP', 'TMPDIR']\n"
-	if guestStdout(t, run, tc, keys) != four {
-		t.Fatal("empty chat differs from P4 runtime names")
+	const baseNames = "['PYTHONDONTWRITEBYTECODE', 'TEMP', 'TMP', 'TMPDIR', 'output', 'scratch']\n"
+	if got := guestStdout(t, run, tc, keys); got != baseNames {
+		t.Fatalf("empty chat environment names = %q, want %q", got, baseNames)
 	}
 	project, err := putPythonVariable(t, run, sess, "project password", "GRAFANA_PASS", secretcap.ScopeProject)
 	testutil.FailErr(t, "seed project variable", err)
@@ -60,7 +60,7 @@ func TestPythonSecretEnvironmentP4(t *testing.T) {
 	testutil.FailErr(t, "seed chat variable", err)
 	_, err = putPythonVariable(t, run, sess, "Grafana admin password", "", secretcap.ScopeChat)
 	testutil.FailErr(t, "seed derived variable", err)
-	if got := guestStdout(t, run, tc, keys); got != "['GRAFANA_ADMIN_PASSWORD', 'GRAFANA_PASS', 'PYTHONDONTWRITEBYTECODE', 'TEMP', 'TMP', 'TMPDIR']\n" {
+	if got := guestStdout(t, run, tc, keys); got != "['GRAFANA_ADMIN_PASSWORD', 'GRAFANA_PASS', 'PYTHONDONTWRITEBYTECODE', 'TEMP', 'TMP', 'TMPDIR', 'output', 'scratch']\n" {
 		t.Fatal("stored explicit and derived names missing from guest")
 	}
 	const inspect = `import os, sys
@@ -88,7 +88,7 @@ except KeyError:
 	other, err := run.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: otherProject}, otherProject)
 	testutil.FailErr(t, "create chat in another project", err)
 	otherTC := run.h.CoordinatorToolContext(t, t.Context(), other, otherRoot)
-	if guestStdout(t, run, otherTC, keys) != four {
+	if guestStdout(t, run, otherTC, keys) != baseNames {
 		t.Fatal("second project saw bindings from the first project")
 	}
 	_, err = run.h.ToolRegistry.Run(t.Context(), "secret_generate", map[string]any{"name": "scratch variable", "purpose": "verify reserved variable handling", "variable": "TMPDIR"}, tc)

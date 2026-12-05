@@ -94,9 +94,15 @@ func (r *expansionRun) literalPart(ctx context.Context, text string, first bool)
 func (r *expansionRun) literal(ctx context.Context, text string, quote expand.QuoteContext) error {
 	var err error
 	expand.RemoveQuotes(text, quote, func(piece string, escaped bool) {
-		if err == nil && piece != "" {
-			err = r.emit(ctx, piece, escaped || quote != expand.UnquotedText)
+		if err != nil || piece == "" {
+			return
 		}
+		if !escaped && quote == expand.UnquotedText {
+			// IFS splits expansion output. Literal text still participates in globbing.
+			err = r.assembly.add(piece, containsSecretReferenceToken(piece))
+			return
+		}
+		err = r.emit(ctx, piece, true)
 	})
 	return err
 }
