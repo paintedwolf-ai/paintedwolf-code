@@ -41,7 +41,7 @@ portable_python_engine:
       archive_name: pw-cpython-wasi-engine-v0.6.0-linux-amd64.tar.gz
       url: https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-engine-v0.6.0/pw-cpython-wasi-engine-v0.6.0-linux-amd64.tar.gz
       sha256: 0565c4f34ebd71f1f5773d0a5687b6585a49a4d43fecf23a7e42850e2a07fcbd
-      bytes: 91251008
+      bytes: 91246912
       archive_sha256: 8597ada06f79207e1d78f2ba44f32b9ec87364609cf581edf61bf78008865eda
       archive_bytes: 31558249
       codesign_hardened: false
