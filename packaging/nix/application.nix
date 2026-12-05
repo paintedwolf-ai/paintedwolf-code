@@ -34,6 +34,8 @@ stdenvNoCC.mkDerivation {
     for executable in pw pw-logs pw-vault-identity pw-launch-entry; do
       install -m755 ${engine}/bin/$executable "$root/bin/$executable"
     done
+    mkdir -p "$root/libexec/glycin"
+    ln -s ../../bin/pw-launch-entry "$root/libexec/glycin/bwrap"
     # The privileged entry must stay outside the GTK bin and libexec wrapper scan.
     install -Dm755 ${engine}/bin/pw-launch "$out/lib/painted-wolf-code-bootstrap/pw-launch"
     (cd ${source} && PATH=${lib.makeBinPath [ stdenv.cc ]}:$PATH python3 -m scripts.linux_release.mount_intake \

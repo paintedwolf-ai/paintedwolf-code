@@ -113,3 +113,33 @@ func ownedDirectory(path string, uid uint32) bool {
 	}
 	return stat.Mode&unix.S_IFMT == unix.S_IFDIR && stat.Uid == uid
 }
+
+const glycinBwrapRelativeDir = "libexec/glycin"
+
+// prependDesktopBwrapGuard places the generation's sealed glycin bwrap probe
+// directory ahead of PATH when present so gdk-pixbuf/glycin cleanly detects
+// Landlock's mount(2) denial instead of misclassifying real bwrap's EPERM exit.
+func prependDesktopBwrapGuard(env []string, logicalInstallRoot string) []string {
+	dir := filepath.Join(logicalInstallRoot, glycinBwrapRelativeDir)
+	if _, err := os.Lstat(filepath.Join(dir, "bwrap")); err != nil {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	updated := false
+	for _, entry := range env {
+		if value, ok := strings.CutPrefix(entry, "PATH="); ok {
+			if value == "" {
+				out = append(out, "PATH="+dir)
+			} else {
+				out = append(out, "PATH="+dir+":"+value)
+			}
+			updated = true
+			continue
+		}
+		out = append(out, entry)
+	}
+	if !updated {
+		out = append(out, "PATH="+dir+":/usr/bin:/bin")
+	}
+	return out
+}

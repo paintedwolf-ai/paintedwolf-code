@@ -189,6 +189,19 @@ def place_shell(data: Path, app_id: str) -> None:
         raise ValueError(f"the staged tree has no {app_id}.desktop")
 
 
+def place_glycin_bwrap(data: Path) -> None:
+    """Expose pw-launch-entry under libexec/glycin/bwrap for Landlocked GTK3 icon loads."""
+    entry = data / OWNED_ROOT / "bin" / "pw-launch-entry"
+    if not entry.is_file():
+        raise ValueError(f"the staged tree has no /{OWNED_ROOT}/bin/pw-launch-entry")
+    target_dir = data / OWNED_ROOT / "libexec" / "glycin"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    link = target_dir / "bwrap"
+    if link.exists() or link.is_symlink():
+        link.unlink()
+    link.symlink_to("../../bin/pw-launch-entry")
+
+
 def normalise_modes(data: Path) -> None:
     """Directories and programs 0755; data, documents and shared libraries 0644."""
     for dirpath, dirnames, filenames in os.walk(data):
@@ -352,6 +365,7 @@ def assemble(args: argparse.Namespace) -> int:
                 raise ValueError(f"{tool} is required to assemble the Linux packages (Debian and Ubuntu: {package})")
         staged = staged_tree(bundle_dir)
         place_shell(staged / "data", tauri_metadata(root)["identifier"])
+        place_glycin_bwrap(staged / "data")
         normalise_modes(staged / "data")
         # Only the protected launch's bootstrap is setuid; staging refuses any other.
         (staged / "data" / BOOTSTRAP["path"].lstrip("/")).chmod(0o4755)

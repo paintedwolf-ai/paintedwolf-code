@@ -97,6 +97,7 @@ func enterDesktop(image, frame, origin *os.File, brokerFD int, lifetime, gate *o
 	}
 	// Validate caller-owned paths such as HOME only after privilege drop.
 	env := append(DesktopEnvironment(spec.Environment, spec.UID), protectedLaunchEnv+"=1")
+	env = prependDesktopBwrapGuard(env, spec.Generation.LogicalInstallRoot)
 	// The desktop consumes the authenticated selection before starting threads.
 	// Only its sealed frame, broker and generation lifetime lock survive exec.
 	if err := unix.CloseRange(entryImageFD+1, ^uint(0), unix.CLOSE_RANGE_CLOEXEC); err != nil {

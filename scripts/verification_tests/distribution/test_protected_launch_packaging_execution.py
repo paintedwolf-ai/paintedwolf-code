@@ -185,6 +185,26 @@ class PackagePlacement(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "cannot be named in an rpm file list"):
                 assemble.rpm_file_list(tree)
 
+    def test_glycin_bwrap_symlink_is_staged_and_owned_in_rpm_file_list(self):
+        assemble = module("scripts/linux-package-assemble.py")
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory)
+            (tree / "usr/libexec/painted-wolf-code").mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "pw-launch-entry"):
+                assemble.place_glycin_bwrap(tree)
+            entry = tree / "opt/painted-wolf-code/bin/pw-launch-entry"
+            entry.parent.mkdir(parents=True)
+            entry.write_bytes(b"fixture")
+            assemble.place_glycin_bwrap(tree)
+            link = tree / "opt/painted-wolf-code/libexec/glycin/bwrap"
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(os.readlink(link), "../../bin/pw-launch-entry")
+            assemble.place_glycin_bwrap(tree)
+            self.assertEqual(os.readlink(link), "../../bin/pw-launch-entry")
+            entries = assemble.rpm_file_list(tree)
+            self.assertIn('%dir "/opt/painted-wolf-code/libexec/glycin"', entries)
+            self.assertIn('"/opt/painted-wolf-code/libexec/glycin/bwrap"', entries)
+
 
 class MaintainerScripts(unittest.TestCase):
     """The real scripts run with their fixed system paths moved under a scratch root."""

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/lycaon/lycaon/internal/launchguard"
@@ -24,6 +25,15 @@ func main() {
 }
 
 func run(args []string, stderr io.Writer) int {
+	// Inside pw-launch's Landlock domain the kernel denies mount(2) with EPERM,
+	// so real bwrap dies with "Failed to make / slave" which glycin misreads as
+	// working sandboxing before aborting GTK3 icon loads. Answering glycin's
+	// probe with its recognized sandbox-blocked message makes glycin run its
+	// loader directly inside the existing Landlock execute closure.
+	if len(args) > 0 && filepath.Base(args[0]) == "bwrap" {
+		_, _ = fmt.Fprintln(stderr, "bwrap: No permissions to create a new namespace")
+		return 1
+	}
 	var err error
 	failureStatus := 1
 	switch {
