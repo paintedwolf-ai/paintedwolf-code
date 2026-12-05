@@ -76,7 +76,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             self.assertTrue(result['saved_file']['expected_content'])
             self.assertTrue(result['normal_optional_setup_skip'])
             self.assertEqual(ui.click.call_args_list[0].args, ('Skip',))
-            ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Open a folder…')
+            ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Settings')
             self.assertEqual(ui.fill.call_args_list[0].args, (2, 'Contents of ' + path.name, workspace.EDITOR_TEXT))
             self.assertEqual(ui.fill.call_args_list[1].args, (2, 'Find', 'qualification needle'))
             self.assertIn('applied-edit-review-interaction', result['remaining_requirements'])
@@ -110,7 +110,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             self.assertEqual(result['normal_onboarding_actions'],
                              ['Continue without a local model', 'Continue', 'Get started'])
             self.assertEqual(clicked[:5], ['Continue without a local model', 'Continue', 'Get started', 'Files', path.name])
-            ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Open a folder…')
+            ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Settings')
 
     def test_saved_bytes_remain_observed_when_later_search_is_unavailable(self):
         with tempfile.TemporaryDirectory() as temporary:
