@@ -90,9 +90,9 @@ func buildTestCheckedHashImageFixture(t *testing.T, work string) (*BundledEngine
 		0xe3, 0x00, 0x00, 0x00,
 	}
 	for rel, content := range map[string][]byte{
-		filepath.Join("bin", "python.wasm"):                         wasmBytes,
-		filepath.Join("lib", "site.py"):                             siteBytes,
-		filepath.Join("packages", "mod.py"):                         pkgBytes,
+		filepath.Join("bin", "python.wasm"):                             wasmBytes,
+		filepath.Join("lib", "site.py"):                                 siteBytes,
+		filepath.Join("packages", "mod.py"):                             pkgBytes,
 		filepath.Join("packages", "__pycache__", "mod.cpython-312.pyc"): validPyc,
 	} {
 		if err := os.WriteFile(filepath.Join(srcImg, rel), content, 0o644); err != nil {
