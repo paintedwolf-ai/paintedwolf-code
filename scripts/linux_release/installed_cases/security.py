@@ -12,6 +12,7 @@ import struct
 import subprocess
 import time
 
+from ..campaign.environment import graphical_session
 from ..campaign.runtime import unchanged
 from .app import InstalledApp
 from .logind_context import execution_session
@@ -59,8 +60,55 @@ def inhibitors() -> list:
     return rows
 
 
+def _bus_property(path: str, interface: str, name: str, expected: str):
+    row = json.loads(observe(['busctl', '--system', '--json=short', 'get-property',
+                              'org.freedesktop.login1', path, interface, name]))
+    if not isinstance(row, dict) or row.get('type') != expected or 'data' not in row:
+        raise ValueError('native D-Bus property observer returned an invalid typed value')
+    return row['data']
+
+
+def _resolve_execution_session() -> dict:
+    try:
+        return execution_session()
+    except CaseUnavailable as original:
+        # Hosted rehearsal invokes installed cases via `sudo -H -u <user>` outside
+        # the graphical session and user-manager cgroups (with DBUS_SESSION_BUS_ADDRESS
+        # stripped). Only when there is no direct session for this PID (so a direct
+        # remote SSH session can never be overridden), bind the single active local
+        # graphical session for this UID via typed logind properties.
+        try:
+            session = graphical_session()
+            session_id = session.get('id')
+            if not isinstance(session_id, str) or not session_id:
+                raise original
+            paths = bus_value(['call', 'org.freedesktop.login1', '/org/freedesktop/login1',
+                               'org.freedesktop.login1.Manager', 'GetSession', 's', session_id], 'o')
+            if len(paths) != 1 or not isinstance(paths[0], str) or not paths[0].startswith('/org/freedesktop/login1/session/'):
+                raise original
+            session_obj = paths[0]
+            owner = _bus_property(session_obj, 'org.freedesktop.login1.Session', 'User', '(uo)')
+            if not isinstance(owner, list) or len(owner) != 2 or type(owner[0]) is not int or owner[0] != os.getuid():
+                raise original
+            remote = _bus_property(session_obj, 'org.freedesktop.login1.Session', 'Remote', 'b')
+            active = _bus_property(session_obj, 'org.freedesktop.login1.Session', 'Active', 'b')
+            session_type = _bus_property(session_obj, 'org.freedesktop.login1.Session', 'Type', 's')
+            if type(remote) is not bool or type(active) is not bool or not isinstance(session_type, str):
+                raise original
+            return {
+                'pid': os.getpid(),
+                'session_object': session_obj,
+                'binding': 'active-local-graphical-session',
+                'Remote': remote,
+                'Active': active,
+                'Type': session_type,
+            }
+        except (OSError, ValueError, CaseUnavailable):
+            raise original from None
+
+
 def inhibitor_lifetime(binding: dict) -> tuple[str, dict, dict]:
-    context = execution_session()
+    context = _resolve_execution_session()
     if context['Remote'] or not context['Active'] or context['Type'] not in {'x11', 'wayland'}:
         return 'unverified', {'reason': 'inhibitor-requires-local-graphical-execution-session',
                               'execution_session': context}, {}
