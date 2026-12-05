@@ -142,14 +142,15 @@ func (r *expansionRun) operand(ctx context.Context, word *commandsurface.Deferre
 		return r.emit(ctx, "", quoted)
 	}
 	if !quoted {
-		return r.word(ctx, word.Parts)
+		// An unquoted operator word supplies the expansion's output.
+		return r.word(ctx, word.Parts, true)
 	}
 	r.assembly.present = true
 	for _, inner := range word.Parts {
 		var err error
 		switch inner := inner.(type) {
 		case commandsurface.LiteralPart:
-			err = r.literal(ctx, inner.Value, expand.DoubleQuotedText)
+			err = r.literal(ctx, inner.Value, expand.DoubleQuotedText, false)
 		case commandsurface.SingleQuotedPart:
 			err = r.assembly.add("'"+inner.Value+"'", true)
 		case commandsurface.DoubleQuotedPart:

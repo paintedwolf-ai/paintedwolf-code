@@ -26,7 +26,7 @@ const pieceBytes = 48
 type documentText struct{ literal, stripTabs, lineStart bool }
 
 // expansionRun is the working state of one word. Fields mode assembles fields
-// with fixed space/tab/LF splitting of unquoted expansions; scalar and pattern
+// using IFS to split unquoted expansion output. Scalar and pattern
 // modes keep one value.
 type expansionRun struct {
 	ctx                     context.Context
@@ -42,7 +42,7 @@ type expansionRun struct {
 	releases []func()
 }
 
-func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode) error {
+func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode, splitLiterals bool) error {
 	for i, part := range parts {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -50,7 +50,7 @@ func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode
 		var err error
 		switch part := part.(type) {
 		case commandsurface.LiteralPart:
-			err = r.literalPart(ctx, part.Value, i == 0)
+			err = r.literalPart(ctx, part.Value, i == 0, splitLiterals)
 		case commandsurface.SingleQuotedPart:
 			err = r.assembly.add(part.Value, true)
 		case commandsurface.DoubleQuotedPart:
@@ -71,7 +71,7 @@ func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode
 	return nil
 }
 
-func (r *expansionRun) literalPart(ctx context.Context, text string, first bool) error {
+func (r *expansionRun) literalPart(ctx context.Context, text string, first, splitLiterals bool) error {
 	if r.document != nil {
 		return r.documentLiteral(ctx, text)
 	}
@@ -87,22 +87,23 @@ func (r *expansionRun) literalPart(ctx context.Context, text string, first bool)
 			text = text[1:]
 		}
 	}
-	return r.literal(ctx, text, expand.UnquotedText)
+	return r.literal(ctx, text, expand.UnquotedText, splitLiterals)
 }
 
 // literal applies the selected quote removal. Escaped text is quoted.
-func (r *expansionRun) literal(ctx context.Context, text string, quote expand.QuoteContext) error {
+func (r *expansionRun) literal(ctx context.Context, text string, quote expand.QuoteContext, splitLiterals bool) error {
 	var err error
 	expand.RemoveQuotes(text, quote, func(piece string, escaped bool) {
 		if err != nil || piece == "" {
 			return
 		}
-		if !escaped && quote == expand.UnquotedText {
+		quoted := escaped || quote != expand.UnquotedText
+		if !splitLiterals && !quoted {
 			// IFS splits expansion output. Literal text still participates in globbing.
 			err = r.assembly.add(piece, containsSecretReferenceToken(piece))
 			return
 		}
-		err = r.emit(ctx, piece, true)
+		err = r.emit(ctx, piece, quoted)
 	})
 	return err
 }
@@ -127,7 +128,7 @@ func (r *expansionRun) documentLiteral(ctx context.Context, text string) error {
 	if d.literal {
 		return r.assembly.add(text, true)
 	}
-	return r.literal(ctx, text, expand.HereDocumentText)
+	return r.literal(ctx, text, expand.HereDocumentText, false)
 }
 
 func (r *expansionRun) double(ctx context.Context, part commandsurface.DoubleQuotedPart) error {
@@ -138,7 +139,7 @@ func (r *expansionRun) double(ctx context.Context, part commandsurface.DoubleQuo
 		var err error
 		switch inner := inner.(type) {
 		case commandsurface.LiteralPart:
-			err = r.literal(ctx, inner.Value, expand.DoubleQuotedText)
+			err = r.literal(ctx, inner.Value, expand.DoubleQuotedText, false)
 		case commandsurface.ParameterPart:
 			err = r.parameter(ctx, inner, true)
 		case commandsurface.ArithmeticPart:
