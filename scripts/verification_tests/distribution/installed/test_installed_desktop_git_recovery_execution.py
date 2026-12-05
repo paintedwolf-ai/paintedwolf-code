@@ -1,9 +1,13 @@
 """Unit tests for recovery/interrupted-capture-and-restore and git/thin-launch-environment installed drivers."""
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from pathlib import Path
+import platform
 import sqlite3
+import stat
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -34,9 +38,19 @@ def _make_valid_store_db(path: Path) -> Path:
 
 
 class _FakeApp:
-    def __init__(self, _binding, *, responder=None, engine_pid: int = 4242, streams=None):
+    def __init__(
+        self,
+        _binding,
+        *,
+        responder=None,
+        engine_pid: int = 4242,
+        capture_complete: bool = True,
+        output_limit: bool = False,
+        streams=None,
+    ):
         self.observations = {
-            "capture_complete": True,
+            "capture_complete": capture_complete,
+            "output_limit": output_limit,
             "engine_identity": {"pid": engine_pid, "parent_pid": 1000, "start_time_ticks": 99999},
         }
         self._responder = responder or (lambda method, path, body=None: {"status": 200, "body": {}})
@@ -69,7 +83,7 @@ class InstalledDesktopGitRecoveryTests(unittest.TestCase):
             "root_id": "44444444-4444-4444-8444-444444444444",
         }
 
-        # Positive control: SIGKILL engine, relaunch healthy, store.db integrity ok, durable project preserved.
+        # Honest unverified overall (mid-checkpoint capture trigger not wired) with passing SIGKILL/DB/project sub-assertions.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "evidence"
             root.mkdir()
@@ -88,9 +102,10 @@ class InstalledDesktopGitRecoveryTests(unittest.TestCase):
                     patch.object(drv, "kill_engine", side_effect=fake_kill), \
                     patch.object(drv, "_store_db_path", return_value=store_db):
                 result = desktop.execute(BINDING, "recovery", "interrupted-capture-and-restore", root)
-                self.assertEqual(result["status"], "passed")
+                self.assertEqual(result["status"], "unverified")
                 self.assertEqual(len(killed), 1)
                 obs = _read_execution(root, "recovery", "interrupted-capture-and-restore")["observations"]
+                self.assertEqual(obs["reason"], "recovery-point-checkpoint-trigger-api-not-wired")
                 self.assertEqual(obs["store_db_integrity_check"], "ok")
                 self.assertEqual(obs["before_sigkill"], record1)
                 self.assertEqual(obs["after_relaunch"], record1)
@@ -267,6 +282,99 @@ class InstalledDesktopGitRecoveryTests(unittest.TestCase):
                 patch.object(drv, "_run_thin_installed_binary", side_effect=CaseUnavailable("no sealed git-observer")):
             result = desktop.execute(BINDING, "git", "thin-launch-environment", Path(tmp))
             self.assertEqual(result["status"], "unverified")
+
+        # Unavailability control: AT-SPI unavailable during open-project confirmation -> propagates as unverified.
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(drv, "_run_thin_installed_binary", side_effect=make_thin_runner()), \
+                patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
+                patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                patch.object(drv, "DesktopUI", side_effect=CaseUnavailable("at-spi-unavailable")):
+            result = desktop.execute(BINDING, "git", "thin-launch-environment", Path(tmp))
+            self.assertEqual(result["status"], "unverified")
+            obs = _read_execution(Path(tmp), "git", "thin-launch-environment")["observations"]
+            self.assertEqual(obs["reason"], "at-spi-unavailable")
+
+        # Negative control 6: incomplete capture on installed desktop launch -> failed.
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(drv, "_run_thin_installed_binary", side_effect=make_thin_runner()), \
+                patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, capture_complete=False)), \
+                patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                patch.object(drv, "_confirm_open_project_if_prompted", return_value=False), \
+                patch.object(drv, "project_for_owned_root", return_value=project_record):
+            result = desktop.execute(BINDING, "git", "thin-launch-environment", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+            obs = _read_execution(Path(tmp), "git", "thin-launch-environment")["observations"]
+            self.assertEqual(obs["reason"], "thin-launch-capture-incomplete")
+
+    def test_run_thin_installed_binary_direct(self):
+        # Non-Linux guard always raises ValueError.
+        with patch.object(drv.platform, "system", return_value="Darwin"):
+            with self.assertRaisesRegex(ValueError, "require Linux"):
+                drv._run_thin_installed_binary(BINDING, "git-observer", ["--version"])
+
+        if platform.system() != "Linux":
+            self.skipTest("FD-pinned /proc/self/fd execution requires Linux")
+
+        def _seal_script(script_path: Path, body: str) -> dict:
+            script_path.write_text(body, encoding="utf-8")
+            script_path.chmod(0o755)
+            raw = script_path.read_bytes()
+            info = script_path.lstat()
+            return {
+                "images": {
+                    str(script_path): {
+                        "sha256": hashlib.sha256(raw).hexdigest(),
+                        "bytes": info.st_size,
+                        "mode": stat.S_IMODE(info.st_mode),
+                        "device": info.st_dev,
+                        "inode": info.st_ino,
+                    }
+                }
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Success path: verifies stripped PATH=/usr/bin:/bin and stdout capture.
+            ok_script = root / "ok.sh"
+            ok_binding = _seal_script(
+                ok_script,
+                "#!/bin/sh\nprintf 'PATH=%s|GIT_DIR=%s|ARG=%s\\n' \"$PATH\" \"${GIT_DIR:-}\" \"$1\"\n",
+            )
+            with patch.object(drv, "probe_path", return_value=ok_script):
+                res = drv._run_thin_installed_binary(ok_binding, "git-observer", ["hello"], cwd=root, timeout=10)
+            self.assertEqual(res["exit_code"], 0)
+            self.assertFalse(res["timed_out"])
+            self.assertFalse(res["output_limit"])
+            self.assertEqual(res["path_env"], "/usr/bin:/bin")
+            self.assertEqual(res["stdout"].decode().strip(), "PATH=/usr/bin:/bin|GIT_DIR=|ARG=hello")
+            self.assertIsInstance(res["launch_identity"].get("pid"), int)
+
+            # 2. Tampered image before descriptor execution -> ValueError.
+            tampered_binding = _seal_script(ok_script, "#!/bin/sh\necho ok\n")
+            tampered_binding["images"][str(ok_script)]["sha256"] = "0" * 64
+            with patch.object(drv, "probe_path", return_value=ok_script):
+                with self.assertRaisesRegex(ValueError, "image changed"):
+                    drv._run_thin_installed_binary(tampered_binding, "git-observer", [], timeout=5)
+
+            # 3. Timeout path -> kills owned process group and marks timed_out=True.
+            slow_script = root / "slow.sh"
+            slow_binding = _seal_script(slow_script, "#!/bin/sh\nsleep 10\n")
+            with patch.object(drv, "probe_path", return_value=slow_script):
+                res = drv._run_thin_installed_binary(slow_binding, "git-observer", [], timeout=1)
+            self.assertTrue(res["timed_out"])
+            self.assertNotEqual(res["exit_code"], 0)
+
+            # 4. Output-limit overflow -> kills owned process group and marks output_limit=True.
+            noisy_script = root / "noisy.sh"
+            noisy_binding = _seal_script(
+                noisy_script,
+                "#!/bin/sh\nprintf '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'\n",
+            )
+            with patch.object(drv, "probe_path", return_value=noisy_script), \
+                    patch.object(drv, "LIMIT", 32):
+                res = drv._run_thin_installed_binary(noisy_binding, "git-observer", [], timeout=5)
+            self.assertTrue(res["output_limit"])
 
 
 if __name__ == "__main__":

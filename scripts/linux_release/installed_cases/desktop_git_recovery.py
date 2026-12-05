@@ -54,24 +54,28 @@ def _thin_environment() -> dict[str, str]:
 
 def _confirm_open_project_if_prompted(app: InstalledApp) -> bool:
     """Click an 'Open project' confirmation button via AT-SPI if the desktop presents one."""
-    try:
-        with DesktopUI(app) as ui:
-            for _identity, window in ui.windows():
-                for node in ui.descendants(window):
-                    if not ui.visible(node):
-                        continue
-                    if node.getRole() != ui.api.ROLE_PUSH_BUTTON:
-                        continue
-                    name = (getattr(node, "name", "") or "").strip().lower()
-                    if name == "open project":
-                        try:
-                            node.queryAction().doAction(0)
-                            return True
-                        except Exception:
-                            return False
-    except CaseUnavailable:
-        return False
+    with DesktopUI(app) as ui:
+        for _identity, window in ui.windows():
+            for node in ui.descendants(window):
+                if not ui.visible(node):
+                    continue
+                if node.getRole() != ui.api.ROLE_PUSH_BUTTON:
+                    continue
+                name = (getattr(node, "name", "") or "").strip().lower()
+                if name == "open project":
+                    try:
+                        node.queryAction().doAction(0)
+                        return True
+                    except Exception:
+                        return False
     return False
+
+
+def _assert_capture_complete(app: InstalledApp, reason: str) -> None:
+    if app.observations.get("capture_complete") is not True or app.observations.get("output_limit"):
+        failure = CaseFailed(reason)
+        failure.observations = {"desktop": app.observations}
+        raise failure
 
 
 def _poll_project_for_root(app: InstalledApp, project_dir: Path, *, timeout: float = 15.0) -> dict | None:
@@ -147,6 +151,7 @@ def _run_interrupted_capture_and_restore(binding: dict) -> tuple[dict, dict[str,
                 crash_receipt = kill_engine(engine_identity)
         finally:
             app1.stop()
+        _assert_capture_complete(app1, "interrupted-restore-launch1-capture-incomplete")
 
         # Launch 2: relaunch in the same $HOME profile and verify healthy recovery + DB integrity + durable project.
         app2 = InstalledApp(binding)
@@ -169,6 +174,7 @@ def _run_interrupted_capture_and_restore(binding: dict) -> tuple[dict, dict[str,
                 streams = app2.streams()
         finally:
             app2.stop()
+        _assert_capture_complete(app2, "interrupted-restore-launch2-capture-incomplete")
 
     observations = {
         "project_dir": str(project_dir),
@@ -190,7 +196,10 @@ def _run_interrupted_capture_and_restore(binding: dict) -> tuple[dict, dict[str,
         },
         "desktop": app2.observations,
     }
-    return observations, streams
+    unavailable = CaseUnavailable("recovery-point-checkpoint-trigger-api-not-wired")
+    unavailable.observations = observations
+    unavailable.streams = streams
+    raise unavailable
 
 
 def _run_thin_installed_binary(
@@ -378,6 +387,7 @@ def _run_thin_launch_environment(binding: dict) -> tuple[dict, dict[str, bytes]]
                 streams = app.streams()
         finally:
             app.stop()
+        _assert_capture_complete(app, "thin-launch-capture-incomplete")
 
     observations = {
         "thin_env_path": THIN_ENV_PATH,
@@ -415,18 +425,21 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             observations, streams = _run_thin_launch_environment(binding)
         status = "passed"
     except CaseUnavailable as error:
+        extra = getattr(error, "observations", {}) or {}
         observations = {
+            **extra,
             "error_type": type(error).__name__,
             "reason": str(error),
-            "failure_observations": getattr(error, "observations", {}),
+            "failure_observations": extra,
         }
         streams = getattr(error, "streams", None)
         status = "unverified"
     except (CaseFailed, OSError, ValueError) as error:
+        extra = getattr(error, "observations", {}) or {}
         observations = {
             "error_type": type(error).__name__,
             "reason": str(error),
-            "failure_observations": getattr(error, "observations", {}),
+            "failure_observations": extra,
         }
         streams = getattr(error, "streams", None)
         status = "failed"
