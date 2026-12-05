@@ -592,7 +592,7 @@ func resolveCoordinatorSeed(
 		ID: id, PackOverlayID: overlay.ID, SessionMode: seed.mode, Posture: seed.posture,
 		PythonHost:      pyHost,
 		PythonHostClass: pyClass,
-		WorkflowState: seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
+		WorkflowState:   seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
 		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
 		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, RootCount: len(roots), ProjectChat: len(roots) > 0,

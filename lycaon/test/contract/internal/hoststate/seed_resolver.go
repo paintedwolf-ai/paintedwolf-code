@@ -16,16 +16,16 @@ import (
 // from the effective catalog for direct single-state seed resolution (without
 // indexing into prebuilt matrix rows).
 type SeedDomains struct {
-	Overlays         []PackOverlay
-	Postures         []sessionprofiles.PostureSpec
-	Surfaces         []SurfaceInfo
-	SurfaceMap       map[string]surfacecatalog.Surface
-	Folderless       []string
-	SessionModes     []api.SessionMode
-	WorkflowStates   []WorkflowState
-	RootTopologies   []RootTopology
-	LoadingModes     []LoadingMode
-	ApprovalPostures []gate.Posture
+	Overlays          []PackOverlay
+	Postures          []sessionprofiles.PostureSpec
+	Surfaces          []SurfaceInfo
+	SurfaceMap        map[string]surfacecatalog.Surface
+	Folderless        []string
+	SessionModes      []api.SessionMode
+	WorkflowStates    []WorkflowState
+	RootTopologies    []RootTopology
+	LoadingModes      []LoadingMode
+	ApprovalPostures  []gate.Posture
 	TempStates        []TempState
 	MCPStates         []MCPState
 	PythonHostClasses []PythonHostClass
@@ -96,21 +96,21 @@ var (
 		}
 		sessionModes := api.AllSessionModeValues()
 		return &SeedDomains{
-			Overlays:         overlays,
-			Postures:         postures,
-			Surfaces:         surfaces,
-			SurfaceMap:       surfMap,
-			Folderless:       folderless,
-			SessionModes:     sessionModes,
-			WorkflowStates:   []WorkflowState{WorkflowActivePhase, WorkflowAmbientIdle, WorkflowPendingOverlays, WorkflowWorkersInFlight},
-			RootTopologies:   []RootTopology{RootsDualGitFirst, RootsDualNeitherGit, RootsDualNonGitFirst, RootsNone, RootsSingleGit, RootsSingleNonGit},
-			LoadingModes:     []LoadingMode{LoadingAllLoaded, LoadingFloorOnly, LoadingPartlyLoaded},
-			ApprovalPostures: gate.AllPostures(),
+			Overlays:          overlays,
+			Postures:          postures,
+			Surfaces:          surfaces,
+			SurfaceMap:        surfMap,
+			Folderless:        folderless,
+			SessionModes:      sessionModes,
+			WorkflowStates:    []WorkflowState{WorkflowActivePhase, WorkflowAmbientIdle, WorkflowPendingOverlays, WorkflowWorkersInFlight},
+			RootTopologies:    []RootTopology{RootsDualGitFirst, RootsDualNeitherGit, RootsDualNonGitFirst, RootsNone, RootsSingleGit, RootsSingleNonGit},
+			LoadingModes:      []LoadingMode{LoadingAllLoaded, LoadingFloorOnly, LoadingPartlyLoaded},
+			ApprovalPostures:  gate.AllPostures(),
 			TempStates:        []TempState{TempNone, TempScratchOnly},
 			MCPStates:         AllMCPStates(),
 			PythonHostClasses: AllPythonHostClasses(),
 			WorkerBranches:    []WorkerBranchView{BranchIsolatedWorker, BranchLinkedWorktreeGit, BranchMainGit, BranchMainNonGit},
-			WorkerLoadings:   []WorkerLoadingMode{WorkerLoadingAllLoaded, WorkerLoadingPartlyLoaded, WorkerLoadingStickyOnly},
+			WorkerLoadings:    []WorkerLoadingMode{WorkerLoadingAllLoaded, WorkerLoadingPartlyLoaded, WorkerLoadingStickyOnly},
 		}, nil
 	})
 )

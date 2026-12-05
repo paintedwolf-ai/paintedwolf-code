@@ -96,15 +96,15 @@ type HostStateInventoryReport struct {
 // stateObservation is what one state's production Reader delivers for the
 // inputs the inventory tracks.
 type stateObservation struct {
-	SessionMode           string
-	ReviewsConfinedWrites bool
-	HasGit                bool
-	HasAnyGitRoot         bool
-	MultiRoot             bool
-	RootCount             int
-	WebSearch             bool
-	Vision                bool
-	ExternalHidden        bool
+	SessionMode              string
+	ReviewsConfinedWrites    bool
+	HasGit                   bool
+	HasAnyGitRoot            bool
+	MultiRoot                bool
+	RootCount                int
+	WebSearch                bool
+	Vision                   bool
+	ExternalHidden           bool
 	MCPAttached              bool
 	MCPReadOnly              bool
 	PythonResolvesSecrets    bool

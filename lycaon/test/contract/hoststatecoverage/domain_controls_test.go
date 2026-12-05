@@ -349,7 +349,9 @@ func TestPythonHostDomainGateControls(t *testing.T) {
 	}
 	// Defaulted coordinator: claims PythonHostNoRuntime in state/ID but resolves to PythonHostInstalledProject.
 	defaultedCoord := slices.Clone(coord)
-	fullCoord := coord[slices.IndexFunc(coord, func(st hoststate.CoordinatorState) bool { return st.PythonHostClass == hoststate.PythonHostInstalledProject })]
+	fullCoord := coord[slices.IndexFunc(coord, func(st hoststate.CoordinatorState) bool {
+		return st.PythonHostClass == hoststate.PythonHostInstalledProject
+	})]
 	for i := range defaultedCoord {
 		if isNoRuntime(defaultedCoord[i]) {
 			fake := fullCoord
