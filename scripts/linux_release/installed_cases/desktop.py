@@ -9,6 +9,7 @@ from .. import installed_evidence as evidence
 
 from .app import InstalledApp
 from .desktop_ui import interactive_window
+from .desktop_x11 import X11_CASES, execute_x11_case
 from .records import CaseUnavailable, retain
 
 
@@ -101,6 +102,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     inputs = binding.get("case_inputs", {}).get("desktop", {})
     if inputs not in ({}, {"format_version": 1}):
         raise ValueError("desktop driver does not accept arbitrary fixture or command inputs")
+    if (capability, case) in X11_CASES:
+        return execute_x11_case(binding, capability, case, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
         return retain(binding, capability, case, root, "unverified",
                       {"reason": "native-desktop-interaction-driver-required"})
