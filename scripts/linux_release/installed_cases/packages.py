@@ -12,7 +12,7 @@ from .package_native import command, conffiles_command, current_package, operati
 from .products import require_owned_guest
 from .records import CaseUnavailable, retain
 from .native_workflows import native_lock
-from . import package_distribution, package_helpers
+from . import package_development, package_distribution, package_helpers
 
 
 def parse_deb_conffiles(output: str) -> set[str]:
@@ -180,6 +180,8 @@ def execute(binding: dict, capability: str, case: str, evidence_root: Path) -> d
         return package_helpers.execute(binding, capability, case, evidence_root)
     if (capability, case) in package_distribution.CASES:
         return package_distribution.execute(binding, capability, case, evidence_root)
+    if capability == "development" and case in package_development.CASES:
+        return package_development.execute(binding, capability, case, evidence_root)
     if (capability, case) == ("installation", "package-ownership-and-removal"):
         require_owned_guest(binding)
         with native_lock():
