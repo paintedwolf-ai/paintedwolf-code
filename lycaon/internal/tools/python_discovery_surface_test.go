@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-const wantPythonDescription = "Run scripts, process data and write PDFs with bundled Python. Fixed packages and standard library. No subprocesses."
+const wantPythonDescription = "Bundled Python for scripts, data, and PDFs. Fixed packages. No subprocesses. Paths in os.environ."
 
 type staticActivation struct {
 	loaded map[string]bool

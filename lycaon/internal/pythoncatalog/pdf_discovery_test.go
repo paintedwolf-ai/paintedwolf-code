@@ -99,7 +99,7 @@ func TestPDFTargetedHelpAndTokenOrderIndependence(t *testing.T) {
 	}
 
 	for _, tc := range pdfCases {
-		got := RenderTargetedHelp(m, tc.query)
+		got := RenderTargetedHelp(m, tc.query, false)
 		for _, want := range tc.wantMatch {
 			if !strings.Contains(got, want) {
 				t.Errorf("RenderTargetedHelp(%q) missing %q:\n%s", tc.query, want, got)
@@ -114,7 +114,7 @@ func TestPDFTargetedHelpAndTokenOrderIndependence(t *testing.T) {
 
 	// Explicit ReportLab and Platypus queries are now available in the combined PDF03 image.
 	for _, query := range []string{"reportlab", "Platypus"} {
-		got := RenderTargetedHelp(m, query)
+		got := RenderTargetedHelp(m, query, false)
 		if !strings.Contains(got, "(reportlab)") || !strings.Contains(got, "repeatRows=1") {
 			t.Errorf("RenderTargetedHelp(%q) expected ReportLab example, got:\n%s", query, got)
 		}
@@ -128,7 +128,7 @@ func TestPDFTargetedHelpAndTokenOrderIndependence(t *testing.T) {
 		"generate fpdf2",
 	}
 	for _, query := range noMatchQueries {
-		got := RenderTargetedHelp(m, query)
+		got := RenderTargetedHelp(m, query, false)
 		if !strings.HasPrefix(got, "No matching Portable Python package or example.") {
 			t.Errorf("RenderTargetedHelp(%q) expected no match, got:\n%s", query, got)
 		}
@@ -144,14 +144,14 @@ func TestPDFTargetedHelpRetainsManifestFilter(t *testing.T) {
 	})
 
 	for _, query := range []string{"make a PDF report", "make a report in PDF", "PDF report", "inspect PDF links", "verify PDF report", "merge PDF", "PDF merge", "reportlab", "Platypus"} {
-		got := RenderTargetedHelp(filtered, query)
+		got := RenderTargetedHelp(filtered, query, false)
 		if !strings.HasPrefix(got, "No matching Portable Python package or example.") {
 			t.Errorf("RenderTargetedHelp(without pdf pkgs, %q) leaked unavailable package:\n%s", query, got)
 		}
 	}
 
 	// Non-PDF queries continue to work identically.
-	got := RenderTargetedHelp(filtered, "resize an image")
+	got := RenderTargetedHelp(filtered, "resize an image", false)
 	if !strings.Contains(got, "(pillow)") {
 		t.Errorf("RenderTargetedHelp(without pdf pkgs, 'resize an image') missing pillow:\n%s", got)
 	}

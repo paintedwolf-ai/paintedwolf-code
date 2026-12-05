@@ -1,6 +1,6 @@
 tags: [process]
 description: >-
-  Run scripts, process data and write PDFs with bundled Python. Fixed packages, no subprocesses. Available folders, scratch, and output are in os.environ.
+  Bundled Python for scripts, data, and PDFs. Fixed packages. No subprocesses. Paths in os.environ.
 description_effects:
   python_resolves_secrets: In os.environ, secret references resolve in requests calls.
 schema:

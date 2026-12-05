@@ -260,14 +260,14 @@ func TestCompactDiscoverySummaryAndTargetedHelp(t *testing.T) {
 	}
 
 	// Verify explicit ReportLab & Platypus discovery plus general PDF authoring still exposing fpdf2.
-	rlHelp := RenderTargetedHelp(m, "reportlab")
+	rlHelp := RenderTargetedHelp(m, "reportlab", false)
 	for _, want := range []string{"reportlab 5.1.3", "Canvas", "Platypus", "xml.sax.saxutils", "escape(", "repeatRows=1", "/packages/fonts/DejaVuSans.ttf", "Image(", "pypdf.PdfReader"} {
 		if !strings.Contains(rlHelp, want) {
 			t.Errorf("RenderTargetedHelp(\"reportlab\") missing %q:\n%s", want, rlHelp)
 		}
 	}
 	for _, generalQuery := range []string{"generate PDF", "lay out a PDF report"} {
-		pdfHelp := RenderTargetedHelp(m, generalQuery)
+		pdfHelp := RenderTargetedHelp(m, generalQuery, false)
 		for _, want := range []string{"(fpdf2)", "(reportlab)"} {
 			if !strings.Contains(pdfHelp, want) {
 				t.Errorf("RenderTargetedHelp(%q) missing %q:\n%s", generalQuery, want, pdfHelp)
