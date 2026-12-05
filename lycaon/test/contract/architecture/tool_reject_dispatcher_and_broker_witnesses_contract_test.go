@@ -1,4 +1,4 @@
-package architecture_test
+package contract
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	"github.com/lycaon/lycaon/internal/watch"
-	"github.com/lycaon/lycaon/test/contract/architecture/rejectinventory"
+	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
 
 type batch4StubApprovalGate struct {
@@ -265,22 +265,19 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 // production occurrence witnesses across watch, httpaction, page loopback, and
 // redirect/path approval-broker refusal sites.
 func TestBatch4AuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	report, err := rejectinventory.Analyze(lycaonRoot(t))
-	if err != nil {
-		t.Fatalf("rejectinventory.Analyze: %v", err)
-	}
-	var scoped []rejectinventory.Site
-	for _, site := range report.Sites {
-		if batch4AuthorityScope(site) {
-			scoped = append(scoped, site)
+	inv := scanToolRejectEmission(t)
+	scoped := 0
+	for _, site := range inv.Sites {
+		if site.Authority && batch4AuthorityScope(site) {
+			scoped++
 		}
 	}
-	if len(scoped) != 12 {
-		t.Fatalf("expected 12 batch-4 authority refusal sites, found %d", len(scoped))
+	if scoped != 12 {
+		t.Fatalf("expected 12 batch-4 authority refusal sites, found %d", scoped)
 	}
 
 	witnesses := collectBatch4AuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(scoped, witnesses)
+	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch4AuthorityScope, witnesses)
 	if len(unwitnessed) > 0 {
 		for _, finding := range unwitnessed {
 			t.Errorf("unwitnessed batch-4 authority refusal site: %s", finding)
@@ -292,16 +289,7 @@ func TestBatch4AuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 // control proving that dropping any required witness fails the gate and names
 // the exact unwitnessed file and refusal code.
 func TestBatch4AuthorityRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	report, err := rejectinventory.Analyze(lycaonRoot(t))
-	if err != nil {
-		t.Fatalf("rejectinventory.Analyze: %v", err)
-	}
-	var scoped []rejectinventory.Site
-	for _, site := range report.Sites {
-		if batch4AuthorityScope(site) {
-			scoped = append(scoped, site)
-		}
-	}
+	inv := scanToolRejectEmission(t)
 	witnesses := collectBatch4AuthorityWitnesses(t)
 
 	for _, drop := range []struct {
@@ -327,7 +315,7 @@ func TestBatch4AuthorityRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
 			reduced := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
 				return w.Code == drop.code && w.Decision == drop.decision
 			})
-			unwitnessed := rejectinventory.UnwitnessedDecisions(scoped, reduced)
+			unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch4AuthorityScope, reduced)
 			if len(unwitnessed) != 1 {
 				t.Fatalf("dropping (%s, %s) produced %d findings, want 1: %v", drop.code, drop.decision, len(unwitnessed), unwitnessed)
 			}
