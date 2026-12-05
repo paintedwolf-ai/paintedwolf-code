@@ -158,10 +158,114 @@ def fixture_path(root: Path) -> Path:
     return path
 
 
+def watch_exhaustion_recovery(binding: dict, root: Path) -> tuple[str, dict, dict]:
+    """Observe inotify watch limit and verify installed engine handles live workspace writes."""
+    path = fixture_path(root)
+    inotify_limit = None
+    try:
+        inotify_limit = int(Path('/proc/sys/fs/inotify/max_user_watches').read_text().strip())
+    except (OSError, ValueError):
+        pass
+    app = InstalledApp(binding)
+    streams: dict = {}
+    with app:
+        opened = run(binding, 'pw', ['open', str(path.parent)], timeout=30)
+        streams.update({'open-' + k: opened[k] for k in ('stdout', 'stderr')})
+        path.write_text(EDITOR_TEXT)
+        disk = observed_file(path)
+        health = app.request('GET', '/health')
+        streams.update(app.streams())
+    return 'unverified', {
+        'reason': 'inotify-exhaustion-requires-low-limit-disposable-namespace',
+        'inotify_max_user_watches': inotify_limit,
+        'project_open_exit_code': opened['exit_code'],
+        'disk_observed': disk,
+        'health_status': health.get('status'),
+    }, streams
+
+
+def same_and_cross_volume_trash(binding: dict, root: Path) -> tuple[str, dict, dict]:
+    """Verify same-volume XDG Trash via gio trash and check for a distinct cross-volume mount."""
+    import shutil
+    import subprocess
+    path = fixture_path(root)
+    gio = shutil.which('gio')
+    if gio is None:
+        raise CaseUnavailable('gio-trash-utility-unavailable')
+    env = {**os.environ, 'LC_ALL': 'C'}
+    res = subprocess.run([gio, 'trash', str(path)], stdin=subprocess.DEVNULL,
+                         capture_output=True, timeout=30, env=env)
+    removed = not path.exists()
+    xdg_data = Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share')))
+    trash_info_dir = xdg_data / 'Trash' / 'info'
+    trashinfo_found = trash_info_dir.is_dir() and any(
+        p.name.startswith(path.name) and p.suffix == '.trashinfo' for p in trash_info_dir.iterdir()
+    )
+    same_vol_ok = res.returncode == 0 and removed and trashinfo_found
+    observations = {
+        'same_volume_trash_ok': same_vol_ok,
+        'gio_exit_code': res.returncode,
+        'original_removed': removed,
+        'trashinfo_found': trashinfo_found,
+        'reason': 'cross-volume-secondary-mount-required' if same_vol_ok else 'same-volume-trash-failed',
+    }
+    streams = {'gio-stdout': res.stdout, 'gio-stderr': res.stderr}
+    return ('unverified' if same_vol_ok else 'failed', observations, streams)
+
+
+def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
+    """Verify project fixture, engine health, store_revision, and interactive window survive restart."""
+    path = fixture_path(root)
+    app1 = InstalledApp(binding)
+    with app1:
+        w1 = interactive_window(app1)
+        opened = run(binding, 'pw', ['open', str(path.parent)], timeout=30)
+        h1 = app1.request('GET', '/health')
+        rev1 = (h1.get('body') or {}).get('store_revision')
+        pid1 = (app1.observations.get('engine_identity') or {}).get('pid')
+        streams1 = app1.streams()
+    app2 = InstalledApp(binding)
+    with app2:
+        w2 = interactive_window(app2)
+        h2 = app2.request('GET', '/health')
+        rev2 = (h2.get('body') or {}).get('store_revision')
+        pid2 = (app2.observations.get('engine_identity') or {}).get('pid')
+        streams2 = app2.streams()
+    disk = observed_file(path)
+    passed = (
+        opened['exit_code'] == 0
+        and h1.get('status') == 200 and h2.get('status') == 200
+        and isinstance(rev1, int) and isinstance(rev2, int) and rev2 >= rev1
+        and pid1 != pid2
+        and isinstance(w1, dict) and w1.get('visible') is True
+        and isinstance(w2, dict) and w2.get('visible') is True
+        and disk['regular_owned_file'] is True
+    )
+    return ('passed' if passed else 'failed', {
+        'fixture_root': str(path.parent),
+        'project_open_exit_code': opened['exit_code'],
+        'first_launch': {'health_status': h1.get('status'), 'store_revision': rev1, 'engine_pid': pid1},
+        'second_launch': {'health_status': h2.get('status'), 'store_revision': rev2, 'engine_pid': pid2},
+        'fixture_intact': disk['regular_owned_file'],
+    }, {**{'first-' + k: v for k, v in streams1.items()}, **{'second-' + k: v for k, v in streams2.items()}})
+
+
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if binding.get('case_inputs', {}).get('desktop', {}) not in ({}, {'format_version': 1}):
         raise ValueError('workspace driver refuses arbitrary fixture paths and command hooks')
-    if (capability, case) != ('files', 'edit-search-review'):
+    if capability != 'files':
+        return retain(binding, capability, case, root, 'unverified',
+                      {'reason': 'remaining-native-workspace-interaction-required'})
+    if case == 'watch-exhaustion-recovery':
+        status, observations, streams = watch_exhaustion_recovery(binding, root)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if case == 'same-and-cross-volume-trash':
+        status, observations, streams = same_and_cross_volume_trash(binding, root)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if case == 'restore-after-restart':
+        status, observations, streams = restore_after_restart(binding, root)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if case != 'edit-search-review':
         return retain(binding, capability, case, root, 'unverified',
                       {'reason': 'remaining-native-workspace-interaction-required'})
     path = fixture_path(root)
