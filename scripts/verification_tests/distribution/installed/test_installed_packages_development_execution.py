@@ -137,6 +137,133 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
                 )
             self.assertEqual(res_unv["status"], "unverified")
 
+    def test_negative_control_unapproved_daemon_access_fails_case(self):
+        """Broken app that lets an unapproved command reach the Nix daemon or host PID ns MUST fail."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            pkg = root / "selected.deb"
+            pkg.write_bytes(b"package")
+
+            class FakeApp:
+                def __init__(self, _binding):
+                    self.observations = {"capture_complete": True}
+                def __enter__(self):
+                    return self
+                def __exit__(self, *_):
+                    return False
+                def streams(self):
+                    return {}
+
+            class FakeProvider:
+                def __init__(self, _calls):
+                    self.observations = {}
+                def __enter__(self):
+                    return self
+                def __exit__(self, *_):
+                    return False
+
+            class FakeTurn:
+                def __init__(self, _app, _provider, _project):
+                    self.session_id = "sess-1"
+                    self.observations = {}
+                def __enter__(self):
+                    return self
+                def __exit__(self, *_):
+                    return False
+                def submit(self):
+                    pass
+                def wait(self, timeout=240):
+                    return [{"tool": "command", "outcome": "completed", "invocation": {"invoked": True}}]
+
+            # Broken app: BOTH unapproved (phase 1) and approved (phase 2) succeed in host PID namespace!
+            host_ns = Path("/proc/self/ns/pid").stat().st_ino if Path("/proc/self/ns/pid").exists() else 424242
+            broken_observations = [
+                {"socket_errno": 0, "exit_code": 0, "pid_namespace": host_ns, "stdout": '{"version":"2.24"}'},
+                {"socket_errno": 0, "exit_code": 0, "pid_namespace": host_ns, "stdout": '{"version":"2.24"}'},
+            ]
+            with patch.object(package_development, "require_owned_guest"), \
+                    patch.object(package_development, "native_nix_client", return_value=Path("/usr/bin/nix")), \
+                    patch.object(package_development, "InstalledApp", FakeApp), \
+                    patch.object(package_development, "ProviderFixture", FakeProvider), \
+                    patch.object(package_development, "ToolTurn", FakeTurn), \
+                    patch.object(package_development, "approve_host_execution"), \
+                    patch.object(package_development, "wait_settled"), \
+                    patch.object(package_development, "witness", side_effect=broken_observations), \
+                    patch.object(Path, "stat", return_value=type("S", (), {"st_ino": host_ns})()):
+                result = packages.execute(
+                    self._binding(pkg), "development", "daemon-authority-and-attribution", root / "evidence",
+                )
+            self.assertEqual(result["status"], "failed")
+
+    def test_negative_control_silent_escalation_in_cancellation_fails_case(self):
+        """Broken app whose confined probe runs in the host PID namespace MUST fail."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            pkg = root / "selected.deb"
+            pkg.write_bytes(b"package")
+            host_ns = 999999
+
+            class FakeApp:
+                def __init__(self, _binding):
+                    self.observations = {"capture_complete": True}
+                def __enter__(self):
+                    return self
+                def __exit__(self, *_):
+                    return False
+                def request(self, _method, _path):
+                    return {"status": 200}
+                def streams(self):
+                    return {}
+
+            class FakeProvider:
+                def __init__(self, calls):
+                    self.calls = calls
+                    self.observations = {}
+                def __enter__(self):
+                    return self
+                def __exit__(self, *_):
+                    return False
+
+            class FakeTurn:
+                def __init__(self, _app, provider, project):
+                    self.session_id = "sess-2"
+                    self.project = project
+                    self.provider = provider
+                    self.observations = {}
+                def __enter__(self):
+                    return self
+                def __exit__(self, *_):
+                    return False
+                def submit(self):
+                    cmd = self.provider.calls[0]["arguments"]["command"]
+                    if "dev-probe.py" in cmd:
+                        nonce = cmd.split()[-1]
+                        (self.project / "dev-probe.json").write_text(
+                            json.dumps({"nonce": nonce, "uid": 1000, "pid_namespace": host_ns}),
+                        )
+                    else:
+                        (self.project / "started.flag").write_text("started\n")
+                def wait(self, timeout=120):
+                    return [{"tool": "command", "outcome": "completed", "invocation": {"invoked": True}}]
+
+            with patch.object(package_development, "require_owned_guest"), \
+                    patch.object(package_development, "load_nix_fixture", side_effect=FileNotFoundError("no nix")), \
+                    patch.object(package_development, "InstalledApp", FakeApp), \
+                    patch.object(package_development, "ProviderFixture", FakeProvider), \
+                    patch.object(package_development, "ToolTurn", FakeTurn), \
+                    patch.object(package_development, "wait_settled"), \
+                    patch.object(package_development, "handle", return_value="proc-1"), \
+                    patch.object(package_development, "accepted",
+                                 return_value={"process_id": "proc-1", "stop_requested": True}), \
+                    patch.object(package_development, "mirror",
+                                 return_value={"running": False, "exit_code": -15}), \
+                    patch.object(package_development.os, "getuid", return_value=1000), \
+                    patch.object(Path, "stat", return_value=type("S", (), {"st_ino": host_ns})()):
+                result = packages.execute(
+                    self._binding(pkg), "development", "cancellation-and-no-silent-escalation", root / "evidence",
+                )
+            self.assertEqual(result["status"], "failed")
+
 
 if __name__ == "__main__":
     unittest.main()
