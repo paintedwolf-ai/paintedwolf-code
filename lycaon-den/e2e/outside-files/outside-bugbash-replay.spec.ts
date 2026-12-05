@@ -14,7 +14,12 @@ function quotePath(value: string): string {
 }
 
 /** Settles one manual command, answering each of its approval cards with the recommended option. */
-async function settle(request: APIRequestContext, sessionId: string, callId: string): Promise<ToolResult> {
+async function settle(
+  request: APIRequestContext,
+  sessionId: string,
+  callId: string,
+  expectedOutcome: ToolResult["outcome"] = "completed",
+): Promise<ToolResult> {
   const approved = new Set<string>();
   let result: ToolResult | undefined;
   await expect.poll(async () => {
@@ -32,7 +37,7 @@ async function settle(request: APIRequestContext, sessionId: string, callId: str
     }
     return false;
   }, { timeout: 60_000 }).toBe(true);
-  expect(result?.outcome, result?.content).toBe("completed");
+  expect(result?.outcome, result?.content).toBe(expectedOutcome);
   return result!;
 }
 
@@ -75,9 +80,9 @@ webE2e("home and shared temp redirects reach Files and Review", async ({ page, r
       }
       await settle(request, sessionId, await driver.invoke("command", { command: `rm ${quotePath(shared)}` }));
       const afterRm = await settle(request, sessionId, await driver.invoke("command", {
-        command: `test ! -e ${quotePath(shared)} && printf 'absent\\n'`,
-      }));
-      expect(afterRm.content).toContain("absent");
+        command: `cat ${quotePath(shared)}`,
+      }), "failed");
+      expect(afterRm.content).toMatch(/no such file|not found/i);
       if (process.env.LYCAON_E2E_DOCKER_STACK !== "1") {
         expect(existsSync(shared)).toBe(false);
       }
