@@ -973,6 +973,19 @@ resources:
             names: [pandoc]
         connections:
           - mode: none
+  - id: weasyprint
+    family: documents
+    label: WeasyPrint
+    category: Documents
+    description: WeasyPrint HTML and CSS print renderer available on this device.
+    docs_url: https://doc.courtbouillon.org/weasyprint/stable/
+    surfaces: [process_exec]
+    realizations:
+      - discover:
+          executable:
+            names: [weasyprint]
+        connections:
+          - mode: none
   - id: promtool
     family: observability
     label: promtool
