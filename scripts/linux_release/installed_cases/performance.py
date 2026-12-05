@@ -6,18 +6,22 @@ import math
 import os
 from pathlib import Path
 import platform
+import shutil
 import statistics
+import subprocess
 import tempfile
 import time
 
 from .app import InstalledApp, process_identity
 from .provider import ProviderFixture
-from .records import CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, retain
 from .security_boundary import successful_invocation
 from .workflow import ToolTurn, accepted, wait_settled
 
 SAMPLES = 20
 BUDGET_PATH = Path(__file__).resolve().parents[3] / 'lycaon/cmd/lycaon-perf/budgets.json'
+SOFTWARE_RENDERER_TOKENS = ('llvmpipe', 'softpipe', 'swrast', 'swiftshader', 'lavapipe')
+GPU_DEVICE_PREFIXES = ('/dev/dri/renderD', '/dev/dri/card', '/dev/nvidia')
 
 
 def distribution(values: list[float]) -> dict:
@@ -65,6 +69,370 @@ def resources(identity: dict) -> dict:
     return {'at_monotonic': time.monotonic(), 'rss_bytes': int(rss[0]) * 1024,
             'cpu_ticks': int(raw_stat[11]) + int(raw_stat[12]),
             'context_switches': sum(map(int, switches)), 'identity': identity}
+
+
+def _descendant_pids(root_pid: int) -> list[int]:
+    """Return root_pid and all live descendant PIDs by scanning /proc/<pid>/stat."""
+    children: dict[int, list[int]] = {}
+    proc = Path('/proc')
+    if proc.is_dir():
+        for entry in proc.iterdir():
+            if not entry.name.isdecimal():
+                continue
+            pid = int(entry.name)
+            try:
+                raw = (entry / 'stat').read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                continue
+            after = raw.rpartition(') ')[2].split()
+            if len(after) >= 2 and after[1].lstrip('-').isdecimal():
+                children.setdefault(int(after[1]), []).append(pid)
+    seen: list[int] = []
+    visited: set[int] = set()
+    queue = [root_pid]
+    while queue:
+        current = queue.pop(0)
+        if current in visited:
+            continue
+        visited.add(current)
+        seen.append(current)
+        queue.extend(children.get(current, ()))
+    return seen
+
+
+def _read_pid_metrics(pid: int) -> dict | None:
+    try:
+        raw_stat = Path(f'/proc/{pid}/stat').read_text().rpartition(') ')[2].split()
+        status = Path(f'/proc/{pid}/status').read_text()
+    except OSError:
+        return None
+    if len(raw_stat) < 22 or any(not raw_stat[i].isdecimal() for i in (11, 12)):
+        return None
+    fields: dict[str, str] = {}
+    for line in status.splitlines():
+        key, sep, value = line.partition(':')
+        if sep and key in {'VmRSS', 'voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches'}:
+            fields[key] = value.strip()
+    rss = fields.get('VmRSS', '').split()
+    rss_bytes = int(rss[0]) * 1024 if len(rss) == 2 and rss[1] == 'kB' and rss[0].isdecimal() else 0
+    switches = [fields.get(k, '') for k in ('voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches')]
+    ctx = sum(int(v) for v in switches if v.isdecimal())
+    return {'pid': pid, 'rss_bytes': rss_bytes, 'cpu_ticks': int(raw_stat[11]) + int(raw_stat[12]),
+            'context_switches': ctx}
+
+
+def tree_resources(root_pid: int, engine_identity: dict) -> dict:
+    """Capture both identity-bound engine resources and total desktop process-tree resources."""
+    engine = resources(engine_identity)
+    pids = _descendant_pids(root_pid)
+    if engine_identity['pid'] not in pids:
+        pids.append(engine_identity['pid'])
+    total_rss = 0
+    total_cpu = 0
+    total_ctx = 0
+    counted = 0
+    for pid in pids:
+        row = _read_pid_metrics(pid)
+        if row is None:
+            continue
+        total_rss += row['rss_bytes']
+        total_cpu += row['cpu_ticks']
+        total_ctx += row['context_switches']
+        counted += 1
+    return {
+        **engine,
+        'desktop_tree_rss_bytes': max(total_rss, engine['rss_bytes']),
+        'desktop_tree_cpu_ticks': max(total_cpu, engine['cpu_ticks']),
+        'desktop_tree_context_switches': max(total_ctx, engine['context_switches']),
+        'desktop_tree_process_count': max(counted, 1),
+    }
+
+
+def _run_probe_command(command: list[str], *, timeout: int = 10) -> str | None:
+    if not shutil.which(command[0]):
+        return None
+    try:
+        completed = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return completed.stdout.strip() if completed.returncode == 0 and completed.stdout else None
+
+
+def _probe_graphical_session() -> dict:
+    """Verify an active graphical systemd-logind session (X11 or Wayland)."""
+    display = os.environ.get('DISPLAY', '')
+    wayland = os.environ.get('WAYLAND_DISPLAY', '')
+    session_id = os.environ.get('XDG_SESSION_ID', '')
+    session_type = os.environ.get('XDG_SESSION_TYPE', '').strip().lower()
+    session_state = None
+    remote = None
+    if session_id and shutil.which('loginctl'):
+        output = _run_probe_command(
+            ['loginctl', 'show-session', session_id, '-p', 'Type', '-p', 'State', '-p', 'Remote'],
+            timeout=5,
+        )
+        if output:
+            props: dict[str, str] = {}
+            for line in output.splitlines():
+                key, sep, value = line.partition('=')
+                if sep:
+                    props[key.strip().lower()] = value.strip().lower()
+            session_type = props.get('type', session_type)
+            session_state = props.get('state', session_state)
+            remote = props.get('remote', remote)
+    active = (
+        session_type in {'x11', 'wayland'}
+        and bool(display or wayland)
+        and (session_state in {None, 'active', 'online'})
+        and (remote != 'yes')
+    )
+    return {
+        'graphical_session_active': active,
+        'session_id': session_id or None,
+        'session_type': session_type or None,
+        'session_state': session_state,
+        'remote': remote,
+        'display': display or None,
+        'wayland_display': wayland or None,
+    }
+
+
+def _probe_graphics_renderer() -> dict:
+    """Query host graphics stack (glxinfo/eglinfo/vulkaninfo/nvidia-smi) and distinguish hardware vs software renderers."""
+    probes: dict[str, str] = {}
+    for name, cmd in [
+        ('glxinfo', ['glxinfo', '-B']),
+        ('eglinfo', ['eglinfo']),
+        ('vulkaninfo', ['vulkaninfo', '--summary']),
+        ('nvidia_smi', ['nvidia-smi', '--query-gpu=name,driver_version', '--format=csv,noheader']),
+    ]:
+        out = _run_probe_command(cmd, timeout=10)
+        if out:
+            probes[name] = out
+
+    active_renderer_lines: list[str] = []
+    hardware_devices: list[str] = []
+    software_devices: list[str] = []
+
+    for name, text in probes.items():
+        if name == 'nvidia_smi':
+            for line in text.splitlines():
+                stripped = line.strip()
+                if stripped:
+                    hardware_devices.append(stripped)
+            continue
+        for line in text.splitlines():
+            stripped = line.strip()
+            low = stripped.lower()
+            if name in {'glxinfo', 'eglinfo'} and any(m in low for m in ('opengl renderer', 'opengl es profile renderer')):
+                active_renderer_lines.append(stripped)
+                if any(tok in low for tok in SOFTWARE_RENDERER_TOKENS):
+                    software_devices.append(stripped)
+                else:
+                    hardware_devices.append(stripped)
+            elif name == 'vulkaninfo' and ('devicename' in low or 'device name' in low):
+                if any(tok in low for tok in SOFTWARE_RENDERER_TOKENS):
+                    software_devices.append(stripped)
+                else:
+                    hardware_devices.append(stripped)
+
+    active_sw = [
+        tok for tok in SOFTWARE_RENDERER_TOKENS
+        if any(tok in line.lower() for line in active_renderer_lines)
+    ]
+    if active_sw:
+        software_matches = active_sw
+    elif software_devices and not hardware_devices:
+        software_matches = [
+            tok for tok in SOFTWARE_RENDERER_TOKENS
+            if any(tok in line.lower() for line in software_devices)
+        ]
+    else:
+        software_matches = []
+
+    return {
+        'probes_present': sorted(probes.keys()),
+        'renderer_lines': (active_renderer_lines + hardware_devices + software_devices)[:16],
+        'hardware_devices': hardware_devices[:8],
+        'software_devices': software_devices[:8],
+        'software_renderer_matches': software_matches,
+        'hardware_renderer_detected': bool(hardware_devices) and not software_matches,
+    }
+
+
+def _inspect_process_tree_gpu_fds(root_pid: int) -> dict:
+    """Inspect /proc/<pid>/fd of the running installed desktop process tree for open hardware GPU device nodes."""
+    pids = _descendant_pids(root_pid)
+    gpu_fds: list[dict] = []
+    fd_permission_denied_pids: list[int] = []
+    for pid in pids:
+        fd_dir = Path(f'/proc/{pid}/fd')
+        if not fd_dir.is_dir():
+            continue
+        try:
+            comm = Path(f'/proc/{pid}/comm').read_text(encoding='utf-8', errors='replace').strip()
+        except OSError:
+            comm = ''
+        try:
+            entries = list(fd_dir.iterdir())
+        except PermissionError:
+            fd_permission_denied_pids.append(pid)
+            continue
+        except OSError:
+            continue
+        seen_devices: set[str] = set()
+        for entry in entries:
+            try:
+                target = os.readlink(entry)
+            except PermissionError:
+                fd_permission_denied_pids.append(pid)
+                continue
+            except OSError:
+                continue
+            if target.startswith(GPU_DEVICE_PREFIXES) and target not in seen_devices:
+                seen_devices.add(target)
+                gpu_fds.append({'pid': pid, 'comm': comm, 'device': target})
+    denied = sorted(set(fd_permission_denied_pids))
+    return {
+        'tree_pids': pids,
+        'gpu_device_fds': gpu_fds,
+        'hardware_gpu_fd_open': bool(gpu_fds),
+        'fd_permission_denied_pids': denied,
+        'gpu_fd_inspection_blocked_by_non_dumpable': bool(denied),
+    }
+
+
+def _require_hardware_gpu(binding: dict) -> bool:
+    profile = binding.get('hardware_profile')
+    if isinstance(profile, dict) and 'require_hardware_gpu' in profile:
+        return bool(profile['require_hardware_gpu'])
+    return os.environ.get('PW_REQUIRE_HARDWARE_GPU', '').strip() == '1'
+
+
+_APP_SOFTWARE_RENDERER_ENV_FLAGS = (
+    ('LIBGL_ALWAYS_SOFTWARE', {'1', 'true', 'yes'}),
+    ('WEBKIT_DISABLE_DMABUF_RENDERER', {'1', 'true', 'yes'}),
+    ('WEBKIT_DISABLE_COMPOSITING_MODE', {'1', 'true', 'yes'}),
+    ('GALLIUM_DRIVER', {'llvmpipe', 'softpipe', 'swrast'}),
+)
+
+
+def _detect_app_software_env(env: dict[str, str] | None = None) -> list[str]:
+    """Detect explicit software-rendering environment overrides affecting the installed app."""
+    source = os.environ if env is None else env
+    matches: list[str] = []
+    for key, values in _APP_SOFTWARE_RENDERER_ENV_FLAGS:
+        raw = source.get(key, '').strip().lower()
+        if raw in values:
+            matches.append(f'{key}={raw}')
+    return matches
+
+
+def probe_gpu_and_session(
+    root_pid: int,
+    *,
+    require_hardware_gpu: bool = False,
+    app_software_rendering: bool = False,
+    app_gpu_evidence: dict | None = None,
+) -> dict:
+    """Measure host GPU availability and app-specific GPU usage as distinct facts (Decision 098)."""
+    session = _probe_graphical_session()
+    renderer = _probe_graphics_renderer()
+    fds = _inspect_process_tree_gpu_fds(root_pid)
+    fd_blocked = bool(fds.get('gpu_fd_inspection_blocked_by_non_dumpable'))
+    app_sw_env = _detect_app_software_env()
+    app_sw_detected = bool(app_software_rendering or app_sw_env)
+
+    if renderer['software_renderer_matches']:
+        host_hardware_gpu_available = 'software_only'
+    elif renderer['hardware_renderer_detected']:
+        host_hardware_gpu_available = 'observed'
+    else:
+        host_hardware_gpu_available = 'unobserved'
+
+    if app_sw_detected:
+        app_hardware_gpu_usage = 'software'
+        app_gpu_usage_reason = 'app-software-rendering-detected'
+    elif fds['hardware_gpu_fd_open'] or bool(app_gpu_evidence):
+        app_hardware_gpu_usage = 'observed'
+        app_gpu_usage_reason = 'observed_open'
+    elif fd_blocked:
+        app_hardware_gpu_usage = 'unverified'
+        app_gpu_usage_reason = 'unobservable_non_dumpable_eaccess'
+    else:
+        app_hardware_gpu_usage = 'not_observed'
+        app_gpu_usage_reason = 'none_open'
+
+    # Decision 098: confirmed hardware acceleration requires BOTH host hardware availability
+    # AND a positive product-specific app GPU usage observation (never inferred from unreadable FDs).
+    hardware_gpu_confirmed = (
+        host_hardware_gpu_available == 'observed'
+        and app_hardware_gpu_usage == 'observed'
+    )
+    if hardware_gpu_confirmed:
+        graphics_mode = 'hardware-accelerated'
+    elif renderer['software_renderer_matches'] or app_hardware_gpu_usage == 'software':
+        graphics_mode = 'software-rendered'
+    elif host_hardware_gpu_available == 'observed' and app_hardware_gpu_usage == 'unverified':
+        graphics_mode = 'host-hardware-app-unverified'
+    else:
+        graphics_mode = 'cpu-only-or-unconfirmed'
+
+    result = {
+        'graphical_session_active': session['graphical_session_active'],
+        'hardware_gpu_required': require_hardware_gpu,
+        'host_hardware_gpu_available': host_hardware_gpu_available,
+        'app_hardware_gpu_usage': app_hardware_gpu_usage,
+        'app_gpu_usage_reason': app_gpu_usage_reason,
+        'app_software_env_matches': app_sw_env,
+        'gpu_available': hardware_gpu_confirmed,
+        'graphics_mode': graphics_mode,
+        'gpu_fd_observation': app_gpu_usage_reason,
+        'session': session,
+        'renderer': renderer,
+        'process_tree_gpu': fds,
+        'hardware_gpu_confirmed': hardware_gpu_confirmed,
+    }
+    if require_hardware_gpu:
+        if renderer['software_renderer_matches'] or app_hardware_gpu_usage == 'software':
+            failure = CaseFailed('software-renderer-detected')
+            failure.observations = {'gpu_probe': result}
+            raise failure
+        if host_hardware_gpu_available != 'observed':
+            failure = CaseFailed('hardware-renderer-not-detected')
+            failure.observations = {'gpu_probe': result}
+            raise failure
+        if app_hardware_gpu_usage == 'not_observed':
+            failure = CaseFailed('desktop-process-tree-no-hardware-gpu-fd')
+            failure.observations = {'gpu_probe': result}
+            raise failure
+    return result
+
+
+def _evaluate_status(observations: dict) -> str:
+    """Honest PASS/FAIL/UNVERIFIED gate: fail on regressions, pass only when all requirements + session/GPU contract hold."""
+    if observations.get('failures'):
+        return 'failed'
+    gpu = observations.get('gpu_probe') or {}
+    remaining = observations.get('remaining_requirements')
+    if not isinstance(remaining, list) or len(remaining) != 0:
+        return 'unverified'
+    if gpu.get('graphical_session_active') is not True:
+        return 'unverified'
+    if gpu.get('hardware_gpu_required') is True and (
+        gpu.get('hardware_gpu_confirmed') is not True
+        or gpu.get('app_hardware_gpu_usage') != 'observed'
+    ):
+        return 'unverified'
+    return 'passed'
 
 
 def start_samples(binding: dict) -> tuple[dict, dict]:
@@ -132,13 +500,20 @@ def workflow_samples(binding: dict) -> tuple[dict, dict]:
 def resource_samples(binding: dict) -> tuple[dict, dict]:
     app = InstalledApp(binding)
     samples = []
+    gpu_probe = None
     try:
         with app:
             identity = app.observations['engine_identity']
+            root_pid = (app.observations.get('launch_identity') or {}).get('pid', identity['pid'])
+            gpu_probe = probe_gpu_and_session(root_pid, require_hardware_gpu=_require_hardware_gpu(binding))
             for index in range(31):
-                samples.append(resources(identity))
+                samples.append(tree_resources(root_pid, identity))
                 if index < 30:
                     time.sleep(1)
+    except CaseFailed as error:
+        app.stop()
+        error.streams = app.streams()
+        raise
     finally:
         app.stop()
     if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
@@ -148,6 +523,11 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
         raise ValueError('engine resource counter regressed within its captured lifetime')
     peak = max(row['rss_bytes'] for row in samples)
     growth = statistics.median(row['rss_bytes'] for row in samples[-10:]) - statistics.median(row['rss_bytes'] for row in samples[:10])
+    tree_peak = max(row['desktop_tree_rss_bytes'] for row in samples)
+    tree_growth = (
+        statistics.median(row['desktop_tree_rss_bytes'] for row in samples[-10:])
+        - statistics.median(row['desktop_tree_rss_bytes'] for row in samples[:10])
+    )
     absolute = limits()
     failures = [{'metric': key, 'measured': value, 'absolute_limit': absolute[key]}
                 for key, value in [('peak_rss_bytes', peak), ('rss_growth_bytes', max(0, growth))]
@@ -155,12 +535,17 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
     elapsed = samples[-1]['at_monotonic'] - samples[0]['at_monotonic']
     if elapsed <= 0:
         raise ValueError('performance resource sample interval is empty')
-    return {'samples': samples, 'scope': 'captured-installed-engine', 'peak_rss_bytes': peak,
-            'rss_growth_bytes': growth, 'elapsed_seconds': elapsed, 'failures': failures,
+    remaining_reqs = ['sustained-mixed-load-soak', 'wakeups', 'declared-idle-CPU-budget', 'qualified-macos-reference']
+    if isinstance(gpu_probe, dict) and gpu_probe.get('hardware_gpu_required') and gpu_probe.get('app_hardware_gpu_usage') != 'observed':
+        remaining_reqs.append('app-hardware-gpu-usage-unverified')
+    return {'samples': samples, 'scope': 'captured-installed-engine', 'desktop_tree_scope': 'captured-installed-desktop-tree',
+            'peak_rss_bytes': peak,
+            'rss_growth_bytes': growth, 'desktop_tree_peak_rss_bytes': tree_peak,
+            'desktop_tree_rss_growth_bytes': tree_growth, 'elapsed_seconds': elapsed, 'failures': failures,
+            'gpu_probe': gpu_probe,
             'idle_cpu_percent': 100 * (samples[-1]['cpu_ticks'] - samples[0]['cpu_ticks']) / os.sysconf('SC_CLK_TCK') / elapsed,
             'main_thread_context_switches_per_second': (samples[-1]['context_switches'] - samples[0]['context_switches']) / elapsed,
-            'absolute_limits': absolute, 'remaining_requirements': ['total-desktop-process-tree',
-                'sustained-mixed-load-soak', 'wakeups', 'declared-idle-CPU-budget', 'qualified-macos-reference']}, app.streams()
+            'absolute_limits': absolute, 'remaining_requirements': remaining_reqs}, app.streams()
 
 
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
@@ -171,15 +556,25 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         raise CaseUnavailable('installed performance requires the selected native Linux architecture')
     drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_samples,
                'memory-and-sustained-load': resource_samples}
-    if case == 'architecture-specific-thresholds':
-        observations, streams = {'absolute_limits': limits(), 'architecture': native,
-            'baseline_qualified': False, 'regression_budget': None,
-            'remaining_requirements': ['qualified-hardware-and-driver-baseline', 'qualified-macos-reference',
-                                       'complete-installed-measurement-table']}, {}
-    elif case in drivers:
-        observations, streams = drivers[case](binding)
-    else:
-        raise ValueError('installed performance case is not declared')
-    # These probes cover their named measurements, not the wider catalog case.
-    status = 'failed' if observations.get('failures') else 'unverified'
+    try:
+        if case == 'architecture-specific-thresholds':
+            observations, streams = {'absolute_limits': limits(), 'architecture': native,
+                'baseline_qualified': False, 'regression_budget': None,
+                'remaining_requirements': ['qualified-hardware-and-driver-baseline', 'qualified-macos-reference',
+                                           'complete-installed-measurement-table']}, {}
+        elif case in drivers:
+            observations, streams = drivers[case](binding)
+        else:
+            raise ValueError('installed performance case is not declared')
+        status = _evaluate_status(observations)
+    except CaseFailed as error:
+        extra = getattr(error, 'observations', {}) or {}
+        observations = {
+            **extra,
+            'error_type': type(error).__name__,
+            'reason': str(error),
+            'failures': [{'metric': 'gpu_probe', 'reason': str(error)}],
+        }
+        streams = getattr(error, 'streams', {}) or {}
+        status = 'failed'
     return retain(binding, capability, case, root, status, observations, streams)
