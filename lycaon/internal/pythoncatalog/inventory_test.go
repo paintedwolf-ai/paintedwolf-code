@@ -122,11 +122,12 @@ func TestRenderPackageHelp(t *testing.T) {
 		"tzdata 2026.6 (import tzdata)",
 		"python-dateutil 4.0.0 (import dateutil)",
 		"sympy 1.14.0 (import sympy)",
-		"Pillow 11.1.0 (import PIL)",
+		"Pillow 13.0.0 (import PIL)",
 		"lxml 5.3.0 (import lxml, lxml.etree)",
 		"python-docx 1.2.0 (import docx)",
 		"python-pptx 1.0.2 (import pptx)",
 		"fpdf2 2.9.0 (import fpdf)",
+		"reportlab 5.1.3 (import reportlab)",
 		"/packages/fonts/DejaVuSans.ttf",
 		"- pytest\n",
 		"- markdown-it\n",
@@ -172,6 +173,7 @@ func TestRenderPackageExamplesCoversPY10AndBaselineDiscoveries(t *testing.T) {
 		"(python-docx)",
 		"(python-pptx)",
 		"(fpdf2)",
+		"(reportlab)",
 		"(pygments)",
 		"(charset-normalizer)",
 		"(sqlite3-join)",
@@ -200,8 +202,11 @@ func TestCompactDiscoverySummaryAndTargetedHelp(t *testing.T) {
 
 	summary := RenderCompactDiscoverySummary(m)
 	for _, want := range []string{
-		"67 public packages",
+		"68 public packages",
 		"Offline Office & PDF creation",
+		"ReportLab Canvas/Platypus",
+		"fpdf2",
+		"pypdf",
 		"SVG charts",
 		"Legacy XLS",
 		"Calendar files",
@@ -239,6 +244,10 @@ func TestCompactDiscoverySummaryAndTargetedHelp(t *testing.T) {
 		{query: "elf", wantMatch: "ELFFile", wantOmit: "PyJWT"},
 		{query: "numpy", wantMatch: "linalg", wantOmit: "PyJWT"},
 		{query: "pandas", wantMatch: "groupby", wantOmit: "PyJWT"},
+		{query: "reportlab", wantMatch: "repeatRows=1", wantOmit: "PyJWT"},
+		{query: "Platypus", wantMatch: "SimpleDocTemplate", wantOmit: "PyJWT"},
+		{query: "fpdf", wantMatch: "FPDF()", wantOmit: "PyJWT"},
+		{query: "merge PDFs", wantMatch: "pypdf", wantOmit: "PyJWT"},
 	}
 	for _, tc := range targetedCases {
 		got := RenderTargetedHelp(m, tc.query)
@@ -247,6 +256,22 @@ func TestCompactDiscoverySummaryAndTargetedHelp(t *testing.T) {
 		}
 		if strings.Contains(got, tc.wantOmit) {
 			t.Errorf("RenderTargetedHelp(%q) unexpectedly included %q:\n%s", tc.query, tc.wantOmit, got)
+		}
+	}
+
+	// Verify explicit ReportLab & Platypus discovery plus general PDF authoring still exposing fpdf2.
+	rlHelp := RenderTargetedHelp(m, "reportlab")
+	for _, want := range []string{"reportlab 5.1.3", "Canvas", "Platypus", "xml.sax.saxutils", "escape(", "repeatRows=1", "/packages/fonts/DejaVuSans.ttf", "Image(", "pypdf.PdfReader"} {
+		if !strings.Contains(rlHelp, want) {
+			t.Errorf("RenderTargetedHelp(\"reportlab\") missing %q:\n%s", want, rlHelp)
+		}
+	}
+	for _, generalQuery := range []string{"generate PDF", "lay out a PDF report"} {
+		pdfHelp := RenderTargetedHelp(m, generalQuery)
+		for _, want := range []string{"(fpdf2)", "(reportlab)"} {
+			if !strings.Contains(pdfHelp, want) {
+				t.Errorf("RenderTargetedHelp(%q) missing %q:\n%s", generalQuery, want, pdfHelp)
+			}
 		}
 	}
 }
