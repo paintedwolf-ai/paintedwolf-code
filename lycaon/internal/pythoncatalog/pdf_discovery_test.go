@@ -112,14 +112,20 @@ func TestPDFTargetedHelpAndTokenOrderIndependence(t *testing.T) {
 		}
 	}
 
-	// Unrelated, overbroad, partial-token, cross-phrase, and pre-PDF03 ReportLab queries.
+	// Explicit ReportLab and Platypus queries are now available in the combined PDF03 image.
+	for _, query := range []string{"reportlab", "Platypus"} {
+		got := RenderTargetedHelp(m, query)
+		if !strings.Contains(got, "(reportlab)") || !strings.Contains(got, "repeatRows=1") {
+			t.Errorf("RenderTargetedHelp(%q) expected ReportLab example, got:\n%s", query, got)
+		}
+	}
+
+	// Unrelated, overbroad, partial-token, and cross-phrase queries.
 	noMatchQueries := []string{
 		"kubernetes deploy",
 		"pd rep",
 		"merge report",
 		"generate fpdf2",
-		"reportlab",
-		"Platypus",
 	}
 	for _, query := range noMatchQueries {
 		got := RenderTargetedHelp(m, query)
@@ -134,10 +140,10 @@ func TestPDFTargetedHelpRetainsManifestFilter(t *testing.T) {
 	m := DefaultLaunchManifest()
 	filtered := m
 	filtered.Distributions = slices.DeleteFunc(slices.Clone(m.Distributions), func(d DistributionRecord) bool {
-		return d.NormalizedName == "fpdf2" || d.NormalizedName == "pypdf"
+		return d.NormalizedName == "fpdf2" || d.NormalizedName == "pypdf" || d.NormalizedName == "reportlab"
 	})
 
-	for _, query := range []string{"make a PDF report", "make a report in PDF", "PDF report", "inspect PDF links", "verify PDF report", "merge PDF", "PDF merge"} {
+	for _, query := range []string{"make a PDF report", "make a report in PDF", "PDF report", "inspect PDF links", "verify PDF report", "merge PDF", "PDF merge", "reportlab", "Platypus"} {
 		got := RenderTargetedHelp(filtered, query)
 		if !strings.HasPrefix(got, "No matching Portable Python package or example.") {
 			t.Errorf("RenderTargetedHelp(without pdf pkgs, %q) leaked unavailable package:\n%s", query, got)
