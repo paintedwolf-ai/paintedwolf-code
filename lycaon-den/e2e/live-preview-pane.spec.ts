@@ -79,15 +79,13 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
       },
     ]),
   );
-  await expect(liveChatStage(page).locator('[data-tool="capture_page"]')).toBeAttached({
-    timeout: 30_000,
-  });
-
   const activity = liveChatStage(page).getByTestId("activity-span-card");
+  await expect(activity).toBeAttached({ timeout: 30_000 });
   if (!await activity.evaluate((element) => element.getAttribute("data-expanded") === "true")) {
     await activity.locator(":scope > .den-transcript-disclosure-header").click();
   }
   const tool = liveChatStage(page).locator('[data-tool="capture_page"]');
+  await expect(tool).toBeAttached({ timeout: 30_000 });
   if (!await tool.evaluate((element) => element.getAttribute("data-expanded") === "true")) {
     await tool.locator(":scope > .den-transcript-disclosure-header").click();
   }

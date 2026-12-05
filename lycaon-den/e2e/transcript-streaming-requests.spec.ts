@@ -56,6 +56,9 @@ webE2e(
         }),
       ]),
     );
+    const group = page.getByTestId("diff-group").first();
+    await expect(group).toBeAttached({ timeout: 15_000 });
+    await group.getByTestId("diff-group-files").click();
     await expect(page.getByTestId("file-edit-diff")).toBeAttached({ timeout: 15_000 });
     await expect(page.getByTestId("file-edit-diff-writes")).toHaveText("2 edits", { timeout: 15_000 });
     await expect(page.getByTestId("file-edit-diff-stat")).toBeAttached({ timeout: 15_000 });
