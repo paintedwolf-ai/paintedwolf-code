@@ -11,7 +11,7 @@ import (
 
 // AwaitIndex waits for discovery to settle, including large fixtures under race instrumentation.
 func AwaitIndex(ctx context.Context, catalog *sourcecatalog.Catalog, projectID string, root sourcecatalog.Root) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()

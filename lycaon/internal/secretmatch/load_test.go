@@ -1,9 +1,12 @@
 package secretmatch
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -313,5 +316,110 @@ func TestBuildMatcherMissingDirStillActive(t *testing.T) {
 	}
 	if !hasRule(m.Screen(plantAWS), "gitleaks:aws-access-token") {
 		t.Fatal("floor should still match AWS canary")
+	}
+}
+
+func TestBuildMatcherBundledSharesDetectorWithIsolatedState(t *testing.T) {
+	first, err := BuildMatcher(Bundled())
+	testutil.FailErr(t, "first BuildMatcher", err)
+	second, err := BuildMatcher(Bundled())
+	testutil.FailErr(t, "second BuildMatcher", err)
+	if first == second {
+		t.Fatal("bundled BuildMatcher returned the same Matcher pointer")
+	}
+	if first.detector != second.detector {
+		t.Fatal("bundled BuildMatcher compiled duplicate detectors")
+	}
+	if first.screenCache == second.screenCache {
+		t.Fatal("bundled BuildMatcher shared mutable screenCache across instances")
+	}
+	if first.ocr == second.ocr {
+		t.Fatal("bundled BuildMatcher shared mutable ocrState across instances")
+	}
+	first.SetScreenWindow(1024, 128)
+	if second.screenWindowBytes() == 1024 {
+		t.Fatal("mutating screen window on one bundled Matcher affected another")
+	}
+}
+
+func TestBuildMatcherBundledConcurrentIsolationAndRaceSafety(t *testing.T) {
+	alpha, err := BuildMatcher(Bundled())
+	testutil.FailErr(t, "build alpha matcher", err)
+	beta, err := BuildMatcher(Bundled())
+	testutil.FailErr(t, "build beta matcher", err)
+
+	fp, err := NewFingerprinter(bytes.Repeat([]byte{0x11}, 32))
+	testutil.FailErr(t, "build fingerprinter", err)
+	alpha.SetFingerprinter(fp)
+	beta.SetFingerprinter(fp)
+
+	const (
+		alphaHarvested = "pw_harvested_alpha_secret_9876543210"
+		betaHarvested  = "pw_harvested_beta_secret_0123456789"
+	)
+	ignoredAWS := fp.Fingerprint(plantAWS)
+	alpha.SetIgnoredSource(func(context.Context) map[SecretFingerprint]bool {
+		return map[SecretFingerprint]bool{ignoredAWS: true}
+	})
+	alpha.SetHarvestSource(func(context.Context) []HarvestedValue {
+		return []HarvestedValue{{Secret: alphaHarvested, Name: "ALPHA_KEY", RuleID: "harvest:alpha", Source: "env"}}
+	})
+	alpha.SetScreenWindow(1024, 128)
+
+	beta.SetHarvestSource(func(context.Context) []HarvestedValue {
+		return []HarvestedValue{{Secret: betaHarvested, Name: "BETA_KEY", RuleID: "harvest:beta", Source: "env"}}
+	})
+
+	payload := "aws=" + plantAWS + " a=" + alphaHarvested + " b=" + betaHarvested + "\n"
+	bounds := StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 36}
+	policy := StreamPolicy{}
+
+	var wg sync.WaitGroup
+	errs := make(chan string, 16)
+	run := func(name string, m *Matcher, wantAWS bool, wantRule, forbidRule, wantHarvest, forbidHarvest string) {
+		defer wg.Done()
+		for range 8 {
+			matches := m.ScreenContext(t.Context(), payload)
+			gotAWS := hasRule(matches, "gitleaks:aws-access-token")
+			if gotAWS != wantAWS {
+				errs <- name + " ScreenContext AWS mismatch"
+				return
+			}
+			if !hasRule(matches, wantRule) || hasRule(matches, forbidRule) {
+				errs <- name + " ScreenContext harvest isolation mismatch"
+				return
+			}
+
+			var out bytes.Buffer
+			_, streamErr := m.ScreenBytes(t.Context(), strings.NewReader(payload), &out, name, policy, bounds, nil, nil, nil)
+			if streamErr != nil {
+				errs <- name + " ScreenBytes error: " + streamErr.Error()
+				return
+			}
+			rendered := out.String()
+			if wantAWS && strings.Contains(rendered, plantAWS) {
+				errs <- name + " ScreenBytes failed to redact AWS key"
+				return
+			}
+			if !wantAWS && !strings.Contains(rendered, plantAWS) {
+				errs <- name + " ScreenBytes redacted ignored AWS key"
+				return
+			}
+			if strings.Contains(rendered, wantHarvest) || !strings.Contains(rendered, forbidHarvest) {
+				errs <- name + " ScreenBytes harvest isolation mismatch"
+				return
+			}
+		}
+	}
+
+	for range 4 {
+		wg.Add(2)
+		go run("alpha", alpha, false, "harvest:alpha", "harvest:beta", alphaHarvested, betaHarvested)
+		go run("beta", beta, true, "harvest:beta", "harvest:alpha", betaHarvested, alphaHarvested)
+	}
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Fatal(msg)
 	}
 }
