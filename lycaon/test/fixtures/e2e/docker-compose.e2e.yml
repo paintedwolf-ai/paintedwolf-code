@@ -178,12 +178,18 @@ services:
         # e2e-den.sh cross-builds this engine once for every shard.
         cp "${LYCAON_E2E_STATE_DIR}/container/lycaon" /tmp/lycaon
         # Stage the pinned chrome-headless-shell binary once in the shared cache
-        # so visual tools (capture_page) work inside the Linux container.
+        # and capture browser ensure's exact selected path (ignoring stale cache entries).
         browser_bin="$$(flock /browser-cache/.e2e-browser.lock sh -ec '
-          LYCAON_DEV=1 LYCAON_CONFIG_DIR=/browser-cache /tmp/lycaon browser ensure >&2
-          find /browser-cache -type f -name chrome-headless-shell -perm -u+x | head -n 1
+          out="$$(LYCAON_DEV=1 /tmp/lycaon browser ensure --cache-dir /browser-cache)"
+          printf "%s\n" "$$out" >&2
+          bin="$${out##* path=}"
+          if [ "$$bin" = "$$out" ] || [ -z "$$bin" ] || [ ! -x "$$bin" ] || [ ! -f "$$(dirname "$$bin")/icudtl.dat" ]; then
+            echo "e2e-sidecar: invalid browser ensure output: $$out" >&2
+            exit 1
+          fi
+          printf "%s" "$$bin"
         ')"
-        if [ -z "$$browser_bin" ]; then
+        if [ -z "$$browser_bin" ] || [ ! -x "$$browser_bin" ]; then
           echo "e2e-sidecar: failed to stage bundled browser" >&2
           exit 1
         fi
