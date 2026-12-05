@@ -134,7 +134,7 @@ class NetworkingProxyDriverTests(unittest.TestCase):
         self.assertIn("unverified", partial["observations"]["sub_assertions"]["kde_kioslaverc_proxy"])
 
         # Full pass when KDE fixture also passes
-        full = self._exec("gnome-and-kde-proxy", run_proxy=gnome_ok, gsettings=_FakeGSettings(), kde_hook=lambda _: {"passed": True})
+        full = self._exec("gnome-and-kde-proxy", run_proxy=gnome_ok, gsettings=gs, kde_hook=lambda _: {"passed": True})
         self.assertEqual(full["status"], "passed")
         self.assertEqual(full["observations"]["sub_assertions"]["kde_kioslaverc_proxy"], "passed")
 
