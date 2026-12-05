@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -363,6 +364,11 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 	testutil.FailErr(t, "create registry", err)
 	err = registry.Register("python", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil })
 	testutil.FailErr(t, "register Python", err)
+	const secrets = "In os.environ, secret references resolve in requests calls."
+	base := schemas.Tools["python"].Description
+	if strings.Contains(base, secrets) {
+		t.Fatal("base Python schema exposes managed secret guidance")
+	}
 	for _, missing := range []string{"none", "offer", "runtime", "resolver", "project", "ask", "mutation", "network", "read-only", "read-scope-with-branch", "worker-without-branch", "write-worker"} {
 		t.Run(missing, func(t *testing.T) {
 			classes := []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly}
@@ -395,8 +401,6 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 			if len(metas) != 1 || metas[0].Name != "python" {
 				t.Fatal("expected Python schema")
 			}
-			const base = "Bundled Python and fixed packages. No subprocesses. Available folders, scratch, and output are in os.environ."
-			const secrets = "In os.environ, secret references resolve in requests calls."
 			wantDescription := base
 			if missing == "none" || missing == "write-worker" {
 				wantDescription += " " + secrets
