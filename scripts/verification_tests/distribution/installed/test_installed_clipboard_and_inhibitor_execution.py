@@ -1,0 +1,481 @@
+"""Unit and broken-app negative-control tests for clipboard and inhibitor drivers."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from linux_release.installed_cases import desktop, desktop_clipboard, logind_context, security
+from linux_release.installed_cases.records import CaseUnavailable
+
+BINDING = {
+    "source_commit": "0" * 40,
+    "artifact": {"kind": "deb", "arch": "x86_64", "version": "1.1.0"},
+    "package_kind": "deb",
+    "arch": "x86_64",
+    "version": "1.1.0",
+    "desktop_bin": "/usr/bin/paintedwolf-code",
+    "pw_bin": "/usr/bin/pw",
+}
+
+
+class _FakeState:
+    def __init__(self, editable: bool = True):
+        self.editable = editable
+
+    def contains(self, state_id: int) -> bool:
+        return self.editable and state_id == 99
+
+
+class _FakeText:
+    def __init__(self, getter):
+        self._getter = getter
+
+    @property
+    def characterCount(self) -> int:
+        return len(self._getter())
+
+    def getText(self, start: int, end: int) -> str:
+        return self._getter()[start:end]
+
+
+class _FakeComponent:
+    def __init__(self, focus_ok: bool = True):
+        self.focus_ok = focus_ok
+        self.focus_calls = 0
+
+    def grabFocus(self) -> bool:
+        self.focus_calls += 1
+        return self.focus_ok
+
+
+class _FakeComposerNode:
+    def __init__(
+        self,
+        *,
+        name: str = "Message composer",
+        role: int = 10,
+        editable: bool = True,
+        focus_ok: bool = True,
+        text_getter=None,
+    ):
+        self.name = name
+        self._role = role
+        self._state = _FakeState(editable=editable)
+        self._component = _FakeComponent(focus_ok=focus_ok)
+        self._text = _FakeText(text_getter or (lambda: ""))
+
+    def getState(self):
+        return self._state
+
+    def getRole(self) -> int:
+        return self._role
+
+    def queryComponent(self):
+        return self._component
+
+    def queryText(self):
+        return self._text
+
+
+class _FakeApp:
+    def __init__(
+        self,
+        *,
+        health_status: int = 200,
+        capture_complete: bool = True,
+        output_limit: bool = False,
+    ):
+        self.health_status = health_status
+        self.process = SimpleNamespace(poll=lambda: None)
+        self.observations = {
+            "session": {"display": ":99", "xdg_runtime_dir": "/run/user/1000"},
+            "capture_complete": capture_complete,
+            "output_limit": output_limit,
+        }
+        self.stopped = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def request(self, method: str, path: str) -> dict:
+        if method == "GET" and path == "/health":
+            return {"status": self.health_status}
+        raise AssertionError(f"unexpected request {method} {path}")
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def streams(self) -> dict[str, bytes]:
+        return {"stdout": b"", "stderr": b""}
+
+
+class _FakeDesktopUI:
+    def __init__(self, app, nodes: list[_FakeComposerNode]):
+        self.app = app
+        self.nodes = nodes
+        self.api = SimpleNamespace(
+            ROLE_PUSH_BUTTON=1,
+            ROLE_ENTRY=10,
+            ROLE_TEXT=11,
+            ROLE_DOCUMENT_TEXT=12,
+            ROLE_PARAGRAPH=13,
+            STATE_EDITABLE=99,
+        )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def click(self, role: int, label: str) -> None:
+        raise CaseUnavailable(f"button-{label}-absent")
+
+    def visible(self, node) -> bool:
+        return True
+
+    def windows(self, deadline: float):
+        return [({"pid": 4242, "window_id": "0x123"}, "window")]
+
+    def descendants(self, window, deadline: float):
+        return list(self.nodes)
+
+
+class ClipboardDriverTests(unittest.TestCase):
+    def _run_clipboard(
+        self,
+        *,
+        app: _FakeApp,
+        composer: _FakeComposerNode,
+        receive_paste: bool = True,
+        xclip_path: str | None = "/usr/bin/xclip",
+        xdotool_path: str | None = "/usr/bin/xdotool",
+    ) -> dict:
+        clipboard_buf = {"text": ""}
+        pasted_buf = {"text": ""}
+
+        if receive_paste:
+            composer._text = _FakeText(lambda: pasted_buf["text"])
+
+        def fake_which(name: str):
+            return {"xclip": xclip_path, "xdotool": xdotool_path}.get(name)
+
+        def fake_set_clip(text: str, env: dict, xclip_bin: str) -> None:
+            clipboard_buf["text"] = text
+
+        def fake_paste(env: dict, xdotool_bin: str) -> None:
+            if receive_paste:
+                pasted_buf["text"] = clipboard_buf["text"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                mock.patch.object(desktop_clipboard.shutil, "which", side_effect=fake_which),
+                mock.patch.object(desktop_clipboard, "InstalledApp", return_value=app),
+                mock.patch.object(
+                    desktop_clipboard,
+                    "session_environment",
+                    return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+                ),
+                mock.patch.object(desktop_clipboard, "interactive_window", return_value={"window": "0x123"}),
+                mock.patch.object(
+                    desktop_clipboard,
+                    "DesktopUI",
+                    side_effect=lambda a: _FakeDesktopUI(a, [composer]),
+                ),
+                mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set_clip),
+                mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=fake_paste),
+                mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+            ):
+                result = desktop_clipboard.execute_text_and_image_clipboard(BINDING, root)
+                doc = json.loads(
+                    (root / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text()
+                )
+                return {**result, "observations": doc["observations"]}
+
+    def test_text_paste_observed_in_composer_returns_unverified_until_image_paste_wired(self):
+        app = _FakeApp()
+        composer = _FakeComposerNode()
+        result = self._run_clipboard(app=app, composer=composer, receive_paste=True)
+        self.assertEqual(result["status"], "unverified")
+        obs = result["observations"]
+        self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertIn("unverified", obs["sub_assertions"]["image_clipboard_paste"])
+        self.assertIs(obs["marker_observed_in_composer_atspi"], True)
+        self.assertIs(obs["composer_focused"], True)
+        self.assertEqual(obs["composer"]["pid"], 4242)
+        self.assertTrue(app.stopped)
+
+    def test_broken_app_missing_pasted_marker_in_composer_fails_closed(self):
+        app = _FakeApp()
+        composer = _FakeComposerNode(text_getter=lambda: "")
+        # Advance monotonic clock quickly so the 5s wait exits immediately.
+        ticks = iter([0.0, 0.1, 6.0, 6.1])
+        with mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)):
+            result = self._run_clipboard(app=app, composer=composer, receive_paste=False)
+        self.assertEqual(result["status"], "failed")
+        obs = result["observations"]
+        self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "failed")
+        self.assertIs(obs["marker_observed_in_composer_atspi"], False)
+        self.assertEqual(obs["error_type"], "CaseFailed")
+
+    def test_broken_app_refusing_composer_focus_fails_closed(self):
+        app = _FakeApp()
+        composer = _FakeComposerNode(focus_ok=False)
+        result = self._run_clipboard(app=app, composer=composer, receive_paste=True)
+        self.assertEqual(result["status"], "failed")
+        self.assertIs(result["observations"]["composer_focused"], False)
+        self.assertEqual(result["observations"]["error_type"], "CaseFailed")
+
+    def test_broken_app_unhealthy_engine_fails_closed(self):
+        app = _FakeApp(health_status=500)
+        composer = _FakeComposerNode()
+        result = self._run_clipboard(app=app, composer=composer, receive_paste=True)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["observations"]["engine_health"], 500)
+
+    def test_incomplete_capture_fails_closed(self):
+        app = _FakeApp(capture_complete=False)
+        composer = _FakeComposerNode()
+        result = self._run_clipboard(app=app, composer=composer, receive_paste=True)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(
+            result["observations"]["reason"],
+            "installed-app-capture-incomplete-or-output-limit",
+        )
+
+    def test_missing_clipboard_tools_reports_unverified(self):
+        app = _FakeApp()
+        composer = _FakeComposerNode()
+        result = self._run_clipboard(app=app, composer=composer, xclip_path=None)
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(
+            result["observations"]["reason"],
+            "installed-desktop-clipboard-tools-unavailable",
+        )
+        self.assertIs(result["observations"]["xclip_present"], False)
+
+    def test_desktop_dispatcher_routes_clipboard_case(self):
+        sentinel = {"status": "unverified", "case": "text-and-image-clipboard"}
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                desktop,
+                "execute_text_and_image_clipboard",
+                return_value=sentinel,
+            ) as mocked:
+                out = desktop.execute(BINDING, "clipboard", "text-and-image-clipboard", Path(tmp))
+        self.assertEqual(out, sentinel)
+        mocked.assert_called_once()
+
+
+class InhibitorLifetimeTests(unittest.TestCase):
+    _LOCAL_X11 = {
+        "pid": 100,
+        "session_object": "/org/freedesktop/login1/session/c1",
+        "binding": "direct-session",
+        "Remote": False,
+        "Active": True,
+        "Type": "x11",
+    }
+
+    def test_positive_inhibitor_held_and_released_passes(self):
+        uid = os.getuid()
+        pw_pid = 9876
+        held_row = ["sleep", "paintedwolf", "active-turn", "block", uid, pw_pid]
+
+        def fake_run(binding, binary, args, timeout=15):
+            # Give polling loop one iteration before completing.
+            return {
+                "launch_identity": {"pid": pw_pid},
+                "exit_code": 0,
+                "timed_out": False,
+                "output_limit": False,
+                "stdout": "held 2s\n",
+                "stderr": "",
+            }
+
+        # baseline=[], during=[held_row], final=[]
+        # Ensure future.done() returns False once so polling observes held_row.
+        class _ImmediateExecutor:
+            def __init__(self, max_workers=1):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def submit(self, fn, *args, **kwargs):
+                res = fn(*args, **kwargs)
+                state = {"checks": 0}
+
+                class _Fut:
+                    def done(self):
+                        state["checks"] += 1
+                        return state["checks"] > 1
+
+                    def result(self):
+                        return res
+
+                return _Fut()
+
+        inhibitor_seq = iter([[], [held_row], []])
+        with (
+            mock.patch.object(security, "execution_session", return_value=self._LOCAL_X11),
+            mock.patch.object(security, "inhibitors", side_effect=lambda: next(inhibitor_seq)),
+            mock.patch.object(security, "run", side_effect=fake_run),
+            mock.patch.object(security, "ThreadPoolExecutor", _ImmediateExecutor),
+            mock.patch.object(security.time, "sleep", return_value=None),
+        ):
+            status, obs, streams = security.inhibitor_lifetime(BINDING)
+
+        self.assertEqual(status, "passed")
+        self.assertEqual(obs["held"], [held_row])
+        self.assertEqual(obs["after"], [])
+        self.assertEqual(streams["stdout"], "held 2s\n")
+
+    def test_broken_app_no_inhibitor_registered_fails_closed(self):
+        pw_pid = 9877
+
+        def fake_run(binding, binary, args, timeout=15):
+            return {
+                "launch_identity": {"pid": pw_pid},
+                "exit_code": 0,
+                "timed_out": False,
+                "output_limit": False,
+                "stdout": "",
+                "stderr": "",
+            }
+
+        with (
+            mock.patch.object(security, "execution_session", return_value=self._LOCAL_X11),
+            mock.patch.object(security, "inhibitors", return_value=[]),
+            mock.patch.object(security, "run", side_effect=fake_run),
+            mock.patch.object(security.time, "sleep", return_value=None),
+        ):
+            status, obs, _ = security.inhibitor_lifetime(BINDING)
+
+        self.assertEqual(status, "failed")
+        self.assertEqual(obs["held"], [])
+
+    def test_broken_app_leaked_inhibitor_after_exit_fails_closed(self):
+        uid = os.getuid()
+        pw_pid = 9878
+        held_row = ["sleep", "paintedwolf", "active-turn", "block", uid, pw_pid]
+
+        def fake_run(binding, binary, args, timeout=15):
+            return {
+                "launch_identity": {"pid": pw_pid},
+                "exit_code": 0,
+                "timed_out": False,
+                "output_limit": False,
+                "stdout": "",
+                "stderr": "",
+            }
+
+        class _StepExecutor:
+            def __init__(self, max_workers=1):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def submit(self, fn, *args, **kwargs):
+                res = fn(*args, **kwargs)
+                state = {"checks": 0}
+
+                class _Fut:
+                    def done(self):
+                        state["checks"] += 1
+                        return state["checks"] > 1
+
+                    def result(self):
+                        return res
+
+                return _Fut()
+
+        # baseline=[], during=[held_row], final=[held_row] (leaked!)
+        inhibitor_seq = iter([[], [held_row], [held_row]])
+        with (
+            mock.patch.object(security, "execution_session", return_value=self._LOCAL_X11),
+            mock.patch.object(security, "inhibitors", side_effect=lambda: next(inhibitor_seq)),
+            mock.patch.object(security, "run", side_effect=fake_run),
+            mock.patch.object(security, "ThreadPoolExecutor", _StepExecutor),
+            mock.patch.object(security.time, "sleep", return_value=None),
+        ):
+            status, obs, _ = security.inhibitor_lifetime(BINDING)
+
+        self.assertEqual(status, "failed")
+        self.assertEqual(obs["after"], [held_row])
+
+    def test_broken_app_nonzero_exit_fails_closed(self):
+        uid = os.getuid()
+        pw_pid = 9879
+        held_row = ["sleep", "paintedwolf", "active-turn", "block", uid, pw_pid]
+
+        def fake_run(binding, binary, args, timeout=15):
+            return {
+                "launch_identity": {"pid": pw_pid},
+                "exit_code": 1,
+                "timed_out": False,
+                "output_limit": False,
+                "stdout": "",
+                "stderr": "failed",
+            }
+
+        inhibitor_seq = iter([[], [held_row], []])
+        with (
+            mock.patch.object(security, "execution_session", return_value=self._LOCAL_X11),
+            mock.patch.object(security, "inhibitors", side_effect=lambda: next(inhibitor_seq, [])),
+            mock.patch.object(security, "run", side_effect=fake_run),
+            mock.patch.object(security.time, "sleep", return_value=None),
+        ):
+            status, obs, _ = security.inhibitor_lifetime(BINDING)
+
+        self.assertEqual(status, "failed")
+        self.assertEqual(obs["exit_code"], 1)
+
+    def test_remote_or_non_graphical_session_returns_unverified(self):
+        for bad_ctx in (
+            {**self._LOCAL_X11, "Remote": True},
+            {**self._LOCAL_X11, "Type": "tty"},
+            {**self._LOCAL_X11, "Active": False},
+        ):
+            with mock.patch.object(security, "execution_session", return_value=bad_ctx):
+                status, obs, _ = security.inhibitor_lifetime(BINDING)
+            self.assertEqual(status, "unverified")
+            self.assertEqual(obs["reason"], "inhibitor-requires-local-graphical-execution-session")
+
+    def test_logind_context_preserves_gio_domain_and_code_when_remote_name_is_none(self):
+        with (
+            mock.patch.object(logind_context, "Reader", return_value=object()),
+            mock.patch.object(
+                logind_context,
+                "observed",
+                side_effect=logind_context.CallFailure(None, domain="g-io-error-quark", code=1),
+            ),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                logind_context.execution_session()
+        self.assertEqual(
+            ctx.exception.observations,
+            {
+                "native_session_error": {
+                    "remote_name": None,
+                    "domain": "g-io-error-quark",
+                    "code": 1,
+                }
+            },
+        )
