@@ -2,7 +2,6 @@ package sourcecatalog
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -80,11 +79,10 @@ func TestHiddenEntryIsNeitherListedNorOpened(t *testing.T) {
 	if rootKey("p", root) == rootKey("p", Root{ID: "scratch", Path: dir, OnDemand: true}) {
 		t.Fatal("a root hiding an entry shares its listing with the whole folder")
 	}
-	osRoot, err := os.OpenRoot(dir)
-	testutil.FailErr(t, "open os root", err)
-	t.Cleanup(func() { _ = osRoot.Close() })
+	store, err := c.Trees.indexStore(t.Context(), "p", root)
+	testutil.FailErr(t, "open index store", err)
 	var scanned []string
-	err = scanStructure(t.Context(), osRoot, ".", structuralScanOptions{store: &indexStore{root: root}}, func(d directoryDiscovery) error {
+	err = scanStructure(t.Context(), openRootForScan(t, root), ".", structuralScanOptions{store: store}, func(d directoryDiscovery) error {
 		for _, node := range d.nodes {
 			scanned = append(scanned, node.path)
 		}
