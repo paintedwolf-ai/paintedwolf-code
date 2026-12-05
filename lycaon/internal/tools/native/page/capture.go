@@ -119,6 +119,7 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			Mode:         in.Capture,
 			Routes:       in.Routes,
 			CaptureScope: captureScope(tctx),
+			Loopback:     loopbackPolicy(tctx),
 		}
 		if in.Record != nil {
 			req.Record = *in.Record
