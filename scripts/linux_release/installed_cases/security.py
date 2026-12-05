@@ -22,9 +22,12 @@ from .desktop_confinement_ipc_gui import (
     system_v_isolation_protected_gui,
 )
 from .process import run
-from .browser import browser_sandbox
 from .browser_capture import capture_and_download
-from .browser_network import denied_local_services, allowed_local_server
+from .desktop_browser_gui import (
+    allowed_local_server_protected_gui,
+    browser_sandbox_protected_gui,
+    denied_local_services_protected_gui,
+)
 from .products import require_owned_guest
 from .records import CaseUnavailable, CaseFailed, retain
 from .desktop_confinement_gui import filesystem_egress_protected_gui, helper_boundary_protected_gui
@@ -221,9 +224,9 @@ def wrong_launcher_memory(binding: dict) -> tuple[str, dict, dict]:
         raise
 
 
-PROBES = {('browser', 'denied-local-services'): denied_local_services,
-          ('browser', 'allowed-local-server'): allowed_local_server,
-          ('browser', 'browser-sandbox-composition'): browser_sandbox,
+PROBES = {('browser', 'denied-local-services'): denied_local_services_protected_gui,
+          ('browser', 'allowed-local-server'): allowed_local_server_protected_gui,
+          ('browser', 'browser-sandbox-composition'): browser_sandbox_protected_gui,
           ('browser', 'capture-and-download'): capture_and_download,
           ('processes', 'terminal-interaction'): PROCESSES_GUI_PROBES[('processes', 'terminal-interaction')],
           ('processes', 'host-execution-lifetime'): PROCESSES_GUI_PROBES[('processes', 'host-execution-lifetime')],
