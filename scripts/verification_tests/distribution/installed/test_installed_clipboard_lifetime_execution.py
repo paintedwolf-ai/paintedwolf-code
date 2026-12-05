@@ -1,0 +1,286 @@
+"""Unit and negative-control tests for clipboard/no-clipboard-manager and clipboard/ownership-lifetime drivers."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from linux_release.installed_cases import desktop, desktop_clipboard_lifetime as dcl
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
+
+BINDING = {
+    "source_commit": "0" * 40,
+    "artifact": {"id": "deb-1.1.0-rc1-amd64", "kind": "deb", "arch": "x86_64", "version": "1.1.0-rc1"},
+}
+
+
+class _FakeApp:
+    def __init__(self, *, health_status: int = 200, post_health: int | None = None, capture_complete: bool = True, output_limit: bool = False):
+        self.health_status = health_status
+        self.post_health = health_status if post_health is None else post_health
+        self.health_calls = 0
+        self.process = SimpleNamespace(pid=6100, poll=lambda: None)
+        self.observations = {
+            "session": {"display": ":94"},
+            "capture_complete": capture_complete,
+            "output_limit": output_limit,
+        }
+        self.stopped = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def request(self, method: str, path: str) -> dict:
+        if method == "GET" and path == "/health":
+            self.health_calls += 1
+            return {"status": self.health_status if self.health_calls == 1 else self.post_health}
+        raise AssertionError(f"unexpected request {method} {path}")
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def streams(self) -> dict[str, bytes]:
+        return {"stdout": b"", "stderr": b""}
+
+
+class _FakeNode:
+    def __init__(self, name: str, role: int):
+        self.name = name
+        self._role = role
+
+    def getRole(self) -> int:
+        return self._role
+
+    def queryAction(self):
+        class _Act:
+            nActions = 1
+
+            def doAction(self, idx: int) -> bool:
+                return True
+
+        return _Act()
+
+    def queryComponent(self):
+        class _Comp:
+            def grabFocus(self) -> bool:
+                return True
+
+        return _Comp()
+
+
+class _FakeDesktopUI:
+    def __init__(self, app, nodes):
+        self.app = app
+        self._nodes = nodes
+        self.api = SimpleNamespace(
+            ROLE_PUSH_BUTTON=11,
+            ROLE_PAGE_TAB=12,
+            ROLE_LIST_ITEM=13,
+            ROLE_ENTRY=14,
+            ROLE_TEXT=15,
+        )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def visible(self, node) -> bool:
+        return True
+
+    def windows(self, deadline: float):
+        return [({"pid": 6101, "window_id": "0x94"}, "win")]
+
+    def descendants(self, window, deadline: float):
+        return list(self._nodes)
+
+
+class ClipboardLifetimeDriverTests(unittest.TestCase):
+    def _run_case(
+        self,
+        case: str,
+        *,
+        app: _FakeApp,
+        managers: list[str] | None = None,
+        xclip_path: str | None = "/usr/bin/xclip",
+        xdotool_path: str | None = "/usr/bin/xdotool",
+        has_entry: bool = True,
+        serve_canary_while_running: bool = True,
+        persist_canary_after_exit: bool = False,
+        replacement_matches: bool = True,
+        hang_on_read: bool = False,
+    ) -> tuple[dict, dict]:
+        clipboard_state = {"text": "", "owned": False}
+
+        def fake_copy(app_obj, ui, env, xdotool_bin, canary):
+            if serve_canary_while_running:
+                clipboard_state["text"] = canary
+                clipboard_state["owned"] = True
+            else:
+                clipboard_state["text"] = "WRONG-VALUE"
+                clipboard_state["owned"] = True
+            return {"entry_name": "Filter providers…", "entry_role": 14, "window_id": "0x94"}
+
+        orig_stop = app.stop
+
+        def stop_and_drop():
+            orig_stop()
+            if not persist_canary_after_exit:
+                clipboard_state["owned"] = False
+                clipboard_state["text"] = ""
+
+        app.stop = stop_and_drop
+
+        def fake_read(env, xclip_bin, *, timeout=5.0):
+            if hang_on_read:
+                raise CaseFailed("xclip CLIPBOARD read hung waiting on selection owner")
+            if clipboard_state["owned"]:
+                return {"returncode": 0, "text": clipboard_state["text"], "stderr": "", "elapsed_seconds": 0.005}
+            return {"returncode": 1, "text": "", "stderr": "Error: target STRING not available", "elapsed_seconds": 0.003}
+
+        def fake_write(env, xclip_bin, text, *, timeout=5.0):
+            clipboard_state["owned"] = True
+            clipboard_state["text"] = text if replacement_matches else "STALE-OWNER"
+
+        def fake_which(name: str):
+            if name == "xclip":
+                return xclip_path
+            if name == "xdotool":
+                return xdotool_path
+            return None
+
+        nodes = [_FakeNode("Filter providers…", 14)] if has_entry else []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_patch = (
+                mock.patch.object(dcl, "_copy_canary_from_installed_app", side_effect=fake_copy)
+                if has_entry
+                else mock.patch.object(
+                    dcl,
+                    "_copy_canary_from_installed_app",
+                    side_effect=CaseUnavailable("installed-clipboard-control-not-found:editable-entry"),
+                )
+            )
+            with (
+                mock.patch.object(dcl.shutil, "which", side_effect=fake_which),
+                mock.patch.object(dcl, "_detect_clipboard_managers", return_value=list(managers or [])),
+                mock.patch.object(dcl, "InstalledApp", return_value=app),
+                mock.patch.object(dcl, "interactive_window", return_value={"window": "ok"}),
+                mock.patch.object(dcl, "session_environment", return_value={"DISPLAY": ":94"}),
+                mock.patch.object(dcl, "DesktopUI", side_effect=lambda a: _FakeDesktopUI(a, nodes)),
+                copy_patch,
+                mock.patch.object(dcl, "_read_clipboard", side_effect=fake_read),
+                mock.patch.object(dcl, "_write_clipboard", side_effect=fake_write),
+            ):
+                res = dcl.execute_clipboard_lifetime_case(BINDING, "clipboard", case, root)
+                doc = json.loads((root / "clipboard" / case / "execution.json").read_text())
+                return res, doc["observations"]
+
+    def test_no_clipboard_manager_and_ownership_lifetime_pass_happy_paths(self):
+        app1 = _FakeApp()
+        res1, obs1 = self._run_case("no-clipboard-manager", app=app1)
+        self.assertEqual(res1["status"], "passed")
+        self.assertTrue(all(r["matched_canary"] for r in obs1["reads_while_running"]))
+        self.assertFalse(obs1["post_exit_read"]["still_served_canary"])
+        self.assertTrue(app1.stopped)
+
+        app2 = _FakeApp()
+        res2, obs2 = self._run_case("ownership-lifetime", app=app2)
+        self.assertEqual(res2["status"], "passed")
+        self.assertTrue(obs2["replacement_read"]["matched_replacement"])
+        self.assertTrue(app2.stopped)
+
+    def test_broken_app_negative_controls_fail_closed(self):
+        cases = [
+            ("missing_canary_while_running", "no-clipboard-manager", {"serve_canary_while_running": False}),
+            ("xclip_hang_while_reading", "ownership-lifetime", {"hang_on_read": True}),
+            ("replacement_handoff_broken", "ownership-lifetime", {"replacement_matches": False}),
+            ("unhealthy_engine_pre", "no-clipboard-manager", {"app": _FakeApp(health_status=500)}),
+            ("unhealthy_engine_post", "ownership-lifetime", {"app": _FakeApp(health_status=200, post_health=503)}),
+            ("incomplete_capture", "no-clipboard-manager", {"app": _FakeApp(capture_complete=False)}),
+        ]
+        for label, case_name, kwargs in cases:
+            with self.subTest(label=label):
+                app = kwargs.pop("app", _FakeApp())
+                res, _ = self._run_case(case_name, app=app, **kwargs)
+                self.assertEqual(res["status"], "failed")
+
+    def test_missing_tools_or_present_clipboard_manager_returns_unverified(self):
+        res1, obs1 = self._run_case("no-clipboard-manager", app=_FakeApp(), xclip_path=None)
+        self.assertEqual(res1["status"], "unverified")
+        self.assertEqual(obs1["reason"], "xclip-unavailable")
+
+        res2, obs2 = self._run_case("ownership-lifetime", app=_FakeApp(), xdotool_path=None)
+        self.assertEqual(res2["status"], "unverified")
+        self.assertEqual(obs2["reason"], "xdotool-unavailable")
+
+        res3, obs3 = self._run_case("no-clipboard-manager", app=_FakeApp(), managers=["copyq"])
+        self.assertEqual(res3["status"], "unverified")
+        self.assertEqual(obs3["reason"], "clipboard-manager-present-in-session")
+
+        res4, obs4 = self._run_case("no-clipboard-manager", app=_FakeApp(), persist_canary_after_exit=True)
+        self.assertEqual(res4["status"], "unverified")
+        self.assertEqual(obs4["reason"], "hidden-clipboard-manager-persisted-selection-after-exit")
+
+        res5, obs5 = self._run_case("ownership-lifetime", app=_FakeApp(), has_entry=False)
+        self.assertEqual(res5["status"], "unverified")
+        self.assertIn("installed-clipboard-control-not-found", obs5["reason"])
+
+    def test_fd_safe_xclip_and_proc_helpers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            for pid, comm, ppid in ((100, "pw-launch", 1), (200, "painted-wolf-code", 100), (300, "copyq", 1)):
+                (proc / str(pid)).mkdir()
+                (proc / str(pid) / "stat").write_text(f"{pid} ({comm}) S {ppid} 1 1 0\n")
+                (proc / str(pid) / "comm").write_text(f"{comm}\n")
+            self.assertEqual(dcl._descendant_pids([100], proc_root=proc), [100, 200])
+            self.assertEqual(dcl._detect_clipboard_managers(proc_root=proc), ["copyq"])
+
+        # _write_clipboard must redirect stdout and stderr to DEVNULL (zero PIPE deadlock!)
+        fake_proc = mock.MagicMock()
+        fake_proc.returncode = 0
+        fake_proc.communicate.return_value = (None, None)
+        with mock.patch.object(dcl.subprocess, "Popen", return_value=fake_proc) as popen_mock:
+            dcl._write_clipboard({"DISPLAY": ":94"}, "/usr/bin/xclip", "hello")
+        kwargs = popen_mock.call_args.kwargs
+        self.assertEqual(kwargs["stdin"], subprocess.PIPE)
+        self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+
+        with mock.patch.object(
+            dcl.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(cmd=["xclip"], timeout=5.0),
+        ):
+            with self.assertRaises(CaseFailed):
+                dcl._read_clipboard({"DISPLAY": ":94"}, "/usr/bin/xclip")
+
+        # Test _copy_canary_from_installed_app end-to-end with mocked xdotool
+        app = _FakeApp()
+        ui = _FakeDesktopUI(app, [_FakeNode("Settings", 11), _FakeNode("Filter providers…", 14)])
+        with mock.patch.object(
+            dcl.subprocess,
+            "run",
+            return_value=SimpleNamespace(returncode=0, stdout=b"0x94\n", stderr=b""),
+        ):
+            info = dcl._copy_canary_from_installed_app(app, ui, {"DISPLAY": ":94"}, "/usr/bin/xdotool", "CANARY")
+        self.assertEqual(info["entry_name"], "Filter providers…")
+        self.assertEqual(info["window_id"], "0x94")
+
+    def test_desktop_dispatcher_routes_clipboard_lifetime_cases(self):
+        sentinel = {"status": "passed", "id": "clip-sentinel"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for cap, case in sorted(dcl.CLIPBOARD_LIFETIME_CASES):
+                with mock.patch.object(desktop, "execute_clipboard_lifetime_case", return_value=sentinel) as m:
+                    out = desktop.execute(BINDING, cap, case, Path(tmp))
+                self.assertEqual(out, sentinel)
+                m.assert_called_once()
