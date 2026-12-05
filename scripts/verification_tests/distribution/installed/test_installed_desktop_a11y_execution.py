@@ -263,6 +263,24 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
             self.assertEqual(result["status"], "unverified")
 
+        # Orca emits generic speech without attaching to Painted Wolf Code -> failed (negative control).
+        def unattached_popen(argv, **_kwargs):
+            for arg in argv:
+                if arg.startswith("--debug-file="):
+                    Path(arg.split("=", 1)[1]).write_text("SPEECH OUTPUT: 'Screen reader on.'\n", encoding="utf-8")
+            proc = Mock()
+            proc.poll.return_value = None
+            proc.returncode = 0
+            return proc
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/orca"), \
+             patch.object(a11y.subprocess, "run", return_value=subprocess.CompletedProcess(["orca"], 0, "50.3\n", "")), \
+             patch.object(a11y.subprocess, "Popen", side_effect=unattached_popen), \
+             patch.object(ui, "load_api", return_value=api):
+            result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+
         # Orca exits prematurely -> failed.
         exited = Mock()
         exited.poll.return_value = 1
@@ -275,8 +293,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
             self.assertEqual(result["status"], "failed")
 
-    def test_reduced_motion_passes_fails_on_stale_portal_and_unverified_without_portal(self):
-        api = _make_api([FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(91, 272, 250, 34))])
+    def test_reduced_motion_stays_unverified_without_app_animation_witness_and_fails_stale_portal(self):
         portal_values = iter(["(<<true>>,)", "(<<false>>,)"])
 
         def fake_run(argv, **_kwargs):
@@ -286,17 +303,18 @@ class InstalledDesktopA11yTests(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, "", "")
             return subprocess.CompletedProcess(argv, 0, next(portal_values) + "\n", "")
 
+        # Portal toggle + interactive launch alone must NOT claim passed.
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
-             patch.object(a11y.subprocess, "run", side_effect=fake_run), \
-             patch.object(ui, "load_api", return_value=api):
+             patch.object(a11y.subprocess, "run", side_effect=fake_run):
             root = Path(tmp)
             result = desktop.execute(BINDING, "accessibility", "reduced-motion", root)
-            self.assertEqual(result["status"], "passed")
+            self.assertEqual(result["status"], "unverified")
             obs = _read_execution(root, "reduced-motion")["observations"]
-            self.assertIn("false", obs["portal_reduced_motion"])
+            self.assertEqual(obs["reason"], "installed-app-reduced-motion-animation-observation-not-yet-wired")
+            self.assertIn("false", obs["failure_observations"]["portal_reduced_motion"])
 
-        # Portal ignores toggle -> failed.
+        # Portal ignores toggle -> failed (negative control).
         stale_portal = iter(["(<<true>>,)", "(<<true>>,)"])
         def stale_run(argv, **_kwargs):
             if argv[0] == "gsettings" and argv[1] == "get":

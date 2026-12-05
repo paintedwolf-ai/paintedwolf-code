@@ -319,19 +319,29 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
             app.stop()
 
     speech_lines = [line.strip() for line in log_text.splitlines() if "SPEECH OUTPUT" in line][:8]
+    lower_log = log_text.lower()
+    orca_saw_app = "paintedwolf" in lower_log or "painted wolf" in lower_log
     if not orca_alive:
         failure = CaseFailed("orca-exited-during-navigation")
         failure.observations = {"orca_exit_code": orca_proc.returncode if orca_proc else None}
         raise failure
     if metrics["navigable_controls_count"] < 1:
         raise CaseFailed("orca-navigation-no-accessible-controls")
-    if not speech_lines and "paintedwolf" not in log_text.lower():
-        failure = CaseFailed("orca-did-not-observe-application-or-emit-speech")
+    if not orca_saw_app:
+        failure = CaseFailed("orca-did-not-attach-to-installed-application")
+        failure.observations = {
+            "orca_log_bytes": len(log_text.encode("utf-8")),
+            "speech_output_samples": speech_lines,
+        }
+        raise failure
+    if not speech_lines:
+        failure = CaseFailed("orca-attached-without-emitting-speech-output")
         failure.observations = {"orca_log_bytes": len(log_text.encode("utf-8"))}
         raise failure
     observations = {
         "orca_version": orca_version,
         "orca_alive": True,
+        "orca_saw_painted_wolf": True,
         "orca_log_bytes": len(log_text.encode("utf-8")),
         "speech_output_samples": speech_lines,
         "navigable_controls_count": metrics["navigable_controls_count"],
@@ -361,8 +371,6 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         try:
             with app:
                 witness = interactive_window(app)
-                with DesktopUI(app) as ui:
-                    metrics = _collect_surface_metrics(ui)
         finally:
             app.stop()
     finally:
@@ -371,16 +379,17 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         except CaseUnavailable:
             pass
 
-    if metrics["navigable_controls_count"] < 1:
-        raise CaseFailed("reduced-motion-no-accessible-controls")
-    observations = {
+    # Portal toggle + interactive launch alone do not prove the installed app
+    # honors prefers-reduced-motion on a repeatable animated interaction.
+    # Keep unverified until an actual animated interaction is measured before/after.
+    refusal = CaseUnavailable("installed-app-reduced-motion-animation-observation-not-yet-wired")
+    refusal.observations = {
         "portal_default": portal_default,
         "portal_reduced_motion": portal_reduced,
         "interactive_window": witness,
-        "navigable_controls_count": metrics["navigable_controls_count"],
         "desktop": app.observations,
     }
-    return observations, app.streams()
+    raise refusal
 
 
 _HANDLERS = {
