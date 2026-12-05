@@ -191,10 +191,12 @@ type Journey = {
 
 /** Submits an idea from Home under a held request and checks every frame to the bound chat. */
 async function launchJourney(page: Page, request: APIRequestContext, testInfo: TestInfo, journey: Journey) {
-  await page.setViewportSize(journey.viewport ?? VIEWPORT);
+  await page.setViewportSize(VIEWPORT);
   await bootstrapChatSession(page, request);
   await openFilesBesideChat(page, journey.layout, journey.actions);
   await goHome(page);
+  // The window narrows on Home, so the idea opens at a width the workspace never settled at.
+  if (journey.viewport) await page.setViewportSize(journey.viewport);
   const admitted = firstPrompt(page);
   const release = await hold(page, journey.held.pattern, journey.held.method);
   await ideaInput(page).fill(IDEA);
