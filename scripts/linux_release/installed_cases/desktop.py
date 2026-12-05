@@ -20,6 +20,7 @@ from .desktop_low_disk import execute_low_and_full_disk
 from .desktop_git_lfs_signing import execute_git_lfs_and_signing
 from .desktop_git_transport import GIT_TRANSPORT_CASES, execute_git_transport_case
 from .desktop_notifications_extended import EXTENDED_NOTIFICATION_CASES, execute_extended_notification_case
+from .desktop_clipboard_lifetime import CLIPBOARD_LIFETIME_CASES, execute_clipboard_lifetime_case
 from .desktop_ui import interactive_window
 from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
 from .records import CaseUnavailable, retain
@@ -143,6 +144,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return execute_git_transport_case(binding, capability, case, root)
     if (capability, case) in EXTENDED_NOTIFICATION_CASES:
         return execute_extended_notification_case(binding, capability, case, root)
+    if (capability, case) in CLIPBOARD_LIFETIME_CASES:
+        return execute_clipboard_lifetime_case(binding, capability, case, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
         from . import desktop_git_recovery
         if (capability, case) in desktop_git_recovery.CASES:
