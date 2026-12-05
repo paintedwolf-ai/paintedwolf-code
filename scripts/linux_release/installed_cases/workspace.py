@@ -287,8 +287,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return retain(binding, capability, case, root, 'unverified',
                       {'reason': 'remaining-native-workspace-interaction-required'})
     if case == 'watch-exhaustion-recovery':
-        status, observations, streams = watch_exhaustion_recovery(binding, root)
-        return retain(binding, capability, case, root, status, observations, streams)
+        from .watch_exhaustion import run_watch_exhaustion_recovery
+        return run_watch_exhaustion_recovery(binding, root)
     if (capability, case) == TRASH_CASE:
         return execute_same_and_cross_volume_trash(binding, root)
     if case == 'restore-after-restart':
