@@ -23,25 +23,37 @@ BINDING = {
 class GitTransportHelperTests(unittest.TestCase):
     def test_installed_git_binary_enforces_install_root_containment(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "opt"
+            base = Path(tmp)
+            root = base / "opt"
             sealed = root / "engine-root" / "gitengine" / "bin" / "git"
             sealed.parent.mkdir(parents=True)
             sealed.write_text("#!/bin/sh\n", encoding="utf-8")
-            outside = Path(tmp) / "outside-git"
+            outside = base / "outside-git"
             outside.write_text("#!/bin/sh\n", encoding="utf-8")
 
             git_bin, inst = gt._installed_git_binary({"install_root": str(root)})
             self.assertEqual(git_bin, sealed.resolve())
             self.assertEqual(inst, root.resolve())
 
-            git_bin2, _ = gt._installed_git_binary({"install_root": str(root), "git_bin": str(sealed)})
+            # Arbitrary binding["git_bin"] override is ignored; sealed path is always used.
+            git_bin2, _ = gt._installed_git_binary({"install_root": str(root), "git_bin": str(outside)})
             self.assertEqual(git_bin2, sealed.resolve())
 
+            # Symlink at default sealed path escaping install_root -> CaseFailed
+            sealed.unlink()
+            sealed.symlink_to(outside)
             with self.assertRaises(CaseFailed):
-                gt._installed_git_binary({"install_root": str(root), "git_bin": str(outside)})
+                gt._installed_git_binary({"install_root": str(root)})
 
+            # Dangling symlink escaping install_root -> CaseFailed
+            sealed.unlink()
+            sealed.symlink_to(base / "nonexistent-outside-git")
+            with self.assertRaises(CaseFailed):
+                gt._installed_git_binary({"install_root": str(root)})
+
+            # Missing sealed binary -> CaseUnavailable
             with self.assertRaises(CaseUnavailable):
-                gt._installed_git_binary({"install_root": str(Path(tmp) / "missing")})
+                gt._installed_git_binary({"install_root": str(base / "missing")})
 
     def test_run_sealed_git_and_verify_exec_path_containment(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -71,13 +83,14 @@ class GitTransportHelperTests(unittest.TestCase):
                 res = gt._run_sealed_git(root / "git", ["clone"], env)
                 self.assertTrue(res["timed_out"])
 
-            # OSError -> CaseUnavailable
-            with mock.patch.object(gt.subprocess, "run", side_effect=OSError("no exec")):
-                with self.assertRaises(CaseUnavailable):
+            # OSError executing an existing sealed binary -> CaseFailed (not CaseUnavailable)
+            with mock.patch.object(gt.subprocess, "run", side_effect=OSError("bad elf")):
+                with self.assertRaises(CaseFailed):
                     gt._run_sealed_git(root / "git", ["clone"], env)
 
-    def test_loopback_http_fixtures_and_ssh_hook(self):
+    def test_loopback_http_fixtures_and_unwired_hooks(self):
         with gt._UnauthorizedServer() as srv:
+            self.assertTrue(srv._server.daemon_threads)
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/repo.git/info/refs", timeout=3)
             self.assertEqual(ctx.exception.code, 401)
@@ -87,15 +100,20 @@ class GitTransportHelperTests(unittest.TestCase):
             p = Path(tmp)
             (p / "hello.txt").write_text("ok", encoding="utf-8")
             with gt._StaticHttpServer(p) as srv:
+                self.assertTrue(srv._server.daemon_threads)
                 with urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/hello.txt", timeout=3) as r:
                     self.assertEqual(r.read(), b"ok")
 
+        with self.assertRaises(CaseUnavailable):
+            gt._verify_app_credential_cancel(BINDING, Path("/opt/git"), Path("/opt"))
+        with self.assertRaises(CaseUnavailable):
+            gt._verify_https_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
         with self.assertRaises(CaseUnavailable):
             gt._verify_ssh_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
 
 
 class GitTransportExecutionTests(unittest.TestCase):
-    def test_credential_cancel_passes_and_negative_controls_fail_closed(self):
+    def test_credential_cancel_honest_partial_full_pass_and_negative_controls(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             inst = root / "opt"
@@ -106,45 +124,100 @@ class GitTransportExecutionTests(unittest.TestCase):
             fake_git.write_text("#!/bin/sh\n", encoding="utf-8")
             binding = {**BINDING, "install_root": str(inst)}
 
-            def run_case(mode: str) -> dict:
+            def run_case(mode: str, app_hook=None) -> dict:
                 ev = root / f"ev-{mode}"
+                saved_canary = {"text": ""}
 
                 def fake_run(git_bin, args, env, *, cwd=None, timeout=15.0):
                     if args == ["--exec-path"]:
                         out = "/usr/lib/git-core" if mode == "escape_exec_path" else str(exec_dir)
                         return {"exit_code": 0, "timed_out": False, "stdout": out, "stderr": ""}
-                    if args[0] == "clone":
+                    if args[:2] == ["add", "canary.txt"] and cwd is not None:
+                        saved_canary["text"] = (cwd / "canary.txt").read_text(encoding="utf-8")
+                        return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+                    if args[0] == "clone" and args[2].startswith("http://"):
                         url = args[2]
-                        # Hit the live 401 server and invoke GIT_ASKPASS
-                        try:
-                            urllib.request.urlopen(url, timeout=2)
-                        except urllib.error.HTTPError:
-                            pass
-                        askpass = env.get("GIT_ASKPASS")
-                        if askpass:
-                            count = 6 if mode == "prompt_loop" else 1
+                        dest = Path(args[3])
+                        if env.get("GIT_ASKPASS"):
+                            if mode != "no_http_request":
+                                try:
+                                    urllib.request.urlopen(url, timeout=2)
+                                except urllib.error.HTTPError:
+                                    pass
+                            askpass = env["GIT_ASKPASS"]
+                            count = 0 if mode == "zero_askpass" else (6 if mode == "prompt_loop" else 1)
                             for _ in range(count):
                                 subprocess.run([askpass], check=False)
-                        if mode == "hang":
-                            return {"exit_code": -1, "timed_out": True, "stdout": "", "stderr": "timeout"}
-                        if mode == "rc0":
-                            return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
-                        return {"exit_code": 128, "timed_out": False, "stdout": "", "stderr": "Authentication failed"}
+                            if mode == "leftover_dot_git":
+                                (dest / ".git").mkdir(parents=True, exist_ok=True)
+                            if mode == "saved_credentials":
+                                (Path(env["HOME"]) / ".git-credentials").write_text(
+                                    "http://user:pass@127.0.0.1\n", encoding="utf-8"
+                                )
+                            if mode == "hang":
+                                return {"exit_code": -1, "timed_out": True, "stdout": "", "stderr": "timeout"}
+                            if mode == "rc0":
+                                return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+                            return {
+                                "exit_code": 128,
+                                "timed_out": False,
+                                "stdout": "",
+                                "stderr": "Authentication failed",
+                            }
+                        # Subsequent loopback HTTP clone after cancel
+                        if mode == "followup_fail":
+                            return {"exit_code": 128, "timed_out": False, "stdout": "", "stderr": "clone failed"}
+                        dest.mkdir(parents=True, exist_ok=True)
+                        (dest / "canary.txt").write_text(
+                            "corrupted" if mode == "followup_canary_mismatch" else saved_canary["text"],
+                            encoding="utf-8",
+                        )
+                        return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
                     return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
 
                 with mock.patch.object(gt, "_run_sealed_git", side_effect=fake_run):
-                    res = desktop.execute(binding, "git", "credential-cancel", ev)
+                    if app_hook is not None:
+                        with mock.patch.object(gt, "_verify_app_credential_cancel", side_effect=app_hook):
+                            res = desktop.execute(binding, "git", "credential-cancel", ev)
+                    else:
+                        res = desktop.execute(binding, "git", "credential-cancel", ev)
                 doc = json.loads((ev / "git" / "credential-cancel" / "execution.json").read_text())
                 return {**res, "observations": doc["observations"]}
 
-            passed = run_case("ok")
-            self.assertEqual(passed["status"], "passed")
-            self.assertEqual(passed["observations"]["http_requests"], 1)
-            self.assertEqual(passed["observations"]["askpass_calls"], 1)
+            # Default (CLI proof + no saved creds + followup pass, app witness unwired) -> honest unverified
+            partial = run_case("partial")
+            self.assertEqual(partial["status"], "unverified")
+            self.assertEqual(partial["observations"]["http_requests"], 1)
+            self.assertEqual(partial["observations"]["askpass_calls"], 1)
+            subs = partial["observations"]["sub_assertions"]
+            self.assertEqual(subs["sealed_exec_path"], "passed")
+            self.assertEqual(subs["bundled_git_cli_askpass_cancel"], "passed")
+            self.assertEqual(subs["no_saved_credentials"], "passed")
+            self.assertEqual(subs["subsequent_operation_succeeded"], "passed")
+            self.assertIn("unverified", subs["installed_app_credential_cancel"])
 
-            for bad_mode in ("hang", "rc0", "prompt_loop", "escape_exec_path"):
+            # Full pass only when installed-app witness also passes
+            full = run_case("full", app_hook=lambda *a: {"passed": True})
+            self.assertEqual(full["status"], "passed")
+            self.assertEqual(full["observations"]["sub_assertions"]["installed_app_credential_cancel"], "passed")
+
+            # Broken-app negative controls must all fail closed
+            for bad_mode in (
+                "hang",
+                "rc0",
+                "no_http_request",
+                "zero_askpass",
+                "prompt_loop",
+                "leftover_dot_git",
+                "saved_credentials",
+                "followup_fail",
+                "followup_canary_mismatch",
+                "escape_exec_path",
+            ):
                 with self.subTest(mode=bad_mode):
                     self.assertEqual(run_case(bad_mode)["status"], "failed")
+
+            self.assertEqual(run_case("app_fail", app_hook=lambda *a: {"passed": False})["status"], "failed")
 
     def test_ssh_and_https_honest_partial_full_pass_and_negative_controls(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -157,7 +230,7 @@ class GitTransportExecutionTests(unittest.TestCase):
             fake_git.write_text("#!/bin/sh\n", encoding="utf-8")
             binding = {**BINDING, "install_root": str(inst)}
 
-            def run_transport(mode: str, ssh_hook=None) -> dict:
+            def run_transport(mode: str, https_hook=None, ssh_hook=None) -> dict:
                 ev = root / f"ev-tr-{mode}"
                 saved_canary = {"text": ""}
 
@@ -177,36 +250,63 @@ class GitTransportExecutionTests(unittest.TestCase):
                         )
                     return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
 
-                patches = [mock.patch.object(gt, "_run_sealed_git", side_effect=fake_run)]
-                if ssh_hook is not None:
-                    patches.append(mock.patch.object(gt, "_verify_ssh_transport", side_effect=ssh_hook))
-                with patches[0]:
-                    if len(patches) > 1:
-                        with patches[1]:
-                            res = desktop.execute(binding, "git", "ssh-and-https", ev)
-                    else:
+                with mock.patch.object(gt, "_run_sealed_git", side_effect=fake_run):
+                    p_https = (
+                        mock.patch.object(gt, "_verify_https_transport", side_effect=https_hook)
+                        if https_hook is not None
+                        else mock.patch.object(gt, "_verify_https_transport", wraps=gt._verify_https_transport)
+                    )
+                    p_ssh = (
+                        mock.patch.object(gt, "_verify_ssh_transport", side_effect=ssh_hook)
+                        if ssh_hook is not None
+                        else mock.patch.object(gt, "_verify_ssh_transport", wraps=gt._verify_ssh_transport)
+                    )
+                    with p_https, p_ssh:
                         res = desktop.execute(binding, "git", "ssh-and-https", ev)
                 doc = json.loads((ev / "git" / "ssh-and-https" / "execution.json").read_text())
                 return {**res, "observations": doc["observations"]}
 
-            # Partial (no sshd fixture) -> honest unverified
+            # Partial (neither HTTPS/TLS nor sshd fixture) -> honest unverified
             partial = run_transport("partial")
             self.assertEqual(partial["status"], "unverified")
-            self.assertEqual(partial["observations"]["sub_assertions"]["http_loopback_clone"], "passed")
-            self.assertIn("unverified", partial["observations"]["sub_assertions"]["ssh_transport_probe"])
+            subs = partial["observations"]["sub_assertions"]
+            self.assertEqual(subs["http_loopback_clone"], "passed")
+            self.assertIn("unverified", subs["https_tls_transport_probe"])
+            self.assertIn("unverified", subs["ssh_transport_probe"])
 
-            # Full pass when SSH fixture also passes
-            full = run_transport("full", ssh_hook=lambda *a: {"passed": True})
+            # SSH passes while HTTPS/TLS is still unavailable -> MUST stay unverified
+            ssh_only = run_transport("ssh_only", ssh_hook=lambda *a: {"passed": True})
+            self.assertEqual(ssh_only["status"], "unverified")
+            self.assertEqual(ssh_only["observations"]["sub_assertions"]["ssh_transport_probe"], "passed")
+            self.assertIn("unverified", ssh_only["observations"]["sub_assertions"]["https_tls_transport_probe"])
+
+            # HTTPS/TLS passes while SSH is still unavailable -> MUST stay unverified
+            https_only = run_transport("https_only", https_hook=lambda *a: {"passed": True})
+            self.assertEqual(https_only["status"], "unverified")
+            self.assertEqual(https_only["observations"]["sub_assertions"]["https_tls_transport_probe"], "passed")
+            self.assertIn("unverified", https_only["observations"]["sub_assertions"]["ssh_transport_probe"])
+
+            # Full pass ONLY when all four sub-assertions pass
+            full = run_transport(
+                "full",
+                https_hook=lambda *a: {"passed": True},
+                ssh_hook=lambda *a: {"passed": True},
+            )
             self.assertEqual(full["status"], "passed")
 
-            # Broken HTTP clone / canary mismatch / broken SSH -> failed
+            # Broken HTTP clone / canary mismatch / broken HTTPS / broken SSH -> failed
             self.assertEqual(run_transport("http_fail")["status"], "failed")
             self.assertEqual(run_transport("canary_mismatch")["status"], "failed")
+            self.assertEqual(run_transport("https_fail", https_hook=lambda *a: {"passed": False})["status"], "failed")
             self.assertEqual(run_transport("ssh_fail", ssh_hook=lambda *a: {"passed": False})["status"], "failed")
 
     def test_unknown_case_and_missing_git_return_unverified(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertEqual(gt.execute_git_transport_case(BINDING, "git", "unknown", root)["status"], "unverified")
-            res = gt.execute_git_transport_case({**BINDING, "install_root": str(root / "absent")}, "git", "credential-cancel", root)
+            self.assertEqual(
+                gt.execute_git_transport_case(BINDING, "git", "unknown", root)["status"], "unverified"
+            )
+            res = gt.execute_git_transport_case(
+                {**BINDING, "install_root": str(root / "absent")}, "git", "credential-cancel", root
+            )
             self.assertEqual(res["status"], "unverified")
