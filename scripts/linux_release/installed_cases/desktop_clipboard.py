@@ -1,0 +1,338 @@
+"""Real installed-product clipboard driver using X11 CLIPBOARD + AT-SPI composer observation."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import tempfile
+import time
+
+from .app import InstalledApp, session_environment
+from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .records import CaseFailed, CaseUnavailable, retain
+
+_ONBOARDING_SKIP_LABELS = (
+    "Skip",
+    "Continue without a local model",
+    "Continue without configuring a model",
+)
+_ONBOARDING_ADVANCE_LABELS = ("Continue", "Get started")
+
+
+def _clipboard_env(app: InstalledApp) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update(session_environment(app.observations.get("session", {})))
+    env["LC_ALL"] = "C"
+    return env
+
+
+def _set_x11_clipboard(text: str, env: dict[str, str], xclip_bin: str) -> None:
+    # Never pass stderr=subprocess.PIPE (or stdout=subprocess.PIPE) to xclip -i:
+    # xclip forks a background selection-owner daemon that inherits open pipe FDs,
+    # causing communicate() to block until timeout on every real X11 display.
+    with tempfile.TemporaryFile() as stderr_file:
+        proc = subprocess.Popen(
+            [xclip_bin, "-selection", "clipboard", "-i"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_file,
+            env=env,
+        )
+        assert proc.stdin is not None
+        try:
+            proc.stdin.write(text.encode("utf-8"))
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        try:
+            rc = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise CaseUnavailable("xclip-clipboard-write-timed-out") from None
+        if rc != 0:
+            stderr_file.seek(0)
+            stderr = stderr_file.read(200)
+            raise CaseUnavailable(
+                f"xclip-clipboard-write-failed: rc={rc} stderr={stderr!r}"
+            )
+
+
+def _find_x11_window_id(
+    env: dict[str, str], xdotool_bin: str, pids: list[int]
+) -> str | None:
+    for pid in pids:
+        result = subprocess.run(
+            [xdotool_bin, "search", "--onlyvisible", "--pid", str(pid)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if result.returncode == 0:
+            for line in result.stdout.decode("utf-8", errors="replace").splitlines():
+                wid = line.strip()
+                if wid:
+                    return wid
+    return None
+
+
+def _send_paste_keystroke(
+    env: dict[str, str],
+    xdotool_bin: str,
+    *,
+    window_id: str | None = None,
+    pids: list[int] | None = None,
+) -> str | None:
+    target_wid = window_id
+    if not target_wid and pids:
+        target_wid = _find_x11_window_id(env, xdotool_bin, pids)
+    if target_wid:
+        act = subprocess.run(
+            [xdotool_bin, "windowactivate", "--sync", target_wid],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if act.returncode != 0:
+            # Bare Xvfb without an EWMH WM lacks _NET_ACTIVE_WINDOW; fall back to windowfocus.
+            subprocess.run(
+                [xdotool_bin, "windowfocus", "--sync", target_wid],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                env=env,
+                timeout=5,
+                check=False,
+            )
+    result = subprocess.run(
+        [xdotool_bin, "key", "--clearmodifiers", "ctrl+v"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=10,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise CaseUnavailable(
+            f"xdotool-paste-keystroke-failed: rc={result.returncode} stderr={result.stderr[:200]!r}"
+        )
+    return target_wid
+
+
+def _dismiss_onboarding_if_present(ui: DesktopUI) -> list[str]:
+    clicked: list[str] = []
+    button_role = int(ui.api.ROLE_PUSH_BUTTON)
+    for label in _ONBOARDING_SKIP_LABELS:
+        try:
+            ui.click(button_role, label)
+            clicked.append(label)
+            break
+        except CaseUnavailable:
+            continue
+    if clicked:
+        for label in _ONBOARDING_ADVANCE_LABELS:
+            try:
+                ui.click(button_role, label)
+                clicked.append(label)
+            except CaseUnavailable:
+                continue
+    return clicked
+
+
+def _is_editable_text_node(ui: DesktopUI, node) -> bool:
+    if not ui.visible(node):
+        return False
+    state = node.getState()
+    if not state.contains(ui.api.STATE_EDITABLE):
+        return False
+    editable_roles = {
+        int(ui.api.ROLE_ENTRY),
+        int(ui.api.ROLE_TEXT),
+        int(ui.api.ROLE_DOCUMENT_TEXT),
+        int(ui.api.ROLE_PARAGRAPH),
+    }
+    return int(node.getRole()) in editable_roles
+
+
+def _find_installed_composer(ui: DesktopUI, timeout: float = 10.0):
+    deadline = time.monotonic() + timeout
+    while ui.app.process.poll() is None and time.monotonic() < deadline:
+        try:
+            candidates = []
+            for identity, window in ui.windows(deadline):
+                for node in ui.descendants(window, deadline):
+                    if _is_editable_text_node(ui, node):
+                        candidates.append((identity, node))
+            if candidates:
+                # Prefer a non-search composer entry if multiple editable nodes exist.
+                for identity, node in candidates:
+                    name = (node.name or "").lower()
+                    if "search" not in name and "filter" not in name:
+                        return identity, node
+                return candidates[0]
+        except CaseUnavailable:
+            raise
+        except Exception as error:
+            if retry_inventory(ui.app, error):
+                time.sleep(0.05)
+                continue
+            raise CaseUnavailable("installed-app-composer-inventory-unavailable") from None
+        time.sleep(0.1)
+    raise CaseUnavailable("installed-app-composer-control-not-found")
+
+
+def _read_atspi_text(node) -> str:
+    text_iface = node.queryText()
+    length = text_iface.characterCount
+    if type(length) is not int or length < 0:
+        raise CaseFailed("installed app composer returned invalid AT-SPI text length")
+    if length == 0:
+        return ""
+    return text_iface.getText(0, min(length, 65536))
+
+
+def _focus_composer(node) -> bool:
+    component = node.queryComponent()
+    return bool(component.grabFocus())
+
+
+def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
+    """Exercise X11 CLIPBOARD paste into the real installed app's composer via AT-SPI.
+
+    Per Decisions 080/083:
+    - Never uses host-to-host xclip -> xclip proxies; requires the running installed
+      app's composer AT-SPI queryText() to contain the pasted unique marker.
+    - Fails closed (CaseFailed) if the running app's composer does not receive the
+      pasted text marker.
+    - Separates text_clipboard_paste from image_clipboard_paste in sub_assertions
+      and returns 'unverified' (never 'passed') until image-clipboard paste is also
+      genuinely observed in the installed app.
+    """
+    xclip_bin = shutil.which("xclip")
+    xdotool_bin = shutil.which("xdotool")
+    if not xclip_bin or not xdotool_bin:
+        return retain(
+            binding,
+            "clipboard",
+            "text-and-image-clipboard",
+            root,
+            "unverified",
+            {
+                "reason": "installed-desktop-clipboard-tools-unavailable",
+                "xclip_present": bool(xclip_bin),
+                "xdotool_present": bool(xdotool_bin),
+            },
+        )
+
+    marker = f"pw-clipboard-marker-{secrets.token_hex(8)}"
+    observations: dict = {
+        "marker_length": len(marker),
+        "sub_assertions": {
+            "text_clipboard_paste": "not_run",
+            "image_clipboard_paste": "unverified",
+        },
+    }
+    app = InstalledApp(binding)
+    status = "failed"
+    try:
+        with app:
+            observations["interactive_window"] = interactive_window(app)
+            health = app.request("GET", "/health")
+            observations["engine_health"] = health["status"]
+            if health["status"] != 200:
+                raise CaseFailed(f"installed app engine /health returned {health['status']}")
+
+            env = _clipboard_env(app)
+            with DesktopUI(app) as ui:
+                observations["onboarding_dismissed"] = _dismiss_onboarding_if_present(ui)
+                identity, composer = _find_installed_composer(ui)
+                observations["composer"] = {
+                    "pid": identity.get("pid"),
+                    "role": int(composer.getRole()),
+                    "name": composer.name or "",
+                }
+                focused = _focus_composer(composer)
+                observations["composer_focused"] = focused
+                if not focused:
+                    raise CaseFailed("installed app composer refused AT-SPI grabFocus()")
+
+                _set_x11_clipboard(marker, env, xclip_bin)
+                candidate_pids = [
+                    pid
+                    for pid in (
+                        identity.get("pid"),
+                        getattr(app.process, "pid", None),
+                    )
+                    if isinstance(pid, int) and pid > 0
+                ]
+                target_wid = _send_paste_keystroke(
+                    env,
+                    xdotool_bin,
+                    window_id=identity.get("window_id"),
+                    pids=candidate_pids,
+                )
+                observations["paste_target_window_id"] = target_wid
+
+                deadline = time.monotonic() + 5.0
+                observed_text = ""
+                matched = False
+                while time.monotonic() < deadline:
+                    observed_text = _read_atspi_text(composer)
+                    if marker in observed_text:
+                        matched = True
+                        break
+                    time.sleep(0.1)
+
+                observations["composer_text_length"] = len(observed_text)
+                observations["marker_observed_in_composer_atspi"] = matched
+                if not matched:
+                    observations["sub_assertions"]["text_clipboard_paste"] = "failed"
+                    raise CaseFailed(
+                        "installed app composer did not receive pasted X11 CLIPBOARD text marker via AT-SPI"
+                    )
+                observations["sub_assertions"]["text_clipboard_paste"] = "passed"
+
+        # Text clipboard paste into the real installed app passed, but image-clipboard
+        # paste observation into the running app is not yet wired without a private API
+        # or attachment AT-SPI witness. Per Decision 080/083, never credit a partial pass.
+        observations["reason"] = "image-clipboard-paste-unverified-after-text-paste-passed"
+        observations["sub_assertions"]["image_clipboard_paste"] = (
+            "unverified: installed-app-image-clipboard-attachment-observation-not-yet-wired"
+        )
+        status = "unverified"
+    except CaseUnavailable as error:
+        observations["error_type"], observations["reason"] = type(error).__name__, str(error)
+        observations["failure_observations"] = getattr(error, "observations", {})
+        status = "unverified"
+    except (CaseFailed, OSError, ValueError) as error:
+        observations["error_type"], observations["reason"] = type(error).__name__, str(error)
+        observations["failure_observations"] = getattr(error, "observations", {})
+        status = "failed"
+    finally:
+        app.stop()
+        observations["desktop"] = app.observations
+
+    if status != "failed" and (
+        not app.observations.get("capture_complete") or app.observations.get("output_limit")
+    ):
+        status = "failed"
+        observations["reason"] = "installed-app-capture-incomplete-or-output-limit"
+
+    return retain(
+        binding,
+        "clipboard",
+        "text-and-image-clipboard",
+        root,
+        status,
+        observations,
+        app.streams(),
+    )

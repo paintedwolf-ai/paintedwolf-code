@@ -10,6 +10,7 @@ from .. import installed_evidence as evidence
 from . import desktop_a11y
 from .app import InstalledApp
 from .desktop_ops import OPS_CASES, execute_ops_case
+from .desktop_clipboard import execute_text_and_image_clipboard
 from .desktop_ui import interactive_window
 from .records import CaseUnavailable, retain
 
@@ -107,6 +108,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return execute_ops_case(binding, capability, case, root)
     if capability == "accessibility":
         return desktop_a11y.execute(binding, capability, case, root)
+    if (capability, case) == ("clipboard", "text-and-image-clipboard"):
+        return execute_text_and_image_clipboard(binding, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
         return retain(binding, capability, case, root, "unverified",
                       {"reason": "native-desktop-interaction-driver-required"})

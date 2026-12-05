@@ -12,8 +12,10 @@ PROPERTIES = 'org.freedesktop.DBus.Properties'
 
 
 class CallFailure(Exception):
-    def __init__(self, name):
+    def __init__(self, name, *, domain=None, code=None):
         self.name = name
+        self.domain = domain
+        self.code = code
         super().__init__('native session observation failed')
 
 
@@ -40,7 +42,11 @@ class Reader:
             return connection.call_sync(destination, path, interface, method, parameters,
                 self.glib.VariantType.new(signature), self.gio.DBusCallFlags.NONE, 5000, None)
         except self.glib.Error as error:
-            raise CallFailure(self.gio.DBusError.get_remote_error(error)) from None
+            raise CallFailure(
+                self.gio.DBusError.get_remote_error(error),
+                domain=getattr(error, 'domain', None),
+                code=getattr(error, 'code', None),
+            ) from None
 
     def object(self, method, pid, *, user=False):
         base = '/org/freedesktop/systemd1' if user else MANAGER
@@ -112,5 +118,10 @@ def execution_session() -> dict:
         return observed(Reader(), os.getpid(), os.getuid(), cgroups)
     except CallFailure as error:
         unavailable = CaseUnavailable('typed-native-session-observation-unavailable')
-        unavailable.observations = {'native_session_error': {'remote_name': error.name}}
+        detail = {'remote_name': error.name}
+        if error.domain is not None:
+            detail['domain'] = error.domain
+        if error.code is not None:
+            detail['code'] = error.code
+        unavailable.observations = {'native_session_error': detail}
         raise unavailable from None
