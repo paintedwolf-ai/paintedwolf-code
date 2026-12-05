@@ -45,13 +45,14 @@ export default defineConfig({
       name: "web",
       use: { browserName: webBrowser },
       testMatch: "**/*.spec.ts",
-      testIgnore: "**/*.desktop.spec.ts",
+      testIgnore: ["**/*.desktop.spec.ts", "**/wea-native-den.spec.ts"],
     },
     {
       name: "desktop",
       testMatch: [
         "**/*.desktop.spec.ts",
         "**/boot.spec.ts",
+        "**/wea-native-den.spec.ts",
       ],
     },
   ],

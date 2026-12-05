@@ -12,13 +12,16 @@ import {
 for (const target of [".", "src", "@other/src"]) {
   modelIndependentWebE2e(`tool path ${target} selects its folder without opening a file tab`, async ({ page, request }, testInfo) => {
     const primary = e2eTempDir(request, "tool-path-primary");
-    const secondary = e2eTempDir(request, "tool-path-secondary");
-    for (const root of [primary, secondary]) {
-      mkdirSync(path.join(root, "src"));
-      writeFileSync(path.join(root, "src", "entry.txt"), root);
-    }
+    mkdirSync(path.join(primary, "src"));
+    writeFileSync(path.join(primary, "src", "entry.txt"), primary);
     const created = await apiCreateProjectWithRoot(request, primary, "Tool path navigation");
-    const project = await apiAttachProjectRoot(request, created.id, secondary, "other");
+    let project = created;
+    if (target.startsWith("@")) {
+      const secondary = e2eTempDir(request, "tool-path-secondary");
+      mkdirSync(path.join(secondary, "src"));
+      writeFileSync(path.join(secondary, "src", "entry.txt"), secondary);
+      project = await apiAttachProjectRoot(request, created.id, secondary, "other");
+    }
     await gotoShell(page);
     await activateProject(page, project.id);
     const sessionId = await settledChatSessionId(page);

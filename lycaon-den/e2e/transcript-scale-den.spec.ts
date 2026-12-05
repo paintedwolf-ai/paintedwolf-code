@@ -466,6 +466,7 @@ webE2e.describe("transcript scale den", () => {
       await expect(page.getByText("anchor runway row 40")).toBeVisible({
         timeout: 15_000,
       });
+      await settleTranscriptLayout(page);
       const stream = liveChatStage(page).locator(".den-chat-stream");
       await stream.focus();
       await page.keyboard.press("PageUp");
@@ -780,6 +781,12 @@ webE2e.describe("transcript scale den", () => {
           releaseOlder = resolve;
         });
         await route.continue();
+      });
+      // Drop the persisted full snapshot so reload hydrates only the bootstrap tail.
+      await page.evaluate(async () => {
+        const persistUrl = "/src/chat/session/session-chat-persist.ts";
+        const persist = await import(/* @vite-ignore */ persistUrl) as typeof import("../src/chat/session/session-chat-persist.ts");
+        await persist.clearPersistedLastSessionSnapshot();
       });
       await page.reload();
       await expectShellReady(page);
