@@ -1,12 +1,10 @@
-"""Unit tests for Slice H native X11 and D-Bus installed desktop drivers."""
+"""Unit tests and negative controls for native X11 windowing/geometry-recovery driver."""
 from __future__ import annotations
 
-import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -53,134 +51,41 @@ class _FakeApp:
         return {"launcher-stdout": b"ok\n"}
 
 
-class _FakePopen:
-    def __init__(self):
-        self.stdin = io.BytesIO()
-        self._poll = None
-        self.terminated = False
-
-    def poll(self):
-        return self._poll
-
-    def terminate(self):
-        self.terminated = True
-        self._poll = 0
-
-    def wait(self, timeout=None):
-        self._poll = 0
-        return 0
-
-    def kill(self):
-        self._poll = -9
-
-
 def _completed(stdout: bytes = b"", returncode: int = 0) -> subprocess.CompletedProcess:
-    return subprocess.CompletedProcess(args=["tool"], returncode=returncode, stdout=stdout, stderr=b"")
+    return subprocess.CompletedProcess(args=["xdotool"], returncode=returncode, stdout=stdout, stderr=b"")
 
 
-class DesktopX11DriverTests(unittest.TestCase):
+class DesktopX11GeometryRecoveryTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
 
-    def _read_execution(self, capability: str, case: str) -> dict:
-        return json.loads((self.root / capability / case / "execution.json").read_text())
+    def _read_execution(self, capability: str, case: str, root: Path | None = None) -> dict:
+        return json.loads(((root or self.root) / capability / case / "execution.json").read_text())
 
-    def test_desktop_execute_refuses_arbitrary_inputs_and_keeps_unimplemented_unverified(self):
+    def test_unimplemented_x11_cases_remain_unverified_and_arbitrary_inputs_refused(self):
         bad = {**_binding(), "case_inputs": {"desktop": {"command": "echo hi"}}}
         with self.assertRaises(ValueError):
-            desktop.execute(bad, "clipboard", "text-and-image-clipboard", self.root)
+            desktop.execute(bad, "windowing", "geometry-recovery", self.root)
 
-        result = desktop.execute(_binding(), "clipboard", "no-xwayland", self.root)
-        self.assertEqual(result["status"], "unverified")
-        self.assertEqual(
-            self._read_execution("clipboard", "no-xwayland")["observations"]["reason"],
-            "native-desktop-interaction-driver-required",
-        )
+        for cap, case in (
+            ("clipboard", "text-and-image-clipboard"),
+            ("clipboard", "primary-selection"),
+            ("input", "app-menu-and-shortcuts"),
+            ("notifications", "delivery-and-replacement"),
+        ):
+            res = desktop.execute(_binding(), cap, case, self.root)
+            self.assertEqual(res["status"], "unverified")
+            self.assertEqual(
+                self._read_execution(cap, case)["observations"]["reason"],
+                "native-desktop-interaction-driver-required",
+            )
 
-    def test_text_and_image_clipboard_passes_and_cleans_up_writers(self):
-        writers: list[_FakePopen] = []
-
-        def fake_popen(cmd, **kwargs):
-            proc = _FakePopen()
-            writers.append(proc)
-            return proc
-
-        responses = iter([
-            _completed(b"TARGETS\ntext/plain;charset=utf-8\n"),
-            _completed(b"painted-wolf-slice-h-clipboard-token"),
-            _completed(b"TARGETS\nimage/png\n"),
-            _completed(x11._FIXTURE_PNG),
-        ])
-
-        with patch.object(x11, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(x11, "session_environment", return_value=ENV), \
-                patch.object(x11, "process_identity", return_value=IDENTITY), \
-                patch.object(x11, "interactive_window", return_value={"visible": True, "sensitive": True}), \
-                patch.object(x11.shutil, "which", return_value="/usr/bin/xclip"), \
-                patch.object(x11.time, "sleep"), \
-                patch.object(x11.subprocess, "Popen", side_effect=fake_popen), \
-                patch.object(x11.subprocess, "run", side_effect=lambda *a, **kw: next(responses)):
-            result = desktop.execute(_binding(), "clipboard", "text-and-image-clipboard", self.root)
-
-        self.assertEqual(result["status"], "passed")
-        self.assertEqual(len(writers), 2)
-        self.assertTrue(all(w.terminated for w in writers))
-        doc = self._read_execution("clipboard", "text-and-image-clipboard")
-        self.assertTrue(doc["observations"]["text_roundtrip"]["targets_advertised"])
-        self.assertTrue(doc["observations"]["image_roundtrip"]["targets_advertised"])
-
-    def test_text_and_image_clipboard_fails_on_mismatch_and_unverified_when_xclip_missing(self):
-        with patch.object(x11, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(x11, "session_environment", return_value=ENV), \
-                patch.object(x11.shutil, "which", return_value=None):
-            missing = desktop.execute(_binding(), "clipboard", "text-and-image-clipboard", self.root)
-        self.assertEqual(missing["status"], "unverified")
-        self.assertEqual(
-            self._read_execution("clipboard", "text-and-image-clipboard")["observations"]["reason"],
-            "x11-clipboard-tool-unavailable",
-        )
-
-        root2 = self.root / "mismatch"
-        root2.mkdir()
-        responses = iter([
-            _completed(b"TARGETS\ntext/plain;charset=utf-8\n"),
-            _completed(b"corrupted-value"),
-        ])
-        with patch.object(x11, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(x11, "session_environment", return_value=ENV), \
-                patch.object(x11, "process_identity", return_value=IDENTITY), \
-                patch.object(x11, "interactive_window", return_value={"visible": True}), \
-                patch.object(x11.shutil, "which", return_value="/usr/bin/xclip"), \
-                patch.object(x11.time, "sleep"), \
-                patch.object(x11.subprocess, "Popen", side_effect=lambda *a, **kw: _FakePopen()), \
-                patch.object(x11.subprocess, "run", side_effect=lambda *a, **kw: next(responses)):
-            failed = desktop.execute(_binding(), "clipboard", "text-and-image-clipboard", root2)
-        self.assertEqual(failed["status"], "failed")
-
-    def test_primary_selection_isolated_from_clipboard(self):
-        responses = iter([
-            _completed(b"painted-wolf-primary-selection-token"),
-            _completed(b"painted-wolf-clipboard-isolated-token"),
-        ])
-        with patch.object(x11, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(x11, "session_environment", return_value=ENV), \
-                patch.object(x11, "process_identity", return_value=IDENTITY), \
-                patch.object(x11, "interactive_window", return_value={"visible": True}), \
-                patch.object(x11.shutil, "which", return_value="/usr/bin/xclip"), \
-                patch.object(x11.time, "sleep"), \
-                patch.object(x11.subprocess, "Popen", side_effect=lambda *a, **kw: _FakePopen()), \
-                patch.object(x11.subprocess, "run", side_effect=lambda *a, **kw: next(responses)):
-            result = desktop.execute(_binding(), "clipboard", "primary-selection", self.root)
-
-        self.assertEqual(result["status"], "passed")
-        self.assertTrue(self._read_execution("clipboard", "primary-selection")["observations"]["clipboard_preserved"])
-
-    def test_geometry_recovery_resizes_and_restarts_installed_window(self):
+    def test_geometry_recovery_passes_when_installed_window_resizes_and_restores(self):
         responses = iter([
             _completed(b"123456\n"),
-            _completed(b"WINDOW=123456\nX=10\nY=20\nWIDTH=800\nHEIGHT=600\nSCREEN=0\n"),
+            _completed(b"WINDOW=123456\nX=10\nY=20\nWIDTH=800\nHEIGHT=500\nSCREEN=0\n"),
             _completed(b""),
             _completed(b""),
             _completed(b"WINDOW=123456\nX=80\nY=60\nWIDTH=960\nHEIGHT=680\nSCREEN=0\n"),
@@ -209,13 +114,14 @@ class DesktopX11DriverTests(unittest.TestCase):
         self.assertEqual(obs["resized_geometry"], {"x": 80, "y": 60, "width": 960, "height": 680})
         self.assertEqual(obs["restarted_geometry"], {"x": 80, "y": 60, "width": 960, "height": 680})
 
-    def test_app_menu_and_shortcuts_verifies_focus_and_chords(self):
+    def test_negative_control_broken_app_ignores_resize_fails(self):
         responses = iter([
-            _completed(b"777\n"),
+            _completed(b"123456\n"),
+            _completed(b"WINDOW=123456\nX=10\nY=20\nWIDTH=800\nHEIGHT=500\nSCREEN=0\n"),
             _completed(b""),
-            _completed(b"777\n"),
             _completed(b""),
-            _completed(b""),
+            # Broken app stayed at 800x500 instead of applying 960x680 resize
+            _completed(b"WINDOW=123456\nX=10\nY=20\nWIDTH=800\nHEIGHT=500\nSCREEN=0\n"),
         ])
         with patch.object(x11, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
                 patch.object(x11, "session_environment", return_value=ENV), \
@@ -223,58 +129,44 @@ class DesktopX11DriverTests(unittest.TestCase):
                 patch.object(x11, "interactive_window", return_value={"visible": True}), \
                 patch.object(x11.shutil, "which", return_value="/usr/bin/xdotool"), \
                 patch.object(x11.subprocess, "run", side_effect=lambda *a, **kw: next(responses)):
-            result = desktop.execute(_binding(), "input", "app-menu-and-shortcuts", self.root)
+            result = desktop.execute(_binding(), "windowing", "geometry-recovery", self.root)
 
-        self.assertEqual(result["status"], "passed")
-        obs = self._read_execution("input", "app-menu-and-shortcuts")["observations"]
-        self.assertEqual(obs["shortcuts_dispatched"], ["ctrl+k", "Escape"])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("ignored resize", self._read_execution("windowing", "geometry-recovery")["observations"]["reason"])
 
-    def test_notifications_delivery_and_replacement_checks_replaces_id_and_service_availability(self):
+    def test_negative_control_broken_app_resets_geometry_on_restart_fails(self):
         responses = iter([
-            _completed(b"('dunst', 'knopwob', '1.9.0', '1.2')\n"),
-            _completed(b"(uint32 42,)\n"),
-            _completed(b"(uint32 42,)\n"),
-            _completed(b"()\n"),
+            _completed(b"123456\n"),
+            _completed(b"WINDOW=123456\nX=10\nY=20\nWIDTH=800\nHEIGHT=500\nSCREEN=0\n"),
+            _completed(b""),
+            _completed(b""),
+            _completed(b"WINDOW=123456\nX=80\nY=60\nWIDTH=960\nHEIGHT=680\nSCREEN=0\n"),
+            _completed(b"654321\n"),
+            # Broken app reset to 800x500 instead of restoring 960x680 on restart
+            _completed(b"WINDOW=654321\nX=10\nY=20\nWIDTH=800\nHEIGHT=500\nSCREEN=0\n"),
         ])
         with patch.object(x11, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
                 patch.object(x11, "session_environment", return_value=ENV), \
                 patch.object(x11, "process_identity", return_value=IDENTITY), \
                 patch.object(x11, "interactive_window", return_value={"visible": True}), \
-                patch.object(x11.shutil, "which", return_value="/usr/bin/gdbus"), \
+                patch.object(x11.shutil, "which", return_value="/usr/bin/xdotool"), \
                 patch.object(x11.subprocess, "run", side_effect=lambda *a, **kw: next(responses)):
-            result = desktop.execute(_binding(), "notifications", "delivery-and-replacement", self.root)
+            result = desktop.execute(_binding(), "windowing", "geometry-recovery", self.root)
 
-        self.assertEqual(result["status"], "passed")
-        obs = self._read_execution("notifications", "delivery-and-replacement")["observations"]
-        self.assertEqual(obs["notification_id"], 42)
-        self.assertTrue(obs["replaced_in_place"])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("did not restore", self._read_execution("windowing", "geometry-recovery")["observations"]["reason"])
 
-        root_unavail = self.root / "no-daemon"
-        root_unavail.mkdir()
+    def test_missing_xdotool_fails_closed_to_unverified(self):
         with patch.object(x11, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
                 patch.object(x11, "session_environment", return_value=ENV), \
-                patch.object(x11, "process_identity", return_value=IDENTITY), \
-                patch.object(x11, "interactive_window", return_value={"visible": True}), \
-                patch.object(x11.shutil, "which", return_value="/usr/bin/gdbus"), \
-                patch.object(x11.subprocess, "run", return_value=_completed(b"", returncode=1)):
-            unavail = desktop.execute(_binding(), "notifications", "delivery-and-replacement", root_unavail)
-        self.assertEqual(unavail["status"], "unverified")
+                patch.object(x11.shutil, "which", return_value=None):
+            result = desktop.execute(_binding(), "windowing", "geometry-recovery", self.root)
 
-        root_bad_id = self.root / "bad-replace-id"
-        root_bad_id.mkdir()
-        bad_responses = iter([
-            _completed(b"('dunst', 'knopwob', '1.9.0', '1.2')\n"),
-            _completed(b"(uint32 42,)\n"),
-            _completed(b"(uint32 99,)\n"),
-        ])
-        with patch.object(x11, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(x11, "session_environment", return_value=ENV), \
-                patch.object(x11, "process_identity", return_value=IDENTITY), \
-                patch.object(x11, "interactive_window", return_value={"visible": True}), \
-                patch.object(x11.shutil, "which", return_value="/usr/bin/gdbus"), \
-                patch.object(x11.subprocess, "run", side_effect=lambda *a, **kw: next(bad_responses)):
-            failed = desktop.execute(_binding(), "notifications", "delivery-and-replacement", root_bad_id)
-        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(
+            self._read_execution("windowing", "geometry-recovery")["observations"]["reason"],
+            "x11-window-tool-unavailable",
+        )
 
 
 if __name__ == "__main__":
