@@ -72,24 +72,6 @@ func ParseCallExamples(c *toolvocab.Catalog, text string) []CallExample {
 	return out
 }
 
-// ArgClaimsIn lists sorted argument claims attributed to known tools in text.
-func ArgClaimsIn(c *toolvocab.Catalog, text string) []ArgClaim {
-	seen := map[ArgClaim]bool{}
-	for _, ex := range ParseCallExamples(c, text) {
-		for _, p := range collectSuppliedArgPaths(ex.Args, "") {
-			head, _, _ := strings.Cut(p, ".")
-			seen[ArgClaim{Tool: ex.Tool, Arg: head}] = true
-		}
-	}
-	for _, m := range dottedToolPathRe.FindAllStringSubmatch(text, -1) {
-		if c != nil && c.KnownName(m[1]) {
-			head, _, _ := strings.Cut(normalizeSchemaPath(m[2]), ".")
-			seen[ArgClaim{Tool: m[1], Arg: head}] = true
-		}
-	}
-	return sortArgClaims(seen)
-}
-
 // UnacceptedArgs lists argument, nested-path, type, and enum claims in text
 // that their attributed tool's projected schema rejects.
 func UnacceptedArgs(c *toolvocab.Catalog, text string, schema func(tool string) (map[string]any, bool)) []ArgClaim {
@@ -344,27 +326,6 @@ func sortArgClaims(seen map[ArgClaim]bool) []ArgClaim {
 		}
 		return out[i].Arg < out[j].Arg
 	})
-	return out
-}
-
-func collectSuppliedArgPaths(m map[string]any, prefix string) []string {
-	var out []string
-	for k, v := range m {
-		p := k
-		if prefix != "" {
-			p = prefix + "." + k
-		}
-		out = append(out, p)
-		if sub, ok := v.(map[string]any); ok {
-			out = append(out, collectSuppliedArgPaths(sub, p)...)
-		} else if arr, ok := v.([]any); ok {
-			for _, elem := range arr {
-				if elemMap, ok := elem.(map[string]any); ok {
-					out = append(out, collectSuppliedArgPaths(elemMap, p)...)
-				}
-			}
-		}
-	}
 	return out
 }
 

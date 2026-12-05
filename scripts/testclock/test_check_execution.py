@@ -156,6 +156,7 @@ mod tests {
     #[test]
     fn deadlines(receiver: Receiver<()>) {
         let deadline = Instant::now() + Duration::from_secs(120); // flagged: deadline
+        let _unbounded = Instant::now() + crate::test_support::NO_DEADLINE;
         receiver.recv_timeout(Duration::from_secs(5)).unwrap(); // flagged: deadline
         receiver.recv().unwrap();
     }

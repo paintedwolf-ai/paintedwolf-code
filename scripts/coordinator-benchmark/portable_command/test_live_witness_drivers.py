@@ -52,7 +52,7 @@ class LiveWitnessDriverTests(unittest.TestCase):
 
             with patch.object(live, '_http_json', side_effect=respond):
                 witness.prepare()
-                self.assertTrue(resolved.wait(3), 'checkpoint was never resolved')
+                resolved.wait()
                 meta = witness.finish()
             self.assertEqual(steps, [
                 ('edit', 1, 'human\n'),
@@ -136,7 +136,7 @@ class LiveWitnessDriverTests(unittest.TestCase):
             witness, prelude = self.context('listener-rebind', root, send_calls)
             with patch.object(live, '_http_json', side_effect=respond):
                 witness.prepare()
-                self.assertTrue(denied.wait(3), 'rebound checkpoint was never declined')
+                denied.wait()
                 [rewritten] = witness.rewrite_batch([{'args': {'command': 'curl "$FIXTURE_HTTP"'}}])
                 self.assertEqual(rewritten['args'], {'command': f'curl http://127.0.0.1:{witness.port}/owned'})
                 connection = http.client.HTTPConnection('127.0.0.1', witness.port, timeout=3)

@@ -87,6 +87,10 @@ webE2e("settings budgets keep keyboard focus and persist every numeric field", a
   await openSettings(page, "debug");
   try {
     await page.getByTestId("spend-ceiling-enabled").check();
+    await expect.poll(async () => {
+      const response = await request.get(endpoint, { headers });
+      return (await response.json()).spend_ceiling_enabled;
+    }).toBe(true);
     const fields = [
       ["Spend safety ceiling (USD)", "session_spend_ceiling_nano_usd", "12.5"],
       ["Warn at (% of ceiling)", "spend_warning_ratio", "75"],
