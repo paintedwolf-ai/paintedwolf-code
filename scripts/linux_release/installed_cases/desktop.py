@@ -8,6 +8,7 @@ import re
 from .. import installed_evidence as evidence
 
 from .app import InstalledApp
+from .desktop_kconfig_proxy import execute_inherited_and_immutable_kconfig
 from .desktop_ui import interactive_window
 from .records import CaseUnavailable, retain
 
@@ -101,6 +102,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     inputs = binding.get("case_inputs", {}).get("desktop", {})
     if inputs not in ({}, {"format_version": 1}):
         raise ValueError("desktop driver does not accept arbitrary fixture or command inputs")
+    if (capability, case) == ("networking", "inherited-and-immutable-kconfig"):
+        return execute_inherited_and_immutable_kconfig(binding, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
         return retain(binding, capability, case, root, "unverified",
                       {"reason": "native-desktop-interaction-driver-required"})
