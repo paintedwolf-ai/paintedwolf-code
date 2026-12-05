@@ -1,10 +1,16 @@
 import { expect, type Page } from "@playwright/test";
 import type { Message } from "../src/api/types.ts";
 import {
+  activateProject,
+  apiCreateProjectWithRoot,
   apiGetActiveWorkflowRun,
+  apiJson,
   apiSeedSessionTranscript,
   bootstrapChatSession,
+  e2eTempDir,
+  e2eUniqueLabel,
   expectShellReady,
+  gotoShell,
   liveChatStage,
   settledChatSessionId,
   transcriptMessages,
@@ -764,8 +770,18 @@ webE2e.describe("transcript scale den", () => {
   webE2e(
     "older history lands above the reading row without moving it",
     async ({ page, request }) => {
-      await bootstrapChatSession(page, request);
-      const sessionId = await settledChatSessionId(page);
+      // Seed an unopened session via API so the browser boots cold with only the bootstrap tail.
+      const project = await apiCreateProjectWithRoot(
+        request,
+        e2eTempDir(request, "scale-older"),
+        e2eUniqueLabel("Older history"),
+      );
+      const { id: sessionId } = await apiJson<{ id: string }>(
+        request,
+        "POST",
+        "/v1/sessions",
+        { project_id: project.id, posture: "build" },
+      );
       await apiSeedSessionTranscript(
         request,
         sessionId,
@@ -782,14 +798,8 @@ webE2e.describe("transcript scale den", () => {
         });
         await route.continue();
       });
-      // Drop the persisted full snapshot so reload hydrates only the bootstrap tail.
-      await page.evaluate(async () => {
-        const persistUrl = "/src/chat/session/session-chat-persist.ts";
-        const persist = await import(/* @vite-ignore */ persistUrl) as typeof import("../src/chat/session/session-chat-persist.ts");
-        await persist.clearPersistedLastSessionSnapshot();
-      });
-      await page.reload();
-      await expectShellReady(page);
+      await gotoShell(page);
+      await activateProject(page, project.id);
       await expect(page.getByText("scale row 260").first()).toBeVisible({
         timeout: 30_000,
       });

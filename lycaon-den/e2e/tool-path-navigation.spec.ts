@@ -56,6 +56,51 @@ for (const target of [".", "src", "@other/src"]) {
   });
 }
 
+modelIndependentWebE2e("ambiguous legacy tool path across two roots opens the navigation chooser", async ({ page, request }) => {
+  const primary = e2eTempDir(request, "tool-path-ambig-primary");
+  const secondary = e2eTempDir(request, "tool-path-ambig-secondary");
+  for (const root of [primary, secondary]) {
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, "src", "entry.txt"), root);
+  }
+  const created = await apiCreateProjectWithRoot(request, primary, "Ambiguous tool path navigation");
+  const project = await apiAttachProjectRoot(request, created.id, secondary, "other");
+  await gotoShell(page);
+  await activateProject(page, project.id);
+  const sessionId = await settledChatSessionId(page);
+  const assistantId = crypto.randomUUID();
+  const callId = crypto.randomUUID();
+  await apiSeedSessionTranscript(request, sessionId, transcriptMessages([
+    { id: assistantId, role: "assistant", content: "", ord: 1, created_at: "2026-09-15T12:00:00Z",
+      tool_calls: [{ id: callId, name: "summarize", args: { path: "src" } }] },
+    { id: crypto.randomUUID(), role: "tool", content: "Directory summary", ord: 2, created_at: "2026-09-15T12:00:01Z",
+      tool_result: { tool: "summarize", tool_call_id: callId,
+        assistant_message_id: assistantId, tool_args: { path: "src" },
+        content: "Directory summary", outcome: "completed" } },
+  ]));
+  const stream = liveChatStage(page);
+  const activity = stream.getByTestId("activity-span-card").first();
+  await expect(activity).toBeVisible();
+  if (await activity.getAttribute("data-expanded") !== "true") await activity.locator(":scope > .den-transcript-disclosure-header").click();
+  const card = stream.locator(`[data-testid="action-card"][data-tool-call-id="${callId}"]`);
+  await expect(card).toBeVisible();
+  if (await card.getAttribute("data-expanded") !== "true") await card.locator(":scope > .den-transcript-disclosure-header").click();
+  const link = card.getByTestId("action-opener").getByTestId("source-path-link");
+  await expect(link).toHaveText("Open in Files");
+  await link.click();
+
+  const chooser = page.getByTestId("navigation-chooser");
+  await expect(chooser).toBeVisible({ timeout: 15_000 });
+  const otherChoice = chooser.locator(".den-context-menu__item").filter({ hasText: "@other/src" });
+  await expect(otherChoice).toBeVisible();
+  await otherChoice.click();
+  const otherRootId = project.roots.find((root) => root.label === "other")!.id;
+  await expect(
+    page.locator(`.den-files-tree__label--dir[data-root="${otherRootId}"][data-path="src"][aria-current="true"]`).first(),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("files-tab")).toHaveCount(0);
+});
+
 const programId = "6f7d0a8e-1b2c-4d3e-8f90-112233445566";
 
 const program: CommandProgramReceipt = {
