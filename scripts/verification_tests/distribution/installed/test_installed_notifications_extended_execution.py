@@ -58,9 +58,16 @@ class _FakeApp:
 
 
 class _FakeBus:
-    def __init__(self, *, events: list[dict] | None = None, bus_address: str = "unix:path=/tmp/fake-notif-bus"):
+    def __init__(
+        self,
+        *,
+        events: list[dict] | None = None,
+        bus_address: str = "unix:path=/tmp/fake-notif-bus",
+        at_spi_bus_address: str | None = "unix:path=/run/user/1002/at-spi/bus_0",
+    ):
         self._events = list(events or [])
         self.bus_address = bus_address
+        self.at_spi_bus_address = at_spi_bus_address
         self.dropped = False
         self.emitted = False
 
@@ -123,6 +130,11 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
 
         with (
             mock.patch.object(ne.shutil, "which", return_value="/usr/bin/dbus-daemon"),
+            mock.patch.object(
+                ne,
+                "_discover_real_session_and_atspi_buses",
+                return_value=("unix:path=/run/user/1002/bus", "unix:path=/run/user/1002/at-spi/bus_0"),
+            ),
             mock.patch.object(ne.subprocess, "Popen", side_effect=fake_popen),
             mock.patch.object(ne.time, "sleep", return_value=None),
         ):
@@ -136,6 +148,8 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
                 with active.trace_path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps({"event": "emitted_activation_and_action"}) + "\n")
                 active.emit_activation_and_action()
+                with active.trace_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps({"event": "notifications_service_dropped"}) + "\n")
                 active.drop_service()
             self.assertTrue(all(p.terminated for p in procs))
             self.assertFalse(tmpdir.exists())
@@ -162,6 +176,11 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
 
         with (
             mock.patch.object(ne.shutil, "which", return_value="/usr/bin/dbus-daemon"),
+            mock.patch.object(
+                ne,
+                "_discover_real_session_and_atspi_buses",
+                return_value=("unix:path=/run/user/1002/bus", "unix:path=/run/user/1002/at-spi/bus_0"),
+            ),
             mock.patch.object(ne.tempfile, "mkdtemp", side_effect=track_mkdtemp),
             mock.patch.object(ne.subprocess, "Popen", side_effect=failing_service_popen),
             mock.patch.object(ne.time, "sleep", return_value=None),
@@ -187,7 +206,11 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 mock.patch.object(ne.time, "sleep", return_value=None),
             ):
                 res = desktop.execute(BINDING, "notifications", case, root)
-            app_cls.assert_called_once_with(BINDING, dbus_session_bus_address=bus.bus_address)
+            app_cls.assert_called_once_with(
+                BINDING,
+                dbus_session_bus_address=bus.bus_address,
+                at_spi_bus_address=bus.at_spi_bus_address,
+            )
             doc = json.loads((root / "notifications" / case / "execution.json").read_text())
             return {**res, "observations": doc["observations"]}
 
@@ -298,8 +321,12 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                     super().__init__("captured")
                     self.env = env
 
-            def run_launch(bus_addr: str):
-                inst = app_mod.InstalledApp(binding, dbus_session_bus_address=bus_addr)
+            def run_launch(bus_addr: str, atspi_addr: str | None = None):
+                inst = app_mod.InstalledApp(
+                    binding,
+                    dbus_session_bus_address=bus_addr,
+                    at_spi_bus_address=atspi_addr,
+                )
                 with (
                     mock.patch.object(app_mod, "require_owned_guest", return_value=None),
                     mock.patch.object(app_mod, "graphical_session", return_value={"display": ":99"}),
@@ -332,11 +359,32 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             with self.assertRaisesRegex(CaseUnavailable, "isolated session bus socket is unavailable"):
                 run_launch(f"unix:path={not_a_sock}")
 
-            # 4. Valid user-owned Unix domain socket -> injects DBUS_SESSION_BUS_ADDRESS into env
+            # 4. Valid user-owned Unix domain socket -> injects DBUS_SESSION_BUS_ADDRESS and AT_SPI_BUS_ADDRESS
             sock_path = root / "bus.sock"
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
                 srv.bind(str(sock_path))
                 expected_addr = f"unix:path={sock_path}"
+                expected_atspi = "unix:path=/run/user/1002/at-spi/bus_0"
                 with self.assertRaises(_StopAtPopen) as captured:
-                    run_launch(expected_addr)
+                    run_launch(expected_addr, expected_atspi)
+                # 5. Invalid AT-SPI bus address -> ValueError
+                with self.assertRaisesRegex(ValueError, "unix:"):
+                    run_launch(expected_addr, "tcp:host=127.0.0.1,port=1234")
             self.assertEqual(captured.exception.env["DBUS_SESSION_BUS_ADDRESS"], expected_addr)
+            self.assertEqual(captured.exception.env["AT_SPI_BUS_ADDRESS"], expected_atspi)
+
+    def test_discover_real_session_and_atspi_buses_via_busctl(self):
+        import types
+
+        fake_res = types.SimpleNamespace(
+            returncode=0,
+            stdout=b'{"type":"s","data":["unix:path=/run/user/1002/at-spi/bus_0"]}\n',
+        )
+        with (
+            mock.patch.dict(ne.os.environ, {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}, clear=True),
+            mock.patch.object(ne.shutil, "which", return_value="/usr/bin/busctl"),
+            mock.patch.object(ne.subprocess, "run", return_value=fake_res),
+        ):
+            real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+        self.assertEqual(real_sess, "unix:path=/run/user/1002/bus")
+        self.assertEqual(atspi, "unix:path=/run/user/1002/at-spi/bus_0")
