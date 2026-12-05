@@ -119,11 +119,11 @@ export function useResidentStack(
     const key = shown();
     return key && isPrepared(key) ? key : null;
   };
-  const prepared = (key: string) => {
+  const preparedNow = (key: string) => {
     void preparationRevision();
     return isPrepared(key);
   };
-  return { keys, presence, pending, displayed, prepared, generation, markReady, withdraw };
+  return { keys, presence, pending, displayed, prepared: preparedNow, generation, markReady, withdraw };
 }
 
 export const SURFACE_SETTINGS = "settings";
