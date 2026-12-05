@@ -75,11 +75,15 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	controlPlaneFile := filepath.Join(stateRoot, "fixture.txt")
 	contractcheck.FailErr(t, "write isolated control-plane fixture", os.WriteFile(controlPlaneFile, []byte("fixture"), 0o600))
 
-	// 1. internal/tools/confine_roots.go:89 (ValidateAttachedRootsForAction).
+	// The standing-root and reviewed-grant paths refuse the isolated state directory for different reasons.
+	attached := tools.ValidateAttachedRootsForAction([]string{stateRoot})
+	if attached == nil || attached.Code != isolation.CodeCapabilityRequestInvalid || attached.Data["reason"] != confine.WriteRootCodeSecretStore {
+		t.Fatalf("standing state root: got %+v, want a secret-store refusal", attached)
+	}
 	add("confine_roots_control_plane", "command",
 		"param github.com/lycaon/lycaon/internal/tools.writeRootRefusalReject.err",
 		isolation.CodeControlPlaneDenied,
-		tools.ValidateAttachedRootsForAction([]string{stateRoot}))
+		tools.ValidateGrantedRootsForAction([]string{stateRoot}))
 
 	// 2. internal/tools/projectpaths/projectpaths.go:58 (ResolveRead).
 	profiles, err := sandbox.LoadToolProfiles()
