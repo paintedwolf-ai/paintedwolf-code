@@ -207,9 +207,21 @@ def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
     project_root = path.parent
     app1 = InstalledApp(binding)
     before_project = None
+    open_confirmation_clicked = False
     with app1:
         w1 = interactive_window(app1)
         opened = run(binding, 'pw', ['open', str(project_root)], timeout=30)
+        if opened.get('exit_code') == 0 and b'Confirm the new project' in (opened.get('stdout') or b''):
+            try:
+                with DesktopUI(app1) as ui:
+                    ui.click('Open project')
+                    open_confirmation_clicked = True
+            except CaseUnavailable:
+                return 'unverified', {
+                    'reason': 'project-open-confirmation-ui-unavailable',
+                    'fixture_root': str(project_root),
+                    'project_open_exit_code': opened['exit_code'],
+                }, app1.streams()
         h1 = app1.request('GET', '/health')
         rev1 = (h1.get('body') or {}).get('store_revision')
         pid1 = (app1.observations.get('engine_identity') or {}).get('pid')
