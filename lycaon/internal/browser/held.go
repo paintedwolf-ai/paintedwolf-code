@@ -94,7 +94,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 	proxyAddr := ""
 	if opts.Loopback.Enforced {
 		var perr error
-		proxy, perr = startLoopbackProxy(opts.Loopback)
+		proxy, perr = startLoopbackProxy(ctx, opts.Loopback)
 		if perr != nil {
 			return nil, browserengine.Reject("CAPTURE_SERVE_FAILED", map[string]any{"reason": "loopback_proxy", "detail": perr.Error()})
 		}
