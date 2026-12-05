@@ -222,15 +222,35 @@ class InstalledUiAdapterTests(unittest.TestCase):
         ui_ready = MagicMock()
         self.assertEqual(ui_adapter.open_ai_providers_settings(ui_ready), [])
 
-        # Navigate Settings -> AI providers (skipping missing item)
+        # Navigate via direct 'Add a provider' button
+        ui_direct = MagicMock()
+        ui_direct.find.side_effect = CaseUnavailable('not visible')
+        self.assertEqual(ui_adapter.open_ai_providers_settings(ui_direct), ['Add a provider'])
+
+        # Navigate Settings -> AI providers (skipping missing 'Add a provider')
         ui_nav = MagicMock()
         ui_nav.find.side_effect = CaseUnavailable('not visible')
+        ui_nav.click.side_effect = [CaseUnavailable('no direct'), None, None]
         self.assertEqual(ui_adapter.open_ai_providers_settings(ui_nav), ['Settings', 'AI providers'])
 
         ui_partial = MagicMock()
         ui_partial.find.side_effect = CaseUnavailable('not visible')
-        ui_partial.click.side_effect = [CaseUnavailable('no settings'), None]
+        ui_partial.click.side_effect = [CaseUnavailable('no direct'), CaseUnavailable('no settings'), None]
         self.assertEqual(ui_adapter.open_ai_providers_settings(ui_partial), ['AI providers'])
+
+        # _fill_first falls back to WebKitGTK placeholder-suffixed AT-SPI name and raises when all absent
+        ui_fb = MagicMock()
+        ui_fb.api.ROLE_ENTRY = 'entry'
+        ui_fb.fill.side_effect = [CaseUnavailable('short missing'), None]
+        self.assertEqual(
+            ui_adapter._fill_first(ui_fb, ui_adapter.PROVIDER_URL_FIELDS, 'http://127.0.0.1:4444/v1'),
+            'Endpoint URL http://127.0.0.1:8080/v1',
+        )
+        ui_fb_miss = MagicMock()
+        ui_fb_miss.api.ROLE_ENTRY = 'entry'
+        ui_fb_miss.fill.side_effect = CaseUnavailable('missing')
+        with self.assertRaises(CaseUnavailable):
+            ui_adapter._fill_first(ui_fb_miss, ui_adapter.PROVIDER_URL_FIELDS, 'http://127.0.0.1:4444/v1')
 
         # add_keyless_provider_via_ui happy path
         ui_add = MagicMock()
