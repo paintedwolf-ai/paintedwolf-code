@@ -215,9 +215,9 @@ func TestReferenceDepsResolveLiteralAndQualifiedPathsDeterministically(t *testin
 		t.Fatalf("replayed root A location = %+v, want root %q path @assets/deck.pptx", replayedLoc, rootAID)
 	}
 
-	// 2. Simultaneously present B/notes.txt and B/@assets/notes.txt in secondary root B (label "assets"):
-	//    - Fresh "./@assets/notes.txt" -> FramedPart.Path "@assets/@assets/notes.txt" -> replay still hits B/@assets/notes.txt
-	//    - Fresh "notes.txt" AND released-format historic "@assets/notes.txt" BOTH -> FramedPart.Path "@assets/notes.txt" -> B/notes.txt
+	// Secondary root B has both notes.txt and @assets/notes.txt.
+	// Fresh ./@assets/notes.txt is framed as @assets/@assets/notes.txt and replays that file.
+	// Fresh notes.txt and historical @assets/notes.txt both replay the root's notes.txt.
 	bAtLines, err := promptattach.IngestReferences(deps, promptattach.NewTurnPreviewBudget(caps), []wire.PromptReferencePart{
 		apitest.NewPromptReferencePathFile(wire.PromptReferencePathFilePart{
 			ProjectID: p.ID,
