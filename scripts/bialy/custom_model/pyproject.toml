@@ -2,18 +2,20 @@
 name = "paintedwolf-custom-model-experiments"
 version = "0.1.0"
 requires-python = ">=3.12,<3.14"
-dependencies = ["torch>=2.8,<3", "transformers>=5.9,<6", "peft>=0.18,<1", "safetensors>=0.6,<1", "jsonschema>=4.25,<5", "gguf>=0.17,<1"]
+dependencies = ["torch>=2.13,<3", "transformers>=5.9,<6", "peft>=0.18,<1", "safetensors>=0.6,<1", "jsonschema>=4.25,<5", "gguf>=0.17,<1"]
 
 [tool.uv]
 package = false
 
-# The training host runs NVIDIA driver 570 (CUDA 12.8); PyPI's default Linux
-# wheel is a CUDA 13 build that cannot see that GPU, so Linux takes the CUDA
-# 12.8 build from the PyTorch index. macOS keeps the CPU wheel for the fixtures.
+# The training host runs NVIDIA driver 580 (CUDA 13.0 capable); pin Linux to
+# the official PyTorch CUDA 12.9 index (torch 2.13.0+cu129, minimum driver 575)
+# to clear GHSA-rrmf-rvhw-rf47 (<= 2.12.1) and lift the setuptools<82 cap while
+# keeping broad 575+/580+ driver compatibility. macOS keeps the PyPI wheel for
+# CPU/MPS fixtures.
 [[tool.uv.index]]
-name = "pytorch-cu128"
-url = "https://download.pytorch.org/whl/cu128"
+name = "pytorch-cu129"
+url = "https://download.pytorch.org/whl/cu129"
 explicit = true
 
 [tool.uv.sources]
-torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux'" }]
+torch = [{ index = "pytorch-cu129", marker = "sys_platform == 'linux'" }]
