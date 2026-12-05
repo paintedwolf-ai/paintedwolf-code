@@ -23,7 +23,11 @@ export type WorkspaceOpening = {
 };
 
 /** A submitted Home idea shown as its chat before the host names one. */
-type LaunchForeground = { launchId: string };
+type LaunchForeground = {
+  launchId: string;
+  /** The chat the host bound, kept until that chat replaces the launch on screen. */
+  bound?: { projectId: string; sessionId: string };
+};
 
 export type ShellStoreState = {
   connection: SidecarConnectionStatus;
@@ -80,6 +84,13 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
     });
   }
 
+  /** A launch outlives navigation only into the chat it was bound to. */
+  function launchInto(projectId: string, sessionId?: string): LaunchForeground | null {
+    const bound = current.launch?.bound;
+    if (!bound || bound.projectId !== projectId) return null;
+    return sessionId === undefined || bound.sessionId === sessionId ? current.launch : null;
+  }
+
   function clearToHome() {
     setState({
       activeProjectId: null,
@@ -100,13 +111,13 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
         setState({
           activeProjectId: opts.projectId,
           foreground: null,
-          launch: null,
+          launch: launchInto(opts.projectId),
           opening: null,
         });
       } else {
         setState({
           activeProjectId: opts.projectId,
-          launch: null,
+          launch: launchInto(opts.projectId),
           opening: null,
         });
       }
@@ -139,7 +150,12 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
         opening: null,
       });
     },
-    /** Leaves a launch for Home unless navigation already moved elsewhere. */
+    /** Names the chat a foreground launch hands off to. */
+    bindLaunch(launchId: string, bound: { projectId: string; sessionId: string }) {
+      if (current.launch?.launchId !== launchId) return;
+      setState({ launch: { launchId, bound } });
+    },
+    /** Drops a launch unless navigation already moved elsewhere. */
     closeLaunch(launchId: string) {
       if (current.launch?.launchId !== launchId) return;
       setState({ launch: null });
@@ -156,7 +172,7 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
           sessionId: opts.sessionId,
           ...(opts.initialPrompt ? { initialPrompt: true } : {}),
         },
-        launch: null,
+        launch: launchInto(opts.projectId, opts.sessionId),
         opening: null,
       });
       persistLastActiveProject(opts.projectId);

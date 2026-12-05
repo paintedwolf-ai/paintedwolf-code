@@ -15,7 +15,7 @@ import { type ShellNavigation } from "./shell-navigation-state.ts";
 import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
 
-type StagePlacementDependencies = Pick<ShellScope, "isPeerWindow" | "activeProjectId" | "readyChat" | "nav" | "stageAvailable">
+type StagePlacementDependencies = Pick<ShellScope, "shell" | "isPeerWindow" | "activeProjectId" | "readyChat" | "nav" | "stageAvailable">
   & Pick<ShellPaneVisibility, "windowNavUserCollapsed"> & Pick<ShellNavigation, "navigationIntent">
   & Pick<ShellSearchState, "ensureSearch"> & Pick<SessionNavigation, "startNewChat"> & {
   sidebarSections: SessionNavigation["sidebarSections"];
@@ -27,7 +27,7 @@ type StagePlacementDependencies = Pick<ShellScope, "isPeerWindow" | "activeProje
 
 export type ShellStagePlacement = ReturnType<typeof createShellStagePlacement>;
 
-export function createShellStagePlacement({ isPeerWindow, activeProjectId, windowNavUserCollapsed,
+export function createShellStagePlacement({ shell, isPeerWindow, activeProjectId, windowNavUserCollapsed,
   readyChat, sidebarSections, resumeConversation, startNewChat, nav, openStage,
   ensureSearch, navigationIntent, suppressShellForFirstRun, chatReady, stageAvailable }: StagePlacementDependencies) {
   /** Peer windows keep the size the person set. */
@@ -58,7 +58,8 @@ export function createShellStagePlacement({ isPeerWindow, activeProjectId, windo
     placement: "inline" | "split",
   ) => {
     const projectId = activeProjectId();
-    if (!projectId) return;
+    // A foreground launch is a conversation too; placement is a window preference.
+    if (!projectId && !shell.state.launch) return;
     const intent = navigationIntent.begin();
     const current = () => intent.current() && projectId === activeProjectId();
     const activeConversation = readyChat();
@@ -77,7 +78,7 @@ export function createShellStagePlacement({ isPeerWindow, activeProjectId, windo
         widening,
       ]);
     });
-    if (!current() || placement !== "split") return;
+    if (!projectId || !current() || placement !== "split") return;
     if (stageId === "search") ensureSearch(projectId);
     if (conversation) {
       await resumeConversation(conversation);

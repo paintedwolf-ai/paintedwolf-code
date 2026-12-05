@@ -33,10 +33,8 @@ import { type SettingsStore } from "../../store/settings-store.ts";
 import {
   SURFACE_HOME,
   SURFACE_SETTINGS,
-  parseLaunchSurfaceKey,
   parseStageSurfaceKey,
 } from "../../ui/resident-surfaces.ts";
-import { LaunchConversation } from "../home/LaunchConversation.tsx";
 import type { HomeLaunchController } from "./home-launch-controller.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { HomeView } from "../home/HomeView.tsx";
@@ -285,16 +283,6 @@ export function WorkspaceStage(props: Props) {
             sessionId: row.session_id,
           }).then(() => props.focusComposer())
         }
-      />
-    );
-  }
-  const launchId = parseLaunchSurfaceKey(key);
-  if (launchId) {
-    return (
-      <LaunchConversation
-        launchId={launchId}
-        controller={props.homeLaunch}
-        onOpenProviders={openProvidersSettings}
       />
     );
   }

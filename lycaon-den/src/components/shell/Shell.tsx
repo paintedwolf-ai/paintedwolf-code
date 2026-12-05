@@ -55,6 +55,7 @@ import {
   resolveSplitCompanion,
   resolveStageColumn,
   splitColumnsOnScreen,
+  subjectSplit,
 } from "../../shell/stage-placement.ts";
 import { workspacePreparation } from "../../shell/workspace-preparation.ts";
 import { NotificationStack } from "../NotificationStack.tsx";
@@ -273,12 +274,15 @@ export function Shell(props: ShellProps) {
   };
 
   const stageColumn = createMemo(() => {
-    const projectId = props.shell.state.activeProjectId;
-    const splitMode = projectId != null && stagePlacementMode() === "split";
+    const { hasChat, splitMode } = subjectSplit({
+      projectId: props.shell.state.activeProjectId,
+      chatPresent: chatPresence().present,
+      launching: launchSurface() != null,
+    }, stagePlacementMode());
     return resolveStageColumn({
       navStage: placeableStageId(),
       foregroundIsChat: nav() === "projects",
-      hasChat: chatPresence().present,
+      hasChat,
       companion: splitMode
         ? resolveSplitCompanion(companionPref(), stageAvailable)
         : null,
@@ -295,11 +299,12 @@ export function Shell(props: ShellProps) {
   const stageEntryActive = (id: ContextNavItemId) =>
     stageColumnStageId() === id;
 
-  const { chatStack, stageStack, presentedChatCurrent, stageHandoff, stageOpeningOverChat,
+  const { chatStack, stageStack, presentedChatCurrent, launchPresented, stageHandoff, stageOpeningOverChat,
     presentedSplitLive, showStageColumn,
     presentedStageColumn, markStageSurfaceReady, stageColDual, chatColDual } = createShellResidency({
     ...scope, showHome, launchSurface, placeableStageId, stageColumn, showChatTabRail, presentedChat,
-    workspaceMounted, projectPresentation,
+    workspaceMounted, workspaceOpen, workspaceRevealed, projectPresentation,
+    focusComposer: () => setPendingRegionFocus("composer"),
   });
   traceShellPresentation({ veiled: () => workspaceVeilKey() != null && !workspaceRevealed(),
     stageStack, chatStack, showStageColumn, contextHidden, conversationHidden, nav, stageScope, presentedSplitLive,
@@ -331,13 +336,6 @@ export function Shell(props: ShellProps) {
   /** The conversation is legible in this window, not merely part of its layout. */
   const conversationShown = () =>
     conversationInLayout() && splitColumns().conversation;
-
-  const layoutTrayStageId = (): ContextNavItemId | null => {
-    const projectId = props.shell.state.activeProjectId;
-    const stageId = layoutTargetStage();
-    if (!projectId || !stageId) return null;
-    return stageId;
-  };
 
   /** Full-stage views take the chat's place; opening one closes any search. */
   const showStage = (stage: Exclude<Nav, "projects" | "search">) => {
@@ -372,7 +370,7 @@ export function Shell(props: ShellProps) {
   });
 
   const layoutTargetStage = (): ContextNavItemId | null => {
-    if (!props.shell.state.activeProjectId) return null;
+    if (!props.shell.state.activeProjectId && !launchSurface()) return null;
     return resolveSplitCompanion(
       placeableStageId() ?? companionPref(),
       stageAvailable,
@@ -539,7 +537,7 @@ export function Shell(props: ShellProps) {
         showStage={showStage} goToContextStage={goToContextStage} stageEntryActive={stageEntryActive}
         detachStageToWindow={detachStageToWindow} openConfiguration={openConfiguration}
         conversationInLayout={conversationInLayout} railStatusProject={railStatusProject}
-        railStatusSessionId={railStatusSessionId} layoutTrayStageId={layoutTrayStageId}
+        railStatusSessionId={railStatusSessionId} layoutTrayStageId={layoutTargetStage}
         stageColumnStageId={stageColumnStageId} stageChromeDeficitPx={stageChromeDeficitPx}
         applyStagePlacement={applyStagePlacement} closeStageWindows={closeStageWindows}
         presentedSplitLive={presentedSplitLive} layoutTriggerRef={(el) => (layoutTriggerEl = el)}
@@ -549,7 +547,7 @@ export function Shell(props: ShellProps) {
         splitLive={presentedSplitLive()}
         stageColumnOccupied={showStageColumn()}
         chatColumnOccupied={
-          presentedChatCurrent() != null || chatStack.pending() != null
+          presentedChatCurrent() != null || chatStack.pending() != null || launchPresented()
         }
         stageOnLeft={stageIsLeading()}
         conversationHidden={conversationHidden()}
@@ -625,6 +623,8 @@ export function Shell(props: ShellProps) {
             sourceBack={!showStageColumn() ? sourceBack() : null}
             stageOpening={stageOpeningOverChat()}
             preparation={workspacePreparation}
+            homeLaunch={homeLaunch}
+            onOpenProviders={openProvidersSettings}
           >
             {(chat, presence) => (
               <ChatWorkspace

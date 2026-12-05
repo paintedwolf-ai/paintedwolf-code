@@ -5,9 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceStage } from "./WorkspaceStage.tsx";
 import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
-import { SURFACE_HOME, SURFACE_SETTINGS, launchSurfaceKey, stageSurfaceKey } from "../../ui/resident-surfaces.ts";
+import { SURFACE_HOME, SURFACE_SETTINGS, stageSurfaceKey } from "../../ui/resident-surfaces.ts";
 import type { HomeView } from "../home/HomeView.tsx";
-import type { LaunchConversation } from "../home/LaunchConversation.tsx";
 import type { SettingsView } from "../settings/SettingsView.tsx";
 import type { ProjectChatsView } from "../project/ProjectChatsView.tsx";
 import type { ProjectContextView } from "../project/ProjectContextView.tsx";
@@ -15,7 +14,6 @@ import type { StageRenderContext } from "../stage/stage-registry.tsx";
 
 const seams = vi.hoisted(() => ({
   home: null as unknown as ComponentProps<typeof HomeView>,
-  launch: null as unknown as ComponentProps<typeof LaunchConversation>,
   settings: null as unknown as ComponentProps<typeof SettingsView>,
   chats: null as unknown as ComponentProps<typeof ProjectChatsView>,
   context: null as unknown as ComponentProps<typeof ProjectContextView>,
@@ -24,7 +22,6 @@ const seams = vi.hoisted(() => ({
   record: vi.fn(async () => undefined),
 }));
 vi.mock("../home/HomeView.tsx", () => ({ HomeView: (p: typeof seams.home) => { createEffect(() => ({ ...p }), (next) => { seams.home = next; }); return null; } }));
-vi.mock("../home/LaunchConversation.tsx", () => ({ LaunchConversation: (p: typeof seams.launch) => { createEffect(() => ({ ...p }), (next) => { seams.launch = next; }); return null; } }));
 vi.mock("../settings/SettingsView.tsx", () => ({ SettingsView: (p: typeof seams.settings) => { createEffect(() => ({ ...p }), (next) => { seams.settings = next; }); return null; } }));
 vi.mock("../project/ProjectChatsView.tsx", () => ({ ProjectChatsView: (p: typeof seams.chats) => { createEffect(() => ({ ...p }), (next) => { seams.chats = next; }); return null; } }));
 vi.mock("../project/ProjectContextView.tsx", () => ({ ProjectContextView: (p: typeof seams.context) => { createEffect(() => ({ ...p }), (next) => { seams.context = next; }); return null; } }));
@@ -90,14 +87,6 @@ describe("workspace resident stage routing", () => {
     expect(callbacks.navigateFromSearch).toHaveBeenCalledWith({ projectId: "project", sessionId: "other" });
     expect(callbacks.focusComposer).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(callbacks.focusComposer).toHaveBeenCalledOnce());
-  });
-
-  it("renders a Home launch surface for its launch key", () => {
-    const { homeLaunch, callbacks } = mountStage(launchSurfaceKey("launch-1"));
-    expect(seams.launch.launchId).toBe("launch-1");
-    expect(seams.launch.controller).toBe(homeLaunch);
-    seams.launch.onOpenProviders();
-    expect(callbacks.openSettings).toHaveBeenCalledWith("providers");
   });
 
   it("uses the resident chat-list project for host archive, pin, and deletion", async () => {
