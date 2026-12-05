@@ -639,7 +639,10 @@ class InhibitorLifetimeTests(unittest.TestCase):
             self.assertEqual(obs["reason"], "inhibitor-requires-local-graphical-execution-session")
 
     def test_logind_context_preserves_gio_domain_and_code_when_remote_name_is_none(self):
+        cgroups = Path(self.enterContext(tempfile.TemporaryDirectory())) / "cgroup"
+        cgroups.write_text("0::/user.slice/session-1.scope\n")
         with (
+            mock.patch.object(logind_context, "Path", return_value=cgroups),
             mock.patch.object(logind_context, "Reader", return_value=object()),
             mock.patch.object(
                 logind_context,
