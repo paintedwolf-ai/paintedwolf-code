@@ -319,3 +319,8 @@ func TestBatch4AuthorityRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
 				t.Fatalf("dropping (%s, %s) produced %d findings, want 1: %v", drop.code, drop.decision, len(unwitnessed), unwitnessed)
 			}
 			if unwitnessed[0].Site.Rel != drop.wantFile {
+				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
+			}
+		})
+	}
+}
