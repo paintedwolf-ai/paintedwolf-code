@@ -76,6 +76,8 @@ else: raise SystemExit(2)
     def plan(self, profile, lane, event='workflow_dispatch', affected=False):
         environment = {**os.environ, 'GITHUB_EVENT_NAME': event}
         environment.pop('GITHUB_STEP_SUMMARY', None)
+        environment.pop('PW_CHANGE_BASE', None)
+        environment.pop('PW_CI_AFFECTED', None)
         return subprocess.run([sys.executable, str(ROOT / 'scripts/ci_verification.py'),
                                'matrix', profile, '--lane', lane, *(['--affected'] if affected else [])],
                               cwd=ROOT, env=environment, text=True, capture_output=True)
