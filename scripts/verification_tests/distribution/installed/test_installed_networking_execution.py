@@ -1,0 +1,164 @@
+"""Unit and broken-app negative-control tests for networking proxy drivers."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+from linux_release.installed_cases import desktop, desktop_networking
+from linux_release.installed_cases.records import CaseUnavailable
+
+BINDING = {
+    "source_commit": "0" * 40,
+    "artifact": {"kind": "deb", "arch": "x86_64", "version": "1.1.0"},
+}
+
+
+class _FakeGSettings:
+    def __init__(self):
+        self.env = {"HOME": "/tmp/fake-home", "XDG_CURRENT_DESKTOP": "GNOME"}
+        self.settings: dict[tuple[str, str], str] = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def set(self, schema: str, key: str, value: str) -> None:
+        self.settings[(schema, key)] = value
+
+
+class NetworkingProxyDriverTests(unittest.TestCase):
+    def _exec(self, case: str, *, run_proxy, gsettings=None, kde_hook=None) -> dict:
+        gs = gsettings or _FakeGSettings()
+
+        def default_kde(pw_bin):
+            raise CaseUnavailable("kde-kioslaverc-proxy-fixture-not-configured-in-session")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                mock.patch.object(desktop_networking, "_installed_pw_binary", return_value="/usr/bin/pw"),
+                mock.patch.object(desktop_networking, "_run_pw_system_proxy", side_effect=run_proxy),
+                mock.patch.object(desktop_networking, "_IsolatedGSettingsSession", return_value=gs),
+                mock.patch.object(desktop_networking, "_verify_kde_kioslaverc_proxy", side_effect=kde_hook or default_kde),
+            ):
+                result = desktop_networking.execute_networking_case(BINDING, "networking", case, root)
+            doc = json.loads((root / "networking" / case / "execution.json").read_text())
+            return {**result, "observations": doc["observations"]}
+
+    # 1. networking/authentication-and-no-proxy
+    def test_authentication_and_no_proxy_passes_with_redacted_credentials_and_exemptions(self):
+        def fake_pw(pw_bin, url, env):
+            port = env["HTTPS_PROXY"].rsplit(":", 1)[1]
+            if "direct.example" in url or "127.0.0.1" in url:
+                return {"exit_code": 0, "stdout": "direct", "stderr": ""}
+            return {"exit_code": 0, "stdout": f"http://redacted@127.0.0.1:{port}", "stderr": ""}
+
+        out = self._exec("authentication-and-no-proxy", run_proxy=fake_pw)
+        self.assertEqual(out["status"], "passed")
+        self.assertEqual(out["observations"]["exempted"]["stdout"], "direct")
+        self.assertEqual(out["observations"]["loopback"]["stdout"], "direct")
+
+    def test_authentication_and_no_proxy_negative_controls_fail_closed(self):
+        # Credential leaked in stdout -> failed
+        def leak_creds(pw_bin, url, env):
+            port = env["HTTPS_PROXY"].rsplit(":", 1)[1]
+            return {"exit_code": 0, "stdout": f"http://proxyalice:pw-secret-token-9876@127.0.0.1:{port}", "stderr": ""}
+
+        self.assertEqual(self._exec("authentication-and-no-proxy", run_proxy=leak_creds)["status"], "failed")
+
+        # NO_PROXY host routed through proxy -> failed
+        def ignore_no_proxy(pw_bin, url, env):
+            port = env["HTTPS_PROXY"].rsplit(":", 1)[1]
+            return {"exit_code": 0, "stdout": f"http://redacted@127.0.0.1:{port}", "stderr": ""}
+
+        self.assertEqual(self._exec("authentication-and-no-proxy", run_proxy=ignore_no_proxy)["status"], "failed")
+
+    # 2. networking/pac-wpad-refusal
+    def test_pac_wpad_refusal_passes_when_refused_and_fails_when_falling_back_direct(self):
+        def refuse_pac(pw_bin, url, env):
+            return {"exit_code": 1, "stdout": "", "stderr": "automatic PAC/WPAD proxy configuration is refused"}
+
+        out = self._exec("pac-wpad-refusal", run_proxy=refuse_pac)
+        self.assertEqual(out["status"], "passed")
+
+        # Broken-app negative control: silently falling back to direct -> failed
+        def silent_direct(pw_bin, url, env):
+            return {"exit_code": 0, "stdout": "direct", "stderr": ""}
+
+        self.assertEqual(self._exec("pac-wpad-refusal", run_proxy=silent_direct)["status"], "failed")
+
+    # 3. networking/configuration-change
+    def test_configuration_change_passes_across_port_switch_and_disable(self):
+        gs = _FakeGSettings()
+
+        def live_reconfig(pw_bin, url, env):
+            mode = gs.settings.get(("org.gnome.system.proxy", "mode"))
+            if mode == "'none'":
+                return {"exit_code": 0, "stdout": "direct", "stderr": ""}
+            port = gs.settings.get(("org.gnome.system.proxy.https", "port"))
+            return {"exit_code": 0, "stdout": f"http://127.0.0.1:{port}", "stderr": ""}
+
+        out = self._exec("configuration-change", run_proxy=live_reconfig, gsettings=gs)
+        self.assertEqual(out["status"], "passed")
+        self.assertEqual(out["observations"]["phase_3_direct"]["stdout"], "direct")
+
+        # Broken-app negative control: stale port after reconfig -> failed
+        seen_port = {}
+
+        def stale_port(pw_bin, url, env):
+            if "p" not in seen_port:
+                seen_port["p"] = gs.settings.get(("org.gnome.system.proxy.https", "port"))
+            return {"exit_code": 0, "stdout": f"http://127.0.0.1:{seen_port['p']}", "stderr": ""}
+
+        self.assertEqual(self._exec("configuration-change", run_proxy=stale_port, gsettings=_FakeGSettings())["status"], "failed")
+
+    # 4. networking/gnome-and-kde-proxy
+    def test_gnome_and_kde_proxy_honest_partial_and_full_pass_and_negative_controls(self):
+        gs = _FakeGSettings()
+
+        def gnome_ok(pw_bin, url, env):
+            if "direct.example" in url:
+                return {"exit_code": 0, "stdout": "direct", "stderr": ""}
+            port = gs.settings.get(("org.gnome.system.proxy.https", "port"))
+            return {"exit_code": 0, "stdout": f"http://127.0.0.1:{port}", "stderr": ""}
+
+        # Partial pass (KDE fixture absent) MUST return unverified, never passed
+        partial = self._exec("gnome-and-kde-proxy", run_proxy=gnome_ok, gsettings=gs)
+        self.assertEqual(partial["status"], "unverified")
+        self.assertEqual(partial["observations"]["sub_assertions"]["gnome_gsettings_proxy"], "passed")
+        self.assertIn("unverified", partial["observations"]["sub_assertions"]["kde_kioslaverc_proxy"])
+
+        # Full pass when KDE fixture also passes
+        full = self._exec("gnome-and-kde-proxy", run_proxy=gnome_ok, gsettings=_FakeGSettings(), kde_hook=lambda _: {"passed": True})
+        self.assertEqual(full["status"], "passed")
+        self.assertEqual(full["observations"]["sub_assertions"]["kde_kioslaverc_proxy"], "passed")
+
+        # Broken GNOME proxy -> failed
+        broken = self._exec(
+            "gnome-and-kde-proxy",
+            run_proxy=lambda *a: {"exit_code": 0, "stdout": "direct", "stderr": ""},
+            gsettings=_FakeGSettings(),
+        )
+        self.assertEqual(broken["status"], "failed")
+
+    def test_missing_pw_binary_returns_unverified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.object(desktop_networking, "_installed_pw_binary", side_effect=CaseUnavailable("installed-pw-binary-unavailable")),
+            ):
+                out = desktop_networking.execute_networking_case(BINDING, "networking", "authentication-and-no-proxy", Path(tmp))
+        self.assertEqual(out["status"], "unverified")
+
+    def test_desktop_dispatcher_routes_all_four_networking_cases(self):
+        sentinel = {"status": "passed", "id": "sentinel"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for capability, case in sorted(desktop_networking.NETWORKING_CASES):
+                with mock.patch.object(desktop, "execute_networking_case", return_value=sentinel) as mocked:
+                    out = desktop.execute(BINDING, capability, case, Path(tmp))
+                self.assertEqual(out, sentinel)
+                mocked.assert_called_once()
