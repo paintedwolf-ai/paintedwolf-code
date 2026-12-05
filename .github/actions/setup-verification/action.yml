@@ -155,7 +155,7 @@ runs:
       run: |
         set -euo pipefail
         channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
-        if rustup toolchain list | grep -Eq "^${channel}(-| |$)"; then
+        if rustup run "${channel}" rustc --version >/dev/null 2>&1; then
           exit 0
         fi
         # Use libcurl (Happy Eyeballs IPv4 fallback) and retry transient CDN/IPv6 failures.
