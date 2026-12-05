@@ -65,11 +65,22 @@ webE2e("home and shared temp redirects reach Files and Review", async ({ page, r
       const written = await settle(request, sessionId, write);
       expect(readFileSync(home, "utf8")).toBe("first\n");
       expect(written.content).toContain("first");
-      const temp = await driver.invoke("command", { command: `printf 'second\\n' > ${quotePath(shared)}` });
-      await settle(request, sessionId, temp);
-      expect(readFileSync(shared, "utf8")).toBe("second\n");
+      const temp = await driver.invoke("command", {
+        command: `printf 'second\\n' > ${quotePath(shared)} && cat ${quotePath(shared)}`,
+      });
+      const tempWritten = await settle(request, sessionId, temp);
+      expect(tempWritten.content).toContain("second");
+      if (process.env.LYCAON_E2E_DOCKER_STACK !== "1") {
+        expect(readFileSync(shared, "utf8")).toBe("second\n");
+      }
       await settle(request, sessionId, await driver.invoke("command", { command: `rm ${quotePath(shared)}` }));
-      expect(existsSync(shared)).toBe(false);
+      const afterRm = await settle(request, sessionId, await driver.invoke("command", {
+        command: `cat ${quotePath(shared)}`,
+      }));
+      expect(afterRm.content).toContain("No such file or directory");
+      if (process.env.LYCAON_E2E_DOCKER_STACK !== "1") {
+        expect(existsSync(shared)).toBe(false);
+      }
       const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
       expect(transcript.messages.find((message) => message.tool_result?.tool_call_id === write)?.source_context?.locations)
         .toContainEqual(expect.objectContaining({ path: home.slice(1), file_id: expect.any(String) }));

@@ -7,11 +7,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/project"
 	scratchfs "github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -88,6 +90,28 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 	} {
 		if got := open(path); got.Code != http.StatusBadRequest {
 			t.Errorf("%s opened with %d: %s", name, got.Code, got.Body.String())
+		}
+	}
+
+	// Program temp paths recorded in the ledger must never surface as outside locations.
+	tmpDir := enginepaths.ProgramTempUnder(scratch)
+	if !server.Workspace.isProgramTempPath(ctx, tmpDir) || !server.Workspace.isProgramTempPath(ctx, filepath.Join(tmpDir, "junk1")) {
+		t.Fatalf("isProgramTempPath missed %s", tmpDir)
+	}
+	if server.Workspace.isProgramTempPath(ctx, scratch) || server.Workspace.isProgramTempPath(ctx, state) {
+		t.Fatalf("isProgramTempPath falsely matched non-temp path")
+	}
+	_, err = server.Trees.SourceLedger.TrackChatFile(ctx, sourceledger.TrackInput{
+		ProjectID: p.ID, RootID: p.Outside.ID,
+		Path: strings.TrimPrefix(filepath.Join(tmpDir, "junk1"), "/"), EntryKind: sourceledger.EntryKindFile,
+		Content: []byte("junk"), Size: 4,
+	}, chat, sourceledger.ChatFileOpened)
+	testutil.FailErr(t, "track program temp location", err)
+	proj, err := server.Trees.chatLocations(ctx, pagedview.Scope{Project: p.ID, Person: parent.OwnerPersonID}, p, chat)
+	testutil.FailErr(t, "project chat locations", err)
+	for _, loc := range proj.details {
+		if loc.Path == tmpDir {
+			t.Fatalf("program temp dir %s surfaced in chat locations: %+v", tmpDir, proj.details)
 		}
 	}
 }
