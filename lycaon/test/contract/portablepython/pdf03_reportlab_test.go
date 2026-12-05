@@ -244,7 +244,7 @@ print("EXAMPLE_AND_LICENSES_OK")
 		contractcheck.FailErr(t, "read artifact-manifest.json", err)
 		tampered := strings.Replace(
 			string(raw),
-			"701f0bef01e749beff915140ed0bad277b7f0b4d3bbe5acebab3f88d0462de74",
+			"269babdcdbe7835ce7ada23e25d4e80a3f864b6014cdc39d115f57f2aad76490",
 			"fd955c1b91ef90a070564314f9bc6c98443bc731c462191ebca2e5a1ec317c8c",
 			1,
 		)

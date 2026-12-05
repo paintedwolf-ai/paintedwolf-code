@@ -8,7 +8,7 @@
     "wasi_sdk": "20.0",
     "filename": "python-3.12.0-wasi-v0.6.0.tar.gz",
     "source_url": "https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-engine-v0.6.0/python-3.12.0-wasi-v0.6.0.tar.gz",
-    "source_sha256": "0377cf6c099ce3a7aee92fda73c27e25cc4296fabc2b160fff16277d04beca95",
+    "source_sha256": "a69995ef1e57d673e48c705589fbbb9475dc465af9ce066415407221a729ed12",
     "builtin_extensions": {
       "pillow": "13.0.0",
       "lxml": "5.3.0",
