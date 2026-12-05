@@ -14,6 +14,7 @@ import time
 
 from ..campaign.runtime import unchanged
 from .app import InstalledApp
+from .desktop_processes_gui import PROCESSES_GUI_PROBES
 from .logind_context import execution_session
 from .ipc import system_v_isolation
 from .lifecycle import background_cancel
@@ -207,10 +208,10 @@ def wrong_launcher_memory(binding: dict) -> tuple[str, dict, dict]:
 PROBES = {('browser', 'denied-local-services'): denied_local_services,
           ('browser', 'allowed-local-server'): allowed_local_server,
           ('browser', 'browser-sandbox-composition'): browser_sandbox,
-          ('processes', 'terminal-interaction'): terminal_interaction,
-          ('processes', 'host-execution-lifetime'): host_execution_lifetime,
-          ('processes', 'background-cancel'): background_cancel,
-          ('processes', 'setsid-and-double-fork'): detached_cleanup,
+          ('processes', 'terminal-interaction'): PROCESSES_GUI_PROBES[('processes', 'terminal-interaction')],
+          ('processes', 'host-execution-lifetime'): PROCESSES_GUI_PROBES[('processes', 'host-execution-lifetime')],
+          ('processes', 'background-cancel'): PROCESSES_GUI_PROBES[('processes', 'background-cancel')],
+          ('processes', 'setsid-and-double-fork'): PROCESSES_GUI_PROBES[('processes', 'setsid-and-double-fork')],
           ('confinement', 'system-v-ipc-isolation'): system_v_isolation,
           ('confinement', 'private-shared-memory'): private_shared_memory,
           ('confinement', 'restricted-user-namespaces'): restricted_namespaces,
