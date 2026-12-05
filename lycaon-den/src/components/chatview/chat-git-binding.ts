@@ -106,6 +106,16 @@ export function createChatGitBinding(options: ChatGitOptions) {
     }
   };
 
+  let deferredRefresh = false;
+  const runRefreshRepos = async (projectId: string) => {
+    if (!getLycaonClient() || gitProjectId() !== projectId) return;
+    try {
+      await refreshGitStatus(appStore(), clientOrThrow(), projectId, gitSessionId());
+    } catch (err) {
+      chatNotices().reportError(err);
+    }
+  };
+
   const binding = (): ChatTabGitBinding => ({
   projectId: projectId(),
   rootRefs:
@@ -116,17 +126,22 @@ export function createChatGitBinding(options: ChatGitOptions) {
       )
     )?.roots ?? [],
   busy: gitBusy,
-  // Reads never hold `busy`; wait for any in-flight write before refreshing.
+  // Reads never hold `busy`; if a write is in flight, return promptly and
+  // schedule one follow-up refresh once it settles.
   onRefreshRepos: async () => {
     const projectId = gitProjectId();
     if (!getLycaonClient() || !projectId) return;
-    try {
-      await settleGitWrites(appStore());
-      if (!getLycaonClient() || gitProjectId() !== projectId) return;
-      await refreshGitStatus(appStore(), clientOrThrow(), projectId, gitSessionId());
-    } catch (err) {
-      chatNotices().reportError(err);
+    if (gitBusy()) {
+      if (!deferredRefresh) {
+        deferredRefresh = true;
+        void settleGitWrites(appStore()).then(() => {
+          deferredRefresh = false;
+          return runRefreshRepos(projectId);
+        });
+      }
+      return;
     }
+    await runRefreshRepos(projectId);
   },
   onScopePin: (pin) => {
     appStore().actions.setGitScopePin(pin);
