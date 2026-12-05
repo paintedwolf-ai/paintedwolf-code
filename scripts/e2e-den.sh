@@ -164,6 +164,7 @@ owned_prepared=""
 setup_cleanup() {
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" ]]; then
     if [[ -n "${owned_state_dir}" ]]; then
+      chmod -R u+w "${owned_state_dir}" 2>/dev/null || true
       rm -rf "${owned_state_dir}"
     fi
     if [[ -n "${owned_socket_dir}" ]]; then
@@ -210,6 +211,7 @@ cleanup() {
     rm -rf "${owned_prepared}"
   fi
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" && -n "${owned_state_dir}" ]]; then
+    chmod -R u+w "${owned_state_dir}" 2>/dev/null || true
     rm -rf "${owned_state_dir}"
   fi
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" && -n "${owned_socket_dir}" ]]; then

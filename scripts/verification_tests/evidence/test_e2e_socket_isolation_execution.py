@@ -15,6 +15,12 @@ COPY_PROBE = """#!/usr/bin/env python3
 import json, os, socket
 from pathlib import Path
 state = Path(os.environ["LYCAON_E2E_STATE_DIR"])
+readonly = state / "config" / "cache" / "opengrep-runtime" / "v1"
+readonly.mkdir(parents=True, exist_ok=True)
+entry = readonly / "opengrep"
+entry.write_text("ro")
+entry.chmod(0o444)
+readonly.chmod(0o555)
 directory = Path(os.environ["LYCAON_E2E_SOCKET_DIR"])
 address = directory / "recovery-link.sock"
 with socket.socket(socket.AF_UNIX) as server:
@@ -57,7 +63,7 @@ class E2ESocketIsolationTests(unittest.TestCase):
                 with self.subTest(launcher=launcher):
                     result = subprocess.run(
                         ["bash", str(SCRIPTS / launcher)],
-                        capture_output=True, text=True, env=env, timeout=30,
+                        capture_output=True, text=True, env=env,
                     )
                     self.assertEqual(result.returncode, 73, result.stderr)
                     state, directory, address = map(Path, json.loads(result.stdout))

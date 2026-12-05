@@ -235,7 +235,7 @@ mod tests {
             let _active_request = worker.borrow_mut();
             handle(Request {
                 command: Command::Permission,
-                deadline: Instant::now() + REQUEST_TIMEOUT,
+                deadline: Instant::now(),
                 reply: nested_reply,
             });
             assert_eq!(nested_response.try_recv(), Err(mpsc::TryRecvError::Empty));
@@ -244,7 +244,7 @@ mod tests {
         let (next_reply, next_response) = mpsc::sync_channel(1);
         handle(Request {
             command: Command::Permission,
-            deadline: Instant::now() + REQUEST_TIMEOUT,
+            deadline: Instant::now(),
             reply: next_reply,
         });
 
