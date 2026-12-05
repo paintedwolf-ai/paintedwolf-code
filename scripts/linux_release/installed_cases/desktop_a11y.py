@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import time
 
-from .app import InstalledApp, session_environment
+from .app import InstalledApp, graphical_session, session_environment
 from .desktop_ui import DesktopUI, interactive_window
 from .records import CaseFailed, CaseUnavailable, retain
 
@@ -213,8 +213,7 @@ def _measure_at_scale(binding: dict) -> tuple[dict, dict, dict[str, bytes]]:
 
 
 def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]:
-    probe_app = InstalledApp(binding)
-    session = probe_app.observations.get("session", {})
+    session = graphical_session()
     original_scale = _gsettings_get(session, "org.gnome.desktop.interface", "text-scaling-factor")
     try:
         _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.0")
@@ -485,8 +484,7 @@ def _capture_frame_diffs(session: dict, *, frames: int = 4, interval: float = 0.
 
 
 def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
-    probe_app = InstalledApp(binding)
-    session = probe_app.observations.get("session", {})
+    session = graphical_session()
     original_anim = _gsettings_get(session, "org.gnome.desktop.interface", "enable-animations")
     animator = binding.get("reduced_motion_animator")
     try:

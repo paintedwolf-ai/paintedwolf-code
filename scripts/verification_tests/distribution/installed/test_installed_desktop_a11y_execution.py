@@ -109,11 +109,12 @@ class FakeNode:
 
 class FakeApp:
     def __init__(self, _binding):
-        self.observations = {"launch_identity": IDENTITY, "session": {"DISPLAY": ":99"}, "capture_complete": True}
+        self.observations = {"launch_identity": IDENTITY, "capture_complete": True}
         self.process = SimpleNamespace(poll=lambda: None)
         self.stopped = False
 
     def __enter__(self):
+        self.observations["session"] = {"id": "1", "Type": "x11", "Desktop": "ubuntu:GNOME", "DISPLAY": ":99"}
         return self
 
     def __exit__(self, _kind, _val, _tb):
@@ -138,12 +139,22 @@ def _read_execution(root: Path, case: str) -> dict:
 
 class InstalledDesktopA11yTests(unittest.TestCase):
     def setUp(self):
+        def strict_session_env(session: dict) -> dict:
+            if "id" not in session or "Type" not in session:
+                raise KeyError("id")
+            return dict(session)
+
         self._patches = [
             patch.object(ui, "process_identity", return_value=IDENTITY),
             patch.object(ui, "accessibility_bus", return_value=nullcontext()),
             patch.object(a11y, "InstalledApp", side_effect=FakeApp),
             patch.object(a11y, "interactive_window", return_value={"visible": True, "normal_actionable_control": True}),
-            patch.object(a11y, "session_environment", side_effect=lambda session: dict(session)),
+            patch.object(
+                a11y,
+                "graphical_session",
+                return_value={"id": "1", "Type": "x11", "Desktop": "ubuntu:GNOME", "DISPLAY": ":99"},
+            ),
+            patch.object(a11y, "session_environment", side_effect=strict_session_env),
         ]
         for p in self._patches:
             p.start()
@@ -436,3 +447,34 @@ class InstalledDesktopA11yTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             result = desktop.execute(BINDING, "accessibility", "unknown-case", Path(tmp))
             self.assertEqual(result["status"], "unverified")
+
+    def test_overflow_and_reduced_motion_require_graphical_session_and_never_pass_empty_session(self):
+        seen_sessions: list[dict] = []
+
+        def recording_session_env(session: dict) -> dict:
+            seen_sessions.append(dict(session))
+            if "id" not in session:
+                raise KeyError("id")
+            return dict(session)
+
+        def fake_run(argv, **_kwargs):
+            if argv[0] == "gsettings" and argv[1] == "get":
+                return subprocess.CompletedProcess(argv, 0, "true\n", "")
+            return subprocess.CompletedProcess(argv, 0, "(<<false>>,)\n", "")
+
+        # When graphical_session() returns a populated session, neither driver passes {} to session_environment.
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y, "session_environment", side_effect=recording_session_env), \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
+             patch.object(a11y.subprocess, "run", side_effect=fake_run):
+            result = a11y.execute(BINDING, "accessibility", "reduced-motion", Path(tmp))
+            self.assertEqual(result["status"], "unverified")
+            self.assertTrue(seen_sessions)
+            self.assertTrue(all(s.get("id") == "1" for s in seen_sessions))
+
+        # When graphical_session() raises CaseUnavailable, both drivers fail closed to unverified (never KeyError).
+        for case in ("overflow-and-large-text", "reduced-motion"):
+            with tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(a11y, "graphical_session", side_effect=CaseUnavailable("no-graphical-session")):
+                result = a11y.execute(BINDING, "accessibility", case, Path(tmp))
+                self.assertEqual(result["status"], "unverified")
