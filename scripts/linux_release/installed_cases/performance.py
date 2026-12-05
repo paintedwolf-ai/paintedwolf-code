@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from .app import InstalledApp, process_identity
+from .desktop_workflow_latency_gui import workflow_samples_gui
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
 from .security_boundary import successful_invocation
@@ -477,7 +478,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     native = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     if platform.system() != 'Linux' or native != binding['artifact']['architecture']:
         raise CaseUnavailable('installed performance requires the selected native Linux architecture')
-    drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_samples,
+    drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_samples_gui,
                'memory-and-sustained-load': resource_samples}
     try:
         if case == 'architecture-specific-thresholds':
@@ -492,11 +493,14 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         status = _evaluate_status(observations)
     except CaseFailed as error:
         extra = getattr(error, 'observations', {}) or {}
+        failure = {'reason': str(error)}
+        if 'gpu_probe' in extra:
+            failure['metric'] = 'gpu_probe'
         observations = {
             **extra,
             'error_type': type(error).__name__,
             'reason': str(error),
-            'failures': [{'metric': 'gpu_probe', 'reason': str(error)}],
+            'failures': extra.get('failures') or [failure],
         }
         streams = getattr(error, 'streams', {}) or {}
         status = 'failed'
