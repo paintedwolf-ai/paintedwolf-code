@@ -425,20 +425,19 @@ describe("GitStrip checkout flow", () => {
     await waitFor(() =>
       expect(screen.getAllByTestId("git-branch-item")).toHaveLength(2),
     );
-    const items = screen.getAllByTestId("git-branch-item") as HTMLButtonElement[];
-    // Active branch ("main") must be disabled even if branch list reports current: false
-    expect(items[0].disabled).toBe(true);
-    expect(items[1].disabled).toBe(false);
+    const active = screen.getByRole<HTMLButtonElement>("button", { name: "main" });
+    const other = screen.getByRole<HTMLButtonElement>("button", { name: "feature/other" });
+    expect(active.disabled).toBe(true);
+    expect(other.disabled).toBe(false);
 
     setBusy(true);
-    await waitFor(() => expect(items[1].disabled).toBe(true));
-
-    click(items[1]);
+    await waitFor(() => expect(other.disabled).toBe(true));
+    click(other);
     expect(checkout).not.toHaveBeenCalled();
 
     setBusy(false);
-    await waitFor(() => expect(items[1].disabled).toBe(false));
-    click(items[1]);
+    await waitFor(() => expect(other.disabled).toBe(false));
+    click(other);
     await waitFor(() => expect(checkout).toHaveBeenCalledWith("feature/other", false));
   });
 
