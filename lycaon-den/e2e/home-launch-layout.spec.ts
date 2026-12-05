@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { expect, type Page, type Route, type TestInfo } from "@playwright/test";
+import { expect, type APIRequestContext, type Page, type Route, type TestInfo } from "@playwright/test";
 import { LIVE_CHAT_STAGE_SELECTOR } from "../shared/stage-selectors.ts";
 import { bootstrapChatSession, liveChatStage, webE2e } from "./helpers.ts";
 
@@ -104,7 +104,8 @@ async function observeFrames(page: Page): Promise<void> {
       if (state.stopped) return;
       const frame = sample(state.phase);
       const key = JSON.stringify(frame);
-      if (key === state.last) state.runs[state.runs.length - 1].frames++;
+      const run = state.runs[state.runs.length - 1];
+      if (run && key === state.last) run.frames++;
       else state.runs.push({ ...frame, firstFrame: state.frame, frames: 1 });
       state.last = key;
       state.frame++;
@@ -135,53 +136,76 @@ async function collectFrames(page: Page, testInfo: TestInfo): Promise<Run[]> {
   return runs;
 }
 
-async function openFilesBesideChat(page: Page): Promise<void> {
+type Layout = "split" | "inline";
+
+async function openFilesBesideChat(page: Page, layout: Layout = "split", actions: string[] = []): Promise<void> {
   await page.getByRole("region", { name: "Project context", exact: true })
     .getByRole("button", { name: "Files", exact: true }).click();
   await page.getByTestId("layout-dock-btn").click();
-  await page.getByTestId("layout-tile-split").click();
+  await page.getByTestId(`layout-tile-${layout}`).click();
+  for (const action of actions) await page.getByTestId(action).click();
   await page.getByTestId("layout-dock-btn").click();
-  await expect(page.getByTestId("split-divider")).toBeVisible();
+  if (layout === "split") await expect(page.getByTestId("split-divider")).toBeVisible();
 }
 
 const near = (a: number, b: number) => Math.abs(a - b) <= TOLERANCE_PX;
 const sameEdges = (a: Box | null, b: Box | null) =>
-  a != null && b != null && near(a.left, b.left) && near(a.right, b.right);
+  a == null || b == null ? a == b : near(a.left, b.left) && near(a.right, b.right) && near(a.top, b.top);
 
 /** Every frame from the first painted idea must already hold the settled frame. */
 function expectStableWorkspace(runs: Run[]): void {
   const first = runs.findIndex((run) => run.ideas.length > 0);
   expect(first, "the idea was painted").toBeGreaterThanOrEqual(0);
   const settled = runs[runs.length - 1];
+  const settledIdea = settled?.ideas[0];
+  if (!settled || !settledIdea) throw new Error("The journey ended without a visible idea");
   expect(settled.ideas.map((idea) => idea.kind), "the journey settles on the bound idea").toEqual(["bound"]);
   const broken = runs.slice(first).flatMap((run) => {
     const faults = [
       run.ideas.length !== 1 && `${run.ideas.length} visible ideas`,
       run.ideas.some((idea) => idea.covered) && `idea covered by ${run.ideas.map((idea) => idea.covered).join()}`,
-      run.ideas.some((idea) => !sameEdges(idea.pane, settled.ideas[0].pane)) && "conversation pane moved",
+      run.ideas.some((idea) => !sameEdges(idea.pane, settledIdea.pane)) && "conversation pane moved",
       !sameEdges(run.stageColumn, settled.stageColumn) && "companion moved",
       !sameEdges(run.divider, settled.divider) && "divider moved",
       run.veil && "veil shown",
       run.home && "Home shown",
+      run.focus === "body" && "focus dropped",
     ].filter((fault): fault is string => typeof fault === "string");
     return faults.length > 0 ? [`frame ${run.firstFrame} (${run.phase}, ${run.frames} frames): ${faults.join("; ")}`] : [];
   });
   expect(broken).toEqual([]);
 }
 
-webE2e("a Home idea opens in the settled split frame while its reservation is held", async ({ page, request }, testInfo) => {
+const ideaInput = (page: Page) => page.getByRole("textbox", { name: "Describe your idea…", exact: true });
+const goHome = (page: Page) => page.getByRole("button", { name: "Painted Wolf Code", exact: true }).click();
+const firstPrompt = (page: Page) => page.waitForResponse((response) =>
+  response.request().method() === "POST" && /\/v1\/sessions\/[^/]+\/prompts$/.test(response.url()));
+
+type Journey = {
+  viewport?: { width: number; height: number };
+  layout?: Layout;
+  actions?: string[];
+  /** The request held while the pending idea is on screen. */
+  held: { pattern: string; method: string; phase: string; after?: "admission" };
+};
+
+/** Submits an idea from Home under a held request and checks every frame to the bound chat. */
+async function launchJourney(page: Page, request: APIRequestContext, testInfo: TestInfo, journey: Journey) {
   await page.setViewportSize(VIEWPORT);
   await bootstrapChatSession(page, request);
-  await openFilesBesideChat(page);
-  await page.getByRole("button", { name: "Painted Wolf Code", exact: true }).click();
-  const input = page.getByRole("textbox", { name: "Describe your idea…", exact: true });
-  const release = await hold(page, "**/v1/home-starts/*", "PUT");
-  await input.fill(IDEA);
+  await openFilesBesideChat(page, journey.layout, journey.actions);
+  await goHome(page);
+  // The window narrows on Home, so the idea opens at a width the workspace never settled at.
+  if (journey.viewport) await page.setViewportSize(journey.viewport);
+  const admitted = firstPrompt(page);
+  const release = await hold(page, journey.held.pattern, journey.held.method);
+  await ideaInput(page).fill(IDEA);
   await observeFrames(page);
-  await input.press("Enter");
+  await ideaInput(page).press("Enter");
 
   await expect(page.getByTestId("pending-send-bubble").filter({ hasText: IDEA }).first()).toBeVisible();
-  await phase(page, "reservation-held");
+  if (journey.held.after === "admission") await admitted;
+  await phase(page, journey.held.phase, 40);
   release();
   await phase(page, "released", 1);
   await expect(liveChatStage(page).getByTestId("transcript-article-user")).toContainText(IDEA, { timeout: 60_000 });
@@ -189,28 +213,51 @@ webE2e("a Home idea opens in the settled split frame while its reservation is he
   await phase(page, "settled");
 
   expectStableWorkspace(await collectFrames(page, testInfo));
+}
+
+const RESERVATION = { pattern: "**/v1/home-starts/*", method: "PUT", phase: "reservation-held" } as const;
+const BOOTSTRAP = { pattern: "**/v1/sessions/*/bootstrap", method: "GET", phase: "transcript-held", after: "admission" } as const;
+
+webE2e("a Home idea opens in the settled split frame while its reservation is held", async ({ page, request }, testInfo) => {
+  await launchJourney(page, request, testInfo, { held: RESERVATION });
 });
 
 webE2e("a Home idea keeps its frame while the bound transcript is held", async ({ page, request }, testInfo) => {
+  await launchJourney(page, request, testInfo, { held: BOOTSTRAP });
+});
+
+webE2e("a Home idea opens in a swapped, mirrored split", async ({ page, request }, testInfo) => {
+  await launchJourney(page, request, testInfo, {
+    actions: ["layout-swap-columns", "layout-toggle-orientation"],
+    held: RESERVATION,
+  });
+});
+
+webE2e("a Home idea opens inline when the workspace is inline", async ({ page, request }, testInfo) => {
+  await launchJourney(page, request, testInfo, { layout: "inline", held: RESERVATION });
+});
+
+webE2e("a Home idea opens in a narrow split window", async ({ page, request }, testInfo) => {
+  await launchJourney(page, request, testInfo, { viewport: { width: 900, height: 800 }, held: RESERVATION });
+});
+
+webE2e("a Home idea left for Home finishes without taking the window", async ({ page, request }, testInfo) => {
   await page.setViewportSize(VIEWPORT);
   await bootstrapChatSession(page, request);
   await openFilesBesideChat(page);
-  await page.getByRole("button", { name: "Painted Wolf Code", exact: true }).click();
-  const input = page.getByRole("textbox", { name: "Describe your idea…", exact: true });
-  const admitted = page.waitForResponse((response) =>
-    response.request().method() === "POST" && /\/v1\/sessions\/[^/]+\/prompts$/.test(response.url()));
-  const release = await hold(page, "**/v1/sessions/*/messages*", "GET");
-  await input.fill(IDEA);
+  await goHome(page);
+  const admitted = firstPrompt(page);
+  const release = await hold(page, RESERVATION.pattern, RESERVATION.method);
+  await ideaInput(page).fill(IDEA);
+  await ideaInput(page).press("Enter");
+  await expect(page.getByTestId("pending-send-bubble").filter({ hasText: IDEA }).first()).toBeVisible();
+  await goHome(page);
+  await expect(ideaInput(page)).toBeVisible();
   await observeFrames(page);
-  await input.press("Enter");
-
-  await admitted;
-  await phase(page, "transcript-held", 40);
   release();
-  await phase(page, "released", 1);
-  await expect(liveChatStage(page).getByTestId("transcript-article-user")).toContainText(IDEA, { timeout: 60_000 });
-  await expect(page.getByTestId("shell")).toHaveAttribute("data-workspace-revealed");
-  await phase(page, "settled");
+  await admitted;
+  await phase(page, "admitted-elsewhere", 60);
 
-  expectStableWorkspace(await collectFrames(page, testInfo));
+  const runs = await collectFrames(page, testInfo);
+  expect(runs.filter((run) => !run.home || run.veil || run.split || run.ideas.length > 0)).toEqual([]);
 });
