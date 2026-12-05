@@ -178,6 +178,117 @@ func (inv *HostStateInventory) envToggleRows(ctx context.Context) []DomainClassR
 		}
 		rows = append(rows, c, w)
 	}
+	for _, py := range hoststate.AllPythonHostClasses() {
+		c := row("python_host", "internal/toolcontract/secret_surface.go:PythonSession.RequestAuthority", string(py), RecipientCoordinator)
+		c.FuzzSelectable = coordinatorResolvesTo(d, func(s *hoststate.CoordinatorSeed) { s.PythonHostClass = py }, func(st hoststate.CoordinatorState) bool { return st.PythonHostClass == py })
+		if st, obs, ok := inv.coordWitness(func(st hoststate.CoordinatorState, obs stateObservation) bool {
+			if st.PythonHostClass != py {
+				return false
+			}
+			if py == hoststate.PythonHostInstalledProject {
+				return obs.PythonResolvesSecrets
+			}
+			return !obs.PythonResolvesSecrets
+		}); ok {
+			c = c.witness(st.ID, string(py), fmt.Sprintf("runtime=%t resolver=%t project=%t python_resolves_secrets=%t",
+				st.PythonHost.Services.Runtime, st.PythonHost.Services.Resolver, st.PythonHost.ProjectID != "", obs.PythonResolvesSecrets))
+		}
+		w := row("python_host", "internal/toolcontract/secret_surface.go:PythonSession.RequestAuthority", string(py), RecipientWorker)
+		w.FuzzSelectable = workerResolvesTo(ctx, d, func(s *hoststate.WorkerSeed) { s.PythonHostClass = py }, func(ws hoststate.WorkerState) bool { return ws.PythonHostClass == py })
+		if ws, obs, ok := inv.workerWitness(func(ws hoststate.WorkerState, obs stateObservation) bool {
+			if ws.PythonHostClass != py {
+				return false
+			}
+			if py == hoststate.PythonHostInstalledProject {
+				return obs.PythonResolvesSecrets
+			}
+			return !obs.PythonResolvesSecrets
+		}); ok {
+			w = w.witness(ws.ID, string(py), fmt.Sprintf("agent=%s branch=%s runtime=%t resolver=%t project=%t python_resolves_secrets=%t",
+				ws.AgentID, ws.BranchView, ws.PythonHost.Services.Runtime, ws.PythonHost.Services.Resolver, ws.PythonHost.ProjectID != "", obs.PythonResolvesSecrets))
+		}
+		rows = append(rows, c, w)
+	}
+	for _, b := range []bool{false, true} {
+		val := fmt.Sprintf("python_resolves_secrets=%t", b)
+		c := row("managed_secret_authority", "internal/prompts/reader_facts.go:PythonResolvesSecrets", val, RecipientCoordinator)
+		c.FuzzSelectable = coordinatorResolvesTo(d, func(s *hoststate.CoordinatorSeed) {
+			if b {
+				s.SessionMode = api.SessionModeAgent
+				s.Posture = api.SessionPostureBuild
+				s.PythonHostClass = hoststate.PythonHostInstalledProject
+			} else {
+				s.PythonHostClass = hoststate.PythonHostNoResolver
+			}
+		}, func(st hoststate.CoordinatorState) bool {
+			return (st.PythonHostClass == hoststate.PythonHostInstalledProject && st.SessionMode == api.SessionModeAgent) == b
+		})
+		if st, obs, ok := inv.coordWitness(func(_ hoststate.CoordinatorState, obs stateObservation) bool {
+			return obs.PythonResolvesSecrets == b
+		}); ok {
+			c = c.witness(st.ID, val, fmt.Sprintf("python_resolves_secrets=%t secret_process_env_admitted=%t", obs.PythonResolvesSecrets, obs.SecretProcessEnvAdmitted))
+		}
+		w := row("managed_secret_authority", "internal/prompts/reader_facts.go:PythonResolvesSecrets", val, RecipientWorker)
+		w.FuzzSelectable = workerResolvesTo(ctx, d, func(s *hoststate.WorkerSeed) {
+			if b {
+				s.AgentID = "implementer"
+				s.ParentSessionMode = api.SessionModeAgent
+				s.Posture = api.SessionPostureBuild
+				s.BranchView = hoststate.BranchIsolatedWorker
+				s.PythonHostClass = hoststate.PythonHostInstalledProject
+			} else {
+				s.PythonHostClass = hoststate.PythonHostNoResolver
+			}
+		}, func(ws hoststate.WorkerState) bool {
+			return (ws.PythonHostClass == hoststate.PythonHostInstalledProject && ws.OnWorkerBranch && ws.MutationCapable && ws.ParentSessionMode == api.SessionModeAgent) == b
+		})
+		if ws, obs, ok := inv.workerWitness(func(_ hoststate.WorkerState, obs stateObservation) bool {
+			return obs.PythonResolvesSecrets == b
+		}); ok {
+			w = w.witness(ws.ID, val, fmt.Sprintf("agent=%s branch=%s python_resolves_secrets=%t secret_process_env_admitted=%t",
+				ws.AgentID, ws.BranchView, obs.PythonResolvesSecrets, obs.SecretProcessEnvAdmitted))
+		}
+		rows = append(rows, c, w)
+
+		envVal := fmt.Sprintf("secret_process_env_admitted=%t", b)
+		ce := row("managed_secret_authority", "internal/prompts/reader_facts.go:SecretProcessEnvAdmitted", envVal, RecipientCoordinator)
+		ce.FuzzSelectable = coordinatorResolvesTo(d, func(s *hoststate.CoordinatorSeed) {
+			if b {
+				s.SessionMode = api.SessionModeAgent
+				s.Posture = api.SessionPostureBuild
+			} else {
+				s.SessionMode = api.SessionModeAsk
+			}
+		}, func(st hoststate.CoordinatorState) bool {
+			return (st.SessionMode == api.SessionModeAgent) == b
+		})
+		if st, obs, ok := inv.coordWitness(func(_ hoststate.CoordinatorState, obs stateObservation) bool {
+			return obs.SecretProcessEnvAdmitted == b
+		}); ok {
+			ce = ce.witness(st.ID, envVal, fmt.Sprintf("secret_process_env_admitted=%t can_name_secret_variable=%t", obs.SecretProcessEnvAdmitted, obs.CanNameSecretVariable))
+		}
+		we := row("managed_secret_authority", "internal/prompts/reader_facts.go:SecretProcessEnvAdmitted", envVal, RecipientWorker)
+		we.FuzzSelectable = workerResolvesTo(ctx, d, func(s *hoststate.WorkerSeed) {
+			if b {
+				s.AgentID = "implementer"
+				s.ParentSessionMode = api.SessionModeAgent
+				s.Posture = api.SessionPostureBuild
+			} else {
+				s.AgentID = "repo-researcher"
+				s.ParentSessionMode = api.SessionModeAsk
+				s.Posture = api.SessionPostureSpec
+			}
+		}, func(ws hoststate.WorkerState) bool {
+			return (ws.MutationCapable && ws.ParentSessionMode == api.SessionModeAgent) == b
+		})
+		if ws, obs, ok := inv.workerWitness(func(_ hoststate.WorkerState, obs stateObservation) bool {
+			return obs.SecretProcessEnvAdmitted == b
+		}); ok {
+			we = we.witness(ws.ID, envVal, fmt.Sprintf("agent=%s secret_process_env_admitted=%t can_name_secret_variable=%t",
+				ws.AgentID, obs.SecretProcessEnvAdmitted, obs.CanNameSecretVariable))
+		}
+		rows = append(rows, ce, we)
+	}
 	return rows
 }
 
@@ -192,6 +303,7 @@ func coordinatorBases(d *hoststate.SeedDomains) []hoststate.CoordinatorSeed {
 						SessionMode: api.SessionModeAgent, Posture: p.ID, WorkflowState: wf, SurfaceID: s.ID,
 						RootTopology: hoststate.RootsSingleGit, Loading: ld, WebSearch: true,
 						ApprovalPosture: gate.PostureBalanced, TempState: hoststate.TempScratchOnly, MCPState: hoststate.MCPNone,
+						PythonHostClass: hoststate.PythonHostInstalledProject,
 					})
 					if wf == hoststate.WorkflowAmbientIdle {
 						break
@@ -213,7 +325,7 @@ func workerBases(d *hoststate.SeedDomains, overlay int) []hoststate.WorkerSeed {
 			out = append(out, hoststate.WorkerSeed{
 				OverlayIndex: overlay, AgentID: ag.ID, Posture: api.SessionPostureBuild, BranchView: hoststate.BranchMainGit,
 				RootCount: 1, Loading: ld, ParentSessionMode: api.SessionModeAgent, WebSearch: true, ApprovalPosture: gate.PostureBalanced,
-				TempState: hoststate.TempNone, MCPState: hoststate.MCPNone,
+				TempState: hoststate.TempNone, MCPState: hoststate.MCPNone, PythonHostClass: hoststate.PythonHostInstalledProject,
 			})
 		}
 	}
