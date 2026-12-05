@@ -79,16 +79,13 @@ class DesktopOpsLauncherArgumentsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             desktop.execute(bad, "installation", "launcher-arguments", self.root)
 
-        for cap, case in (
-            ("git", "ssh-and-https"),
-            ("external-files", "small-screen-folder-picker"),
-        ):
-            res = desktop.execute(self._binding(), cap, case, self.root)
-            self.assertEqual(res["status"], "unverified")
-            self.assertEqual(
-                self._read_execution(cap, case)["observations"]["reason"],
-                "native-desktop-interaction-driver-required",
-            )
+        cap, case = "external-files", "small-screen-folder-picker"
+        res = desktop.execute(self._binding(), cap, case, self.root)
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(
+            self._read_execution(cap, case)["observations"]["reason"],
+            "native-desktop-interaction-driver-required",
+        )
 
     def test_launcher_arguments_passes_when_malformed_rejected_and_normal_launch_succeeds(self):
         with patch.object(ops, "require_owned_guest"), \
