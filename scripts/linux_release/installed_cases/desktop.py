@@ -114,6 +114,9 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         from . import desktop_unicode_recovery
         return desktop_unicode_recovery.execute(binding, capability, case, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
+        from . import desktop_git_recovery
+        if (capability, case) in desktop_git_recovery.CASES:
+            return desktop_git_recovery.execute(binding, capability, case, root)
         return retain(binding, capability, case, root, "unverified",
                       {"reason": "native-desktop-interaction-driver-required"})
     transaction = installation_transaction(binding, root)
