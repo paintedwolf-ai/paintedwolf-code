@@ -60,7 +60,11 @@ func TestEmbeddedBundledManifestPinsImageAndEngine(t *testing.T) {
 	}
 	const releasePrefix = "https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/"
 	for _, art := range m.Engine.Artifacts {
-		wantURL := releasePrefix + m.Selection.Tag + "/" + art.ArchiveName
+		releaseTag := m.Selection.Tag
+		if art.GOOS == "linux" && art.GOARCH == "arm64" {
+			releaseTag += "-linux-arm64"
+		}
+		wantURL := releasePrefix + releaseTag + "/" + art.ArchiveName
 		if art.URL != wantURL {
 			t.Errorf("engine artifact %s/%s url=%q want %q", art.GOOS, art.GOARCH, art.URL, wantURL)
 		}
