@@ -135,7 +135,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	pkgWidenTC := baseCmdTC
 	pkgWidenTC.Local.SocksProxyEnv = true
 	_, err = execPkgWiden.Invoke(ctx, "command", map[string]any{
-		"command": "npm install",
+		"command": "npx create-vite app",
 	}, pkgWidenTC)
 	recordReject(
 		"package execution refuses widening with socks_proxy",
@@ -336,7 +336,7 @@ func TestBatch5EffectAndLocalNetworkRefusalWitnessGateDetectsUnwitnessedSite(t *
 			if len(unwitnessed) != 1 {
 				t.Fatalf("dropping (%s, %s) produced %d findings, want 1: %v", drop.code, drop.decision, len(unwitnessed), unwitnessed)
 			}
-			if !strings.Contains(unwitnessed[0], drop.wantFile) {
+			if !strings.Contains(unwitnessed[0].String(), drop.wantFile) {
 				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
 			}
 		})
