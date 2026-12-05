@@ -350,6 +350,7 @@ export function unbindWorktree(
       rereadAfterFailedWrite(appStore, client, projectId, sessionId, projection);
       throw err;
     } finally {
+      appStore.actions.clearGitWorktreeTargets(projectId);
       invalidateWorkspace(client, projectId, sessionId);
     }
     await refreshGitStatus(appStore, client, projectId, sessionId, { projection });

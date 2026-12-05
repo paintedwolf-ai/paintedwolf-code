@@ -27,7 +27,7 @@ export function GitCheckoutModal(props: {
   worktree?: GitWorktreeView;
   actionError?: string;
   blockerNav?: WorktreeBlockerNavigation;
-  fallbackFocus?: () => HTMLElement | null | undefined;
+  fallbackFocus?: () => void;
   onNameInput: (value: string) => void;
   onClose: () => void;
   onSubmit: () => void;
