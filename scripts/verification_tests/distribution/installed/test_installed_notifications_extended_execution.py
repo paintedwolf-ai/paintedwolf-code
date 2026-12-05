@@ -57,8 +57,9 @@ class _FakeApp:
 
 
 class _FakeBus:
-    def __init__(self, *, events: list[dict] | None = None):
+    def __init__(self, *, events: list[dict] | None = None, bus_address: str = "unix:path=/tmp/fake-notif-bus"):
         self._events = list(events or [])
+        self.bus_address = bus_address
         self.dropped = False
         self.emitted = False
 
@@ -179,12 +180,13 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with (
-                mock.patch.object(ne, "InstalledApp", return_value=app),
+                mock.patch.object(ne, "InstalledApp", return_value=app) as app_cls,
                 mock.patch.object(ne, "_IsolatedNotificationsBus", return_value=bus),
                 mock.patch.object(ne, "interactive_window", return_value=win),
                 mock.patch.object(ne.time, "sleep", return_value=None),
             ):
                 res = desktop.execute(BINDING, "notifications", case, root)
+            app_cls.assert_called_once_with(BINDING, dbus_session_bus_address=bus.bus_address)
             doc = json.loads((root / "notifications" / case / "execution.json").read_text())
             return {**res, "observations": doc["observations"]}
 
@@ -193,9 +195,9 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         partial = self._exec("missing-actions")
         self.assertEqual(partial["status"], "unverified")
         self.assertEqual(partial["observations"]["sub_assertions"]["installed_app_alive_without_actions_cap"], "passed")
-        self.assertIn("unverified", partial["observations"]["sub_assertions"]["notify_without_actions_observed"])
+        self.assertIn("unverified", partial["observations"]["sub_assertions"]["installed_app_missing_actions_fallback"])
 
-        # Full pass when Notify observed with empty actions
+        # Full pass when Notify observed on connected isolated bus with empty actions
         passed = self._exec("missing-actions", bus=_FakeBus(events=[{"method": "Notify", "actions": []}]))
         self.assertEqual(passed["status"], "passed")
 
@@ -203,16 +205,30 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         bad_actions = self._exec("missing-actions", bus=_FakeBus(events=[{"method": "Notify", "actions": ["default", "Open"]}]))
         self.assertEqual(bad_actions["status"], "failed")
 
-    def test_inhibition_and_service_loss_honest_unverified_full_pass_and_negative_controls(self):
+    def test_inhibition_and_service_loss_honest_unverified_and_negative_controls(self):
         bus = _FakeBus()
         partial = self._exec("inhibition-and-service-loss", bus=bus)
         self.assertEqual(partial["status"], "unverified")
         self.assertTrue(bus.dropped)
         self.assertEqual(partial["observations"]["sub_assertions"]["installed_app_survives_service_loss"], "passed")
 
-        # Full pass when Inhibited property read observed
-        passed = self._exec("inhibition-and-service-loss", bus=_FakeBus(events=[{"property": "Inhibited", "value": True}]))
-        self.assertEqual(passed["status"], "passed")
+        # Reading Inhibited alone MUST NOT falsely pass (Decisions 080/083/095)
+        still_unverified = self._exec(
+            "inhibition-and-service-loss",
+            bus=_FakeBus(events=[{"property": "Inhibited", "value": True}]),
+        )
+        self.assertEqual(still_unverified["status"], "unverified")
+        self.assertIn(
+            "unverified",
+            still_unverified["observations"]["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"],
+        )
+
+        # Broken-app negative control: app emits Notify while Inhibited=True -> failed
+        leaked_notify = self._exec(
+            "inhibition-and-service-loss",
+            bus=_FakeBus(events=[{"method": "Notify", "id": 1, "actions": []}]),
+        )
+        self.assertEqual(leaked_notify["status"], "failed")
 
         # Broken-app negative control: app crashes on D-Bus service disconnect -> failed
         crashed = self._exec("inhibition-and-service-loss", app=_FakeApp(crash_on_second_check=True))
@@ -222,7 +238,7 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         unhealthy = self._exec("inhibition-and-service-loss", app=_FakeApp(health_status=200, post_health=503))
         self.assertEqual(unhealthy["status"], "failed")
 
-    def test_activation_token_and_chat_honest_unverified_full_pass_and_negative_controls(self):
+    def test_activation_token_and_chat_honest_unverified_and_negative_controls(self):
         bus = _FakeBus()
         partial = self._exec("activation-token-and-chat", bus=bus)
         self.assertEqual(partial["status"], "unverified")
@@ -232,14 +248,34 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             "passed",
         )
 
-        # Full pass when live Notify observed
-        passed = self._exec("activation-token-and-chat", bus=_FakeBus(events=[{"method": "Notify", "id": 1}]))
-        self.assertEqual(passed["status"], "passed")
+        # Observing Notify alone without focus/chat-routing proof MUST NOT falsely pass (Decisions 080/083/095)
+        still_unverified = self._exec("activation-token-and-chat", bus=_FakeBus(events=[{"method": "Notify", "id": 1}]))
+        self.assertEqual(still_unverified["status"], "unverified")
+        self.assertIn(
+            "unverified",
+            still_unverified["observations"]["sub_assertions"]["installed_app_activation_and_chat_navigation"],
+        )
 
         # Broken-app negative controls: crash on signal / defunct window / incomplete capture -> failed
         self.assertEqual(self._exec("activation-token-and-chat", app=_FakeApp(crash_on_second_check=True))["status"], "failed")
         self.assertEqual(self._exec("activation-token-and-chat", window_ok=False)["status"], "failed")
         self.assertEqual(self._exec("activation-token-and-chat", app=_FakeApp(capture_complete=False))["status"], "failed")
+
+    def test_case_unavailable_before_app_launch_stays_unverified(self):
+        class _FailingBus:
+            def __enter__(self):
+                raise CaseUnavailable("dbus-daemon-unavailable")
+
+            def __exit__(self, *args):
+                return False
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(ne, "_IsolatedNotificationsBus", return_value=_FailingBus()):
+                res = desktop.execute(BINDING, "notifications", "missing-actions", root)
+            doc = json.loads((root / "notifications/missing-actions/execution.json").read_text())
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(doc["observations"]["reason"], "dbus-daemon-unavailable")
 
     def test_unknown_notification_case_returns_unverified(self):
         with tempfile.TemporaryDirectory() as tmp:

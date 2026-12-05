@@ -134,6 +134,7 @@ class _IsolatedNotificationsBus:
         self.cmd_path: Path | None = None
         self._dbus: subprocess.Popen | None = None
         self._service: subprocess.Popen | None = None
+        self._service_stderr = None
 
     def __enter__(self) -> _IsolatedNotificationsBus:
         if not shutil.which("dbus-daemon"):
@@ -162,6 +163,7 @@ class _IsolatedNotificationsBus:
             if not sock.exists():
                 raise CaseUnavailable("isolated-notifications-dbus-unavailable")
 
+            self._service_stderr = (self.tmpdir / "service.stderr").open("wb")
             self._service = subprocess.Popen(
                 [
                     "python3",
@@ -172,7 +174,7 @@ class _IsolatedNotificationsBus:
                     str(self.cmd_path),
                 ],
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
+                stderr=self._service_stderr,
                 env=env,
             )
             for _ in range(40):
@@ -219,6 +221,12 @@ class _IsolatedNotificationsBus:
             except Exception:
                 self._service.kill()
             self._service = None
+        if self._service_stderr is not None:
+            try:
+                self._service_stderr.close()
+            except OSError:
+                pass
+            self._service_stderr = None
 
     def _cleanup(self) -> None:
         self.drop_service()
@@ -258,11 +266,15 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
     caps = ["body"] if case == "missing-actions" else ["body", "actions"]
     inhibited = case == "inhibition-and-service-loss"
     observations: dict = {"case": f"{capability}/{case}", "mock_capabilities": caps, "mock_inhibited": inhibited, "sub_assertions": {}}
-    app = InstalledApp(binding)
+    app: InstalledApp | None = None
+    app_launched = False
     status = "failed"
     try:
         with _IsolatedNotificationsBus(capabilities=caps, inhibited=inhibited) as bus:
             observations["bus_ready"] = True
+            observations["dbus_session_bus_address"] = bus.bus_address
+            app = InstalledApp(binding, dbus_session_bus_address=bus.bus_address)
+            app_launched = True
             with app:
                 observations["initial"] = _assert_app_healthy(app, "launch")
 
@@ -273,18 +285,23 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
                     notify_events = [ev for ev in bus.events() if ev.get("method") == "Notify"]
                     observations["notify_events"] = notify_events
                     if any(ev.get("actions") for ev in notify_events):
-                        observations["sub_assertions"]["notify_without_actions_observed"] = "failed"
+                        observations["sub_assertions"]["installed_app_missing_actions_fallback"] = "failed"
                         raise CaseFailed("installed app sent notification actions despite missing 'actions' capability")
                     if notify_events:
-                        observations["sub_assertions"]["notify_without_actions_observed"] = "passed"
+                        observations["sub_assertions"]["installed_app_missing_actions_fallback"] = "passed"
                         status = "passed"
                     else:
-                        observations["sub_assertions"]["notify_without_actions_observed"] = (
+                        observations["sub_assertions"]["installed_app_missing_actions_fallback"] = (
                             "unverified: installed-app-notification-trigger-requires-active-turn-fixture"
                         )
                         raise CaseUnavailable("installed-app-notification-trigger-requires-active-turn-fixture")
 
                 elif case == "inhibition-and-service-loss":
+                    pre_drop_notify = [ev for ev in bus.events() if ev.get("method") == "Notify"]
+                    observations["notify_events_while_inhibited"] = pre_drop_notify
+                    if pre_drop_notify:
+                        observations["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"] = "failed"
+                        raise CaseFailed("installed app emitted notification while org.freedesktop.Notifications Inhibited=True")
                     bus.drop_service()
                     time.sleep(0.2)
                     observations["service_dropped"] = True
@@ -292,14 +309,10 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
                     observations["sub_assertions"]["installed_app_survives_service_loss"] = "passed"
                     inhibited_reads = [ev for ev in bus.events() if ev.get("property") == "Inhibited"]
                     observations["inhibited_property_reads"] = inhibited_reads
-                    if inhibited_reads:
-                        observations["sub_assertions"]["inhibited_delivery_outcome"] = "passed"
-                        status = "passed"
-                    else:
-                        observations["sub_assertions"]["inhibited_delivery_outcome"] = (
-                            "unverified: installed-app-notification-trigger-requires-active-turn-fixture"
-                        )
-                        raise CaseUnavailable("installed-app-notification-trigger-requires-active-turn-fixture")
+                    observations["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"] = (
+                        "unverified: installed-app-inhibition-trigger-and-recovery-not-wired"
+                    )
+                    raise CaseUnavailable("installed-app-inhibition-trigger-and-recovery-not-wired")
 
                 elif case == "activation-token-and-chat":
                     bus.emit_activation_and_action()
@@ -309,14 +322,10 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
                     observations["sub_assertions"]["installed_app_handles_activation_and_action_signals"] = "passed"
                     notify_events = [ev for ev in bus.events() if ev.get("method") == "Notify"]
                     observations["notify_events"] = notify_events
-                    if notify_events:
-                        observations["sub_assertions"]["chat_focus_and_route_from_live_notification"] = "passed"
-                        status = "passed"
-                    else:
-                        observations["sub_assertions"]["chat_focus_and_route_from_live_notification"] = (
-                            "unverified: installed-app-notification-trigger-requires-active-turn-fixture"
-                        )
-                        raise CaseUnavailable("installed-app-notification-trigger-requires-active-turn-fixture")
+                    observations["sub_assertions"]["installed_app_activation_and_chat_navigation"] = (
+                        "unverified: installed-app-activation-token-chat-routing-not-wired"
+                    )
+                    raise CaseUnavailable("installed-app-activation-token-chat-routing-not-wired")
 
     except CaseUnavailable as exc:
         observations["error_type"], observations["reason"] = type(exc).__name__, str(exc)
@@ -325,11 +334,15 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
         observations["error_type"], observations["reason"] = type(exc).__name__, str(exc)
         status = "failed"
     finally:
-        app.stop()
-        observations["desktop"] = app.observations
+        if app is not None:
+            app.stop()
+            observations["desktop"] = app.observations
 
-    if status != "failed" and (not app.observations.get("capture_complete") or app.observations.get("output_limit")):
+    if app_launched and app is not None and status != "failed" and (
+        not app.observations.get("capture_complete") or app.observations.get("output_limit")
+    ):
         status = "failed"
         observations["reason"] = "installed-app-capture-incomplete-or-output-limit"
 
-    return retain(binding, capability, case, root, status, observations, app.streams())
+    streams = app.streams() if app is not None else None
+    return retain(binding, capability, case, root, status, observations, streams)
