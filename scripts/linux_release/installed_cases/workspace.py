@@ -14,6 +14,7 @@ from ..installed_input.focus import EntryFocus
 from ..installed_input.protocol import EDITOR_TEXT
 from .records import CaseFailed, CaseUnavailable, retain
 from .process import run
+from .workspace_trash import TRASH_CASE, execute_same_and_cross_volume_trash
 from .ui_adapter import dismiss_first_run_gate
 
 BEFORE = 'Installed editor fixture.\nFind the qualification needle.\n'
@@ -189,17 +190,6 @@ def watch_exhaustion_recovery(binding: dict, root: Path) -> tuple[str, dict, dic
     }, streams
 
 
-def same_and_cross_volume_trash(binding: dict, root: Path) -> tuple[str, dict, dict]:
-    """Fail closed until the installed app's own trash action and secondary mount are driven.
-
-    Per Coordinator Decision 080, calling gio trash directly from the test harness
-    is a proxy and does not verify the installed application's trash behavior.
-    """
-    return 'unverified', {
-        'reason': 'installed-app-trash-action-and-secondary-mount-required',
-    }, {}
-
-
 def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
     """Verify the installed product persists and restores the opened project across restart."""
     from .profile_observer import project_for_owned_root
@@ -283,9 +273,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if case == 'watch-exhaustion-recovery':
         status, observations, streams = watch_exhaustion_recovery(binding, root)
         return retain(binding, capability, case, root, status, observations, streams)
-    if case == 'same-and-cross-volume-trash':
-        status, observations, streams = same_and_cross_volume_trash(binding, root)
-        return retain(binding, capability, case, root, status, observations, streams)
+    if (capability, case) == TRASH_CASE:
+        return execute_same_and_cross_volume_trash(binding, root)
     if case == 'restore-after-restart':
         status, observations, streams = restore_after_restart(binding, root)
         return retain(binding, capability, case, root, status, observations, streams)

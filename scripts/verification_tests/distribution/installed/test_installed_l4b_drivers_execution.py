@@ -205,11 +205,6 @@ class InstalledL4bDriversTests(unittest.TestCase):
                     patch.object(workspace, 'run', return_value=open_fail):
                 self.assertEqual(workspace.watch_exhaustion_recovery({}, root)[0], 'failed')
 
-            # same_and_cross_volume_trash: honest unverified without gio proxy
-            st_t, obs_t, _ = workspace.same_and_cross_volume_trash({}, root)
-            self.assertEqual(st_t, 'unverified')
-            self.assertEqual(obs_t['reason'], 'installed-app-trash-action-and-secondary-mount-required')
-
             # restore_after_restart: positive control (same durable project_id restored in store.db)
             proj = {'project_id': '11111111-1111-1111-1111-111111111111',
                     'root_id': '22222222-2222-2222-2222-222222222222'}
