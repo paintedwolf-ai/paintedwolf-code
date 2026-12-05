@@ -21,8 +21,11 @@ from .crash import detached_cleanup, host_execution_lifetime
 from .kernel import private_shared_memory, restricted_namespaces, helper_boundary
 from .process import run
 from .terminal import terminal_interaction
-from .browser import browser_sandbox
-from .browser_network import denied_local_services, allowed_local_server
+from .desktop_browser_gui import (
+    allowed_local_server_protected_gui,
+    browser_sandbox_protected_gui,
+    denied_local_services_protected_gui,
+)
 from .products import require_owned_guest
 from .records import CaseUnavailable, CaseFailed, retain
 from .security_boundary import filesystem_egress
@@ -204,9 +207,9 @@ def wrong_launcher_memory(binding: dict) -> tuple[str, dict, dict]:
         raise
 
 
-PROBES = {('browser', 'denied-local-services'): denied_local_services,
-          ('browser', 'allowed-local-server'): allowed_local_server,
-          ('browser', 'browser-sandbox-composition'): browser_sandbox,
+PROBES = {('browser', 'denied-local-services'): denied_local_services_protected_gui,
+          ('browser', 'allowed-local-server'): allowed_local_server_protected_gui,
+          ('browser', 'browser-sandbox-composition'): browser_sandbox_protected_gui,
           ('processes', 'terminal-interaction'): terminal_interaction,
           ('processes', 'host-execution-lifetime'): host_execution_lifetime,
           ('processes', 'background-cancel'): background_cancel,
