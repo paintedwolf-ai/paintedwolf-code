@@ -15,7 +15,7 @@ from .app_api import EngineAPI
 from .products import require_owned_guest
 from .records import CaseUnavailable, CaseFailed
 from ..campaign.environment import graphical_session
-from ..campaign.runtime import file_identity
+from ..campaign.runtime import SETUID_LAUNCHER, file_identity
 from scripts.harness.supervise import stop_stack
 
 LIMIT = 8 << 20
@@ -230,6 +230,38 @@ class InstalledApp:
         except (FileNotFoundError, ProcessLookupError):
             return False
 
+    def _verify_engine_lineage(self, engine: dict) -> None:
+        launcher_path = self.binding.get("launcher", {}).get("path")
+        if launcher_path != str(SETUID_LAUNCHER):
+            if engine["parent_pid"] != self.process.pid:
+                raise ValueError("installed engine is not the captured application's child")
+            return
+        root = Path(self.binding["install_root"])
+        try:
+            shell = process_identity(engine["parent_pid"])
+        except (FileNotFoundError, ProcessLookupError):
+            raise ValueError("installed engine is not the captured application's child") from None
+        expected_shell = self.binding["images"].get(str(root / "bin/painted-wolf-code"))
+        if (expected_shell is None
+                or engine_image(shell["pid"]) != (expected_shell["device"], expected_shell["inode"], expected_shell["bytes"])
+                or process_identity(shell["pid"]) != shell):
+            raise ValueError("installed engine parent differs from the selected final application image")
+        if shell["parent_pid"] == self.process.pid:
+            self.observations["shell_identity"] = shell
+            return
+        try:
+            guardian = process_identity(shell["parent_pid"])
+        except (FileNotFoundError, ProcessLookupError):
+            raise ValueError("installed engine is not the captured application's child") from None
+        expected_guardian = self.binding["images"].get(str(root / "bin/pw-launch-entry"))
+        if (guardian["parent_pid"] != self.process.pid
+                or expected_guardian is None
+                or engine_image(guardian["pid"]) != (expected_guardian["device"], expected_guardian["inode"], expected_guardian["bytes"])
+                or process_identity(guardian["pid"]) != guardian):
+            raise ValueError("installed engine is not the captured application's child")
+        self.observations["shell_identity"] = shell
+        self.observations["guardian_identity"] = guardian
+
     def _bind_engine(self, record: dict, config: Path) -> bool:
         pid, port = record.get("pid"), record.get("port")
         if type(pid) is not int or pid <= 1 or record.get("host") not in {"127.0.0.1", "localhost"}:
@@ -238,8 +270,7 @@ class InstalledApp:
             engine = process_identity(pid)
         except FileNotFoundError:
             return False
-        if engine["parent_pid"] != self.process.pid:
-            raise ValueError("installed engine is not the captured application's child")
+        self._verify_engine_lineage(engine)
         expected = self.binding["images"][str(Path(self.binding["install_root"]) / "bin/pw")]
         if engine_image(pid) != (expected["device"], expected["inode"], expected["bytes"]):
             raise ValueError("running engine differs from the selected final installed image")
