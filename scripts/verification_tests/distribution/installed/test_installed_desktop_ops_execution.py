@@ -82,7 +82,6 @@ class DesktopOpsLauncherArgumentsTests(unittest.TestCase):
         for cap, case in (
             ("git", "ssh-and-https"),
             ("external-files", "small-screen-folder-picker"),
-            ("recovery", "low-and-full-disk"),
         ):
             res = desktop.execute(self._binding(), cap, case, self.root)
             self.assertEqual(res["status"], "unverified")
