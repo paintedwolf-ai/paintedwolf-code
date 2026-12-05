@@ -24,10 +24,10 @@ function mountPlacement() {
     placement = createShellStagePlacement({
       shell, isPeerWindow: true, activeProjectId: () => shell.state.activeProjectId,
       readyChat: () => null, nav: () => "projects", stageAvailable: () => true,
-      windowNavUserCollapsed: () => false,
+      windowNavUserCollapsed: (() => false) as never,
       navigationIntent: { begin: () => ({ current: () => true }) } as never,
       ensureSearch: vi.fn(), startNewChat: startNewChat as never,
-      sidebarSections: () => ({ pinned: [], chats: [] }) as never,
+      sidebarSections: (() => ({ pinned: [], chats: [] })) as never,
       resumeConversation: vi.fn(async () => undefined), openStage: vi.fn(),
       suppressShellForFirstRun: () => false, chatReady: () => false,
     });
