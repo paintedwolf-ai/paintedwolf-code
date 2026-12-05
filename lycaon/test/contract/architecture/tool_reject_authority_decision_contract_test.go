@@ -157,7 +157,8 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		rejectinventory.MethodIdentity(toolcontract.CommandEffects(0), "Allows"),
 		readOnlyImplSurface.ValidateOperation(writeBound),
 	)
-	// ValidateBound & ValidateOperation: denied operation (code_rewrite on explore_readonly) -> COMMAND_OPERATION_NOT_ALLOWED.
+	// ValidateBound & ValidateOperation: denied operation (code_rewrite on
+	// explore_readonly) -> COMMAND_OPERATION_NOT_ALLOWED.
 	recordReject(
 		"validate_bound_operation_denied",
 		"COMMAND_OPERATION_NOT_ALLOWED",
