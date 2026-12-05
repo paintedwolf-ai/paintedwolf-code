@@ -162,7 +162,7 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
             def fake_install(family, install_root, uri, cert, catalog, version, package_path=None):
                 if "wrong-key" in str(catalog):
                     raise subprocess.CalledProcessError(100, ["apt-get"], stderr=b"NO_PUBKEY: GPG signature error")
-                if package_path is not None and b"tampered" in package_path.read_bytes():
+                if package_path is not None and package_path.read_bytes() != f"deb-{version}".encode():
                     raise subprocess.CalledProcessError(100, ["apt-get"], stderr=b"Hash Sum mismatch")
                 val = install_root / "usr/share" / package_distribution.PACKAGE / "value"
                 val.parent.mkdir(parents=True, exist_ok=True)
@@ -208,6 +208,31 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
             package_distribution.UNAVAILABLE_REFUSAL_TOKENS,
             "unavailable source refresh",
         )
+        self.assertTrue(matched["matched_refusal"])
+        size_refusal = package_distribution._require_pkgmgr_refusal(
+            lambda: (_ for _ in ()).throw(
+                subprocess.CalledProcessError(
+                    100,
+                    ["apt-get"],
+                    stderr=b"E: Failed to fetch https://127.0.0.1:38151/pkg.deb  File has unexpected size (1120 != 1112)",
+                ),
+            ),
+            package_distribution.TAMPER_REFUSAL_TOKENS,
+            "tampered package-manager install",
+        )
+        self.assertTrue(size_refusal["matched_refusal"])
+        with self.assertRaises(package_distribution.CaseFailed):
+            package_distribution._require_pkgmgr_refusal(
+                lambda: (_ for _ in ()).throw(
+                    subprocess.CalledProcessError(
+                        100,
+                        ["apt-get"],
+                        stderr=b"E: Failed to fetch https://127.0.0.1:38151/pkg.deb  Connection refused",
+                    ),
+                ),
+                package_distribution.TAMPER_REFUSAL_TOKENS,
+                "tampered package-manager install",
+            )
         self.assertTrue(matched["matched_refusal"])
 
     def test_pacman_client_hold_builds_matching_repo_config_and_keyring(self):
