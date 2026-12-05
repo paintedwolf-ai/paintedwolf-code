@@ -1613,7 +1613,8 @@ budgets for the whole selected matrix. Runner caps do not depend on timing data.
 | Maintainability tracking | `maintainability-issues.yml` | `maintainability-issues` | 1 |
 | Queue batching | `queue-batching.yml` | `queue-batching` | 1 |
 | Release rehearsals | release dry runs and replays, the weekly release-system live test, a dispatched release secrets check | one group per dry run or replay; `release-system-live-test`; none for the read-only secrets check | a dry run as a release; 1 otherwise |
-| Maintenance | dispatch-only Linux desktop environment and installed rehearsals, Linux candidate requests, dependency inventory, queue health, issue staleness, the issue sweep | `maintenance`, shared | 1 |
+| Linux installed rehearsals | `linux-installed-desktop-rehearsal.yml` | one group per architecture (`amd64`, `arm64`) | 2 (0): one `ubuntu-24.04` and one `ubuntu-24.04-arm` |
+| Maintenance | dispatch-only Linux desktop environment rehearsals, dependency inventory, queue health, issue staleness, the issue sweep | `maintenance`, shared | 1 |
 | Merge queue | CI of merge groups | one group at a time | 12 (2): the `integration` cap, including `native-macos` and `confinement-macos` when selected |
 | Ready pull requests | CI of pull requests | one run per pull request; a newer push cancels it | 6 per pull request beside the static job: the `fast` cap, with a two-hour execution ceiling |
 
