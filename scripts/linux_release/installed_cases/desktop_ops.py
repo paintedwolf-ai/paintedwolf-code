@@ -75,6 +75,12 @@ def _drive_launcher_arguments(binding: dict) -> tuple[dict, dict[str, bytes]]:
 
     if refusal.returncode == 0:
         raise CaseFailed("installed launcher accepted malformed --apply-update arguments with exit code 0")
+    if refusal.returncode != 1 or refusal.stdout != b"" or refusal.stderr != b"":
+        stderr_preview = refusal.stderr.decode("utf-8", errors="replace").strip()[:200]
+        raise CaseFailed(
+            f"installed launcher failed with unexpected exit/output instead of Den's malformed-argument refusal "
+            f"(rc={refusal.returncode}, stderr={stderr_preview!r})"
+        )
 
     # 2. Normal launch stimulus: empty arguments launch the interactive installed desktop cleanly.
     app = InstalledApp(binding, arguments=[])

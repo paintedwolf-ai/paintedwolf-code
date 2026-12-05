@@ -140,6 +140,27 @@ class DesktopOpsLauncherArgumentsTests(unittest.TestCase):
             self._read_execution("installation", "launcher-arguments")["observations"]["reason"],
         )
 
+    def test_negative_control_unrelated_crash_or_bootstrap_refusal_fails(self):
+        for label, proc in (
+            ("sigsegv", _completed(returncode=-11, stderr=b"Segmentation fault\n")),
+            ("missing-lib", _completed(returncode=127, stderr=b"error while loading shared libraries: libfoo.so\n")),
+            ("pw-launch-refusal", _completed(returncode=1, stderr=b"Painted Wolf Code: protected launch refused: bad state\n")),
+        ):
+            subroot = self.root / label
+            subroot.mkdir()
+            with patch.object(ops, "require_owned_guest"), \
+                    patch.object(ops, "file_identity", return_value={**self.file_id, "header": b"ELF"}), \
+                    patch.object(ops, "graphical_session", return_value={"id": "1", "Type": "x11", "Desktop": "GNOME", "Display": ":99"}), \
+                    patch.object(ops, "session_environment", return_value=self.env), \
+                    patch.object(ops.subprocess, "run", return_value=proc):
+                res = desktop.execute(self._binding(), "installation", "launcher-arguments", subroot)
+            self.assertEqual(res["status"], "failed", label)
+            self.assertIn(
+                "unexpected exit/output",
+                self._read_execution("installation", "launcher-arguments", subroot)["observations"]["reason"],
+                label,
+            )
+
     def test_missing_launcher_binding_fails_closed_to_unverified(self):
         binding = self._binding()
         binding.pop("launcher")
