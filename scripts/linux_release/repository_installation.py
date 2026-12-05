@@ -73,9 +73,9 @@ DPkg::Options {{ "--root={root}"; "--log={root}/dpkg.log"; }};
     command = ["sudo", "-n", "env", "APT_CONFIG=" + str(config), "apt-get", "--assume-yes",
                "--no-install-recommends"]
     try:
-        subprocess.run([*command, "update"], check=True)
+        subprocess.run([*command, "update"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         action = ["upgrade"] if (root / "usr/share" / package / "value").exists() else ["install", package]
-        subprocess.run([*command, *action], check=True)
+        subprocess.run([*command, *action], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     finally:
         restore_owner(root)
     value = subprocess.check_output(["dpkg-query", "--admindir=" + str(root / "var/lib/dpkg"),
@@ -116,7 +116,7 @@ metadata_expire=0
     command = ["sudo", "-n", "dnf", "--config", str(config), "--installroot", str(root),
                "--releasever=0", "--refresh", "--assumeyes", action, package]
     try:
-        subprocess.run(command, check=True)
+        subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     finally:
         restore_owner(root)
     value = subprocess.check_output(["sudo", "-n", "rpm", "--root", str(root), "-q", "--qf",

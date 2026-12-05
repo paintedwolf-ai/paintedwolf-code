@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 
 from ..native_repositories import assemble as assemble_native
-from ..openpgp import ephemeral, selection
+from ..openpgp import ephemeral, keyring, run as gpg_run, selection
 from ..pacman_publication import configuration as pacman_configuration, publish as publish_pacman
 from ..pacman_repository import assemble as assemble_pacman
 from ..pacman_validation import admit as admit_pacman
@@ -72,7 +72,8 @@ TAMPER_REFUSAL_TOKENS = (
 UNAVAILABLE_REFUSAL_TOKENS = (
     "failed to fetch", "could not connect", "connection refused", "cannot download",
     "unable to connect", "couldn't connect", "failed retrieving", "no such file",
-    "failed to synchronize", "error",
+    "failed to synchronize", "cannot prepare internal mirrorlist",
+    "cannot download repomd", "failed to download metadata",
 )
 
 
@@ -228,29 +229,35 @@ def _installed_payload(root: Path) -> str:
 
 def _pacman_client_hold(root: Path, channel: Path, catalog: Path) -> bool:
     """Exercise a real client-side pacman IgnorePkg hold against an isolated pacman root."""
-    _, public = selection(catalog, True)
+    selected, public = selection(catalog, True)
     conf = root / "pacman-hold.conf"
-    dbpath = root / "var/lib/pacman"
-    gpgdir = root / "etc/pacman.d/gnupg"
-    cachedir = root / "var/cache/pacman/pkg"
-    for directory in (dbpath, gpgdir, cachedir):
+    dbpath = root / "db"
+    cachedir = root / "cache"
+    hookdir = root / "hooks"
+    for directory in (dbpath, cachedir, hookdir):
         directory.mkdir(parents=True, exist_ok=True)
     conf.write_text(
-        f"[options]\nArchitecture = auto\nRootDir = {root}\nDBPath = {dbpath}\n"
-        f"CacheDir = {cachedir}\nGPGDir = {gpgdir}\nSigLevel = Required DatabaseRequired\n"
-        f"IgnorePkg = {PACKAGE}\n"
-        f"[paintedwolf-preview]\nServer = {channel.as_uri()}\n",
+        f"[options]\nArchitecture = {platform.machine()}\n"
+        f"SigLevel = Required DatabaseRequired\nLocalFileSigLevel = Required\n"
+        f"IgnorePkg = {PACKAGE}\n\n"
+        f"[painted-wolf-code-preview]\nServer = {channel.as_uri()}\n",
         encoding="utf-8",
     )
-    try:
-        subprocess.run(
-            ["sudo", "-n", "pacman", "--config", str(conf), "--root", str(root),
-             "--dbpath", str(dbpath), "--cachedir", str(cachedir), "--gpgdir", str(gpgdir),
-             "--sync", "--refresh", "--sysupgrade", "--noconfirm"],
-            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-    finally:
-        restore_owner(root)
+    with keyring(public, selected["fingerprint"]) as home:
+        gpg_run(["gpg", "--batch", "--import-ownertrust"], home,
+                (selected["fingerprint"] + ":6:\n").encode())
+        gpg_run(["gpg", "--batch", "--check-trustdb"], home)
+        try:
+            subprocess.run(
+                ["sudo", "-n", "pacman", "--config", str(conf), "--root", str(root),
+                 "--dbpath", str(dbpath), "--cachedir", str(cachedir),
+                 "--hookdir", str(hookdir), "--gpgdir", str(home),
+                 "--logfile", str(root / "pacman-hold.log"),
+                 "-Syu", "--noconfirm"],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+        finally:
+            restore_owner(root)
     return _installed_payload(root) == "0.0.1"
 
 
@@ -487,15 +494,12 @@ def _case_source_and_channel_identity(family: str, work: Path) -> dict:
         )
     if ORIGIN_PLACEHOLDER not in config_text or "preview" not in config_text:
         raise CaseFailed("rendered repository configuration omitted origin or channel identity")
-    return {
-        "installation": family,
-        "scope": "repository-and-setup-source-channel-identity",
-        "channel": "preview",
-        "fingerprint": entry["fingerprint"],
-        "wrong_channel_refusal": wrong_channel_reason,
-        "wrong_origin_refusal": wrong_origin_reason,
-        "wrong_fingerprint_refusal": wrong_fp_reason,
-    }
+    # Repository and setup identity checks passed (fail-closed above), but the installed
+    # Painted Wolf Code app's linux_install.rs source/channel identity reporting is not yet wired.
+    raise CaseUnavailable(
+        "installed-app-source-channel-identity-observation-not-yet-wired "
+        f"(repository/setup identity verified for {family} preview, fingerprint={entry['fingerprint']})",
+    )
 
 
 def _case_holds_stale_and_unavailable_source(family: str, work: Path) -> dict:
@@ -546,10 +550,18 @@ def _case_holds_stale_and_unavailable_source(family: str, work: Path) -> dict:
             finally:
                 restore_owner(root)
         elif family == "rpm":
+            base_conf = (root / "dnf.conf").read_text(encoding="utf-8")
+            hold_conf = root / "dnf-hold.conf"
+            if "[main]\n" not in base_conf:
+                raise CaseFailed("isolated dnf.conf missing [main] section for configured hold")
+            hold_conf.write_text(
+                base_conf.replace("[main]\n", f"[main]\nexcludepkgs={PACKAGE}\n", 1),
+                encoding="utf-8",
+            )
             try:
-                subprocess.run(["sudo", "-n", "dnf", "--config", str(root / "dnf.conf"),
+                subprocess.run(["sudo", "-n", "dnf", "--config", str(hold_conf),
                                 "--installroot", str(root), "--releasever=0", "--refresh",
-                                "--exclude=" + PACKAGE, "--assumeyes", "upgrade"],
+                                "--assumeyes", "upgrade"],
                                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             finally:
                 restore_owner(root)
