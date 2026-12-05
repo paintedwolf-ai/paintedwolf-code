@@ -33,6 +33,9 @@ _ONBOARDING_PRIORITY_LABELS = (
     "Get started",
 )
 _OPEN_FOLDER_LABELS = ("Open a folder\u2026", "Open a folder...", "Open folder")
+_HOME_NAV_LABELS = ("Painted Wolf Code", "All projects")
+_PROJECT_SWITCHER_PREFIX = "Switch project"
+_MANAGE_ALL_PROJECTS_LABELS = ("Manage all projects\u2026", "Manage all projects...")
 _PORTAL_CANCEL_LABELS = ("Cancel", "_Cancel")
 _PARENT_WINDOW_RE = re.compile(r'string "(x11:[0-9a-fA-F]+|wayland:[0-9a-fA-F]+)"')
 
@@ -178,6 +181,53 @@ def _dismiss_onboarding(ui: DesktopUI) -> list[str]:
     return clicked
 
 
+def _visible_push_buttons(ui: DesktopUI) -> list[tuple[str, object]]:
+    """Return visible push-button (name, node) pairs in a single non-blocking pass."""
+    btn_role = ui.api.ROLE_PUSH_BUTTON
+    buttons: list[tuple[str, object]] = []
+    seen: set[str] = set()
+    deadline = time.monotonic() + 2.0
+    for _identity, window in ui.windows(deadline):
+        for node in ui.descendants(window, deadline):
+            if node.getRole() == btn_role and ui.visible(node):
+                name = (getattr(node, "name", "") or "").strip()
+                if name and name not in seen:
+                    seen.add(name)
+                    buttons.append((name, node))
+    return buttons
+
+
+def _navigate_to_home_for_open_folder(ui: DesktopUI) -> list[str]:
+    """Navigate back to HomeView when the app opened into an existing focused project."""
+    btn_role = ui.api.ROLE_PUSH_BUTTON
+    if _find_visible_control(ui, {btn_role}, _OPEN_FOLDER_LABELS) is not None:
+        return []
+    actions: list[str] = []
+    # Path 1: Direct Home / brand-identity or All projects navigation button.
+    nav_hit = _find_visible_control(ui, {btn_role}, _HOME_NAV_LABELS)
+    if nav_hit is not None:
+        lbl, _node = nav_hit
+        ui.click(lbl)
+        actions.append(lbl)
+        time.sleep(0.4)
+        if _find_visible_control(ui, {btn_role}, _OPEN_FOLDER_LABELS) is not None:
+            return actions
+    # Path 2: Focused project switcher ("Switch project — <name>") -> "Manage all projects…".
+    for name, _node in _visible_push_buttons(ui):
+        if name.startswith(_PROJECT_SWITCHER_PREFIX):
+            ui.click(name)
+            actions.append(name)
+            time.sleep(0.4)
+            manage_hit = _find_visible_control(ui, {btn_role}, _MANAGE_ALL_PROJECTS_LABELS)
+            if manage_hit is not None:
+                mlbl, _mnode = manage_hit
+                ui.click(mlbl)
+                actions.append(mlbl)
+                time.sleep(0.4)
+            break
+    return actions
+
+
 def _click_open_folder(ui: DesktopUI) -> str:
     btn_role = ui.api.ROLE_PUSH_BUTTON
     deadline = time.monotonic() + 5.0
@@ -190,7 +240,9 @@ def _click_open_folder(ui: DesktopUI) -> str:
         if time.monotonic() >= deadline:
             break
         time.sleep(0.2)
-    raise CaseFailed("installed app did not expose an actionable 'Open a folder\u2026' button via AT-SPI")
+    failure = CaseFailed("installed app did not expose an actionable 'Open a folder\u2026' button via AT-SPI")
+    failure.observations = {"visible_push_buttons": [name for name, _ in _visible_push_buttons(ui)[:20]]}
+    raise failure
 
 
 def _dismiss_portal_dialog(env: dict[str, str]) -> bool:
@@ -283,6 +335,7 @@ def execute_small_screen_folder_picker(binding: dict, root: Path) -> dict:
 
             with _DbusPortalMonitor(env) as monitor, DesktopUI(app) as ui:
                 observations["onboarding_dismissed"] = _dismiss_onboarding(ui)
+                observations["home_navigation"] = _navigate_to_home_for_open_folder(ui)
                 observations["open_button_clicked"] = _click_open_folder(ui)
 
                 calls: list[dict] = []
@@ -359,6 +412,7 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
 
             with _DbusPortalMonitor(env) as monitor, DesktopUI(app) as ui:
                 observations["onboarding_dismissed"] = _dismiss_onboarding(ui)
+                observations["home_navigation"] = _navigate_to_home_for_open_folder(ui)
 
                 # Step 1: Open -> Cancel (response=1) -> verify alive & focused
                 _click_open_folder(ui)
