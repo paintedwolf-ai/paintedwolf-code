@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"context"
 	"errors"
 	"net"
 	"path/filepath"
@@ -152,7 +153,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execMismatchCtx.Identity.ToolCallID = "call-1"
 	execMismatchCtx.Invocation.ID = "inv-1"
 	execMismatchCtx.StampExecutionApproval(map[string]any{"command": "echo old"}, hitl.ProposedAction{
-		Execution: hitl.ProposedExecution{ExecutionBoundaryDigest: "stale-boundary-digest"},
+		Execution: hitl.ActionExecution{ExecutionBoundaryDigest: "stale-boundary-digest"},
 	})
 	execMismatchCtx.Effects.CanonicalArgs = map[string]any{"command": "echo new"}
 	_, rej = tools.ConfineRequestForSpawn(t.Context(), execMismatchCtx, nil)
@@ -162,13 +163,12 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 
 	// 5. internal/coordinator/loopwake/wait_authority.go (all 2 sites: lines 47, 62 via RegisterWaitTool).
 	waitReg := tools.NewDefaultRegistry()
-	contractcheck.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(waitReg, nil, loopwake.WaitToolDeps{}))
-	waitHandler, ok := waitReg.Get("wait")
-	if !ok {
-		t.Fatal("wait tool missing after RegisterWaitTool")
-	}
-	_, portWaitErr := waitHandler(t.Context(), map[string]any{
-		"conditions": []any{map[string]any{"kind": "port_ready", "port": 8080}},
+	waitLoop := loopwake.NewLoopEngine()
+	contractcheck.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(waitReg, waitLoop.Subscriptions, loopwake.WaitToolDeps{
+		WorkerKnown: func(context.Context, string, string) bool { return false },
+	}))
+	_, portWaitErr := waitReg.Run(t.Context(), "wait", map[string]any{
+		"conditions": []any{map[string]any{"kind": "port_ready", "host": "localhost", "port": 8080}},
 	}, tools.ToolContext{})
 	var portWaitRej *toolrejection.ToolReject
 	if !errors.As(portWaitErr, &portWaitRej) {
@@ -178,7 +178,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
 		isolation.CodeTryLoopbackConnect, portWaitRej)
 
-	_, httpWaitErr := waitHandler(t.Context(), map[string]any{
+	_, httpWaitErr := waitReg.Run(t.Context(), "wait", map[string]any{
 		"conditions": []any{map[string]any{"kind": "http_ready", "url": "http://127.0.0.1:8080/health"}},
 	}, tools.ToolContext{})
 	var httpWaitRej *toolrejection.ToolReject
