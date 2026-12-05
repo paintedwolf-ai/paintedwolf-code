@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import subprocess
 import time
@@ -22,6 +23,7 @@ PORTAL_FILE_CASES = frozenset({
     ("external-files", "portal-cancel-denial-and-loss"),
 })
 
+_LAYOUT_CHOICE_LABEL = "Files and chat"
 _ONBOARDING_PRIORITY_LABELS = (
     "Skip",
     "Skip for now",
@@ -52,9 +54,9 @@ def _parse_open_file_calls(dbus_log: str) -> list[dict]:
     return calls
 
 
-def _has_portal_cancel_response(dbus_log: str) -> bool:
-    """Detect org.freedesktop.portal.Request.Response with uint32 1 (cancelled)."""
-    return bool(re.search(r"member=Response[\s\S]{0,600}uint32 1\b", dbus_log))
+def _count_portal_cancel_responses(dbus_log: str) -> int:
+    """Count org.freedesktop.portal.Request.Response signals with uint32 1 (cancelled)."""
+    return len(re.findall(r"member=Response[\s\S]{0,600}uint32 1\b", dbus_log))
 
 
 def _check_portal_available(env: dict[str, str]) -> None:
@@ -75,8 +77,9 @@ def _check_portal_available(env: dict[str, str]) -> None:
             timeout=5,
             check=False,
         )
-        if res.returncode != 0:
-            raise CaseUnavailable("session-dbus-portal-check-failed")
+        stdout = (res.stdout or b"").decode("utf-8", "replace").lower()
+        if res.returncode != 0 or "true" not in stdout:
+            raise CaseUnavailable("xdg-desktop-portal-unavailable")
 
 
 class _DbusPortalMonitor:
@@ -115,8 +118,6 @@ class _DbusPortalMonitor:
     def snapshot(self) -> str:
         if self.proc is not None and self.proc.stdout is not None:
             # Non-blocking drain of currently buffered output
-            import select
-
             while select.select([self.proc.stdout], [], [], 0.05)[0]:
                 chunk = os.read(self.proc.stdout.fileno(), 65536)
                 if not chunk:
@@ -125,41 +126,71 @@ class _DbusPortalMonitor:
         return self._buf
 
 
+def _find_visible_control(ui: DesktopUI, roles: set[int], labels: tuple[str, ...]) -> tuple[str, object] | None:
+    """Single-pass non-blocking scan over the installed app's visible AT-SPI controls."""
+    wanted = set(labels)
+    found: dict[str, object] = {}
+    deadline = time.monotonic() + 2.0
+    for _identity, window in ui.windows(deadline):
+        for node in ui.descendants(window, deadline):
+            if node.getRole() in roles and ui.visible(node) and node.name in wanted:
+                found.setdefault(node.name, node)
+    for label in labels:
+        if label in found:
+            return label, found[label]
+    return None
+
+
 def _dismiss_onboarding(ui: DesktopUI) -> list[str]:
+    """Step through first-run onboarding (including 'Files and chat' layout radio)."""
     clicked: list[str] = []
-    btn_role = int(ui.api.ROLE_PUSH_BUTTON)
+    btn_role = ui.api.ROLE_PUSH_BUTTON
+    radio_role = getattr(ui.api, "ROLE_RADIO_BUTTON", None)
+    layout_roles = {r for r in (radio_role, btn_role) if r is not None}
+    layout_selected = False
+
     for _ in range(6):
-        # Stop if Open a folder button is already visible
-        for open_lbl in _OPEN_FOLDER_LABELS:
-            try:
-                ui.find(btn_role, open_lbl, timeout=0.5)
-                return clicked
-            except CaseUnavailable:
-                pass
+        if _find_visible_control(ui, {btn_role}, _OPEN_FOLDER_LABELS) is not None:
+            return clicked
+
         progressed = False
-        for lbl in _ONBOARDING_PRIORITY_LABELS:
-            try:
-                ui.click(btn_role, lbl)
-                clicked.append(lbl)
-                progressed = True
-                time.sleep(0.5)
-                break
-            except CaseUnavailable:
-                continue
+        if not layout_selected:
+            layout_hit = _find_visible_control(ui, layout_roles, (_LAYOUT_CHOICE_LABEL,))
+            if layout_hit is not None:
+                _lbl, node = layout_hit
+                action = node.queryAction()
+                if action.nActions >= 1 and action.doAction(0) is True:
+                    clicked.append(_LAYOUT_CHOICE_LABEL)
+                    layout_selected = True
+                    progressed = True
+                    time.sleep(0.2)
+
+        btn_hit = _find_visible_control(ui, {btn_role}, _ONBOARDING_PRIORITY_LABELS)
+        if btn_hit is not None:
+            lbl, _node = btn_hit
+            ui.click(lbl)
+            clicked.append(lbl)
+            progressed = True
+            time.sleep(0.5)
+
         if not progressed:
             break
     return clicked
 
 
 def _click_open_folder(ui: DesktopUI) -> str:
-    btn_role = int(ui.api.ROLE_PUSH_BUTTON)
-    for lbl in _OPEN_FOLDER_LABELS:
-        try:
-            ui.click(btn_role, lbl)
+    btn_role = ui.api.ROLE_PUSH_BUTTON
+    deadline = time.monotonic() + 5.0
+    while True:
+        hit = _find_visible_control(ui, {btn_role}, _OPEN_FOLDER_LABELS)
+        if hit is not None:
+            lbl, _node = hit
+            ui.click(lbl)
             return lbl
-        except CaseUnavailable:
-            continue
-    raise CaseFailed("installed app did not expose an actionable 'Open a folder…' button via AT-SPI")
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
+    raise CaseFailed("installed app did not expose an actionable 'Open a folder\u2026' button via AT-SPI")
 
 
 def _dismiss_portal_dialog(env: dict[str, str]) -> bool:
@@ -192,7 +223,13 @@ def _dismiss_portal_dialog(env: dict[str, str]) -> bool:
     except Exception:
         pass
     if shutil.which("xdotool") and env.get("DISPLAY"):
-        res = subprocess.run(["xdotool", "key", "Escape"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        res = subprocess.run(
+            ["xdotool", "key", "Escape"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
         return res.returncode == 0
     return False
 
@@ -209,6 +246,15 @@ def _verify_app_alive_and_focused(app: InstalledApp) -> dict:
     return {"health": health["status"], "interactive_window": window}
 
 
+def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
+    """Verify small-screen viewport constraint and folder selection returned-path contract.
+
+    Implemented as a separate hook so live sessions can constrain display geometry and
+    select a real fixture folder while keeping the case honestly unverified until wired.
+    """
+    raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+
+
 def _verify_portal_loss_fail_closed(binding: dict) -> dict:
     """Verify clicking Open a folder without org.freedesktop.portal.Desktop fails closed without SIGABRT.
 
@@ -219,8 +265,13 @@ def _verify_portal_loss_fail_closed(binding: dict) -> dict:
 
 
 def execute_small_screen_folder_picker(binding: dict, root: Path) -> dict:
-    """Verify real portal FileChooser.OpenFile invocation, cancel/dismiss, and focus restore."""
-    observations: dict = {}
+    """Verify portal FileChooser.OpenFile, dismiss, focus restore, and small-screen folder selection."""
+    observations: dict = {
+        "sub_assertions": {
+            "portal_open_file_and_cancel": "not_run",
+            "small_screen_geometry_and_folder_return": "not_run",
+        }
+    }
     app = InstalledApp(binding)
     status = "failed"
     try:
@@ -243,17 +294,33 @@ def execute_small_screen_folder_picker(binding: dict, root: Path) -> dict:
                     time.sleep(0.2)
                 observations["portal_open_file_calls"] = calls
                 if not calls:
-                    raise CaseFailed("clicking 'Open a folder…' emitted zero org.freedesktop.portal.FileChooser.OpenFile calls")
+                    raise CaseFailed("clicking 'Open a folder\u2026' emitted zero org.freedesktop.portal.FileChooser.OpenFile calls")
 
                 first = calls[0]
                 if not first["directory"] or not first["modal"] or not first["parent_window"]:
                     raise CaseFailed(f"portal OpenFile call omitted required directory/modal/parent_window fields: {first}")
 
-                observations["portal_dismissed"] = _dismiss_portal_dialog(env)
+                dismissed = _dismiss_portal_dialog(env)
+                observations["portal_dismissed"] = dismissed
+                if not dismissed:
+                    raise CaseFailed("failed to dismiss active xdg-desktop-portal file chooser dialog")
                 time.sleep(0.5)
                 observations["after_close"] = _verify_app_alive_and_focused(app)
+                observations["sub_assertions"]["portal_open_file_and_cancel"] = "passed"
 
-        status = "passed"
+        # Small-screen viewport + returned-path check (never credit partial pass as passed!)
+        try:
+            small_screen = _verify_small_screen_geometry_and_folder_return(binding)
+            observations["small_screen_folder_return"] = small_screen
+            if not small_screen.get("small_screen_constrained") or not small_screen.get("returned_folder_path"):
+                observations["sub_assertions"]["small_screen_geometry_and_folder_return"] = "failed"
+                raise CaseFailed(f"installed app failed small-screen folder return contract: {small_screen}")
+            observations["sub_assertions"]["small_screen_geometry_and_folder_return"] = "passed"
+            status = "passed"
+        except CaseUnavailable as error:
+            observations["sub_assertions"]["small_screen_geometry_and_folder_return"] = f"unverified: {error}"
+            observations["reason"] = str(error)
+            status = "unverified"
     except CaseUnavailable as error:
         observations["error_type"], observations["reason"] = type(error).__name__, str(error)
         observations["failure_observations"] = getattr(error, "observations", {})
@@ -266,7 +333,7 @@ def execute_small_screen_folder_picker(binding: dict, root: Path) -> dict:
         app.stop()
         observations["desktop"] = app.observations
 
-    if status != "failed" and (not app.observations.get("capture_complete") or app.observations.get("output_limit")):
+    if status == "passed" and (not app.observations.get("capture_complete") or app.observations.get("output_limit")):
         status = "failed"
         observations["reason"] = "installed-app-capture-incomplete-or-output-limit"
 
@@ -303,17 +370,18 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
                         break
                     time.sleep(0.2)
                 if len(calls_1) < 1:
-                    raise CaseFailed("first 'Open a folder…' click emitted no portal OpenFile call")
+                    raise CaseFailed("first 'Open a folder\u2026' click emitted no portal OpenFile call")
 
-                _dismiss_portal_dialog(env)
+                if not _dismiss_portal_dialog(env):
+                    raise CaseFailed("failed to dismiss first xdg-desktop-portal dialog")
                 time.sleep(0.5)
-                log_after_cancel = monitor.snapshot()
-                observations["cancel_response_observed"] = _has_portal_cancel_response(log_after_cancel)
-                if not observations["cancel_response_observed"]:
+                cancel_count_1 = _count_portal_cancel_responses(monitor.snapshot())
+                observations["cancel_response_observed"] = cancel_count_1 >= 1
+                if cancel_count_1 < 1:
                     raise CaseFailed("portal cancel did not emit org.freedesktop.portal.Request.Response uint32 1")
                 observations["after_first_cancel"] = _verify_app_alive_and_focused(app)
 
-                # Step 2: Reopen -> verify second portal OpenFile call succeeds -> cancel -> alive
+                # Step 2: Reopen -> verify second portal OpenFile call succeeds -> cancel (response=1) -> alive
                 _click_open_folder(ui)
                 calls_2: list[dict] = []
                 deadline = time.monotonic() + 8.0
@@ -324,10 +392,15 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
                     time.sleep(0.2)
                 observations["portal_open_file_call_count"] = len(calls_2)
                 if len(calls_2) < 2:
-                    raise CaseFailed("reopening 'Open a folder…' after cancel did not emit a second portal OpenFile call")
+                    raise CaseFailed("reopening 'Open a folder\u2026' after cancel did not emit a second portal OpenFile call")
 
-                _dismiss_portal_dialog(env)
+                if not _dismiss_portal_dialog(env):
+                    raise CaseFailed("failed to dismiss second xdg-desktop-portal dialog")
                 time.sleep(0.5)
+                cancel_count_2 = _count_portal_cancel_responses(monitor.snapshot())
+                observations["second_cancel_response_observed"] = cancel_count_2 >= 2
+                if cancel_count_2 < 2:
+                    raise CaseFailed("second portal cancel did not emit org.freedesktop.portal.Request.Response uint32 1")
                 observations["after_second_cancel"] = _verify_app_alive_and_focused(app)
                 observations["sub_assertions"]["cancel_and_reopen"] = "passed"
 
@@ -356,7 +429,7 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
         app.stop()
         observations["desktop"] = app.observations
 
-    if status != "failed" and (not app.observations.get("capture_complete") or app.observations.get("output_limit")):
+    if status == "passed" and (not app.observations.get("capture_complete") or app.observations.get("output_limit")):
         status = "failed"
         observations["reason"] = "installed-app-capture-incomplete-or-output-limit"
 
