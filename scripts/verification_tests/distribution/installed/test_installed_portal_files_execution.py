@@ -516,3 +516,88 @@ class PortalFileDriverTests(unittest.TestCase):
                     out = desktop.execute(BINDING, capability, case, Path(tmp))
                 self.assertEqual(out, sentinel)
                 mocked.assert_called_once()
+
+    def test_navigate_to_home_from_focused_project_via_brand_or_switcher(self):
+        # Path 1: Brand button ("Painted Wolf Code") returns to HomeView exposing "Open a folder…".
+        state = {"view": "project"}
+
+        class _FocusedUI:
+            api = SimpleNamespace(ROLE_PUSH_BUTTON=1, ROLE_RADIO_BUTTON=2)
+
+            def windows(self, _deadline=None):
+                if state["view"] == "project":
+                    btns = [_FakeNode(1, "Painted Wolf Code"), _FakeNode(1, "Switch project \u2014 alpha")]
+                else:
+                    btns = [_FakeNode(1, "Open a folder\u2026")]
+                return [(None, _FakeNode(0, "win", children=btns))]
+
+            def descendants(self, win, _deadline=None):
+                return list(win._children)
+
+            def visible(self, node):
+                return node._visible
+
+            def click(self, label):
+                if label == "Painted Wolf Code":
+                    state["view"] = "home"
+
+        with mock.patch.object(desktop_portal_files.time, "sleep", return_value=None):
+            actions = desktop_portal_files._navigate_to_home_for_open_folder(_FocusedUI())
+            self.assertEqual(actions, ["Painted Wolf Code"])
+            self.assertEqual(desktop_portal_files._click_open_folder(_FocusedUI()), "Open a folder\u2026")
+
+        # Path 2: Project switcher ("Switch project — alpha") -> "Manage all projects…" -> HomeView.
+        switcher_state = {"view": "project"}
+
+        class _SwitcherUI:
+            api = SimpleNamespace(ROLE_PUSH_BUTTON=1, ROLE_RADIO_BUTTON=2)
+
+            def windows(self, _deadline=None):
+                if switcher_state["view"] == "project":
+                    btns = [_FakeNode(1, "Switch project \u2014 alpha")]
+                elif switcher_state["view"] == "launcher":
+                    btns = [_FakeNode(1, "Manage all projects\u2026")]
+                else:
+                    btns = [_FakeNode(1, "Open a folder\u2026")]
+                return [(None, _FakeNode(0, "win", children=btns))]
+
+            def descendants(self, win, _deadline=None):
+                return list(win._children)
+
+            def visible(self, node):
+                return node._visible
+
+            def click(self, label):
+                if label == "Switch project \u2014 alpha":
+                    switcher_state["view"] = "launcher"
+                elif label == "Manage all projects\u2026":
+                    switcher_state["view"] = "home"
+
+        with mock.patch.object(desktop_portal_files.time, "sleep", return_value=None):
+            actions = desktop_portal_files._navigate_to_home_for_open_folder(_SwitcherUI())
+            self.assertEqual(actions, ["Switch project \u2014 alpha", "Manage all projects\u2026"])
+            self.assertEqual(desktop_portal_files._click_open_folder(_SwitcherUI()), "Open a folder\u2026")
+
+        # Negative control: missing "Open a folder…" after navigation fails closed with visible buttons.
+        class _BrokenUI:
+            api = SimpleNamespace(ROLE_PUSH_BUTTON=1, ROLE_RADIO_BUTTON=2)
+
+            def windows(self, _deadline=None):
+                return [(None, _FakeNode(0, "win", children=[_FakeNode(1, "Settings")]))]
+
+            def descendants(self, win, _deadline=None):
+                return list(win._children)
+
+            def visible(self, node):
+                return True
+
+            def click(self, _label):
+                pass
+
+        with (
+            mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
+            mock.patch.object(desktop_portal_files.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 10.0, 10.0, 10.0]),
+        ):
+            with self.assertRaises(CaseFailed) as ctx:
+                desktop_portal_files._click_open_folder(_BrokenUI())
+            self.assertEqual(ctx.exception.observations, {"visible_push_buttons": ["Settings"]})
