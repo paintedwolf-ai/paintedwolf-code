@@ -242,7 +242,7 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 				[]string{"Watch observations (receipt deliv-rev01):", "watch-1 [process/matched]:", "compacted: 3 earlier matches", "decision_status:"},
 				nil,
 			); err != nil {
-				t.Fatal(err)
+				t.Fatalf("validate watch delivery surface (%s): %v", tc.name, err)
 			}
 		})
 	}
@@ -327,7 +327,7 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 				s, "rev02/completion-cue/"+code+"/"+string(st.Posture), content, auth, st.SessionMode, st.Posture, false,
 				nil, nil,
 			); err != nil {
-				t.Fatal(err)
+				t.Fatalf("validate completion cue surface (%s/%s): %v", code, st.Posture, err)
 			}
 		}
 	}
@@ -356,7 +356,7 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 			s, "rev02/closeout-blocked/"+tc.name, tc.text, auth, coordBuild.SessionMode, coordBuild.Posture, false,
 			tc.want, nil,
 		); err != nil {
-			t.Fatal(err)
+			t.Fatalf("validate closeout-blocked surface (%s): %v", tc.name, err)
 		}
 	}
 
@@ -379,7 +379,7 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 		s, "rev02/settled-progress-recovery", string(recoveryJSON), auth, coordBuild.SessionMode, coordBuild.Posture, false,
 		[]string{`"settled_progress_row":"row-1"`, `"recorded_task":`, `"user_requested_check":`}, nil,
 	); err != nil {
-		t.Fatal(err)
+		t.Fatalf("validate settled-progress recovery surface: %v", err)
 	}
 }
 
@@ -539,7 +539,7 @@ func TestReviewSurfaceProgramFeedbackRenderREV03(t *testing.T) {
 		[]string{"COMMAND_LIMIT_EXCEEDED"},
 		[]string{secretVal, "should_be_stripped"},
 	); err != nil {
-		t.Fatal(err)
+		t.Fatalf("validate program-refusal surface: %v", err)
 	}
 
 	// Verify RenderProgramFailure fails closed when given nil prepared state.
@@ -626,7 +626,7 @@ func TestReviewSurfaceSynthesisEvidenceDigestREV04(t *testing.T) {
 				},
 				nil,
 			); err != nil {
-				t.Fatal(err)
+				t.Fatalf("validate synthesis evidence digest surface (%s): %v", tc.name, err)
 			}
 		})
 	}
