@@ -79,26 +79,12 @@ async function startReleaseGate() {
   });
   const port = (server.address() as AddressInfo).port;
 
-  const waitForGuest = async (timeoutMs: number) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        gateReached,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs}ms waiting for Python guest to reach loopback gate`)), timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  };
-
   const close = async () => {
     release();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   };
 
-  return { port, gateReached, waitForGuest, release, close };
+  return { port, gateReached, release, close };
 }
 
 webE2e("A12: single registered python call stays visible with one row across quiet, verbose, running, settled, and fresh views", async ({ browser, page, request }, testInfo) => {
@@ -160,7 +146,7 @@ webE2e("A12: single registered python call stays visible with one row across qui
     ]);
     if (gateOrApproval === "approval") {
       await approvalCard.getByTestId("approval-approve-primary").click();
-      await gate.waitForGuest(30_000);
+      await gate.gateReached;
     }
 
     // 1. Running state in quiet view: deterministic while guest is held at the loopback gate.
