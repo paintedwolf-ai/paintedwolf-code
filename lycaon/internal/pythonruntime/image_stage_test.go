@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -53,6 +54,21 @@ func TestEmbeddedBundledManifestPinsImageAndEngine(t *testing.T) {
 	}
 	if m.Image.BytecodeInvalidationMode != "checked-hash" || m.Image.PycCount <= 0 {
 		t.Fatalf("unexpected bundled image bytecode spec: %+v", m.Image)
+	}
+	if m.Selection == nil || m.Selection.Tag != "pw-cpython-wasi-engine-v0.6.0" {
+		t.Fatalf("expected v0.6.0 engine selection, got %+v", m.Selection)
+	}
+	const releasePrefix = "https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/"
+	for _, art := range m.Engine.Artifacts {
+		wantURL := releasePrefix + m.Selection.Tag + "/" + art.ArchiveName
+		if art.URL != wantURL {
+			t.Errorf("engine artifact %s/%s url=%q want %q", art.GOOS, art.GOARCH, art.URL, wantURL)
+		}
+	}
+	idSuffix := strings.TrimPrefix(m.Image.ImageID, "pp-cpython-3.12.0-wasi-")
+	wantImgURL := releasePrefix + "pw-cpython-wasi-image-" + idSuffix + "/" + m.Image.ArchiveName
+	if m.Image.URL != wantImgURL {
+		t.Errorf("image url=%q want %q", m.Image.URL, wantImgURL)
 	}
 }
 
@@ -201,7 +217,25 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 		t.Fatalf("VerifyStagedImageArtifact failed: %v", err)
 	}
 
-	// Tampering staged image-manifest.json must fail VerifyStagedImageArtifact.
+	// Tampering staged package data must fail VerifyStagedImageArtifact.
+	if err := os.WriteFile(filepath.Join(stagedDir, "packages", "mod.py"), []byte("X = 2 # corrupted\n"), 0o644); err != nil {
+		testutil.FailErr(t, "corrupt package data", err)
+	}
+	if _, err := VerifyStagedImageArtifact(m, stageRoot); err == nil {
+		t.Fatal("expected VerifyStagedImageArtifact to fail on corrupted package data in packages/")
+	}
+	if err := os.WriteFile(filepath.Join(stagedDir, "packages", "mod.py"), pkgBytes, 0o644); err != nil {
+		testutil.FailErr(t, "restore package data", err)
+	}
+
+	// Wrong engine identity (mismatched metered_wasm_sha256) must fail closed.
+	mWrongEngine := *m
+	mWrongEngine.Engine.MeteredWasmSHA256 = strings.Repeat("f", 64)
+	if _, err := VerifyStagedImageArtifact(&mWrongEngine, stageRoot); err == nil {
+		t.Fatal("expected VerifyStagedImageArtifact to fail closed for wrong engine identity")
+	}
+
+	// Extra stale file in packages/ must fail VerifyStagedImageArtifact.
 	if err := os.WriteFile(filepath.Join(stagedDir, "packages", "extra-stale.py"), []byte("bad"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}

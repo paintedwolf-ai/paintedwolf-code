@@ -32,8 +32,8 @@ from image_assets import (
     write_third_party_notices,
 )
 
-PINNED_CPYTHON_WASM_SHA256 = "fd955c1b91ef90a070564314f9bc6c98443bc731c462191ebca2e5a1ec317c8c"
-PINNED_METERED_WASM_SHA256 = "22d6ad6719bd89707465bcf066b02b411d53ebe710cce056af3ec41cbaca257d"
+PINNED_CPYTHON_WASM_SHA256 = "701f0bef01e749beff915140ed0bad277b7f0b4d3bbe5acebab3f88d0462de74"
+PINNED_METERED_WASM_SHA256 = "86277bb1f67b2d481da155cca594fd7d52b9047a51b81afebf2ce1633b16e04c"
 PINNED_IMPORT_INVENTORY_SHA256 = "d4dca3e9def0586bdc7c43af04340073fcbd99b28a87f26f33341b30f00d623b"
 CPYTHON_312_MAGIC_HEX = "cb0d0d0a"
 
@@ -736,7 +736,7 @@ def main() -> None:
                 os.chmod(wasm_out, 0o755)
             elif name.startswith("usr/local/lib/") or name.startswith("lib/"):
                 sub = name[len("usr/local/lib/") :] if name.startswith("usr/local/lib/") else name[len("lib/") :]
-                if not sub or "/__pycache__/" in sub or sub.endswith(".pyc"):
+                if not sub or "/__pycache__/" in sub or sub.endswith(".pyc") or Path(sub).name.startswith("._"):
                     continue
                 out = lib_dir / sub
                 out.parent.mkdir(parents=True, exist_ok=True)
