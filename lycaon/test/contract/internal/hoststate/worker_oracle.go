@@ -34,19 +34,23 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		}
 		overlay = overlays[0]
 	}
+	mcpState := state.MCPState
+	if mcpState == "" {
+		mcpState = MCPNone
+	}
 	askChild := state.ParentSessionMode == api.SessionModeAsk
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, MCPNone,
+		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, mcpState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
 	}
 
 	cacheKey := fmt.Sprintf(
-		"w|%s|%s|%s|%s|%s|%d|%t|%t|%s",
+		"w|%s|%s|%s|%s|%s|%d|%t|%t|%s|%s",
 		overlay.Catalog.Revision, state.ParentSessionMode, state.Posture,
 		state.AgentID, state.ToolProfile, state.RootCount,
-		state.WebSearch, state.CommandExternalHidden, sortedBoolKeys(state.Loaded),
+		state.WebSearch, state.CommandExternalHidden, mcpState, sortedBoolKeys(state.Loaded),
 	)
 	cacheKey += fmt.Sprintf("|python-host=%+v", state.PythonHost)
 	fullKey := fmt.Sprintf(

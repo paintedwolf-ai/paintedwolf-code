@@ -66,6 +66,12 @@ const (
 	MCPMutating     MCPState = "mutating"
 )
 
+// AllMCPStates returns the sorted MCP attachment domain shared by
+// deterministic sweeps, fuzz domains, and HostStateInventory.
+func AllMCPStates() []MCPState {
+	return []MCPState{MCPMutating, MCPNone, MCPReadOnlyHint}
+}
+
 // RootSpec pairs a workspace RootRef with whether that root is a Git repository.
 type RootSpec struct {
 	Ref    projectroot.RootRef

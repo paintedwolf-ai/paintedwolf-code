@@ -214,7 +214,7 @@ func mutateCoordinatorSeed(d *hoststate.SeedDomains, s hoststate.CoordinatorSeed
 func mutateWorkerSeed(d *hoststate.SeedDomains, s hoststate.WorkerSeed, axisSel, valSel uint8) hoststate.WorkerSeed {
 	out := s
 	ov := d.Overlays[s.OverlayIndex]
-	switch axisSel % 8 {
+	switch axisSel % 9 {
 	case 0:
 		if len(ov.WorkerAgents) > 0 {
 			out.AgentID = ov.WorkerAgents[int(valSel)%len(ov.WorkerAgents)].ID
@@ -236,6 +236,8 @@ func mutateWorkerSeed(d *hoststate.SeedDomains, s hoststate.WorkerSeed, axisSel,
 		if out.RootCount == 2 {
 			out.SecondaryRootGit = !s.SecondaryRootGit
 		}
+	case 8:
+		out.MCPState = d.MCPStates[int(valSel)%len(d.MCPStates)]
 	}
 	return out
 }

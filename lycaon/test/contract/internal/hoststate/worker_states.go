@@ -52,6 +52,7 @@ type WorkerState struct {
 	CommandExternalHidden    bool
 	ApprovalPosture          gate.Posture
 	TempState                TempState
+	MCPState                 MCPState
 	// MutationCapable is whether the agent's tool profile in Overlay can mutate.
 	MutationCapable bool
 
@@ -246,6 +247,17 @@ func buildNarrowWorkerSeeds(ctx context.Context, domains *SeedDomains) []WorkerS
 		seeds = append(seeds, withTemp)
 	}
 
+	// Attached MCP tools on both Agent and Ask worker routes.
+	for _, mcp := range domains.MCPStates {
+		withMCP := baseMutating
+		withMCP.MCPState = mcp
+		seeds = append(seeds, withMCP)
+
+		withMCPAsk := baseReadOnly
+		withMCPAsk.MCPState = mcp
+		seeds = append(seeds, withMCPAsk)
+	}
+
 	// A read-scope worker may run without project roots; a write-scope one may not.
 	for _, agentID := range []string{"repo-researcher", "web-researcher", "implementer"} {
 		rootless := baseReadOnly
@@ -366,11 +378,15 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 		}
 	}
 	scratch := buildTempPath(seed.TempState)
+	mcpState := seed.MCPState
+	if mcpState == "" {
+		mcpState = MCPNone
+	}
 
 	id := fmt.Sprintf(
-		"worker/%s/posture=%s/branch=%s/roots=%d/secGit=%t/load=%s/parent=%s/upgraded=%t/ov=%s/web=%t/vis=%t/extH=%t/app=%s/temp=%s",
+		"worker/%s/posture=%s/branch=%s/roots=%d/secGit=%t/load=%s/parent=%s/upgraded=%t/ov=%s/web=%t/vis=%t/extH=%t/app=%s/temp=%s/mcp=%s",
 		agent.ID, seed.Posture, bv, rootCount, seed.SecondaryRootGit, seed.Loading, seed.ParentSessionMode, seed.ParentUpgradedAskToAgent,
-		overlay.ID, seed.WebSearch, seed.Vision, seed.CommandExternalHidden, seed.ApprovalPosture, seed.TempState,
+		overlay.ID, seed.WebSearch, seed.Vision, seed.CommandExternalHidden, seed.ApprovalPosture, seed.TempState, mcpState,
 	)
 	pythonHost := installedPythonProject(rootCount)
 	pythonHost.Source = toolcontract.PythonSource{Worker: true, OnBranch: onBranch, ReadOnly: parentAsk || !mutCapable}
@@ -380,7 +396,7 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 		Posture: seed.Posture, BranchView: bv, RootCount: rootCount, SecondaryRootGit: seed.SecondaryRootGit,
 		Loading: seed.Loading, ParentSessionMode: seed.ParentSessionMode, ParentUpgradedAskToAgent: seed.ParentUpgradedAskToAgent,
 		WebSearch: seed.WebSearch, Vision: seed.Vision, CommandExternalHidden: seed.CommandExternalHidden,
-		ApprovalPosture: seed.ApprovalPosture, TempState: seed.TempState, MutationCapable: mutCapable,
+		ApprovalPosture: seed.ApprovalPosture, TempState: seed.TempState, MCPState: mcpState, MutationCapable: mutCapable,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, OnWorkerBranch: onBranch,
 		SessionScratchDir: scratch,
 		Loaded:            loaded, Overlay: overlay,
