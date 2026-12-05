@@ -208,8 +208,10 @@ describe("chat Git binding", () => {
     flush(() => binding.onPush());
     expect(binding.busy()).toBe(true);
 
-    await binding.onRefreshRepos();
+    const refresh = binding.onRefreshRepos();
+    expect(client.getGitStatus).not.toHaveBeenCalled();
     finishPush({ repo_id: REPO_ID, revision: 2, refreshing: false });
+    await refresh;
     await vi.waitFor(() => expect(binding.busy()).toBe(false));
 
     expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
