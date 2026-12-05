@@ -14,6 +14,7 @@ from .desktop_clipboard import execute_text_and_image_clipboard
 from .desktop_flatpak import execute_flatpak_file_forwarding
 from .desktop_menu_notifications import MENU_AND_NOTIFICATION_CASES, execute_menu_or_notification_case
 from .desktop_primary_selection import execute_primary_selection
+from .desktop_networking import NETWORKING_CASES, execute_networking_case
 from .desktop_ui import interactive_window
 from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
 from .records import CaseUnavailable, retain
@@ -125,6 +126,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return execute_menu_or_notification_case(binding, capability, case, root)
     if (capability, case) == ("clipboard", "primary-selection"):
         return execute_primary_selection(binding, root)
+    if (capability, case) in NETWORKING_CASES:
+        return execute_networking_case(binding, capability, case, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
         from . import desktop_git_recovery
         if (capability, case) in desktop_git_recovery.CASES:
