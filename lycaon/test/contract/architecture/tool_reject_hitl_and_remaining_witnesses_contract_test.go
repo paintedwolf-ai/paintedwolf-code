@@ -66,7 +66,7 @@ func (m batch6StubCheckpointManager) SessionApprovalDenied(context.Context, stri
 	return false, nil
 }
 
-// batch6AuthorityScope selects the 10 HITL / host-resource / socket / direct-IP /
+// batch6AuthorityScope selects the 9 HITL / host-resource / direct-IP /
 // execution-capability / process / file-change refusal sites witnessed by this
 // suite (strictly disjoint from PRs #3122, #3129, #3130, #3134, and #3137).
 func batch6AuthorityScope(site rejectinventory.Site) bool {
@@ -77,8 +77,6 @@ func batch6AuthorityScope(site rejectinventory.Site) bool {
 		return true
 	case "internal/toolexecution/direct_ip_capability.go":
 		return site.Line == 146
-	case "internal/toolexecution/socket_capability.go":
-		return site.Line == 76
 	case "internal/toolexecution/execution_capability_review.go":
 		return site.Line == 65 || site.Line == 149
 	case "internal/toolexecution/approval_plan_reject.go":
@@ -216,25 +214,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.SocksProxyEnv",
 	)
 
-	// 5. internal/toolexecution/socket_capability.go:76 — socket_paths + direct_ip conflict.
-	execSocketDirectIP := newBatch6Executor(t, nil)
-	_, err = execSocketDirectIP.Invoke(ctx, "command", map[string]any{
-		"command": "echo socket-directip",
-		"capability_request": map[string]any{
-			"socket_paths": []any{"/tmp/batch6-test.sock"},
-			"direct_ip": map[string]any{
-				"declared_destinations": []any{"1.2.3.4:443"},
-			},
-		},
-	}, baseTC)
-	recordReject(
-		"socket_paths incompatible with direct_ip",
-		err,
-		isolation.CodeDirectIPRequestInvalid,
-		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.DirectIP",
-	)
-
-	// 6. internal/toolexecution/execution_capability_review.go:65 — evaluatePreSpawn nil (no approvalGate).
+	// 5. internal/toolexecution/execution_capability_review.go:65 — evaluatePreSpawn nil (no approvalGate).
 	execHostNoGate := newBatch6Executor(t, nil)
 	_, err = execHostNoGate.Invoke(ctx, "command", map[string]any{
 		"command":            "echo host",
@@ -247,12 +227,20 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).evaluatePreSpawn",
 	)
 
-	// 7. internal/toolexecution/execution_capability_review.go:149 — checkpoint rejected -> SANDBOX_EXECUTION_CAPABILITY_DENIED.
+	hostDecision := &gate.Decision{
+		Posture:   gate.PostureBalanced,
+		Primary:   api.GateUnobservedChannel,
+		ReasonKey: "unobserved_channel:host_execution",
+		Cited:     []gate.Fact{{Gate: api.GateUnobservedChannel, Key: "boundary.execution", Value: "host_execution", Source: "host"}},
+	}
+
+	// 6. internal/toolexecution/execution_capability_review.go:149 —
+	// checkpoint rejected -> SANDBOX_EXECUTION_CAPABILITY_DENIED.
 	execHostRejected := newBatch6Executor(t, nil)
 	execHostRejected.Approvals.SetCheckpointManager(
 		ctx,
 		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}},
-		batch6StubApprovalGate{result: &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateAuthorityMisuse}}},
+		batch6StubApprovalGate{result: &hitl.ApprovalResult{Decision: hostDecision}},
 	)
 	t.Cleanup(func() { _ = execHostRejected.Approvals.ReleaseEgressResolver(context.Background()) })
 	_, err = execHostRejected.Invoke(ctx, "command", map[string]any{
@@ -266,12 +254,12 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"github.com/lycaon/lycaon/internal/hitl.CheckpointAuthorizes",
 	)
 
-	// 8. internal/toolexecution/approval_plan_reject.go:48 — checkpoint expired -> SANDBOX_APPROVAL_UNAVAILABLE.
+	// 7. internal/toolexecution/approval_plan_reject.go:48 — checkpoint expired -> SANDBOX_APPROVAL_UNAVAILABLE.
 	execHostExpired := newBatch6Executor(t, nil)
 	execHostExpired.Approvals.SetCheckpointManager(
 		ctx,
 		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: hitl.DecisionStatusExpired}},
-		batch6StubApprovalGate{result: &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateAuthorityMisuse}}},
+		batch6StubApprovalGate{result: &hitl.ApprovalResult{Decision: hostDecision}},
 	)
 	t.Cleanup(func() { _ = execHostExpired.Approvals.ReleaseEgressResolver(context.Background()) })
 	_, err = execHostExpired.Invoke(ctx, "command", map[string]any{
@@ -334,8 +322,8 @@ func TestBatch6HITLAndBrokerRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 			scoped++
 		}
 	}
-	if scoped != 10 {
-		t.Fatalf("expected 10 batch-6 authority refusal sites, found %d", scoped)
+	if scoped != 9 {
+		t.Fatalf("expected 9 batch-6 authority refusal sites, found %d", scoped)
 	}
 
 	witnesses := collectBatch6AuthorityWitnesses(t)
@@ -381,7 +369,7 @@ func TestBatch6HITLAndBrokerRefusalWitnessGateDetectsUnwitnessedSite(t *testing.
 			if len(unwitnessed) != 1 {
 				t.Fatalf("dropping (%s, %s) produced %d findings, want 1: %v", drop.code, drop.decision, len(unwitnessed), unwitnessed)
 			}
-			if !strings.Contains(unwitnessed[0], drop.wantFile) {
+			if !strings.Contains(unwitnessed[0].String(), drop.wantFile) {
 				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
 			}
 		})
