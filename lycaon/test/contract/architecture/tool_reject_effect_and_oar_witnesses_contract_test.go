@@ -1,4 +1,4 @@
-package architecture_test
+package contract
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/test/contract/architecture/rejectinventory"
+	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
 
 type batch5StubLocalListenGate struct {
@@ -281,22 +281,19 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 // sites and 8 local-network approval-broker sites.
 func TestBatch5EffectAndLocalNetworkRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 	t.Parallel()
-	report, err := rejectinventory.Analyze(lycaonRoot(t))
-	if err != nil {
-		t.Fatalf("rejectinventory.Analyze: %v", err)
-	}
-	var scoped []rejectinventory.Site
-	for _, site := range report.Sites {
-		if batch5AuthorityScope(site) {
-			scoped = append(scoped, site)
+	inv := scanToolRejectEmission(t)
+	scoped := 0
+	for _, site := range inv.Sites {
+		if site.Authority && batch5AuthorityScope(site) {
+			scoped++
 		}
 	}
-	if len(scoped) != 10 {
-		t.Fatalf("expected 10 batch-5 authority refusal sites, found %d", len(scoped))
+	if scoped != 10 {
+		t.Fatalf("expected 10 batch-5 authority refusal sites, found %d", scoped)
 	}
 
 	witnesses := collectBatch5AuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(scoped, witnesses)
+	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch5AuthorityScope, witnesses)
 	if len(unwitnessed) > 0 {
 		for _, finding := range unwitnessed {
 			t.Errorf("unwitnessed batch-5 authority refusal site: %s", finding)
@@ -309,16 +306,7 @@ func TestBatch5EffectAndLocalNetworkRefusalSitesHaveExecutableWitnesses(t *testi
 // gate and names the exact unwitnessed file and refusal code.
 func TestBatch5EffectAndLocalNetworkRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
 	t.Parallel()
-	report, err := rejectinventory.Analyze(lycaonRoot(t))
-	if err != nil {
-		t.Fatalf("rejectinventory.Analyze: %v", err)
-	}
-	var scoped []rejectinventory.Site
-	for _, site := range report.Sites {
-		if batch5AuthorityScope(site) {
-			scoped = append(scoped, site)
-		}
-	}
+	inv := scanToolRejectEmission(t)
 	witnesses := collectBatch5AuthorityWitnesses(t)
 
 	for _, drop := range []struct {
@@ -344,7 +332,7 @@ func TestBatch5EffectAndLocalNetworkRefusalWitnessGateDetectsUnwitnessedSite(t *
 			reduced := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
 				return w.Code == drop.code && w.Decision == drop.decision
 			})
-			unwitnessed := rejectinventory.UnwitnessedDecisions(scoped, reduced)
+			unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch5AuthorityScope, reduced)
 			if len(unwitnessed) != 1 {
 				t.Fatalf("dropping (%s, %s) produced %d findings, want 1: %v", drop.code, drop.decision, len(unwitnessed), unwitnessed)
 			}
