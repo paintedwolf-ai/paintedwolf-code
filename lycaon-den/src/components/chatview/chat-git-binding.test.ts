@@ -208,13 +208,21 @@ describe("chat Git binding", () => {
     flush(() => binding.onPush());
     expect(binding.busy()).toBe(true);
 
-    const refresh = binding.onRefreshRepos();
-    expect(client.getGitStatus).not.toHaveBeenCalled();
-    finishPush({ repo_id: REPO_ID, revision: 2, refreshing: false });
+    let refreshReturned = false;
+    const refresh = binding.onRefreshRepos().then(() => {
+      refreshReturned = true;
+    });
+    try {
+      await vi.waitFor(() => expect(refreshReturned).toBe(true));
+      expect(client.getGitStatus).not.toHaveBeenCalled();
+    } finally {
+      finishPush({ repo_id: REPO_ID, revision: 2, refreshing: false });
+    }
     await refresh;
-    await vi.waitFor(() => expect(binding.busy()).toBe(false));
-
-    expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
+    await vi.waitFor(() => {
+      expect(binding.busy()).toBe(false);
+      expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
+    });
     expect(reportError).not.toHaveBeenCalled();
   });
 
