@@ -101,11 +101,11 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 	if server.Workspace.isProgramTempPath(ctx, scratch) || server.Workspace.isProgramTempPath(ctx, state) {
 		t.Fatalf("isProgramTempPath falsely matched non-temp path")
 	}
-	_, err = server.Trees.SourceLedger.TrackChatLocationFile(ctx, sourceledger.TrackInput{
-		ProjectID: p.ID, BranchID: p.BranchForRoot(p.Outside.ID), RootID: p.Outside.ID,
+	_, err = server.Trees.SourceLedger.TrackChatFile(ctx, sourceledger.TrackInput{
+		ProjectID: p.ID, RootID: p.Outside.ID,
 		Path: strings.TrimPrefix(filepath.Join(tmpDir, "junk1"), "/"), EntryKind: sourceledger.EntryKindFile,
 		Content: []byte("junk"), Size: 4,
-	}, sourceledger.ChatLocation{SessionID: chat, Anchor: strings.TrimPrefix(tmpDir, "/"), Kind: sourceledger.ChatLocationFolder})
+	}, chat, sourceledger.ChatFileOpened)
 	testutil.FailErr(t, "track program temp location", err)
 	proj, err := server.Trees.chatLocations(ctx, pagedview.Scope{Project: p.ID, Person: parent.OwnerPersonID}, p, chat)
 	testutil.FailErr(t, "project chat locations", err)
