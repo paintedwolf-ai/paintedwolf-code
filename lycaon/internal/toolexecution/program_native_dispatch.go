@@ -189,14 +189,16 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
 		return result, err
 	}
-	if facts.Identity == "external" {
+	// The external operation is bound to the command owner. Retain the
+	// entry's validated recipients only when this launch consumes a reference.
+	if bound.Command() == "external" {
 		if _, hasRaw := arguments.values["secret_use"]; hasRaw {
 			secretUse, err := parseSecretUse(facts.Identity, facts.Contract, arguments.values)
 			if err != nil {
 				return result, err
 			}
 			ctx = withSecretUse(ctx, secretUse)
-		} else if !secretcap.ReferenceUseInSlots(arguments.values, nil).Complete {
+		} else if !secretcap.ReferenceUseInSlots(arguments.values, []string{"argument_values", "environment_values"}).Complete {
 			ctx = withSecretUse(ctx, nil)
 		}
 	} else {
