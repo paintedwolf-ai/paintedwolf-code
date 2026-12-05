@@ -24,6 +24,8 @@ API = SimpleNamespace(
     STATE_SHOWING=11,
     STATE_SENSITIVE=12,
     STATE_ENABLED=13,
+    STATE_FOCUSABLE=14,
+    STATE_FOCUSED=15,
     XY_SCREEN=0,
 )
 IDENTITY = {"pid": 321, "parent_pid": 100, "start_time_ticks": 99}
@@ -54,7 +56,9 @@ class FakeNode:
         self._attrs = attrs
         self._role_name = role_name
         self.pid = pid
-        self.states = {API.STATE_SHOWING, API.STATE_SENSITIVE, API.STATE_ENABLED}
+        self.states = {API.STATE_SHOWING, API.STATE_SENSITIVE, API.STATE_ENABLED, API.STATE_FOCUSABLE}
+        self._on_focus = None
+        self._allow_focus = True
 
     @property
     def childCount(self) -> int:
@@ -77,7 +81,19 @@ class FakeNode:
 
     def queryComponent(self):
         x, y, w, h = self._extents
-        return SimpleNamespace(getExtents=lambda _coord: SimpleNamespace(x=x, y=y, width=w, height=h))
+
+        def grab_focus() -> bool:
+            if not self._allow_focus:
+                return False
+            self.states.add(API.STATE_FOCUSED)
+            if self._on_focus is not None:
+                self._on_focus(self)
+            return True
+
+        return SimpleNamespace(
+            getExtents=lambda _coord: SimpleNamespace(x=x, y=y, width=w, height=h),
+            grabFocus=grab_focus,
+        )
 
     def queryText(self):
         if self._text is None:
@@ -230,16 +246,25 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", Path(tmp))
             self.assertEqual(result["status"], "unverified")
 
-    def test_orca_navigation_passes_and_handles_missing_or_exited_orca(self):
-        api = _make_api([FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(91, 272, 250, 34))])
+    def test_orca_navigation_correlates_focus_and_speech_and_rejects_unrelated_speech(self):
+        debug_path_box: list[Path] = []
+        btn1 = FakeNode(API.ROLE_PUSH_BUTTON, "New chat", role_name="push button", extents=(91, 272, 250, 34))
+        btn2 = FakeNode(API.ROLE_PUSH_BUTTON, "Settings", role_name="push button", extents=(91, 807, 123, 28))
+
+        def append_speech(node: FakeNode) -> None:
+            with debug_path_box[0].open("a", encoding="utf-8") as fh:
+                fh.write(f"SPEECH OUTPUT: '{node.name} push button.'\n")
+
+        btn1._on_focus = append_speech
+        btn2._on_focus = append_speech
+        api = _make_api([btn1, btn2])
 
         def fake_popen(argv, **_kwargs):
             for arg in argv:
                 if arg.startswith("--debug-file="):
-                    Path(arg.split("=", 1)[1]).write_text(
-                        "SPEECH OUTPUT: 'Screen reader on.'\napp=dev.paintedwolf.code\n",
-                        encoding="utf-8",
-                    )
+                    p = Path(arg.split("=", 1)[1])
+                    debug_path_box[:] = [p]
+                    p.write_text("SPEECH OUTPUT: 'Screen reader on.'\napp=dev.paintedwolf.code\n", encoding="utf-8")
             proc = Mock()
             proc.poll.return_value = None
             proc.returncode = 0
@@ -255,31 +280,44 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             self.assertEqual(result["status"], "passed")
             obs = _read_execution(root, "orca-navigation")["observations"]
             self.assertEqual(obs["orca_version"], "50.3")
-            self.assertTrue(obs["orca_alive"])
-            self.assertEqual(obs["navigable_controls_count"], 1)
+            self.assertEqual([s["control"] for s in obs["navigation_steps"]], ["New chat", "Settings"])
+            self.assertTrue(all(s["focused"] for s in obs["navigation_steps"]))
+
+        # Negative control (Decision 082): app registration + startup speech alone
+        # WITHOUT control-correlated speech after focus move MUST FAIL.
+        no_speech_btn1 = FakeNode(API.ROLE_PUSH_BUTTON, "New chat", role_name="push button")
+        no_speech_btn2 = FakeNode(API.ROLE_PUSH_BUTTON, "Settings", role_name="push button")
+        no_speech_api = _make_api([no_speech_btn1, no_speech_btn2])
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/orca"), \
+             patch.object(a11y.subprocess, "run", return_value=subprocess.CompletedProcess(["orca"], 0, "50.3\n", "")), \
+             patch.object(a11y.subprocess, "Popen", side_effect=fake_popen), \
+             patch.object(a11y.time, "sleep"), \
+             patch.object(a11y.time, "monotonic", side_effect=iter(range(100))), \
+             patch.object(ui, "load_api", return_value=no_speech_api):
+            result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(
+                _read_execution(Path(tmp), "orca-navigation")["observations"]["reason"],
+                "orca-navigation-missing-correlated-speech",
+            )
+
+        # Negative control: focus refused -> failed.
+        unfocusable = FakeNode(API.ROLE_PUSH_BUTTON, "New chat", role_name="push button")
+        unfocusable._allow_focus = False
+        unfocusable_api = _make_api([unfocusable, FakeNode(API.ROLE_PUSH_BUTTON, "Settings", role_name="push button")])
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/orca"), \
+             patch.object(a11y.subprocess, "run", return_value=subprocess.CompletedProcess(["orca"], 0, "50.3\n", "")), \
+             patch.object(a11y.subprocess, "Popen", side_effect=fake_popen), \
+             patch.object(ui, "load_api", return_value=unfocusable_api):
+            result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
+            self.assertEqual(result["status"], "failed")
 
         # Missing orca binary -> unverified.
         with tempfile.TemporaryDirectory() as tmp, patch.object(a11y.shutil, "which", return_value=None):
             result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
             self.assertEqual(result["status"], "unverified")
-
-        # Orca emits generic speech without attaching to Painted Wolf Code -> failed (negative control).
-        def unattached_popen(argv, **_kwargs):
-            for arg in argv:
-                if arg.startswith("--debug-file="):
-                    Path(arg.split("=", 1)[1]).write_text("SPEECH OUTPUT: 'Screen reader on.'\n", encoding="utf-8")
-            proc = Mock()
-            proc.poll.return_value = None
-            proc.returncode = 0
-            return proc
-
-        with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(a11y.shutil, "which", return_value="/usr/bin/orca"), \
-             patch.object(a11y.subprocess, "run", return_value=subprocess.CompletedProcess(["orca"], 0, "50.3\n", "")), \
-             patch.object(a11y.subprocess, "Popen", side_effect=unattached_popen), \
-             patch.object(ui, "load_api", return_value=api):
-            result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
-            self.assertEqual(result["status"], "failed")
 
         # Orca exits prematurely -> failed.
         exited = Mock()
