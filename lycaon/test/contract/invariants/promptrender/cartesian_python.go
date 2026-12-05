@@ -1,9 +1,11 @@
 package promptrender
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -91,6 +93,78 @@ func runPythonRoutingMatrix(cells []oarproducers.AuthCell, sum *CartesianSummary
 	for _, mode := range []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk} {
 		if !modes[mode] {
 			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, "Python routing has no stock recipient for "+string(mode))
+		}
+	}
+	checkPythonHostAuthorityMatrix(cells, sum)
+}
+
+// checkPythonHostAuthorityMatrix verifies GAP-01 / GAP-13: PythonServices{Runtime, Resolver}
+// and ProjectID vary across stock coordinator and worker cells, and python_resolves_secrets
+// agrees with production authority on both positive and negative witnesses.
+func checkPythonHostAuthorityMatrix(cells []oarproducers.AuthCell, sum *CartesianSummary) {
+	for _, cell := range cells {
+		if cell.IsBoundary || cell.OverlayID != "stock" {
+			continue
+		}
+		facts := cell.Auth.Reader.Facts()
+		resolves, _ := facts["python_resolves_secrets"].(bool)
+		if resolves {
+			if cell.Mode == api.SessionModeAsk {
+				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
+					cell.Label+": Ask mode must never resolve managed secrets in Python")
+			}
+			if cell.Auth.Reach.Status("python") != toolreach.Callable {
+				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
+					cell.Label+": python_resolves_secrets=true without callable python tool")
+			}
+		}
+	}
+	domains, err := hoststate.DefaultSeedDomains()
+	if err != nil {
+		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, "Python host matrix seed domains: "+err.Error())
+		return
+	}
+	ctx := context.Background()
+	for _, py := range hoststate.AllPythonHostClasses() {
+		want := py == hoststate.PythonHostInstalledProject
+		st, err := hoststate.ResolveCoordinatorSeed(domains, hoststate.CoordinatorSeed{
+			OverlayIndex: 0, SessionMode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
+			WorkflowState: hoststate.WorkflowAmbientIdle, RootTopology: hoststate.RootsSingleGit,
+			Loading: hoststate.LoadingFloorOnly, WebSearch: true, ApprovalPosture: gate.PostureBalanced,
+			TempState: hoststate.TempScratchOnly, MCPState: hoststate.MCPNone, PythonHostClass: py,
+		})
+		if err != nil || st.Excluded {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("Python host coordinator %s: err=%v excluded=%s", py, err, st.ExcludedReason))
+			continue
+		}
+		auth, err := hoststate.FreezeTurnAuthority(ctx, st)
+		if err != nil {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("Python host coordinator %s freeze: %v", py, err))
+			continue
+		}
+		if got, _ := auth.Reader.Facts()["python_resolves_secrets"].(bool); got != want {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
+				fmt.Sprintf("Python host coordinator %s: python_resolves_secrets=%t, want %t", py, got, want))
+		}
+
+		ws, err := hoststate.ResolveWorkerSeed(ctx, domains, hoststate.WorkerSeed{
+			OverlayIndex: 0, AgentID: "implementer", Posture: api.SessionPostureBuild,
+			BranchView: hoststate.BranchIsolatedWorker, RootCount: 1, Loading: hoststate.WorkerLoadingAllLoaded,
+			ParentSessionMode: api.SessionModeAgent, WebSearch: true, ApprovalPosture: gate.PostureBalanced,
+			TempState: hoststate.TempNone, MCPState: hoststate.MCPNone, PythonHostClass: py,
+		})
+		if err != nil || ws.Excluded {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("Python host worker %s: err=%v excluded=%s", py, err, ws.ExcludedReason))
+			continue
+		}
+		wAuth, err := hoststate.FreezeWorkerAuthority(ctx, ws)
+		if err != nil {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("Python host worker %s freeze: %v", py, err))
+			continue
+		}
+		if got, _ := wAuth.Reader.Facts()["python_resolves_secrets"].(bool); got != want {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
+				fmt.Sprintf("Python host worker %s: python_resolves_secrets=%t, want %t", py, got, want))
 		}
 	}
 }

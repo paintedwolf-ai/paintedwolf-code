@@ -14,7 +14,7 @@ import (
 // every byte string decodes and every member is reachable from one byte.
 const (
 	SeedCodecVersion uint8 = 1
-	SeedByteLength   int   = 22
+	SeedByteLength   int   = 23
 	maxByteDomain    int   = 256
 )
 
@@ -41,6 +41,7 @@ const (
 	byteChange2Value
 	byteItemHigh
 	byteWorkerMCP
+	bytePythonHost
 )
 
 const (
@@ -64,6 +65,22 @@ func workerMCPOrder(d *SeedDomains) []MCPState {
 	for _, m := range d.MCPStates {
 		if m != MCPNone {
 			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// pythonHostOrder puts PythonHostInstalledProject at index 0 so 22-byte corpus
+// entries decode with the stock installed Python host while preserving every
+// member of d.PythonHostClasses.
+func pythonHostOrder(d *SeedDomains) []PythonHostClass {
+	out := make([]PythonHostClass, 0, len(d.PythonHostClasses))
+	if slices.Contains(d.PythonHostClasses, PythonHostInstalledProject) {
+		out = append(out, PythonHostInstalledProject)
+	}
+	for _, p := range d.PythonHostClasses {
+		if p != PythonHostInstalledProject {
+			out = append(out, p)
 		}
 	}
 	return out
@@ -113,6 +130,7 @@ func (d *SeedDomains) Validate() error {
 		{"approval postures", len(d.ApprovalPostures)},
 		{"temp states", len(d.TempStates)},
 		{"MCP states", len(d.MCPStates)},
+		{"Python host classes", len(d.PythonHostClasses)},
 		{"worker branches", len(d.WorkerBranches)},
 		{"worker loadings", len(d.WorkerLoadings)},
 	} {
@@ -134,6 +152,7 @@ func (d *SeedDomains) Validate() error {
 		{"approval postures", keysOf(d.ApprovalPostures, func(p gate.Posture) string { return string(p) })},
 		{"temp states", keysOf(d.TempStates, func(t TempState) string { return string(t) })},
 		{"MCP states", keysOf(d.MCPStates, func(m MCPState) string { return string(m) })},
+		{"Python host classes", keysOf(d.PythonHostClasses, func(p PythonHostClass) string { return string(p) })},
 		{"worker branches", keysOf(d.WorkerBranches, func(b WorkerBranchView) string { return string(b) })},
 		{"worker loadings", keysOf(d.WorkerLoadings, func(l WorkerLoadingMode) string { return string(l) })},
 	} {
@@ -231,6 +250,11 @@ func (d *SeedDomains) EncodeCoordinator(seed CoordinatorSeed, tail SeedTail) ([]
 	b[byteApproval] = idx(comparableIndex("approval postures", d.ApprovalPostures, seed.ApprovalPosture))
 	b[byteTempOrUpgraded] = idx(comparableIndex("temp states", d.TempStates, seed.TempState))
 	b[byteMCP] = idx(comparableIndex("MCP states", d.MCPStates, seed.MCPState))
+	pyClass := seed.PythonHostClass
+	if pyClass == "" {
+		pyClass = PythonHostInstalledProject
+	}
+	b[bytePythonHost] = idx(comparableIndex("Python host classes", pythonHostOrder(d), pyClass))
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
@@ -280,6 +304,11 @@ func (d *SeedDomains) EncodeWorker(seed WorkerSeed, tail SeedTail) ([]byte, erro
 		mcpState = MCPNone
 	}
 	b[byteWorkerMCP] = idx(comparableIndex("MCP states", workerMCPOrder(d), mcpState))
+	pyClass := seed.PythonHostClass
+	if pyClass == "" {
+		pyClass = PythonHostInstalledProject
+	}
+	b[bytePythonHost] = idx(comparableIndex("Python host classes", pythonHostOrder(d), pyClass))
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
@@ -336,6 +365,7 @@ func (d *SeedDomains) Decode(data []byte) (SeedCase, error) {
 			ApprovalPosture:       approval,
 			TempState:             d.TempStates[pick(byteTempOrUpgraded, len(d.TempStates))],
 			MCPState:              d.MCPStates[pick(byteMCP, len(d.MCPStates))],
+			PythonHostClass:       pythonHostOrder(d)[pick(bytePythonHost, len(d.PythonHostClasses))],
 		}
 		return c, nil
 	}
@@ -362,6 +392,7 @@ func (d *SeedDomains) Decode(data []byte) (SeedCase, error) {
 		ApprovalPosture:          approval,
 		TempState:                d.TempStates[pick(byteMCP, len(d.TempStates))],
 		MCPState:                 workerMCPOrder(d)[pick(byteWorkerMCP, len(d.MCPStates))],
+		PythonHostClass:          pythonHostOrder(d)[pick(bytePythonHost, len(d.PythonHostClasses))],
 	}
 	return c, nil
 }
