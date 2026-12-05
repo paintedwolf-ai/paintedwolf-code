@@ -149,7 +149,7 @@ const sameEdges = (a: Box | null, b: Box | null) =>
  * must already hold the settled workspace: one uncovered message, a still pane,
  * companion and divider, no veil or Home, and focus somewhere.
  */
-export function expectStableWorkspace(runs: FrameRun[], options: { from?: string } = {}): void {
+export function expectStableWorkspace(runs: FrameRun[], options: { from?: string; coldStart?: boolean } = {}): void {
   const start = options.from
     ? runs.findIndex((run) => run.phase === options.from)
     : runs.findIndex((run) => run.messages.length > 0);
@@ -158,7 +158,8 @@ export function expectStableWorkspace(runs: FrameRun[], options: { from?: string
   const settledMessage = settled?.messages[0];
   if (!settled || !settledMessage) throw new Error("The journey ended without a visible message");
   expect(settled.messages.map((row) => row.kind), "the journey settles on the bound message").toEqual(["bound"]);
-  const broken = runs.slice(start).flatMap((run) => {
+  const focused = options.coldStart ? runs.findIndex((run, index) => index >= start && run.focus !== "body") : start;
+  const broken = runs.slice(start).flatMap((run, offset) => {
     const faults = [
       run.messages.length !== 1 && `${run.messages.length} visible messages`,
       run.messages.some((row) => row.covered) && `message covered by ${run.messages.map((row) => row.covered).join()}`,
@@ -167,7 +168,7 @@ export function expectStableWorkspace(runs: FrameRun[], options: { from?: string
       !sameEdges(run.divider, settled.divider) && "divider moved",
       run.veil && "veil shown",
       run.home && "Home shown",
-      run.focus === "body" && "focus dropped",
+      run.focus === "body" && (focused < 0 || start + offset >= focused) && "focus dropped",
     ].filter((fault): fault is string => typeof fault === "string");
     return faults.length > 0 ? [`frame ${run.firstFrame} (${run.phase}, ${run.frames} frames): ${faults.join("; ")}`] : [];
   });

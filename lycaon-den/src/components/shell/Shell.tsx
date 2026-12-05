@@ -337,13 +337,6 @@ export function Shell(props: ShellProps) {
   const conversationShown = () =>
     conversationInLayout() && splitColumns().conversation;
 
-  const layoutTrayStageId = (): ContextNavItemId | null => {
-    const projectId = props.shell.state.activeProjectId;
-    const stageId = layoutTargetStage();
-    if (!projectId || !stageId) return null;
-    return stageId;
-  };
-
   /** Full-stage views take the chat's place; opening one closes any search. */
   const showStage = (stage: Exclude<Nav, "projects" | "search">) => {
     closeSearch();
@@ -377,7 +370,7 @@ export function Shell(props: ShellProps) {
   });
 
   const layoutTargetStage = (): ContextNavItemId | null => {
-    if (!props.shell.state.activeProjectId) return null;
+    if (!props.shell.state.activeProjectId && !launchSurface()) return null;
     return resolveSplitCompanion(
       placeableStageId() ?? companionPref(),
       stageAvailable,
@@ -544,7 +537,7 @@ export function Shell(props: ShellProps) {
         showStage={showStage} goToContextStage={goToContextStage} stageEntryActive={stageEntryActive}
         detachStageToWindow={detachStageToWindow} openConfiguration={openConfiguration}
         conversationInLayout={conversationInLayout} railStatusProject={railStatusProject}
-        railStatusSessionId={railStatusSessionId} layoutTrayStageId={layoutTrayStageId}
+        railStatusSessionId={railStatusSessionId} layoutTrayStageId={layoutTargetStage}
         stageColumnStageId={stageColumnStageId} stageChromeDeficitPx={stageChromeDeficitPx}
         applyStagePlacement={applyStagePlacement} closeStageWindows={closeStageWindows}
         presentedSplitLive={presentedSplitLive} layoutTriggerRef={(el) => (layoutTriggerEl = el)}
