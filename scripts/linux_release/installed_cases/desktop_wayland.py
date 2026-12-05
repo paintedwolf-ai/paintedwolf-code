@@ -34,6 +34,7 @@ NON_US_ALTGR_KEYCODE = (100, 18)  # evdev KEY_RIGHTALT + KEY_E -> '€' under de
 NON_US_EXPECTED_US_PREFIX = "yz;"
 NON_US_EXPECTED_DE = "zyö€"
 _ONBOARDING_PRIORITY_LABELS = (
+    "Files and chat",
     "Skip",
     "Skip for now",
     "Continue without a local model",
@@ -250,6 +251,7 @@ class PureWaylandSession:
         self.env: dict[str, str] = {}
         self._procs: list[subprocess.Popen] = []
         self._dbus_proc: subprocess.Popen | None = None
+        self._sway_proc: subprocess.Popen | None = None
         self.vk_bin: Path | None = None
         self.us_xkb: Path | None = None
         self.app_stdout = b""
@@ -260,7 +262,8 @@ class PureWaylandSession:
         if self.need_vk_combo:
             tools.extend(["gcc", "wayland-scanner", "xkbcomp"])
         _check_tools(tuple(tools))
-        launcher = Path("/usr/libexec/painted-wolf-code/pw-launch")
+        bound_launcher = (self.binding.get("launcher") or {}).get("path")
+        launcher = Path(bound_launcher) if bound_launcher else Path("/usr/libexec/painted-wolf-code/pw-launch")
         if not launcher.is_file():
             raise CaseUnavailable("installed-pw-launch-unavailable")
 
@@ -328,14 +331,13 @@ class PureWaylandSession:
                     check=False,
                 )
 
-        self._procs.append(
-            subprocess.Popen(
-                ["sway", "-c", str(self.tmpdir / "sway.conf")],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=self.env,
-            )
+        self._sway_proc = subprocess.Popen(
+            ["sway", "-c", str(self.tmpdir / "sway.conf")],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=self.env,
         )
+        self._procs.append(self._sway_proc)
         for _ in range(50):
             socks = list(runtime.glob("sway-ipc.*.sock"))
             wls = [p for p in runtime.glob("wayland-*") if not p.name.endswith(".lock")]
@@ -463,9 +465,46 @@ class PureWaylandSession:
                     continue
         return None
 
-    def xwayland_processes(self) -> tuple[int, str]:
-        rc, out, _ = self.run(["pgrep", "-a", "Xwayland"])
-        return rc, out.strip()
+    def xwayland_processes(self, proc_root: Path = Path("/proc")) -> tuple[int, str]:
+        sway_pid = getattr(self._sway_proc, "pid", None)
+        if not isinstance(sway_pid, int) or sway_pid <= 0:
+            return 1, ""
+        children: dict[int, list[tuple[int, str]]] = {}
+        try:
+            entries = list(proc_root.iterdir())
+        except OSError:
+            return 1, ""
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+                lparen = stat.find("(")
+                rparen = stat.rfind(")")
+                if lparen < 0 or rparen <= lparen:
+                    continue
+                comm = stat[lparen + 1 : rparen]
+                fields = stat[rparen + 2 :].split()
+                if len(fields) < 2:
+                    continue
+                children.setdefault(int(fields[1]), []).append((int(entry.name), comm))
+            except (OSError, ValueError):
+                continue
+        matches: list[str] = []
+        queue = [sway_pid]
+        seen = {sway_pid}
+        while queue:
+            cur = queue.pop(0)
+            for child_pid, comm in children.get(cur, ()):
+                if child_pid in seen:
+                    continue
+                seen.add(child_pid)
+                if comm == "Xwayland":
+                    matches.append(f"{child_pid} {comm}")
+                queue.append(child_pid)
+        if matches:
+            return 0, "\n".join(matches)
+        return 1, ""
 
     def send_vk_combos(self, *combos: str) -> tuple[int, str]:
         if self.vk_bin is None or self.us_xkb is None:
@@ -551,18 +590,29 @@ class PureWaylandSession:
             for app in pw_apps():
                 for n in iter_desc(app):
                     try:
-                        if n.getRole() == pyatspi.ROLE_PUSH_BUTTON:
-                            st = n.getState()
-                            if st.contains(pyatspi.STATE_SHOWING) and st.contains(pyatspi.STATE_SENSITIVE):
-                                nm = (n.name or "").strip()
-                                if nm and nm not in buttons:
-                                    buttons[nm] = n
+                        st = n.getState()
+                        if not (st.contains(pyatspi.STATE_SHOWING) and st.contains(pyatspi.STATE_SENSITIVE)):
+                            continue
+                        nm = (n.name or "").strip()
+                        if not nm:
+                            continue
+                        is_btn = n.getRole() == pyatspi.ROLE_PUSH_BUTTON
+                        for lbl in _ONBOARDING_PRIORITY_LABELS:
+                            if nm == lbl or nm.startswith(lbl):
+                                if lbl not in buttons or is_btn:
+                                    buttons[lbl] = n
+                                break
                     except Exception:
                         pass
             chosen = next((buttons[lbl] for lbl in _ONBOARDING_PRIORITY_LABELS if lbl in buttons), None)
             if chosen is None:
                 break
-            chosen.queryAction().doAction(0)
+            try:
+                action = chosen.queryAction()
+                if action.nActions > 0:
+                    action.doAction(0)
+            except Exception:
+                break
             time.sleep(0.8)
 
         for _ in range(15):
@@ -872,10 +922,10 @@ def execute_pure_wayland_case(binding: dict, capability: str, case: str, root: P
     observations: dict = {}
     streams: dict[str, bytes] = {}
     status = "failed"
+    session = PureWaylandSession(binding, need_vk_combo=need_vk)
     try:
-        with PureWaylandSession(binding, need_vk_combo=need_vk) as session:
+        with session:
             handler(session, observations)
-            streams = session.streams()
         status = "passed"
     except CaseUnavailable as error:
         observations["error_type"], observations["reason"] = type(error).__name__, str(error)
@@ -885,4 +935,6 @@ def execute_pure_wayland_case(binding: dict, capability: str, case: str, root: P
         observations["error_type"], observations["reason"] = type(error).__name__, str(error)
         observations["failure_observations"] = getattr(error, "observations", {})
         status = "failed"
+    finally:
+        streams = session.streams()
     return retain(binding, capability, case, root, status, observations, streams)

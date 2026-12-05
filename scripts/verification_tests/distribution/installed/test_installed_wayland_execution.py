@@ -1,14 +1,17 @@
 """Unit and broken-app negative-control tests for pure-Wayland installed drivers."""
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 from linux_release.installed_cases import desktop, desktop_wayland
-from linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 BINDING = {
     "source_commit": "0" * 40,
@@ -301,3 +304,265 @@ class PureWaylandDriverTests(unittest.TestCase):
                     out = desktop.execute(BINDING, capability, case, Path(tmp))
                 self.assertEqual(out, sentinel)
                 mocked.assert_called_once()
+
+    def test_streams_captured_after_exit_on_both_pass_and_failure(self):
+        class _StreamSession(_FakeSession):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self._exited = False
+
+            def __exit__(self, *args):
+                self._exited = True
+                return False
+
+            def streams(self):
+                return {"stdout": b"post-exit-out" if self._exited else b"", "stderr": b"post-exit-err" if self._exited else b""}
+
+        for kwargs, expected_status in (({}, "passed"), ({"scale2_halves": False}, "failed")):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with (
+                    mock.patch.object(desktop_wayland, "PureWaylandSession", return_value=_StreamSession(**kwargs)),
+                    mock.patch.object(desktop_wayland.shutil, "which", return_value="/usr/bin/tool"),
+                    mock.patch.object(desktop_wayland.time, "sleep", return_value=None),
+                ):
+                    out = desktop_wayland.execute_pure_wayland_case(BINDING, "windowing", "mixed-scale-monitors", root)
+                self.assertEqual(out["status"], expected_status)
+                ev_paths = {item["path"]: (root / item["path"]).read_bytes() for item in out["evidence"]}
+                self.assertIn(b"post-exit-out", ev_paths.values())
+                self.assertIn(b"post-exit-err", ev_paths.values())
+
+    def test_extract_pw_nodes_and_scoped_xwayland_processes(self):
+        tree = {
+            "type": "root",
+            "nodes": [
+                {
+                    "type": "output",
+                    "name": "HEADLESS-1",
+                    "nodes": [
+                        {
+                            "id": 7,
+                            "type": "con",
+                            "app_id": "dev.paintedwolf.code",
+                            "name": "Painted Wolf Code",
+                            "shell": "xdg_shell",
+                            "pid": 500,
+                            "visible": True,
+                            "focused": True,
+                            "border": "normal",
+                            "current_border_width": 2,
+                            "rect": {"x": 0, "y": 25, "width": 1280, "height": 775},
+                            "deco_rect": {"x": 0, "y": 0, "width": 1280, "height": 25},
+                            "window_rect": {"x": 2, "y": 0, "width": 1280, "height": 775},
+                        }
+                    ],
+                    "floating_nodes": [{"id": 8, "type": "con", "shell": "xwayland", "name": "xapp"}],
+                }
+            ],
+        }
+        nodes, xw, xdg = desktop_wayland._extract_pw_nodes(tree)
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0]["output"], "HEADLESS-1")
+        self.assertEqual((xw, xdg), (1, 1))
+
+        # Scoped xwayland_processes ignores unrelated host Xwayland and catches descendant Xwayland
+        session = desktop_wayland.PureWaylandSession(BINDING)
+        self.assertEqual(session.xwayland_processes(), (1, ""))
+        session._sway_proc = SimpleNamespace(pid=200)
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            for pid, comm, ppid in (
+                (200, "sway", 1),
+                (201, "painted-wolf-code", 200),
+                (999, "Xwayland", 1),  # unrelated host Xwayland
+            ):
+                (proc / str(pid)).mkdir()
+                (proc / str(pid) / "stat").write_text(f"{pid} ({comm}) S {ppid} 1 1 0\n")
+            self.assertEqual(session.xwayland_processes(proc_root=proc), (1, ""))
+
+            # Now add Xwayland child of sway -> must be detected!
+            (proc / "202").mkdir()
+            (proc / "202" / "stat").write_text("202 (Xwayland) S 200 1 1 0\n")
+            rc, matched = session.xwayland_processes(proc_root=proc)
+            self.assertEqual(rc, 0)
+            self.assertIn("202 Xwayland", matched)
+
+    def test_pure_wayland_session_helpers_enter_exit_and_bound_launcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_launcher = Path(tmp) / "custom-pw-launch"
+            fake_launcher.write_text("#!/bin/sh\n")
+            binding = {**BINDING, "launcher": {"path": str(fake_launcher)}}
+            session = desktop_wayland.PureWaylandSession(binding, need_vk_combo=True)
+
+            # Direct helper tests on session before/during lifecycle
+            with self.assertRaises(CaseUnavailable):
+                session.send_vk_combos("ctrl+v")
+            with self.assertRaises(CaseUnavailable):
+                session.send_compositor_physical_keys((21,), (100, 18))
+
+            session.vk_bin = Path("/tmp/vk")
+            session.us_xkb = Path("/tmp/us.xkb")
+            with mock.patch.object(
+                desktop_wayland.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=0, stdout=b'{"ok": true}', stderr=b""),
+            ):
+                self.assertEqual(session.swaymsg_json("get_outputs"), {"ok": True})
+                self.assertEqual(session.swaymsg_cmd("split h")["rc"], 0)
+                self.assertEqual(session.send_vk_combos("ctrl+v"), (0, ""))
+                self.assertEqual(session.type_text("abc"), (0, ""))
+                self.assertEqual(session.read_wl_paste()[0], 0)
+                session.clear_composer(object())
+
+            with mock.patch.object(
+                desktop_wayland.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"boom"),
+            ):
+                with self.assertRaises(CaseFailed):
+                    session.swaymsg_json("get_tree")
+
+            # read_composer_text positive + negative
+            good_comp = SimpleNamespace(queryText=lambda: SimpleNamespace(characterCount=4, getText=lambda a, b: "zyö€"))
+            self.assertEqual(session.read_composer_text(good_comp), "zyö€")
+            bad_comp = SimpleNamespace(queryText=lambda: SimpleNamespace(characterCount=-1))
+            with self.assertRaises(CaseFailed):
+                session.read_composer_text(bad_comp)
+
+            # start_wl_copy + spawn_peer_window
+            fake_wl = SimpleNamespace(stdin=io.BytesIO())
+            session.tmpdir = Path(tmp)
+            with (
+                mock.patch.object(desktop_wayland.subprocess, "Popen", return_value=fake_wl),
+                mock.patch.object(desktop_wayland.time, "sleep", return_value=None),
+            ):
+                p = session.start_wl_copy("hello")
+                self.assertTrue(p.stdin.closed)
+                peer = session.spawn_peer_window()
+                self.assertIs(peer, fake_wl)
+
+            # health_status reads daemon.json
+            home_dir = Path(tmp) / "home"
+            run_dir = Path(tmp) / "run"
+            home_dir.mkdir(exist_ok=True)
+            run_dir.mkdir(exist_ok=True)
+            (home_dir / "daemon.json").write_text('{"host": "127.0.0.1", "port": 12345}')
+            class _FakeResp:
+                status = 200
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+            with mock.patch.object(desktop_wayland.urllib.request, "urlopen", return_value=_FakeResp()):
+                self.assertEqual(session.health_status(), 200)
+
+            # Full __enter__ / __exit__ with mocked Popen/run verifies bound launcher is used!
+            launched_cmds: list[list[str]] = []
+
+            def fake_popen(cmd, **kwargs):
+                launched_cmds.append(cmd)
+                if cmd[0] == "dbus-daemon":
+                    (session2.tmpdir / "run" / "bus").write_text("")
+                elif cmd[0] == "sway":
+                    (session2.tmpdir / "run" / "sway-ipc.1.sock").write_text("")
+                    (session2.tmpdir / "run" / "wayland-1").write_text("")
+                p = _FakeProc()
+                p.pid = 777
+                return p
+
+            session2 = desktop_wayland.PureWaylandSession(binding, need_vk_combo=True)
+            with (
+                mock.patch.object(desktop_wayland.shutil, "which", return_value="/usr/bin/tool"),
+                mock.patch.object(desktop_wayland.subprocess, "Popen", side_effect=fake_popen),
+                mock.patch.object(
+                    desktop_wayland.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+                ),
+                mock.patch.object(session2, "pw_nodes", return_value=([{"id": 1}], 0, 1)),
+                mock.patch.object(session2, "health_status", return_value=200),
+                mock.patch.object(desktop_wayland.time, "sleep", return_value=None),
+            ):
+                with session2:
+                    self.assertIn(str(fake_launcher), [c[0] for c in launched_cmds])
+            self.assertEqual(session2.streams(), {"stdout": b"", "stderr": b""})
+
+    def test_focus_and_get_composer_dismisses_files_and_chat_onboarding(self):
+        session = desktop_wayland.PureWaylandSession(BINDING)
+        clicked: list[str] = []
+
+        class _State:
+            def __init__(self, editable=False):
+                self._editable = editable
+
+            def contains(self, s):
+                return s in (1, 2) or (self._editable and s == 3)
+
+        class _Node:
+            def __init__(self, name, role, editable=False, children=None):
+                self.name = name
+                self._role = role
+                self._state = _State(editable)
+                self._children = list(children or [])
+                self.childCount = len(self._children)
+
+            def getChildAtIndex(self, i):
+                return self._children[i]
+
+            def getRole(self):
+                return self._role
+
+            def getState(self):
+                return self._state
+
+            def queryAction(self):
+                node = self
+
+                class _Act:
+                    nActions = 1
+
+                    def doAction(self, idx):
+                        clicked.append(node.name)
+                        return True
+
+                return _Act()
+
+            def queryComponent(self):
+                return SimpleNamespace(grabFocus=lambda: True)
+
+        step = {"n": 0}
+        composer_node = _Node("Describe your idea", 10, editable=True)
+
+        def get_desktop(_idx):
+            step["n"] += 1
+            if not clicked:
+                # Non-push-button card for "Files and chat"
+                app = _Node("paintedwolf", 0, children=[_Node("Files and chat", 99)])
+            elif len(clicked) == 1:
+                app = _Node("paintedwolf", 0, children=[_Node("Continue", 1)])
+            else:
+                app = _Node("paintedwolf", 0, children=[composer_node])
+            return _Node("desktop", 0, children=[app])
+
+        fake_pyatspi = SimpleNamespace(
+            ROLE_ENTRY=10,
+            ROLE_TEXT=11,
+            ROLE_DOCUMENT_TEXT=12,
+            ROLE_PARAGRAPH=13,
+            ROLE_PUSH_BUTTON=1,
+            STATE_SHOWING=1,
+            STATE_SENSITIVE=2,
+            STATE_EDITABLE=3,
+            Registry=SimpleNamespace(getDesktop=get_desktop),
+        )
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi}),
+            mock.patch.object(session, "swaymsg_cmd", return_value={"rc": 0}),
+            mock.patch.object(desktop_wayland.time, "sleep", return_value=None),
+        ):
+            found = session.focus_and_get_composer()
+        self.assertIs(found, composer_node)
+        self.assertEqual(clicked, ["Files and chat", "Continue"])
