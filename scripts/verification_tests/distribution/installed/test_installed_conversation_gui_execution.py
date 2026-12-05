@@ -213,3 +213,33 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 20.0]):
             with self.assertRaises(ValueError):
                 ui_adapter.select_discovered_model_via_ui(MagicMock(), 'Installed UI', 'installed-qualification', 'p1')
+
+    def test_approve_redacted_send_via_grant_menu_other_choices_and_negative_control(self):
+        from linux_release.installed_cases import ui_adapter
+        from linux_release.installed_cases.records import CaseUnavailable
+
+        menu_btn, menu_item = MagicMock(), MagicMock()
+        menu_btn.queryAction.return_value.doAction.return_value = True
+        menu_item.queryAction.return_value.doAction.return_value = True
+        ui = MagicMock()
+        ui.__enter__.return_value = ui
+        ui.api.ROLE_COMBO_BOX, ui.api.ROLE_MENU_ITEM = 'combo', 'menuitem'
+        ui.click.side_effect = CaseUnavailable('not top-level button')
+        ui.find.side_effect = [menu_btn, menu_item]
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui):
+            res = ui_adapter.approve_redacted_send_via_ui(MagicMock(), timeout=5.0)
+        self.assertEqual(res, {
+            'action': 'Send redacted', 'via': 'atspi_ui_grant_menu', 'menu': 'Other choices', 'status': 'approved',
+        })
+
+        # Negative control: menu item refuses action -> raises ValueError
+        bad_item = MagicMock()
+        bad_item.queryAction.return_value.doAction.return_value = False
+        ui_bad = MagicMock()
+        ui_bad.__enter__.return_value = ui_bad
+        ui_bad.api.ROLE_COMBO_BOX, ui_bad.api.ROLE_MENU_ITEM = 'combo', 'menuitem'
+        ui_bad.click.side_effect = CaseUnavailable('not top-level')
+        ui_bad.find.side_effect = [menu_btn, bad_item]
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_bad):
+            with self.assertRaises(ValueError):
+                ui_adapter.approve_redacted_send_via_ui(MagicMock(), timeout=5.0)

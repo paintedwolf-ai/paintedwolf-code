@@ -127,7 +127,7 @@ def remove_provider_via_ui(app, label: str) -> bool:
 
 
 def approve_redacted_send_via_ui(app, timeout: float = 30.0) -> dict:
-    """Click the host-authored 'Send redacted' action on a pre-send approval card."""
+    """Click 'Send redacted' directly or via the 'Other choices' GrantMenu on a pre-send approval card."""
     deadline = time.monotonic() + timeout
     with DesktopUI(app) as ui:
         while time.monotonic() < deadline:
@@ -135,7 +135,19 @@ def approve_redacted_send_via_ui(app, timeout: float = 30.0) -> dict:
                 ui.click('Send redacted')
                 return {'action': 'Send redacted', 'via': 'atspi_ui', 'status': 'approved'}
             except CaseUnavailable:
-                time.sleep(0.1)
+                pass
+            for menu_label in ('Other choices', 'More durations'):
+                try:
+                    menu_btn = ui.find(ui.api.ROLE_COMBO_BOX, menu_label)
+                except CaseUnavailable:
+                    continue
+                if menu_btn.queryAction().doAction(0) is not True:
+                    raise ValueError('approval grant menu refused its open action')
+                item = ui.find(ui.api.ROLE_MENU_ITEM, 'Send redacted')
+                if item.queryAction().doAction(0) is not True:
+                    raise ValueError('Send redacted menu item refused its select action')
+                return {'action': 'Send redacted', 'via': 'atspi_ui_grant_menu', 'menu': menu_label, 'status': 'approved'}
+            time.sleep(0.1)
     raise CaseUnavailable('installed visual fixture did not expose a Send redacted AT-SPI control')
 
 
