@@ -276,6 +276,37 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
         self.assertEqual(info["entry_name"], "Filter providers…")
         self.assertEqual(info["window_id"], "0x94")
 
+    def test_prelaunch_unavailable_and_wayland_guard_preserve_unverified(self):
+        class _PreLaunchUnavailableApp:
+            def __init__(self):
+                # Mirrors real InstalledApp before launch(): capture_complete is NOT set.
+                self.observations = {}
+                self.stopped = False
+
+            def __enter__(self):
+                raise CaseUnavailable("guest already has a running engine")
+
+            def __exit__(self, *args):
+                return False
+
+            def stop(self) -> None:
+                self.stopped = True
+
+            def streams(self) -> dict[str, bytes]:
+                return {"stdout": b"", "stderr": b""}
+
+        app_pre = _PreLaunchUnavailableApp()
+        res_pre, obs_pre = self._run_case("no-clipboard-manager", app=app_pre)
+        self.assertEqual(res_pre["status"], "unverified")
+        self.assertEqual(obs_pre["reason"], "guest already has a running engine")
+        self.assertTrue(app_pre.stopped)
+
+        app_wayland = _FakeApp()
+        app_wayland.observations["session"] = {"Type": "wayland"}
+        res_wl, obs_wl = self._run_case("ownership-lifetime", app=app_wayland)
+        self.assertEqual(res_wl["status"], "unverified")
+        self.assertEqual(obs_wl["reason"], "x11-clipboard-driver-requires-x11-session")
+
     def test_desktop_dispatcher_routes_clipboard_lifetime_cases(self):
         sentinel = {"status": "passed", "id": "clip-sentinel"}
         with tempfile.TemporaryDirectory() as tmp:

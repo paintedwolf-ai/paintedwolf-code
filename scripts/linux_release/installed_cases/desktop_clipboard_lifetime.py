@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import time
 import uuid
@@ -124,7 +125,7 @@ def _read_clipboard(env: dict[str, str], xclip_bin: str, *, timeout: float = 5.0
     }
 
 
-def _write_clipboard(env: dict[str, str], xclip_bin: str, text: str, *, timeout: float = 5.0) -> None:
+def _write_clipboard(env: dict[str, str], xclip_bin: str, text: str, *, timeout: float = 5.0) -> int | None:
     """Write CLIPBOARD via xclip -i with stdout/stderr=DEVNULL so the background owner never deadlocks pipes."""
     proc = subprocess.Popen(
         [xclip_bin, "-selection", "clipboard", "-i"],
@@ -132,6 +133,7 @@ def _write_clipboard(env: dict[str, str], xclip_bin: str, text: str, *, timeout:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env=env,
+        start_new_session=True,
     )
     try:
         proc.communicate(text.encode("utf-8"), timeout=timeout)
@@ -141,6 +143,15 @@ def _write_clipboard(env: dict[str, str], xclip_bin: str, text: str, *, timeout:
         raise CaseFailed("xclip CLIPBOARD write hung during replacement ownership handoff") from None
     if proc.returncode != 0:
         raise CaseUnavailable(f"xclip-write-failed: rc={proc.returncode}")
+    return getattr(proc, "pid", None) if isinstance(getattr(proc, "pid", None), int) else None
+
+
+def _reap_clipboard_owner(pgid: int | None) -> None:
+    if isinstance(pgid, int) and pgid > 0:
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except OSError:
+            pass
 
 
 def _find_visible_node(
@@ -309,8 +320,12 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
             if health["status"] != 200:
                 raise CaseFailed(f"installed app engine /health returned {health['status']}")
 
+            session = app.observations.get("session", {})
+            if isinstance(session, dict) and session.get("Type") == "wayland":
+                raise CaseUnavailable("x11-clipboard-driver-requires-x11-session")
+
             env = dict(os.environ)
-            env.update(session_environment(app.observations.get("session", {})))
+            env.update(session_environment(session))
             env["LC_ALL"] = "C"
 
             with DesktopUI(app) as ui:
@@ -353,8 +368,11 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
             raise CaseUnavailable("hidden-clipboard-manager-persisted-selection-after-exit")
 
         if verify_replacement:
-            _write_clipboard(env, xclip_bin, replacement, timeout=5.0)
-            after_replace = _read_clipboard(env, xclip_bin, timeout=5.0)
+            owner_pgid = _write_clipboard(env, xclip_bin, replacement, timeout=5.0)
+            try:
+                after_replace = _read_clipboard(env, xclip_bin, timeout=5.0)
+            finally:
+                _reap_clipboard_owner(owner_pgid)
             observations["replacement_read"] = {
                 "returncode": after_replace["returncode"],
                 "matched_replacement": after_replace["text"] == replacement,
@@ -377,7 +395,7 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
         app.stop()
         observations["desktop"] = app.observations
 
-    if status != "failed" and (
+    if status == "passed" and (
         not app.observations.get("capture_complete") or app.observations.get("output_limit")
     ):
         status = "failed"
