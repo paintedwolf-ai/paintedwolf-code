@@ -1,4 +1,4 @@
-"""Unit tests for desktop_ops installed drivers (git, external-files, recovery, launcher-args, networking)."""
+"""Unit tests and negative controls for desktop_ops installation/launcher-arguments driver."""
 from __future__ import annotations
 
 import json
@@ -12,14 +12,6 @@ from linux_release.installed_cases import desktop, desktop_ops as ops
 
 SOURCE = "a" * 40
 IDENTITY = {"pid": 5151, "parent_pid": 1000, "start_time_ticks": 123}
-
-
-def _binding() -> dict:
-    return {
-        "source_commit": SOURCE,
-        "artifact": {"id": "native-deb-amd64.deb", "installation": "deb", "sha256": "b" * 64},
-        "case_inputs": {"desktop": {"format_version": 1}},
-    }
 
 
 class _FakeApp:
@@ -51,200 +43,113 @@ class _FakeApp:
         return {"launcher-stdout": b"ok\n"}
 
 
-def _completed(stdout: bytes = b"", returncode: int = 0) -> subprocess.CompletedProcess:
-    return subprocess.CompletedProcess(args=["tool"], returncode=returncode, stdout=stdout, stderr=b"")
+def _completed(returncode: int = 1, stderr: bytes = b"") -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(args=["pw-launch"], returncode=returncode, stdout=b"", stderr=stderr)
 
 
-class DesktopOpsDriverTests(unittest.TestCase):
+class DesktopOpsLauncherArgumentsTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
-        self.home = self.root / "home"
-        self.home.mkdir()
+        self.launcher = self.root / "pw-launch"
+        self.launcher.write_bytes(b"#!/bin/sh\nexit 1\n")
+        self.launcher.chmod(0o755)
         self.env = {
-            "HOME": str(self.home),
+            "HOME": str(self.root),
             "PATH": "/usr/bin:/bin",
             "DISPLAY": ":99",
             "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
         }
+        self.file_id = {"sha256": "c" * 64, "size": 17}
+
+    def _binding(self) -> dict:
+        return {
+            "source_commit": SOURCE,
+            "artifact": {"id": "native-deb-amd64.deb", "installation": "deb", "sha256": "b" * 64},
+            "launcher": {"path": str(self.launcher), **self.file_id},
+            "case_inputs": {"desktop": {"format_version": 1}},
+        }
 
     def _read_execution(self, capability: str, case: str, root: Path | None = None) -> dict:
-        base = root or self.root
-        return json.loads((base / capability / case / "execution.json").read_text())
+        return json.loads(((root or self.root) / capability / case / "execution.json").read_text())
 
-    def test_ops_cases_inventory_matches_all_18_targets_and_refuses_arbitrary_inputs(self):
-        self.assertEqual(len(ops.OPS_CASES), 18)
-        bad = {**_binding(), "case_inputs": {"desktop": {"command": "id"}}}
+    def test_unimplemented_ops_cases_remain_unverified_and_arbitrary_inputs_refused(self):
+        bad = {**self._binding(), "case_inputs": {"desktop": {"command": "id"}}}
         with self.assertRaises(ValueError):
-            desktop.execute(bad, "git", "thin-launch-environment", self.root)
+            desktop.execute(bad, "installation", "launcher-arguments", self.root)
 
-    def test_launcher_arguments_passes_workspace_arg_and_fails_on_incomplete_capture(self):
-        launched: list[_FakeApp] = []
+        for cap, case in (
+            ("git", "ssh-and-https"),
+            ("external-files", "small-screen-folder-picker"),
+            ("recovery", "low-and-full-disk"),
+            ("networking", "pac-wpad-refusal"),
+        ):
+            res = desktop.execute(self._binding(), cap, case, self.root)
+            self.assertEqual(res["status"], "unverified")
+            self.assertEqual(
+                self._read_execution(cap, case)["observations"]["reason"],
+                "native-desktop-interaction-driver-required",
+            )
 
-        def make_app(binding, *, arguments=None, **kw):
-            app = _FakeApp(binding, arguments=arguments, **kw)
-            launched.append(app)
-            return app
-
-        with patch.object(ops, "InstalledApp", side_effect=make_app), \
+    def test_launcher_arguments_passes_when_malformed_rejected_and_normal_launch_succeeds(self):
+        with patch.object(ops, "require_owned_guest"), \
+                patch.object(ops, "file_identity", return_value={**self.file_id, "header": b"ELF"}), \
+                patch.object(ops, "graphical_session", return_value={"id": "1", "Type": "x11", "Desktop": "GNOME", "Display": ":99"}), \
+                patch.object(ops, "session_environment", return_value=self.env), \
+                patch.object(ops.subprocess, "run", return_value=_completed(returncode=1)) as run_mock, \
+                patch.object(ops, "InstalledApp", side_effect=lambda b, **kw: _FakeApp(b, **kw)), \
                 patch.object(ops, "process_identity", return_value=IDENTITY), \
                 patch.object(ops, "interactive_window", return_value={"visible": True}):
-            res = desktop.execute(_binding(), "installation", "launcher-arguments", self.root)
+            res = desktop.execute(self._binding(), "installation", "launcher-arguments", self.root)
 
         self.assertEqual(res["status"], "passed")
-        self.assertEqual(len(launched), 1)
-        self.assertEqual(len(launched[0].arguments), 1)
-        self.assertTrue(launched[0].stopped)
+        run_mock.assert_called_once()
+        cmd = run_mock.call_args.args[0]
+        self.assertEqual(cmd[0], str(self.launcher))
+        self.assertEqual(cmd[1], "--apply-update")
+        obs = self._read_execution("installation", "launcher-arguments")["observations"]
+        self.assertTrue(obs["malformed_apply_update_rejected"])
+        self.assertEqual(obs["malformed_apply_update_exit_code"], 1)
 
-        root2 = self.root / "incomplete"
-        root2.mkdir()
-        with patch.object(ops, "InstalledApp", side_effect=lambda b, **kw: _FakeApp(b, capture_complete=False, **kw)), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}):
-            failed = desktop.execute(_binding(), "installation", "launcher-arguments", root2)
-        self.assertEqual(failed["status"], "failed")
-
-    def test_git_drivers_cover_thin_env_credential_cancel_and_missing_lfs(self):
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
+    def test_negative_control_broken_launcher_accepting_malformed_args_fails(self):
+        with patch.object(ops, "require_owned_guest"), \
+                patch.object(ops, "file_identity", return_value={**self.file_id, "header": b"ELF"}), \
+                patch.object(ops, "graphical_session", return_value={"id": "1", "Type": "x11", "Desktop": "GNOME", "Display": ":99"}), \
                 patch.object(ops, "session_environment", return_value=self.env), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}):
-            thin = desktop.execute(_binding(), "git", "thin-launch-environment", self.root)
-            cancel = desktop.execute(_binding(), "git", "credential-cancel", self.root)
-        self.assertEqual(thin["status"], "passed")
-        self.assertEqual(cancel["status"], "passed")
-        self.assertTrue(self._read_execution("git", "credential-cancel")["observations"]["failed_closed_without_hang"])
+                patch.object(ops.subprocess, "run", return_value=_completed(returncode=0)):
+            res = desktop.execute(self._binding(), "installation", "launcher-arguments", self.root)
 
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(ops, "session_environment", return_value=self.env), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}), \
-                patch.object(ops.shutil, "which", side_effect=lambda name, **kw: None if name == "git-lfs" else f"/usr/bin/{name}"):
-            missing_lfs = desktop.execute(_binding(), "git", "lfs-and-signing", self.root)
-        self.assertEqual(missing_lfs["status"], "unverified")
-        self.assertEqual(
-            self._read_execution("git", "lfs-and-signing")["observations"]["reason"],
-            "git-lfs-unavailable",
+        self.assertEqual(res["status"], "failed")
+        self.assertIn(
+            "exit code 0",
+            self._read_execution("installation", "launcher-arguments")["observations"]["reason"],
         )
 
-    def test_git_ssh_and_https_verifies_helper_and_ed25519(self):
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
+    def test_negative_control_broken_launcher_hanging_on_malformed_args_fails(self):
+        with patch.object(ops, "require_owned_guest"), \
+                patch.object(ops, "file_identity", return_value={**self.file_id, "header": b"ELF"}), \
+                patch.object(ops, "graphical_session", return_value={"id": "1", "Type": "x11", "Desktop": "GNOME", "Display": ":99"}), \
                 patch.object(ops, "session_environment", return_value=self.env), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}):
-            res = desktop.execute(_binding(), "git", "ssh-and-https", self.root)
-        self.assertIn(res["status"], {"passed", "unverified"})
-        if res["status"] == "passed":
-            obs = self._read_execution("git", "ssh-and-https")["observations"]
-            self.assertTrue(obs["https_helper_present"])
-            self.assertTrue(obs["ssh_keygen_ed25519_ok"])
+                patch.object(ops.subprocess, "run", side_effect=subprocess.TimeoutExpired(cmd=["pw-launch"], timeout=15)):
+            res = desktop.execute(self._binding(), "installation", "launcher-arguments", self.root)
 
-    def test_external_files_unicode_and_portal_drivers(self):
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}):
-            uni = desktop.execute(_binding(), "external-files", "unicode-and-uri-paths", self.root)
-        self.assertEqual(uni["status"], "passed")
-        self.assertTrue(self._read_execution("external-files", "unicode-and-uri-paths")["observations"]["uri_roundtrip_exact"])
-
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(ops, "session_environment", return_value=self.env), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}), \
-                patch.object(ops.shutil, "which", return_value="/usr/bin/gdbus"), \
-                patch.object(ops.subprocess, "run", return_value=_completed(b"interface org.freedesktop.portal.FileChooser {}")):
-            picker = desktop.execute(_binding(), "external-files", "small-screen-folder-picker", self.root)
-            cancel = desktop.execute(_binding(), "external-files", "portal-cancel-denial-and-loss", self.root)
-        self.assertEqual(picker["status"], "passed")
-        self.assertEqual(cancel["status"], "passed")
-
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(ops, "session_environment", return_value=self.env), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}), \
-                patch.object(ops.shutil, "which", return_value="/usr/bin/gdbus"), \
-                patch.object(ops.subprocess, "run", return_value=_completed(b"", returncode=1)):
-            flatpak = desktop.execute(_binding(), "external-files", "flatpak-file-forwarding", self.root)
-        self.assertEqual(flatpak["status"], "unverified")
-        self.assertEqual(
-            self._read_execution("external-files", "flatpak-file-forwarding")["observations"]["reason"],
-            "flatpak-document-portal-unavailable",
+        self.assertEqual(res["status"], "failed")
+        self.assertIn(
+            "hung",
+            self._read_execution("installation", "launcher-arguments")["observations"]["reason"],
         )
 
-    def test_recovery_drivers_all_four_cases(self):
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(ops, "session_environment", return_value=self.env), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}):
-            ext4 = desktop.execute(_binding(), "recovery", "ext4-and-reflink-storage", self.root)
-            disk = desktop.execute(_binding(), "recovery", "low-and-full-disk", self.root)
-            intr = desktop.execute(_binding(), "recovery", "interrupted-capture-and-restore", self.root)
-            cred = desktop.execute(_binding(), "recovery", "credential-preservation", self.root)
+    def test_missing_launcher_binding_fails_closed_to_unverified(self):
+        binding = self._binding()
+        binding.pop("launcher")
+        with patch.object(ops, "require_owned_guest"):
+            res = desktop.execute(binding, "installation", "launcher-arguments", self.root)
 
-        self.assertEqual(ext4["status"], "passed")
-        self.assertEqual(disk["status"], "passed")
-        self.assertEqual(intr["status"], "passed")
-        self.assertEqual(cred["status"], "passed")
+        self.assertEqual(res["status"], "unverified")
         self.assertEqual(
-            self._read_execution("recovery", "credential-preservation")["observations"]["credential_mode_octal"],
-            "0600",
-        )
-
-    def test_networking_drivers_all_five_cases(self):
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(ops, "session_environment", return_value=self.env), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}):
-            auth = desktop.execute(_binding(), "networking", "authentication-and-no-proxy", self.root)
-            pac = desktop.execute(_binding(), "networking", "pac-wpad-refusal", self.root)
-            cfg = desktop.execute(_binding(), "networking", "configuration-change", self.root)
-        self.assertEqual(auth["status"], "passed")
-        self.assertEqual(pac["status"], "passed")
-        self.assertEqual(cfg["status"], "passed")
-
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(ops, "session_environment", return_value=self.env), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}), \
-                patch.object(ops.shutil, "which", return_value="/usr/bin/gsettings"), \
-                patch.object(ops.subprocess, "run", return_value=_completed(b"'none'\n")):
-            proxy = desktop.execute(_binding(), "networking", "gnome-and-kde-proxy", self.root)
-        self.assertEqual(proxy["status"], "passed")
-        self.assertEqual(
-            self._read_execution("networking", "gnome-and-kde-proxy")["observations"]["proxy_sources"]["gnome_proxy_mode"],
-            "none",
-        )
-
-        # KDE kconfig fails closed to unverified when neither kioslaverc nor kreadconfig exists
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(ops, "session_environment", return_value=self.env), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}), \
-                patch.object(ops.shutil, "which", return_value=None):
-            kde_missing = desktop.execute(_binding(), "networking", "inherited-and-immutable-kconfig", self.root)
-        self.assertEqual(kde_missing["status"], "unverified")
-        self.assertEqual(
-            self._read_execution("networking", "inherited-and-immutable-kconfig")["observations"]["reason"],
-            "kde-kconfig-unavailable",
-        )
-
-        # KDE kconfig passes when kioslaverc with [$i] markers exists
-        kconf_dir = self.home / ".config"
-        kconf_dir.mkdir(parents=True, exist_ok=True)
-        (kconf_dir / "kioslaverc").write_text("[Proxy Settings][$i]\nProxyType=0\n", encoding="utf-8")
-        root_kde = self.root / "kde-present"
-        root_kde.mkdir()
-        with patch.object(ops, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
-                patch.object(ops, "session_environment", return_value=self.env), \
-                patch.object(ops, "process_identity", return_value=IDENTITY), \
-                patch.object(ops, "interactive_window", return_value={"visible": True}), \
-                patch.object(ops.shutil, "which", return_value=None):
-            kde_ok = desktop.execute(_binding(), "networking", "inherited-and-immutable-kconfig", root_kde)
-        self.assertEqual(kde_ok["status"], "passed")
-        self.assertEqual(
-            self._read_execution("networking", "inherited-and-immutable-kconfig", root_kde)["observations"]["immutable_markers"],
-            1,
+            self._read_execution("installation", "launcher-arguments")["observations"]["reason"],
+            "installed-launcher-binding-unavailable",
         )
 
 
