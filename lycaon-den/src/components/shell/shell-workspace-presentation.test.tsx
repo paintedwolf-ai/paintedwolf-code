@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { flush, Show } from "solid-js";
+import { createRoot, flush, Show } from "solid-js";
 import { expect, it, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
 import { createProjectSessionsStore } from "../../store/project-sessions-store.ts";
@@ -94,4 +94,30 @@ it("holds the allocated split until the next workspace's preparation and paint h
   await waitFor(() => expect(screen.getByTestId("published-chat-list").textContent).toBe(second));
   expect(screen.getByTestId("shell-workspace-veil").getAttribute("aria-hidden")).toBe("true");
   expect(screen.getByTestId("resident-chat")).toBe(chat);
+});
+
+it("veils a project unless its own foreground launch already painted it", async () => {
+  const appStore = createAppStore();
+  const shell = createShellStore("connected");
+  const projects = createProjectsStore(() => null, { onProjectEvent: () => () => undefined });
+  const recents = createRecentsStore();
+  const client = stubClient({ listProjectSessions: async () => ({ sessions: [], total: 0 }) });
+  const projectSessions = createProjectSessionsStore(() => client, { onSessionEvent: () => () => undefined });
+  createRoot((dispose) => {
+    const { stageScope } = createWorkspaceIdentity({ appStore, shell, projects });
+    const { workspaceVeilKey } = createShellWorkspacePresentation({
+      appStore, shell, projects, recents, projectSessions, stageScope, nav: () => "projects",
+    });
+    shell.beginStageSwitch({ projectId: "p", kind: "cross-project" });
+    expect(workspaceVeilKey()).toBe("project:p");
+
+    shell.openLaunch("l");
+    shell.bindLaunch("l", { projectId: "p", sessionId: "s" });
+    shell.beginStageSwitch({ projectId: "p", kind: "cross-project" });
+    expect(workspaceVeilKey()).toBeNull();
+
+    shell.closeLaunch("l");
+    expect(workspaceVeilKey()).toBe("project:p");
+    dispose();
+  });
 });

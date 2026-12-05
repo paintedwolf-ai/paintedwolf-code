@@ -144,8 +144,6 @@ export function createShellResidency({ shell, activeProjectId, nav, showHome, la
       return projectConfigSurfaceKey(projectId);
     }
     if (nav() === "chats" && projectId) return chatsSurfaceKey(projectId);
-    const companion = stageColumnStageId();
-    if (launchSurface() && companion) return stageSurfaceKey(projectId, companion);
     if (showHome()) return SURFACE_HOME;
     return null;
   };

@@ -75,6 +75,23 @@ describe("go.chat", () => {
   });
 });
 
+describe("layout.toggleSplit", () => {
+  afterEach(() => resetDispatcherForTests());
+
+  it("toggles placement for whatever subject the layout targets", () => {
+    const applyStagePlacement = vi.fn(async () => undefined);
+    let dispose = mountCommands({ layoutTargetStage: () => null, applyStagePlacement });
+    invokeCommand("layout.toggleSplit");
+    expect(applyStagePlacement).not.toHaveBeenCalled();
+    dispose();
+    resetDispatcherForTests();
+    dispose = mountCommands({ layoutTargetStage: () => "files", activeProjectId: () => null, applyStagePlacement });
+    invokeCommand("layout.toggleSplit");
+    expect(applyStagePlacement).toHaveBeenCalledWith("files", "split");
+    dispose();
+  });
+});
+
 describe("layout.swapColumns", () => {
   let dispose: (() => void) | undefined;
   afterEach(() => {
