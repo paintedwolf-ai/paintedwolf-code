@@ -34,11 +34,12 @@ func TestWorkerMemoryLimitStopsRunawayAllocation(t *testing.T) {
 }
 
 // TestWorkerMemoryLimitInstallsEffectiveBoundAndAllowsBenignAllocation proves
-// that applyWorkerMemoryLimit installs the expected RLIMIT_DATA ceiling on both
-// ordinary and -race builds while allowing benign allocations within the bound.
+// that applyWorkerMemoryLimit installs the expected 512 MiB production
+// RLIMIT_DATA ceiling on ordinary builds (and baseline + 512 MiB on -race
+// builds) while allowing benign allocations within the bound.
 func TestWorkerMemoryLimitInstallsEffectiveBoundAndAllowsBenignAllocation(t *testing.T) {
 	if os.Getenv("DOCEXT_MEMORY_LIMIT_BENIGN_HELPER") == "1" {
-		const requested = int64(64 << 20)
+		const requested = int64(512 << 20)
 		var before unix.Rlimit
 		if err := unix.Getrlimit(unix.RLIMIT_DATA, &before); err != nil {
 			fmt.Fprintf(os.Stderr, "getrlimit before: %v\n", err)
@@ -67,7 +68,7 @@ func TestWorkerMemoryLimitInstallsEffectiveBoundAndAllowsBenignAllocation(t *tes
 			fmt.Fprintf(os.Stderr, "race cur=%d < wantMin=%d\n", after.Cur, wantMin)
 			os.Exit(7)
 		}
-		// Benign allocation well within the installed 64 MiB parser budget.
+		// Benign allocation well within the installed parser budget.
 		buf := make([]byte, 1<<20)
 		for i := 0; i < len(buf); i += 4096 {
 			buf[i] = 1
@@ -85,7 +86,7 @@ func TestWorkerMemoryLimitInstallsEffectiveBoundAndAllowsBenignAllocation(t *tes
 // lower RLIMIT_DATA hard limit is preserved rather than failing with EPERM.
 func TestWorkerMemoryLimitClampsToInheritedHardLimit(t *testing.T) {
 	if os.Getenv("DOCEXT_MEMORY_LIMIT_CLAMP_HELPER") == "1" {
-		inherited := effectiveWorkerDataLimit(currentProcessDataBytes(), 32<<20, unix.RLIM_INFINITY)
+		inherited := effectiveWorkerDataLimit(workerDataBaselineBytes(), 256<<20, unix.RLIM_INFINITY)
 		if err := unix.Setrlimit(unix.RLIMIT_DATA, &unix.Rlimit{Cur: inherited, Max: inherited}); err != nil {
 			fmt.Fprintf(os.Stderr, "seed inherited hard limit: %v\n", err)
 			os.Exit(2)
@@ -116,22 +117,12 @@ func TestWorkerMemoryLimitClampsToInheritedHardLimit(t *testing.T) {
 	}
 }
 
-func TestParseProcStatusVmDataAndEffectiveLimit(t *testing.T) {
-	sample := []byte("Name:\tpromptattach.test\nVmSize:\t 2559324 kB\nVmData:\t  517060 kB\nVmStk:\t     132 kB\n")
-	if got, want := parseProcStatusVmData(sample), uint64(517060)*1024; got != want {
-		t.Fatalf("parseProcStatusVmData = %d, want %d", got, want)
-	}
-	if got := parseProcStatusVmData([]byte("VmSize:\t100 kB\n")); got != 0 {
-		t.Fatalf("missing VmData = %d, want 0", got)
-	}
-	if got := parseProcStatusVmData([]byte("VmData:\tnotanumber kB\n")); got != 0 {
-		t.Fatalf("invalid VmData = %d, want 0", got)
-	}
-	if got := currentProcessDataBytes(); got == 0 {
-		t.Fatal("currentProcessDataBytes = 0 on Linux, want > 0")
+func TestEffectiveWorkerDataLimitBounds(t *testing.T) {
+	if got, want := effectiveWorkerDataLimit(0, 512<<20, unix.RLIM_INFINITY), uint64(512<<20); got != want {
+		t.Fatalf("effectiveWorkerDataLimit ordinary = %d, want %d", got, want)
 	}
 	if got, want := effectiveWorkerDataLimit(500<<20, 512<<20, unix.RLIM_INFINITY), uint64(1012<<20); got != want {
-		t.Fatalf("effectiveWorkerDataLimit = %d, want %d", got, want)
+		t.Fatalf("effectiveWorkerDataLimit race = %d, want %d", got, want)
 	}
 	if got, want := effectiveWorkerDataLimit(500<<20, 512<<20, 768<<20), uint64(768<<20); got != want {
 		t.Fatalf("effectiveWorkerDataLimit clamped = %d, want %d", got, want)
@@ -153,7 +144,7 @@ func TestWorkerMemoryLimitPreservesInheritedSoftLimit(t *testing.T) {
 
 	var inherited unix.Rlimit
 	testutil.FailErr(t, "read inherited worker limit", unix.Getrlimit(unix.RLIMIT_DATA, &inherited))
-	inherited.Cur = min(inherited.Cur, effectiveWorkerDataLimit(currentProcessDataBytes(), 32<<20, inherited.Max))
+	inherited.Cur = min(inherited.Cur, effectiveWorkerDataLimit(workerDataBaselineBytes(), 256<<20, inherited.Max))
 	testutil.FailErr(t, "set inherited worker limit", unix.Setrlimit(unix.RLIMIT_DATA, &inherited))
 	testutil.FailErr(t, "apply worker limit with inherited ceiling", applyWorkerMemoryLimit(512<<20))
 	var applied unix.Rlimit

@@ -1,12 +1,7 @@
 package docext
 
 import (
-	"bufio"
-	"bytes"
 	"math"
-	"os"
-	"strconv"
-	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -33,7 +28,7 @@ func applyWorkerMemoryLimit(limit int64) error {
 }
 
 func effectiveWorkerDataLimit(baseline, limit, inheritedCeiling uint64) uint64 {
-	target := limit
+	var target uint64
 	if baseline > math.MaxUint64-limit {
 		target = math.MaxUint64
 	} else {
@@ -43,33 +38,4 @@ func effectiveWorkerDataLimit(baseline, limit, inheritedCeiling uint64) uint64 {
 		return inheritedCeiling
 	}
 	return target
-}
-
-func currentProcessDataBytes() uint64 {
-	raw, err := os.ReadFile("/proc/self/status")
-	if err != nil {
-		return 0
-	}
-	return parseProcStatusVmData(raw)
-}
-
-func parseProcStatusVmData(status []byte) uint64 {
-	scanner := bufio.NewScanner(bytes.NewReader(status))
-	for scanner.Scan() {
-		line := scanner.Text()
-		rest, ok := strings.CutPrefix(line, "VmData:")
-		if !ok {
-			continue
-		}
-		fields := strings.Fields(rest)
-		if len(fields) == 0 {
-			return 0
-		}
-		kib, err := strconv.ParseUint(fields[0], 10, 64)
-		if err != nil || kib > math.MaxUint64/1024 {
-			return 0
-		}
-		return kib * 1024
-	}
-	return 0
 }
