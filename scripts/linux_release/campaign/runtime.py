@@ -180,6 +180,7 @@ def bind(final: dict, source: str, artifact_id: str, file_root: Path, install_ro
         entries = inspect(file_root / artifact_id, artifact["installation"], identity["sha256"])
         required = {str((root / "bin" / role).relative_to("/")) for role in ROLES}
         required.add(str((root / "manifest.json").relative_to("/")))
+        required.add(RELATIVE_SETUID_LAUNCHER)
         if not required <= entries.keys():
             raise ValueError("final package omits the installed manifest or a required helper")
         payload = verify(entries)
@@ -203,9 +204,10 @@ def bind(final: dict, source: str, artifact_id: str, file_root: Path, install_ro
         raise ValueError("installed manifest names an executable outside the selected final package")
     if identity["kind"] == "file":
         # Native packages launch through the setuid desktop entry (packaging/linux/dev.paintedwolf.code.desktop).
-        launcher = SETUID_LAUNCHER if str(SETUID_LAUNCHER) in images["images"] else root / "bin/painted-wolf-code"
+        # Fail closed if the sealed manifest omits pw-launch rather than falling back to bin/painted-wolf-code.
+        launcher = SETUID_LAUNCHER
         if str(launcher) not in images["images"]:
-            raise ValueError("final package manifest omits its public application launcher")
+            raise ValueError("final package manifest omits its public setuid application launcher")
         launcher_image = images["images"][str(launcher)]
     else:
         launcher = output / "bin/painted-wolf-code"
