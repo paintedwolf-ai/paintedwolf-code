@@ -347,3 +347,94 @@ class InstalledPerformanceTests(unittest.TestCase):
             with self.assertRaises(CaseFailed) as ctx:
                 performance.resource_samples({'artifact': {'architecture': 'amd64'}})
             self.assertEqual(ctx.exception.streams, {'app-stdout': b'out', 'app-stderr': b'err'})
+
+    def test_non_dumpable_eaccess_with_hardware_renderer_avoids_false_fail_and_still_fails_closed_without_hw(self):
+        # 1. Direct _inspect_process_tree_gpu_fds tracks PermissionError PIDs
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            (proc / '100' / 'fd').mkdir(parents=True)
+            (proc / '100' / 'comm').write_text('pw-launch\n')
+            (proc / '100' / 'fd' / '3').write_text('')
+
+            orig_path = performance.Path
+
+            def fake_path(arg):
+                s = str(arg)
+                if s.startswith('/proc/'):
+                    return proc / s[len('/proc/'):]
+                return orig_path(arg)
+
+            with patch.object(performance, 'Path', side_effect=fake_path), \
+                    patch.object(performance, '_descendant_pids', return_value=[100]), \
+                    patch.object(performance.os, 'readlink', side_effect=PermissionError('EACCES')):
+                fds = performance._inspect_process_tree_gpu_fds(100)
+            self.assertFalse(fds['hardware_gpu_fd_open'])
+            self.assertTrue(fds['gpu_fd_inspection_blocked_by_non_dumpable'])
+            self.assertEqual(fds['fd_permission_denied_pids'], [100])
+
+        session_ok = {'graphical_session_active': True, 'session_type': 'x11'}
+        fds_blocked = {
+            'tree_pids': [100, 101],
+            'gpu_device_fds': [],
+            'hardware_gpu_fd_open': False,
+            'fd_permission_denied_pids': [101],
+            'gpu_fd_inspection_blocked_by_non_dumpable': True,
+        }
+        fds_readable_empty = {
+            'tree_pids': [100, 101],
+            'gpu_device_fds': [],
+            'hardware_gpu_fd_open': False,
+            'fd_permission_denied_pids': [],
+            'gpu_fd_inspection_blocked_by_non_dumpable': False,
+        }
+        renderer_rx7900 = {
+            'probes_present': ['glxinfo'],
+            'hardware_devices': ['OpenGL renderer string: AMD Radeon RX 7900 XT (radeonsi, navi31)'],
+            'software_devices': [],
+            'software_renderer_matches': [],
+            'hardware_renderer_detected': True,
+        }
+        renderer_sw = {
+            'probes_present': ['glxinfo'],
+            'hardware_devices': [],
+            'software_devices': ['OpenGL renderer string: llvmpipe'],
+            'software_renderer_matches': ['llvmpipe'],
+            'hardware_renderer_detected': False,
+        }
+        renderer_none = {
+            'probes_present': [],
+            'hardware_devices': [],
+            'software_devices': [],
+            'software_renderer_matches': [],
+            'hardware_renderer_detected': False,
+        }
+
+        # 2. Non-dumpable EACCES + real RX 7900 XT hardware renderer -> accepts without false-fail
+        with patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked):
+            res = performance.probe_gpu_and_session(100, require_hardware_gpu=True)
+        self.assertTrue(res['hardware_gpu_confirmed'])
+        self.assertEqual(res['graphics_mode'], 'hardware-accelerated')
+        self.assertEqual(res['gpu_fd_observation'], 'unobservable_non_dumpable_eaccess')
+
+        # 3. Non-dumpable EACCES + software renderer -> STILL fails closed
+        with patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_sw), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked):
+            with self.assertRaisesRegex(CaseFailed, 'software-renderer-detected'):
+                performance.probe_gpu_and_session(100, require_hardware_gpu=True)
+
+        # 4. Non-dumpable EACCES + no hardware renderer -> STILL fails closed
+        with patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_none), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked):
+            with self.assertRaisesRegex(CaseFailed, 'hardware-renderer-not-detected'):
+                performance.probe_gpu_and_session(100, require_hardware_gpu=True)
+
+        # 5. Readable FDs (not blocked) + zero GPU FDs + hardware renderer -> STILL fails closed
+        with patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_readable_empty):
+            with self.assertRaisesRegex(CaseFailed, 'desktop-process-tree-no-hardware-gpu-fd'):
+                performance.probe_gpu_and_session(100, require_hardware_gpu=True)

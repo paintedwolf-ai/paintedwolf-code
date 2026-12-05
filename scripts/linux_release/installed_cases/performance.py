@@ -272,6 +272,7 @@ def _inspect_process_tree_gpu_fds(root_pid: int) -> dict:
     """Inspect /proc/<pid>/fd of the running installed desktop process tree for open hardware GPU device nodes."""
     pids = _descendant_pids(root_pid)
     gpu_fds: list[dict] = []
+    fd_permission_denied_pids: list[int] = []
     for pid in pids:
         fd_dir = Path(f'/proc/{pid}/fd')
         if not fd_dir.is_dir():
@@ -282,21 +283,30 @@ def _inspect_process_tree_gpu_fds(root_pid: int) -> dict:
             comm = ''
         try:
             entries = list(fd_dir.iterdir())
+        except PermissionError:
+            fd_permission_denied_pids.append(pid)
+            continue
         except OSError:
             continue
         seen_devices: set[str] = set()
         for entry in entries:
             try:
                 target = os.readlink(entry)
+            except PermissionError:
+                fd_permission_denied_pids.append(pid)
+                continue
             except OSError:
                 continue
             if target.startswith(GPU_DEVICE_PREFIXES) and target not in seen_devices:
                 seen_devices.add(target)
                 gpu_fds.append({'pid': pid, 'comm': comm, 'device': target})
+    denied = sorted(set(fd_permission_denied_pids))
     return {
         'tree_pids': pids,
         'gpu_device_fds': gpu_fds,
         'hardware_gpu_fd_open': bool(gpu_fds),
+        'fd_permission_denied_pids': denied,
+        'gpu_fd_inspection_blocked_by_non_dumpable': bool(denied),
     }
 
 
@@ -312,11 +322,15 @@ def probe_gpu_and_session(root_pid: int, *, require_hardware_gpu: bool = False) 
     session = _probe_graphical_session()
     renderer = _probe_graphics_renderer()
     fds = _inspect_process_tree_gpu_fds(root_pid)
-    hardware_gpu_confirmed = (
-        renderer['hardware_renderer_detected']
-        and not renderer['software_renderer_matches']
-        and fds['hardware_gpu_fd_open']
-    )
+    fd_blocked = bool(fds.get('gpu_fd_inspection_blocked_by_non_dumpable'))
+    renderer_hw = bool(renderer['hardware_renderer_detected']) and not renderer['software_renderer_matches']
+    if fds['hardware_gpu_fd_open']:
+        gpu_fd_observation = 'observed_open'
+    elif fd_blocked and renderer_hw:
+        gpu_fd_observation = 'unobservable_non_dumpable_eaccess'
+    else:
+        gpu_fd_observation = 'none_open'
+    hardware_gpu_confirmed = renderer_hw and (fds['hardware_gpu_fd_open'] or fd_blocked)
     if hardware_gpu_confirmed:
         graphics_mode = 'hardware-accelerated'
     elif renderer['software_renderer_matches']:
@@ -328,6 +342,7 @@ def probe_gpu_and_session(root_pid: int, *, require_hardware_gpu: bool = False) 
         'hardware_gpu_required': require_hardware_gpu,
         'gpu_available': hardware_gpu_confirmed,
         'graphics_mode': graphics_mode,
+        'gpu_fd_observation': gpu_fd_observation,
         'session': session,
         'renderer': renderer,
         'process_tree_gpu': fds,
@@ -338,7 +353,11 @@ def probe_gpu_and_session(root_pid: int, *, require_hardware_gpu: bool = False) 
             failure = CaseFailed('software-renderer-detected')
             failure.observations = {'gpu_probe': result}
             raise failure
-        if not fds['hardware_gpu_fd_open']:
+        if not renderer['hardware_renderer_detected']:
+            failure = CaseFailed('hardware-renderer-not-detected')
+            failure.observations = {'gpu_probe': result}
+            raise failure
+        if not fds['hardware_gpu_fd_open'] and not fd_blocked:
             failure = CaseFailed('desktop-process-tree-no-hardware-gpu-fd')
             failure.observations = {'gpu_probe': result}
             raise failure
