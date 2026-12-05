@@ -348,12 +348,18 @@ func TestBuildMatcherBundledConcurrentIsolationAndRaceSafety(t *testing.T) {
 	beta, err := BuildMatcher(Bundled())
 	testutil.FailErr(t, "build beta matcher", err)
 
+	fp, err := NewFingerprinter(bytes.Repeat([]byte{0x11}, 32))
+	testutil.FailErr(t, "build fingerprinter", err)
+	alpha.SetFingerprinter(fp)
+	beta.SetFingerprinter(fp)
+
 	const (
 		alphaHarvested = "pw_harvested_alpha_secret_9876543210"
 		betaHarvested  = "pw_harvested_beta_secret_0123456789"
 	)
-	alpha.SetIgnoredSource(func(_ context.Context, value string) bool {
-		return value == plantAWS
+	ignoredAWS := fp.Fingerprint(plantAWS)
+	alpha.SetIgnoredSource(func(context.Context) map[SecretFingerprint]bool {
+		return map[SecretFingerprint]bool{ignoredAWS: true}
 	})
 	alpha.SetHarvestSource(func(context.Context) []HarvestedValue {
 		return []HarvestedValue{{Secret: alphaHarvested, Name: "ALPHA_KEY", RuleID: "harvest:alpha", Source: "env"}}
@@ -366,11 +372,11 @@ func TestBuildMatcherBundledConcurrentIsolationAndRaceSafety(t *testing.T) {
 
 	payload := "aws=" + plantAWS + " a=" + alphaHarvested + " b=" + betaHarvested + "\n"
 	bounds := StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 36}
-	policy := StreamPolicy{Catalog: true, Harvest: true}
+	policy := StreamPolicy{}
 
 	var wg sync.WaitGroup
 	errs := make(chan string, 16)
-	run := func(name string, m *Matcher, wantAWS bool, wantHarvest, forbidHarvest string) {
+	run := func(name string, m *Matcher, wantAWS bool, wantRule, forbidRule, wantHarvest, forbidHarvest string) {
 		defer wg.Done()
 		for range 8 {
 			matches := m.ScreenContext(t.Context(), payload)
@@ -379,16 +385,7 @@ func TestBuildMatcherBundledConcurrentIsolationAndRaceSafety(t *testing.T) {
 				errs <- name + " ScreenContext AWS mismatch"
 				return
 			}
-			var gotWant, gotForbid bool
-			for _, match := range matches {
-				if match.Value == wantHarvest {
-					gotWant = true
-				}
-				if match.Value == forbidHarvest {
-					gotForbid = true
-				}
-			}
-			if !gotWant || gotForbid {
+			if !hasRule(matches, wantRule) || hasRule(matches, forbidRule) {
 				errs <- name + " ScreenContext harvest isolation mismatch"
 				return
 			}
@@ -417,8 +414,8 @@ func TestBuildMatcherBundledConcurrentIsolationAndRaceSafety(t *testing.T) {
 
 	for range 4 {
 		wg.Add(2)
-		go run("alpha", alpha, false, alphaHarvested, betaHarvested)
-		go run("beta", beta, true, betaHarvested, alphaHarvested)
+		go run("alpha", alpha, false, "harvest:alpha", "harvest:beta", alphaHarvested, betaHarvested)
+		go run("beta", beta, true, "harvest:beta", "harvest:alpha", betaHarvested, alphaHarvested)
 	}
 	wg.Wait()
 	close(errs)
