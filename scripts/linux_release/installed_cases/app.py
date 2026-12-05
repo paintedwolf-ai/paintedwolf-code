@@ -230,20 +230,56 @@ class InstalledApp:
         except (FileNotFoundError, ProcessLookupError):
             return False
 
+    def _sealed_image_identities(self, rel_path: str) -> set[tuple[int, int, int]]:
+        root = Path(self.binding["install_root"])
+        expected = self.binding["images"].get(str(root / rel_path))
+        if expected is None:
+            return set()
+        valid = {(expected["device"], expected["inode"], expected["bytes"])}
+        if self.binding.get("launcher", {}).get("path") != str(SETUID_LAUNCHER):
+            return valid
+        generations = root / "generations"
+        try:
+            gen_root_info = generations.lstat()
+        except OSError:
+            return valid
+        if (not stat.S_ISDIR(gen_root_info.st_mode) or gen_root_info.st_uid != 0
+                or stat.S_IMODE(gen_root_info.st_mode) & 0o022):
+            return valid
+        try:
+            children = list(generations.iterdir())
+        except OSError:
+            return valid
+        for gen_dir in children:
+            if not re.fullmatch(r"[0-9a-f]{64}", gen_dir.name):
+                continue
+            try:
+                dir_info = gen_dir.lstat()
+                if (not stat.S_ISDIR(dir_info.st_mode) or dir_info.st_uid != 0
+                        or stat.S_IMODE(dir_info.st_mode) & 0o022):
+                    continue
+                candidate = file_identity(gen_dir / rel_path)
+            except (OSError, ValueError):
+                continue
+            if (candidate["sha256"] == expected["sha256"]
+                    and candidate["bytes"] == expected["bytes"]
+                    and candidate["mode"] == expected["mode"]):
+                valid.add((candidate["device"], candidate["inode"], candidate["bytes"]))
+        return valid
+
     def _verify_engine_lineage(self, engine: dict) -> None:
         launcher_path = self.binding.get("launcher", {}).get("path")
         if launcher_path != str(SETUID_LAUNCHER):
             if engine["parent_pid"] != self.process.pid:
                 raise ValueError("installed engine is not the captured application's child")
             return
-        root = Path(self.binding["install_root"])
         try:
             shell = process_identity(engine["parent_pid"])
         except (FileNotFoundError, ProcessLookupError):
             raise ValueError("installed engine is not the captured application's child") from None
-        expected_shell = self.binding["images"].get(str(root / "bin/painted-wolf-code"))
-        if (expected_shell is None
-                or engine_image(shell["pid"]) != (expected_shell["device"], expected_shell["inode"], expected_shell["bytes"])
+        valid_shells = self._sealed_image_identities("bin/painted-wolf-code")
+        if (not valid_shells
+                or engine_image(shell["pid"]) not in valid_shells
                 or process_identity(shell["pid"]) != shell):
             raise ValueError("installed engine parent differs from the selected final application image")
         if shell["parent_pid"] == self.process.pid:
@@ -253,10 +289,10 @@ class InstalledApp:
             guardian = process_identity(shell["parent_pid"])
         except (FileNotFoundError, ProcessLookupError):
             raise ValueError("installed engine is not the captured application's child") from None
-        expected_guardian = self.binding["images"].get(str(root / "bin/pw-launch-entry"))
+        valid_guardians = self._sealed_image_identities("bin/pw-launch-entry")
         if (guardian["parent_pid"] != self.process.pid
-                or expected_guardian is None
-                or engine_image(guardian["pid"]) != (expected_guardian["device"], expected_guardian["inode"], expected_guardian["bytes"])
+                or not valid_guardians
+                or engine_image(guardian["pid"]) not in valid_guardians
                 or process_identity(guardian["pid"]) != guardian):
             raise ValueError("installed engine is not the captured application's child")
         self.observations["shell_identity"] = shell
@@ -271,8 +307,8 @@ class InstalledApp:
         except FileNotFoundError:
             return False
         self._verify_engine_lineage(engine)
-        expected = self.binding["images"][str(Path(self.binding["install_root"]) / "bin/pw")]
-        if engine_image(pid) != (expected["device"], expected["inode"], expected["bytes"]):
+        valid_engines = self._sealed_image_identities("bin/pw")
+        if not valid_engines or engine_image(pid) not in valid_engines:
             raise ValueError("running engine differs from the selected final installed image")
         self.observations["engine_identity"] = engine
         api = EngineAPI(port)
