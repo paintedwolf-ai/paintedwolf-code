@@ -165,7 +165,13 @@ class InstalledPerformanceTests(unittest.TestCase):
         complete_hw = {
             'failures': [],
             'remaining_requirements': [],
-            'gpu_probe': {'graphical_session_active': True, 'hardware_gpu_required': True, 'hardware_gpu_confirmed': True},
+            'gpu_probe': {
+                'graphical_session_active': True,
+                'hardware_gpu_required': True,
+                'host_hardware_gpu_available': 'observed',
+                'app_hardware_gpu_usage': 'observed',
+                'hardware_gpu_confirmed': True,
+            },
         }
         complete_cpu_only = {
             'failures': [],
@@ -175,7 +181,13 @@ class InstalledPerformanceTests(unittest.TestCase):
         incomplete_hw = {
             'failures': [],
             'remaining_requirements': ['qualified-macos-reference'],
-            'gpu_probe': {'graphical_session_active': True, 'hardware_gpu_required': True, 'hardware_gpu_confirmed': True},
+            'gpu_probe': {
+                'graphical_session_active': True,
+                'hardware_gpu_required': True,
+                'host_hardware_gpu_available': 'observed',
+                'app_hardware_gpu_usage': 'observed',
+                'hardware_gpu_confirmed': True,
+            },
         }
         with patch.object(performance.platform, 'system', return_value='Linux'), \
                 patch.object(performance.platform, 'machine', return_value='x86_64'), \
@@ -409,14 +421,87 @@ class InstalledPerformanceTests(unittest.TestCase):
             'hardware_renderer_detected': False,
         }
 
-        # 2. Non-dumpable EACCES + real RX 7900 XT hardware renderer -> accepts without false-fail
+        # 2. Decision 098: Non-dumpable EACCES + real RX 7900 XT host renderer (no positive app GPU evidence)
+        # -> host_hardware_gpu_available='observed', app_hardware_gpu_usage='unverified', NEVER passes accelerated gate!
         with patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
                 patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
                 patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked):
             res = performance.probe_gpu_and_session(100, require_hardware_gpu=True)
-        self.assertTrue(res['hardware_gpu_confirmed'])
-        self.assertEqual(res['graphics_mode'], 'hardware-accelerated')
-        self.assertEqual(res['gpu_fd_observation'], 'unobservable_non_dumpable_eaccess')
+        self.assertEqual(res['host_hardware_gpu_available'], 'observed')
+        self.assertEqual(res['app_hardware_gpu_usage'], 'unverified')
+        self.assertEqual(res['app_gpu_usage_reason'], 'unobservable_non_dumpable_eaccess')
+        self.assertFalse(res['hardware_gpu_confirmed'])
+        self.assertEqual(res['graphics_mode'], 'host-hardware-app-unverified')
+        self.assertEqual(
+            performance._evaluate_status({'failures': [], 'remaining_requirements': [], 'gpu_probe': res}),
+            'unverified',
+        )
+
+        # 2b. Decision 098 negative control: accelerated host + software-rendered app + unreadable child FDs
+        with patch.dict(os.environ, {'LIBGL_ALWAYS_SOFTWARE': '1'}, clear=False), \
+                patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked):
+            res_fact = performance.probe_gpu_and_session(100, require_hardware_gpu=False)
+            self.assertEqual(res_fact['host_hardware_gpu_available'], 'observed')
+            self.assertEqual(res_fact['app_hardware_gpu_usage'], 'software')
+            self.assertFalse(res_fact['hardware_gpu_confirmed'])
+            with self.assertRaisesRegex(CaseFailed, 'software-renderer-detected'):
+                performance.probe_gpu_and_session(100, require_hardware_gpu=True)
+
+        # 2c. Decision 098 measurement preservation: resource_samples preserves timing/RSS/CPU when app GPU usage is unverified
+        class _MeasuringFakeApp:
+            def __init__(self, binding):
+                self.observations = {
+                    'engine_identity': {'pid': 200},
+                    'launch_identity': {'pid': 100},
+                    'capture_complete': True,
+                    'output_limit': False,
+                }
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def stop(self):
+                pass
+
+            def streams(self):
+                return {'app-stdout': b'ok', 'app-stderr': b''}
+
+        tick = {'n': 0}
+
+        def fake_tree_resources(root_pid, identity):
+            n = tick['n']
+            tick['n'] += 1
+            return {
+                'at_monotonic': float(100 + n),
+                'rss_bytes': 120 * 1024 * 1024,
+                'desktop_tree_rss_bytes': 220 * 1024 * 1024,
+                'cpu_ticks': 10 + n,
+                'context_switches': 50 + n,
+            }
+
+        with patch.object(performance, 'InstalledApp', _MeasuringFakeApp), \
+                patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked), \
+                patch.object(performance, 'tree_resources', side_effect=fake_tree_resources), \
+                patch.object(performance.time, 'sleep', return_value=None):
+            obs, _streams = performance.resource_samples({
+                'artifact': {'architecture': 'amd64'},
+                'hardware_profile': {'require_hardware_gpu': True},
+            })
+        self.assertEqual(obs['peak_rss_bytes'], 120 * 1024 * 1024)
+        self.assertEqual(obs['desktop_tree_peak_rss_bytes'], 220 * 1024 * 1024)
+        self.assertGreater(obs['elapsed_seconds'], 0)
+        self.assertIn('idle_cpu_percent', obs)
+        self.assertIn('app-hardware-gpu-usage-unverified', obs['remaining_requirements'])
+        self.assertEqual(obs['gpu_probe']['host_hardware_gpu_available'], 'observed')
+        self.assertEqual(obs['gpu_probe']['app_hardware_gpu_usage'], 'unverified')
+        self.assertEqual(performance._evaluate_status(obs), 'unverified')
 
         # 3. Non-dumpable EACCES + software renderer -> STILL fails closed
         with patch.object(performance, '_probe_graphical_session', return_value=session_ok), \

@@ -317,47 +317,100 @@ def _require_hardware_gpu(binding: dict) -> bool:
     return os.environ.get('PW_REQUIRE_HARDWARE_GPU', '').strip() == '1'
 
 
-def probe_gpu_and_session(root_pid: int, *, require_hardware_gpu: bool = False) -> dict:
-    """Measure GPU availability, renderer, and /proc/<pid>/fd attachment as facts; fail closed when accelerated GPU is required."""
+_APP_SOFTWARE_RENDERER_ENV_FLAGS = (
+    ('LIBGL_ALWAYS_SOFTWARE', {'1', 'true', 'yes'}),
+    ('WEBKIT_DISABLE_DMABUF_RENDERER', {'1', 'true', 'yes'}),
+    ('WEBKIT_DISABLE_COMPOSITING_MODE', {'1', 'true', 'yes'}),
+    ('GALLIUM_DRIVER', {'llvmpipe', 'softpipe', 'swrast'}),
+)
+
+
+def _detect_app_software_env(env: dict[str, str] | None = None) -> list[str]:
+    """Detect explicit software-rendering environment overrides affecting the installed app."""
+    source = os.environ if env is None else env
+    matches: list[str] = []
+    for key, values in _APP_SOFTWARE_RENDERER_ENV_FLAGS:
+        raw = source.get(key, '').strip().lower()
+        if raw in values:
+            matches.append(f'{key}={raw}')
+    return matches
+
+
+def probe_gpu_and_session(
+    root_pid: int,
+    *,
+    require_hardware_gpu: bool = False,
+    app_software_rendering: bool = False,
+    app_gpu_evidence: dict | None = None,
+) -> dict:
+    """Measure host GPU availability and app-specific GPU usage as distinct facts (Decision 098)."""
     session = _probe_graphical_session()
     renderer = _probe_graphics_renderer()
     fds = _inspect_process_tree_gpu_fds(root_pid)
     fd_blocked = bool(fds.get('gpu_fd_inspection_blocked_by_non_dumpable'))
-    renderer_hw = bool(renderer['hardware_renderer_detected']) and not renderer['software_renderer_matches']
-    if fds['hardware_gpu_fd_open']:
-        gpu_fd_observation = 'observed_open'
-    elif fd_blocked and renderer_hw:
-        gpu_fd_observation = 'unobservable_non_dumpable_eaccess'
+    app_sw_env = _detect_app_software_env()
+    app_sw_detected = bool(app_software_rendering or app_sw_env)
+
+    if renderer['software_renderer_matches']:
+        host_hardware_gpu_available = 'software_only'
+    elif renderer['hardware_renderer_detected']:
+        host_hardware_gpu_available = 'observed'
     else:
-        gpu_fd_observation = 'none_open'
-    hardware_gpu_confirmed = renderer_hw and (fds['hardware_gpu_fd_open'] or fd_blocked)
+        host_hardware_gpu_available = 'unobserved'
+
+    if app_sw_detected:
+        app_hardware_gpu_usage = 'software'
+        app_gpu_usage_reason = 'app-software-rendering-detected'
+    elif fds['hardware_gpu_fd_open'] or bool(app_gpu_evidence):
+        app_hardware_gpu_usage = 'observed'
+        app_gpu_usage_reason = 'observed_open'
+    elif fd_blocked:
+        app_hardware_gpu_usage = 'unverified'
+        app_gpu_usage_reason = 'unobservable_non_dumpable_eaccess'
+    else:
+        app_hardware_gpu_usage = 'not_observed'
+        app_gpu_usage_reason = 'none_open'
+
+    # Decision 098: confirmed hardware acceleration requires BOTH host hardware availability
+    # AND a positive product-specific app GPU usage observation (never inferred from unreadable FDs).
+    hardware_gpu_confirmed = (
+        host_hardware_gpu_available == 'observed'
+        and app_hardware_gpu_usage == 'observed'
+    )
     if hardware_gpu_confirmed:
         graphics_mode = 'hardware-accelerated'
-    elif renderer['software_renderer_matches']:
+    elif renderer['software_renderer_matches'] or app_hardware_gpu_usage == 'software':
         graphics_mode = 'software-rendered'
+    elif host_hardware_gpu_available == 'observed' and app_hardware_gpu_usage == 'unverified':
+        graphics_mode = 'host-hardware-app-unverified'
     else:
         graphics_mode = 'cpu-only-or-unconfirmed'
+
     result = {
         'graphical_session_active': session['graphical_session_active'],
         'hardware_gpu_required': require_hardware_gpu,
+        'host_hardware_gpu_available': host_hardware_gpu_available,
+        'app_hardware_gpu_usage': app_hardware_gpu_usage,
+        'app_gpu_usage_reason': app_gpu_usage_reason,
+        'app_software_env_matches': app_sw_env,
         'gpu_available': hardware_gpu_confirmed,
         'graphics_mode': graphics_mode,
-        'gpu_fd_observation': gpu_fd_observation,
+        'gpu_fd_observation': app_gpu_usage_reason,
         'session': session,
         'renderer': renderer,
         'process_tree_gpu': fds,
         'hardware_gpu_confirmed': hardware_gpu_confirmed,
     }
     if require_hardware_gpu:
-        if renderer['software_renderer_matches']:
+        if renderer['software_renderer_matches'] or app_hardware_gpu_usage == 'software':
             failure = CaseFailed('software-renderer-detected')
             failure.observations = {'gpu_probe': result}
             raise failure
-        if not renderer['hardware_renderer_detected']:
+        if host_hardware_gpu_available != 'observed':
             failure = CaseFailed('hardware-renderer-not-detected')
             failure.observations = {'gpu_probe': result}
             raise failure
-        if not fds['hardware_gpu_fd_open'] and not fd_blocked:
+        if app_hardware_gpu_usage == 'not_observed':
             failure = CaseFailed('desktop-process-tree-no-hardware-gpu-fd')
             failure.observations = {'gpu_probe': result}
             raise failure
@@ -374,7 +427,10 @@ def _evaluate_status(observations: dict) -> str:
         return 'unverified'
     if gpu.get('graphical_session_active') is not True:
         return 'unverified'
-    if gpu.get('hardware_gpu_required') is True and gpu.get('hardware_gpu_confirmed') is not True:
+    if gpu.get('hardware_gpu_required') is True and (
+        gpu.get('hardware_gpu_confirmed') is not True
+        or gpu.get('app_hardware_gpu_usage') != 'observed'
+    ):
         return 'unverified'
     return 'passed'
 
@@ -479,6 +535,9 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
     elapsed = samples[-1]['at_monotonic'] - samples[0]['at_monotonic']
     if elapsed <= 0:
         raise ValueError('performance resource sample interval is empty')
+    remaining_reqs = ['sustained-mixed-load-soak', 'wakeups', 'declared-idle-CPU-budget', 'qualified-macos-reference']
+    if isinstance(gpu_probe, dict) and gpu_probe.get('hardware_gpu_required') and gpu_probe.get('app_hardware_gpu_usage') != 'observed':
+        remaining_reqs.append('app-hardware-gpu-usage-unverified')
     return {'samples': samples, 'scope': 'captured-installed-engine', 'desktop_tree_scope': 'captured-installed-desktop-tree',
             'peak_rss_bytes': peak,
             'rss_growth_bytes': growth, 'desktop_tree_peak_rss_bytes': tree_peak,
@@ -486,8 +545,7 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
             'gpu_probe': gpu_probe,
             'idle_cpu_percent': 100 * (samples[-1]['cpu_ticks'] - samples[0]['cpu_ticks']) / os.sysconf('SC_CLK_TCK') / elapsed,
             'main_thread_context_switches_per_second': (samples[-1]['context_switches'] - samples[0]['context_switches']) / elapsed,
-            'absolute_limits': absolute, 'remaining_requirements': ['sustained-mixed-load-soak',
-                'wakeups', 'declared-idle-CPU-budget', 'qualified-macos-reference']}, app.streams()
+            'absolute_limits': absolute, 'remaining_requirements': remaining_reqs}, app.streams()
 
 
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
