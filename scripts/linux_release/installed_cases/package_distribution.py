@@ -211,6 +211,15 @@ def _channel_uri(family: str, origin: str, store: Path, arch: str) -> str | Path
     return store / "channels/pacman/preview" / arch
 
 
+def _served_package_path(family: str, store: Path, generation: str, arch: str, pkg_rel: str) -> Path:
+    """Return the exact package file path that the native package manager actually fetches."""
+    if family == "deb":
+        return store / "channels" / "deb" / "preview" / pkg_rel
+    if family == "rpm":
+        return store / "generations" / generation / pkg_rel
+    return store / "channels" / "pacman" / "preview" / arch / Path(pkg_rel).name
+
+
 def _install(family: str, root: Path, uri: str | Path, certificate: Path | None,
              catalog: Path, version: str, package_path: Path | None = None) -> None:
     if family == "deb":
@@ -307,7 +316,9 @@ def _case_signature_and_tamper_refusal(family: str, work: Path) -> dict:
             "wrong-key package-manager install",
         )
         # Real package manager must refuse a tampered served package object.
-        served_pkg = store / "generations" / pub["generation"] / pkg_rel
+        served_pkg = _served_package_path(family, store, pub["generation"], arch, pkg_rel)
+        if not served_pkg.is_file():
+            raise CaseFailed(f"served package path missing before tamper test: {served_pkg}")
         served_original = served_pkg.read_bytes()
         served_pkg.write_bytes(served_original + b"tampered")
         try:

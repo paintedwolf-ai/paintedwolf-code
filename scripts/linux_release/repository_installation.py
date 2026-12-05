@@ -71,6 +71,7 @@ APT::Architectures {{ "{architecture}"; }};
 DPkg::Options {{ "--root={root}"; "--log={root}/dpkg.log"; }};
 """)
     command = ["sudo", "-n", "env", "APT_CONFIG=" + str(config), "apt-get", "--assume-yes",
+               "-o", "Acquire::Retries=0", "-o", "APT::Update::Error-Mode=any",
                "--no-install-recommends"]
     try:
         subprocess.run([*command, "update"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
