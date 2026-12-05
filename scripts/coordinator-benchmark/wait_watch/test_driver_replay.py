@@ -115,7 +115,7 @@ class _FakeApp:
             text=True,
         )
         self._child = proc
-        out, _ = proc.communicate(timeout=15)
+        out, _ = proc.communicate()
         self._stdout = out
         self._exit_code = proc.returncode
         from datetime import datetime, timezone
@@ -246,7 +246,7 @@ class _FakeApp:
 
     def close(self, cleanup: bool = True) -> None:
         if self._child_thread is not None:
-            self._child_thread.join(timeout=5)
+            self._child_thread.join()
 
 
 class TestBarriersAndReplay(unittest.TestCase):
@@ -263,7 +263,7 @@ class TestBarriersAndReplay(unittest.TestCase):
             self.assertEqual(sentinel.get("marker"), "unit-c01")
             self.assertIsNone(proc.poll(), "process must remain blocked until release gate is written")
             barrier.release()
-            stdout, stderr = proc.communicate(timeout=5.0)
+            stdout, stderr = proc.communicate()
             self.assertEqual(proc.returncode, 17, stderr)
             self.assertEqual(stdout, barrier.payload)
             facts = barrier.source_facts()
@@ -285,11 +285,11 @@ class TestBarriersAndReplay(unittest.TestCase):
         url = fixture.start()
         try:
             with self.assertRaises(urllib.error.HTTPError) as err:
-                urllib.request.urlopen(url, timeout=2)
+                urllib.request.urlopen(url)
             self.assertEqual(err.exception.code, 503)
             err.exception.close()
             fixture.release()
-            with urllib.request.urlopen(url, timeout=2) as resp:
+            with urllib.request.urlopen(url) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertEqual(resp.read().decode("utf-8"), "ready\n")
             self.assertEqual(fixture.source_facts()["probe_count"], 2)

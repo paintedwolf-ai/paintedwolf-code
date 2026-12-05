@@ -13,3 +13,6 @@ internal/commandsurface/program_plan\.go:.*: unreachable func: [A-Za-z]+\.(comma
 # Sealed arithmetic word and expression markers implement WordNode and ArithmeticNode.
 internal/commandsurface/program_arithmetic\.go:.*: unreachable func: ArithmeticPart\.wordNode
 internal/commandsurface/program_arithmetic\.go:.*: unreachable func: Arithmetic(Operand|Unary|Binary)\.arithmeticNode
+
+# Cgo //export callback invoked from C in libpw_cpython_wasi.
+internal/pythonnative/loader_cgo\.go:.*: unreachable func: pwNativeGoWasiCallback

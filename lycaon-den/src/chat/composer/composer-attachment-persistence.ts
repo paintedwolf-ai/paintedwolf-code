@@ -41,11 +41,22 @@ export function retainedComposerAttachment(value: unknown, projectId: string): C
       if (external ? !absolutePath(value.path) : !text(value.rootId)) return;
       const path = { ...common, projectId, path: value.path };
       if (value.kind === "external-folder") return { ...path, kind: "external-folder" };
-      if (value.kind === "path-folder") return { ...path, kind: "path-folder", rootId: value.rootId as string };
+      if (value.kind === "path-folder") {
+        return {
+          ...path,
+          kind: "path-folder",
+          rootId: value.rootId as string,
+          ...(value.preserveWirePath === true ? { preserveWirePath: true as const } : {}),
+        };
+      }
       if (value.startLine !== undefined && (!count(value.startLine) || value.startLine < 1)) return;
       if (value.endLine !== undefined && (!count(value.endLine) || value.endLine < 1 ||
         (typeof value.startLine === "number" && value.endLine < value.startLine))) return;
-      return { ...path, ...(value.kind === "external-file" ? { kind: "external-file" as const } : { kind: "path-file" as const, rootId: value.rootId as string }),
+      return { ...path, ...(value.kind === "external-file" ? { kind: "external-file" as const } : {
+          kind: "path-file" as const,
+          rootId: value.rootId as string,
+          ...(value.preserveWirePath === true ? { preserveWirePath: true as const } : {}),
+        }),
         ...(text(value.mediaType) ? { mediaType: value.mediaType } : {}),
         ...(typeof value.startLine === "number" ? { startLine: value.startLine } : {}),
         ...(typeof value.endLine === "number" ? { endLine: value.endLine } : {}) };

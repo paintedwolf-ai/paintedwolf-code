@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/actioncard"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -30,7 +31,7 @@ func projectContent(msg api.Message) api.Message {
 			call := &out.ToolCalls[i]
 			if call.ArgsRef == nil {
 				call.DisplayTitle = toolpresentation.Title(call.Name, call.Args)
-				call.Args, call.ArgsRef = argumentPreview(call.ID, call.Args, "tool_calls."+strconv.Itoa(i)+".args", out.HostSecretRedaction)
+				call.Args, call.ArgsRef = argumentPreview(call.Name, call.ID, call.Args, "tool_calls."+strconv.Itoa(i)+".args", out.HostSecretRedaction)
 			}
 			call.ExtraContent = nil
 		}
@@ -44,7 +45,7 @@ func projectContent(msg api.Message) api.Message {
 				subject = result.Visual.Caption
 			}
 			result.DisplayTitle = toolpresentation.SubjectTitle(result.Tool, result.ToolArgs, subject)
-			result.ToolArgs, result.ToolArgsRef = argumentPreview(result.ToolCallID, result.ToolArgs, "tool_result.tool_args", out.HostSecretRedaction)
+			result.ToolArgs, result.ToolArgsRef = argumentPreview(result.Tool, result.ToolCallID, result.ToolArgs, "tool_result.tool_args", out.HostSecretRedaction)
 		}
 		if result.ContentRef == nil && len(result.Content) > InlineContentBytes && !protectedOutput(result.Tool) {
 			text, spans := readableContent(result.Content, contentSpans(msg, "tool_result.content"))
@@ -63,7 +64,7 @@ func projectContent(msg api.Message) api.Message {
 	return out
 }
 
-func argumentPreview(callID string, args map[string]any, prefix string, meta *api.HostSecretRedactionMeta) (map[string]any, *api.ChatContentReference) {
+func argumentPreview(tool, callID string, args map[string]any, prefix string, meta *api.HostSecretRedactionMeta) (map[string]any, *api.ChatContentReference) {
 	body, err := json.Marshal(args)
 	if err != nil || len(body) <= InlineArgumentsBytes {
 		return args, nil
@@ -74,7 +75,22 @@ func argumentPreview(callID string, args map[string]any, prefix string, meta *ap
 	}
 	ref := prepareContentReference("tool_args", callID, text, spans)
 	// The host subtitle carries orientation; the reader carries exact arguments.
-	return map[string]any{}, &ref
+	// Python keeps bounded display projections of its title-bearing fields so
+	// oversized scripts or purposes stay compact without losing their title or
+	// masking a late redaction.
+	preview := map[string]any{}
+	if tool == "python" {
+		for _, key := range []string{"purpose", "module", "script"} {
+			raw, ok := args[key].(string)
+			if !ok || len(fieldMarks(meta, prefix+"."+key)) > 0 {
+				continue
+			}
+			if bounded := actioncard.BoundPythonTitleValue(raw); bounded != "" {
+				preview[key] = bounded
+			}
+		}
+	}
+	return preview, &ref
 }
 
 var ErrContentNotFound = errors.New("chat content not found")

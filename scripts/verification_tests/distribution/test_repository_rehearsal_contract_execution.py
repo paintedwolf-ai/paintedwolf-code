@@ -235,6 +235,7 @@ class RepositoryRehearsalContracts(unittest.TestCase):
                     "admit": admit, "publish": publish, "publish_r2": publish_remote,
                     "install_apt": install, "install_dnf": install, "warm_absence": Mock(),
                     "tamper_fixture_object": tamper, "delete_fixture_object": delete,
+                    "cleanup_rehearsal_prefix": Mock(return_value=0),
                     "rehearse_setup": lambda *args: observed["setup"].append(args),
                     "rehearse_setup_upgrade": lambda *args: observed["upgrade"].append(args),
                     "digest": lambda path: "f" * 64,

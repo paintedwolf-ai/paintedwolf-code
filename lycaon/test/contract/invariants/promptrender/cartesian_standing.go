@@ -507,8 +507,8 @@ func runCoordinatorStandingBoundaryVariants(
 		vars["host_unconfined"] = tr.ExecutionModeEntered == "orchestrate"
 		vars["agent_host_resources_omitted"] = 2
 		vars["workspace_roots"] = []map[string]any{
-			{"label": "checkout", "is_active": true},
-			{"label": "config", "requires_exact_approval": true},
+			{"variable": "checkout", "label": "checkout", "is_active": true},
+			{"variable": "config", "label": "Config", "requires_exact_approval": true},
 		}
 		vars["workspace_roots_omitted_count"] = 1
 		if tr.ExecutionModeEntered == "orchestrate" {
@@ -536,6 +536,7 @@ func runCoordinatorStandingBoundaryVariants(
 	if err != nil {
 		return err
 	}
+	vars["session_scratch_dir"] = ""
 	text, err := renderStandingFromVars(ctx, engine, unitCat, sample.TurnProfile, reader.Selection(), vars)
 	if err != nil {
 		return err

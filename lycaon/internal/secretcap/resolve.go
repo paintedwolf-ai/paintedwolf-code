@@ -102,22 +102,37 @@ func ReferenceUseInSlots(value any, slots []string) ReferenceUse {
 	return referenceUseSelected(value, slots, false)
 }
 
-// ReferenceUseOutsideSlots identifies opaque references outside explicitly
-// declared native sinks. It shares the retained reference grammar and walker.
-func ReferenceUseOutsideSlots(value any, slots []string) ReferenceUse {
-	return referenceUseSelected(value, slots, true)
+// FirstReferencePathOutsideSlots returns the first JSON pointer path outside
+// slots holding a complete or malformed reference token, along with the
+// aggregate ReferenceUse. When slots is empty, every value path is outside.
+func FirstReferencePathOutsideSlots(value any, slots []string) (string, ReferenceUse) {
+	if len(slots) == 0 {
+		return firstReferencePathSelected(value, nil, false)
+	}
+	return firstReferencePathSelected(value, slots, true)
 }
 
 func referenceUseSelected(value any, slots []string, outside bool) ReferenceUse {
+	_, use := firstReferencePathSelected(value, slots, outside)
+	return use
+}
+
+func firstReferencePathSelected(value any, slots []string, outside bool) (string, ReferenceUse) {
 	var use ReferenceUse
+	var firstPath string
 	var walk func(any, string)
 	walk = func(val any, path string) {
 		exact, prefix := pathMatchesSlots(slots, path)
 		switch typed := val.(type) {
 		case string:
 			if exact != outside {
-				use.Complete = use.Complete || secretmatch.ContainsReferenceToken(typed)
-				use.Malformed = use.Malformed || secretmatch.ContainsMalformedReferenceToken(typed)
+				complete := secretmatch.ContainsReferenceToken(typed)
+				malformed := secretmatch.ContainsMalformedReferenceToken(typed)
+				if (complete || malformed) && firstPath == "" {
+					firstPath = path
+				}
+				use.Complete = use.Complete || complete
+				use.Malformed = use.Malformed || malformed
 			}
 		case []string:
 			if outside || prefix || exact {
@@ -145,7 +160,7 @@ func referenceUseSelected(value any, slots []string, outside bool) ReferenceUse 
 		}
 	}
 	walk(value, "")
-	return use
+	return firstPath, use
 }
 
 // Resolve substitutes reference tokens in string values of a detached argument tree.

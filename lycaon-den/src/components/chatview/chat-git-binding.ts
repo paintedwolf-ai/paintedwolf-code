@@ -24,7 +24,7 @@ import {
   stashChanges,
   unbindWorktree,
 } from "../../chat/actions/git-actions.ts";
-import { refreshGitStatus } from "../../chat/actions/git-status-reads.ts";
+import { refreshGitStatus, settleGitWrites } from "../../chat/actions/git-status-reads.ts";
 import { setFilesStagePaneMode } from "../../files/review/review-pane.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 
@@ -106,6 +106,16 @@ export function createChatGitBinding(options: ChatGitOptions) {
     }
   };
 
+  let deferredRefresh = false;
+  const runRefreshRepos = async (projectId: string) => {
+    if (!getLycaonClient() || gitProjectId() !== projectId) return;
+    try {
+      await refreshGitStatus(appStore(), clientOrThrow(), projectId, gitSessionId());
+    } catch (err) {
+      chatNotices().reportError(err);
+    }
+  };
+
   const binding = (): ChatTabGitBinding => ({
   projectId: projectId(),
   rootRefs:
@@ -116,15 +126,22 @@ export function createChatGitBinding(options: ChatGitOptions) {
       )
     )?.roots ?? [],
   busy: gitBusy,
-  // Reads never hold `busy`; a write in flight publishes its own fresh status.
+  // Reads never hold `busy`; if a write is in flight, return promptly and
+  // schedule one follow-up refresh once it settles.
   onRefreshRepos: async () => {
     const projectId = gitProjectId();
-    if (!getLycaonClient() || !projectId || gitBusy()) return;
-    try {
-      await refreshGitStatus(appStore(), clientOrThrow(), projectId, gitSessionId());
-    } catch (err) {
-      chatNotices().reportError(err);
+    if (!getLycaonClient() || !projectId) return;
+    if (gitBusy()) {
+      if (!deferredRefresh) {
+        deferredRefresh = true;
+        void settleGitWrites(appStore()).then(() => {
+          deferredRefresh = false;
+          return runRefreshRepos(projectId);
+        });
+      }
+      return;
     }
+    await runRefreshRepos(projectId);
   },
   onScopePin: (pin) => {
     appStore().actions.setGitScopePin(pin);

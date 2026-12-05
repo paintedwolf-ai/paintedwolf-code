@@ -11,6 +11,8 @@
       "libssl3t64 | libssl3",
       "ca-certificates",
       "xdg-utils",
+      "xdg-desktop-portal",
+      "xdg-desktop-portal-gtk | xdg-desktop-portal-backend",
       "polkitd | policykit-1",
       "libnss3",
       "libnspr4",
@@ -35,6 +37,8 @@
       "openssl-libs",
       "ca-certificates",
       "xdg-utils",
+      "xdg-desktop-portal",
+      "xdg-desktop-portal-gtk",
       "polkit",
       "nss",
       "nspr",
@@ -42,10 +46,10 @@
       "mesa-libgbm",
       "libxkbcommon",
       "alsa-lib",
-      "fuse3"
+      "fuse3",
+      "vulkan-loader"
     ],
     "recommends": [
-      "vulkan-loader",
       "mesa-vulkan-drivers"
     ]
   },
@@ -59,6 +63,8 @@
       "openssl",
       "ca-certificates",
       "xdg-utils",
+      "xdg-desktop-portal",
+      "xdg-desktop-portal-impl",
       "polkit",
       "nss",
       "nspr",

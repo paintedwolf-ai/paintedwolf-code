@@ -74,7 +74,8 @@ func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string,
 		newFolder, newOK := sessionFolder(after, sess.WorkspaceRootID)
 		folderChanged := prevOK != newOK ||
 			prevFolder.ID != newFolder.ID ||
-			prevFolder.Label != newFolder.Label
+			prevFolder.Label != newFolder.Label ||
+			prevFolder.Variable != newFolder.Variable
 		if !sessionChange.ModelVisible() && !folderChanged {
 			m.pendingRootBaselines.Delete(sess.ID)
 			if drop, ok := m.anchors.(droppableAnchors); ok {
@@ -84,7 +85,7 @@ func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string,
 		}
 		data := prompts.RootsChangedKickData(sessionChange, after, sess.WorkspaceRootID)
 		if folderChanged && newOK {
-			data["session_folder_changed"] = map[string]any{"label": newFolder.Label}
+			data["session_folder_changed"] = map[string]any{"label": newFolder.Label, "variable": newFolder.Variable}
 		}
 		m.anchors.Emit(ctx, sess.ID, anchor.ProjectRootsChanged, anchor.Envelope{Vars: data})
 	}

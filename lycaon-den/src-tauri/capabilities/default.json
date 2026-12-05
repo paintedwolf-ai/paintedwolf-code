@@ -27,6 +27,7 @@
     "allow-home-outbox",
     "allow-app-exit",
     "allow-save-bytes",
+    "allow-read-picked-file",
     "allow-backup-transfer",
     "allow-reveal-in-file-manager",
     "allow-file-manager-name",

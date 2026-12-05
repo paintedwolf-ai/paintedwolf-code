@@ -15,7 +15,7 @@ import (
 )
 
 func TestScratchWorkIsOneChatLocation(t *testing.T) {
-	s := newProgramHost(t).program(t, "printf 'draft\\n' > @scratch/notes.md; mkdir -p @scratch/sub; printf 'plan\\n' > @scratch/sub/plan.md; sed -n 1p @scratch/notes.md", "")
+	s := newProgramHost(t).program(t, "printf 'draft\\n' > \"$scratch\"/notes.md; mkdir -p \"$scratch\"/sub; printf 'plan\\n' > \"$scratch\"/sub/plan.md; sed -n 1p \"$scratch\"/notes.md", "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 	if outcome := s.outcome(t, "program-1"); outcome.Status != 0 || outcome.Stdout != "draft\n" {
 		t.Fatalf("scratch program = %+v", outcome)

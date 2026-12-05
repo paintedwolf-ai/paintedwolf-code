@@ -63,7 +63,11 @@ func TestGuestHTTPHostErrorsLatchBeforeReply(t *testing.T) {
 			adapter := pythonhttp.NewGuestHTTPAdapter(authority, "execution", "call", tc.observer, pythonadmission.NewMemoryEvidenceStore(), latch)
 			defer adapter.CloseAll()
 			_, _ = adapter.HandleJSON(t.Context(), []byte(tc.raw))
-			if got := latch.Stop(); got == nil || got.Code != tc.code {
+			destination := "http://127.0.0.1"
+			if tc.name == "invalid JSON" || tc.name == "invalid URL" {
+				destination = "HTTP destination unknown"
+			}
+			if got := latch.Stop(); got == nil || got.Code != tc.code || !strings.HasPrefix(got.Reason, destination+": ") {
 				t.Fatalf("terminal stop = %+v, want %s", got, tc.code)
 			}
 		})
@@ -133,5 +137,44 @@ func TestGuestHTTPScreenerErrorStopsBeforeDispatch(t *testing.T) {
 	_, _ = adapter.HandleJSON(t.Context(), raw)
 	if stop := latch.Stop(); stop == nil || stop.Code != toolrejection.OutboundSecretScreenFailedCode || asks.Load() != 1 || hits.Load() != 0 {
 		t.Fatalf("screen stop=%v asks=%d dispatches=%d", stop, asks.Load(), hits.Load())
+	}
+}
+
+type methodObserver struct {
+	admissionResult
+	method any
+}
+
+func (o *methodObserver) Admit(ctx context.Context, op pythonruntime.ReachedOperation) (pythonruntime.OperationDecision, error) {
+	o.method = op.Args["method"]
+	return o.admissionResult.Admit(ctx, op)
+}
+
+func TestGuestHTTPMethodInAdmissionAndRecord(t *testing.T) {
+	for _, tc := range []struct{ method, want string }{{"get", "GET"}, {"unsupported-method", "unknown"}} {
+		t.Run(tc.want, func(t *testing.T) {
+			var hits atomic.Int32
+			receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			t.Cleanup(receiver.Close)
+			observer := &methodObserver{admissionResult: admissionResult{decision: pythonruntime.OperationDecision{Kind: pythonruntime.DecisionAllow}}}
+			evidence := pythonadmission.NewMemoryEvidenceStore()
+			adapter := pythonhttp.NewGuestHTTPAdapter(pyhttpfixture.Authority(t, receiver), "execution", "call", observer, evidence, pythonruntime.NewStopLatch(nil))
+			t.Cleanup(adapter.CloseAll)
+			raw, err := json.Marshal(pythonhttp.GuestHTTPRequest{Method: tc.method, URL: receiver.URL})
+			testutil.FailErr(t, "encode method control", err)
+			_, _ = adapter.HandleJSON(t.Context(), raw)
+			// A successful open returns its headers before the exchange records the body outcome.
+			adapter.CloseAll()
+			records := evidence.HTTPRecords()
+			if observer.method != tc.want || len(records) != 1 || records[0].Method != tc.want {
+				t.Fatal("admission and HTTP evidence must use the supported method or its fixed placeholder")
+			}
+			if (hits.Load() == 1) != (tc.want == "GET") {
+				t.Fatal("only the supported method should reach the receiver")
+			}
+		})
 	}
 }

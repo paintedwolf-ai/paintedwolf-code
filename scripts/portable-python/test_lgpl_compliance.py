@@ -101,12 +101,20 @@ class LGPLComplianceTests(unittest.TestCase):
             self.assertEqual((out / "THIRD_PARTY_NOTICES.txt").read_bytes(), (image / "THIRD_PARTY_NOTICES.txt").read_bytes())
             self.assertIn("Complete corresponding source archives", (out / "THIRD_PARTY_NOTICES.txt").read_text())
 
+            manifest_text = (out / "compliance-manifest.json").read_text()
+            self.assertNotIn("/Users/", manifest_text)
+            self.assertNotIn("/home/", manifest_text)
+            self.assertNotIn(str(root), manifest_text)
+
             relink = report["relink_demo"]
             self.assertEqual(relink["marker"], "TEST-MARK")
-            rebuilt_lock = json.loads(Path(relink["modified_lock"]).read_text())
+            self.assertEqual(relink["modified_lock"], "lock-relinked.json")
+            self.assertEqual(relink["modified_cache"], "cache")
+            relink_dir = root / "relink"
+            rebuilt_lock = json.loads((relink_dir / relink["modified_lock"]).read_text())
             for name, member in [("fpdf2", "fpdf/output.py"), ("pygal", "pygal/svg.py")]:
                 rebuilt = next(d for d in rebuilt_lock["distributions"] if d["name"] == name)
-                wheel = Path(relink["modified_cache"]) / "packages" / rebuilt["filename"]
+                wheel = relink_dir / relink["modified_cache"] / "packages" / rebuilt["filename"]
                 self.assertEqual(rebuilt["source_sha256"], sha(wheel))
                 with zipfile.ZipFile(wheel) as mod:
                     self.assertIn(b"TEST-MARK", mod.read(member))

@@ -135,7 +135,10 @@ webE2e("managed service setup approval covers live requests until revoked", asyn
     const cards = () => liveChatStage(page).getByTestId("tool-approval-card");
     await expect(cards()).toHaveCount(1, { timeout: 30_000 });
     await expect(cards().getByTestId("approval-secret-names")).toContainText(name);
-    await expect(cards().getByTestId("approval-location-destination")).toContainText([service.origin]);
+    await expect(cards().getByTestId("approval-location-destination")).toContainText([
+      "processes in this chat with mediated network access",
+      service.origin,
+    ]);
     await expect(cards().getByTestId("approval-approve-primary")).toContainText("Allow for this chat");
     expect(service.configured()).toBe(false);
     await expect(page.getByTestId("shell-workspace-veil")).toHaveAttribute("aria-hidden", "true", { timeout: 30_000 });

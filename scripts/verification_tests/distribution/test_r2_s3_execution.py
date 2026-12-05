@@ -52,7 +52,9 @@ class RehearsalCredentialsTests(unittest.TestCase):
                 rehearsal.load_file(path)
         for change in [{"schema_version": True}, {"unexpected": "private"},
                        {"endpoint_url": "https://attacker.example"},
-                       {"download_base_url": "https://user:secret@test.example"}]:
+                       {"download_base_url": "https://user:secret@test.example"},
+                       {"bucket": "paintedwolf"},
+                       {"download_base_url": "https://downloads.paintedwolf.dev"}]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 rehearsal.validate({**self.config, **change})
 
@@ -162,6 +164,62 @@ class RehearsalCredentialsTests(unittest.TestCase):
             configured = rehearsal.configuration({"RELEASE_TEST_CONFIG": str(path)})
             self.assertEqual(rehearsal.environment(configured, {})["AWS_SESSION_TOKEN"], "temporary")
 
+    def test_write_config_delivers_both_input_routes_across_managed_task_environment(self):
+        import stat
+        from verification_plan import execution_environment
+
+        root = Path(__file__).resolve().parents[3]
+        with tempfile.TemporaryDirectory() as home:
+            explicit_env = {
+                "HOME": home, "PATH": os.environ["PATH"], "GITHUB_ACTIONS": "true",
+                "RELEASE_TEST_R2_ENDPOINT_URL": self.config["endpoint_url"],
+                "RELEASE_TEST_R2_BUCKET": self.config["bucket"],
+                "RELEASE_TEST_R2_ACCESS_KEY_ID": "dummy-access",
+                "RELEASE_TEST_R2_SECRET_ACCESS_KEY": "dummy-secret",
+                "RELEASE_TEST_R2_SESSION_TOKEN": "dummy-session",
+                "RELEASE_TEST_DOWNLOAD_BASE_URL": self.config["download_base_url"],
+            }
+            result = subprocess.run([sys.executable, str(root / "scripts/release_storage/rehearsal.py"), "--write-config"],
+                                    env=explicit_env, capture_output=True, text=True, check=True)
+            for secret in ("dummy-access", "dummy-secret", "dummy-session"):
+                self.assertIn("::add-mask::" + secret, result.stdout)
+            target = Path(home) / ".config/paintedwolf/release-rehearsal.json"
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            stripped = execution_environment(explicit_env)
+            self.assertEqual(stripped["HOME"], home)
+            self.assertFalse([key for key in stripped if key.startswith("RELEASE_TEST_")])
+            with patch.object(rehearsal, "DEFAULT_CONFIG", target):
+                configured = rehearsal.environment(rehearsal.configuration(stripped), stripped)
+            self.assertEqual((configured["R2_BUCKET"], configured["AWS_ACCESS_KEY_ID"],
+                              configured["AWS_SECRET_ACCESS_KEY"], configured["AWS_SESSION_TOKEN"]),
+                             (self.config["bucket"], "dummy-access", "dummy-secret", "dummy-session"))
+
+        account, token = "c" * 32, "derived-token-value"
+        def fetch(request, timeout):
+            return io.BytesIO(json.dumps({"success": True, "result": {"id": "derived-access"}}).encode())
+
+        with tempfile.TemporaryDirectory() as home:
+            token_env = {
+                "HOME": home, "PATH": os.environ["PATH"],
+                "RELEASE_TEST_R2_ACCOUNT_ID": account, "RELEASE_TEST_R2_API_TOKEN": token,
+                "RELEASE_TEST_R2_BUCKET": self.config["bucket"],
+                "RELEASE_TEST_DOWNLOAD_BASE_URL": self.config["download_base_url"],
+            }
+            target = Path(home) / ".config/paintedwolf/release-rehearsal.json"
+            rehearsal.write_config(rehearsal.environment_configuration(token_env, fetch), target)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            stripped = execution_environment(token_env)
+            self.assertFalse([key for key in stripped if key.startswith("RELEASE_TEST_")])
+            with patch.object(rehearsal, "DEFAULT_CONFIG", target):
+                configured = rehearsal.environment(rehearsal.configuration(stripped), stripped)
+            self.assertEqual((configured["R2_S3_ENDPOINT"], configured["AWS_ACCESS_KEY_ID"], configured["AWS_SECRET_ACCESS_KEY"]),
+                             (f"https://{account}.r2.cloudflarestorage.com", "derived-access",
+                              hashlib.sha256(token.encode()).hexdigest()))
+            with patch.object(rehearsal.os, "replace", side_effect=OSError("replace failed")), \
+                    self.assertRaises(OSError):
+                rehearsal.write_config(self.config, Path(home) / ".config/paintedwolf/failed.json")
+            self.assertEqual(list((Path(home) / ".config/paintedwolf").glob("*.tmp")), [])
+
 
 class BucketTransportTests(unittest.TestCase):
     def test_absence_is_structured_and_authentication_failure_is_not_absence(self):
@@ -239,6 +297,83 @@ class BucketTransportTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 1, b'', b'private-value')
             with self.assertRaisesRegex(ValueError, "^S3 delete-object failed; check bucket credentials, endpoint and object permissions$"):
                 s3.request("delete-object", "--key", "key")
+
+    def test_r2_objects_current_resolves_release_distribution_without_scripts_on_sys_path(self):
+        from scripts.linux_release import r2_objects
+        from scripts.release_storage import s3 as release_s3
+
+        scripts_dir = r2_objects.ROOT / "scripts"
+        trimmed = [entry for entry in sys.path if Path(entry).resolve() != scripts_dir]
+        with (
+            patch.object(sys, "path", trimmed),
+            patch.dict(sys.modules),
+            patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}),
+            patch.object(release_s3, "read_bytes", return_value=b'{"version":"0.0.1"}') as read,
+        ):
+            sys.modules.pop("release_distribution", None)
+            self.assertEqual(r2_objects.current("prefix/current.json", Path(".")), {"version": "0.0.1"})
+            read.assert_called_once_with("prefix/current.json")
+
+    def test_cleanup_rehearsal_prefix_paginates_verifies_empty_and_refuses_production(self):
+        from scripts.linux_release import r2_objects
+        from scripts.release_storage import s3 as release_s3
+
+        prefix = "release-system-tests/native-repositories-" + "a" * 32
+        with patch.object(release_s3, "request") as request:
+            for bad in ("linux", "updates/stable", "release-system-tests", prefix + "/subdir"):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    r2_objects.cleanup_rehearsal_prefix(bad)
+            with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "wrangler"}), self.assertRaises(ValueError):
+                r2_objects.cleanup_rehearsal_prefix(prefix)
+            request.assert_not_called()
+
+        pages = [
+            {"Contents": [{"Key": prefix + "/a"}], "IsTruncated": True, "NextContinuationToken": "page-2"},
+            {"Contents": [{"Key": prefix + "/b"}], "IsTruncated": False},
+            {"Contents": [], "IsTruncated": False},
+        ]
+        deleted = []
+        with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
+                patch.object(release_s3, "request", side_effect=pages) as request, \
+                patch.object(r2_objects, "delete_fixture_object", side_effect=deleted.append):
+            self.assertEqual(r2_objects.cleanup_rehearsal_prefix(prefix), 2)
+        self.assertEqual(deleted, [prefix + "/a", prefix + "/b"])
+        self.assertTrue(all("--no-paginate" in call.args for call in request.call_args_list))
+
+        for bad_pages in (
+            [{"Contents": [{"Key": "linux/escaped"}], "IsTruncated": False}],
+            [{"Contents": [], "IsTruncated": True, "NextContinuationToken": ""}],
+            [{"Contents": [{"Key": prefix + "/a"}], "IsTruncated": False}, {"Contents": [{"Key": prefix + "/a"}]}],
+        ):
+            with self.subTest(bad_pages=bad_pages), patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
+                    patch.object(release_s3, "request", side_effect=bad_pages), \
+                    patch.object(r2_objects, "delete_fixture_object"), self.assertRaises(ValueError):
+                r2_objects.cleanup_rehearsal_prefix(prefix)
+
+    def test_native_and_pacman_rehearsals_clean_up_r2_prefix_on_success_and_failure(self):
+        from scripts.linux_release import pacman_rehearsal, repository_rehearsal
+
+        for module, call in (
+            (repository_rehearsal, lambda r2: repository_rehearsal.rehearse(Path("."), "https://127.0.0.1:1", Path("."), r2)),
+            (pacman_rehearsal, lambda r2: pacman_rehearsal.rehearse(Path("."), r2)),
+        ):
+            with self.subTest(module=module.__name__, outcome="success"), \
+                    patch.object(module, "_rehearse_with_prefix", return_value={"ok": True}), \
+                    patch.object(module, "cleanup_rehearsal_prefix", return_value=5) as cleanup:
+                self.assertEqual(call("https://rehearsal.example.invalid"), {"ok": True})
+                cleanup.assert_called_once()
+                self.assertTrue(cleanup.call_args.args[0].startswith("release-system-tests/"))
+            with self.subTest(module=module.__name__, outcome="failure"), \
+                    patch.object(module, "_rehearse_with_prefix", side_effect=ValueError("mid-run failure")), \
+                    patch.object(module, "cleanup_rehearsal_prefix", return_value=2) as cleanup:
+                with self.assertRaisesRegex(ValueError, "mid-run failure"):
+                    call("https://rehearsal.example.invalid")
+                cleanup.assert_called_once()
+            with self.subTest(module=module.__name__, outcome="local-only"), \
+                    patch.object(module, "_rehearse_with_prefix", return_value={"ok": True}), \
+                    patch.object(module, "cleanup_rehearsal_prefix") as cleanup:
+                call(None)
+                cleanup.assert_not_called()
 
 
 class RetainedPrefixListingTests(unittest.TestCase):

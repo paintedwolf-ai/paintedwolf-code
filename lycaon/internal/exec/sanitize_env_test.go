@@ -141,3 +141,19 @@ func TestReducedEnvironCanonicalizesTmpdir(t *testing.T) {
 		t.Fatalf("TMPDIR missing from ReducedEnviron: %v", got)
 	}
 }
+
+func TestIsBaseLaunchEnvironmentKey(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	if IsBaseLaunchEnvironmentKey("") {
+		t.Fatal("empty key must not be a base launch environment key")
+	}
+	if !IsBaseLaunchEnvironmentKey("PATH") || !IsBaseLaunchEnvironmentKey("TERM") {
+		t.Fatal("PATH and TERM must be recognized as base launch environment keys")
+	}
+	if !IsBaseLaunchEnvironmentKey("BASH_ENV") {
+		t.Fatal("blocked key BASH_ENV must be recognized as a base launch environment key")
+	}
+	if IsBaseLaunchEnvironmentKey("PW_CUSTOM_USER_SECRET_KEY") {
+		t.Fatal("ordinary custom key must not be reported as a base launch environment key")
+	}
+}

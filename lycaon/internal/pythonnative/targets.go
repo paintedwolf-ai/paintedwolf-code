@@ -34,6 +34,13 @@ var shippingTargets = []TargetSpec{
 		LibraryName:             "libpw_cpython_wasi.so",
 		RequiresHardenedSigning: false,
 	},
+	{
+		GOOS:                    "linux",
+		GOARCH:                  "arm64",
+		TripleAliases:           []string{"aarch64-unknown-linux-gnu", "linux-arm64", "linux/arm64"},
+		LibraryName:             "libpw_cpython_wasi.so",
+		RequiresHardenedSigning: false,
+	},
 }
 
 func cloneTargetSpec(spec TargetSpec) TargetSpec {

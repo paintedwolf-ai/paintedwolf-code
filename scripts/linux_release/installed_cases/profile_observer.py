@@ -9,6 +9,7 @@ import sqlite3
 import stat
 import time
 import uuid
+import yaml
 
 from .products import require_owned_guest
 from .app import engine_image
@@ -39,7 +40,7 @@ def physical(path, directory=False):
 
 
 def schema(connection):
-    if connection.execute('PRAGMA user_version').fetchone() != (4,):
+    if connection.execute('PRAGMA user_version').fetchone() not in {(4,), (5,)}:
         raise ValueError('profile observer does not support this store revision')
     for table, required in COLUMNS.items():
         row = connection.execute('SELECT type, sql FROM sqlite_schema WHERE name = ?', (table,)).fetchone()
@@ -157,3 +158,101 @@ def invocations(app, session_id, tool_names):
             raise ValueError('profile observer encountered an undeclared tool identity or outcome')
         result.append({'message_id': identifier(message_id), 'tool_call_id': call_id, 'tool': tool, 'outcome': outcome})
     return result
+
+
+def provider_for_endpoint(app, label: str, endpoint: str) -> dict | None:
+    """Read-only nonsecret witness of a keyless custom provider in providers.local.yaml."""
+    if not isinstance(label, str) or not 1 <= len(label) <= 128 or not isinstance(endpoint, str) or not endpoint:
+        raise ValueError('provider observer requires bounded label and endpoint')
+    with profile(app) as directory:
+        path = directory / 'providers.local.yaml'
+        try:
+            before = physical(path)
+        except FileNotFoundError:
+            return None
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            raw = os.read(descriptor, (1 << 20) + 1)
+        finally:
+            os.close(descriptor)
+        if len(raw) > 1 << 20 or physical(path) != before:
+            raise ValueError('providers.local.yaml exceeded bound or changed during observation')
+    text = raw.decode('utf-8', 'strict')
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError:
+        raise ValueError('providers.local.yaml is not valid YAML') from None
+    if document is None:
+        return None
+    if not isinstance(document, dict):
+        raise ValueError('providers.local.yaml root must be a mapping')
+    rows_raw = document.get('providers')
+    if rows_raw is None:
+        return None
+    if not isinstance(rows_raw, list) or len(rows_raw) > 256 or any(not isinstance(row, dict) for row in rows_raw):
+        raise ValueError('providers.local.yaml providers list exceeds its typed bound')
+    seen_ids: set[str] = set()
+    matches: list[dict] = []
+    for row in rows_raw:
+        for field in ('id', 'label', 'kind', 'base_url'):
+            value = row.get(field)
+            if value is not None and type(value) is not str:
+                raise ValueError('providers.local.yaml contains a non-string provider identity field')
+        req_key = row.get('requires_api_key')
+        if req_key is not None and type(req_key) is not bool:
+            raise ValueError('providers.local.yaml requires_api_key must be a boolean')
+        row_id = row.get('id')
+        if row_id is not None:
+            if row_id in seen_ids:
+                raise ValueError('providers.local.yaml contains duplicate provider ids')
+            seen_ids.add(row_id)
+        if row.get('label') == label or row.get('base_url') == endpoint:
+            matches.append(row)
+    if len(matches) > 1:
+        raise ValueError('normal provider setup created ambiguous identity')
+    if not matches:
+        return None
+    row = matches[0]
+    provider_id = row.get('id')
+    if (not isinstance(provider_id, str) or re.fullmatch(r'[a-zA-Z0-9_.-]{1,128}', provider_id) is None
+            or row.get('label') != label or row.get('kind') != 'openai-compatible'
+            or row.get('base_url') != endpoint or row.get('requires_api_key') is True):
+        raise ValueError('normal provider setup differs from its keyless fixture identity')
+    return {'provider_id': provider_id, 'kind': 'openai-compatible', 'configured': True,
+            'requires_api_key': False, 'credential_present': False, 'witness_source': 'profile_observer'}
+
+
+def default_model_policy(app) -> dict | None:
+    """Read-only nonsecret witness of coordinator default model in model-policy.yaml."""
+    with profile(app) as directory:
+        path = directory / 'model-policy.yaml'
+        try:
+            before = physical(path)
+        except FileNotFoundError:
+            return None
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            raw = os.read(descriptor, (1 << 20) + 1)
+        finally:
+            os.close(descriptor)
+        if len(raw) > 1 << 20 or physical(path) != before:
+            raise ValueError('model-policy.yaml exceeded bound or changed during observation')
+    text = raw.decode('utf-8', 'strict')
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError:
+        raise ValueError('model-policy.yaml is not valid YAML') from None
+    if document is None:
+        return None
+    if not isinstance(document, dict):
+        raise ValueError('model-policy.yaml root must be a mapping')
+    coordinator = document.get('coordinator')
+    if coordinator is None:
+        return None
+    if not isinstance(coordinator, dict):
+        raise ValueError('model-policy.yaml coordinator entry must be a mapping')
+    provider_id, model = coordinator.get('provider_id'), coordinator.get('model')
+    if (type(provider_id) is not str or not 1 <= len(provider_id) <= 128
+            or type(model) is not str or not 1 <= len(model) <= 128):
+        raise ValueError('model-policy.yaml coordinator identity exceeds its typed bound')
+    return {'provider_id': provider_id, 'model': model, 'witness_source': 'profile_observer'}

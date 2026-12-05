@@ -14,9 +14,10 @@ pub const MAIN_WINDOW_LABEL: &str = "main";
 #[cfg(target_os = "macos")]
 const WEBKIT_FEATURES: &[&str] = &["RequestIdleCallbackEnabled"];
 
-/// Creates the main window from its static configuration with the shell's web view configuration.
+/// Creates the main window from its static configuration with persisted geometry and shell web view configuration.
 pub fn create_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let config = main_window_config(app)?;
+    let mut config = main_window_config(app)?;
+    crate::windows::window_geometry::apply_to_main_config(app, &mut config);
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
     let builder = with_shell_configuration(builder);
     builder.build()?;

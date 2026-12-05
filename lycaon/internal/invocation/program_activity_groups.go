@@ -64,7 +64,25 @@ func groupActivity(g activityGroup) api.CommandActivity {
 	if g.input.operation == "program &" && state == "completed" {
 		outcome = "Started"
 	}
-	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, Phase: rule.phase, Label: rule.label, Subject: activitySubject(g.input), Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
+	var processTarget string
+	if rule.process {
+		processTarget = activityProcessTarget(g.input)
+	}
+	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, Phase: rule.phase, Label: rule.label, Subject: activitySubject(g.input), ProcessTarget: processTarget, Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, StatusCode: activityStatusCode(g, rule, state), ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
+}
+
+// activityStatusCode copies a single external process's exit code when it
+// describes the row's outcome and was not cut short by an early consumer close.
+func activityStatusCode(g activityGroup, rule activityRule, state string) *int {
+	code := g.input.receipt.StatusCode
+	if !rule.process || g.counts.total != 1 || g.counts.closed > 0 || code == nil {
+		return nil
+	}
+	if state != "completed" && (state != "failed" || *code == 0) {
+		return nil
+	}
+	v := *code
+	return &v
 }
 
 // Precedence over folded steps decides the row state; membership never does.
@@ -124,6 +142,7 @@ func appendActivityStep(a *api.CommandActivity, g activityGroup) {
 	a.Steps = append(a.Steps, api.CommandActivityStep{ID: g.input.receipt.ID, Command: activityStepLabel(g), Count: c.total, Running: c.running, Waiting: c.waiting, Failed: c.failed, Refused: c.refused, Interrupted: c.interrupted, State: state, Outcome: outcome})
 	if activityStateRank[state] > activityStateRank[a.State] {
 		a.State, a.Outcome = state, activityStateOutcome(state)
+		a.StatusCode = nil
 	}
 }
 
@@ -150,6 +169,7 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 	// A background job's work belongs to the activity that launched it.
 	launched := make(map[int]int)
 	subjects := make(map[int]string)
+	targets := make(map[int]string)
 	for i, g := range groups {
 		launch, ok := launchOf(g, groups, byKey)
 		if !ok && state == activityProgramSucceeded {
@@ -163,6 +183,9 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 		if _, named := subjects[launch]; !named && primary[i] && activityPresentation(g.input).phase == "execute" {
 			if subject := activitySubject(g.input); subject != "" {
 				subjects[launch] = subject
+			}
+			if target := activityProcessTarget(g.input); target != "" {
+				targets[launch] = target
 			}
 		}
 		delete(primary, i)
@@ -235,6 +258,9 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 		if activity.Subject == "" {
 			activity.Subject = subjects[i]
 		}
+		if activity.ProcessTarget == "" {
+			activity.ProcessTarget = targets[i]
+		}
 		result = append(result, activity)
 		activeRow, activeGroup = positions[i], g
 	}
@@ -279,7 +305,7 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 // Membership is fixed at recording time: same phase, no launches, no external processes.
 func activityFolds(active, g activityGroup) bool {
 	ar, gr := activityPresentation(active.input), activityPresentation(g.input)
-	if ar.group != gr.group || ar.label == "Run process" || gr.label == "Run process" {
+	if ar.group != gr.group || ar.process || gr.process {
 		return false
 	}
 	return active.input.operation != "program &" && g.input.operation != "program &" &&

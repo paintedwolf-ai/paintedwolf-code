@@ -10,20 +10,29 @@ import (
 
 func (r *expansionRun) field(value string, pieces []expansionPiece) Field {
 	hasSubst := false
+	var unset []UnsetExpansion
+	offset := 0
 	for _, piece := range pieces {
 		if piece.subst != nil {
 			hasSubst = true
-			break
 		}
+		if piece.unset != nil {
+			u := *piece.unset
+			u.Offset = offset
+			unset = append(unset, u)
+		}
+		offset += len(piece.text)
 	}
 	if !hasSubst {
-		return Field{Value: value, Span: r.span}
+		return Field{Value: value, Span: r.span, unset: unsetPointer(unset)}
 	}
 	parts := make([]FieldPart, len(pieces))
 	for i, piece := range pieces {
 		parts[i] = FieldPart{Value: piece.text, Substitution: piece.subst}
 	}
-	return NewFieldWithParts(value, r.span, parts)
+	f := NewFieldWithParts(value, r.span, parts)
+	f.unset = unsetPointer(unset)
+	return f
 }
 
 // fields materializes the assembled fields. A field with an active unquoted

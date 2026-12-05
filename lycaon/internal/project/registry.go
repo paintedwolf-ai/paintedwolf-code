@@ -44,6 +44,7 @@ type Root struct {
 	ProjectID     string
 	Path          string
 	Label         string
+	Variable      string
 	IsPrimary     bool
 	GitRemoteHash string
 	AddedAt       time.Time

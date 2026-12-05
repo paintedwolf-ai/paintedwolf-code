@@ -10,10 +10,23 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
-var slugRepeatDash = regexp.MustCompile(`-+`)
+var (
+	slugRepeatDash  = regexp.MustCompile(`-+`)
+	varRepeatUnder  = regexp.MustCompile(`_+`)
+	reservedVarKeys = map[string]struct{}{
+		projectroot.VirtualScratchLabel: {},
+		projectroot.VirtualOutputLabel:  {},
+		"http_proxy":                    {},
+		"https_proxy":                   {},
+		"ftp_proxy":                     {},
+		"all_proxy":                     {},
+		"no_proxy":                      {},
+	}
+)
 
 // MaxRootDisplayLabelRunes limits root labels.
 const MaxRootDisplayLabelRunes = 64
@@ -144,4 +157,69 @@ func truncateRootLabel(label string, limit int) string {
 		runes = runes[:limit]
 	}
 	return strings.TrimSpace(string(runes))
+}
+
+// IsReservedRootVariable reports whether name is reserved for a host namespace,
+// lowercase proxy variable, or any environment key owned by the launcher.
+func IsReservedRootVariable(name string) bool {
+	if _, ok := reservedVarKeys[name]; ok {
+		return true
+	}
+	return lycexec.IsLauncherOwnedEnvKey(name)
+}
+
+// DeriveRootVariable derives the base shell variable name for a folder label.
+// It lowercases, maps characters outside a-z0-9_ to _, collapses runs of _,
+// trims leading/trailing _, prefixes a leading digit with _, defaults empty to
+// "folder", and prefixes reserved names with "folder_".
+func DeriveRootVariable(label string) string {
+	s := strings.ToLower(strings.TrimSpace(label))
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	name := strings.Trim(varRepeatUnder.ReplaceAllString(b.String(), "_"), "_")
+	if name == "" {
+		name = "folder"
+	} else if name[0] >= '0' && name[0] <= '9' {
+		name = "_" + name
+	}
+	if IsReservedRootVariable(name) {
+		name = "folder_" + name
+	}
+	return name
+}
+
+// AllocateRootVariable picks the first free variable name for label:
+// the derived name, then <derived>_2, <derived>_3, ... skipping any name in
+// occupied, retired, or reserved.
+func AllocateRootVariable(label string, occupied, retired map[string]struct{}) string {
+	base := DeriveRootVariable(label)
+	free := func(candidate string) bool {
+		if IsReservedRootVariable(candidate) {
+			return false
+		}
+		if _, taken := occupied[candidate]; taken {
+			return false
+		}
+		if _, taken := retired[candidate]; taken {
+			return false
+		}
+		return true
+	}
+	if free(base) {
+		return base
+	}
+	for i := 2; ; i++ {
+		candidate := base + "_" + strconv.Itoa(i)
+		if free(candidate) {
+			return candidate
+		}
+	}
 }

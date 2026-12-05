@@ -20,24 +20,16 @@ if ! command -v bun >/dev/null 2>&1; then
   exit 1
 fi
 
-pull_e2e_images() {
+prepare_e2e_images() (
   local compose_file="${ROOT}/lycaon/test/fixtures/e2e/docker-compose.e2e.yml"
-  local images
-  images="$(
-    LYCAON_REPO_ROOT="${ROOT}" \
-    LYCAON_E2E_STATE_DIR="${TMPDIR:-/tmp}" \
-    LYCAON_E2E_SOCKET_DIR="${TMPDIR:-/tmp}/e2e-s" \
-    LYCAON_E2E_PROJECT_DIR="${ROOT}" \
-    LYCAON_E2E_CONFIG_DIR="${TMPDIR:-/tmp}" \
-      docker compose -f "${compose_file}" config --images
-  )"
-  while IFS= read -r image; do
-    [[ -n "${image}" ]] || continue
-    if ! docker image inspect "${image}" >/dev/null 2>&1; then
-      docker pull "${image}"
-    fi
-  done <<<"${images}"
-}
+  export LYCAON_REPO_ROOT="${ROOT}"
+  export LYCAON_E2E_STATE_DIR="${TMPDIR:-/tmp}"
+  export LYCAON_E2E_SOCKET_DIR="${TMPDIR:-/tmp}/e2e-s"
+  export LYCAON_E2E_PROJECT_DIR="${ROOT}"
+  export LYCAON_E2E_CONFIG_DIR="${TMPDIR:-/tmp}"
+  docker compose -f "${compose_file}" pull --ignore-buildable --policy missing
+  docker compose -f "${compose_file}" build sidecar
+)
 
 # Specs that start their own engine run the host build. The containers' engine
 # runs the maintained scanner for the container's platform.
@@ -62,16 +54,38 @@ prepare_engine() {
   else
     echo "e2e-den: no maintained scanner release for linux/${goarch}; scanner specs will fail" >&2
   fi
-  # One cross-build serves every shard's container; the staged scanner verifies against this identity.
-  mkdir -p "${prepared}/container"
-  (cd "${ROOT}/lycaon" && CGO_ENABLED=0 GOOS=linux GOARCH="${goarch}" go build \
-    -ldflags "-X github.com/lycaon/lycaon/internal/scan/bundled.buildIdentityBase64=${LYCAON_E2E_OPENGREP_IDENTITY:-}" \
-    -o "${prepared}/container/lycaon" ./cmd/lycaon)
+  # Stage the verified Linux Portable Python runtime (engine + image) once per run.
+  bash "${ROOT}/scripts/portable-python/stage-bundled.sh" \
+    --root "${prepared}/portable-python-root" --goos linux --goarch "${goarch}" >/dev/null
+  # One cgo-enabled container build serves every shard so native AOT Python loads against container glibc.
+  mkdir -p "${prepared}/container" "${LYCAON_E2E_GO_CACHE_DIR}/mod" "${LYCAON_E2E_GO_CACHE_DIR}/build"
+  docker run --rm \
+    --user "$(id -u):$(id -g)" \
+    -v "${ROOT}/lycaon:/workspace/lycaon:ro" \
+    -v "${ROOT}/schemas:/workspace/schemas:ro" \
+    -v "${ROOT}/third_party:/workspace/third_party:ro" \
+    -v "${prepared}/container:/out" \
+    -v "${LYCAON_E2E_GO_CACHE_DIR}/mod:/go/pkg/mod" \
+    -v "${LYCAON_E2E_GO_CACHE_DIR}/build:/go-build-cache" \
+    -w /workspace/lycaon \
+    -e CGO_ENABLED=1 \
+    -e GOCACHE=/go-build-cache \
+    -e GOPROXY=https://proxy.golang.org,direct \
+    -e HOME=/tmp \
+    paintedwolf-e2e-sidecar:go1.27.4-trixie-browser \
+    go build \
+      -ldflags "-X github.com/lycaon/lycaon/internal/scan/bundled.buildIdentityBase64=${LYCAON_E2E_OPENGREP_IDENTITY:-}" \
+      -o /out/lycaon ./cmd/lycaon
 }
 
 stage_shard_engine() {
   cp -R "${LYCAON_E2E_PREPARED_DIR}/runtime" "${LYCAON_E2E_STATE_DIR}/runtime"
   cp -R "${LYCAON_E2E_PREPARED_DIR}/container" "${LYCAON_E2E_STATE_DIR}/container"
+  if [[ -d "${LYCAON_E2E_PREPARED_DIR}/portable-python-root/portable-python" ]]; then
+    mkdir -p "${LYCAON_E2E_STATE_DIR}/engine-root"
+    cp -R "${LYCAON_E2E_PREPARED_DIR}/portable-python-root/portable-python" \
+      "${LYCAON_E2E_STATE_DIR}/engine-root/portable-python"
+  fi
   [[ -n "${LYCAON_E2E_OPENGREP_ARTIFACT_DIR:-}" ]] || return 0
   (cd "${ROOT}/lycaon" && env -u LYCAON_OPENGREP_CANDIDATE go run ./cmd/opengrep-artifact -mode stage \
     -target "${LYCAON_E2E_OPENGREP_TARGET}" -artifact-directory "${LYCAON_E2E_OPENGREP_ARTIFACT_DIR}" \
@@ -100,7 +114,7 @@ if [[ "${LYCAON_E2E_SHARD_CHILD:-0}" != "1" ]]; then
       echo "playwright install --with-deps failed; retrying without system deps" >&2
       bunx playwright install chromium webkit
     fi
-    pull_e2e_images
+    prepare_e2e_images
     rm -rf "${ROOT}/lycaon-den/test-results" "${ROOT}/lycaon-den/playwright-report"
     mkdir -p "${PW_ARTIFACT_ROOT}/e2e-state"
     prepared="$(mktemp -d "${PW_ARTIFACT_ROOT}/e2e-state/prepared.XXXXXX")"
@@ -164,6 +178,7 @@ owned_prepared=""
 setup_cleanup() {
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" ]]; then
     if [[ -n "${owned_state_dir}" ]]; then
+      chmod -R u+w "${owned_state_dir}" 2>/dev/null || true
       rm -rf "${owned_state_dir}"
     fi
     if [[ -n "${owned_socket_dir}" ]]; then
@@ -210,6 +225,7 @@ cleanup() {
     rm -rf "${owned_prepared}"
   fi
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" && -n "${owned_state_dir}" ]]; then
+    chmod -R u+w "${owned_state_dir}" 2>/dev/null || true
     rm -rf "${owned_state_dir}"
   fi
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" && -n "${owned_socket_dir}" ]]; then
@@ -225,6 +241,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 if [[ -z "${LYCAON_E2E_PREPARED_DIR:-}" ]]; then
+  prepare_e2e_images
   owned_prepared="$(mktemp -d "${PW_ARTIFACT_ROOT}/e2e-state/prepared.XXXXXX")"
   prepare_engine "${owned_prepared}"
 fi

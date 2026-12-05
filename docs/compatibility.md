@@ -98,6 +98,19 @@ Deleting bytes must produce an explainable unavailable state, not make a durable
 
 ## Portable command records
 
+Portable Python adds the `agent-public` advisory `SECRET_REFERENCE_NOT_RESOLVED`, the reader fact `python_resolves_secrets`, and the occurrence facts `paintedwolf.secret_unresolved_places`, `paintedwolf.python_guest`, `paintedwolf.python_http_request`, and `paintedwolf.redirect_secret_references`. The HTTP flag identifies a stopped operation whose recorded effect family is HTTP. The unresolved places fact is an ordered list of maps with a kind and integer count. File entries also carry a screened path. The stream entries precede the files, which are sorted by path. A Python request stopped for placing a reference outside a supported field records `paintedwolf.secret_request_position`. The host sets the corresponding boolean used by the refusal rule.
+
+| Recorded position | Occurrence fact |
+| --- | --- |
+| `url` | `paintedwolf.secret_request_url` |
+| `header_name` | `paintedwolf.secret_request_header_name` |
+| `header` | `paintedwolf.secret_request_header` |
+| `json_key` | `paintedwolf.secret_request_json_key` |
+| `form_name` | `paintedwolf.secret_request_form_name` |
+| `body` | `paintedwolf.secret_request_body` |
+
+Existing native HTTP and secret resolution refusal codes retain their meanings.
+
 Command diagnostic categories and recovery actions are additive `agent-public`
 facts. Existing rejection codes retain their meanings. Explanations and bounded
 source context are co-shipped `bundle` presentation; they do not authorize an
@@ -493,7 +506,7 @@ Revision 5 migrates `session_progress.content` into normalized `session_progress
 
 Structured tool names, `Code:` meanings, rule effects, theme tokens, and other model- or extension-authored ids are contracts because external text or content can name them.
 
-Path addressing is agent-public vocabulary. Every attached root carries a label — draft projects label their scratch root `Draft`, and single-root projects still carry a mandatory label — and the model addresses folders with it: a bare relative path resolves in the session folder (the root the session currently addresses unqualified paths against), and `@<label>/relative/path` addresses any other attached folder. The virtual labels `@scratch` and `@output` are host-owned prefixes in the same grammar, and no attached root may carry a virtual root's label.
+Path addressing is agent-public vocabulary. Every attached root carries a label — draft projects label their scratch root `Draft`, and single-root projects still carry a mandatory label — and structured path fields and `cwd` address folders with it: a bare relative path resolves in the session folder (the root the session currently addresses unqualified paths against), and `@<label>/relative/path` addresses any other attached folder. The virtual labels `@scratch` and `@output` are host-owned prefixes in the same grammar, and no attached root may carry a virtual root's label. Command source (`command`, `verify`, and `terminal_open`) no longer expands `@` addresses; the shipped `v1.0.2` unquoted `@scratch` / `@scratch/<path>` command-operand form (in any letter case, as an argument or redirect target) is retired and refuses before execution with `COMMAND_SCRATCH_OPERAND_RETIRED`, naming `"$scratch"` or `"$scratch"/<path>` as its successor. `@scratch` remains a virtual root in structured path fields and `cwd`.
 
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;

@@ -30,8 +30,10 @@ type HostFacts struct {
 	HasGit                bool
 	HasAnyGitRoot         bool
 	OnWorkerBranch        bool
+	PythonSession         toolcontract.PythonSession
 	WebSearch             bool
 	ReviewsConfinedWrites bool
+	PythonServices        toolcontract.PythonServices
 	CommandExternalHidden bool
 	SessionScratchDir     string
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
@@ -401,7 +403,9 @@ func computeReaderFingerprint(
 		HasGit                 bool
 		HasAnyGitRoot          bool
 		OnWorkerBranch         bool
+		PythonSession          toolcontract.PythonSession
 		WebSearch              bool
+		PythonServices         toolcontract.PythonServices
 		SpawnAllowlist         []string
 		ReviewsConfinedWrites  bool
 		CommandExternalHidden  bool
@@ -424,7 +428,9 @@ func computeReaderFingerprint(
 		HasGit:                 host.HasGit,
 		HasAnyGitRoot:          host.HasGit || host.HasAnyGitRoot,
 		OnWorkerBranch:         host.OnWorkerBranch,
+		PythonSession:          host.PythonSession,
 		WebSearch:              host.WebSearch,
+		PythonServices:         host.PythonServices,
 		SpawnAllowlist:         normalizedSortedStrings(host.SpawnAllowlist),
 		ReviewsConfinedWrites:  host.ReviewsConfinedWrites,
 		CommandExternalHidden:  host.CommandExternalHidden,

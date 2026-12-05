@@ -78,7 +78,7 @@ func TestFuzzCorpusSemanticWitnesses(t *testing.T) {
 				}
 				ran[st.TurnProfile.SurfaceID] = true
 				bundle := env.overlays[overlayIndexByID(t, d, st.PackOverlayID)]
-				for family := range 3 {
+				for family := range fuzzTransitionFamilyCount {
 					rep, err := runCoordinatorTwoTurnProperties(t.Context(), env, bundle, st, st, family, 0, t.TempDir(),
 						FuzzCaseReport{Recipient: "coordinator", TurnACoords: st.ID, TurnBCoords: st.ID})
 					if err != nil {

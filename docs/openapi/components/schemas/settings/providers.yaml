@@ -52,6 +52,13 @@ components:
             When the provider last accepted this instance's credentials on a live
             call. Omitted until the host has observed an accepted call since the
             credentials last changed.
+        last_connection_test:
+          x-go-pointer: true
+          $ref: "#/components/schemas/ProviderConnectionTest"
+          description: >-
+            Outcome of the last explicit connection test for this instance's
+            current configuration and credentials. Omitted until an explicit
+            connection test runs after startup or the last configuration edit.
         requires_api_key:
           type: boolean
           description: >
@@ -355,6 +362,33 @@ components:
         latency_ms:
           type: integer
           format: int64
+    ProviderConnectionTest:
+      x-go-generate: true
+      type: object
+      required:
+      - status
+      - checked_at
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - passed
+          - credential_rejected
+          - rate_limited
+          - server_error
+          - unreachable
+          - failed
+          description: Structured outcome of the last explicit connection test.
+        code:
+          $ref: ../api-error-code.generated.yaml#/components/schemas/ApiErrorCode
+        message:
+          type: string
+          description: User-facing summary of the last explicit connection test.
+        checked_at:
+          type: string
+          format: date-time
+          description: RFC3339 timestamp when the explicit connection test completed.
     SetProviderCredentialRequest:
       x-go-generate: true
       type: object

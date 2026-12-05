@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,11 +17,8 @@ import (
 // toolNameStem validates tool names used as schema filenames.
 var toolNameStem = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-var validDescriptionEffectKeys = map[string]bool{
-	"mutation":               true,
-	"external_exec":          true,
-	"external_exec_selector": true,
-	"network_egress":         true,
+var validDescriptionEffectKeys = []string{
+	"mutation", "external_exec", "external_exec_selector", "network_egress", "python_resolves_secrets",
 }
 
 // Config is the merged in-memory tool schema catalog (name → Entry).
@@ -72,7 +70,7 @@ func parseEntry(data []byte) (Entry, error) {
 		return Entry{}, fmt.Errorf("empty tool schema entry")
 	}
 	for k := range entry.DescriptionEffects {
-		if !validDescriptionEffectKeys[k] {
+		if !slices.Contains(validDescriptionEffectKeys, k) {
 			return Entry{}, fmt.Errorf("unknown description_effects key %q", k)
 		}
 	}

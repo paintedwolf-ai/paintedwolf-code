@@ -55,6 +55,22 @@ describe("mergeActions", () => {
   it("is running while any member runs", () => {
     expect(mergeActions([action({ status: "error" }), action({ status: "running" })])?.status).toBe("running");
   });
+
+  it("keeps the first action's row_target when a background launch folds with command_output", () => {
+    const launch = action({
+      label: "Start background job",
+      row_target: "python3 -m http.server 8000",
+      ran: { text: "python3 -m http.server 8000 &", noun: "command" },
+    });
+    const output = action({
+      label: "Read process output",
+      ran: { text: "job:one", noun: "target" },
+    });
+    const merged = mergeActions([launch, output])!;
+    expect(merged.label).toBe("Start background job");
+    expect(merged.row_target).toBe("python3 -m http.server 8000");
+    expect(mergeActions([output, launch])?.row_target).toBeUndefined();
+  });
 });
 
 describe("folds and part actions", () => {

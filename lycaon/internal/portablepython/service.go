@@ -8,8 +8,6 @@ package portablepython
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
@@ -31,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -161,6 +161,9 @@ type ServiceConfig struct {
 	StreamPort pythonevidence.RetainedStreamPort
 	// ReceiptSink optionally persists durable execution/admission/publication receipts.
 	ReceiptSink pythonevidence.ReceiptSink
+	// ReceiptStore optionally persists one bounded, screened receipt row per call
+	// in the session SQLite store.
+	ReceiptStore pythonevidence.ReceiptStore
 	// InlineBudgetBytes caps inline stdout/stderr returned to the caller (default 65536).
 	InlineBudgetBytes int
 	// DefaultTLS supplies request-scoped trust for a test receiver.
@@ -182,12 +185,13 @@ type Service struct {
 	retainedStore   *pythonevidence.RetainedArtifactStore
 	streamPort      pythonevidence.RetainedStreamPort
 	receiptSink     pythonevidence.ReceiptSink
+	receiptStoreMu  sync.RWMutex
+	receiptStore    pythonevidence.ReceiptStore
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
 	previewMu       sync.Mutex
 	activePreviews  map[string]*pythonadmission.PreviewListener
-	execSeq         atomic.Uint64
 }
 
 // NewService discovers, loads, and verifies the Portable Python image, compiles
@@ -308,6 +312,7 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		retainedStore:   retained,
 		streamPort:      cfg.StreamPort,
 		receiptSink:     cfg.ReceiptSink,
+		receiptStore:    cfg.ReceiptStore,
 		inlineBudget:    inlineBudget,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
 	}
@@ -346,6 +351,20 @@ func (s *Service) StreamPort() pythonevidence.RetainedStreamPort { return s.stre
 
 // ReceiptSink returns the durable ReceiptSink configured on this Service.
 func (s *Service) ReceiptSink() pythonevidence.ReceiptSink { return s.receiptSink }
+
+// ReceiptStore returns the durable SQLite Python receipt store configured on this Service.
+func (s *Service) ReceiptStore() pythonevidence.ReceiptStore {
+	s.receiptStoreMu.RLock()
+	defer s.receiptStoreMu.RUnlock()
+	return s.receiptStore
+}
+
+// SetReceiptStore configures the durable SQLite Python receipt store on this Service.
+func (s *Service) SetReceiptStore(store pythonevidence.ReceiptStore) {
+	s.receiptStoreMu.Lock()
+	s.receiptStore = store
+	s.receiptStoreMu.Unlock()
+}
 
 // SecretScreener returns the active secret screener used by this Service.
 func (s *Service) SecretScreener() pythonevidence.SecretScreener { return s.screener }
@@ -437,15 +456,16 @@ type ToolRequest struct {
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
 
-	ExecutionID    string
-	CallID         string
-	SessionID      string
-	CheckoutID     string
-	Actor          string
-	View           string
-	Surface        string
-	InitiatingTool string
-	ReadOnly       bool
+	ExecutionID        string
+	CallID             string
+	SessionID          string
+	CheckoutID         string
+	Actor              string
+	View               string
+	Surface            string
+	InitiatingTool     string
+	ReadOnly           bool
+	ManagedRequestHelp bool
 
 	Mode         pythonruntime.ExecutionMode
 	Code         string
@@ -479,6 +499,7 @@ type ToolRequest struct {
 
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
+	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
 	EngineTag                string                                   `json:"engine_tag,omitempty"`
@@ -499,6 +520,7 @@ type ToolResponse struct {
 	RuntimeDiagnostics       []string                                 `json:"runtime_diagnostics,omitempty"`
 	Usage                    pythonruntime.ResourceUsage              `json:"usage"`
 	EvidenceSummary          *pythonevidence.PythonActivityProjection `json:"evidence_summary,omitempty"`
+	ReceiptID                string                                   `json:"-"`
 	Preview                  *pythonadmission.PreviewListener         `json:"-"`
 	AdmissionEvidence        *pythonadmission.MemoryEvidenceStore     `json:"-"`
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
@@ -535,14 +557,14 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	// 1. Read-only pip inventory and on-demand package help directly from the
 	// verified manifest (no WASI startup required).
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "pip" {
-		return s.executePipModule(execID, req.Args)
+		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
 		var help string
 		if len(req.Args) == 0 {
 			help = s.PackageHelp()
 		} else {
-			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "))
+			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
 		}
 		return &ToolResponse{
 			ExecutionID:     execID,
@@ -622,9 +644,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "http.server" {
 		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, overlay, req.CWD)
 		if selected {
+			startedAt := s.clock.Now().UTC()
 			resp, err := s.executePreview(execCtx, req, execID, overlay, observer, stopLatch, admEvidence, memAdm, memDoc)
 			if err == nil {
-				s.finalizeResponse(ctx, req, resp, memAdm, memDoc)
+				s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 			}
 			return resp, err
 		}
@@ -633,6 +656,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()
 	}
+	req.HTTP.EchoScreen = &secretcap.EchoScreen{}
+	req.HTTP.DestinationScreener = s.executionScreener(ctx, req)
 	if timer := s.httpReadTimer.Load(); timer != nil {
 		req.HTTP.NewIdleTimer = *timer
 	}
@@ -671,6 +696,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
 	}
+	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
 		return s.runtime.Execute(execCtx, inv)
@@ -699,7 +725,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		AdmissionEvidence:  memAdm,
 		DocumentEvidence:   memDoc,
 	}
-	s.finalizeResponse(ctx, req, resp, memAdm, memDoc)
+	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
 }
 
@@ -762,11 +788,7 @@ func (s *Service) executePreview(
 }
 
 func (s *Service) newDurableExecutionID() string {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err == nil {
-		return "py-exec-" + hex.EncodeToString(raw[:])
-	}
-	return fmt.Sprintf("py-exec-%d-%d", s.clock.Now().UnixNano(), s.execSeq.Add(1))
+	return uuid.NewString()
 }
 
 func applyDefaultLimits(in pythonruntime.ResourceLimits) pythonruntime.ResourceLimits {
@@ -816,7 +838,7 @@ func mergeProtectedPaths(defaults, extra []string) []string {
 	return out
 }
 
-func (s *Service) executePipModule(execID string, args []string) (*ToolResponse, error) {
+func (s *Service) executePipModule(execID string, args []string, managedRequestHelp bool) (*ToolResponse, error) {
 	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
 		return &ToolResponse{
 			ExecutionID:     execID,
@@ -825,7 +847,7 @@ func (s *Service) executePipModule(execID string, args []string) (*ToolResponse,
 			Stdout:          s.PackageHelp(),
 		}, nil
 	}
-	pipRes, err := pythoncatalog.ExecuteReadOnlyPip(s.catalogManifest, args)
+	pipRes, err := pythoncatalog.ExecuteReadOnlyPip(s.catalogManifest, args, managedRequestHelp)
 	if err != nil {
 		return nil, err
 	}

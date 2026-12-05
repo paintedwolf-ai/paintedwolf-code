@@ -3,17 +3,17 @@ id: ROOT_NOT_ATTACHED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.attached_folders, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.root_label, paintedwolf.root_status]
+requires_facts: [paintedwolf.address_in_command, paintedwolf.attached_folder_variables, paintedwolf.attached_folders, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.root_label, paintedwolf.root_status]
 when: paintedwolf.rejection_code == "ROOT_NOT_ATTACHED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:path
 message: folder no longer attached at this path or label
 what: '{{ paintedwolf.path }} names folder {{ paintedwolf.root_label }}, which was {{ paintedwolf.root_status }}.'
-cause: The project's folders changed after this path or label was written. The old path and label no longer carry the folder's access.
+cause: The project's folders changed after this address was written. The old path, variable, or label no longer carries the folder's access.
 why: A folder that is no longer attached is not treated as an arbitrary host path, so the path is refused rather than reviewed for approval.
-fix: 'Use a folder attached now: {{ paintedwolf.attached_folders }}. A moved or renamed folder keeps its files under its new @label.'
-instead: Address the folder by its current @label
+fix: '{% if paintedwolf.address_in_command %}Use a folder variable attached now: {{ paintedwolf.attached_folder_variables }}. A moved or renamed folder keeps its files under its current variable.{% else %}Use a folder attached now: {{ paintedwolf.attached_folders }}. A moved or renamed folder keeps its files under its new @label.{% endif %}'
+instead: '{% if paintedwolf.address_in_command %}Address the folder with its current $variable{% else %}Address the folder by its current @label{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
     vars:
@@ -21,4 +21,15 @@ x-paintedwolf-scenarios:
       root_label: web
       root_status: removed
       attached_folders: ['@api (session folder)']
+      attached_folder_variables: ['$api (session folder)']
+      address_in_command: false
+      tool: summarize
+  - id: command_address
+    vars:
+      path: '$web/src/main.go'
+      root_label: web
+      root_status: removed
+      attached_folders: ['@api (session folder)', '@scratch']
+      attached_folder_variables: ['$api (session folder)', '$scratch']
+      address_in_command: true
       tool: command

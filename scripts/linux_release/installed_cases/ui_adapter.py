@@ -1,0 +1,235 @@
+"""Ordinary installed AT-SPI UI adapter for native-token-bound GUI cases.
+
+Keeps the product credential boundary 100% intact: never writes api.token to
+disk and never invokes private /v1/* HTTP routes when private_api_available is
+False. All user actions flow through ordinary labeled AT-SPI controls and
+read-only profile_observer witnesses.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+import time
+import uuid
+
+from .desktop_ui import DesktopUI
+from .process import run
+from .profile_observer import (
+    default_model_policy,
+    invocations,
+    project_for_owned_root,
+    provider_for_endpoint,
+    sessions_for_project,
+)
+from .records import CaseFailed, CaseUnavailable
+
+ONBOARDING_MODEL_DISMISS = ('Continue without a local model', 'Continue without configuring a model')
+ONBOARDING_STEPS = ('Continue', 'Get started')
+PROVIDER_NAME_FIELDS = ('Name (optional)', 'Name (optional) e.g. GPU box, Work account')
+PROVIDER_URL_FIELDS = ('Endpoint URL', 'Endpoint URL http://127.0.0.1:8080/v1')
+
+
+def _fill_first(ui, labels: tuple[str, ...], value: str) -> str:
+    for name in labels:
+        try:
+            ui.fill(ui.api.ROLE_ENTRY, name, value)
+            return name
+        except CaseUnavailable:
+            continue
+    raise CaseUnavailable(f'installed UI entry unavailable: {labels[0]}')
+
+
+def dismiss_first_run_gate(ui) -> list[str]:
+    """Dismiss optional first-run onboarding through ordinary AT-SPI button clicks."""
+    try:
+        ui.click('Skip')
+        return ['Skip']
+    except CaseUnavailable:
+        pass
+    actions: list[str] = []
+    for label in ONBOARDING_MODEL_DISMISS:
+        try:
+            ui.click(label)
+            actions.append(label)
+            break
+        except CaseUnavailable:
+            continue
+    for label in ONBOARDING_STEPS:
+        try:
+            ui.click(label)
+            actions.append(label)
+        except CaseUnavailable:
+            continue
+    return actions
+
+
+def open_ai_providers_settings(ui) -> list[str]:
+    """Navigate to AI providers if Add AI provider is not already visible."""
+    nav: list[str] = []
+    try:
+        ui.find(ui.api.ROLE_PUSH_BUTTON, 'Add AI provider')
+        return nav
+    except CaseUnavailable:
+        pass
+    try:
+        ui.click('Add a provider')
+        return ['Add a provider']
+    except CaseUnavailable:
+        pass
+    for label in ('Settings', 'AI providers'):
+        try:
+            ui.click(label)
+            nav.append(label)
+        except CaseUnavailable:
+            continue
+    return nav
+
+
+def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
+    """Add a keyless OpenAI-compatible provider via AT-SPI and verify via profile_observer."""
+    label = 'Installed UI ' + uuid.uuid4().hex
+    with DesktopUI(app) as ui:
+        onboarding = dismiss_first_run_gate(ui)
+        nav = open_ai_providers_settings(ui)
+        ui.click('Add AI provider')
+        ui.click('OpenAI-compatible')
+        _fill_first(ui, PROVIDER_NAME_FIELDS, label)
+        _fill_first(ui, PROVIDER_URL_FIELDS, fixture.base_url)
+        ui.click('Add AI provider')
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        witness = provider_for_endpoint(app, label, fixture.base_url)
+        if witness is not None:
+            return label, witness, [*onboarding, *nav]
+        time.sleep(0.1)
+    raise ValueError('normal provider form did not persist the selected keyless provider')
+
+
+def select_discovered_model_via_ui(app, label: str, model: str, provider_id: str, timeout: float = 15.0) -> dict:
+    """Select a discovered model as the Default model via AT-SPI and verify model-policy.yaml."""
+    item_label = f'{label} — {model}'
+    with DesktopUI(app) as ui:
+        try:
+            ui.click('AI providers')
+        except CaseUnavailable:
+            pass
+        combo = ui.find(ui.api.ROLE_COMBO_BOX, 'Default model')
+        if combo.queryAction().doAction(0) is not True:
+            raise ValueError('Default model combo box refused its open action')
+        option = ui.find(ui.api.ROLE_TOGGLE_BUTTON, item_label)
+        if option.queryAction().doAction(0) is not True:
+            raise ValueError('discovered model option refused its select action')
+        try:
+            ui.click('Close settings')
+        except CaseUnavailable:
+            pass
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        policy = default_model_policy(app)
+        if policy is not None and policy['provider_id'] == provider_id and policy['model'] == model:
+            return {'default_selection_observed': True, 'model_policy': policy, 'via': 'atspi_ui'}
+        time.sleep(0.1)
+    raise ValueError('selected default model did not persist in model-policy.yaml')
+
+
+def remove_provider_via_ui(app, label: str) -> bool:
+    """Remove a fixture provider through ordinary AT-SPI UI controls if present."""
+    with DesktopUI(app) as ui:
+        for button in (f'Remove {label}', 'Remove provider', 'Delete provider'):
+            try:
+                ui.click(button)
+                return True
+            except CaseUnavailable:
+                continue
+    return False
+
+
+def approve_redacted_send_via_ui(app, timeout: float = 30.0) -> dict:
+    """Click 'Send redacted' directly or via the 'Other choices' GrantMenu on a pre-send approval card."""
+    deadline = time.monotonic() + timeout
+    with DesktopUI(app) as ui:
+        while time.monotonic() < deadline:
+            try:
+                ui.click('Send redacted')
+                return {'action': 'Send redacted', 'via': 'atspi_ui', 'status': 'approved'}
+            except CaseUnavailable:
+                pass
+            for menu_label in ('Other choices', 'More durations'):
+                try:
+                    menu_btn = ui.find(ui.api.ROLE_COMBO_BOX, menu_label)
+                except CaseUnavailable:
+                    continue
+                if menu_btn.queryAction().doAction(0) is not True:
+                    raise ValueError('approval grant menu refused its open action')
+                item = ui.find(ui.api.ROLE_MENU_ITEM, 'Send redacted')
+                if item.queryAction().doAction(0) is not True:
+                    raise ValueError('Send redacted menu item refused its select action')
+                return {'action': 'Send redacted', 'via': 'atspi_ui_grant_menu', 'menu': menu_label, 'status': 'approved'}
+            time.sleep(0.1)
+    raise CaseUnavailable('installed visual fixture did not expose a Send redacted AT-SPI control')
+
+
+class GuiToolTurn:
+    """Ordinary AT-SPI + pw-open + profile_observer turn adapter for GUI launches without api.token."""
+
+    def __init__(self, app, provider, project: Path, *, vision: bool = False):
+        if type(vision) is not bool:
+            raise ValueError('installed fixture vision capability must be explicit')
+        self.app, self.provider, self.project, self.vision = app, provider, project, vision
+        self.workspace = project
+        self.provider_label = None
+        self.session_id = None
+        self.observations: dict = {'via': 'atspi_ui_adapter'}
+
+    def __enter__(self):
+        label, witness, nav = add_keyless_provider_via_ui(self.app, self.provider)
+        self.provider_label = label
+        self.observations.update({'provider_witness': witness, 'navigation': nav})
+        opened = run(self.app.binding, 'pw', ['open', str(self.project)], timeout=30)
+        if opened['exit_code'] or opened['timed_out'] or opened['output_limit']:
+            raise CaseFailed('installed CLI refused the owned fixture project')
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            proj = project_for_owned_root(self.app, self.project)
+            if proj is not None:
+                self.observations['project_id'] = proj['project_id']
+                sessions = sessions_for_project(self.app, proj['project_id'])
+                if sessions:
+                    self.session_id = sessions[0]['id']
+                    self.observations['session_id'] = self.session_id
+                    return self
+            time.sleep(0.1)
+        raise CaseUnavailable('installed GUI did not establish an observable session for the opened fixture')
+
+    def submit(self):
+        names = [call.get('name') for call in self.provider.calls]
+        task = 'Run the installed qualification fixture using these tools: ' + ', '.join(names) + '.'
+        with DesktopUI(self.app) as ui:
+            try:
+                ui.click('Got it')
+            except CaseUnavailable:
+                pass
+            for field_name in ('What would you like to work on?', 'Message', 'Ask anything', 'Chat input'):
+                try:
+                    ui.fill(ui.api.ROLE_ENTRY, field_name, task)
+                    break
+                except CaseUnavailable:
+                    continue
+            else:
+                raise CaseUnavailable('installed GUI chat composer entry is unavailable')
+            ui.click('Send message')
+
+    def wait(self, timeout: float = 90.0) -> list[dict]:
+        names = [call['name'] for call in self.provider.calls]
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            found = invocations(self.app, self.session_id, names)
+            if found:
+                self.observations['results'] = found
+                return found
+            time.sleep(0.2)
+        raise CaseUnavailable('installed GUI tool result timed out')
+
+    def __exit__(self, kind, value, traceback):
+        if self.provider_label is not None:
+            remove_provider_via_ui(self.app, self.provider_label)
+            self.provider_label = None

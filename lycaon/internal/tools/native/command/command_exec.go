@@ -515,14 +515,14 @@ func rejectPwdEnvMismatch(tctx tools.ToolContext, args map[string]any, canonical
 		Data: map[string]any{
 			"command": canonicalCommand,
 			"cwd":     commandDirDisplay(tctx, cwdDisplay),
-			"pwd":     commandDirDisplay(tctx, pwd),
+			"pwd":     pwd,
 		},
 	}
 }
 
-// commandDirDisplay renders a process directory in canonical display form:
-// worker-branch copies and session areas keep their relative @scratch/@output
-// spelling, attached-root paths qualify by @label off the session folder, and
+// commandDirDisplay renders a process directory in command display form:
+// worker-branch copies stay relative, session areas use $scratch/$output
+// variables, attached-root paths qualify by @label off the session folder, and
 // a path no folder answers for stays as spelled. A display that is already
 // relative passes through unchanged.
 func commandDirDisplay(tctx tools.ToolContext, dir string) string {
@@ -542,7 +542,7 @@ func commandDirDisplay(tctx tools.ToolContext, dir string) string {
 }
 
 // sessionAreaDisplay renders an absolute path under the session's scratch or
-// output folder as @scratch/... or @output/..., or "" when it belongs to none.
+// output folder as $scratch/... or $output/..., or "" when it belongs to none.
 func sessionAreaDisplay(tctx tools.ToolContext, dir string) string {
 	canonical := fspath.CanonicalPath(dir)
 	if canonical == "" {
@@ -561,9 +561,9 @@ func sessionAreaDisplay(tctx tools.ToolContext, dir string) string {
 			continue
 		}
 		if rel == "." {
-			return "@" + area.label
+			return "$" + area.label
 		}
-		return "@" + area.label + "/" + filepath.ToSlash(rel)
+		return "$" + area.label + "/" + filepath.ToSlash(rel)
 	}
 	return ""
 }

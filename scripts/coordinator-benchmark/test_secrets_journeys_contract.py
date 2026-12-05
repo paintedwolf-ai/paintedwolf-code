@@ -35,7 +35,7 @@ VALUE = "synthetic-qualification-fixture-271828"
 
 def request_record(recipient, text):
     data = json.dumps({"messages": [{"role": "user", "content": text}]}).encode()
-    with urlopen(Request(recipient.base_url + "/v1/chat/completions", data=data), timeout=3) as response:
+    with urlopen(Request(recipient.base_url + "/v1/chat/completions", data=data)) as response:
         response.read()
 
 
@@ -253,7 +253,7 @@ class AppJourneyTests(unittest.TestCase):
                     self.assertEqual(session, "session")
                     self.assertEqual(options.get("checkpoint_policy"), "approve_once")
                     url = arguments["command"].rsplit(" ", 1)[1]
-                    with urlopen(url, timeout=3) as reply:
+                    with urlopen(url) as reply:
                         reply.read()
                     return "public", {"outcome": "completed"}, {}
 

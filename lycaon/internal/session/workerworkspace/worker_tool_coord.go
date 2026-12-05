@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
@@ -120,6 +121,24 @@ func (m *Service) BoardRoots(ctx context.Context, sess *api.Session) ([]projectr
 		return nil, err
 	}
 	return tctx.Source.Roots, nil
+}
+
+// PythonSource observes the active worker job without claiming a write branch.
+func (m *Service) PythonSource(ctx context.Context, sess *api.Session) toolcontract.PythonSource {
+	if !sess.IsWorkerChild() {
+		return toolcontract.PythonSource{}
+	}
+	source := toolcontract.PythonSource{Worker: true, ReadOnly: true}
+	if m == nil || m.tasks == nil {
+		return source
+	}
+	if job := workercontext.Job(ctx); job != "" {
+		if task, ok := m.tasks.Get(job); ok && task != nil {
+			source.OnBranch = strings.TrimSpace(task.WorkspaceRoot) != ""
+			source.ReadOnly = !task.EffectiveScope().IsWrite()
+		}
+	}
+	return source
 }
 
 // OnWorkerBranch reports the isolated branch root for a worker child session,

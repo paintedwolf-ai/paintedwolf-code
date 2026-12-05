@@ -1,4 +1,6 @@
-//! Bounded, observation-only protocol for the separate Linux Settings process.
+//! Bounded protocol for the separate non-custody Linux portal helper (`pw-desktop-settings`):
+//! default mode is strictly observation-only (`org.freedesktop.portal.Settings`), while
+//! `--file-chooser` executes a single bounded `org.freedesktop.portal.FileChooser` request.
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Read, Write};
 
@@ -138,6 +140,7 @@ pub fn read(input: &mut impl BufRead, previous: u64) -> io::Result<Option<Frame>
     }
     Ok(Some(frame))
 }
+pub mod file_chooser;
 #[cfg(target_os = "linux")]
 pub mod process;
 

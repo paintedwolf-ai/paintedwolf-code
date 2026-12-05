@@ -38,6 +38,14 @@ export const MANAGED_SECRETS_COPY = {
     "Paste this token into a supported outbound tool argument. It carries no value on its own.",
   copyReference: "Copy",
   copiedReference: "Copied",
+  variableLabel: "Variable",
+  variableHint:
+    "Bound unexported in command and verify programs as \"$NAME\". It carries no plaintext value.",
+  copyVariable: "Copy variable",
+  copiedVariable: "Copied",
+  addVariable: "Shell variable",
+  addVariableHint: (derived: string) =>
+    `Optional. Leave blank to derive ${derived} from the name.`,
 
   factScope: "Scope",
   factOrigin: "Created from",

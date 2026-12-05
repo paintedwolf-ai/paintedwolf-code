@@ -8,11 +8,22 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// providerObservation records the provider accepting its credentials on a live call.
+// providerObservation records the last explicit connectivity outcome for a provider generation.
 type providerObservation struct {
 	AcceptedAt time.Time
+	LastTest   *api.ProviderConnectionTest
+}
+
+func cloneProviderObservation(in providerObservation) providerObservation {
+	out := providerObservation{AcceptedAt: in.AcceptedAt}
+	if in.LastTest != nil {
+		cp := *in.LastTest
+		out.LastTest = &cp
+	}
+	return out
 }
 
 type providerReadiness struct {
@@ -35,6 +46,7 @@ type providerRegistrySnapshot struct {
 	configured       map[string]bool
 	readiness        map[string]providerReadiness
 	observations     map[string]providerObservation
+	generations      map[string]uint64
 }
 
 type providerRegistrySnapshotInput struct {
@@ -46,6 +58,7 @@ type providerRegistrySnapshotInput struct {
 	Configured       map[string]bool
 	Readiness        map[string]providerReadiness
 	Observations     map[string]providerObservation
+	Generations      map[string]uint64
 }
 
 func newProviderRegistrySnapshot(input providerRegistrySnapshotInput) *providerRegistrySnapshot {
@@ -83,7 +96,13 @@ func newProviderRegistrySnapshot(input providerRegistrySnapshotInput) *providerR
 	observations := make(map[string]providerObservation)
 	for id, observation := range input.Observations {
 		if _, exists := providers[id]; exists {
-			observations[id] = observation
+			observations[id] = cloneProviderObservation(observation)
+		}
+	}
+	generations := make(map[string]uint64, len(providers))
+	for id, gen := range input.Generations {
+		if _, exists := providers[id]; exists {
+			generations[id] = gen
 		}
 	}
 	readiness := make(map[string]providerReadiness, len(input.Readiness))
@@ -117,7 +136,7 @@ func newProviderRegistrySnapshot(input providerRegistrySnapshotInput) *providerR
 		capacityLimits: limits, providers: providers, entries: entries, credentialValues: credentialValues,
 		credentialStored: credentialStored,
 		ids:              ids, defaultID: input.DefaultID,
-		configured: configured, readiness: readiness, observations: observations,
+		configured: configured, readiness: readiness, observations: observations, generations: generations,
 	}
 }
 
@@ -164,7 +183,15 @@ func (s *providerRegistrySnapshot) cloneConfigured() map[string]bool {
 func (s *providerRegistrySnapshot) cloneObservations() map[string]providerObservation {
 	out := make(map[string]providerObservation, len(s.observations))
 	for id, observation := range s.observations {
-		out[id] = observation
+		out[id] = cloneProviderObservation(observation)
+	}
+	return out
+}
+
+func (s *providerRegistrySnapshot) cloneGenerations() map[string]uint64 {
+	out := make(map[string]uint64, len(s.generations))
+	for id, gen := range s.generations {
+		out[id] = gen
 	}
 	return out
 }

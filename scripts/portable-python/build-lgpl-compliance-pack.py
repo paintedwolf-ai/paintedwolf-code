@@ -288,8 +288,8 @@ def main() -> None:
         mod_lock, mod_cache = make_modified_lgpl_wheels(lock, args.cache_dir, args.relink_demo_dir, args.relink_marker)
         summary["relink_demo"] = {
             "marker": args.relink_marker,
-            "modified_lock": str(mod_lock),
-            "modified_cache": str(mod_cache),
+            "modified_lock": mod_lock.relative_to(args.relink_demo_dir).as_posix(),
+            "modified_cache": mod_cache.relative_to(args.relink_demo_dir).as_posix(),
         }
 
     (out_dir / "compliance-manifest.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

@@ -147,6 +147,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		return nil, fmt.Errorf("init progress-gated tools: %w", err)
 	}
 	mgr.Coordinator.Guards.SetToolMetadata(deps.Execution.Host.Executor.Metadata)
+	mgr.ReaderFacts.PythonServices = deps.Execution.Host.Executor.Metadata.PythonServices
 	mgr.Profiles.SetCommandExternalHidden(deps.Execution.Host.Executor.Metadata.CommandExternalHidden)
 	if deps.Settings.Service != nil {
 		if deps.TestSessionLimits == nil {

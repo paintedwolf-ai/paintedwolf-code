@@ -42,7 +42,7 @@ func SourceProjectInBranch(p *project.Project, branchRoot string) (*project.Proj
 	scoped.Roots = nil
 	for _, root := range roots {
 		if attached[root.ID] {
-			scoped.Roots = append(scoped.Roots, project.Root{ID: root.ID, Path: root.Path, Label: root.Label, IsPrimary: root.IsPrimary})
+			scoped.Roots = append(scoped.Roots, project.Root{ID: root.ID, Path: root.Path, Label: root.Label, Variable: root.Variable, IsPrimary: root.IsPrimary})
 		}
 	}
 	return &scoped, nil

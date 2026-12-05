@@ -54,8 +54,11 @@ func TestDirectPythonHostStopRendersAlongsideSettledEvidence(t *testing.T) {
 	if !ok || refusal.Code() != "COMMAND_EFFECT_NOT_ALLOWED" || !strings.Contains(refusal.Copy["what"], "Python") || resp.Stop == nil || resp.ExecutionID == "" {
 		t.Fatalf("host stop: receipt=%+v refusal=%+v err=%v", resp, refusal, err)
 	}
+	if strings.Contains(refusal.Copy["fix"], "network") || strings.Contains(refusal.Copy["instead"], "requests") {
+		t.Fatal("filesystem refusal rendered HTTP remediation")
+	}
 	typed := toolrejection.AsToolReject(err)
-	if typed == nil || typed.Data["stopped_operation"] == nil {
+	if typed == nil || typed.Data["stopped_operation"] == nil || typed.Data["python_http_request"] == true {
 		t.Fatalf("missing operation: %+v", typed)
 	}
 	tc.Identity.ToolCallID += "-guest"
@@ -135,7 +138,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 					t.Fatalf("cancelled wait: code=%s stdout empty=%t connections=%d", typed.Code, resp.Stdout == "", listener.accepts.Load())
 				}
 			case "decline":
-				if typed.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
+				if typed.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" || typed.Data["python_http_request"] != true || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
 					t.Fatalf("declined operation %+v", typed.Data)
 				}
 			default:

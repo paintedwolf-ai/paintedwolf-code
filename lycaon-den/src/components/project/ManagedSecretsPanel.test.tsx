@@ -249,6 +249,25 @@ describe("ManagedSecretsPanel", () => {
     await waitFor(() => expect(screen.queryByTestId("managed-secret-card")).toBeNull());
   });
 
+  it("displays and copies the secret variable name and passes existing project variables to the add form", async () => {
+    const withVar = { ...secret, variable: "GRAFANA_ADMIN_PASSWORD" };
+    const client = clientWith([withVar]);
+
+    renderPanel(client);
+    await openDetail(SECRET_ID);
+
+    expect(screen.getByTestId("managed-secret-variable-section")).toBeTruthy();
+    expect(screen.getByTestId("managed-secret-variable").textContent).toBe("GRAFANA_ADMIN_PASSWORD");
+    const copyBtn = screen.getByTestId("managed-secret-copy-variable");
+    fireEvent.click(copyBtn);
+    await waitFor(() => expect(copyBtn.textContent).toContain("Copied"));
+
+    fireEvent.click(screen.getByTestId("managed-secrets-back"));
+    await waitFor(() => expect(screen.queryByTestId("managed-secret-card")).toBeNull());
+    fireEvent.click(screen.getByTestId("managed-secrets-add"));
+    expect(await screen.findByTestId("managed-secret-add-form")).toBeTruthy();
+  });
+
   it("reveals only through native authentication and remasks on blur", async () => {
     revealManagedSecret.mockResolvedValue({
       secret_value: "native-authenticated-value",

@@ -23,7 +23,7 @@ func (p *ProgramPaths) BindEntry(ctx context.Context, operand string) (BoundPath
 		}
 		snapshot, err = candidate.Stat(false)
 		observed, captured = candidate, err == nil
-	})
+	}, true)
 	if err != nil {
 		return BoundPath{}, fseffect.EntryStat{}, err
 	}

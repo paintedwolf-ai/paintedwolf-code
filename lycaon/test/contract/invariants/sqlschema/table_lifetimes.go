@@ -61,6 +61,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"editor_agent_receipts":        {Class: lifetimeReceiptWithRetention, Reason: "editor agent receipts"},
 	"editor_replica_receipts":      {Class: lifetimeReceiptWithRetention, Reason: "editor replica update receipts"},
 	"invocation_receipts":          {Class: lifetimeReceiptWithRetention, Reason: "tool invocation receipts"},
+	"python_receipts":              {Class: lifetimeReceiptWithRetention, Reason: "durable Python execution receipts"},
 	"editor_document_retention":    {Class: lifetimeReceiptWithRetention, Reason: "document retention records"},
 	"worker_operations":            {Class: lifetimeReceiptWithRetention, Reason: "worker operation receipts"},
 

@@ -300,6 +300,10 @@ func setAsideUnversionedFile(ctx context.Context, tctx tools.ToolContext, target
 }
 
 func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory) error {
+	return removeAgentPathObserved(ctx, tctx, target, memory, nil)
+}
+
+func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory, onRemoved func(agentFileEvidence)) error {
 	before, err := captureRemovedEntry(ctx, target.Location, memory, true)
 	if err != nil {
 		return err
@@ -318,7 +322,13 @@ func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutatio
 	if err := reviewAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, mutation.Unrecoverable); err != nil {
 		return err
 	}
-	return discardAgentEntry(ctx, tctx, target, mutation)
+	if err := discardAgentEntry(ctx, tctx, target, mutation); err != nil {
+		return err
+	}
+	if onRemoved != nil {
+		onRemoved(before)
+	}
+	return nil
 }
 
 // discardAgentEntry uses the attached root's reviewed recovery plan;
