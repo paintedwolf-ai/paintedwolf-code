@@ -9,6 +9,7 @@ import sqlite3
 import stat
 import time
 import uuid
+import yaml
 
 from .products import require_owned_guest
 from .app import engine_image
@@ -177,16 +178,36 @@ def provider_for_endpoint(app, label: str, endpoint: str) -> dict | None:
         if len(raw) > 1 << 20 or physical(path) != before:
             raise ValueError('providers.local.yaml exceeded bound or changed during observation')
     text = raw.decode('utf-8', 'strict')
-    blocks = re.split(r'(?m)^(?=\s*-\s+id:|\s*[a-zA-Z0-9_.-]+:\s*$)', text)
-    matches = []
-    for block in blocks:
-        fields = {}
-        for key in ('id', 'label', 'kind', 'base_url', 'requires_api_key'):
-            m = re.search(rf'(?m)^\s*(?:-\s+)?{key}:\s*["\']?([^"\'\r\n#]+?)["\']?\s*$', block)
-            if m:
-                fields[key] = m.group(1).strip()
-        if fields.get('label') == label:
-            matches.append(fields)
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError:
+        raise ValueError('providers.local.yaml is not valid YAML') from None
+    if document is None:
+        return None
+    if not isinstance(document, dict):
+        raise ValueError('providers.local.yaml root must be a mapping')
+    rows_raw = document.get('providers')
+    if rows_raw is None:
+        return None
+    if not isinstance(rows_raw, list) or len(rows_raw) > 256 or any(not isinstance(row, dict) for row in rows_raw):
+        raise ValueError('providers.local.yaml providers list exceeds its typed bound')
+    seen_ids: set[str] = set()
+    matches: list[dict] = []
+    for row in rows_raw:
+        for field in ('id', 'label', 'kind', 'base_url'):
+            value = row.get(field)
+            if value is not None and type(value) is not str:
+                raise ValueError('providers.local.yaml contains a non-string provider identity field')
+        req_key = row.get('requires_api_key')
+        if req_key is not None and type(req_key) is not bool:
+            raise ValueError('providers.local.yaml requires_api_key must be a boolean')
+        row_id = row.get('id')
+        if row_id is not None:
+            if row_id in seen_ids:
+                raise ValueError('providers.local.yaml contains duplicate provider ids')
+            seen_ids.add(row_id)
+        if row.get('label') == label or row.get('base_url') == endpoint:
+            matches.append(row)
     if len(matches) > 1:
         raise ValueError('normal provider setup created ambiguous identity')
     if not matches:
@@ -194,8 +215,8 @@ def provider_for_endpoint(app, label: str, endpoint: str) -> dict | None:
     row = matches[0]
     provider_id = row.get('id')
     if (not isinstance(provider_id, str) or re.fullmatch(r'[a-zA-Z0-9_.-]{1,128}', provider_id) is None
-            or row.get('kind') != 'openai-compatible' or row.get('base_url') != endpoint
-            or row.get('requires_api_key', 'false').lower() != 'false'):
+            or row.get('label') != label or row.get('kind') != 'openai-compatible'
+            or row.get('base_url') != endpoint or row.get('requires_api_key') is True):
         raise ValueError('normal provider setup differs from its keyless fixture identity')
     return {'provider_id': provider_id, 'kind': 'openai-compatible', 'configured': True,
             'requires_api_key': False, 'credential_present': False, 'witness_source': 'profile_observer'}
