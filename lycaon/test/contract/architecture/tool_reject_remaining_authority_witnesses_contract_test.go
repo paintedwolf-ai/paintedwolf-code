@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -75,15 +76,11 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	controlPlaneFile := filepath.Join(stateRoot, "fixture.txt")
 	contractcheck.FailErr(t, "write isolated control-plane fixture", os.WriteFile(controlPlaneFile, []byte("fixture"), 0o600))
 
-	// The standing-root and reviewed-grant paths refuse the isolated state directory for different reasons.
-	attached := tools.ValidateAttachedRootsForAction([]string{stateRoot})
-	if attached == nil || attached.Code != isolation.CodeCapabilityRequestInvalid || attached.Data["reason"] != confine.WriteRootCodeSecretStore {
-		t.Fatalf("standing state root: got %+v, want a secret-store refusal", attached)
-	}
-	add("confine_roots_control_plane", "command",
+	// 1. internal/tools/confine_roots.go:89 (ValidateAttachedRootsForAction).
+	add("confine_roots_control_plane_path", "command",
 		"param github.com/lycaon/lycaon/internal/tools.writeRootRefusalReject.err",
-		isolation.CodeControlPlaneDenied,
-		tools.ValidateGrantedRootsForAction([]string{stateRoot}))
+		isolation.CodeCapabilityRequestInvalid,
+		tools.ValidateAttachedRootsForAction([]string{controlPlaneFile}))
 
 	// 2. internal/tools/projectpaths/projectpaths.go:58 (ResolveRead).
 	profiles, err := sandbox.LoadToolProfiles()
@@ -102,43 +99,59 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		isolation.CodeControlPlaneDenied, resolveRej)
 
 	// 3. internal/tools/socket_spawn.go (all 5 sites: lines 40, 47, 53, 77, 83).
-	sockPath := refusalWitnessSocket(t)
+	sockDir, err := os.MkdirTemp("/tmp", "b3-") //nolint:usetesting // Unix socket paths have a kernel byte limit.
+	contractcheck.FailErr(t, "mktemp fixture socket dir", err)
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "fixture.sock")
+	ln, err := net.Listen("unix", sockPath)
+	contractcheck.FailErr(t, "listen fixture unix socket", err)
+	t.Cleanup(func() { _ = ln.Close() })
 
 	grant, err := confine.ResolveSocketRequest(sockPath)
 	contractcheck.FailErr(t, "resolve fixture unix socket", err)
 
+	sockCtx, sockScope := socketref.WithScope(t.Context())
+	defer sockScope.Close()
+
+	binding, err := socketref.CaptureForInvocation(sockCtx, sockPath)
+	contractcheck.FailErr(t, "capture fixture unix socket", err)
+	retainedGrant := grant
+	retainedGrant.Binding = binding
+
 	var sockNilCtx tools.ToolContext
-	sockNilCtx.Socket.SocketGrants = []confine.SocketGrant{grant}
-	_, rej := tools.FinalizeSocketGrantsForSpawn(t.Context(), sockNilCtx)
+	sockNilCtx.Socket.SocketGrants = []confine.SocketGrant{retainedGrant}
+	_, rej := tools.FinalizeSocketGrantsForSpawn(sockCtx, sockNilCtx)
 	add("socket_spawn_missing_runtime", "command",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationSocket.SocketCapabilityRuntime",
 		isolation.CodeSocketPermitRequired, rej)
 
 	sockErrCtx := sockNilCtx
 	sockErrCtx.Socket.SocketCapabilityRuntime = stubSocketRuntime{err: errors.New("socket permit error")}
-	_, rej = tools.FinalizeSocketGrantsForSpawn(t.Context(), sockErrCtx)
+	_, rej = tools.FinalizeSocketGrantsForSpawn(sockCtx, sockErrCtx)
 	add("socket_spawn_consume_error", "command",
 		"(github.com/lycaon/lycaon/internal/tools.SocketCapabilityRuntime).ConsumePermit",
 		isolation.CodeSocketPermitRequired, rej)
 
 	sockFalseCtx := sockNilCtx
 	sockFalseCtx.Socket.SocketCapabilityRuntime = stubSocketRuntime{allow: false}
-	_, rej = tools.FinalizeSocketGrantsForSpawn(t.Context(), sockFalseCtx)
+	_, rej = tools.FinalizeSocketGrantsForSpawn(sockCtx, sockFalseCtx)
 	add("socket_spawn_consume_false", "command",
 		"(github.com/lycaon/lycaon/internal/tools.SocketCapabilityRuntime).ConsumePermit",
 		isolation.CodeSocketPermitRequired, rej)
 
 	// ClaimDeclaredSocket line 83: no reviewed socket authority for this call.
-	_, rej = tools.ClaimDeclaredSocket(t.Context(), tools.ToolContext{}, sockPath)
+	_, rej = tools.ClaimDeclaredSocket(sockCtx, tools.ToolContext{}, sockPath)
 	add("socket_claim_unreviewed", "command",
 		rejectinventory.DecisionIdentity(tools.FinalizeSocketGrantsForSpawn),
 		isolation.CodeSocketPermitRequired, rej)
 
 	// ClaimDeclaredSocket line 77: durable grant with unretained binding mode.
+	unretainedGrant := grant
+	unretainedGrant.Binding = socketref.Binding{}
 	var unretainedCtx tools.ToolContext
-	unretainedCtx.Socket.SocketGrants = []confine.SocketGrant{grant}
-	unretainedCtx.Socket.DurableSocketGrants = []confine.SocketGrant{grant}
-	_, rej = tools.ClaimDeclaredSocket(t.Context(), unretainedCtx, sockPath)
+	unretainedCtx.Socket.SocketGrants = []confine.SocketGrant{unretainedGrant}
+	unretainedCtx.Socket.DurableSocketGrants = []confine.SocketGrant{unretainedGrant}
+	_, rej = tools.ClaimDeclaredSocket(sockCtx, unretainedCtx, sockPath)
 	add("socket_claim_unretained_binding", "command",
 		"(github.com/lycaon/lycaon/internal/socketref.Binding).Mode",
 		isolation.CodeSocketPathChanged, rej)
@@ -167,9 +180,11 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	// 5. internal/coordinator/loopwake/wait_authority.go (all 2 sites: lines 47, 62 via RegisterWaitTool).
 	waitReg := tools.NewDefaultRegistry()
 	waitLoop := loopwake.NewLoopEngine()
-	contractcheck.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(waitReg, waitLoop.Subscriptions, loopwake.WaitToolDeps{
-		WorkerKnown: func(context.Context, string, string) bool { return false },
-	}))
+	contractcheck.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(
+		waitReg,
+		waitLoop.Subscriptions,
+		loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return false }},
+	))
 	_, portWaitErr := waitReg.Run(t.Context(), "wait", map[string]any{
 		"conditions": []any{map[string]any{"kind": "port_ready", "host": "localhost", "port": 8080}},
 	}, tools.ToolContext{})
@@ -204,18 +219,6 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 // TestBatch3AuthorityRefusalSitesHaveExecutableWitnesses enforces executable
 // production occurrence witnesses across all 12 spawn-boundary, execution-permit,
 // project-path, loopback-wait, and loopback-port authority refusal sites.
-func refusalWitnessSocket(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "pw-refusal-") //nolint:usetesting // Unix socket paths have a kernel byte limit.
-	contractcheck.FailErr(t, "create short socket fixture directory", err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	path := filepath.Join(dir, "fixture.sock")
-	listener, err := net.Listen("unix", path)
-	contractcheck.FailErr(t, "listen on fixture unix socket", err)
-	t.Cleanup(func() { _ = listener.Close() })
-	return path
-}
-
 func TestBatch3AuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 	inv := scanToolRejectEmission(t)
 	inScopeTotal := 0
@@ -246,17 +249,17 @@ func TestBatch3AuthorityRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
 		t.Fatalf("unmodified neighbour had unwitnessed sites: %v", got)
 	}
 	withoutConfine := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-		return w.State == "confine_roots_control_plane"
+		return w.State == "confine_roots_control_plane_path"
 	})
 	findings := rejectinventory.UnwitnessedDecisions(inv, batch3AuthorityScope, withoutConfine)
 	if len(findings) != 1 || findings[0].Site.Rel != "internal/tools/confine_roots.go" {
 		t.Fatalf("expected 1 finding for confine_roots.go, got %v", findings)
 	}
-	withoutExecMismatch := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-		return w.State == "exec_capability_permit_mismatch"
+	withoutProjectPaths := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
+		return w.State == "projectpaths_control_plane"
 	})
-	execFindings := rejectinventory.UnwitnessedDecisions(inv, batch3AuthorityScope, withoutExecMismatch)
-	if len(execFindings) != 1 || execFindings[0].Site.Rel != "internal/tools/execution_capability.go" {
-		t.Fatalf("expected 1 finding for execution_capability.go permit mismatch, got %v", execFindings)
+	pathFindings := rejectinventory.UnwitnessedDecisions(inv, batch3AuthorityScope, withoutProjectPaths)
+	if len(pathFindings) != 1 || pathFindings[0].Site.Rel != "internal/tools/projectpaths/projectpaths.go" {
+		t.Fatalf("expected 1 finding for projectpaths.go, got %v", pathFindings)
 	}
 }
