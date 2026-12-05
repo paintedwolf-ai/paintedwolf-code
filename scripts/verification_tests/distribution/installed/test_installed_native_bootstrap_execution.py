@@ -192,6 +192,33 @@ class NativeBootstrapTests(unittest.TestCase):
                     supervisor.supervise(root, selected, account)
             self.assertFalse((root / 'bootstrap-supervision.json').exists())
 
+    def test_supervision_surfaces_exit_code_and_bootstrap_error_on_failure(self):
+        selected = {'controller_commit': 'd' * 40, 'controller_tree': 'c' * 40, 'source_commit': 'b' * 40}
+        cases = (
+            (None, 'exit 2'),
+            ({'installation': {'observations': {'error': 'installed manifest is not a bounded physical file'}}},
+             'exit 2: installed manifest is not a bounded physical file'),
+            ({'installation': {'observations': {}}}, 'exit 2'),
+        )
+        for report, expected in cases:
+            with self.subTest(report=report), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                execution, _, _, _ = self.fixture(root)
+                (root / 'execution-request.json').write_text(json.dumps(execution))
+                account = SimpleNamespace(pw_dir=str(root / 'home'), pw_name='paintedwolf-test')
+                if report is not None:
+                    bootstrap_dir = root / 'home/native-bootstrap'
+                    bootstrap_dir.mkdir(parents=True)
+                    (bootstrap_dir / 'bootstrap.json').write_text(json.dumps(report))
+                with patch.object(supervisor.os, 'getuid', return_value=0), \
+                        patch.object(supervisor.os, 'geteuid', return_value=0), \
+                        patch.object(supervisor, 'controller'), \
+                        patch.object(supervisor, 'physical', return_value=('root-owned',)), \
+                        patch.object(supervisor, 'captured_child', return_value=2):
+                    with self.assertRaises(ValueError) as caught:
+                        supervisor.supervise(root, selected, account)
+                self.assertIn(expected, str(caught.exception))
+
     def test_failed_installation_never_attempts_unowned_removal(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

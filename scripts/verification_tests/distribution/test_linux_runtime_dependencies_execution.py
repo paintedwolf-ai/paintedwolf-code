@@ -35,6 +35,7 @@ REQUIRED = {
         "xkbcommon": {"libxkbcommon"},
         "ALSA": {"alsa-lib"},
         "FUSE helper": {"fuse3"},
+        "Vulkan loader": {"vulkan-loader"},
     },
     "pacman": {
         "NSS": {"nss"},
@@ -110,10 +111,11 @@ class LinuxRuntimeDependencyTests(unittest.TestCase):
         self.assertIn("AutoReqProv: no", spec.splitlines(), "declared Requires are the only rpm dependencies")
 
     def test_hardware_vulkan_stays_optional(self):
-        for family, accepted in {"deb": {"libvulkan1"}, "rpm": {"vulkan-loader"}}.items():
+        for family, accepted in {"deb": {"libvulkan1", "mesa-vulkan-drivers"}, "rpm": {"mesa-vulkan-drivers"}}.items():
             rendered = self.assemble.rendered_dependencies(ROOT, family)
-            self.assertEqual(satisfied(rendered["depends"], accepted), [])
-            self.assertEqual(len(satisfied(rendered["recommends"], accepted)), 1)
+            for package in accepted:
+                self.assertEqual(satisfied(rendered["depends"], {package}), [])
+                self.assertEqual(len(satisfied(rendered["recommends"], {package})), 1)
 
 
 if __name__ == "__main__":
