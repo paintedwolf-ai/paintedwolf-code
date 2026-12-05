@@ -1,6 +1,7 @@
 """Unit tests and Decision 080 negative controls for files/watch-exhaustion-recovery."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -93,44 +94,46 @@ class WatchExhaustionExecutionTests(unittest.TestCase):
                     read_watches=read_watches,
                     write_watches=write_watches,
                 )
-        return record, watch_state, fake_app
+            execution = json.loads((root / 'files' / 'watch-exhaustion-recovery' / 'execution.json').read_text())
+        return record, execution['observations'], watch_state, fake_app
 
     def test_positive_exhaustion_and_recovery_passes_and_restores_sysctl(self) -> None:
-        record, watch_state, fake_app = self._run_with_state(
+        record, obs, watch_state, fake_app = self._run_with_state(
             exhaustion_watch={'state': 'partial', 'watch_limit_reached': True, 'unwatched_directories': 56},
             recovery_watch={'state': 'live', 'watch_limit_reached': False, 'unwatched_directories': 0},
         )
         self.assertEqual(record['status'], 'passed')
+        self.assertTrue(obs['watches_restored'])
         self.assertEqual(watch_state['writes'], [64, 45930])
         self.assertEqual(watch_state['value'], 45930)
         self.assertTrue(fake_app.stopped)
 
     def test_negative_control_broken_app_never_reports_exhaustion_fails(self) -> None:
-        record, watch_state, _ = self._run_with_state(
+        record, obs, watch_state, _ = self._run_with_state(
             exhaustion_watch={'state': 'live', 'watch_limit_reached': False, 'unwatched_directories': 0},
             recovery_watch={'state': 'live', 'watch_limit_reached': False, 'unwatched_directories': 0},
         )
         self.assertEqual(record['status'], 'failed')
-        self.assertEqual(record['observations']['reason'], 'watch-exhaustion-not-observed')
+        self.assertEqual(obs['reason'], 'watch-exhaustion-not-observed')
         self.assertEqual(watch_state['value'], 45930)
 
     def test_negative_control_broken_app_never_recovers_after_restore_fails(self) -> None:
-        record, watch_state, _ = self._run_with_state(
+        record, obs, watch_state, _ = self._run_with_state(
             exhaustion_watch={'state': 'partial', 'watch_limit_reached': True, 'unwatched_directories': 56},
             recovery_watch={'state': 'partial', 'watch_limit_reached': True, 'unwatched_directories': 12},
         )
         self.assertEqual(record['status'], 'failed')
-        self.assertEqual(record['observations']['reason'], 'watch-exhaustion-did-not-recover')
+        self.assertEqual(obs['reason'], 'watch-exhaustion-did-not-recover')
         self.assertEqual(watch_state['value'], 45930)
 
     def test_negative_control_engine_unhealthy_under_exhaustion_fails_and_restores(self) -> None:
-        record, watch_state, _ = self._run_with_state(
+        record, obs, watch_state, _ = self._run_with_state(
             exhaustion_watch={'state': 'partial', 'watch_limit_reached': True, 'unwatched_directories': 56},
             recovery_watch={'state': 'live', 'watch_limit_reached': False, 'unwatched_directories': 0},
             health_during=503,
         )
         self.assertEqual(record['status'], 'failed')
-        self.assertEqual(record['observations']['reason'], 'installed-engine-unhealthy-during-watch-exhaustion')
+        self.assertEqual(obs['reason'], 'installed-engine-unhealthy-during-watch-exhaustion')
         self.assertEqual(watch_state['value'], 45930)
 
     def test_safety_refuses_sysctl_mutation_without_explicit_disposable_opt_in(self) -> None:
