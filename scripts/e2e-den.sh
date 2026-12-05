@@ -54,16 +54,38 @@ prepare_engine() {
   else
     echo "e2e-den: no maintained scanner release for linux/${goarch}; scanner specs will fail" >&2
   fi
-  # One cross-build serves every shard's container; the staged scanner verifies against this identity.
-  mkdir -p "${prepared}/container"
-  (cd "${ROOT}/lycaon" && CGO_ENABLED=0 GOOS=linux GOARCH="${goarch}" go build \
-    -ldflags "-X github.com/lycaon/lycaon/internal/scan/bundled.buildIdentityBase64=${LYCAON_E2E_OPENGREP_IDENTITY:-}" \
-    -o "${prepared}/container/lycaon" ./cmd/lycaon)
+  # Stage the verified Linux Portable Python runtime (engine + image) once per run.
+  bash "${ROOT}/scripts/portable-python/stage-bundled.sh" \
+    --root "${prepared}/portable-python-root" --goos linux --goarch "${goarch}" >/dev/null
+  # One cgo-enabled container build serves every shard so native AOT Python loads against container glibc.
+  mkdir -p "${prepared}/container" "${LYCAON_E2E_GO_CACHE_DIR}/mod" "${LYCAON_E2E_GO_CACHE_DIR}/build"
+  docker run --rm \
+    --user "$(id -u):$(id -g)" \
+    -v "${ROOT}/lycaon:/workspace/lycaon:ro" \
+    -v "${ROOT}/schemas:/workspace/schemas:ro" \
+    -v "${ROOT}/third_party:/workspace/third_party:ro" \
+    -v "${prepared}/container:/out" \
+    -v "${LYCAON_E2E_GO_CACHE_DIR}/mod:/go/pkg/mod" \
+    -v "${LYCAON_E2E_GO_CACHE_DIR}/build:/go-build-cache" \
+    -w /workspace/lycaon \
+    -e CGO_ENABLED=1 \
+    -e GOCACHE=/go-build-cache \
+    -e GOPROXY=https://proxy.golang.org,direct \
+    -e HOME=/tmp \
+    paintedwolf-e2e-sidecar:go1.27.4-trixie-browser \
+    go build \
+      -ldflags "-X github.com/lycaon/lycaon/internal/scan/bundled.buildIdentityBase64=${LYCAON_E2E_OPENGREP_IDENTITY:-}" \
+      -o /out/lycaon ./cmd/lycaon
 }
 
 stage_shard_engine() {
   cp -R "${LYCAON_E2E_PREPARED_DIR}/runtime" "${LYCAON_E2E_STATE_DIR}/runtime"
   cp -R "${LYCAON_E2E_PREPARED_DIR}/container" "${LYCAON_E2E_STATE_DIR}/container"
+  if [[ -d "${LYCAON_E2E_PREPARED_DIR}/portable-python-root/portable-python" ]]; then
+    mkdir -p "${LYCAON_E2E_STATE_DIR}/engine-root"
+    cp -R "${LYCAON_E2E_PREPARED_DIR}/portable-python-root/portable-python" \
+      "${LYCAON_E2E_STATE_DIR}/engine-root/portable-python"
+  fi
   [[ -n "${LYCAON_E2E_OPENGREP_ARTIFACT_DIR:-}" ]] || return 0
   (cd "${ROOT}/lycaon" && env -u LYCAON_OPENGREP_CANDIDATE go run ./cmd/opengrep-artifact -mode stage \
     -target "${LYCAON_E2E_OPENGREP_TARGET}" -artifact-directory "${LYCAON_E2E_OPENGREP_ARTIFACT_DIR}" \
@@ -219,6 +241,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 if [[ -z "${LYCAON_E2E_PREPARED_DIR:-}" ]]; then
+  prepare_e2e_images
   owned_prepared="$(mktemp -d "${PW_ARTIFACT_ROOT}/e2e-state/prepared.XXXXXX")"
   prepare_engine "${owned_prepared}"
 fi
