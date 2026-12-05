@@ -21,12 +21,6 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
 
-type batch8EmptyRejectFormatter struct{}
-
-func (batch8EmptyRejectFormatter) Format(string, map[string]any) (string, error) {
-	return "", nil
-}
-
 // batch8AuthorityScope selects the 5 OAR block-plane, program-policy-block,
 // worker-report-acceptance, and execution-boundary refusal sites (strictly
 // disjoint from PRs #3122, #3129, #3130, #3134, #3137, #3138, and #3149).
@@ -48,21 +42,24 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	var witnesses []rejectinventory.Witness
 	recordReject := func(name string, err error, wantCode, decision string) {
 		t.Helper()
-		reject := toolrejection.AsToolReject(err)
-		if reject == nil {
+		var gotCode string
+		if reject := toolrejection.AsToolReject(err); reject != nil {
+			gotCode = reject.Code
+		} else if refusal, ok := guidance.RefusalFromError(err); ok {
+			gotCode = refusal.Code()
+		} else {
 			var direct *toolrejection.ToolReject
-			if errors.As(err, &direct) {
-				reject = direct
+			if errors.As(err, &direct) && direct != nil {
+				gotCode = direct.Code
+			} else {
+				t.Fatalf("%s: expected ToolReject or Refusal, got %v", name, err)
 			}
 		}
-		if reject == nil {
-			t.Fatalf("%s: expected *toolrejection.ToolReject, got %v", name, err)
-		}
-		if reject.Code != wantCode {
-			t.Fatalf("%s: reject code = %q, want %q", name, reject.Code, wantCode)
+		if gotCode != wantCode {
+			t.Fatalf("%s: reject code = %q, want %q", name, gotCode, wantCode)
 		}
 		witnesses = append(witnesses, rejectinventory.Witness{
-			Code:     reject.Code,
+			Code:     gotCode,
 			Decision: decision,
 		})
 	}
@@ -89,11 +86,20 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/toolfeedback.BlockPlane.Renderer",
 	)
 
-	bpEmptyRenderer := &toolfeedback.BlockPlane{
-		Pipeline: preInvokePipeline,
-		Renderer: oar.NewRenderer(batch8EmptyRejectFormatter{}, nil),
+	postTurnRule := &oar.Rule{
+		ID:          hitl.CodeApprovalRuleDenied,
+		Kind:        oar.KindPolicy,
+		Anchor:      oar.AnchorCoordinatorPostTurn,
+		Effect:      oar.EffectBlock,
+		Enforcement: "enforce",
 	}
-	err = bpEmptyRenderer.Evaluate(ctx, oar.AnchorToolPreInvoke, "read", "implement", nil, nil)
+	postTurnPipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{postTurnRule}), nil, nil)
+	postTurnPipeline.EnableAnchor(oar.AnchorCoordinatorPostTurn)
+	bpEmptyRenderer := &toolfeedback.BlockPlane{
+		Pipeline: postTurnPipeline,
+		Renderer: oar.NewRenderer(nil, nil),
+	}
+	err = bpEmptyRenderer.Evaluate(ctx, oar.AnchorCoordinatorPostTurn, "read", "implement", nil, nil)
 	recordReject(
 		"block_plane empty rendered block fallback",
 		err,
