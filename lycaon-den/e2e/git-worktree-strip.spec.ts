@@ -342,7 +342,12 @@ webE2e(
     await expect(page.getByTestId("git-worktree-unbind")).toBeVisible();
     await expect(page.getByTestId("git-worktree-land")).toHaveCount(0);
     await page.getByTestId("git-worktree-unbind").click();
+    const unbound = page.waitForResponse(
+      (response) => response.request().method() === "DELETE" &&
+        new URL(response.url()).pathname === `/v1/sessions/${encodeURIComponent(sessionId)}/git-worktree`,
+    );
     await page.getByTestId("git-worktree-unbind-confirm").click();
+    expect((await unbound).status()).toBe(204);
     await expect(page.getByTestId("git-checkout-location")).toContainText(
       "Project folder",
     );
