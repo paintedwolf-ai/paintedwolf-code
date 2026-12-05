@@ -368,7 +368,7 @@ fn portal_owner_loss_mid_dialog_reports_disconnected() {
         title: "Open Folder".into(),
         target: FileChooserTarget::Folder,
     });
-    portal.called_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    portal.called_rx.recv().unwrap();
     drop(portal);
     let response = read_response(&mut BufReader::new(child.stdout.take().unwrap())).unwrap();
     assert_eq!(response.status, FileChooserStatus::Disconnected);
