@@ -217,6 +217,10 @@ class InstalledRuntimeTests(unittest.TestCase):
                 "scripts.linux_release.campaign.runtime.manifest", return_value={"version": "1.0.2", "images": images}):
             result = bind(final, source, artifact["id"], Path("/files"), root)
             self.assertEqual(result["launcher"], {"path": str(launcher), **images[str(launcher)]})
+            entries[str(SETUID_LAUNCHER.relative_to("/"))] = {}
+            images[str(SETUID_LAUNCHER)] = {"sha256": "sealed-setuid", "bytes": 64, "mode": 0o4755}
+            setuid_result = bind(final, source, artifact["id"], Path("/files"), root)
+            self.assertEqual(setuid_result["launcher"], {"path": str(SETUID_LAUNCHER), **images[str(SETUID_LAUNCHER)]})
             images.clear()
             with self.assertRaisesRegex(ValueError, "public application launcher"):
                 bind(final, source, artifact["id"], Path("/files"), root)
