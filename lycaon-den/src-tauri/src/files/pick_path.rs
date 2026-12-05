@@ -68,6 +68,79 @@ pub async fn pick_path(
     }))
 }
 
+#[derive(Deserialize)]
+pub struct PickMultiOptions {
+    pub title: String,
+    pub filter: Option<PickFilter>,
+}
+
+/// Multi-file open panel: returns an empty list on cancel, or one single-use
+/// read grant per selected regular file.
+#[tauri::command]
+pub async fn pick_paths(
+    window: tauri::WebviewWindow,
+    options: PickMultiOptions,
+) -> Result<Vec<PickedPath>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        select_paths(options, |title, filter| {
+            #[cfg(target_os = "linux")]
+            {
+                super::linux_path_picker::pick_many(&window, title, filter)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = window;
+                Ok(run_multi_picker(title, filter))
+            }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let mut out = Vec::with_capacity(picked.len());
+    for path in picked {
+        let grant = picked_file::mint(&path, GrantMode::Read)?;
+        out.push(PickedPath {
+            path: path.to_string_lossy().into_owned(),
+            grant: Some(grant),
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_multi_picker(title: String, filter: Option<PickFilter>) -> Vec<PathBuf> {
+    let dialog = rfd::FileDialog::new().set_title(&title);
+    match filter {
+        Some(f) => dialog.add_filter(&f.name, &f.extensions).pick_files(),
+        None => dialog.pick_files(),
+    }
+    .unwrap_or_default()
+}
+
+fn select_paths(
+    options: PickMultiOptions,
+    choose: impl FnOnce(String, Option<PickFilter>) -> Result<Vec<PathBuf>, String>,
+) -> Result<Vec<PathBuf>, String> {
+    let as_single = PickOptions {
+        title: options.title,
+        target: PickTarget::File {
+            filter: options.filter,
+        },
+    };
+    as_single.validate()?;
+    let PickTarget::File { filter } = as_single.target else {
+        unreachable!();
+    };
+    let paths = choose(as_single.title, filter)?;
+    for path in &paths {
+        if !valid_selection(path, Some(GrantMode::Read)) {
+            return Err("The selected location does not match the requested file access".into());
+        }
+    }
+    Ok(paths)
+}
+
 /// The picked path and the byte access that pick confers.
 #[cfg(not(target_os = "linux"))]
 fn run_picker(options: PickOptions) -> Option<PathBuf> {

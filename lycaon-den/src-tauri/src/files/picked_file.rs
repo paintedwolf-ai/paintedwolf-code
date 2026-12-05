@@ -233,6 +233,50 @@ pub(crate) fn save_bytes(grant: String, bytes: Vec<u8>) -> Result<(), String> {
     save_atomic(&dest, bytes.as_slice())
 }
 
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct PickedFileBytes {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Hard ceiling on a single redeemed read transfer to prevent unbounded memory allocation.
+const MAX_PICKED_READ_BYTES: usize = 64 * 1024 * 1024;
+
+/// Redeems an open-panel read grant and returns the selected regular file's exact bytes.
+#[tauri::command]
+pub(crate) fn read_picked_file(
+    grant: String,
+    max_bytes: usize,
+) -> Result<PickedFileBytes, String> {
+    use std::io::Read;
+    let source = redeem(&grant, GrantMode::Read)?;
+    let meta =
+        std::fs::metadata(&source).map_err(|e| format!("Could not read selected file: {e}"))?;
+    if !meta.is_file() {
+        return Err("The selected location is not a regular file".to_string());
+    }
+    let limit = max_bytes.min(MAX_PICKED_READ_BYTES) as u64;
+    if meta.len() > limit {
+        return Err(format!("Selected file exceeds the {limit} byte limit"));
+    }
+    let name = source
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| "The selected file has no valid name".to_string())?
+        .to_string();
+    let file =
+        std::fs::File::open(&source).map_err(|e| format!("Could not open selected file: {e}"))?;
+    let mut bytes = Vec::with_capacity(meta.len().min(limit) as usize);
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Could not read selected file: {e}"))?;
+    if (bytes.len() as u64) > limit {
+        return Err(format!("Selected file exceeds the {limit} byte limit"));
+    }
+    Ok(PickedFileBytes { name, bytes })
+}
+
 #[cfg(test)]
 mod command_tests {
     use super::*;
@@ -269,5 +313,35 @@ mod command_tests {
         save_bytes(grant, b"overwritten".to_vec())
             .expect_err("a read pick may not be written through");
         assert_eq!(fs::read(&target).expect("unchanged"), b"original".to_vec());
+    }
+
+    #[test]
+    fn a_read_grant_round_trips_once_enforces_limit_and_refuses_write_grant_or_dir() {
+        let dir = TempDir::new("app-state-read-picked");
+        let target = dir.join("brief.md");
+        fs::write(&target, b"hello portal attachment").expect("seed file");
+
+        read_picked_file("forged-read-grant".into(), 1024)
+            .expect_err("must refuse unminted grant");
+
+        let write_grant = mint(&target, GrantMode::Write).expect("mint write grant");
+        read_picked_file(write_grant, 1024)
+            .expect_err("a write grant may not be redeemed for read");
+
+        let read_grant = mint(&target, GrantMode::Read).expect("mint read grant");
+        let got = read_picked_file(read_grant.clone(), 1024).expect("read through grant");
+        assert_eq!(got.name, "brief.md");
+        assert_eq!(got.bytes, b"hello portal attachment");
+
+        // Single-use: replay must be refused.
+        read_picked_file(read_grant, 1024).expect_err("read grant is single-use");
+
+        // Size limit enforced.
+        let small_grant = mint(&target, GrantMode::Read).expect("mint read grant");
+        read_picked_file(small_grant, 4).expect_err("must enforce max_bytes limit");
+
+        // Directories refused even if somehow minted.
+        let dir_grant = mint(&dir, GrantMode::Read).expect("mint dir grant");
+        read_picked_file(dir_grant, 1024).expect_err("must refuse non-regular file");
     }
 }

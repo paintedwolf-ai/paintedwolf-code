@@ -1,4 +1,8 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import {
+  pickNativeAttachmentFiles,
+  shouldUseNativeFileAttachmentPicker,
+} from "../../platform/files/native-file-attachments.ts";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
 import { attachmentKindGlyph } from "../../chat/composer/composer-attachments.ts";
 import type { LaunchChip } from "../../home/launch/home-launch-model.ts";
@@ -188,7 +192,23 @@ export function LaunchConversation(props: Props) {
                         <DenButton
                           variant="secondary"
                           compact
-                          onClick={() => { replacing = chip.itemId; fileInput?.click(); }}
+                          onClick={() => {
+                            if (!shouldUseNativeFileAttachmentPicker()) {
+                              replacing = chip.itemId;
+                              fileInput?.click();
+                              return;
+                            }
+                            const itemId = chip.itemId;
+                            void pickNativeAttachmentFiles({
+                              title: "Choose file",
+                              multiple: false,
+                            })
+                              .then((files) => {
+                                const file = files?.[0];
+                                if (file) props.controller.replaceChip(props.launchId, itemId, file);
+                              })
+                              .catch(() => {});
+                          }}
                         >
                           Choose again
                         </DenButton>
