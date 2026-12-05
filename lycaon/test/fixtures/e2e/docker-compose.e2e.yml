@@ -94,9 +94,12 @@ services:
 
   sidecar:
     # Match the module's pinned toolchain on a Debian release whose C library
-    # satisfies the engine's Linux runtime floor (internal/platformfloor), or
-    # the preflight refuses to serve and every spec waits on "connecting".
-    image: golang:1.27.4-trixie
+    # satisfies the engine's Linux runtime floor (internal/platformfloor), plus
+    # the runtime libraries required by the managed headless browser.
+    image: paintedwolf-e2e-sidecar:go1.27.4-trixie-browser
+    build:
+      context: .
+      dockerfile: Dockerfile.sidecar
     network_mode: ${LYCAON_E2E_NETWORK_MODE:-}
     # Confinement creates user namespaces and mounts /proc inside each command sandbox.
     security_opt:
@@ -146,6 +149,9 @@ services:
       - type: bind
         source: ${LYCAON_E2E_GO_CACHE_DIR}/build
         target: /go-build-cache
+      - type: bind
+        source: ${LYCAON_E2E_GO_CACHE_DIR}/browser
+        target: /browser-cache
     environment:
       LYCAON_ADDR: ${LYCAON_E2E_LISTEN_HOST:-0.0.0.0}:${LYCAON_E2E_SIDECAR_LISTEN_PORT:-8787}
       LYCAON_BIND_ALL: "1"
@@ -171,6 +177,23 @@ services:
         set -eu
         # e2e-den.sh cross-builds this engine once for every shard.
         cp "${LYCAON_E2E_STATE_DIR}/container/lycaon" /tmp/lycaon
+        # Stage the pinned chrome-headless-shell binary once in the shared cache
+        # and capture browser ensure's exact selected path (ignoring stale cache entries).
+        browser_bin="$$(flock /browser-cache/.e2e-browser.lock sh -ec '
+          out="$$(LYCAON_DEV=1 /tmp/lycaon browser ensure --cache-dir /browser-cache)"
+          printf "%s\n" "$$out" >&2
+          bin="$${out##* path=}"
+          if [ "$$bin" = "$$out" ] || [ -z "$$bin" ] || [ ! -x "$$bin" ] || [ ! -f "$$(dirname "$$bin")/icudtl.dat" ]; then
+            echo "e2e-sidecar: invalid browser ensure output: $$out" >&2
+            exit 1
+          fi
+          printf "%s" "$$bin"
+        ')"
+        if [ -z "$$browser_bin" ] || [ ! -x "$$browser_bin" ]; then
+          echo "e2e-sidecar: failed to stage bundled browser" >&2
+          exit 1
+        fi
+        export LYCAON_BROWSER_BIN="$$browser_bin"
         # A crash restart kills the recorded sidecar and this loop serves again
         # on the same store. Restarting the container instead rebuilds its
         # network link, and Chromium aborts in-flight requests when the host's
