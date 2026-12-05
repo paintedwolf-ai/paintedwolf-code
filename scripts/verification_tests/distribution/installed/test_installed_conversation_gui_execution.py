@@ -140,3 +140,76 @@ class ProtectedGuiConversationTests(unittest.TestCase):
         with patch.object(conversation_gui, 'InstalledApp', return_value=_fake_app(health_status=503)), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}):
             self.assertEqual(conversation_gui.approvals_and_mcp_protected_gui({})[0], 'failed')
+
+    def test_select_discovered_model_via_ui_and_default_model_policy_negative_controls(self):
+        from contextlib import ExitStack
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from linux_release.installed_cases import profile_observer, ui_adapter
+        from linux_release.installed_cases.records import CaseUnavailable
+
+        # Test default_model_policy YAML parsing + secret non-leakage on malformed input
+        with ExitStack() as stack:
+            home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+            prof = home / '.config/paintedwolf'
+            prof.mkdir(parents=True, mode=0o700)
+            prof.parent.chmod(0o700)
+            app = SimpleNamespace(
+                binding={'install_root': '/owned', 'images': {'/owned/bin/pw': {'device': 1, 'inode': 2, 'bytes': 3}}},
+                observations={'engine_identity': {'pid': 123, 'start_time_ticks': 9}},
+                require_running=MagicMock(), require_engine=MagicMock(),
+            )
+            stack.enter_context(patch.object(Path, 'home', return_value=home))
+            stack.enter_context(patch.object(profile_observer, 'require_owned_guest'))
+            stack.enter_context(patch.object(profile_observer, 'engine_image', return_value=(1, 2, 3)))
+
+            self.assertIsNone(profile_observer.default_model_policy(app))
+            mp = prof / 'model-policy.yaml'
+            mp.write_text('coordinator:\n  provider_id: installed-ui-qualification\n  model: installed-qualification\n')
+            mp.chmod(0o600)
+            self.assertEqual(profile_observer.default_model_policy(app), {
+                'provider_id': 'installed-ui-qualification',
+                'model': 'installed-qualification',
+                'witness_source': 'profile_observer',
+            })
+
+            # Malformed YAML fails closed without leaking secret canary
+            canary = 'SECRET_POLICY_CANARY_42'
+            mp.write_text(f'coordinator: [unterminated {canary}\n')
+            with self.assertRaises(ValueError) as ctx:
+                profile_observer.default_model_policy(app)
+            self.assertNotIn(canary, str(ctx.exception))
+
+            # Non-mapping root fails closed
+            mp.write_text('- bad-list-root\n')
+            with self.assertRaises(ValueError):
+                profile_observer.default_model_policy(app)
+
+        # select_discovered_model_via_ui happy path
+        combo, option = MagicMock(), MagicMock()
+        combo.queryAction.return_value.doAction.return_value = True
+        option.queryAction.return_value.doAction.return_value = True
+        ui = MagicMock()
+        ui.__enter__.return_value = ui
+        ui.api.ROLE_COMBO_BOX, ui.api.ROLE_TOGGLE_BUTTON = 'combo', 'toggle'
+        ui.find.side_effect = [combo, option]
+        ui.click.side_effect = [CaseUnavailable('already on overview'), None]
+        pol = {'provider_id': 'p1', 'model': 'installed-qualification', 'witness_source': 'profile_observer'}
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui), \
+                patch.object(ui_adapter, 'default_model_policy', side_effect=[None, pol]), \
+                patch.object(ui_adapter.time, 'sleep'):
+            res = ui_adapter.select_discovered_model_via_ui(MagicMock(), 'Installed UI', 'installed-qualification', 'p1')
+        self.assertTrue(res['default_selection_observed'])
+        self.assertEqual(res['model_policy'], pol)
+
+        # Negative control: broken app does not persist model-policy.yaml -> raises ValueError
+        ui2 = MagicMock()
+        ui2.__enter__.return_value = ui2
+        ui2.api.ROLE_COMBO_BOX, ui2.api.ROLE_TOGGLE_BUTTON = 'combo', 'toggle'
+        ui2.find.side_effect = [combo, option]
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui2), \
+                patch.object(ui_adapter, 'default_model_policy', return_value=None), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 20.0]):
+            with self.assertRaises(ValueError):
+                ui_adapter.select_discovered_model_via_ui(MagicMock(), 'Installed UI', 'installed-qualification', 'p1')

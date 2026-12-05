@@ -14,6 +14,7 @@ import uuid
 from .desktop_ui import DesktopUI
 from .process import run
 from .profile_observer import (
+    default_model_policy,
     invocations,
     project_for_owned_root,
     provider_for_endpoint,
@@ -86,6 +87,33 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
     raise ValueError('normal provider form did not persist the selected keyless provider')
 
 
+def select_discovered_model_via_ui(app, label: str, model: str, provider_id: str, timeout: float = 15.0) -> dict:
+    """Select a discovered model as the Default model via AT-SPI and verify model-policy.yaml."""
+    item_label = f'{label} — {model}'
+    with DesktopUI(app) as ui:
+        try:
+            ui.click('AI providers')
+        except CaseUnavailable:
+            pass
+        combo = ui.find(ui.api.ROLE_COMBO_BOX, 'Default model')
+        if combo.queryAction().doAction(0) is not True:
+            raise ValueError('Default model combo box refused its open action')
+        option = ui.find(ui.api.ROLE_TOGGLE_BUTTON, item_label)
+        if option.queryAction().doAction(0) is not True:
+            raise ValueError('discovered model option refused its select action')
+        try:
+            ui.click('Close settings')
+        except CaseUnavailable:
+            pass
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        policy = default_model_policy(app)
+        if policy is not None and policy['provider_id'] == provider_id and policy['model'] == model:
+            return {'default_selection_observed': True, 'model_policy': policy, 'via': 'atspi_ui'}
+        time.sleep(0.1)
+    raise ValueError('selected default model did not persist in model-policy.yaml')
+
+
 def remove_provider_via_ui(app, label: str) -> bool:
     """Remove a fixture provider through ordinary AT-SPI UI controls if present."""
     with DesktopUI(app) as ui:
@@ -147,7 +175,11 @@ class GuiToolTurn:
         names = [call.get('name') for call in self.provider.calls]
         task = 'Run the installed qualification fixture using these tools: ' + ', '.join(names) + '.'
         with DesktopUI(self.app) as ui:
-            for field_name in ('Message', 'Ask anything', 'Chat input'):
+            try:
+                ui.click('Got it')
+            except CaseUnavailable:
+                pass
+            for field_name in ('What would you like to work on?', 'Message', 'Ask anything', 'Chat input'):
                 try:
                     ui.fill(ui.api.ROLE_ENTRY, field_name, task)
                     break
