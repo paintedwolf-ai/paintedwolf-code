@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -416,5 +419,95 @@ func TestCaptureLLMStreamAbandonedMidStreamMarksPromptCacheFailed(t *testing.T) 
 	testutil.FailErr(t, "decode cache observation", json.Unmarshal(data[:len(data)-1], &obs))
 	if obs.Comparison != "request_failed" {
 		t.Fatalf("abandoned stream was not marked request_failed: %+v", obs)
+	}
+}
+
+func TestLLMCaptureRecordsBoundedRouteAndArgDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "llm-requests.jsonl")
+	t.Setenv("LYCAON_LLM_DEBUG", "1")
+	t.Setenv("LYCAON_LLM_DEBUG_FILE", path)
+	observability.CloseLLMDebug()
+	t.Cleanup(observability.CloseLLMDebug)
+
+	commandTool := tools.ToolMeta{
+		Name: "command",
+		ArgsSchema: map[string]any{
+			"type":     "object",
+			"required": []string{"command"},
+		},
+	}
+	zeroArgTool := tools.ToolMeta{
+		Name: "status",
+		ArgsSchema: map[string]any{
+			"type": "object",
+		},
+	}
+
+	// Interrupted stream still captures generation_id and route_provider.
+	ch, err := captureLLMStream(context.Background(), "openrouter-1", providerprofile.Openrouter(), modelcall.CompletionRequest{
+		Model: "qwen/qwen4-35b-a3b",
+		Tools: []tools.ToolMeta{commandTool},
+	}, func() (<-chan modelcall.StreamChunk, error) {
+		out := make(chan modelcall.StreamChunk, 2)
+		out <- modelcall.StreamChunk{Content: "partial", RouteProvider: "Morph", GenerationID: "gen-int-1"}
+		out <- modelcall.StreamChunk{RouteProvider: "Morph", GenerationID: "gen-int-1", Err: errors.New("stream interrupted"), Done: true}
+		close(out)
+		return out, nil
+	})
+	testutil.FailErr(t, "captureLLMStream", err)
+	for range ch {
+	}
+
+	// Complete with one invalid empty command and one legitimate zero-arg tool, no route metadata.
+	emptyCmd := api.ToolCall{ID: "call-empty", Name: "command", Args: map[string]any{}}
+	validZero := api.ToolCall{ID: "call-zero", Name: "status", Args: map[string]any{}}
+	_, err = captureLLMComplete("local-1", providerprofile.Profile{}, modelcall.CompletionRequest{
+		Model: "local-model",
+		Tools: []tools.ToolMeta{commandTool, zeroArgTool},
+	}, func() (*modelcall.Completion, error) {
+		return &modelcall.Completion{
+			ToolCalls: []api.ToolCall{emptyCmd, validZero},
+			ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
+				emptyCmd.ID:  {RawBytes: 2, ParseOutcome: "empty_object"},
+				validZero.ID: {RawBytes: 2, ParseOutcome: "empty_object"},
+			},
+		}, nil
+	})
+	testutil.FailErr(t, "captureLLMComplete", err)
+	observability.CloseLLMDebug()
+
+	raw, err := os.ReadFile(path)
+	testutil.FailErr(t, "read capture", err)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("got %d lines, want 2: %s", len(lines), string(raw))
+	}
+
+	var first map[string]any
+	testutil.FailErr(t, "unmarshal line 0", json.Unmarshal([]byte(lines[0]), &first))
+	if first["route_provider"] != "Morph" || first["generation_id"] != "gen-int-1" {
+		t.Fatalf("line 0 route=(%v,%v), want (Morph,gen-int-1)", first["route_provider"], first["generation_id"])
+	}
+
+	var second struct {
+		RouteProvider string                              `json:"route_provider"`
+		GenerationID  string                              `json:"generation_id"`
+		Completion    *observability.LLMCompletionCapture `json:"completion"`
+	}
+	testutil.FailErr(t, "unmarshal line 1", json.Unmarshal([]byte(lines[1]), &second))
+	if second.RouteProvider != "" || second.GenerationID != "" {
+		t.Fatalf("non-openrouter row unexpectedly set route metadata: %+v", second)
+	}
+	if second.Completion == nil || len(second.Completion.ToolCalls) != 2 {
+		t.Fatalf("unexpected completion tool calls: %+v", second.Completion)
+	}
+	cmdDiag := second.Completion.ToolCalls[0]
+	if cmdDiag.RawArgsBytes == nil || *cmdDiag.RawArgsBytes != 2 || cmdDiag.ArgsParseOutcome != "empty_object" || cmdDiag.RequiredFieldsPresent == nil || *cmdDiag.RequiredFieldsPresent {
+		t.Fatalf("expected diagnostic fields on missing-required command call, got %+v", cmdDiag)
+	}
+	zeroDiag := second.Completion.ToolCalls[1]
+	if zeroDiag.RawArgsBytes != nil || zeroDiag.ArgsParseOutcome != "" || zeroDiag.RequiredFieldsPresent != nil {
+		t.Fatalf("expected no diagnostic fields on legitimate zero-arg tool, got %+v", zeroDiag)
 	}
 }

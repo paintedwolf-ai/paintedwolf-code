@@ -227,6 +227,31 @@ func runCoordinatorInjectRenders(
 			}
 		}
 
+		// blueprint inject (with and without frontmatter).
+		if firstOfReader[idx] {
+			bpViews := []*inject.BlueprintView{
+				{Path: "docs/blueprints/release.md"},
+				{
+					Path: "docs/blueprints/release.md",
+					Frontmatter: []inject.BlueprintField{
+						{Key: "status", Value: "active"},
+						{Key: "owner", Value: "platform"},
+					},
+				},
+			}
+			for _, bv := range bpViews {
+				bpBlock, err := inject.RenderBlueprintInject(ctx, injRenderer, "sess-bp", bv)
+				if err != nil {
+					return err
+				}
+				if bpBlock != "" {
+					sum.InjectAndGuidanceCount++
+					viols := checkClaimsOnce(s, "inject/blueprint ("+cr.state.ID+")", bpBlock, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+					sum.Violations = append(sum.Violations, viols...)
+				}
+			}
+		}
+
 		// board-orientation, source-changes, implement-spawn and transition,
 		// once per distinct reader.
 		if firstOfReader[idx] {
@@ -268,8 +293,8 @@ func renderRemainingCoordInjectsForRep(
 				Repo:    api.RepoBrief{Languages: []string{"Go"}, FileCount: 42, Layout: api.RepoLayout{Files: []string{"cmd/main.go"}}},
 				Workers: &api.BoardWorkersSlice{"workers": namedWorkers},
 				OrientationRoots: []api.BoardOrientationRoot{
-					{Label: "primary", IsPrimary: true, Brief: api.RepoBrief{Languages: []string{"Go"}, FileCount: 20, Layout: api.RepoLayout{Files: []string{"cmd/main.go"}}}, Truncated: true},
-					{Label: "secondary", Brief: api.RepoBrief{Languages: []string{"Markdown"}, FileCount: 5, Layout: api.RepoLayout{Files: []string{"README.md"}}}, Truncated: false},
+					{Label: "primary", Variable: "primary", IsPrimary: true, Brief: api.RepoBrief{Languages: []string{"Go"}, FileCount: 20, Layout: api.RepoLayout{Files: []string{"cmd/main.go"}}}, Truncated: true},
+					{Label: "Secondary", Variable: "secondary", Brief: api.RepoBrief{Languages: []string{"Markdown"}, FileCount: 5, Layout: api.RepoLayout{Files: []string{"README.md"}}}, Truncated: false},
 					{Label: "third", Brief: api.RepoBrief{Languages: []string{"YAML"}, FileCount: 2}},
 				},
 			},

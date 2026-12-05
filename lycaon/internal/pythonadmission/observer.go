@@ -203,7 +203,7 @@ func (o *AdmissionObserver) Admit(ctx context.Context, op pythonruntime.ReachedO
 		}
 		dec := DecisionForCondition(cond, op.OperationID, pol.Reason, o.clock.Now())
 		if dec.Kind == pythonruntime.DecisionStop {
-			o.latchStop(dec.Stop)
+			o.latchOperationStop(op, dec.Stop)
 		}
 		o.recordAdmission(op, authTarget, dec)
 		return dec, nil
@@ -321,8 +321,17 @@ func (o *AdmissionObserver) triggerConditionStop(op pythonruntime.ReachedOperati
 			},
 		}
 	}
-	o.latchStop(dec.Stop)
+	o.latchOperationStop(op, dec.Stop)
 	return dec
+}
+
+func (o *AdmissionObserver) latchOperationStop(op pythonruntime.ReachedOperation, stop *pythonruntime.TerminalStop) {
+	if op.Family == pythonruntime.EffectHTTP && stop != nil {
+		copied := *stop
+		copied.Reason = pythonruntime.HTTPRequestReason(op.HTTPDestination, copied.Reason)
+		stop = &copied
+	}
+	o.latchStop(stop)
 }
 
 func (o *AdmissionObserver) latchStop(stop *pythonruntime.TerminalStop) {

@@ -41,7 +41,7 @@ type MergeScope int
 const (
 	// MergeStageOK forwards a completed stage's feedback and confinement.
 	MergeStageOK MergeScope = iota
-	// MergeStageFailed forwards only what a failed stage already did.
+	// MergeStageFailed forwards completed effects and published Python reference places.
 	MergeStageFailed
 	// MergeProgram forwards a program's whole outcome to its call.
 	MergeProgram
@@ -93,13 +93,15 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 			o.Facts = o.Facts.WithFeedback(item.Code, item.Details, item.Subject)
 		}
 		o.Facts.Confine = o.Facts.Confine.Merge(child.Facts.Confine)
+		fallthrough // Both outcomes retain the published reference places.
+	case MergeStageFailed:
+		o.Facts = o.Facts.WithPythonReferencePlaces(child.Facts.PythonUnresolvedPlaces...)
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
 		o.CommandStarted = o.CommandStarted || child.CommandStarted
 		if child.CommandDeliveryReject != nil {
 			o.CommandDeliveryReject = child.CommandDeliveryReject
 		}
-	case MergeStageFailed:
 	}
 }
 

@@ -45,7 +45,7 @@ func TestManagedSecretResponsesKeepTheMetadataContract(t *testing.T) {
 	}
 	expected := wire.ManagedSecret{
 		Reference: created.Reference, CreatedAt: created.CreatedAt, Name: "Registry",
-		Purpose: "test fixture", Scope: "project", Origin: "settings_entered",
+		Variable: "REGISTRY", Purpose: "test fixture", Scope: "project", Origin: "settings_entered",
 		Custody: "person", State: "active", Version: 1,
 	}
 	if !reflect.DeepEqual(created, expected) {

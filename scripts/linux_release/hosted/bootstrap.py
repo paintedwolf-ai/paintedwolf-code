@@ -91,6 +91,19 @@ def captured_child(arguments, checkout, root):
             stream.close()
 
 
+def failure_detail(account, result: int) -> str:
+    detail = f'exit {result}'
+    report_path = Path(account.pw_dir) / 'native-bootstrap/bootstrap.json'
+    try:
+        report = read(report_path)
+    except (OSError, ValueError):
+        return detail
+    error = report.get('installation', {}).get('observations', {}).get('error')
+    if isinstance(error, str) and error.strip():
+        return f'{detail}: {error.strip()[:240]}'
+    return detail
+
+
 def supervise(root, selected, account):
     if os.getuid() != 0 or os.geteuid() != 0:
         raise ValueError('bootstrap supervisor requires administrator identity')
@@ -115,7 +128,7 @@ def supervise(root, selected, account):
         'observer_uid': os.getuid(), 'observer_euid': os.geteuid()}
     fresh(journal, json.dumps(value, sort_keys=True) + '\n', 0o444)
     if result != 0:
-        raise ValueError('actual package bootstrap did not complete successfully')
+        raise ValueError(f'actual package bootstrap did not complete successfully ({failure_detail(account, result)})')
     return value
 
 

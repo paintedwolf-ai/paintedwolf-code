@@ -37,6 +37,7 @@ type Service struct {
 	ignoredCredentialCandidate func(context.Context, string, string) bool
 	credentialSlots            func(context.Context, *api.Session) *secretmint.Inspector
 	socketResources            func(ctx context.Context, projectID string, paths []string) []string
+	scratchAvailable           func(ctx context.Context, sess *api.Session) bool
 	credentialDecisions        credentialDecisions
 	authorship                 touchedpaths.AuthoredSource
 	candidateReader            candidateReader
@@ -59,6 +60,13 @@ func (m *Service) SetSocketResources(source func(ctx context.Context, projectID 
 	}
 }
 
+// SetScratchAvailable reports whether a session has a scratch folder available.
+func (m *Service) SetScratchAvailable(fn func(ctx context.Context, sess *api.Session) bool) {
+	if m != nil {
+		m.scratchAvailable = fn
+	}
+}
+
 func New(profiles Profiles) *Service { return &Service{profiles: profiles} }
 func (m *Service) FillSessionFacts(ctx context.Context, gc *oar.GuardContext, sess *api.Session, tool string, args map[string]any) {
 	if gc == nil {
@@ -76,6 +84,9 @@ func (m *Service) FillSessionFacts(ctx context.Context, gc *oar.GuardContext, se
 			if gc.Session.Surface == "" && m.surface != nil && sess.ID != "" {
 				gc.Session.Surface = m.surface.PromptTurnSurfaceID(sess.ID)
 			}
+		}
+		if m.scratchAvailable != nil {
+			gc.Session.ScratchAvailable = m.scratchAvailable(ctx, sess)
 		}
 		gc.RegisterProvider("profile", func(gc *oar.GuardContext) error {
 			profile, err := m.profiles.PromptToolProfile(ctx, sess)

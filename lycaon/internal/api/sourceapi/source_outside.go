@@ -80,6 +80,9 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 			continue
 		}
 		dto := chatLocationDTO(p, location)
+		if s.Views.Workspace.isProgramTempPath(ctx, dto.Path) {
+			continue
+		}
 		scratch := s.Views.Workspace.labelScratch(ctx, chatID, &dto)
 		if !scratch && s.LocationAccess != nil && dto.Available {
 			dto.Access = s.LocationAccess(chatID, p.ID, dto.Path, location.Kind == sourceledger.ChatLocationFile)
@@ -96,6 +99,15 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 		out.roots = append(out.roots, root)
 	}
 	return out, nil
+}
+
+// isProgramTempPath reports whether abs is a session's program temp dir or inside it.
+func (s *Workspace) isProgramTempPath(ctx context.Context, abs string) bool {
+	if s == nil {
+		return false
+	}
+	folder, _, ok := s.ScratchFolders.OwnerForPath(ctx, abs)
+	return ok && confine.PathAtOrUnder(abs, enginepaths.ProgramTempUnder(folder))
 }
 
 // labelScratch names a chat's own scratch location "@scratch" and a worker's

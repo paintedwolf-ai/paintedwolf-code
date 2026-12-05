@@ -35,3 +35,26 @@ func SyntacticLoopback(host string) bool {
 	}
 	return LoopbackLiteral(host)
 }
+
+// LocalTargetHost reports whether host names a local destination that reaches
+// loopback listeners, including RFC 6761 *.localhost subdomains and unspecified
+// wildcard address literals (0.0.0.0, ::, ::ffff:0.0.0.0) in addition to
+// SyntacticLoopback.
+func LocalTargetHost(host string) bool {
+	if SyntacticLoopback(host) {
+		return true
+	}
+	folded := strings.TrimRight(foldHostSpelling(host), ".")
+	if folded == "" {
+		return false
+	}
+	if folded == loopbackName || strings.HasSuffix(folded, "."+loopbackName) {
+		return true
+	}
+	addr, err := netip.ParseAddr(folded)
+	if err != nil {
+		return false
+	}
+	unmapped := addr.Unmap()
+	return unmapped.IsLoopback() || unmapped.IsUnspecified()
+}

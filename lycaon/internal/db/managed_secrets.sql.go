@@ -14,8 +14,8 @@ const createManagedSecret = `-- name: CreateManagedSecret :exec
 
 INSERT INTO managed_secrets (
     id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
-    purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, variable
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateManagedSecretParams struct {
@@ -33,6 +33,7 @@ type CreateManagedSecretParams struct {
 	OperationID        string         `json:"operation_id"`
 	CreatedAt          string         `json:"created_at"`
 	AgentUseEndsAt     sql.NullString `json:"agent_use_ends_at"`
+	Variable           string         `json:"variable"`
 }
 
 // Managed-secret metadata. Values live only in the credential store.
@@ -52,6 +53,7 @@ func (q *Queries) CreateManagedSecret(ctx context.Context, arg CreateManagedSecr
 		arg.OperationID,
 		arg.CreatedAt,
 		arg.AgentUseEndsAt,
+		arg.Variable,
 	)
 	return err
 }
@@ -251,7 +253,7 @@ func (q *Queries) GetCurrentManagedSecretVersion(ctx context.Context, secretID s
 const getManagedSecret = `-- name: GetManagedSecret :one
 SELECT id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
        purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, revoked_at,
-       revoked_by, revoked_by_person_id
+       revoked_by, revoked_by_person_id, variable
 FROM managed_secrets
 WHERE id = ?
 `
@@ -277,6 +279,7 @@ func (q *Queries) GetManagedSecret(ctx context.Context, id string) (ManagedSecre
 		&i.RevokedAt,
 		&i.RevokedBy,
 		&i.RevokedByPersonID,
+		&i.Variable,
 	)
 	return i, err
 }
@@ -284,7 +287,7 @@ func (q *Queries) GetManagedSecret(ctx context.Context, id string) (ManagedSecre
 const getManagedSecretByOperation = `-- name: GetManagedSecretByOperation :one
 SELECT id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
        purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, revoked_at,
-       revoked_by, revoked_by_person_id
+       revoked_by, revoked_by_person_id, variable
 FROM managed_secrets
 WHERE project_id = ?1
   AND created_by_session_id = ?2
@@ -318,6 +321,7 @@ func (q *Queries) GetManagedSecretByOperation(ctx context.Context, arg GetManage
 		&i.RevokedAt,
 		&i.RevokedBy,
 		&i.RevokedByPersonID,
+		&i.Variable,
 	)
 	return i, err
 }
@@ -377,7 +381,7 @@ func (q *Queries) GetManagedSecretUsage(ctx context.Context, secretID string) (G
 const getSessionlessManagedSecretByOperation = `-- name: GetSessionlessManagedSecretByOperation :one
 SELECT id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
        purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, revoked_at,
-       revoked_by, revoked_by_person_id
+       revoked_by, revoked_by_person_id, variable
 FROM managed_secrets
 WHERE project_id = ?1
   AND created_by_session_id IS NULL
@@ -411,6 +415,7 @@ func (q *Queries) GetSessionlessManagedSecretByOperation(ctx context.Context, ar
 		&i.RevokedAt,
 		&i.RevokedBy,
 		&i.RevokedByPersonID,
+		&i.Variable,
 	)
 	return i, err
 }
@@ -444,6 +449,48 @@ func (q *Queries) InsertCredentialAuthoredValue(ctx context.Context, arg InsertC
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listChatScopeSecretVariables = `-- name: ListChatScopeSecretVariables :many
+SELECT variable, name
+FROM managed_secrets
+WHERE project_id = ?1
+  AND scope = 'chat'
+  AND chat_session_id = ?2
+  AND variable <> ''
+`
+
+type ListChatScopeSecretVariablesParams struct {
+	ProjectID     string         `json:"project_id"`
+	ChatSessionID sql.NullString `json:"chat_session_id"`
+}
+
+type ListChatScopeSecretVariablesRow struct {
+	Variable string `json:"variable"`
+	Name     string `json:"name"`
+}
+
+func (q *Queries) ListChatScopeSecretVariables(ctx context.Context, arg ListChatScopeSecretVariablesParams) ([]ListChatScopeSecretVariablesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatScopeSecretVariables, arg.ProjectID, arg.ChatSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChatScopeSecretVariablesRow
+	for rows.Next() {
+		var i ListChatScopeSecretVariablesRow
+		if err := rows.Scan(&i.Variable, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listCredentialAuthoredValues = `-- name: ListCredentialAuthoredValues :many
@@ -771,7 +818,7 @@ func (q *Queries) ListProjectManagedSecretVersions(ctx context.Context, projectI
 const listProjectManagedSecrets = `-- name: ListProjectManagedSecrets :many
 SELECT id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
        purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, revoked_at,
-       revoked_by, revoked_by_person_id
+       revoked_by, revoked_by_person_id, variable
 FROM managed_secrets
 WHERE project_id = ?
 ORDER BY created_at DESC, id DESC
@@ -804,7 +851,44 @@ func (q *Queries) ListProjectManagedSecrets(ctx context.Context, projectID strin
 			&i.RevokedAt,
 			&i.RevokedBy,
 			&i.RevokedByPersonID,
+			&i.Variable,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectScopeSecretVariables = `-- name: ListProjectScopeSecretVariables :many
+SELECT variable, name
+FROM managed_secrets
+WHERE project_id = ?1
+  AND scope = 'project'
+  AND variable <> ''
+`
+
+type ListProjectScopeSecretVariablesRow struct {
+	Variable string `json:"variable"`
+	Name     string `json:"name"`
+}
+
+func (q *Queries) ListProjectScopeSecretVariables(ctx context.Context, projectID string) ([]ListProjectScopeSecretVariablesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectScopeSecretVariables, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectScopeSecretVariablesRow
+	for rows.Next() {
+		var i ListProjectScopeSecretVariablesRow
+		if err := rows.Scan(&i.Variable, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -821,7 +905,7 @@ func (q *Queries) ListProjectManagedSecrets(ctx context.Context, projectID strin
 const listVisibleManagedSecrets = `-- name: ListVisibleManagedSecrets :many
 SELECT id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
        purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, revoked_at,
-       revoked_by, revoked_by_person_id
+       revoked_by, revoked_by_person_id, variable
 FROM managed_secrets
 WHERE project_id = ?1
   AND (scope = 'project' OR chat_session_id = ?2)
@@ -860,6 +944,7 @@ func (q *Queries) ListVisibleManagedSecrets(ctx context.Context, arg ListVisible
 			&i.RevokedAt,
 			&i.RevokedBy,
 			&i.RevokedByPersonID,
+			&i.Variable,
 		); err != nil {
 			return nil, err
 		}

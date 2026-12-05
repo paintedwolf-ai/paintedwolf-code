@@ -208,6 +208,17 @@ class PlatformAndLiveTestLaws(unittest.TestCase):
             if job.secrets():
                 self.assertEqual(job.environment, "release-rehearsal", job.name)
                 self.assertTrue(all(secret.startswith("RELEASE_TEST_") for secret in job.secrets()), job.name)
+                write = next(index for index, step in enumerate(job.steps)
+                             if any("scripts/release_storage/rehearsal.py" in argv and "--write-config" in argv
+                                    for argv in step.commands()))
+                run_task = next(index for index, step in enumerate(job.steps)
+                                if any("./task" in argv for argv in step.commands()))
+                cleanup = next(index for index, step in enumerate(job.steps)
+                               if index > run_task and any(argv[:2] == ["rm", "-f"]
+                               and any(arg.endswith("/.config/paintedwolf/release-rehearsal.json") for arg in argv[2:])
+                               for argv in step.commands()))
+                self.assertLess(write, run_task, job.name)
+                self.assertTrue(truthy(evaluate(job.steps[cleanup].condition, {}, "failure")), job.name)
         for other in ("release", "release-halt", "nightly", "ci", "qualification"):
             spec = workflow(other)
             self.assertFalse(any(secret.startswith("RELEASE_TEST_") for job in spec.jobs.values()

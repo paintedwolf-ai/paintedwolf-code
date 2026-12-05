@@ -72,6 +72,7 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 		LoadedTools:      sortedLoadedSet(e.loadedTools(sess)),
 		ExecutionMode:    transition.ExecutionMode,
 		VerifyCommand:    strings.TrimSpace(implState.VerifyCommand),
+		CustomTemplates:  hasCustomStandingTemplates(pe),
 	}.withReader(reader)
 	stableKey, err := in.cacheKey()
 	if err != nil {

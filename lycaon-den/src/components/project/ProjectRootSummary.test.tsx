@@ -1,5 +1,9 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { invalidateWorkspace } from "../../files/source/workspace-invalidation.ts";
+import {
+  recordWorkspaceRootCheckouts,
+  resetWorkspaceRootCheckoutsForTests,
+} from "../../files/source/files-checkout-scope.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { gitStatusReads } from "../../test/git-status-fixture.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -659,5 +663,53 @@ it("cancels pending summary polling on disposal", async () => {
     expect(client.listGitRepos).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it("reads worktree git status when the root is bound to a checkout worktree", async () => {
+  try {
+    const worktreeRoot: ProjectRoot = { ...ROOT, path: "/work/painted-wolf/.worktrees/wt-1" };
+    recordWorkspaceRootCheckouts("p1", [{
+      id: "r1",
+      path: worktreeRoot.path,
+      branch_id: "wt:wt-1",
+      repo_id: "repo-1",
+      worktree_id: "wt-1",
+      watch: { state: "live", recursive: true, unwatched_directories: 0 },
+    }]);
+    const client = summaryClient(worktreeRoot);
+    client.getGitStatus = vi.fn(async () => ({
+      available: true,
+      repo_id: "repo-1",
+      worktree_id: "wt-1",
+      root_ids: ["r1"],
+      revision: 1,
+      refreshing: false,
+      branch: "chore/worktree-refresh",
+      head_short: "abcdef12",
+      upstream: "",
+      ahead: 0,
+      behind: 0,
+      dirty: false,
+      staged_count: 0,
+      unstaged_count: 0,
+      changed_count: 0,
+    }));
+    render(() => (
+      <ProjectRootSummary
+        projectId="p1"
+        root={worktreeRoot}
+        roots={[worktreeRoot]}
+        client={client}
+        onOpenFile={vi.fn()}
+        onOpenChanges={vi.fn()}
+      />
+    ));
+    await waitFor(() =>
+      expect(screen.getByTestId("files-root-summary-branch").textContent).toContain("chore/worktree-refresh"),
+    );
+    expect(client.getGitStatus).toHaveBeenCalledWith("p1", "repo-1", undefined, "wt-1");
+  } finally {
+    resetWorkspaceRootCheckoutsForTests();
   }
 });

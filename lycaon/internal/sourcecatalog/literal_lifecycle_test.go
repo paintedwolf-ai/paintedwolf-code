@@ -315,6 +315,21 @@ func TestContentPreparationDefersWhileInitialDiscoveryIsIncomplete(t *testing.T)
 		},
 	}
 
+	// Wait for readyIndex's background discovery goroutine to finish its final
+	// teardown (core.building = false; close(core.done)) before mutating store
+	// fields to simulate an active partial discovery pass; otherwise the
+	// exiting goroutine can clear building = false mid-test.
+	for {
+		reader.store.mu.Lock()
+		building := reader.store.building
+		done := reader.store.done
+		reader.store.mu.Unlock()
+		if !building || done == nil {
+			break
+		}
+		<-done
+	}
+
 	// Simulate an active initial discovery pass whose latest published generation is partial.
 	partialReader := *reader
 	partialReader.Status.Complete = false

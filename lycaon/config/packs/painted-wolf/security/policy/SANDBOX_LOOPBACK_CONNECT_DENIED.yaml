@@ -3,17 +3,47 @@ id: SANDBOX_LOOPBACK_CONNECT_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code, paintedwolf.user_guidance]
+requires_facts: [paintedwolf.python_http_request, paintedwolf.rejection_code, paintedwolf.user_guidance]
 when: paintedwolf.rejection_code == "SANDBOX_LOOPBACK_CONNECT_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox_loopback_connect
 message: local service connection authority declined
-what: '{{ tool }} was not granted the requested connection to the local service.'
+what: >-
+  {% if paintedwolf.python_http_request %}The requests call lacks authority to connect to the requested loopback port.{% else %}{{ tool }} was not granted the requested connection to the local service.{% endif %}
 cause: The person declined this connection to the local service.
 why: Retrying loopback_connect loops on the same refusal.
-fix: '{% if paintedwolf.user_guidance %}User direction: {{ paintedwolf.user_guidance }}. Follow that direction before requesting approval for a corrected action.{% else %}Continue without that local service and report unmet verification. Wait for new user direction before requesting approval again.{% endif %}'
+fix: >-
+  {% if paintedwolf.python_http_request %}Respect the declined connection. Report the blocked requests call and follow fresh user direction before seeking access again.{% else %}{% if paintedwolf.user_guidance %}User direction: {{ paintedwolf.user_guidance }}. Follow that direction before requesting approval for a corrected action.{% else %}Continue without that local service and report unmet verification. Wait for new user direction before requesting approval again.{% endif %}{% endif %}
 instead: Respect this rejection; fresh user direction permits a new approval request
 x-paintedwolf-scenarios:
   - id: default
     vars: {}
+  - id: python_request
+    vars:
+      tool: python
+      python_guest: true
+      python_http_request: true
+      port: '8443'
+    expect_contains: ["Respect the declined connection. Report the blocked requests call and follow fresh user direction before seeking access again."]
+  - id: pytest_request
+    vars:
+      tool: command
+      python_guest: true
+      python_http_request: true
+      port: '8443'
+    expect_contains: ["Respect the declined connection. Report the blocked requests call and follow fresh user direction before seeking access again."]
+  - id: python_non_request
+    vars:
+      tool: python
+      python_guest: true
+      python_http_request: false
+    expect_contains: ["was not granted the requested connection to the local service."]
+  - id: native_with_variables
+    vars:
+      profile: implement
+      tool: http_request
+      python_guest: false
+      python_http_request: false
+      secret_variable: API_KEY
+      secret_variables: [DB_PASS]

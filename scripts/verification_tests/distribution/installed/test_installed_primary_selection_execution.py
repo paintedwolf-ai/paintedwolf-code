@@ -1,0 +1,261 @@
+"""Unit and negative-control tests for clipboard/primary-selection installed driver."""
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from linux_release.installed_cases import desktop, desktop_primary_selection as dps
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
+
+BINDING = {
+    "source_commit": "0" * 40,
+    "artifact": {"id": "deb-1.1.0-rc1-amd64", "kind": "deb", "arch": "x86_64", "version": "1.1.0-rc1"},
+}
+
+
+class _FakeApp:
+    def __init__(self, *, health_status: int = 200, capture_complete: bool = True, output_limit: bool = False):
+        self.health_status = health_status
+        self.process = SimpleNamespace(pid=4200, poll=lambda: None)
+        self.observations = {
+            "session": {"display": ":99", "xdg_runtime_dir": "/run/user/1000"},
+            "capture_complete": capture_complete,
+            "output_limit": output_limit,
+        }
+        self.stopped = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def request(self, method: str, path: str) -> dict:
+        if method == "GET" and path == "/health":
+            return {"status": self.health_status}
+        raise AssertionError(f"unexpected request {method} {path}")
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def streams(self) -> dict[str, bytes]:
+        return {"stdout": b"", "stderr": b""}
+
+
+class _FakeComposer:
+    def __init__(self, *, name: str = "Describe your idea", role: int = 10, focus_ok: bool = True, width: int = 400, text_fn=None):
+        self.name = name
+        self._role = role
+        self._focus_ok = focus_ok
+        self._width = width
+        self._text_fn = text_fn or (lambda: "")
+
+    def getRole(self) -> int:
+        return self._role
+
+    def getState(self):
+        return SimpleNamespace(contains=lambda s: s == 99)
+
+    def queryComponent(self):
+        return SimpleNamespace(
+            grabFocus=lambda: self._focus_ok,
+            getExtents=lambda coord: SimpleNamespace(x=100, y=500, width=self._width, height=40),
+        )
+
+    def queryText(self):
+        fn = self._text_fn
+
+        class _Txt:
+            @property
+            def characterCount(self) -> int:
+                return len(fn())
+
+            def getText(self, start: int, end: int) -> str:
+                return fn()[start:end]
+
+        return _Txt()
+
+
+class _FakeDesktopUI:
+    def __init__(self, app, nodes):
+        self.app = app
+        self.nodes = list(nodes)
+        self.api = SimpleNamespace(
+            ROLE_ENTRY=10,
+            ROLE_TEXT=11,
+            ROLE_DOCUMENT_TEXT=12,
+            ROLE_PARAGRAPH=13,
+            STATE_EDITABLE=99,
+            DESKTOP_COORDS=0,
+        )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def visible(self, node) -> bool:
+        return True
+
+    def click(self, label: str) -> None:
+        raise CaseUnavailable(f"absent-{label}")
+
+    def windows(self, deadline: float):
+        return [({"pid": 4242, "window_id": "0x555"}, "win")]
+
+    def descendants(self, window, deadline: float):
+        return list(self.nodes)
+
+
+class PrimarySelectionDriverTests(unittest.TestCase):
+    def _run_case(
+        self,
+        *,
+        app: _FakeApp | None = None,
+        paste_primary: bool = True,
+        leak_clipboard: bool = False,
+        clobber_clipboard: bool = False,
+        focus_ok: bool = True,
+        composer_width: int = 400,
+        xclip_path: str | None = "/usr/bin/xclip",
+        xdotool_path: str | None = "/usr/bin/xdotool",
+    ) -> tuple[dict, dict]:
+        app = app or _FakeApp()
+        selections = {"clipboard": "", "primary": ""}
+        pasted = {"text": ""}
+        composer = _FakeComposer(focus_ok=focus_ok, width=composer_width, text_fn=lambda: pasted["text"])
+
+        def fake_which(name: str):
+            return {"xclip": xclip_path, "xdotool": xdotool_path}.get(name)
+
+        def fake_set(sel: str, text: str, env: dict, xclip_bin: str):
+            selections[sel] = text
+
+        def fake_read(sel: str, env: dict, xclip_bin: str) -> str:
+            if clobber_clipboard and sel == "clipboard":
+                return selections["primary"]
+            return selections[sel]
+
+        def fake_middle_click(x: int, y: int, env: dict, xdotool_bin: str, *, window_id=None, pids=None):
+            if leak_clipboard:
+                pasted["text"] = selections["clipboard"] + selections["primary"]
+            elif paste_primary:
+                pasted["text"] = selections["primary"]
+            return window_id
+
+        ticks = iter([0.0] * 10 + [10.0, 20.0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                mock.patch.object(dps.shutil, "which", side_effect=fake_which),
+                mock.patch.object(dps, "InstalledApp", return_value=app),
+                mock.patch.object(dps, "interactive_window", return_value={"window": "ok"}),
+                mock.patch.object(dps, "session_environment", return_value={"DISPLAY": ":99"}),
+                mock.patch.object(dps, "DesktopUI", side_effect=lambda a: _FakeDesktopUI(a, [composer])),
+                mock.patch.object(dps, "_set_x11_selection", side_effect=fake_set),
+                mock.patch.object(dps, "_read_x11_selection", side_effect=fake_read),
+                mock.patch.object(dps, "_middle_click_point", side_effect=fake_middle_click),
+                mock.patch.object(dps.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
+                mock.patch.object(dps.time, "sleep", return_value=None),
+            ):
+                res = dps.execute_primary_selection(BINDING, root)
+                doc = json.loads((root / "clipboard" / "primary-selection" / "execution.json").read_text())
+                return res, doc["observations"]
+
+    def test_primary_selection_passes_and_preserves_clipboard(self):
+        app = _FakeApp()
+        res, obs = self._run_case(app=app)
+        self.assertEqual(res["status"], "passed")
+        self.assertIs(obs["primary_marker_observed"], True)
+        self.assertIs(obs["clipboard_preserved"], True)
+        self.assertIs(obs["clipboard_marker_leaked_into_composer"], False)
+        self.assertEqual(obs["composer_center"], {"x": 300, "y": 520})
+        self.assertTrue(app.stopped)
+
+    def test_broken_app_negative_controls_fail_closed(self):
+        for label, kwargs in [
+            ("primary_not_pasted", {"paste_primary": False}),
+            ("clipboard_leaked_into_composer", {"leak_clipboard": True}),
+            ("clipboard_clobbered", {"clobber_clipboard": True}),
+            ("focus_refused", {"focus_ok": False}),
+            ("zero_extents", {"composer_width": 0}),
+            ("unhealthy_engine", {"app": _FakeApp(health_status=500)}),
+            ("incomplete_capture", {"app": _FakeApp(capture_complete=False)}),
+        ]:
+            with self.subTest(label=label):
+                res, _ = self._run_case(**kwargs)
+                self.assertEqual(res["status"], "failed")
+
+    def test_missing_tools_returns_unverified(self):
+        res, obs = self._run_case(xclip_path=None)
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(obs["reason"], "installed-desktop-primary-selection-tools-unavailable")
+
+    def test_helpers_xclip_never_uses_stderr_pipe_and_middle_click_targets_window(self):
+        captured: dict = {}
+
+        class _FakeProc:
+            def __init__(self, args, **kwargs):
+                captured["args"] = args
+                captured["kwargs"] = kwargs
+                self.stdin = io.BytesIO()
+
+            def wait(self, timeout=None):
+                captured["closed"] = self.stdin.closed
+                return 0
+
+        with mock.patch.object(dps.subprocess, "Popen", side_effect=_FakeProc):
+            dps._set_x11_selection("primary", "hello", {"DISPLAY": ":99"}, "/usr/bin/xclip")
+        self.assertEqual(captured["args"], ["/usr/bin/xclip", "-selection", "primary", "-i"])
+        self.assertNotEqual(captured["kwargs"]["stderr"], subprocess.PIPE)
+        self.assertTrue(captured["closed"])
+
+        with mock.patch.object(
+            dps.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"kept", stderr=b"")
+        ):
+            self.assertEqual(dps._read_x11_selection("clipboard", {}, "/usr/bin/xclip"), "kept")
+        with mock.patch.object(
+            dps.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"fail")
+        ):
+            with self.assertRaises(CaseFailed):
+                dps._read_x11_selection("clipboard", {}, "/usr/bin/xclip")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            for pid, comm, ppid in ((100, "pw-launch", 1), (200, "painted-wolf-code", 100)):
+                (proc / str(pid)).mkdir()
+                (proc / str(pid) / "stat").write_text(f"{pid} ({comm}) S {ppid} 1 1 0\n")
+            self.assertEqual(dps._descendant_pids([100], proc_root=proc), [100, 200])
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1] == "search":
+                return SimpleNamespace(returncode=0, stdout=b"0x888\n", stderr=b"")
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"no wm")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(dps, "_descendant_pids", return_value=[100, 200]),
+            mock.patch.object(dps.subprocess, "run", side_effect=fake_run),
+        ):
+            wid = dps._middle_click_point(300, 520, {"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[100])
+        self.assertEqual(wid, "0x888")
+        self.assertEqual(calls[-1], ["/usr/bin/xdotool", "mousemove", "--sync", "300", "520", "click", "2"])
+
+    def test_desktop_dispatcher_routes_primary_selection(self):
+        sentinel = {"status": "passed", "id": "primary-selection"}
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(desktop, "execute_primary_selection", return_value=sentinel) as m:
+                out = desktop.execute(BINDING, "clipboard", "primary-selection", Path(tmp))
+        self.assertEqual(out, sentinel)
+        m.assert_called_once()

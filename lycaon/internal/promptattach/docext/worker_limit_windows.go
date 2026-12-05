@@ -11,12 +11,12 @@ import (
 
 var extractionWorkerJob windows.Handle
 
-func applyWorkerMemoryLimit(limit int64) {
+func applyWorkerMemoryLimit(limit int64) error {
 	if limit > 0 {
 		debug.SetMemoryLimit(limit)
 		job, err := windows.CreateJobObject(nil, nil)
 		if err != nil {
-			return
+			return nil
 		}
 		info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
 			ProcessMemoryLimit: uintptr(limit),
@@ -29,12 +29,13 @@ func applyWorkerMemoryLimit(limit int64) {
 			uint32(unsafe.Sizeof(info)),
 		); err != nil {
 			_ = windows.CloseHandle(job)
-			return
+			return nil
 		}
 		if err := windows.AssignProcessToJobObject(job, windows.CurrentProcess()); err != nil {
 			_ = windows.CloseHandle(job)
-			return
+			return nil
 		}
 		extractionWorkerJob = job
 	}
+	return nil
 }

@@ -911,7 +911,7 @@
       "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
       "cleanup": "Offered on no surface or profile. Command programs bind this operation contract; the name keeps its meaning in receipts and history.",
       "selected_disposition": "Native curl frontend and shared HTTP owner",
-      "behavior_change_or_retention": "Implement curl (-s, -S, -sS, -i, -I, -L, -X, -H, -d, --data-raw, --data-binary, --data-urlencode, -F, -u, -o <path|/dev/null>, -D <path|->, -w <format>, -c/-b confined cookie jars) with declared secret sinks, loopback listen/connect port pairing, screened streams, and emitted/received body identities",
+      "behavior_change_or_retention": "Implement curl (-s, -S, -sS, -i, -I, -L, -X, -H, -d, --data-raw, --data-binary, --data-urlencode, -F, -u, -o <path|/dev/null>, -D <path|->, -w <format>, -c/-b confined cookie jars) with declared secret sinks accepting secret variables or managed references, loopback listen/connect port pairing, screened streams, and emitted/received body identities",
       "existing_semantic_difference": "Managed secrets/cookies/tokens; destination/redirect policy; response landing",
       "implementing_issues": [
         "P09",
@@ -1065,7 +1065,7 @@
       "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
       "cleanup": "Offered on no surface or profile. Command programs bind this operation contract; the name keeps its meaning in receipts and history.",
       "selected_disposition": "Implement mkdir -p, touch, and mktemp command frontends",
-      "behavior_change_or_retention": "Implement mkdir (-p, -m), touch (-c, -m, -a), and mktemp (-d, -t, template XXXX in @scratch/tmp) through the filesystem owner",
+      "behavior_change_or_retention": "Implement mkdir (-p, -m), touch (-c, -m, -a), and mktemp (-d, -t, template XXXX in the scratch .tmp folder) through the filesystem owner",
       "existing_semantic_difference": "Bounded path batch and restricted modes",
       "implementing_issues": [
         "P16",
@@ -1336,7 +1336,7 @@
       "cleanup": "Retain structured Python tool and historical receipts.",
       "selected_disposition": "Retain bundled Python tool",
       "behavior_change_or_retention": "Direct Python uses the bundled runtime. Command uses its authorized installed interpreter.",
-      "existing_semantic_difference": "Curated immutable WASI CPython launch image with 13 public distributions and mediated workspace authority",
+      "existing_semantic_difference": "Curated immutable WASI CPython image with mediated workspace authority and managed secret delivery in requests",
       "implementing_issues": [
         "PY01"
       ],

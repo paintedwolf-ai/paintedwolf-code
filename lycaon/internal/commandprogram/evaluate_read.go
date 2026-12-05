@@ -78,6 +78,10 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		if readErr != nil {
 			return ownerResult(readErr), readErr
 		}
+		if containsSecretReferenceToken(string(record)) {
+			opaqueErr := opaqueSecretError(s.Span, "", "read")
+			return ownerResult(opaqueErr), f.expansionRefusal(s.SyntaxLocation, opaqueErr)
+		}
 		ifs, set := f.Variable("IFS")
 		if !set {
 			ifs = defaultIFS

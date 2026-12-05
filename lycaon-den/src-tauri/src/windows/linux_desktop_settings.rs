@@ -35,6 +35,11 @@ pub const NAMESPACES: [&str; 5] = [
 /// Text-size category while the desktop exposes a text scaling factor.
 pub const TEXT_SCALING_CATEGORY: &str = "linux-text-scaling-factor";
 
+/// Bounds applied to `org.gnome.desktop.interface text-scaling-factor` before emitting `textScale`.
+/// Matches `accessibility-text-size.ts` (`MAX_TEXT_SCALE = 53 / 17`).
+pub const MIN_LINUX_TEXT_SCALE: f64 = 0.5;
+pub const MAX_LINUX_TEXT_SCALE: f64 = 53.0 / 17.0;
+
 /// Portal values reduced to the shapes the facts read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingValue {
@@ -188,14 +193,20 @@ impl DesktopSettingsState {
         &self.facts
     }
 
-    /// The web view applies the desktop factor as device scale, so the root
-    /// rem must not multiply it again; the category still reports its presence.
+    /// Applies the desktop `text-scaling-factor` (clamped to readable bounds) to `--den-text-scale`.
+    ///
+    /// On Linux WebKitGTK (X11 and Wayland), `org.gnome.desktop.interface text-scaling-factor`
+    /// is orthogonal to display buffer scaling (`GDK_SCALE` / compositor fractional scale) and
+    /// does not rescale CSS `rem`/`px` on its own, so Den must forward the factor as `text_scale`.
     pub fn text_size_payload(&self) -> TextSizePayload {
-        let mut payload = payload_for_category(if self.facts.text_scaling_factor.is_some() {
-            TEXT_SCALING_CATEGORY
-        } else {
-            "default"
-        });
+        let mut payload = match self.facts.text_scaling_factor {
+            Some(factor) => TextSizePayload {
+                category: TEXT_SCALING_CATEGORY.to_string(),
+                text_scale: factor.clamp(MIN_LINUX_TEXT_SCALE, MAX_LINUX_TEXT_SCALE),
+                revision: 0,
+            },
+            None => payload_for_category("default"),
+        };
         payload.revision = self.text_revision;
         payload
     }
@@ -231,7 +242,9 @@ impl DesktopSettingsState {
         self.facts = DesktopSettingsFacts::from_snapshot(&self.snapshot);
         let mut emissions = Vec::new();
         let text = self.text_size_payload();
-        if self.text_revision == 0 || text.category != previous_text.category {
+        let text_changed = text.category != previous_text.category
+            || text.text_scale != previous_text.text_scale;
+        if self.text_revision == 0 || text_changed {
             self.text_revision += 1;
             emissions.push(Emission::TextSize(self.text_size_payload()));
         }

@@ -278,6 +278,11 @@ func TestPromptWithoutAssistantReturnsNoInvalidResponse(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(st, Models{Client: alwaysWithholdPromptLLM{}, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetDataDir(t.TempDir())
+	t.Cleanup(func() {
+		mgr.BeginEngineShutdown()
+		mgr.Coordinator.WaitForTurns(ctx)
+		testutil.FailErr(t, "drain prompt host", mgr.WaitForEngineShutdown(ctx))
+	})
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 

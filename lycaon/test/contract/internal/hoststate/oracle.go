@@ -504,7 +504,7 @@ func FreezeTurnAuthorityWithResources(
 				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
 			)
 		}
-		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v", state.ProjectChat, resources)
+		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v", state.ProjectChat, resources, state.PythonHost)
 		fullKey = fmt.Sprintf(
 			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
@@ -648,6 +648,7 @@ func buildCoordinatorTurnInputs(
 func coordinatorFixtureSession(state CoordinatorState) *api.Session {
 	sess := &api.Session{
 		ID:        "coord-fixture",
+		ProjectID: state.PythonHost.ProjectID,
 		Mode:      state.SessionMode,
 		Posture:   state.Posture,
 		AgentType: prompts.CoordinatorProfileID,
@@ -719,6 +720,8 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 	}
 	host, err := readerfacts.Derive(readerfacts.Observation{
 		Session:               sess,
+		PythonServices:        state.PythonHost.Services,
+		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
 		Schemas:               schemas,
 		Roots:                 rootRefs(roots),
@@ -745,7 +748,7 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 func synthesizedRoots(count int, primaryGit, anyGit bool) []RootSpec {
 	out := make([]RootSpec, 0, count)
 	for i := range count {
-		ref := projectroot.RootRef{ID: fmt.Sprintf("r%d", i+1), Label: "root", Path: fmt.Sprintf("/tmp/fixture-root-%d", i+1), IsPrimary: i == 0}
+		ref := projectroot.RootRef{ID: fmt.Sprintf("r%d", i+1), Label: fmt.Sprintf("root%d", i+1), Variable: fmt.Sprintf("root%d", i+1), Path: fmt.Sprintf("/tmp/fixture-root-%d", i+1), IsPrimary: i == 0}
 		git := primaryGit
 		if i > 0 {
 			git = anyGit && !primaryGit && i == 1

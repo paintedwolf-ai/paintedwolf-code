@@ -22,6 +22,6 @@ Use this workflow to turn "it broke sometime" into the exact commit, mechanicall
 {% endif %}
 ## Boundaries
 
-- {% if can_git_bisect %}Bisect only checks out history; it must not carry uncommitted work. `git bisect start` refuses a tree with tracked changes. Run the bisect in a separate worktree instead (`git worktree add @scratch/bisect HEAD`, then `cd @scratch/bisect`) rather than stashing or discarding anything.{% else %}Bisect only checks out history; it must not carry uncommitted work, and a write overlay or read-only profile does not check out trunk history — the search belongs to the coordinator on the primary tree.{% endif %}
+- {% if can_git_bisect %}Bisect only checks out history; it must not carry uncommitted work. `git bisect start` refuses a tree with tracked changes. Run the bisect in a separate worktree instead{% if session_scratch_dir %} (`git worktree add "$scratch/bisect" HEAD`, then `cd "$scratch/bisect"`){% endif %} rather than stashing or discarding anything.{% else %}Bisect only checks out history; it must not carry uncommitted work, and a write overlay or read-only profile does not check out trunk history — the search belongs to the coordinator on the primary tree.{% endif %}
 - The check script must not mutate shared state (databases, remote services) as it replays old commits; point it at disposable fixtures.
 - Old revisions execute old code, including old build scripts; treat repository history as untrusted input and run checks in the same confinement as any other build.

@@ -263,5 +263,18 @@ class QualificationSourceLaws(unittest.TestCase):
             self.assertNotEqual(first, second)
 
 
+class RehearsalConcurrencyLaws(unittest.TestCase):
+    def test_installed_desktop_rehearsal_serializes_per_architecture_outside_maintenance(self):
+        rehearsal = workflow("linux-installed-desktop-rehearsal")
+        writes = {scope for scope, level in rehearsal.permissions.items() if level == "write"}
+        self.assertEqual(writes, set())
+        concurrency = rehearsal.raw["concurrency"]
+        self.assertIs(concurrency["cancel-in-progress"], False)
+        amd64 = render(concurrency["group"], event("workflow_dispatch", **{"inputs.architecture": "amd64"}))
+        arm64 = render(concurrency["group"], event("workflow_dispatch", **{"inputs.architecture": "arm64"}))
+        self.assertNotEqual(amd64, arm64)
+        self.assertNotIn("maintenance", {amd64, arm64})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -125,7 +125,7 @@ A large set of file folds may receive a manifest group. That is presentation ove
 
 **Tool rows.** Every call except a worker dispatch draws one action card ([`ActionCard.tsx`](../lycaon-den/src/components/action/ActionCard.tsx)). The host composes its `ActionDescriptor` on read, and Den only lays it out and words its facts, so every family's card has the same shape:
 
-- **Row**: status dot, verb-first label, then the outcome built from the descriptor's row facts. What the call addressed is in the row's accessible name.
+- **Row**: status dot, verb-first label, optional muted one-line target (`row_target`, set for external processes and background launches), then the outcome built from the descriptor's row facts. Space is given up in order: target first, then label; the outcome keeps its 55% limit and is never hidden. What the call addressed is in the row's accessible name once without repeating the target.
 - **Body**, in fixed order:
   1. What ran, with copy and replacement marks, clamped to three lines (the Input record has all of it).
   2. The summary box.
@@ -177,9 +177,11 @@ details when that call opens a command row. A decision without such a row
 is shown on its own.
 
 Activities sit in the span as single-line rows that open into details; grouping
-adds no further disclosure level. Rows show only the action and outcome, with
-any output-read or step count after the outcome, so neither is clipped by a
-target at chat widths. The target stays in the row's accessible name and in Find.
+adds no further disclosure level. Process and background-launch rows show their
+one-line command muted between the label and outcome, giving up space first so
+the label and outcome stay readable at every width; other rows show only the
+action and outcome, with any output-read or step count after the outcome. The
+target stays in the row's accessible name and in Find without repeating it.
 
 When one command runs several statements, each activity shows the text at its
 own spans on the submitted source. Spans on an `eval` string or a sourced script

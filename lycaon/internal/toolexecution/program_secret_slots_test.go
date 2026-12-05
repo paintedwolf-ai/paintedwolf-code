@@ -8,6 +8,10 @@ import (
 	"testing"
 )
 
+func validateNativeSecretSlots(contract toolcontract.Contract, args map[string]any) error {
+	return validateNativeSecretSlotsDetailed(toolcontract.OperationFacts{Contract: contract}, nil, args)
+}
+
 func TestNativeSecretReferencesRequireExplicitValueSinks(t *testing.T) {
 	reference := secretmatch.ReferenceToken("123e4567-e89b-42d3-a456-426614174000")
 	contract := toolcontract.Contract{SecretReferenceSurface: toolcontract.SecretSurfaceFile, SecretReferenceArgs: []string{"content"}}

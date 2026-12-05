@@ -17,7 +17,7 @@ import (
 
 func TestCommandEntryBraceExpansionReachesTheFilesystemOwner(t *testing.T) {
 	f := newPathsFixture(t)
-	out, err := f.Call(t, t.Context(), `echo {a,b}{1,2}; echo {01..03}; echo "{a,b}"; mkdir -p @scratch/x/{a,b}; ls @scratch/x`)
+	out, err := f.Call(t, t.Context(), `echo {a,b}{1,2}; echo {01..03}; echo "{a,b}"; mkdir -p "$scratch"/x/{a,b}; ls "$scratch/x"`)
 	testutil.FailErr(t, "run brace program", err)
 	got := decodeProgramOutcome(t, out)
 	if got.Status != 0 || got.Stdout != "a1 a2 b1 b2\n01 02 03\n{a,b}\na\nb\n" || got.Refusal != nil {

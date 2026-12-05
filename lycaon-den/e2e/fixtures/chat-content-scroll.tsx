@@ -14,7 +14,7 @@ import "../../src/global.css";
 import "../../src/markdown.css";
 import "../../src/platform/themed-scrollbars.css";
 import { EditorView } from "@codemirror/view";
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { createSignal, onCleanup, Show } from "solid-js";
 import type { ChatContentRow, Message } from "../../src/api/types.ts";
 import type { LycaonClient } from "../../src/api/client.ts";

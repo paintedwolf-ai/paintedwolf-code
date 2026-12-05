@@ -6,10 +6,11 @@ import type { LycaonClient } from "../api/client.ts";
 import type { SourceComparisonTarget } from "../api/http-capabilities/source-history.ts";
 import { stubbedFunction, stubClient, type ClientStubs } from "./client-fixture.ts";
 import { LycaonApiError } from "../api/http.ts";
-import { vi } from "vitest";
 import type { ComparisonSnapshot } from "../api/source-reader.ts";
 export type ComparisonLoader = (project: string, target: SourceComparisonTarget, options?: { sessionId?: string }) => Promise<SourceComparison | ComparisonSnapshot>;
 export type FileClientStubs = ClientStubs & { readComparison?: unknown };
+
+const vitestVi = import.meta.env.VITEST ? (await import("vitest")).vi : undefined;
 
 const fixtureMethods = new WeakSet<object>();
 /** Open requests a fixture already classified, so a nested fixture opener does not read again. */
@@ -35,7 +36,7 @@ export function stubFilesClient(overrides: FileClientStubs = {}, prepareDocument
   const hostDocument = overrides.openEditorDocument as LycaonClient["openEditorDocument"] | undefined;
   // The host opens only editable text as a document and refuses any other file. A
   // client spread from this one reads the source through its own overrides.
-  const openEditorDocument = vi.fn<LycaonClient["openEditorDocument"]>(async function (this: unknown, projectId, request, sessionId) {
+  const openEditorDocumentImpl: LycaonClient["openEditorDocument"] = async function (this: unknown, projectId, request, sessionId) {
     if (!classifiedOpens.has(request)) {
       const sourceClient = (this as LycaonClient | undefined) ?? client;
       const observed = await sourceClient.getProjectSource(projectId, request.path ?? "", {
@@ -51,7 +52,8 @@ export function stubFilesClient(overrides: FileClientStubs = {}, prepareDocument
     }
     if (!hostDocument) throw new Error("Test client did not stub openEditorDocument");
     return hostDocument(projectId, request, sessionId);
-  });
+  };
+  const openEditorDocument = vitestVi ? vitestVi.fn<LycaonClient["openEditorDocument"]>(openEditorDocumentImpl) : openEditorDocumentImpl;
   const reader = sourceReaderFixture(async (project, source, sessionId) => {
     const read = "readComparison" in overrides ? (client as LycaonClient & { readComparison: ComparisonLoader }).readComparison : undefined;
     if (!read) throw new Error("Missing comparison fixture loader");

@@ -1,0 +1,493 @@
+"""Ordinary AT-SPI UI adapter keeps native-memory token boundaries intact."""
+from contextlib import ExitStack
+from pathlib import Path
+import sqlite3
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+
+from linux_release.installed_cases import conversation, documents, profile_observer, ui_adapter
+from linux_release.installed_cases.records import CaseUnavailable
+
+
+def _profile_fixture(stack: ExitStack, yaml_text: str | None):
+    home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+    prof = home / '.config/paintedwolf'
+    prof.mkdir(parents=True, mode=0o700)
+    prof.parent.chmod(0o700)
+    db = prof / 'store.db'
+    conn = sqlite3.connect(db)
+    stack.callback(conn.close)
+    conn.executescript('''PRAGMA journal_mode=WAL; PRAGMA user_version=5;
+      CREATE TABLE projects(id TEXT);
+      CREATE TABLE project_roots(id TEXT,project_id TEXT,path TEXT);
+      CREATE TABLE sessions(id TEXT,project_id TEXT,status TEXT,provider_id TEXT,model TEXT);
+      CREATE TABLE messages(id TEXT,session_id TEXT,role TEXT,tool_result_json TEXT);''')
+    conn.commit()
+    db.chmod(0o600)
+    for suffix in ('-wal', '-shm'):
+        Path(str(db) + suffix).chmod(0o600)
+    if yaml_text is not None:
+        yaml_path = prof / 'providers.local.yaml'
+        yaml_path.write_text(yaml_text, encoding='utf-8')
+        yaml_path.chmod(0o600)
+    app = SimpleNamespace(
+        binding={'install_root': '/owned', 'images': {'/owned/bin/pw': {'device': 1, 'inode': 2, 'bytes': 3}}},
+        observations={'engine_identity': {'pid': 123, 'start_time_ticks': 9}},
+        require_running=Mock(), require_engine=Mock(),
+    )
+    stack.enter_context(patch.object(Path, 'home', return_value=home))
+    stack.enter_context(patch.object(profile_observer, 'require_owned_guest'))
+    stack.enter_context(patch.object(profile_observer, 'engine_image', return_value=(1, 2, 3)))
+    return app
+
+
+class InstalledUiAdapterTests(unittest.TestCase):
+    def test_dismiss_first_run_gate_handles_skip_and_multi_step_onboarding_gate(self):
+        ui = MagicMock()
+        self.assertEqual(ui_adapter.dismiss_first_run_gate(ui), ['Skip'])
+
+        clicked = []
+        ui2 = MagicMock()
+        def click(name):
+            if name in {'Skip', 'Continue without configuring a model'}:
+                raise CaseUnavailable('absent')
+            clicked.append(name)
+        ui2.click.side_effect = click
+        actions = ui_adapter.dismiss_first_run_gate(ui2)
+        self.assertEqual(actions, ['Continue without a local model', 'Continue', 'Get started'])
+        self.assertEqual(clicked, ['Continue without a local model', 'Continue', 'Get started'])
+
+    def test_profile_observer_accepts_schema_v5_and_ordinary_yaml_forms(self):
+        yaml_variants = [
+            # Block style with unquoted values and unrelated provider entry
+            (
+                'providers:\n'
+                '  - id: included\n'
+                '    label: Included\n'
+                '    kind: llama-cpp\n'
+                '    base_url: http://127.0.0.1:1111/v1\n'
+                '  - id: custom-1\n'
+                '    label: Installed UI abc\n'
+                '    kind: openai-compatible\n'
+                '    base_url: http://127.0.0.1:4444/v1\n'
+                '    requires_api_key: false\n'
+            ),
+            # Single/double quoted strings, comments, extra whitespace
+            (
+                '# Local provider catalog\n'
+                'providers:\n'
+                '  -   id:   "custom-1"   # provider id\n'
+                "      label: 'Installed UI abc'\n"
+                '      kind:  "openai-compatible"\n'
+                "      base_url:  'http://127.0.0.1:4444/v1' # local fixture\n"
+                '      requires_api_key:   false\n'
+            ),
+            # Flow / inline mapping style and omitted requires_api_key (omitempty)
+            (
+                'providers: [{id: "custom-1", label: \'Installed UI abc\', '
+                'kind: openai-compatible, base_url: "http://127.0.0.1:4444/v1"}]\n'
+            ),
+        ]
+        for variant in yaml_variants:
+            with self.subTest(yaml_variant=variant[:40]), ExitStack() as stack:
+                app = _profile_fixture(stack, variant)
+                with profile_observer._database(app) as ro:
+                    self.assertEqual(ro.execute('PRAGMA user_version').fetchone(), (5,))
+                witness = profile_observer.provider_for_endpoint(app, 'Installed UI abc', 'http://127.0.0.1:4444/v1')
+                self.assertEqual(witness, {
+                    'provider_id': 'custom-1',
+                    'kind': 'openai-compatible',
+                    'configured': True,
+                    'requires_api_key': False,
+                    'credential_present': False,
+                    'witness_source': 'profile_observer',
+                })
+                # Wrong endpoint fails closed
+                with self.assertRaises(ValueError):
+                    profile_observer.provider_for_endpoint(app, 'Installed UI abc', 'http://127.0.0.1:9999/v1')
+
+    def test_profile_observer_returns_none_for_empty_or_absent_providers_yaml(self):
+        for yaml_text in (None, '', '# comments only\n', 'providers:\n'):
+            with self.subTest(yaml_text=yaml_text), ExitStack() as stack:
+                app = _profile_fixture(stack, yaml_text)
+                self.assertIsNone(
+                    profile_observer.provider_for_endpoint(app, 'Installed UI abc', 'http://127.0.0.1:4444/v1')
+                )
+
+    def test_profile_observer_fails_closed_on_malformed_or_ambiguous_yaml_without_leaking_secrets(self):
+        secret_canary = 'SECRET_API_KEY_CANARY_998877'
+        bad_cases = [
+            # Non-mapping root (top-level list, scalar)
+            '- id: custom-1\n  label: Installed UI abc\n',
+            '"just a string"\n',
+            # Non-list providers field
+            'providers: {custom-1: {label: Installed UI abc}}\n',
+            # Wrong field types
+            'providers:\n  - id: 12345\n    label: Installed UI abc\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n',
+            'providers:\n  - id: custom-1\n    label: [Installed UI abc]\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n',
+            'providers:\n  - id: custom-1\n    label: Installed UI abc\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n    requires_api_key: "false"\n',
+            'providers:\n  - id: custom-1\n    label: Installed UI abc\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n    requires_api_key: 0\n',
+            # Keyed provider rejected for keyless fixture
+            'providers:\n  - id: custom-1\n    label: Installed UI abc\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n    requires_api_key: true\n',
+            # Duplicate matching providers (same label)
+            (
+                'providers:\n'
+                '  - id: custom-1\n    label: Installed UI abc\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n'
+                '  - id: custom-2\n    label: Installed UI abc\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n'
+            ),
+            # Duplicate matching endpoint under different label
+            (
+                'providers:\n'
+                '  - id: custom-1\n    label: Installed UI abc\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n'
+                '  - id: custom-2\n    label: Other\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n'
+            ),
+            # Duplicate provider ids across catalog
+            (
+                'providers:\n'
+                '  - id: dup-1\n    label: First\n    kind: openai-compatible\n    base_url: http://127.0.0.1:1111/v1\n'
+                '  - id: dup-1\n    label: Installed UI abc\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n'
+            ),
+            # Malformed YAML syntax containing a secret canary
+            f'providers:\n  - id: [unterminated {secret_canary}\n',
+        ]
+        for bad_yaml in bad_cases:
+            with self.subTest(bad_yaml=bad_yaml[:48]), ExitStack() as stack:
+                app = _profile_fixture(stack, bad_yaml)
+                with self.assertRaises(ValueError) as ctx:
+                    profile_observer.provider_for_endpoint(app, 'Installed UI abc', 'http://127.0.0.1:4444/v1')
+                self.assertNotIn(secret_canary, str(ctx.exception))
+
+    def test_conversation_uses_atspi_adapter_and_separates_unobserved_sub_assertions(self):
+        app, provider = MagicMock(), MagicMock()
+        app.__enter__.return_value, provider.__enter__.return_value = app, provider
+        app.observations = {'private_api_available': False}
+        app.streams.return_value = {}
+        provider.observations = {'requests': 0}
+        with patch.object(conversation, 'InstalledApp', return_value=app), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
+                patch.object(conversation, 'add_keyless_provider_via_ui',
+                             return_value=('Installed UI x', {'provider_id': 'p1', 'witness_source': 'profile_observer'}, ['Continue', 'Get started'])) as add_ui, \
+                patch.object(conversation, 'remove_provider_via_ui', return_value=True) as remove_ui, \
+                patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
+            conversation.execute({}, 'conversation', 'provider-onboarding', None)
+        add_ui.assert_called_once_with(app, provider)
+        remove_ui.assert_called_once_with(app, 'Installed UI x')
+        app.request.assert_not_called()
+        obs = retained.call_args.args[5]
+        self.assertEqual(obs['via'], 'atspi_ui_adapter')
+        self.assertTrue(obs['provider_ui_cleanup'])
+        self.assertEqual(obs['sub_assertions'], {
+            'keyless_provider_setup_observed': True,
+            'default_selection_observed': False,
+            'first_turn_observed': False,
+            'credential_provider_reconnect_observed': False,
+        })
+        self.assertEqual(obs['remaining_requirements'], [
+            'default-selection',
+            'first-turn',
+            'credential-provider-reconnect',
+        ])
+
+    def test_documents_visual_roundtrip_uses_gui_turn_and_atspi_redacted_send_when_private_api_unavailable(self):
+        app = MagicMock()
+        app.__enter__.return_value = app
+        app.observations = {'private_api_available': False, 'capture_complete': True, 'output_limit': False}
+        app.streams.return_value = {'app-stdout': b''}
+        provider = MagicMock()
+        provider.__enter__.return_value = provider
+        provider.images = [b'\x89PNG\r\n\x1a\nfake']
+        provider.canary_in_text = False
+        provider.observations = {'requests': 1}
+        turn = MagicMock()
+        turn.__enter__.return_value = turn
+        turn.wait.return_value = [{'tool': 'view_image', 'outcome': 'completed'}]
+        with tempfile.TemporaryDirectory() as tmp:
+            turn.workspace = Path(tmp)
+            with patch.object(documents, 'InstalledApp', return_value=app), \
+                    patch.object(documents, 'VisualProvider', return_value=provider), \
+                    patch.object(ui_adapter, 'GuiToolTurn', return_value=turn) as gui_turn_cls, \
+                    patch.object(ui_adapter, 'approve_redacted_send_via_ui', return_value={'action': 'Send redacted', 'via': 'atspi_ui', 'status': 'approved'}) as approve_ui, \
+                    patch.object(documents, 'read_pixels', return_value=({'public_heading_read': True, 'fixture_canary_read': False}, {'stdout': b'', 'stderr': b''})):
+                obs, _ = documents.visual_roundtrip({'install_root': '/opt/painted-wolf-code'}, secret=True)
+        gui_turn_cls.assert_called_once()
+        approve_ui.assert_called_once_with(app)
+        self.assertEqual(obs['redacted_send']['via'], 'atspi_ui')
+        self.assertEqual(obs['result']['via'], 'atspi_ui_adapter')
+
+    def test_open_ai_providers_settings_and_add_remove_provider_via_ui(self):
+        # Already visible
+        ui_ready = MagicMock()
+        self.assertEqual(ui_adapter.open_ai_providers_settings(ui_ready), [])
+
+        # Navigate via direct 'Add a provider' button
+        ui_direct = MagicMock()
+        ui_direct.find.side_effect = CaseUnavailable('not visible')
+        self.assertEqual(ui_adapter.open_ai_providers_settings(ui_direct), ['Add a provider'])
+
+        # Navigate Settings -> AI providers (skipping missing 'Add a provider')
+        ui_nav = MagicMock()
+        ui_nav.find.side_effect = CaseUnavailable('not visible')
+        ui_nav.click.side_effect = [CaseUnavailable('no direct'), None, None]
+        self.assertEqual(ui_adapter.open_ai_providers_settings(ui_nav), ['Settings', 'AI providers'])
+
+        ui_partial = MagicMock()
+        ui_partial.find.side_effect = CaseUnavailable('not visible')
+        ui_partial.click.side_effect = [CaseUnavailable('no direct'), CaseUnavailable('no settings'), None]
+        self.assertEqual(ui_adapter.open_ai_providers_settings(ui_partial), ['AI providers'])
+
+        # _fill_first falls back to WebKitGTK placeholder-suffixed AT-SPI name and raises when all absent
+        ui_fb = MagicMock()
+        ui_fb.api.ROLE_ENTRY = 'entry'
+        ui_fb.fill.side_effect = [CaseUnavailable('short missing'), None]
+        self.assertEqual(
+            ui_adapter._fill_first(ui_fb, ui_adapter.PROVIDER_URL_FIELDS, 'http://127.0.0.1:4444/v1'),
+            'Endpoint URL http://127.0.0.1:8080/v1',
+        )
+        ui_fb_miss = MagicMock()
+        ui_fb_miss.api.ROLE_ENTRY = 'entry'
+        ui_fb_miss.fill.side_effect = CaseUnavailable('missing')
+        with self.assertRaises(CaseUnavailable):
+            ui_adapter._fill_first(ui_fb_miss, ui_adapter.PROVIDER_URL_FIELDS, 'http://127.0.0.1:4444/v1')
+
+        # add_keyless_provider_via_ui happy path
+        ui_add = MagicMock()
+        ui_add.__enter__.return_value = ui_add
+        ui_add.api.ROLE_ENTRY = 'entry'
+        app = MagicMock()
+        fixture = SimpleNamespace(base_url='http://127.0.0.1:4444/v1')
+        witness = {'provider_id': 'p-1', 'witness_source': 'profile_observer'}
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_add), \
+                patch.object(ui_adapter, 'dismiss_first_run_gate', return_value=['Skip']), \
+                patch.object(ui_adapter, 'open_ai_providers_settings', return_value=['Settings']), \
+                patch.object(ui_adapter, 'provider_for_endpoint', side_effect=[None, witness]), \
+                patch.object(ui_adapter.time, 'sleep'):
+            label, got, nav = ui_adapter.add_keyless_provider_via_ui(app, fixture)
+        self.assertTrue(label.startswith('Installed UI '))
+        self.assertEqual(got, witness)
+        self.assertEqual(nav, ['Skip', 'Settings'])
+
+        # add_keyless_provider_via_ui timeout fails closed
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_add), \
+                patch.object(ui_adapter, 'dismiss_first_run_gate', return_value=[]), \
+                patch.object(ui_adapter, 'open_ai_providers_settings', return_value=[]), \
+                patch.object(ui_adapter, 'provider_for_endpoint', return_value=None), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 31.0]):
+            with self.assertRaises(ValueError):
+                ui_adapter.add_keyless_provider_via_ui(app, fixture)
+
+        # remove_provider_via_ui happy + absent paths
+        ui_rm = MagicMock()
+        ui_rm.__enter__.return_value = ui_rm
+        ui_rm.click.side_effect = [CaseUnavailable('nope'), None]
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_rm):
+            self.assertTrue(ui_adapter.remove_provider_via_ui(app, 'Installed UI x'))
+
+        ui_rm_none = MagicMock()
+        ui_rm_none.__enter__.return_value = ui_rm_none
+        ui_rm_none.click.side_effect = CaseUnavailable('nope')
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_rm_none):
+            self.assertFalse(ui_adapter.remove_provider_via_ui(app, 'Installed UI x'))
+
+    def test_approve_redacted_send_and_gui_tool_turn_happy_and_failure_paths(self):
+        from linux_release.installed_cases.records import CaseFailed
+
+        app = MagicMock(binding={'install_root': '/opt/painted-wolf-code'})
+        provider = SimpleNamespace(base_url='http://127.0.0.1:4444/v1', calls=[{'name': 'view_image'}])
+
+        # approve_redacted_send_via_ui happy + timeout
+        ui_ok = MagicMock()
+        ui_ok.__enter__.return_value = ui_ok
+        ui_ok.click.side_effect = [CaseUnavailable('wait'), None]
+        ui_ok.find.side_effect = CaseUnavailable('no menu')
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_ok), patch.object(ui_adapter.time, 'sleep'):
+            res = ui_adapter.approve_redacted_send_via_ui(app, timeout=5.0)
+        self.assertEqual(res['status'], 'approved')
+
+        ui_miss = MagicMock()
+        ui_miss.__enter__.return_value = ui_miss
+        ui_miss.click.side_effect = CaseUnavailable('missing')
+        ui_miss.find.side_effect = CaseUnavailable('missing')
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_miss), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 10.0]):
+            with self.assertRaises(CaseUnavailable):
+                ui_adapter.approve_redacted_send_via_ui(app, timeout=1.0)
+
+        # GuiToolTurn non-bool vision rejected
+        with self.assertRaises(ValueError):
+            ui_adapter.GuiToolTurn(app, provider, Path('/tmp'), vision='yes')
+
+        # GuiToolTurn full happy lifecycle (__enter__ -> submit -> wait -> __exit__)
+        ui_chat = MagicMock()
+        ui_chat.__enter__.return_value = ui_chat
+        ui_chat.api.ROLE_ENTRY = 'entry'
+        ui_chat.fill.side_effect = [CaseUnavailable('not Message'), None]
+        with patch.object(ui_adapter, 'add_keyless_provider_via_ui',
+                          return_value=('Installed UI 1', {'provider_id': 'p1'}, ['Skip'])), \
+                patch.object(ui_adapter, 'run', return_value={'exit_code': 0, 'timed_out': False, 'output_limit': False}), \
+                patch.object(ui_adapter, 'project_for_owned_root', side_effect=[None, {'project_id': 'proj-1'}]), \
+                patch.object(ui_adapter, 'sessions_for_project', return_value=[{'id': 'sess-1'}]), \
+                patch.object(ui_adapter, 'DesktopUI', return_value=ui_chat), \
+                patch.object(ui_adapter, 'invocations', side_effect=[[], [{'tool': 'view_image', 'outcome': 'completed'}]]), \
+                patch.object(ui_adapter, 'remove_provider_via_ui', return_value=True) as rm_mock, \
+                patch.object(ui_adapter.time, 'sleep'):
+            with ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj'), vision=True) as turn:
+                turn.submit()
+                found = turn.wait(timeout=5.0)
+            self.assertEqual(found[0]['outcome'], 'completed')
+            self.assertEqual(turn.observations['session_id'], 'sess-1')
+            rm_mock.assert_called_once_with(app, 'Installed UI 1')
+
+        # GuiToolTurn failure paths: pw open refused, session timeout, composer unavailable, wait timeout
+        with patch.object(ui_adapter, 'add_keyless_provider_via_ui', return_value=('L', {}, [])), \
+                patch.object(ui_adapter, 'run', return_value={'exit_code': 1, 'timed_out': False, 'output_limit': False}):
+            with self.assertRaises(CaseFailed):
+                ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj')).__enter__()
+
+        with patch.object(ui_adapter, 'add_keyless_provider_via_ui', return_value=('L', {}, [])), \
+                patch.object(ui_adapter, 'run', return_value={'exit_code': 0, 'timed_out': False, 'output_limit': False}), \
+                patch.object(ui_adapter, 'project_for_owned_root', return_value=None), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 31.0]):
+            with self.assertRaises(CaseUnavailable):
+                ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj')).__enter__()
+
+        turn_err = ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj'))
+        turn_err.session_id = 'sess-1'
+        ui_no_entry = MagicMock()
+        ui_no_entry.__enter__.return_value = ui_no_entry
+        ui_no_entry.api.ROLE_ENTRY = 'entry'
+        ui_no_entry.fill.side_effect = CaseUnavailable('missing')
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_no_entry):
+            with self.assertRaises(CaseUnavailable):
+                turn_err.submit()
+        with patch.object(ui_adapter, 'invocations', return_value=[]), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 91.0]):
+            with self.assertRaises(CaseUnavailable):
+                turn_err.wait(timeout=1.0)
+
+    def test_profile_observer_accepts_sealed_generation_engine_image_and_refuses_tampered(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / 'opt' / 'painted-wolf-code'
+            gen_id = 'a' * 64
+            payload = b'sealed-pw-engine-binary'
+            sha = hashlib.sha256(payload).hexdigest()
+            gen_bin = root / 'generations' / gen_id / 'bin' / 'pw'
+            gen_bin.parent.mkdir(parents=True)
+            gen_bin.write_bytes(payload)
+            gen_bin.chmod(0o755)
+            st = gen_bin.stat()
+
+            app = SimpleNamespace(
+                binding={
+                    'install_root': str(root),
+                    'images': {
+                        str(root / 'bin/pw'): {
+                            'device': 999,
+                            'inode': 888,
+                            'bytes': len(payload),
+                            'sha256': sha,
+                            'mode': 0o755,
+                        },
+                    },
+                },
+                observations={'selected_generation_id': gen_id, 'engine_identity': {'pid': 42}},
+            )
+            self.assertEqual(
+                profile_observer._expected_engine_image(app),
+                (st.st_dev, st.st_ino, st.st_size),
+            )
+
+            # Tampered generation executable -> refused
+            gen_bin.write_bytes(b'tampered-pw-engine-XXXX')
+            with self.assertRaisesRegex(ValueError, 'sealed candidate image'):
+                profile_observer._expected_engine_image(app)
+
+    def test_single_pass_desktop_ui_onboarding_and_settings_navigation(self):
+        class FakeAction:
+            def __init__(self, on_click):
+                self.nActions = 1
+                self._on_click = on_click
+
+            def doAction(self, idx):
+                assert idx == 0
+                self._on_click()
+                return True
+
+        class FakeNode:
+            def __init__(self, role, name, on_click=None):
+                self._role = role
+                self.name = name
+                self._on_click = on_click or (lambda: None)
+
+            def getRole(self):
+                return self._role
+
+            def queryAction(self):
+                return FakeAction(self._on_click)
+
+        api = SimpleNamespace(ROLE_PUSH_BUTTON=43, ROLE_RADIO_BUTTON=44)
+
+        def make_ui(screen_fn):
+            ui = object.__new__(ui_adapter.DesktopUI)
+            ui.api = api
+            ui.app = SimpleNamespace(process=SimpleNamespace(poll=lambda: None), observations={})
+            ui.windows = lambda deadline=None: [(None, 'win')]
+            ui.descendants = lambda win, deadline=None: iter(screen_fn())
+            ui.visible = lambda node: True
+            return ui
+
+        # 1. Already settled workspace -> returns [] immediately without clicking anything.
+        ui_settled = make_ui(lambda: [FakeNode(43, 'Settings'), FakeNode(43, 'All projects')])
+        self.assertEqual(ui_adapter.dismiss_first_run_gate(ui_settled, timeout=2.0), [])
+
+        # 2. Onboarding Step 1 (radio -> Continue) -> Step 2 (Get started) -> Workspace (Settings).
+        state = {'step': 0}
+        def step_nodes():
+            if state['step'] == 0:
+                return [FakeNode(44, 'Files and chat Your project files', lambda: state.__setitem__('step', 1))]
+            if state['step'] == 1:
+                return [FakeNode(43, 'Continue', lambda: state.__setitem__('step', 2))]
+            if state['step'] == 2:
+                return [FakeNode(43, 'Get started', lambda: state.__setitem__('step', 3))]
+            return [FakeNode(43, 'Settings')]
+
+        with patch.object(ui_adapter.time, 'sleep'):
+            actions = ui_adapter.dismiss_first_run_gate(make_ui(step_nodes), timeout=5.0)
+        self.assertEqual(actions, ['Files and chat', 'Continue', 'Get started'])
+
+        # 3. Settings already open (both 'Settings' and 'AI providers' visible): must click
+        #    'AI providers' directly and NEVER toggle 'Settings' closed!
+        nav_state = {'step': 'settings_open', 'clicked': []}
+        def settings_open_nodes():
+            if nav_state['step'] == 'settings_open':
+                return [
+                    FakeNode(43, 'Settings', lambda: (nav_state['clicked'].append('Settings'), nav_state.__setitem__('step', 'closed'))),
+                    FakeNode(43, 'AI providers', lambda: (nav_state['clicked'].append('AI providers'), nav_state.__setitem__('step', 'providers'))),
+                ]
+            if nav_state['step'] == 'providers':
+                return [FakeNode(43, 'Add AI provider')]
+            return []
+
+        with patch.object(ui_adapter.time, 'sleep'):
+            nav = ui_adapter.open_ai_providers_settings(make_ui(settings_open_nodes), timeout=5.0)
+        self.assertEqual(nav, ['AI providers'])
+        self.assertEqual(nav_state['clicked'], ['AI providers'])
+
+        # 4. Workspace -> Settings -> AI providers -> Add AI provider
+        full_state = {'step': 'workspace'}
+        def full_nodes():
+            if full_state['step'] == 'workspace':
+                return [FakeNode(43, 'Settings', lambda: full_state.__setitem__('step', 'settings'))]
+            if full_state['step'] == 'settings':
+                return [
+                    FakeNode(43, 'Settings'),
+                    FakeNode(43, 'AI providers', lambda: full_state.__setitem__('step', 'providers')),
+                ]
+            return [FakeNode(43, 'Add AI provider')]
+
+        with patch.object(ui_adapter.time, 'sleep'):
+            nav_full = ui_adapter.open_ai_providers_settings(make_ui(full_nodes), timeout=5.0)
+        self.assertEqual(nav_full, ['Settings', 'AI providers'])

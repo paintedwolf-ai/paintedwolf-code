@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/homestart"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -99,6 +100,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Sessions: deps.Core.Sessions, Workers: deps.Workflow.Workers, Workflows: deps.Workflow.Workflows, Settings: deps.Core.Settings,
 		Sources: &s.Sources, SessionView: &s.Admin.SessionView, Git: &s.Admin.Git, Prompt: &s.Admin.Prompt,
 		PythonEvidence: deps.Core.PythonEvidence,
+		PythonReceipts: pythonevidence.NewSQLReceiptStore(deps.Core.Database),
 	})
 	s.Admin.Workflow = workflowadmin.New(&s.responses, &s.background, workflowadmin.Deps{
 		Workflows: deps.Workflow.Workflows, Catalog: deps.Workflow.WorkflowCatalog, Runs: deps.Workflow.WorkflowRuns,

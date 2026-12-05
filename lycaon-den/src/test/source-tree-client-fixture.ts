@@ -1,19 +1,21 @@
-import { vi } from "vitest";
 import type { LycaonClient } from "../api/client.ts";
 import type { SourceViewsClient } from "../api/source-views-client.ts";
 import type { ProjectRoot, SourceTreeFrame, SourceTreeRow, SourceTreeView, SourceWorkspace } from "../api/types.ts";
 import { SourceWorkspaceMismatchError } from "../files/source/source-workspace-identity.ts";
 import { heldLeaseExpiry } from "./source-view-lease.ts";
 
+const vitestVi = import.meta.env.VITEST ? (await import("vitest")).vi : undefined;
+
 /** Stage fixtures share directory data between browsing controls and host tree frames. */
 export function sourceTreeClientFixture(client: () => LycaonClient, workspaceReader?: LycaonClient["getSourceWorkspace"]) {
   const workspaces = new Map<string, SourceWorkspace>();
   const views = new Map<string, { view: SourceTreeView; rows: SourceTreeRow[]; project: string; session?: string }>();
-  const getSourceWorkspace = workspaceReader && vi.fn(async (...args: Parameters<LycaonClient["getSourceWorkspace"]>) => {
-    const result = await workspaceReader(...args);
+  const wrapWorkspaceReader = async (...args: Parameters<LycaonClient["getSourceWorkspace"]>) => {
+    const result = await workspaceReader!(...args);
     workspaces.set(result.workspace_id, result);
     return result;
-  });
+  };
+  const getSourceWorkspace = workspaceReader && (vitestVi ? vitestVi.fn(wrapWorkspaceReader) : wrapWorkspaceReader);
   function retained(id: string) {
     const entry = views.get(id);
     if (!entry) throw new Error("Missing tree view fixture");
