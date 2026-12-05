@@ -108,11 +108,12 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
         app: _FakeApp,
         menu_opens: bool = True,
         menu_dismisses: bool = True,
+        dismiss_on_attempt: int = 1,
         action_ok: bool = True,
         has_menu_control: bool = True,
         xdotool_path: str | None = "/usr/bin/xdotool",
     ) -> tuple[dict, dict]:
-        state = {"open": False}
+        state = {"open": False, "escape_calls": 0}
 
         def on_open():
             if menu_opens:
@@ -128,11 +129,13 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
             return out
 
         def fake_send_key(env, xdotool_bin, keyspec, *, window_id=None, pids=None):
-            if keyspec == "Escape" and menu_dismisses:
-                state["open"] = False
+            if keyspec == "Escape":
+                state["escape_calls"] += 1
+                if menu_dismisses and state["escape_calls"] >= dismiss_on_attempt:
+                    state["open"] = False
             return window_id
 
-        ticks = iter([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 10.0, 20.0, 20.0, 30.0])
+        ticks = iter([0.0] * 16 + [10.0, 20.0, 30.0])
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -156,7 +159,15 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
         self.assertEqual(res["status"], "passed")
         self.assertEqual(obs["opened_menu_items"], ["Settings", "Quit"])
         self.assertIs(obs["menu_dismissed_by_escape"], True)
+        self.assertEqual(obs["escape_attempts"], 1)
         self.assertTrue(app.stopped)
+
+        # Retry Escape succeeds if the first key only woke an idle X11 screensaver
+        app_retry = _FakeApp()
+        res_retry, obs_retry = self._run_menu(app=app_retry, dismiss_on_attempt=2)
+        self.assertEqual(res_retry["status"], "passed")
+        self.assertEqual(obs_retry["escape_attempts"], 2)
+        self.assertIs(obs_retry["menu_dismissed_by_escape"], True)
 
     def test_app_menu_broken_app_negative_controls_fail_closed(self):
         for label, kwargs in [
