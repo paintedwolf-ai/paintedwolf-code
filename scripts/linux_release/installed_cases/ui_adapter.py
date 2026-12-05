@@ -292,11 +292,15 @@ class GuiToolTurn:
 
     def wait(self, timeout: float = 90.0) -> list[dict]:
         names = [call['name'] for call in self.provider.calls]
+        need_result = 'page_open' in names
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            found = invocations(self.app, self.session_id, names)
+            found = invocations(self.app, self.session_id, names, include_result=need_result) if need_result else invocations(self.app, self.session_id, names)
             if found:
-                self.observations['results'] = found
+                self.observations['results'] = [
+                    {k: row[k] for k in ('message_id', 'tool_call_id', 'tool', 'outcome', 'codes') if k in row}
+                    for row in found
+                ]
                 return found
             time.sleep(0.2)
         raise CaseUnavailable('installed GUI tool result timed out')

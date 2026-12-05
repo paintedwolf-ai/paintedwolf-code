@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import re
@@ -159,16 +160,40 @@ def sessions_for_project(app, project_id):
             for key, status, provider, model in found]
 
 
-def invocations(app, session_id, tool_names):
+def _bounded_codes(raw_codes) -> list[str]:
+    if raw_codes is None:
+        return []
+    parsed = raw_codes
+    if isinstance(raw_codes, str):
+        try:
+            parsed = json.loads(raw_codes)
+        except json.JSONDecodeError:
+            raise ValueError('profile observer encountered malformed tool codes JSON') from None
+    if not isinstance(parsed, list) or len(parsed) > 32 or any(
+            not isinstance(code, str) or not 1 <= len(code) <= 128 for code in parsed):
+        raise ValueError('profile observer tool codes exceed declared bound')
+    return list(parsed)
+
+
+def invocations(app, session_id, tool_names, *, include_result: bool = False):
     identifier(session_id)
     if (not isinstance(tool_names, (list, tuple)) or not tool_names or len(tool_names) > len(TOOLS)
             or any(not isinstance(name, str) or name not in TOOLS for name in tool_names)
             or len(set(tool_names)) != len(tool_names)):
         raise ValueError('profile observer requires fixed declared fixture tools')
     with _database(app) as connection:
-        found = rows(connection.execute("SELECT id,length(CAST(tool_result_json AS BLOB)),json_extract(CASE WHEN length(CAST(tool_result_json AS BLOB))<=1048576 THEN tool_result_json ELSE '{}' END,'$.tool_call_id'),json_extract(CASE WHEN length(CAST(tool_result_json AS BLOB))<=1048576 THEN tool_result_json ELSE '{}' END,'$.tool'),json_extract(CASE WHEN length(CAST(tool_result_json AS BLOB))<=1048576 THEN tool_result_json ELSE '{}' END,'$.outcome') FROM messages WHERE session_id=? AND role='tool' AND tool_result_json IS NOT NULL AND tool_result_json!='' ORDER BY id LIMIT 257", (session_id,)))
+        found = rows(connection.execute(
+            "SELECT id,length(CAST(tool_result_json AS BLOB)),"
+            "json_extract(CASE WHEN length(CAST(tool_result_json AS BLOB))<=1048576 THEN tool_result_json ELSE '{}' END,'$.tool_call_id'),"
+            "json_extract(CASE WHEN length(CAST(tool_result_json AS BLOB))<=1048576 THEN tool_result_json ELSE '{}' END,'$.tool'),"
+            "json_extract(CASE WHEN length(CAST(tool_result_json AS BLOB))<=1048576 THEN tool_result_json ELSE '{}' END,'$.outcome'),"
+            "json_extract(CASE WHEN length(CAST(tool_result_json AS BLOB))<=1048576 THEN tool_result_json ELSE '{}' END,'$.content'),"
+            "json_extract(CASE WHEN length(CAST(tool_result_json AS BLOB))<=1048576 THEN tool_result_json ELSE '{}' END,'$.codes') "
+            "FROM messages WHERE session_id=? AND role='tool' AND tool_result_json IS NOT NULL AND tool_result_json!='' ORDER BY id LIMIT 257",
+            (session_id,),
+        ))
     result = []
-    for message_id, length, call_id, tool, outcome in found:
+    for message_id, length, call_id, tool, outcome, raw_content, raw_codes in found:
         if type(length) is not int or length > 1 << 20:
             raise ValueError('profile observer tool result exceeds its fixed byte bound')
         if tool not in tool_names:
@@ -176,7 +201,17 @@ def invocations(app, session_id, tool_names):
         if (not isinstance(call_id, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', call_id)
                 or outcome not in {'completed', 'rejected', 'error'}):
             raise ValueError('profile observer encountered an undeclared tool identity or outcome')
-        result.append({'message_id': identifier(message_id), 'tool_call_id': call_id, 'tool': tool, 'outcome': outcome})
+        row = {'message_id': identifier(message_id), 'tool_call_id': call_id, 'tool': tool, 'outcome': outcome}
+        if include_result:
+            if raw_content is None:
+                content = ''
+            elif isinstance(raw_content, str):
+                content = raw_content[:65536]
+            else:
+                raise ValueError('profile observer tool content must be a string')
+            row['content'] = content
+            row['codes'] = _bounded_codes(raw_codes)
+        result.append(row)
     return result
 
 
