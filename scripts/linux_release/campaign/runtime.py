@@ -202,12 +202,14 @@ def bind(final: dict, source: str, artifact_id: str, file_root: Path, install_ro
     images = manifest(root, native[0])
     if identity["kind"] == "file" and any(str(Path(path).relative_to("/")) not in entries for path in images["images"]):
         raise ValueError("installed manifest names an executable outside the selected final package")
-    launcher = root / "bin/painted-wolf-code" if identity["kind"] == "file" else output / "bin/painted-wolf-code"
     if identity["kind"] == "file":
+        # Native packages launch through the setuid desktop entry (packaging/linux/dev.paintedwolf.code.desktop).
+        launcher = SETUID_LAUNCHER if str(SETUID_LAUNCHER) in images["images"] else root / "bin/painted-wolf-code"
         if str(launcher) not in images["images"]:
             raise ValueError("final package manifest omits its public application launcher")
         launcher_image = images["images"][str(launcher)]
     else:
+        launcher = output / "bin/painted-wolf-code"
         launcher_image = file_identity(launcher)
         header = launcher_image.pop("header")
         if launcher_image["mode"] & 0o111 == 0 or launcher_image["mode"] & 0o7000 or not header.startswith((b"#!", b"\x7fELF")):

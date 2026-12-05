@@ -1,6 +1,7 @@
 """Only actual selected product probes can produce a passed installed case."""
 import copy
 import hashlib
+import io
 import json
 from pathlib import Path
 import platform
@@ -11,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.linux_release.installed_cases import products
-from scripts.linux_release.installed_cases.process import run
+from scripts.linux_release.installed_cases.process import probe_path, run
 from scripts.linux_release.campaign.runtime import file_identity
 
 
@@ -130,3 +131,58 @@ class InstalledProductTests(unittest.TestCase):
                     Path, "stat", return_value=info), patch("os.getuid", return_value=0):
                 with self.assertRaises(ValueError):
                     products.require_owned_guest(binding, marker)
+
+    def test_resource_observer_resolves_in_root_symlink_and_refuses_escape(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = (Path(directory) / "install").resolve()
+            target = root / "engine-root/gitengine/libexec/git-core/git"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"#!/bin/sh\nexit 0\n")
+            target.chmod(0o755)
+            link = root / "engine-root/gitengine/bin/git"
+            link.parent.mkdir(parents=True)
+            link.symlink_to("../libexec/git-core/git")
+            identity = file_identity(target)
+            identity.pop("header")
+            binding = {"install_root": str(root), "images": {str(target): identity}}
+            self.assertEqual(probe_path(binding, "git-observer"), target)
+            outside = (Path(directory) / "outside").resolve()
+            outside.write_bytes(b"#!/bin/sh\nexit 0\n")
+            outside.chmod(0o755)
+            link.unlink()
+            link.symlink_to(outside)
+            with self.assertRaisesRegex(ValueError, "escapes"):
+                probe_path(binding, "git-observer")
+
+    def test_ocr_observer_passes_shipped_tessdata_prefix_and_omp_thread_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            binary = root / "engine-root/ocr/bin/tesseract"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"#!/bin/sh\nexit 0\n")
+            binary.chmod(0o755)
+            identity = file_identity(binary)
+            identity.pop("header")
+            binding = {"install_root": str(root), "images": {str(binary): identity}}
+            captured_env = {}
+
+            class DummyProcess:
+                pid = 4242
+                returncode = 0
+                def __init__(self):
+                    self.stdout = io.BytesIO(b"")
+                    self.stderr = io.BytesIO(b"")
+                def poll(self): return 0
+                def wait(self, timeout=None): return 0
+
+            def fake_popen(_args, **kwargs):
+                captured_env.update(kwargs["env"])
+                return DummyProcess()
+
+            with patch("scripts.linux_release.installed_cases.process.platform.system", return_value="Linux"), patch(
+                    "scripts.linux_release.installed_cases.process.subprocess.Popen", side_effect=fake_popen), patch(
+                    "scripts.linux_release.installed_cases.process.identity", return_value={"pid": 4242, "start_time_ticks": 1}), patch(
+                    "scripts.linux_release.installed_cases.process.stop_stack"):
+                run(binding, "ocr-observer", ["--list-langs"])
+            self.assertEqual(captured_env["TESSDATA_PREFIX"], str(root / "engine-root/ocr/tessdata"))
+            self.assertEqual(captured_env["OMP_THREAD_LIMIT"], "1")
