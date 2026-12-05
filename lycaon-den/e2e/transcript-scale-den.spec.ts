@@ -12,6 +12,7 @@ import {
   expectShellReady,
   gotoShell,
   liveChatStage,
+  openSessionRow,
   settledChatSessionId,
   transcriptMessages,
   webE2e,
@@ -800,6 +801,7 @@ webE2e.describe("transcript scale den", () => {
       });
       await gotoShell(page);
       await activateProject(page, project.id);
+      await openSessionRow(page, sessionId);
       await expect(page.getByText("scale row 260").first()).toBeVisible({
         timeout: 30_000,
       });

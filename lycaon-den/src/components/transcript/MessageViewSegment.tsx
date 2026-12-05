@@ -29,9 +29,9 @@ function FittedName(props: { name: string }) {
       if (!element) return;
       return observeSharedContentBox(element, ({ width }) => {
         const measure = textMeasure(element);
-        // Keep exact-fit names whole; fit truncated names inside floor(width).
+        // Keep exact-fit names whole; leave a 2px margin for truncated names.
         if (measure) {
-          setShown(measure(name) <= Math.ceil(width) ? name : fitName(name, Math.floor(width), measure));
+          setShown(measure(name) <= Math.ceil(width) ? name : fitName(name, Math.max(0, Math.floor(width) - 2), measure));
         }
       });
     },
