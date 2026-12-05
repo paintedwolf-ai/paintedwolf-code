@@ -4,10 +4,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT}/scripts/sha256.sh"
-PIN="${ROOT}/lycaon/config/gitengine/pin.yaml"
+PIN="${GITENGINE_PIN:-${ROOT}/lycaon/config/gitengine/pin.yaml}"
 # The Docker E2E tier stages a Linux toolchain outside the checkout.
 DEST="${GITENGINE_DEST:-${ROOT}/lycaon-den/src-tauri/engine-root/gitengine}"
-TARGET="$(rustc --print host-tuple)"
+TARGET="${GITENGINE_TARGET:-$(rustc --print host-tuple)}"
 PLATFORM_KEY=""
 LAYOUT="unix"
 SIZE_BUDGET_MB=40
@@ -31,11 +31,11 @@ if [[ ! -f "${PIN}" ]]; then
   exit 1
 fi
 
-# The pin schema is flat within each platform.
+# The pin schema is flat within each platform; top-level keys have no leading indentation.
 read_pin() {
   local key="$1"
   awk -v want="${key}" '
-    $1 == want ":" {
+    $0 ~ "^" want ":" {
       line = $0
       sub(/^[^:]+:[[:space:]]*/, "", line)
       gsub(/"/, "", line)
@@ -50,7 +50,7 @@ read_platform() {
   local key="$1"
   awk -v platform="${PLATFORM_KEY}" -v want="${key}" '
     $0 ~ "^[[:space:]][[:space:]]" platform ":" { in_plat = 1; next }
-    in_plat && /^[[:space:]][[:space:]][a-z0-9_-]+:/ { exit }
+    in_plat && (/^[[:space:]][[:space:]][a-z0-9_-]+:/ || /^[^[:space:]#]/) { exit }
     in_plat && $1 == want ":" {
       line = $0
       sub(/^[^:]+:[[:space:]]*/, "", line)
@@ -59,6 +59,11 @@ read_platform() {
       exit
     }
   ' "${PIN}"
+}
+
+valid_version_token() {
+  local value="$1"
+  [[ "${value}" =~ ^[0-9]+(\.[0-9]+)+([+-][A-Za-z0-9._-]+)?$ ]]
 }
 
 git_path() {
@@ -79,8 +84,10 @@ lfs_path() {
   fi
 }
 
-GIT_VERSION="$(read_pin git_version)"
-LFS_VERSION="$(read_pin lfs_version)"
+PLATFORM_GIT_VERSION="$(read_platform git_version)"
+PLATFORM_LFS_VERSION="$(read_platform lfs_version)"
+GIT_VERSION="${PLATFORM_GIT_VERSION:-$(read_pin git_version)}"
+LFS_VERSION="${PLATFORM_LFS_VERSION:-$(read_pin lfs_version)}"
 URL_TMPL="$(read_platform url)"
 BUILD="$(read_platform build)"
 REPORTED_VERSION="$(read_platform reported_version)"
@@ -89,6 +96,11 @@ EXPECTED_SHA="$(read_platform sha256)"
 if [[ -z "${GIT_VERSION}" || -z "${LFS_VERSION}" || -z "${URL_TMPL}" || -z "${BUILD}" || -z "${REPORTED_VERSION}" || -z "${EXPECTED_SHA}" ]]; then
   echo "error: incomplete ${PLATFORM_KEY} pin in ${PIN}" >&2
   echo "  git_version=${GIT_VERSION:-<empty>} lfs_version=${LFS_VERSION:-<empty>} build=${BUILD:-<empty>} reported_version=${REPORTED_VERSION:-<empty>} sha256=${EXPECTED_SHA:-<empty>}" >&2
+  exit 1
+fi
+
+if ! valid_version_token "${GIT_VERSION}" || ! valid_version_token "${LFS_VERSION}"; then
+  echo "error: invalid ${PLATFORM_KEY} version pin in ${PIN} (git_version=${GIT_VERSION} lfs_version=${LFS_VERSION})" >&2
   exit 1
 fi
 
