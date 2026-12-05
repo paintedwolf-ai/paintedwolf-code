@@ -27,35 +27,39 @@ CREDENTIAL_PROVIDER_ID = "openai"
 
 def _confirm_open_project_if_prompted(app: InstalledApp) -> bool:
     """Click an 'Open project' confirmation button via AT-SPI if the desktop presents one."""
-    try:
-        with DesktopUI(app) as ui:
-            for _identity, window in ui.windows():
-                for node in ui.descendants(window):
-                    if not ui.visible(node):
-                        continue
-                    if node.getRole() != ui.api.ROLE_PUSH_BUTTON:
-                        continue
-                    name = (getattr(node, "name", "") or "").strip().lower()
-                    if name == "open project":
-                        try:
-                            node.queryAction().doAction(0)
-                            return True
-                        except Exception:
-                            return False
-    except CaseUnavailable:
-        return False
+    with DesktopUI(app) as ui:
+        for _identity, window in ui.windows():
+            for node in ui.descendants(window):
+                if not ui.visible(node):
+                    continue
+                if node.getRole() != ui.api.ROLE_PUSH_BUTTON:
+                    continue
+                name = (getattr(node, "name", "") or "").strip().lower()
+                if name == "open project":
+                    try:
+                        node.queryAction().doAction(0)
+                        return True
+                    except Exception:
+                        return False
     return False
 
 
-def _poll_project_for_root(app: InstalledApp, project_dir: Path, *, timeout: float = 15.0) -> str | None:
+def _poll_project_for_root(app: InstalledApp, project_dir: Path, *, timeout: float = 15.0) -> dict | None:
     deadline = time.monotonic() + timeout
     while True:
-        project_id = project_for_owned_root(app, project_dir)
-        if project_id is not None:
-            return project_id
+        record = project_for_owned_root(app, project_dir)
+        if record is not None:
+            return record
         if time.monotonic() >= deadline:
             return None
         time.sleep(0.25)
+
+
+def _assert_capture_complete(app: InstalledApp, reason: str) -> None:
+    if app.observations.get("capture_complete") is not True or app.observations.get("output_limit"):
+        failure = CaseFailed(reason)
+        failure.observations = {"desktop": app.observations}
+        raise failure
 
 
 def _run_unicode_and_uri_paths(binding: dict) -> tuple[dict, dict[str, bytes]]:
@@ -79,13 +83,14 @@ def _run_unicode_and_uri_paths(binding: dict) -> tuple[dict, dict[str, bytes]]:
                     failure.observations = {"pw_open": open_result, "project_dir": str(project_dir)}
                     raise failure
                 confirmed = _confirm_open_project_if_prompted(app1)
-                project_id_1 = _poll_project_for_root(app1, project_dir)
-                if not project_id_1:
+                project_1 = _poll_project_for_root(app1, project_dir)
+                if not isinstance(project_1, dict) or not project_1.get("project_id") or not project_1.get("root_id"):
                     failure = CaseFailed("unicode-path-not-persisted-in-store")
                     failure.observations = {"project_dir": str(project_dir), "confirmed_prompt": confirmed}
                     raise failure
         finally:
             app1.stop()
+        _assert_capture_complete(app1, "unicode-path-launch1-capture-incomplete")
 
         # Launch 2: restart in the same profile and verify the exact canonical Unicode path survives.
         app2 = InstalledApp(binding)
@@ -95,25 +100,28 @@ def _run_unicode_and_uri_paths(binding: dict) -> tuple[dict, dict[str, bytes]]:
                 health2 = app2.request("GET", "/health")
                 if health2.get("status") != 200:
                     raise CaseFailed("unicode-path-launch2-engine-unhealthy")
-                project_id_2 = _poll_project_for_root(app2, project_dir)
-                if project_id_2 != project_id_1:
+                project_2 = _poll_project_for_root(app2, project_dir)
+                if project_2 != project_1:
                     failure = CaseFailed("unicode-path-did-not-survive-restart")
                     failure.observations = {
                         "project_dir": str(project_dir),
-                        "project_id_before_restart": project_id_1,
-                        "project_id_after_restart": project_id_2,
+                        "project_before_restart": project_1,
+                        "project_after_restart": project_2,
                     }
                     raise failure
                 streams = app2.streams()
         finally:
             app2.stop()
+        _assert_capture_complete(app2, "unicode-path-launch2-capture-incomplete")
 
     observations = {
         "project_dir": str(project_dir),
         "dirname": UNICODE_FIXTURE_DIRNAME,
         "confirmed_prompt": confirmed,
-        "project_id_before_restart": project_id_1,
-        "project_id_after_restart": project_id_2,
+        "project_before_restart": project_1,
+        "project_after_restart": project_2,
+        "project_id_before_restart": project_1["project_id"],
+        "project_id_after_restart": project_2["project_id"],
         "launch1_window": witness1,
         "launch2_window": witness2,
         "desktop": app2.observations,
@@ -173,6 +181,7 @@ def _run_credential_preservation(binding: dict) -> tuple[dict, dict[str, bytes]]
 
     # Launch 1: store synthetic credential via installed app API and verify encrypted custody.
     app1 = InstalledApp(binding)
+    credential_written = False
     try:
         with app1:
             if app1.observations.get("private_api_available") is False:
@@ -190,12 +199,21 @@ def _run_credential_preservation(binding: dict) -> tuple[dict, dict[str, bytes]]
                 failure = CaseFailed("credential-store-put-failed")
                 failure.observations = {"status": put_res.get("status")}
                 raise failure
-            list1 = app1.request("GET", "/v1/providers")
-            if list1.get("status") != 200 or not _provider_is_configured(list1.get("body"), CREDENTIAL_PROVIDER_ID):
-                raise CaseFailed("credential-not-configured-after-put")
-            vault_before = _assert_vault_custody_and_no_plaintext(profile_dir, synthetic_secret, app1.streams())
+            credential_written = True
+            try:
+                list1 = app1.request("GET", "/v1/providers")
+                if list1.get("status") != 200 or not _provider_is_configured(list1.get("body"), CREDENTIAL_PROVIDER_ID):
+                    raise CaseFailed("credential-not-configured-after-put")
+                vault_before = _assert_vault_custody_and_no_plaintext(profile_dir, synthetic_secret, app1.streams())
+            except Exception:
+                try:
+                    app1.request("DELETE", f"/v1/providers/{CREDENTIAL_PROVIDER_ID}/credential")
+                except Exception:
+                    pass
+                raise
     finally:
         app1.stop()
+    _assert_capture_complete(app1, "credential-preservation-launch1-capture-incomplete")
 
     # Launch 2: restart in the same profile and verify device credential custody survived cleanly.
     app2 = InstalledApp(binding)
@@ -203,19 +221,25 @@ def _run_credential_preservation(binding: dict) -> tuple[dict, dict[str, bytes]]
         with app2:
             if app2.observations.get("private_api_available") is False:
                 raise CaseUnavailable("credential-preservation-requires-private-api-adapter")
-            witness2 = interactive_window(app2)
-            health2 = app2.request("GET", "/health")
-            if health2.get("status") != 200:
-                raise CaseFailed("credential-preservation-launch2-engine-unhealthy")
-            list2 = app2.request("GET", "/v1/providers")
-            if list2.get("status") != 200 or not _provider_is_configured(list2.get("body"), CREDENTIAL_PROVIDER_ID):
-                raise CaseFailed("credential-not-preserved-across-restart")
-            streams = app2.streams()
-            vault_after = _assert_vault_custody_and_no_plaintext(profile_dir, synthetic_secret, streams)
-            # Clean up synthetic credential so the profile does not retain test keys.
-            app2.request("DELETE", f"/v1/providers/{CREDENTIAL_PROVIDER_ID}/credential")
+            try:
+                witness2 = interactive_window(app2)
+                health2 = app2.request("GET", "/health")
+                if health2.get("status") != 200:
+                    raise CaseFailed("credential-preservation-launch2-engine-unhealthy")
+                list2 = app2.request("GET", "/v1/providers")
+                if list2.get("status") != 200 or not _provider_is_configured(list2.get("body"), CREDENTIAL_PROVIDER_ID):
+                    raise CaseFailed("credential-not-preserved-across-restart")
+                streams = app2.streams()
+                vault_after = _assert_vault_custody_and_no_plaintext(profile_dir, synthetic_secret, streams)
+            finally:
+                if credential_written:
+                    try:
+                        app2.request("DELETE", f"/v1/providers/{CREDENTIAL_PROVIDER_ID}/credential")
+                    except Exception:
+                        pass
     finally:
         app2.stop()
+    _assert_capture_complete(app2, "credential-preservation-launch2-capture-incomplete")
 
     observations = {
         "provider_id": CREDENTIAL_PROVIDER_ID,
@@ -224,9 +248,16 @@ def _run_credential_preservation(binding: dict) -> tuple[dict, dict[str, bytes]]
         "plaintext_leaks": 0,
         "launch1_window": witness1,
         "launch2_window": witness2,
+        "sub_assertions": {
+            "restart_credential_custody": "passed",
+            "recovery_point_restore": "unverified",
+        },
         "desktop": app2.observations,
     }
-    return observations, streams
+    unavailable = CaseUnavailable("recovery-point-restore-not-wired")
+    unavailable.observations = observations
+    unavailable.streams = streams
+    raise unavailable
 
 
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
@@ -244,17 +275,22 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             observations, streams = _run_credential_preservation(binding)
         status = "passed"
     except CaseUnavailable as error:
+        extra = getattr(error, "observations", {}) or {}
         observations = {
+            **extra,
             "error_type": type(error).__name__,
             "reason": str(error),
-            "failure_observations": getattr(error, "observations", {}),
+            "failure_observations": extra,
         }
+        streams = getattr(error, "streams", None)
         status = "unverified"
     except (CaseFailed, OSError, ValueError, TypeError) as error:
+        extra = getattr(error, "observations", {}) or {}
         observations = {
             "error_type": type(error).__name__,
             "reason": str(error),
-            "failure_observations": getattr(error, "observations", {}),
+            "failure_observations": extra,
         }
+        streams = getattr(error, "streams", None)
         status = "failed"
     return retain(binding, capability, case, root, status, observations, streams)
