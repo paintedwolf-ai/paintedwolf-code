@@ -65,34 +65,78 @@ fn write_out(response: FileChooserResponse) -> io::Result<()> {
     response.write(&mut io::stdout().lock())
 }
 
+// GIO exposes the stable GDBus error domain and codes through its FFI.
+#[derive(Clone, Copy)]
+struct DbCode(i32);
+
+impl glib::error::ErrorDomain for DbCode {
+    fn domain() -> glib::Quark {
+        unsafe { glib::translate::from_glib(gio::ffi::g_dbus_error_quark()) }
+    }
+    fn code(self) -> i32 {
+        self.0
+    }
+    fn from(code: i32) -> Option<Self> {
+        Some(Self(code))
+    }
+}
+
+const UNAVAILABLE_DBUS_CODES: &[i32] = &[
+    gio::ffi::G_DBUS_ERROR_SERVICE_UNKNOWN,
+    gio::ffi::G_DBUS_ERROR_NAME_HAS_NO_OWNER,
+    gio::ffi::G_DBUS_ERROR_NO_SERVER,
+    gio::ffi::G_DBUS_ERROR_FILE_NOT_FOUND,
+    gio::ffi::G_DBUS_ERROR_UNKNOWN_METHOD,
+    gio::ffi::G_DBUS_ERROR_UNKNOWN_INTERFACE,
+    gio::ffi::G_DBUS_ERROR_UNKNOWN_OBJECT,
+    gio::ffi::G_DBUS_ERROR_NO_REPLY,
+    gio::ffi::G_DBUS_ERROR_SPAWN_EXEC_FAILED,
+    gio::ffi::G_DBUS_ERROR_SPAWN_FORK_FAILED,
+    gio::ffi::G_DBUS_ERROR_SPAWN_CHILD_EXITED,
+    gio::ffi::G_DBUS_ERROR_SPAWN_CHILD_SIGNALED,
+    gio::ffi::G_DBUS_ERROR_SPAWN_FAILED,
+    gio::ffi::G_DBUS_ERROR_SPAWN_SETUP_FAILED,
+    gio::ffi::G_DBUS_ERROR_SPAWN_CONFIG_INVALID,
+    gio::ffi::G_DBUS_ERROR_SPAWN_SERVICE_INVALID,
+    gio::ffi::G_DBUS_ERROR_SPAWN_SERVICE_NOT_FOUND,
+    gio::ffi::G_DBUS_ERROR_SPAWN_PERMISSIONS_INVALID,
+    gio::ffi::G_DBUS_ERROR_SPAWN_FILE_INVALID,
+    gio::ffi::G_DBUS_ERROR_SPAWN_NO_MEMORY,
+];
+
 fn classify_dbus_error(error: &glib::Error) -> (FileChooserStatus, String) {
     let remote = gio::DBusError::remote_error(error).map(|s| s.to_string());
     let message = error.message().to_string();
-    let status = match remote.as_deref() {
-        Some(
-            "org.freedesktop.DBus.Error.ServiceUnknown"
-            | "org.freedesktop.DBus.Error.NameHasNoOwner"
-            | "org.freedesktop.DBus.Error.NoServer"
-            | "org.freedesktop.DBus.Error.FileNotFound"
-            | "org.freedesktop.DBus.Error.UnknownMethod"
-            | "org.freedesktop.DBus.Error.UnknownInterface"
-            | "org.freedesktop.DBus.Error.UnknownObject",
-        ) => FileChooserStatus::Unavailable,
-        Some(name) if name.starts_with("org.freedesktop.DBus.Error.Spawn.") => {
-            FileChooserStatus::Unavailable
-        }
-        Some(
-            "org.freedesktop.DBus.Error.AccessDenied"
-            | "org.freedesktop.portal.Error.NotAllowed",
-        ) => FileChooserStatus::Denied,
-        None if error.matches(gio::IOErrorEnum::TimedOut)
-            || message.contains("Cannot autolaunch D-Bus")
-            || message.contains("DBUS_SESSION_BUS_ADDRESS")
-            || message.contains("No such file or directory") =>
-        {
-            FileChooserStatus::Unavailable
-        }
-        _ => FileChooserStatus::Failed,
+    let status = if error.matches(DbCode(gio::ffi::G_DBUS_ERROR_ACCESS_DENIED))
+        || error.matches(DbCode(gio::ffi::G_DBUS_ERROR_AUTH_FAILED))
+        || error.matches(gio::IOErrorEnum::PermissionDenied)
+        || matches!(
+            remote.as_deref(),
+            Some("org.freedesktop.DBus.Error.AccessDenied" | "org.freedesktop.portal.Error.NotAllowed")
+        )
+    {
+        FileChooserStatus::Denied
+    } else if error.matches(DbCode(gio::ffi::G_DBUS_ERROR_DISCONNECTED))
+        || error.matches(gio::IOErrorEnum::Closed)
+    {
+        FileChooserStatus::Disconnected
+    } else if UNAVAILABLE_DBUS_CODES.iter().any(|&c| error.matches(DbCode(c)))
+        || matches!(
+            error.kind::<gio::IOErrorEnum>(),
+            Some(
+                gio::IOErrorEnum::NotFound
+                    | gio::IOErrorEnum::ConnectionRefused
+                    | gio::IOErrorEnum::NotConnected
+                    | gio::IOErrorEnum::TimedOut
+            )
+        )
+        || remote
+            .as_deref()
+            .is_some_and(|name| name.starts_with("org.freedesktop.DBus.Error.Spawn."))
+    {
+        FileChooserStatus::Unavailable
+    } else {
+        FileChooserStatus::Failed
     };
     (status, message)
 }
@@ -349,4 +393,32 @@ fn execute(
         .take()
         .unwrap_or_else(FileChooserResponse::cancelled);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_structured_dbus_and_io_errors_without_prose_heuristics() {
+        let cases = [
+            (glib::Error::new(DbCode(gio::ffi::G_DBUS_ERROR_SERVICE_UNKNOWN), "x"), FileChooserStatus::Unavailable),
+            (glib::Error::new(DbCode(gio::ffi::G_DBUS_ERROR_NAME_HAS_NO_OWNER), "x"), FileChooserStatus::Unavailable),
+            (glib::Error::new(DbCode(gio::ffi::G_DBUS_ERROR_UNKNOWN_METHOD), "x"), FileChooserStatus::Unavailable),
+            (glib::Error::new(DbCode(gio::ffi::G_DBUS_ERROR_UNKNOWN_INTERFACE), "x"), FileChooserStatus::Unavailable),
+            (glib::Error::new(DbCode(gio::ffi::G_DBUS_ERROR_UNKNOWN_OBJECT), "x"), FileChooserStatus::Unavailable),
+            (glib::Error::new(DbCode(gio::ffi::G_DBUS_ERROR_SPAWN_FAILED), "x"), FileChooserStatus::Unavailable),
+            (glib::Error::new(gio::IOErrorEnum::NotFound, "x"), FileChooserStatus::Unavailable),
+            (glib::Error::new(gio::IOErrorEnum::ConnectionRefused, "x"), FileChooserStatus::Unavailable),
+            (glib::Error::new(gio::IOErrorEnum::TimedOut, "x"), FileChooserStatus::Unavailable),
+            (glib::Error::new(DbCode(gio::ffi::G_DBUS_ERROR_ACCESS_DENIED), "x"), FileChooserStatus::Denied),
+            (glib::Error::new(gio::IOErrorEnum::PermissionDenied, "x"), FileChooserStatus::Denied),
+            (glib::Error::new(DbCode(gio::ffi::G_DBUS_ERROR_DISCONNECTED), "x"), FileChooserStatus::Disconnected),
+            (glib::Error::new(gio::IOErrorEnum::Closed, "x"), FileChooserStatus::Disconnected),
+            (glib::Error::new(gio::IOErrorEnum::Failed, "DBUS_SESSION_BUS_ADDRESS"), FileChooserStatus::Failed),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(classify_dbus_error(&err).0, expected);
+        }
+    }
 }

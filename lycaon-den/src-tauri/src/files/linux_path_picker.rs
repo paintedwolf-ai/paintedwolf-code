@@ -12,7 +12,7 @@ type Selection = Option<PathBuf>;
 /// Runs the desktop-owned portal chooser first; falls back to in-process GTK3
 /// only when outside `pw-launch`'s Landlock domain and no portal is available.
 pub(super) fn pick(window: &tauri::WebviewWindow, options: PickOptions) -> Result<Selection, String> {
-    match linux_portal_picker::pick("", &options) {
+    match linux_portal_picker::pick(window, &options) {
         PortalOutcome::Selected(path) => return Ok(path),
         PortalOutcome::Error(message) => return Err(message),
         PortalOutcome::Unavailable(reason) => {

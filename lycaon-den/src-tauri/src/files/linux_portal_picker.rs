@@ -11,11 +11,16 @@ use desktop_settings_observer::file_chooser::{
     FILE_CHOOSER_FLAG,
 };
 use desktop_settings_observer::process::{chooser_environment, open_verified_image};
+use gtk::glib::translate::ToGlibPtr;
+use gtk::prelude::*;
+use std::ffi::{c_char, c_void, CStr};
 use std::fs::File;
 use std::io::{self, BufReader};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 pub(super) enum PortalOutcome {
     Selected(Option<PathBuf>),
@@ -44,8 +49,172 @@ impl HelperProcess {
     }
 }
 
-pub(super) fn pick(parent_window: &str, options: &PickOptions) -> PortalOutcome {
-    let request = to_request(parent_window, options);
+struct ParentWindowHandle {
+    identifier: String,
+    wayland_unexport: Option<tauri::WebviewWindow>,
+}
+
+impl Drop for ParentWindowHandle {
+    fn drop(&mut self) {
+        let Some(window) = self.wayland_unexport.take() else {
+            return;
+        };
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(gtk_window) = target.gtk_window() else {
+                return;
+            };
+            let Some(gdk_window) = gtk_window.window() else {
+                return;
+            };
+            if gdk_window.display().type_().name() == "GdkWaylandDisplay" {
+                let raw: *mut gtk::gdk::ffi::GdkWindow = gdk_window.to_glib_none().0;
+                // SAFETY: gdk_window is a live GdkWaylandWindow on the GTK main thread.
+                unsafe { gdk_wayland_sys::gdk_wayland_window_unexport_handle(raw.cast()) };
+            }
+        });
+    }
+}
+
+fn format_x11_handle(xid: u64) -> String {
+    if xid == 0 {
+        String::new()
+    } else {
+        format!("x11:{xid:x}")
+    }
+}
+
+fn format_wayland_handle(handle: &str) -> String {
+    if handle.is_empty() {
+        String::new()
+    } else {
+        format!("wayland:{handle}")
+    }
+}
+
+unsafe extern "C" fn wayland_export_callback(
+    _window: *mut gdk_wayland_sys::GdkWaylandWindow,
+    handle: *const c_char,
+    user_data: *mut c_void,
+) {
+    if user_data.is_null() {
+        return;
+    }
+    let slot = unsafe { &mut *(user_data as *mut Option<mpsc::Sender<Option<String>>>) };
+    if let Some(sender) = slot.take() {
+        let value = if handle.is_null() {
+            None
+        } else {
+            unsafe { CStr::from_ptr(handle) }
+                .to_str()
+                .ok()
+                .map(format_wayland_handle)
+                .filter(|s| !s.is_empty())
+        };
+        let _ = sender.send(value);
+    }
+}
+
+unsafe extern "C" fn wayland_export_destroy(user_data: *mut c_void) {
+    if user_data.is_null() {
+        return;
+    }
+    let mut slot = unsafe { Box::from_raw(user_data as *mut Option<mpsc::Sender<Option<String>>>) };
+    if let Some(sender) = slot.take() {
+        let _ = sender.send(None);
+    }
+}
+
+fn export_parent_window(window: &tauri::WebviewWindow) -> ParentWindowHandle {
+    enum ExportState {
+        Immediate(String),
+        WaylandPending(mpsc::Receiver<Option<String>>),
+    }
+
+    let (tx, rx) = mpsc::channel();
+    let target = window.clone();
+    let scheduled = window.run_on_main_thread(move || {
+        let Ok(gtk_window) = target.gtk_window() else {
+            let _ = tx.send(ExportState::Immediate(String::new()));
+            return;
+        };
+        let Some(gdk_window) = gtk_window.window() else {
+            let _ = tx.send(ExportState::Immediate(String::new()));
+            return;
+        };
+        match gdk_window.display().type_().name() {
+            "GdkX11Display" => {
+                let id = gdk_window
+                    .downcast::<gdkx11::X11Window>()
+                    .ok()
+                    .map(|x11| format_x11_handle(x11.xid() as u64))
+                    .unwrap_or_default();
+                let _ = tx.send(ExportState::Immediate(id));
+            }
+            "GdkWaylandDisplay" => {
+                let (wl_tx, wl_rx) = mpsc::channel();
+                let user_data = Box::into_raw(Box::new(Some(wl_tx))).cast::<c_void>();
+                let raw: *mut gtk::gdk::ffi::GdkWindow = gdk_window.to_glib_none().0;
+                // SAFETY: raw is a live GdkWaylandWindow on the GTK main thread;
+                // wayland_export_destroy always frees user_data.
+                let started = unsafe {
+                    gdk_wayland_sys::gdk_wayland_window_export_handle(
+                        raw.cast(),
+                        Some(wayland_export_callback),
+                        user_data,
+                        Some(wayland_export_destroy),
+                    )
+                };
+                if started != 0 {
+                    let _ = tx.send(ExportState::WaylandPending(wl_rx));
+                } else {
+                    // GTK does not invoke destroy_notify when export fails to start.
+                    unsafe {
+                        drop(Box::from_raw(
+                            user_data as *mut Option<mpsc::Sender<Option<String>>>,
+                        ));
+                    }
+                    let _ = tx.send(ExportState::Immediate(String::new()));
+                }
+            }
+            _ => {
+                let _ = tx.send(ExportState::Immediate(String::new()));
+            }
+        }
+    });
+    if scheduled.is_err() {
+        return ParentWindowHandle {
+            identifier: String::new(),
+            wayland_unexport: None,
+        };
+    }
+    match rx.recv_timeout(Duration::from_millis(500)) {
+        Ok(ExportState::Immediate(identifier)) => ParentWindowHandle {
+            identifier,
+            wayland_unexport: None,
+        },
+        Ok(ExportState::WaylandPending(wl_rx)) => {
+            match wl_rx.recv_timeout(Duration::from_millis(500)) {
+                Ok(Some(identifier)) => ParentWindowHandle {
+                    identifier,
+                    wayland_unexport: Some(window.clone()),
+                },
+                _ => ParentWindowHandle {
+                    identifier: String::new(),
+                    wayland_unexport: Some(window.clone()),
+                },
+            }
+        }
+        Err(_) => ParentWindowHandle {
+            identifier: String::new(),
+            wayland_unexport: None,
+        },
+    }
+}
+
+pub(super) fn pick(window: &tauri::WebviewWindow, options: &PickOptions) -> PortalOutcome {
+    let parent_handle = export_parent_window(window);
+    let request = to_request(&parent_handle.identifier, options);
     let started = match crate::protected_launch::broker() {
         Some(broker) => start_brokered(broker),
         None => start_local(),
@@ -188,6 +357,33 @@ fn start_local() -> io::Result<(File, File, HelperProcess)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_x11_and_wayland_parent_window_handles() {
+        assert_eq!(format_x11_handle(0), "");
+        assert_eq!(format_x11_handle(0x2a0_0042), "x11:2a00042");
+        assert_eq!(format_wayland_handle(""), "");
+        assert_eq!(format_wayland_handle("abc-123"), "wayland:abc-123");
+    }
+
+    #[test]
+    fn to_request_forwards_parent_window_title_and_target_options() {
+        let opts = PickOptions {
+            title: "Save Export".into(),
+            target: PickTarget::Save {
+                file_name: "notes.json".into(),
+            },
+        };
+        let req = to_request("x11:2a00042", &opts);
+        assert_eq!(req.parent_window, "x11:2a00042");
+        assert_eq!(req.title, "Save Export");
+        assert_eq!(
+            req.target,
+            FileChooserTarget::Save {
+                file_name: "notes.json".into()
+            }
+        );
+    }
 
     #[test]
     fn maps_all_portal_statuses_cleanly() {

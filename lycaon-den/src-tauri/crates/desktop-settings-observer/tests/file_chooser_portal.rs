@@ -99,6 +99,7 @@ enum MockBehavior {
 #[derive(Debug, Default)]
 struct RecordedCall {
     method: String,
+    parent_window: String,
     title: String,
     directory: Option<bool>,
     current_name: Option<String>,
@@ -155,6 +156,7 @@ impl MockPortal {
                     let _reg = connection
                         .register_object("/org/freedesktop/portal/desktop", &info)
                         .method_call(move |_, sender, _, _, method, args, invocation| {
+                            let parent_window = args.child_value(0).str().unwrap_or("").to_owned();
                             let title = args.child_value(1).str().unwrap_or("").to_owned();
                             let opts = VariantDict::new(Some(&args.child_value(2)));
                             let token = opts
@@ -164,6 +166,7 @@ impl MockPortal {
                                 .unwrap_or_else(|| "tok".into());
                             *recorded_slot.lock().unwrap() = Some(RecordedCall {
                                 method: method.to_owned(),
+                                parent_window,
                                 title,
                                 directory: opts.lookup::<bool>("directory").ok().flatten(),
                                 current_name: opts.lookup::<String>("current_name").ok().flatten(),
@@ -288,7 +291,7 @@ fn open_folder_selects_path_via_portal_request_response() {
     let portal = MockPortal::new(&bus, MockBehavior::Select("file:///tmp/my%20folder".into()));
     let response = bus.run_chooser(&FileChooserRequest {
         schema_version: 1,
-        parent_window: String::new(),
+        parent_window: "x11:2a00042".into(),
         title: "Select Workspace Folder".into(),
         target: FileChooserTarget::Folder,
     });
@@ -296,6 +299,7 @@ fn open_folder_selects_path_via_portal_request_response() {
     assert_eq!(response.path.as_deref(), Some("/tmp/my folder"));
     let call = portal.recorded.lock().unwrap().take().unwrap();
     assert_eq!(call.method, "OpenFile");
+    assert_eq!(call.parent_window, "x11:2a00042");
     assert_eq!(call.title, "Select Workspace Folder");
     assert_eq!(call.directory, Some(true));
 }
