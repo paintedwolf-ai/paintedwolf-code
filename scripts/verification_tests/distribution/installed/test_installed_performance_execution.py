@@ -1,12 +1,15 @@
 """Installed performance samples cannot manufacture a qualified baseline."""
 import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from linux_release.installed_cases import performance, workflow
-from linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
 class InstalledPerformanceTests(unittest.TestCase):
@@ -184,6 +187,32 @@ class InstalledPerformanceTests(unittest.TestCase):
             with patch.object(performance, 'resource_samples', return_value=(incomplete_hw, {})):
                 self.assertEqual(performance.execute(binding, 'performance', 'memory-and-sustained-load', Path('/unused'))[4], 'unverified')
 
+        # Negative controls on _evaluate_status: inactive session, unconfirmed required GPU, and non-empty failures
+        self.assertEqual(
+            performance._evaluate_status({
+                'failures': [],
+                'remaining_requirements': [],
+                'gpu_probe': {'graphical_session_active': False, 'hardware_gpu_required': False, 'hardware_gpu_confirmed': False},
+            }),
+            'unverified',
+        )
+        self.assertEqual(
+            performance._evaluate_status({
+                'failures': [],
+                'remaining_requirements': [],
+                'gpu_probe': {'graphical_session_active': True, 'hardware_gpu_required': True, 'hardware_gpu_confirmed': False},
+            }),
+            'unverified',
+        )
+        self.assertEqual(
+            performance._evaluate_status({
+                'failures': [{'metric': 'peak_rss_bytes', 'measured': 600 << 20, 'absolute_limit': 512 << 20}],
+                'remaining_requirements': [],
+                'gpu_probe': {'graphical_session_active': True, 'hardware_gpu_required': True, 'hardware_gpu_confirmed': True},
+            }),
+            'failed',
+        )
+
     def test_tree_resources_aggregates_desktop_process_tree(self):
         identity = {'pid': 200, 'parent_pid': 100, 'start_time_ticks': 55}
         engine_sample = {'at_monotonic': 10.0, 'rss_bytes': 100 << 20, 'cpu_ticks': 10, 'context_switches': 50, 'identity': identity}
@@ -201,3 +230,120 @@ class InstalledPerformanceTests(unittest.TestCase):
             self.assertEqual(combined['desktop_tree_cpu_ticks'], 20)
             self.assertEqual(combined['desktop_tree_context_switches'], 90)
             self.assertEqual(combined['desktop_tree_process_count'], 3)
+
+    def test_descendant_pids_read_pid_metrics_and_gpu_fds_direct(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            fields = ['S', '1'] + ['0'] * 20
+            fields[11], fields[12] = '4', '6'
+            for pid, ppid, rss_kb in ((100, 1, 200), (101, 100, 300), (200, 101, 400)):
+                pdir = proc / str(pid)
+                (pdir / 'fd').mkdir(parents=True)
+                row = list(fields)
+                row[1] = str(ppid)
+                (pdir / 'stat').write_text(f'{pid} (proc{pid}) ' + ' '.join(row))
+                (pdir / 'status').write_text(
+                    f'VmRSS:\t{rss_kb} kB\nvoluntary_ctxt_switches:\t5\nnonvoluntary_ctxt_switches:\t2\n'
+                )
+                (pdir / 'comm').write_text(f'proc{pid}\n')
+
+            orig_path = performance.Path
+
+            def fake_path(arg):
+                s = str(arg)
+                if s == '/proc':
+                    return proc
+                if s.startswith('/proc/'):
+                    return proc / s[len('/proc/'):]
+                return orig_path(arg)
+
+            with patch.object(performance, 'Path', side_effect=fake_path):
+                self.assertEqual(performance._descendant_pids(100), [100, 101, 200])
+                m = performance._read_pid_metrics(101)
+                self.assertEqual(m['rss_bytes'], 300 * 1024)
+                self.assertEqual(m['cpu_ticks'], 10)
+                self.assertEqual(m['context_switches'], 7)
+                self.assertIsNone(performance._read_pid_metrics(999))
+
+                (proc / '101' / 'fd' / '3').write_text('')
+                (proc / '101' / 'fd' / '4').write_text('')
+
+                def fake_readlink(p):
+                    return '/dev/dri/renderD128' if str(p).endswith('/3') else '/dev/null'
+
+                with patch.object(performance.os, 'readlink', side_effect=fake_readlink):
+                    fds = performance._inspect_process_tree_gpu_fds(100)
+                self.assertTrue(fds['hardware_gpu_fd_open'])
+                self.assertEqual(fds['gpu_device_fds'], [{'pid': 101, 'comm': 'proc101', 'device': '/dev/dri/renderD128'}])
+
+    def test_run_probe_command_graphical_session_renderer_and_require_gpu_direct(self):
+        with patch.object(performance.shutil, 'which', return_value=None):
+            self.assertIsNone(performance._run_probe_command(['glxinfo', '-B']))
+        with patch.object(performance.shutil, 'which', return_value='/usr/bin/glxinfo'), \
+                patch.object(performance.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='ok\n')):
+            self.assertEqual(performance._run_probe_command(['glxinfo', '-B']), 'ok')
+        with patch.object(performance.shutil, 'which', return_value='/usr/bin/glxinfo'), \
+                patch.object(performance.subprocess, 'run', side_effect=subprocess.TimeoutExpired('glxinfo', 5)):
+            self.assertIsNone(performance._run_probe_command(['glxinfo', '-B']))
+
+        # _probe_graphical_session
+        with patch.dict(os.environ, {'DISPLAY': ':0', 'WAYLAND_DISPLAY': '', 'XDG_SESSION_ID': '3', 'XDG_SESSION_TYPE': 'x11'}, clear=False), \
+                patch.object(performance.shutil, 'which', return_value='/usr/bin/loginctl'), \
+                patch.object(performance, '_run_probe_command', return_value='Type=x11\nState=active\nRemote=no\n'):
+            sess = performance._probe_graphical_session()
+            self.assertTrue(sess['graphical_session_active'])
+            self.assertEqual(sess['session_type'], 'x11')
+
+        # _probe_graphics_renderer: glxinfo llvmpipe overrides nvidia-smi
+        def fake_probe_sw(cmd, timeout=10):
+            if cmd[0] == 'glxinfo':
+                return 'OpenGL renderer string: llvmpipe (LLVM 19.1.0, 256 bits)'
+            if cmd[0] == 'nvidia-smi':
+                return 'NVIDIA GeForce RTX 4090, 570.00'
+            return None
+
+        with patch.object(performance, '_run_probe_command', side_effect=fake_probe_sw):
+            r_sw = performance._probe_graphics_renderer()
+            self.assertFalse(r_sw['hardware_renderer_detected'])
+            self.assertIn('llvmpipe', r_sw['software_renderer_matches'])
+
+        # _probe_graphics_renderer: vulkaninfo hardware + llvmpipe coexistence without glxinfo
+        def fake_probe_vk(cmd, timeout=10):
+            if cmd[0] == 'vulkaninfo':
+                return 'deviceName = NVIDIA RTX 4090\ndeviceName = llvmpipe (LLVM 19.1.0)'
+            return None
+
+        with patch.object(performance, '_run_probe_command', side_effect=fake_probe_vk):
+            r_vk = performance._probe_graphics_renderer()
+            self.assertTrue(r_vk['hardware_renderer_detected'])
+            self.assertEqual(r_vk['software_renderer_matches'], [])
+
+        # _require_hardware_gpu from binding vs env
+        self.assertTrue(performance._require_hardware_gpu({'hardware_profile': {'require_hardware_gpu': True}}))
+        self.assertFalse(performance._require_hardware_gpu({'hardware_profile': {'require_hardware_gpu': False}}))
+        with patch.dict(os.environ, {'PW_REQUIRE_HARDWARE_GPU': '1'}, clear=False):
+            self.assertTrue(performance._require_hardware_gpu({}))
+
+    def test_resource_samples_attaches_streams_on_gpu_probe_case_failed(self):
+        class _FakeApp:
+            def __init__(self, binding):
+                self.observations = {'engine_identity': {'pid': 200}, 'launch_identity': {'pid': 100}}
+                self.stopped = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def stop(self):
+                self.stopped = True
+
+            def streams(self):
+                return {'app-stdout': b'out', 'app-stderr': b'err'}
+
+        with patch.object(performance, 'InstalledApp', _FakeApp), \
+                patch.object(performance, 'probe_gpu_and_session', side_effect=CaseFailed('software-renderer-detected')):
+            with self.assertRaises(CaseFailed) as ctx:
+                performance.resource_samples({'artifact': {'architecture': 'amd64'}})
+            self.assertEqual(ctx.exception.streams, {'app-stdout': b'out', 'app-stderr': b'err'})

@@ -435,6 +435,10 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
                 samples.append(tree_resources(root_pid, identity))
                 if index < 30:
                     time.sleep(1)
+    except CaseFailed as error:
+        app.stop()
+        error.streams = app.streams()
+        raise
     finally:
         app.stop()
     if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
