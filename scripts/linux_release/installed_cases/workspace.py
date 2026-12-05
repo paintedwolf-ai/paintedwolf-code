@@ -158,10 +158,156 @@ def fixture_path(root: Path) -> Path:
     return path
 
 
+def watch_exhaustion_recovery(binding: dict, root: Path) -> tuple[str, dict, dict]:
+    """Observe inotify watch limit and fail closed unless low-limit exhaustion namespace is armed."""
+    path = fixture_path(root)
+    inotify_limit = None
+    try:
+        inotify_limit = int(Path('/proc/sys/fs/inotify/max_user_watches').read_text().strip())
+    except (OSError, ValueError):
+        pass
+    app = InstalledApp(binding)
+    streams: dict = {}
+    with app:
+        opened = run(binding, 'pw', ['open', str(path.parent)], timeout=30)
+        streams.update({'open-' + k: opened[k] for k in ('stdout', 'stderr')})
+        path.write_text(EDITOR_TEXT)
+        disk = observed_file(path)
+        health = app.request('GET', '/health')
+        streams.update(app.streams())
+    if opened['exit_code'] != 0 or health.get('status') != 200:
+        return 'failed', {
+            'reason': 'installed-workspace-open-or-health-failed',
+            'inotify_max_user_watches': inotify_limit,
+            'project_open_exit_code': opened['exit_code'],
+            'health_status': health.get('status'),
+        }, streams
+    return 'unverified', {
+        'reason': 'inotify-exhaustion-requires-low-limit-disposable-namespace',
+        'inotify_max_user_watches': inotify_limit,
+        'project_open_exit_code': opened['exit_code'],
+        'disk_observed': disk,
+        'health_status': health.get('status'),
+    }, streams
+
+
+def same_and_cross_volume_trash(binding: dict, root: Path) -> tuple[str, dict, dict]:
+    """Fail closed until the installed app's own trash action and secondary mount are driven.
+
+    Per Coordinator Decision 080, calling gio trash directly from the test harness
+    is a proxy and does not verify the installed application's trash behavior.
+    """
+    return 'unverified', {
+        'reason': 'installed-app-trash-action-and-secondary-mount-required',
+    }, {}
+
+
+def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
+    """Verify the installed product persists and restores the opened project across restart."""
+    from .profile_observer import project_for_owned_root
+    path = fixture_path(root)
+    project_root = path.parent
+    app1 = InstalledApp(binding)
+    before_project = None
+    open_confirmation_clicked = False
+    with app1:
+        w1 = interactive_window(app1)
+        opened = run(binding, 'pw', ['open', str(project_root)], timeout=30)
+        needs_confirm = (
+            opened.get('exit_code') == 0
+            and b'Confirm the new project' in (opened.get('stdout') or b'')
+        )
+        confirm_attempted = False
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            before_project = project_for_owned_root(app1, project_root)
+            if before_project is not None:
+                break
+            if needs_confirm and not confirm_attempted:
+                confirm_attempted = True
+                try:
+                    with DesktopUI(app1) as ui:
+                        for label in ('Open project', 'Create new project'):
+                            try:
+                                ui.click(label)
+                                open_confirmation_clicked = True
+                                break
+                            except CaseUnavailable:
+                                continue
+                except CaseUnavailable:
+                    pass
+                before_project = project_for_owned_root(app1, project_root)
+                if before_project is not None:
+                    break
+            time.sleep(0.1)
+        if before_project is None and needs_confirm and not open_confirmation_clicked:
+            return 'unverified', {
+                'reason': 'project-open-confirmation-ui-unavailable',
+                'fixture_root': str(project_root),
+                'project_open_exit_code': opened['exit_code'],
+            }, app1.streams()
+        h1 = app1.request('GET', '/health')
+        rev1 = (h1.get('body') or {}).get('store_revision')
+        pid1 = (app1.observations.get('engine_identity') or {}).get('pid')
+        streams1 = app1.streams()
+    app2 = InstalledApp(binding)
+    with app2:
+        w2 = interactive_window(app2)
+        h2 = app2.request('GET', '/health')
+        rev2 = (h2.get('body') or {}).get('store_revision')
+        pid2 = (app2.observations.get('engine_identity') or {}).get('pid')
+        after_project = project_for_owned_root(app2, project_root)
+        streams2 = app2.streams()
+    disk = observed_file(path)
+    project_restored = (
+        before_project is not None
+        and after_project is not None
+        and after_project.get('project_id') == before_project.get('project_id')
+        and after_project.get('root_id') == before_project.get('root_id')
+    )
+    captures_ok = (
+        app1.observations.get('capture_complete') is True and not app1.observations.get('output_limit')
+        and app2.observations.get('capture_complete') is True and not app2.observations.get('output_limit')
+    )
+    passed = (
+        opened['exit_code'] == 0
+        and h1.get('status') == 200 and h2.get('status') == 200
+        and isinstance(rev1, int) and isinstance(rev2, int) and rev2 >= rev1
+        and pid1 != pid2
+        and isinstance(w1, dict) and w1.get('visible') is True
+        and isinstance(w2, dict) and w2.get('visible') is True
+        and disk['regular_owned_file'] is True
+        and project_restored
+        and captures_ok
+    )
+    return ('passed' if passed else 'failed', {
+        'fixture_root': str(project_root),
+        'project_open_exit_code': opened['exit_code'],
+        'first_launch': {'health_status': h1.get('status'), 'store_revision': rev1,
+                         'engine_pid': pid1, 'project': before_project},
+        'second_launch': {'health_status': h2.get('status'), 'store_revision': rev2,
+                          'engine_pid': pid2, 'project': after_project},
+        'project_restored': project_restored,
+        'fixture_intact': disk['regular_owned_file'],
+    }, {**{'first-' + k: v for k, v in streams1.items()}, **{'second-' + k: v for k, v in streams2.items()}})
+
+
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if binding.get('case_inputs', {}).get('desktop', {}) not in ({}, {'format_version': 1}):
         raise ValueError('workspace driver refuses arbitrary fixture paths and command hooks')
-    if (capability, case) != ('files', 'edit-search-review'):
+    if capability != 'files':
+        return retain(binding, capability, case, root, 'unverified',
+                      {'reason': 'remaining-native-workspace-interaction-required'})
+    if case == 'watch-exhaustion-recovery':
+        status, observations, streams = watch_exhaustion_recovery(binding, root)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if case == 'same-and-cross-volume-trash':
+        status, observations, streams = same_and_cross_volume_trash(binding, root)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if case == 'restore-after-restart':
+        status, observations, streams = restore_after_restart(binding, root)
+        return retain(binding, capability, case, root, status, observations, streams)
+    if case != 'edit-search-review':
         return retain(binding, capability, case, root, 'unverified',
                       {'reason': 'remaining-native-workspace-interaction-required'})
     path = fixture_path(root)
