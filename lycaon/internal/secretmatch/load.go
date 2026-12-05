@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/config"
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
 	"github.com/zricethezav/gitleaks/v8/detect"
 	"gopkg.in/yaml.v3"
@@ -60,24 +61,46 @@ const (
 	scannerProfile
 )
 
+var (
+	bundledMatcherOnce sync.Once
+	bundledTemplate    *Matcher
+	bundledOCRConfig   gconfig.Config
+	bundledOCRConf     ocrConfusionCatalog
+	bundledMatcherErr  error
+)
+
 // BuildMatcher compiles the merged outbound catalog.
 func BuildMatcher(layers ...Layer) (*Matcher, error) {
+	if len(layers) == 1 && layers[0].bundled == config.SecretPatternsDir && layers[0].dir == "" {
+		bundledMatcherOnce.Do(func() {
+			bundledTemplate, bundledOCRConfig, bundledOCRConf, bundledMatcherErr = buildMatcherTemplate(layers...)
+		})
+		if bundledMatcherErr != nil {
+			return nil, bundledMatcherErr
+		}
+		return cloneMatcherTemplate(bundledTemplate, bundledOCRConfig, bundledOCRConf), nil
+	}
+	m, _, _, err := buildMatcherTemplate(layers...)
+	return m, err
+}
+
+func buildMatcherTemplate(layers ...Layer) (*Matcher, gconfig.Config, ocrConfusionCatalog, error) {
 	cfg, units, err := buildConfig(outboundProfile, layers...)
 	if err != nil {
-		return nil, err
+		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
 
 	vendor, err := bundledKingfisherCatalog()
 	if err != nil {
-		return nil, err
+		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
 	placeholders, err := bundledPlaceholders()
 	if err != nil {
-		return nil, err
+		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
 	ocrConfusions, err := bundledOCRConfusions()
 	if err != nil {
-		return nil, err
+		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
 	m := matcherFromUnits(units)
 	m.addKingfisher(vendor)
@@ -86,7 +109,22 @@ func BuildMatcher(layers ...Layer) (*Matcher, error) {
 	built := detect.NewDetector(cfg)
 	built.MaxDecodeDepth = 2
 	m.detector = built
-	return m, nil
+	return m, cfg, ocrConfusions, nil
+}
+
+func cloneMatcherTemplate(tpl *Matcher, cfg gconfig.Config, ocrConfusions ocrConfusionCatalog) *Matcher {
+	return &Matcher{
+		detector:       tpl.detector,
+		titles:         tpl.titles,
+		severities:     tpl.severities,
+		localIDs:       tpl.localIDs,
+		vendorIDs:      tpl.vendorIDs,
+		requirements:   tpl.requirements,
+		screenCache:    newScreenCache(),
+		catalogVersion: tpl.catalogVersion,
+		placeholders:   tpl.placeholders,
+		ocr:            newOCRState(cfg, ocrConfusions),
+	}
 }
 
 // ScannerProfile couples repository rules with offline constraints.

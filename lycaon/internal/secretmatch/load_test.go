@@ -315,3 +315,26 @@ func TestBuildMatcherMissingDirStillActive(t *testing.T) {
 		t.Fatal("floor should still match AWS canary")
 	}
 }
+
+func TestBuildMatcherBundledSharesDetectorWithIsolatedState(t *testing.T) {
+	first, err := BuildMatcher(Bundled())
+	testutil.FailErr(t, "first BuildMatcher", err)
+	second, err := BuildMatcher(Bundled())
+	testutil.FailErr(t, "second BuildMatcher", err)
+	if first == second {
+		t.Fatal("bundled BuildMatcher returned the same Matcher pointer")
+	}
+	if first.detector != second.detector {
+		t.Fatal("bundled BuildMatcher compiled duplicate detectors")
+	}
+	if first.screenCache == second.screenCache {
+		t.Fatal("bundled BuildMatcher shared mutable screenCache across instances")
+	}
+	if first.ocr == second.ocr {
+		t.Fatal("bundled BuildMatcher shared mutable ocrState across instances")
+	}
+	first.SetScreenWindow(1024, 128)
+	if second.screenWindowBytes() == 1024 {
+		t.Fatal("mutating screen window on one bundled Matcher affected another")
+	}
+}
