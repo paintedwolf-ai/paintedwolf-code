@@ -138,7 +138,7 @@ class _FakeDesktopUI:
     def __exit__(self, exc_type, exc, tb):
         return False
 
-    def click(self, role: int, label: str) -> None:
+    def click(self, label: str) -> None:
         raise CaseUnavailable(f"button-{label}-absent")
 
     def visible(self, node) -> bool:
@@ -226,8 +226,8 @@ class ClipboardDriverTests(unittest.TestCase):
     def test_broken_app_missing_pasted_marker_in_composer_fails_closed(self):
         app = _FakeApp()
         composer = _FakeComposerNode(text_getter=lambda: "")
-        # Advance monotonic clock quickly so the 5s wait exits immediately.
-        ticks = iter([0.0, 0.1, 6.0, 6.1])
+        # Advance monotonic clock cleanly past the 5s paste wait after onboarding + composer lookup.
+        ticks = iter([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 10.1, 20.0])
         with mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)):
             result = self._run_clipboard(app=app, composer=composer, receive_paste=False)
         self.assertEqual(result["status"], "failed")
@@ -444,16 +444,23 @@ class ClipboardDriverTests(unittest.TestCase):
         clicked_labels: list[str] = []
 
         class _OnboardingUI(_FakeDesktopUI):
-            def click(self, role: int, label: str) -> None:
-                if label in ("Skip", "Continue"):
+            def click(self, label: str) -> None:
+                if label in ("Files and chat", "Continue", "Get started"):
                     clicked_labels.append(label)
+                    self.nodes = [n for n in self.nodes if n.name != label]
                     return
                 raise CaseUnavailable(f"absent-{label}")
 
-        self.assertEqual(
-            desktop_clipboard._dismiss_onboarding_if_present(_OnboardingUI(app, [])),
-            ["Skip", "Continue"],
-        )
+        onboarding_nodes = [
+            _FakeComposerNode(name="Files and chat", role=1, editable=False),
+            _FakeComposerNode(name="Continue", role=1, editable=False),
+            _FakeComposerNode(name="Get started", role=1, editable=False),
+        ]
+        with mock.patch.object(desktop_clipboard.time, "sleep", return_value=None):
+            self.assertEqual(
+                desktop_clipboard._dismiss_onboarding_if_present(_OnboardingUI(app, onboarding_nodes)),
+                ["Files and chat", "Continue", "Get started"],
+            )
 
 
 class InhibitorLifetimeTests(unittest.TestCase):
