@@ -47,7 +47,7 @@ func TaskSummaryForDistribution(normalizedName string) string {
 	case "requests":
 		return "make host-mediated synchronous HTTPS requests"
 	case "pypdf":
-		return "extract text, inspect metadata and merge PDFs"
+		return "extract text, inspect metadata, merge PDFs and verify written PDFs"
 	case "json5":
 		return "parse JSON5 configs with comments and trailing commas"
 	case "tzdata":
@@ -65,7 +65,9 @@ func TaskSummaryForDistribution(normalizedName string) string {
 	case "python-pptx":
 		return "read and write a slide deck (.pptx)"
 	case "fpdf2":
-		return "lay out a PDF report with Unicode text"
+		return "lay out simple PDF reports with Unicode text"
+	case "reportlab":
+		return "author coordinate PDFs (Canvas) and flowing multi-page reports (Platypus) with Unicode fonts"
 	case "pygments":
 		return "tokenize source code across languages"
 	case "charset-normalizer":
@@ -144,6 +146,13 @@ func OnDemandExamples() []CapabilityExample {
 			Distribution: "fpdf2",
 			TaskPhrases:  []string{"lay out a PDF report", "generate PDF", "fpdf2", "fpdf"},
 			Snippet:      "from fpdf import FPDF\npdf = FPDF()\npdf.add_font('DejaVu', '', '/packages/fonts/DejaVuSans.ttf')\npdf.add_font('DejaVu', 'B', '/packages/fonts/DejaVuSans-Bold.ttf')\npdf.add_page()\npdf.set_font('DejaVu', 'B', 14)\npdf.cell(0, 10, 'Quarterly Report — Zurich & Tokyo', new_x='LMARGIN', new_y='NEXT')\npdf.output('report.pdf')",
+		},
+		{
+			ID:           "reportlab",
+			Title:        "Author a flowing Unicode PDF report with ReportLab Platypus (Canvas for coordinates)",
+			Distribution: "reportlab",
+			TaskPhrases:  []string{"reportlab", "platypus", "reportlab canvas", "flowing PDF report", "repeatRows", "generate PDF", "lay out a PDF report"},
+			Snippet:      "from xml.sax.saxutils import escape\nfrom reportlab.lib import colors\nfrom reportlab.lib.pagesizes import letter\nfrom reportlab.lib.styles import ParagraphStyle\nfrom reportlab.pdfbase import pdfmetrics\nfrom reportlab.pdfbase.ttfonts import TTFont\nfrom reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Table, TableStyle\n\npdfmetrics.registerFont(TTFont('DejaVu', '/packages/fonts/DejaVuSans.ttf'))\nstyle = ParagraphStyle('Body', fontName='DejaVu', fontSize=10, leading=13)\ndoc = SimpleDocTemplate('report.pdf', pagesize=letter)\nrows = [['Region', 'Notes'], [Paragraph(escape('Zurich & Tokyo — Q4 <final>'), style), '14.2%']]\ntbl = Table(rows, colWidths=[340, 120], repeatRows=1)\ntbl.setStyle(TableStyle([('FONTNAME', (0, 0), (-1, -1), 'DejaVu'), ('GRID', (0, 0), (-1, -1), 0.5, colors.grey)]))\ndoc.build([Paragraph(escape('Quarterly Summary — Zurich & Tokyo'), style), Image('chart.png', width=180, height=90), tbl])\n# Use reportlab.pdfgen.canvas.Canvas for fixed-coordinate drawing and pypdf.PdfReader to verify written pages.",
 		},
 		{
 			ID:           "pygments",

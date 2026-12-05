@@ -108,6 +108,7 @@ func TestDefaultLaunchManifestRoundTripAndRoster(t *testing.T) {
 		"pyelftools":         "elftools",
 		"numpy":              "numpy",
 		"pandas":             "pandas",
+		"reportlab":          "reportlab",
 	}
 	if len(wantPublic) != LaunchPublicDistributionCount {
 		t.Fatalf("wantPublic len = %d, want %d", len(wantPublic), LaunchPublicDistributionCount)
