@@ -14,6 +14,7 @@ from ..installed_input.focus import EntryFocus
 from ..installed_input.protocol import EDITOR_TEXT
 from .records import CaseFailed, CaseUnavailable, retain
 from .process import run
+from .workspace_trash import TRASH_CASE, execute_same_and_cross_volume_trash
 
 BEFORE = 'Installed editor fixture.\nFind the qualification needle.\n'
 
@@ -161,6 +162,8 @@ def fixture_path(root: Path) -> Path:
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if binding.get('case_inputs', {}).get('desktop', {}) not in ({}, {'format_version': 1}):
         raise ValueError('workspace driver refuses arbitrary fixture paths and command hooks')
+    if (capability, case) == TRASH_CASE:
+        return execute_same_and_cross_volume_trash(binding, root)
     if (capability, case) != ('files', 'edit-search-review'):
         return retain(binding, capability, case, root, 'unverified',
                       {'reason': 'remaining-native-workspace-interaction-required'})
