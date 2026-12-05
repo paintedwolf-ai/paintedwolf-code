@@ -71,36 +71,58 @@ class InstalledPackagesTests(unittest.TestCase):
             self.assertIn("native_packages", binding["case_inputs"])
 
     def test_deb_conffiles_and_apparmor_profile_helpers(self):
+        md5 = "0123456789abcdef0123456789abcdef"
         self.assertEqual(
-            packages.parse_deb_conffiles("\n /etc/apparmor.d/painted-wolf-code 0123456789abcdef\n"),
-            {"etc/apparmor.d/painted-wolf-code"},
+            packages.parse_deb_conffiles(
+                f"\n /etc/apparmor.d/painted-wolf-code {md5}\n"
+                f" /etc/my app/custom.conf {md5} obsolete\n"
+                " /etc/new app/fresh.conf newconffile\n"
+            ),
+            {"etc/apparmor.d/painted-wolf-code", "etc/my app/custom.conf", "etc/new app/fresh.conf"},
         )
-        with self.assertRaises(ValueError):
-            packages.parse_deb_conffiles("etc/apparmor.d/painted-wolf-code 0123456789abcdef\n")
+        for bad in (f"etc/apparmor.d/painted-wolf-code {md5}\n",
+                    "/etc/apparmor.d/painted-wolf-code\n",
+                    "/etc/apparmor.d/painted-wolf-code notamd5\n"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                packages.parse_deb_conffiles(bad)
         with tempfile.TemporaryDirectory() as temporary:
-            profiles = Path(temporary) / "profiles"
-            self.assertIsNone(packages.apparmor_profile_loaded(profiles))
+            apparmor = Path(temporary) / "apparmor"
+            self.assertEqual(packages.apparmor_profile_state(apparmor), "inapplicable")
+            apparmor.mkdir()
+            self.assertEqual(packages.apparmor_profile_state(apparmor), "unobservable")
+            profiles = apparmor / "profiles"
             profiles.write_text("other-profile (enforce)\n")
-            self.assertFalse(packages.apparmor_profile_loaded(profiles))
+            self.assertEqual(packages.apparmor_profile_state(apparmor), "unloaded")
             profiles.write_text("other-profile (enforce)\npainted-wolf-code (enforce)\n")
-            self.assertTrue(packages.apparmor_profile_loaded(profiles))
+            self.assertEqual(packages.apparmor_profile_state(apparmor), "loaded")
 
     def test_deb_remove_preserves_conffile_and_purge_cleans_it_for_unmodified_and_modified_files(self):
+        md5 = "0123456789abcdef0123456789abcdef"
         entries = {
             "opt/painted-wolf-code/bin/pw": Entry("opt/painted-wolf-code/bin/pw", 0o755, 0, 0, "file"),
             "etc/apparmor.d/painted-wolf-code": Entry("etc/apparmor.d/painted-wolf-code", 0o644, 0, 0, "file"),
         }
-        for modified in (False, True):
-            with self.subTest(modified=modified), tempfile.TemporaryDirectory() as temporary:
+        for modified, aa_mode, expected_status in (
+            (False, "unloaded", "passed"),
+            (True, "unloaded", "passed"),
+            (False, "inapplicable", "passed"),
+            (False, "unobservable", "unverified"),
+        ):
+            with self.subTest(modified=modified, aa_mode=aa_mode), tempfile.TemporaryDirectory() as temporary:
                 base = Path(temporary).resolve()
-                root, profiles = base / "root", base / "profiles"
-                profiles.write_text("unrelated (enforce)\n")
+                root, apparmor = base / "root", base / "apparmor"
+                if aa_mode != "inapplicable":
+                    apparmor.mkdir()
+                    if aa_mode == "unloaded":
+                        (apparmor / "profiles").write_text("unrelated (enforce)\n")
                 payload = root / "opt/painted-wolf-code/bin/pw"
                 conffile = root / "etc/apparmor.d/painted-wolf-code"
                 payload.parent.mkdir(parents=True)
                 conffile.parent.mkdir(parents=True)
                 payload.write_bytes(b"ELF")
-                conffile.write_text("# user edit\n" if modified else "# default\n")
+                body = b"# user edit\n" if modified else b"# default\n"
+                conffile.write_bytes(body)
+                expected_digest = hashlib.sha256(body).hexdigest()
                 package = base / "selected.deb"
                 package.write_bytes(b"package")
                 binding = self.binding(package)
@@ -111,7 +133,7 @@ class InstalledPackagesTests(unittest.TestCase):
                     if args[:2] == ["dpkg-deb", "-f"]:
                         return 0, b"painted-wolf-code\n", b""
                     if args[:2] == ["dpkg-query", "-W"]:
-                        return 0, b" /etc/apparmor.d/painted-wolf-code abcdef\n", b""
+                        return 0, f" /etc/apparmor.d/painted-wolf-code {md5}\n".encode(), b""
                     if args[:4] == ["sudo", "-n", "dpkg", "--remove"]:
                         payload.unlink()
                         return 0, b"", b""
@@ -127,24 +149,29 @@ class InstalledPackagesTests(unittest.TestCase):
                         patch.object(packages, "inspect", return_value=entries), \
                         patch.object(packages, "bind", return_value={"payload": {"status": "passed"}}):
                     result = packages.removal(binding, "installation", "package-ownership-and-removal",
-                                              base / "evidence", root=root, apparmor_profiles=profiles)
-                self.assertEqual(result["status"], "passed")
+                                              base / "evidence", root=root, apparmor_root=apparmor)
+                self.assertEqual(result["status"], expected_status)
                 self.assertEqual(result["observations"]["remaining_payload_paths"], [])
-                self.assertEqual(result["observations"]["preserved_conffile_paths"], ["etc/apparmor.d/painted-wolf-code"])
-                self.assertFalse(result["observations"]["apparmor_profile_loaded"])
+                self.assertEqual(result["observations"]["pre_remove_conffiles"],
+                                 {"etc/apparmor.d/painted-wolf-code": expected_digest})
+                self.assertEqual(result["observations"]["post_remove_conffiles"],
+                                 {"etc/apparmor.d/painted-wolf-code": expected_digest})
+                self.assertEqual(result["observations"]["apparmor_state"], aa_mode)
                 self.assertEqual(result["observations"]["remaining_after_purge"], [])
                 self.assertTrue(result["observations"]["restored"])
 
-    def test_deb_removal_rejects_leftover_payload_loaded_apparmor_or_leftover_purge_conffile(self):
+    def test_deb_removal_rejects_leftover_payload_altered_or_vanished_conffile_loaded_apparmor_or_leftover_purge(self):
+        md5 = "0123456789abcdef0123456789abcdef"
         entries = {
             "opt/painted-wolf-code/bin/pw": Entry("opt/painted-wolf-code/bin/pw", 0o755, 0, 0, "file"),
             "etc/apparmor.d/painted-wolf-code": Entry("etc/apparmor.d/painted-wolf-code", 0o644, 0, 0, "file"),
         }
-        for scenario in ("leftover-payload", "loaded-apparmor", "leftover-after-purge"):
+        for scenario in ("leftover-payload", "vanished-conffile", "altered-conffile", "loaded-apparmor", "leftover-after-purge"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
                 base = Path(temporary).resolve()
-                root, profiles = base / "root", base / "profiles"
-                profiles.write_text("painted-wolf-code (enforce)\n" if scenario == "loaded-apparmor" else "")
+                root, apparmor = base / "root", base / "apparmor"
+                apparmor.mkdir()
+                (apparmor / "profiles").write_text("painted-wolf-code (enforce)\n" if scenario == "loaded-apparmor" else "")
                 payload = root / "opt/painted-wolf-code/bin/pw"
                 conffile = root / "etc/apparmor.d/painted-wolf-code"
                 payload.parent.mkdir(parents=True)
@@ -163,10 +190,14 @@ class InstalledPackagesTests(unittest.TestCase):
                     if args[:2] == ["dpkg-deb", "-f"]:
                         return 0, b"painted-wolf-code\n", b""
                     if args[:2] == ["dpkg-query", "-W"]:
-                        return 0, b" /etc/apparmor.d/painted-wolf-code abcdef\n", b""
+                        return 0, f" /etc/apparmor.d/painted-wolf-code {md5}\n".encode(), b""
                     if args[:4] == ["sudo", "-n", "dpkg", "--remove"]:
                         if scenario != "leftover-payload":
                             payload.unlink()
+                        if scenario == "vanished-conffile":
+                            conffile.unlink()
+                        elif scenario == "altered-conffile":
+                            conffile.write_text("# tampered\n")
                         return 0, b"", b""
                     if args[:4] == ["sudo", "-n", "dpkg", "--purge"]:
                         return 0, b"", b""
@@ -179,16 +210,19 @@ class InstalledPackagesTests(unittest.TestCase):
                         patch.object(packages, "inspect", return_value=entries), \
                         patch.object(packages, "bind", return_value={"payload": {"status": "passed"}}):
                     result = packages.removal(binding, "installation", "package-ownership-and-removal",
-                                              base / "evidence", root=root, apparmor_profiles=profiles)
+                                              base / "evidence", root=root, apparmor_root=apparmor)
                 self.assertEqual(result["status"], "failed")
-                if scenario == "leftover-payload":
-                    self.assertEqual(result["observations"]["remaining_payload_paths"], ["opt/painted-wolf-code/bin/pw"])
-                    self.assertFalse(any("--purge" in cmd for cmd in seen))
-                elif scenario == "loaded-apparmor":
-                    self.assertTrue(result["observations"]["apparmor_profile_loaded"])
-                    self.assertFalse(any("--purge" in cmd for cmd in seen))
-                else:
+                if scenario == "leftover-after-purge":
                     self.assertEqual(result["observations"]["remaining_after_purge"], ["etc/apparmor.d/painted-wolf-code"])
+                else:
+                    self.assertFalse(any("--purge" in cmd for cmd in seen))
+                    if scenario == "leftover-payload":
+                        self.assertEqual(result["observations"]["remaining_payload_paths"], ["opt/painted-wolf-code/bin/pw"])
+                    elif scenario == "loaded-apparmor":
+                        self.assertEqual(result["observations"]["apparmor_state"], "loaded")
+                    else:
+                        self.assertNotEqual(result["observations"]["post_remove_conffiles"],
+                                            result["observations"]["pre_remove_conffiles"])
 
     def test_deb_conffiles_query_failure_refuses_and_rpm_removal_passes_without_purge(self):
         with tempfile.TemporaryDirectory() as temporary:

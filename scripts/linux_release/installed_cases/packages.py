@@ -1,8 +1,10 @@
 """Native package lifecycle interactions, retaining failures and restoration results."""
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
+import re
 
 from ..campaign.runtime import bind
 from .package_payload import inspect, name as payload_name
@@ -19,27 +21,48 @@ def parse_deb_conffiles(output: str) -> set[str]:
         stripped = line.strip()
         if not stripped:
             continue
-        path = stripped.split()[0]
+        if stripped.endswith(" newconffile"):
+            path = stripped[:-len(" newconffile")].rstrip()
+        else:
+            if stripped.endswith(" obsolete"):
+                stripped = stripped[:-len(" obsolete")].rstrip()
+            if " " not in stripped:
+                raise ValueError("Debian conffile entry lacks a valid md5 digest")
+            path, digest = stripped.rsplit(" ", 1)
+            if not re.fullmatch(r"[0-9a-fA-F]{32}", digest):
+                raise ValueError("Debian conffile entry lacks a valid md5 digest")
         if not path.startswith("/"):
             raise ValueError("Debian conffile entry must be an absolute path")
         conffiles.add(payload_name(path.lstrip("/")))
     return conffiles
 
 
-def apparmor_profile_loaded(profiles_path: Path, profile: str = "painted-wolf-code") -> bool | None:
+def conffile_digests(root: Path, conffiles: set[str]) -> dict[str, str]:
+    digests = {}
+    for rel in sorted(conffiles):
+        path = root / rel
+        if os.path.lexists(path):
+            digests[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return digests
+
+
+def apparmor_profile_state(apparmor_root: Path = Path("/sys/kernel/security/apparmor"),
+                           profile: str = "painted-wolf-code") -> str:
+    if not apparmor_root.exists():
+        return "inapplicable"
     try:
-        content = profiles_path.read_text(encoding="utf-8")
+        content = (apparmor_root / "profiles").read_text(encoding="utf-8")
     except OSError:
-        return None
+        return "unobservable"
     for line in content.splitlines():
         entry = line.strip()
         if entry == profile or entry.startswith(profile + " ") or entry.startswith(profile + "("):
-            return True
-    return False
+            return "loaded"
+    return "unloaded"
 
 
 def removal(binding: dict, capability: str, case: str, evidence_root: Path, *,
-            root: Path = Path("/"), apparmor_profiles: Path = Path("/sys/kernel/security/apparmor/profiles")) -> dict:
+            root: Path = Path("/"), apparmor_root: Path = Path("/sys/kernel/security/apparmor")) -> dict:
     require_owned_guest(binding)
     package = current_package(binding)
     family = binding["artifact"]["installation"]
@@ -74,28 +97,38 @@ def removal(binding: dict, capability: str, case: str, evidence_root: Path, *,
         conffiles = set()
     observations["declared_conffiles"] = sorted(conffiles)
     entries = inspect(package, family, binding["artifact"]["identity"]["sha256"])
+    pre_remove_conffiles = conffile_digests(root, conffiles)
+    observations["pre_remove_conffiles"] = pre_remove_conffiles
     status = "failed"
     try:
         code, _ = run("remove", remove)
         remaining = [entry.name for entry in entries.values()
                      if entry.kind != "directory" and entry.name not in conffiles and os.path.lexists(root / entry.name)]
-        preserved = [entry.name for entry in entries.values()
-                     if entry.kind != "directory" and entry.name in conffiles and os.path.lexists(root / entry.name)]
+        post_remove_conffiles = conffile_digests(root, conffiles)
         observations["remaining_payload_paths"] = remaining
-        observations["preserved_conffile_paths"] = preserved
-        remove_ok = code == 0 and not remaining
+        observations["post_remove_conffiles"] = post_remove_conffiles
+        remove_ok = code == 0 and not remaining and post_remove_conffiles == pre_remove_conffiles
+        apparmor_state = None
         if family == "deb":
-            loaded = apparmor_profile_loaded(apparmor_profiles)
-            observations["apparmor_profile_loaded"] = loaded
-            if loaded is True:
+            apparmor_state = apparmor_profile_state(apparmor_root)
+            observations["apparmor_state"] = apparmor_state
+            if apparmor_state == "loaded":
                 remove_ok = False
         purge = purge_operation(family, owner)
         if remove_ok and purge is not None:
             purge_code, _ = run("purge", purge)
-            remaining_after_purge = [entry.name for entry in entries.values()
-                                     if entry.kind != "directory" and os.path.lexists(root / entry.name)]
+            remaining_after_purge = sorted({
+                *[entry.name for entry in entries.values()
+                  if entry.kind != "directory" and os.path.lexists(root / entry.name)],
+                *[rel for rel in conffiles if os.path.lexists(root / rel)],
+            })
             observations["remaining_after_purge"] = remaining_after_purge
-            status = "passed" if purge_code == 0 and not remaining_after_purge else "failed"
+            if purge_code != 0 or remaining_after_purge:
+                status = "failed"
+            elif apparmor_state == "unobservable":
+                status = "unverified"
+            else:
+                status = "passed"
         else:
             status = "passed" if remove_ok else "failed"
     except (OSError, ValueError) as error:
