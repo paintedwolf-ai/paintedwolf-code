@@ -75,10 +75,14 @@ def native_nix_client(socket_path: Path = Path(NIX_SOCKET)) -> Path:
     return physical
 
 
+def _host_pid_namespace() -> int:
+    return Path("/proc/self/ns/pid").stat().st_ino
+
+
 def _exercise_nix_daemon_or_dev_shell(binding: dict, mode: str) -> tuple[str, dict, dict]:
     program = native_nix_client()
     target = source_target(binding) if mode == "develop" else ""
-    namespace = Path("/proc/self/ns/pid").stat().st_ino
+    namespace = _host_pid_namespace()
     observations = {
         "installation": binding["artifact"]["installation"],
         "client": str(program),
@@ -92,6 +96,8 @@ def _exercise_nix_daemon_or_dev_shell(binding: dict, mode: str) -> tuple[str, di
         script = project / "nix-workflow.py"
         script.write_text(NIX_SCRIPT, encoding="utf-8")
         with InstalledApp(binding) as app:
+            if app.observations.get("private_api_available") is False:
+                raise CaseUnavailable("installed-development-case-requires-private-api-or-atspi-turn-adapter")
             for approved in (False, True):
                 nonce = uuid.uuid4().hex
                 arguments = {
@@ -160,7 +166,7 @@ def _exercise_cancellation_and_no_silent_escalation(binding: dict) -> tuple[str,
     else:
         return nix_cancellation_scenario(binding)
 
-    host_namespace = Path("/proc/self/ns/pid").stat().st_ino
+    host_namespace = _host_pid_namespace()
     observations: dict = {
         "installation": binding["artifact"]["installation"],
         "mode": "native-confined-cancellation",
@@ -175,6 +181,8 @@ def _exercise_cancellation_and_no_silent_escalation(binding: dict) -> tuple[str,
         nonce = uuid.uuid4().hex
 
         with InstalledApp(binding) as app:
+            if app.observations.get("private_api_available") is False:
+                raise CaseUnavailable("installed-development-case-requires-private-api-or-atspi-turn-adapter")
             # Phase 1: Ordinary command must remain confined (separate PID namespace, no silent host escalation).
             probe_args = {"command": shlex.join([str(Path(sys.executable).resolve()), str(probe_script), nonce])}
             with ProviderFixture([{"name": "command", "arguments": probe_args}]) as provider:
