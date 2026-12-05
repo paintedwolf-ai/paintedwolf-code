@@ -29,6 +29,7 @@ import {
   providerNeedsApiKey,
   providerShowsApiKeyControls,
   providerDiscoveryFailure,
+  providerObservedStatusHints,
   providerStatusLabel,
   providerToolCallSupport,
   providerContextWindowState,
@@ -1071,6 +1072,99 @@ describe("providerStatusLabel", () => {
         requires_api_key: false,
       }),
     ).toBe(MODELS_SETTINGS_COPY.statusUnavailable);
+  });
+
+  it.each([
+    ["rate_limited", "Last test rate-limited"],
+    ["server_error", "Last test failed: server error"],
+    ["unreachable", "Last test unreachable"],
+    ["failed", "Last test failed"],
+  ] as const)("shows the latest %s outcome after an earlier successful probe", (status, label) => {
+    const checkedAt = "2026-09-01T12:05:00Z";
+    const provider: ProviderMeta = {
+      ...providers[0]!,
+      credential_verified_at: "2026-09-01T12:00:00Z",
+      last_connection_test: { status, checked_at: checkedAt },
+    };
+    const timestamp = new Date(checkedAt).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    expect(providerObservedStatusHints(provider)).toEqual([`${label} ${timestamp}`]);
+    expect(providerIsReady(provider)).toBe(true);
+  });
+
+  it("distinguishes assignment readiness from connection test status after restart", () => {
+    const openrouterAfterRestart: ProviderMeta = {
+      id: "openrouter",
+      kind: "openrouter",
+      base_url: "https://openrouter.ai/api/v1",
+      configured: true,
+      ready_to_assign: true,
+      credential_present: true,
+      requires_api_key: true,
+      discovery_status: "ok",
+      features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
+      models: [providerModel("anthropic/claude-sonnet-4")],
+    };
+    expect(providerStatusLabel(openrouterAfterRestart)).toBe(MODELS_SETTINGS_COPY.statusReady);
+    expect(providerObservedStatusHints(openrouterAfterRestart)).toEqual([
+      MODELS_SETTINGS_COPY.observedConnectionNotTested,
+    ]);
+
+    const verified = {
+      ...openrouterAfterRestart,
+      credential_verified_at: "2026-09-01T12:00:00Z",
+      last_connection_test: {
+        status: "passed" as const,
+        checked_at: "2026-09-01T12:00:00Z",
+      },
+    };
+    expect(providerObservedStatusHints(verified)[0]).toContain("Credentials verified");
+
+    const rejected = {
+      ...openrouterAfterRestart,
+      last_connection_test: {
+        status: "credential_rejected" as const,
+        code: "provider_credential_rejected" as const,
+        message: "The provider rejected the API key.",
+        checked_at: "2026-09-01T12:05:00Z",
+      },
+    };
+    expect(providerIsReady(rejected)).toBe(true);
+    expect(providerStatusLabel(rejected)).toBe(MODELS_SETTINGS_COPY.statusKeyRejected);
+    expect(providerObservedStatusHints(rejected)[0]).toContain("Last test failed: API key rejected");
+    expect(providerObservedStatusHints(rejected)).not.toContain(
+      MODELS_SETTINGS_COPY.observedConnectionNotTested,
+    );
+
+    const keylessOllama: ProviderMeta = {
+      id: "ollama",
+      kind: "ollama",
+      base_url: "http://localhost:11434/v1",
+      configured: true,
+      ready_to_assign: true,
+      credential_present: false,
+      requires_api_key: false,
+      discovery_status: "ok",
+      features: { tool_calls: true, thinking: false, prompt_cache: "none" },
+      models: [providerModel("llama3.1")],
+      last_connection_test: {
+        status: "passed",
+        checked_at: "2026-09-01T12:10:00Z",
+      },
+    };
+    expect(providerObservedStatusHints(keylessOllama)[0]).toContain("Connection verified");
+    expect(providerObservedStatusHints(keylessOllama)[0]).not.toContain("Credentials");
+
+    const missingKey = {
+      ...openrouterAfterRestart,
+      configured: false,
+      ready_to_assign: false,
+      credential_present: false,
+    };
+    expect(providerStatusLabel(missingKey)).toBe(MODELS_SETTINGS_COPY.statusNeedsApiKey);
+    expect(providerObservedStatusHints(missingKey)).toEqual([]);
   });
 });
 

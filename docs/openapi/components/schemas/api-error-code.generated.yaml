@@ -203,6 +203,8 @@ components:
         - provider_not_found
         - provider_in_use
         - provider_not_configured
+        - provider_credential_rejected
+        - provider_configuration_changed
         - provider_empty_completion
         - provider_response_interrupted
         - provider_context_too_small
@@ -378,5 +380,7 @@ components:
         provider_catalog_unavailable: provider_setup
         provider_not_found: provider_setup
         provider_not_configured: provider_setup
+        provider_credential_rejected: provider_setup
+        provider_configuration_changed: provider_setup
         model_catalog_unreachable: provider_setup
         model_catalog_refresh_failed: provider_setup

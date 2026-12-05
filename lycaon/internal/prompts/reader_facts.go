@@ -255,9 +255,14 @@ func buildReaderFacts(
 		host, rawCanRequest["command"], canGitRead, canGitCommit, canGitBisect, loadableHeld,
 	)
 
+	runnerSecretVariableTools, canNameSecretVariable, secretProcessEnvAdmitted := secretVariableReaderFacts(
+		offered, offeredSet, effectiveSchemas, command.externalExec,
+	)
+
 	f := ReaderFacts{
 		CanAnyGitRead:                 canAnyGitRead,
 		CanAskUserSecret:              offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]),
+		CanNameSecretVariable:         canNameSecretVariable,
 		CanCommandExternalSelector:    reachHeld[toolcontract.ReachCommandExternalExecSelector],
 		CanCommandVerify:              offeredSet["command"] && command.externalExec,
 		CanGitBisect:                  canGitBisect,
@@ -289,6 +294,7 @@ func buildReaderFacts(
 		ProfileCommandExternalExec:    command.externalExec,
 		ProfileCommandNetworkEgress:   command.networkEgress,
 		ProfileHasCodeRewrite:         command.mutation && (offeredSet["code_rewrite"] || toolcontract.CommandLanguageReachable("code-rewrite", reachHeld)),
+		PythonResolvesSecrets:         host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets,
 		ProfileHasManagedSecrets:      len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet),
 		ProfileHasPageControls:        hasToolFamily(offeredSet, "page"),
 		ProfileHasRetrieval:           profileHasRetrievalTool(offeredSet),
@@ -312,6 +318,8 @@ func buildReaderFacts(
 		RunnerLocalListenTools:        runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLocalListen, "capability_request.local_listen", connects),
 		RunnerLoopbackConnectTools:    runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLoopbackConnect, "capability_request.loopback_connect", connects),
 		RunnerSecretUseTools:          projectedSchemaTools(offered, effectiveSchemas, "secret_use", false),
+		RunnerSecretVariableTools:     runnerSecretVariableTools,
+		SecretProcessEnvAdmitted:      secretProcessEnvAdmitted,
 		RunnerSocketTools:             runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilitySocket, "capability_request.socket_paths", connects),
 		RunnerSocksProxyTools:         projectedSchemaTools(offered, effectiveSchemas, "socks_proxy", false),
 		RunnerWriteRootTools:          runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityWriteRoot, "capability_request.write_root", command.mutation && command.externalExec),
@@ -340,6 +348,24 @@ func buildReaderFacts(
 		return nil, nil, err
 	}
 	return f.Map(), effectiveSchemas, nil
+}
+
+func secretVariableReaderFacts(
+	offered []string,
+	offeredSet map[string]bool,
+	effectiveSchemas map[string]map[string]any,
+	externalExec bool,
+) ([]string, bool, bool) {
+	runnerSecretVariableTools := make([]string, 0, 2)
+	for _, tool := range offered {
+		if tool == "command" || tool == "verify" {
+			runnerSecretVariableTools = append(runnerSecretVariableTools, tool)
+		}
+	}
+	canNameSecretVariable := (offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]) && toolschema.SchemaAcceptsField(effectiveSchemas["ask_user"], "secret.variable")) ||
+		(offeredSet["secret_generate"] && toolschema.SchemaAcceptsField(effectiveSchemas["secret_generate"], "variable"))
+	secretProcessEnvAdmitted := len(runnerSecretVariableTools) > 0 && externalExec
+	return runnerSecretVariableTools, canNameSecretVariable, secretProcessEnvAdmitted
 }
 
 func populateReaderFamilyMaps(

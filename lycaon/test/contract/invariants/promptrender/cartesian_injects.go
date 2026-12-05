@@ -268,8 +268,8 @@ func renderRemainingCoordInjectsForRep(
 				Repo:    api.RepoBrief{Languages: []string{"Go"}, FileCount: 42, Layout: api.RepoLayout{Files: []string{"cmd/main.go"}}},
 				Workers: &api.BoardWorkersSlice{"workers": namedWorkers},
 				OrientationRoots: []api.BoardOrientationRoot{
-					{Label: "primary", IsPrimary: true, Brief: api.RepoBrief{Languages: []string{"Go"}, FileCount: 20, Layout: api.RepoLayout{Files: []string{"cmd/main.go"}}}, Truncated: true},
-					{Label: "secondary", Brief: api.RepoBrief{Languages: []string{"Markdown"}, FileCount: 5, Layout: api.RepoLayout{Files: []string{"README.md"}}}, Truncated: false},
+					{Label: "primary", Variable: "primary", IsPrimary: true, Brief: api.RepoBrief{Languages: []string{"Go"}, FileCount: 20, Layout: api.RepoLayout{Files: []string{"cmd/main.go"}}}, Truncated: true},
+					{Label: "Secondary", Variable: "secondary", Brief: api.RepoBrief{Languages: []string{"Markdown"}, FileCount: 5, Layout: api.RepoLayout{Files: []string{"README.md"}}}, Truncated: false},
 					{Label: "third", Brief: api.RepoBrief{Languages: []string{"YAML"}, FileCount: 2}},
 				},
 			},

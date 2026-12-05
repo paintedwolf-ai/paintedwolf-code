@@ -20,24 +20,16 @@ if ! command -v bun >/dev/null 2>&1; then
   exit 1
 fi
 
-pull_e2e_images() {
+prepare_e2e_images() (
   local compose_file="${ROOT}/lycaon/test/fixtures/e2e/docker-compose.e2e.yml"
-  local images
-  images="$(
-    LYCAON_REPO_ROOT="${ROOT}" \
-    LYCAON_E2E_STATE_DIR="${TMPDIR:-/tmp}" \
-    LYCAON_E2E_SOCKET_DIR="${TMPDIR:-/tmp}/e2e-s" \
-    LYCAON_E2E_PROJECT_DIR="${ROOT}" \
-    LYCAON_E2E_CONFIG_DIR="${TMPDIR:-/tmp}" \
-      docker compose -f "${compose_file}" config --images
-  )"
-  while IFS= read -r image; do
-    [[ -n "${image}" ]] || continue
-    if ! docker image inspect "${image}" >/dev/null 2>&1; then
-      docker pull "${image}"
-    fi
-  done <<<"${images}"
-}
+  export LYCAON_REPO_ROOT="${ROOT}"
+  export LYCAON_E2E_STATE_DIR="${TMPDIR:-/tmp}"
+  export LYCAON_E2E_SOCKET_DIR="${TMPDIR:-/tmp}/e2e-s"
+  export LYCAON_E2E_PROJECT_DIR="${ROOT}"
+  export LYCAON_E2E_CONFIG_DIR="${TMPDIR:-/tmp}"
+  docker compose -f "${compose_file}" pull --ignore-buildable --policy missing
+  docker compose -f "${compose_file}" build sidecar
+)
 
 # Specs that start their own engine run the host build. The containers' engine
 # runs the maintained scanner for the container's platform.
@@ -100,7 +92,7 @@ if [[ "${LYCAON_E2E_SHARD_CHILD:-0}" != "1" ]]; then
       echo "playwright install --with-deps failed; retrying without system deps" >&2
       bunx playwright install chromium webkit
     fi
-    pull_e2e_images
+    prepare_e2e_images
     rm -rf "${ROOT}/lycaon-den/test-results" "${ROOT}/lycaon-den/playwright-report"
     mkdir -p "${PW_ARTIFACT_ROOT}/e2e-state"
     prepared="$(mktemp -d "${PW_ARTIFACT_ROOT}/e2e-state/prepared.XXXXXX")"
@@ -164,6 +156,7 @@ owned_prepared=""
 setup_cleanup() {
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" ]]; then
     if [[ -n "${owned_state_dir}" ]]; then
+      chmod -R u+w "${owned_state_dir}" 2>/dev/null || true
       rm -rf "${owned_state_dir}"
     fi
     if [[ -n "${owned_socket_dir}" ]]; then
@@ -210,6 +203,7 @@ cleanup() {
     rm -rf "${owned_prepared}"
   fi
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" && -n "${owned_state_dir}" ]]; then
+    chmod -R u+w "${owned_state_dir}" 2>/dev/null || true
     rm -rf "${owned_state_dir}"
   fi
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" && -n "${owned_socket_dir}" ]]; then

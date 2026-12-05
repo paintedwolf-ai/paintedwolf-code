@@ -1,12 +1,33 @@
-//! The primary native chooser stays inside the protected desktop process.
+//! Linux native chooser: prefers the desktop-owned `org.freedesktop.portal.FileChooser`
+//! (launched via the broker outside `pw-launch`'s Landlock domain so `glycin`'s
+//! real `bwrap` decoder sandbox works natively), with in-process GTK3 fallback
+//! only outside `pw-launch`'s Landlock domain.
 use gtk::{prelude::*, ResponseType};
 use std::path::PathBuf;
 use std::sync::mpsc;
+use super::linux_portal_picker::{self, PortalOutcome};
 use super::pick_path::{valid_selection, PickOptions, PickTarget};
 type Selection = Option<PathBuf>;
 
-/// This worker waits for GTK response signals without nesting the shell's loop.
+/// Runs the desktop-owned portal chooser first; falls back to in-process GTK3
+/// only when outside `pw-launch`'s Landlock domain and no portal is available.
 pub(super) fn pick(window: &tauri::WebviewWindow, options: PickOptions) -> Result<Selection, String> {
+    match linux_portal_picker::pick(window, &options) {
+        PortalOutcome::Selected(path) => return Ok(path),
+        PortalOutcome::Error(message) => return Err(message),
+        PortalOutcome::Unavailable(reason) => {
+            if crate::protected_launch::broker().is_some() {
+                return Err(format!(
+                    "The desktop file chooser portal is unavailable ({reason}). Ensure xdg-desktop-portal and a desktop portal backend are running."
+                ));
+            }
+        }
+    }
+    pick_in_process(window, options)
+}
+
+/// This worker waits for GTK response signals without nesting the shell's loop.
+fn pick_in_process(window: &tauri::WebviewWindow, options: PickOptions) -> Result<Selection, String> {
     let (send, receive) = mpsc::channel();
     let target = window.clone();
     window

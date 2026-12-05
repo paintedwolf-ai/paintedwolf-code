@@ -101,7 +101,8 @@ func seedPythonProgramReceipts(t *testing.T, store *portablepython.FileReceiptSt
 		ParentOperationID: "open-1",
 		Record: pythondocuments.PublicationRecord{
 			ExecutionID: execution.ExecutionID, OperationID: "commit-1", Operation: "create",
-			Target: pythonruntime.CanonicalTarget{RelPath: "report.txt"},
+			Target:            pythonruntime.CanonicalTarget{RelPath: "report.txt"},
+			CommittedRevision: &pythondocuments.DocumentRevision{DiskSHA256: "rev-1"},
 		},
 		Attribution: pythonevidence.WriteAttribution{
 			HostPublicationID: "publication-1", AttributionKind: pythonevidence.AttributionPythonWorkspacePublication,

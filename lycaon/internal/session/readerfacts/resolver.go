@@ -7,6 +7,7 @@ import (
 
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -35,9 +36,10 @@ type Sources struct {
 
 // Resolver derives prompts.HostFacts for a live session.
 type Resolver struct {
-	src        Sources
-	webSearch  func() bool
-	runContext func(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error)
+	src            Sources
+	PythonServices func() toolcontract.PythonServices
+	webSearch      func() bool
+	runContext     func(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error)
 }
 
 // New returns a Resolver over src; Bind completes it.
@@ -62,6 +64,8 @@ type Observation struct {
 	OnWorkerBranch        bool
 	WebSearch             bool
 	ApprovalPosture       gate.Posture
+	PythonServices        toolcontract.PythonServices
+	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
 	SessionScratchDir     string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
@@ -95,8 +99,10 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		HasGit:                hasGit,
 		HasAnyGitRoot:         hasAnyGit,
 		OnWorkerBranch:        obs.OnWorkerBranch,
+		PythonSession:         toolcontract.SessionPythonSource(sess, obs.PythonSource),
 		WebSearch:             obs.WebSearch,
 		ReviewsConfinedWrites: obs.ApprovalPosture.ReviewsConfinedWrites(),
+		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
 	}
@@ -158,10 +164,14 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		Roots:                 roots,
 		BranchRoot:            branchRoot,
 		OnWorkerBranch:        onBranch,
+		PythonSource:          src.Workspaces.PythonSource(ctx, sess),
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
 		IsRepo:                isRepo,
+	}
+	if r.PythonServices != nil {
+		obs.PythonServices = r.PythonServices()
 	}
 	// A child the spawn has not created yet has no scratch folder.
 	if !sess.IsWorkerChild() || strings.TrimSpace(sess.ID) != "" {

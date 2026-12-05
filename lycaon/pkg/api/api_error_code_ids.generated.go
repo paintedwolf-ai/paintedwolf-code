@@ -565,6 +565,12 @@ const (
 	// ApiErrorCodeProviderNotConfigured LLM provider has no API key or local
 	// backend
 	ApiErrorCodeProviderNotConfigured ApiErrorCode = "provider_not_configured"
+	// ApiErrorCodeProviderCredentialRejected LLM provider rejected the saved
+	// credentials during connectivity validation
+	ApiErrorCodeProviderCredentialRejected ApiErrorCode = "provider_credential_rejected"
+	// ApiErrorCodeProviderConfigurationChanged LLM provider credentials or
+	// endpoint changed while a connectivity test was in flight
+	ApiErrorCodeProviderConfigurationChanged ApiErrorCode = "provider_configuration_changed"
 	// ApiErrorCodeProviderEmptyCompletion LLM provider returned no text or tool
 	// calls
 	ApiErrorCodeProviderEmptyCompletion ApiErrorCode = "provider_empty_completion"
@@ -1217,6 +1223,8 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeProviderNotFound,
 	ApiErrorCodeProviderInUse,
 	ApiErrorCodeProviderNotConfigured,
+	ApiErrorCodeProviderCredentialRejected,
+	ApiErrorCodeProviderConfigurationChanged,
 	ApiErrorCodeProviderEmptyCompletion,
 	ApiErrorCodeProviderResponseInterrupted,
 	ApiErrorCodeProviderContextTooSmall,
@@ -1457,7 +1465,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeSandboxSocketPathLimit,
 		ApiErrorCodeSandboxSocketPathChanged:
 		return 400
-	case ApiErrorCodeUnauthorized:
+	case ApiErrorCodeProviderCredentialRejected,
+		ApiErrorCodeUnauthorized:
 		return 401
 	case ApiErrorCodeChoiceTransitionActorDenied,
 		ApiErrorCodePersistNotConfirmed,
@@ -1623,6 +1632,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeSourceInventoryPending,
 		ApiErrorCodeProviderInUse,
 		ApiErrorCodeProviderNotConfigured,
+		ApiErrorCodeProviderConfigurationChanged,
 		ApiErrorCodeQueueRevisionConflict,
 		ApiErrorCodeQueueEmpty,
 		ApiErrorCodeQueueSendPending,
@@ -1796,6 +1806,10 @@ func (c ApiErrorCode) Recovery() string {
 	case ApiErrorCodeProviderNotFound:
 		return "provider_setup"
 	case ApiErrorCodeProviderNotConfigured:
+		return "provider_setup"
+	case ApiErrorCodeProviderCredentialRejected:
+		return "provider_setup"
+	case ApiErrorCodeProviderConfigurationChanged:
 		return "provider_setup"
 	case ApiErrorCodeModelCatalogUnreachable:
 		return "provider_setup"

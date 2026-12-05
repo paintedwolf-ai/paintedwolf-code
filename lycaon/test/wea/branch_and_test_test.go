@@ -25,8 +25,7 @@ import (
 func TestBranchAndTestWorkflow(t *testing.T) {
 	gittestsetup.Enable()
 	f := programtest.New(t, programtest.Options{})
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
+	ctx := t.Context()
 	testutil.FailErr(t, "copy branch fixture", os.CopyFS(f.Dir, os.DirFS("testdata/branch-and-test")))
 	suite := filepath.Join(f.Dir, "test_endpoint.py")
 	original, err := os.ReadFile(suite)
@@ -39,14 +38,16 @@ func TestBranchAndTestWorkflow(t *testing.T) {
 	testutil.FailErr(t, "seed user edit", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte(userBytes), 0o600))
 	run := func(source string, status int) command.ProgramOutcome {
 		t.Helper()
-		raw, err := f.Call(t, ctx, source)
+		callCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		raw, err := f.Call(t, callCtx, source)
 		testutil.FailErr(t, "run "+source, err)
 		var result command.ProgramOutcome
 		testutil.FailErr(t, "decode "+source, json.Unmarshal([]byte(raw), &result))
 		if result.ProgramID == "" || result.Status != status || result.Refusal != nil {
 			t.Fatalf("%s: expected exit %d, got %s", source, status, raw)
 		}
-		receipt, err := f.Recorder.ProjectProgram(ctx, f.Session, result.ProgramID, 8)
+		receipt, err := f.Recorder.ProjectProgram(callCtx, f.Session, result.ProgramID, 8)
 		testutil.FailErr(t, "read program receipt", err)
 		if receipt.ExecutedChildren == 0 || receipt.Program.State == "running" {
 			t.Fatalf("unsettled command receipt: %+v", receipt.Program)

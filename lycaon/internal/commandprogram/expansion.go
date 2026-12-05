@@ -61,7 +61,7 @@ func (e *WordExpander) ExpandFields(ctx context.Context, scope ExpansionScope, w
 	}
 	defer run.close()
 	err = run.braceWords(ctx, word.Parts, func(parts []commandsurface.WordNode) error {
-		if err := run.word(ctx, parts); err != nil {
+		if err := run.word(ctx, parts, false); err != nil {
 			return err
 		}
 		return run.assembly.finish()
@@ -86,7 +86,7 @@ func (e *WordExpander) ExpandScalarField(ctx context.Context, scope ExpansionSco
 		return Field{}, err
 	}
 	defer run.close()
-	if err := run.word(ctx, word.Parts); err != nil {
+	if err := run.word(ctx, word.Parts, false); err != nil {
 		return Field{}, err
 	}
 	value, err := run.join(ctx, run.assembly.current, e.limits.valueBytes, "variable_value_bytes")
@@ -102,7 +102,7 @@ func (e *WordExpander) ExpandPattern(ctx context.Context, scope ExpansionScope, 
 		return nil, err
 	}
 	defer run.close()
-	if err := run.word(ctx, word.Parts); err != nil {
+	if err := run.word(ctx, word.Parts, false); err != nil {
 		return nil, err
 	}
 	var size int64
@@ -135,7 +135,7 @@ func (e *WordExpander) ExpandDocument(ctx context.Context, scope ExpansionScope,
 	}
 	defer run.close()
 	run.document = &documentText{literal: delimiterQuoted(redirect.Target), stripTabs: redirect.Operator == "<<-", lineStart: true}
-	if err := run.word(ctx, body.Parts); err != nil {
+	if err := run.word(ctx, body.Parts, false); err != nil {
 		return "", err
 	}
 	return run.join(ctx, run.assembly.current, e.limits.documentBytes, "here_document_bytes")
@@ -150,7 +150,7 @@ func (e *WordExpander) expandHereString(ctx context.Context, scope ExpansionScop
 		return "", err
 	}
 	defer run.close()
-	if err := run.word(ctx, word.Parts); err != nil {
+	if err := run.word(ctx, word.Parts, false); err != nil {
 		return "", err
 	}
 	value, err := run.join(ctx, run.assembly.current, e.limits.documentBytes, "here_document_bytes")

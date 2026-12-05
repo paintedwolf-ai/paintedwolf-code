@@ -361,7 +361,7 @@ test("the thumb addresses a million-row tree and contracts after collapse", asyn
     const row = file?.closest<HTMLElement>(".den-files-tree-virtual__row");
     if (!match || !row) return Infinity;
     const rank = 2 + Number(match[1]) * 10_000 + Number(match[2]);
-    const logical = rank * 26 - new DOMMatrix(row.style.transform).m42 + element.scrollTop;
+    const logical = rank * 26 - new DOMMatrix(getComputedStyle(row).transform).m42 + element.scrollTop;
     return Math.abs(logical / (1_000_001 * 26 - element.clientHeight) - 0.3);
   })).toBeLessThan(0.003);
   await page.locator('.den-files-tree__label--dir[data-path="."]:visible').first().press("End");

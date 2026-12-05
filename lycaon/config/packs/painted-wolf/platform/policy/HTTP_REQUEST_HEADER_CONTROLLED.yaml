@@ -3,14 +3,16 @@ id: HTTP_REQUEST_HEADER_CONTROLLED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.controlled_header, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.controlled_header, paintedwolf.python_guest, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "HTTP_REQUEST_HEADER_CONTROLLED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool_args
 message: A request header is controlled by the host
-what: The host controls the `{{ paintedwolf.controlled_header }}` request header.
-fix: Remove that header from the request and let the host set it.
+what: >-
+  {% if paintedwolf.python_guest %}The host sets the `{{ paintedwolf.controlled_header }}` header for this requests call.{% else %}The host controls the `{{ paintedwolf.controlled_header }}` request header.{% endif %}
+fix: >-
+  {% if paintedwolf.python_guest %}Remove `{{ paintedwolf.controlled_header }}` from the headers passed to requests.{% else %}Remove that header from the request and let the host set it.{% endif %}
 x-paintedwolf-scenarios:
   - id: routing
     vars:
@@ -24,3 +26,23 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       controlled_header: Proxy-Authorization
+  - id: python_request
+    vars:
+      tool: python
+      python_guest: true
+      controlled_header: Connection
+    expect_contains: ["Remove `Connection` from the headers passed to requests."]
+  - id: pytest_request
+    vars:
+      tool: command
+      python_guest: true
+      controlled_header: Connection
+    expect_contains: ["Remove `Connection` from the headers passed to requests."]
+  - id: native_with_variables
+    vars:
+      profile: implement
+      tool: http_request
+      python_guest: false
+      python_http_request: false
+      secret_variable: API_KEY
+      secret_variables: [DB_PASS]

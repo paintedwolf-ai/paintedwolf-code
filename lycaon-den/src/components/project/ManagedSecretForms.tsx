@@ -1,5 +1,9 @@
 import { Show, createMemo, createSignal, createUniqueId } from "solid-js";
 import {
+  MAX_SECRET_VARIABLE_LENGTH,
+  previewDerivedSecretVariableName,
+} from "../../api/managed-secret-reference.ts";
+import {
   MANAGED_SECRETS_COPY as C,
   draftProblemMessage,
   agentUseDeadlineChoiceLabel,
@@ -105,24 +109,36 @@ function AgentUseDeadlineField(props: {
 
 type AddFormProps = {
   busy: boolean;
+  existingVariables?: string[];
   onCancel: () => void;
   onSubmit: (draft: SecretDraft) => void;
 };
 
 export function ManagedSecretAddForm(props: AddFormProps) {
   const [name, setName] = createSignal("");
+  const [variable, setVariable] = createSignal("");
   const [purpose, setPurpose] = createSignal("");
   const [value, setValue] = createSignal("");
   const [choice, setChoice] = createSignal<AgentUseDeadlineChoice>("never");
   const [customDate, setCustomDate] = createSignal("");
   const [showProblems, setShowProblems] = createSignal(false);
 
-  const draft = (): SecretDraft => ({
-    name: name(),
-    purpose: purpose(),
-    value: value(),
-    agentUseEndsAt: "",
-  });
+  const derivedPreview = createMemo(() =>
+    name().trim()
+      ? previewDerivedSecretVariableName(name(), props.existingVariables)
+      : "STRIPE_TEST_KEY",
+  );
+
+  const draft = (): SecretDraft => {
+    const trimmedVar = variable().trim();
+    return {
+      name: name(),
+      ...(trimmedVar ? { variable: trimmedVar } : {}),
+      purpose: purpose(),
+      value: value(),
+      agentUseEndsAt: "",
+    };
+  };
   const problem = createMemo(() => addDraftProblem(draft()));
   const deadline = createMemo(() => resolveAgentUseDeadline(choice(), customDate(), new Date()));
   const deadlineProblem = createMemo(() => {
@@ -152,13 +168,31 @@ export function ManagedSecretAddForm(props: AddFormProps) {
         </div>
       </header>
 
-      <DenField label={C.addName} error={problemFor(["name_missing", "name_too_long"])}>
+      <DenField
+        label={C.addName}
+        error={problemFor(["name_missing", "name_too_long"])}
+      >
         <DenInput
           data-testid="managed-secret-add-name"
           maxlength={SECRET_NAME_MAX}
           placeholder={C.addNamePlaceholder}
           value={name()}
           onInput={(event) => setName(event.currentTarget.value)}
+        />
+      </DenField>
+
+      <DenField
+        label={C.addVariable}
+        hint={C.addVariableHint(derivedPreview())}
+      >
+        <DenInput
+          data-testid="managed-secret-add-variable"
+          maxlength={MAX_SECRET_VARIABLE_LENGTH}
+          placeholder={derivedPreview()}
+          autocomplete="off"
+          spellcheck={false}
+          value={variable()}
+          onInput={(event) => setVariable(event.currentTarget.value)}
         />
       </DenField>
 

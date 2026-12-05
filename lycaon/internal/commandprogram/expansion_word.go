@@ -17,6 +17,7 @@ type expansionPiece struct {
 	text   string
 	quoted bool
 	subst  *ProcessSubstitution
+	unset  *UnsetExpansion
 }
 
 // pieceBytes conservatively covers one piece record and its slice growth.
@@ -25,7 +26,7 @@ const pieceBytes = 48
 type documentText struct{ literal, stripTabs, lineStart bool }
 
 // expansionRun is the working state of one word. Fields mode assembles fields
-// with fixed space/tab/LF splitting of unquoted expansions; scalar and pattern
+// using IFS to split unquoted expansion output. Scalar and pattern
 // modes keep one value.
 type expansionRun struct {
 	ctx                     context.Context
@@ -41,7 +42,7 @@ type expansionRun struct {
 	releases []func()
 }
 
-func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode) error {
+func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode, splitLiterals bool) error {
 	for i, part := range parts {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -49,7 +50,7 @@ func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode
 		var err error
 		switch part := part.(type) {
 		case commandsurface.LiteralPart:
-			err = r.literalPart(ctx, part.Value, i == 0, len(parts) == 1)
+			err = r.literalPart(ctx, part.Value, i == 0, splitLiterals)
 		case commandsurface.SingleQuotedPart:
 			err = r.assembly.add(part.Value, true)
 		case commandsurface.DoubleQuotedPart:
@@ -70,15 +71,9 @@ func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode
 	return nil
 }
 
-func (r *expansionRun) literalPart(ctx context.Context, text string, first, whole bool) error {
+func (r *expansionRun) literalPart(ctx context.Context, text string, first, splitLiterals bool) error {
 	if r.document != nil {
 		return r.documentLiteral(ctx, text)
-	}
-	if first {
-		var err error
-		if text, err = r.address(text, whole); err != nil {
-			return err
-		}
 	}
 	if first && strings.HasPrefix(text, "~") && len(text) > 1 && text[1] != '/' {
 		// Admission refuses a written ~user; a brace word can still form one.
@@ -92,16 +87,23 @@ func (r *expansionRun) literalPart(ctx context.Context, text string, first, whol
 			text = text[1:]
 		}
 	}
-	return r.literal(ctx, text, expand.UnquotedText)
+	return r.literal(ctx, text, expand.UnquotedText, splitLiterals)
 }
 
 // literal applies the selected quote removal. Escaped text is quoted.
-func (r *expansionRun) literal(ctx context.Context, text string, quote expand.QuoteContext) error {
+func (r *expansionRun) literal(ctx context.Context, text string, quote expand.QuoteContext, splitLiterals bool) error {
 	var err error
 	expand.RemoveQuotes(text, quote, func(piece string, escaped bool) {
-		if err == nil && piece != "" {
-			err = r.emit(ctx, piece, escaped || quote != expand.UnquotedText)
+		if err != nil || piece == "" {
+			return
 		}
+		quoted := escaped || quote != expand.UnquotedText
+		if !splitLiterals && !quoted {
+			// IFS splits expansion output. Literal text still participates in globbing.
+			err = r.assembly.add(piece, containsSecretReferenceToken(piece))
+			return
+		}
+		err = r.emit(ctx, piece, quoted)
 	})
 	return err
 }
@@ -126,7 +128,7 @@ func (r *expansionRun) documentLiteral(ctx context.Context, text string) error {
 	if d.literal {
 		return r.assembly.add(text, true)
 	}
-	return r.literal(ctx, text, expand.HereDocumentText)
+	return r.literal(ctx, text, expand.HereDocumentText, false)
 }
 
 func (r *expansionRun) double(ctx context.Context, part commandsurface.DoubleQuotedPart) error {
@@ -137,7 +139,7 @@ func (r *expansionRun) double(ctx context.Context, part commandsurface.DoubleQuo
 		var err error
 		switch inner := inner.(type) {
 		case commandsurface.LiteralPart:
-			err = r.literal(ctx, inner.Value, expand.DoubleQuotedText)
+			err = r.literal(ctx, inner.Value, expand.DoubleQuotedText, false)
 		case commandsurface.ParameterPart:
 			err = r.parameter(ctx, inner, true)
 		case commandsurface.ArithmeticPart:
@@ -182,6 +184,22 @@ func (r *expansionRun) onlyEmptyPositional(parts []commandsurface.WordNode) bool
 	return true
 }
 
+func checkSecretLoadError(scope ExpansionScope, span toolcontract.SourceSpan) error {
+	var err error
+	switch s := scope.(type) {
+	case *frame:
+		if s != nil && s.state != nil && s.state.vars != nil {
+			err = s.state.vars.SecretLoadError()
+		}
+	case *Variables:
+		err = s.SecretLoadError()
+	}
+	if err != nil {
+		return &ExpansionError{Code: "SECRET_STORE_UNAVAILABLE", Span: span, Expected: err.Error()}
+	}
+	return nil
+}
+
 func (r *expansionRun) parameter(ctx context.Context, part commandsurface.ParameterPart, quoted bool) error {
 	if part.Operator != "" {
 		return r.operated(ctx, part, quoted)
@@ -203,17 +221,37 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 	if err := r.unbound(part); err != nil {
 		return err
 	}
+	if part.Index == nil && part.Subscript == "" && !part.Length && part.Slice == nil && VariableName(part.Name) {
+		_, set := r.scope.Variable(part.Name)
+		if err := checkSecretLoadError(r.scope, part.Span); err != nil {
+			return err
+		}
+		if !set {
+			if err := r.assembly.recordUnset(part.Name, part.Span); err != nil {
+				return err
+			}
+		}
+	}
 	value, err := r.resolveParameterValue(part)
 	if err != nil {
 		return err
 	}
+	if err := checkSecretLoadError(r.scope, part.Span); err != nil {
+		return err
+	}
 	if part.Slice != nil {
+		if containsSecretReferenceToken(value) {
+			return opaqueSecretError(part.Span, part.Name, "slice")
+		}
 		value, err = r.sliceString(value, part.Slice, part.Span)
 		if err != nil {
 			return err
 		}
 	}
 	if part.Length && part.Name != "@" && part.Name != "*" {
+		if containsSecretReferenceToken(value) {
+			return opaqueSecretError(part.Span, part.Name, "length")
+		}
 		value = strconv.Itoa(utf8.RuneCountInString(value))
 	}
 	return r.emit(ctx, value, quoted)
@@ -304,6 +342,9 @@ func (r *expansionRun) emit(ctx context.Context, value string, quoted bool) erro
 	if r.document != nil {
 		r.document.lineStart = false
 	}
+	if containsSecretReferenceToken(value) {
+		return r.assembly.add(value, true)
+	}
 	if quoted || r.mode != modeFields {
 		return r.assembly.add(value, quoted)
 	}
@@ -360,6 +401,9 @@ func (r *expansionRun) unbound(part commandsurface.ParameterPart) error {
 		set = true
 	case VariableName(part.Name):
 		_, set = r.scope.Variable(part.Name)
+		if err := checkSecretLoadError(r.scope, part.Span); err != nil {
+			return err
+		}
 	case positionalName(part.Name):
 		index, err := strconv.Atoi(part.Name)
 		set = err == nil && index <= len(r.scope.Positional())

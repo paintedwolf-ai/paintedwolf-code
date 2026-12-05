@@ -56,11 +56,13 @@ func (e *Executor) SetProgramEntry(tool string, retained func(map[string]any) bo
 
 // Metadata owns tool definitions and schema presentation.
 type Metadata struct {
-	policy         platform.PolicyEngine
-	registry       *tools.DefaultRegistry
-	toolSchemas    *toolschema.Config
-	schemaSource   func(ctx context.Context, sessionID string) *toolschema.Config
-	listingProfile func(context.Context, string) context.Context
+	pythonAvailable func() bool
+	secrets         *Secrets
+	policy          platform.PolicyEngine
+	registry        *tools.DefaultRegistry
+	toolSchemas     *toolschema.Config
+	schemaSource    func(ctx context.Context, sessionID string) *toolschema.Config
+	listingProfile  func(context.Context, string) context.Context
 	// externalHidden withdraws the command schema's external selector copy.
 	externalHidden bool
 }
@@ -149,6 +151,7 @@ type Secrets struct {
 	heldAsks            heldAskCounter
 	secretMatcher       *secretmatch.Matcher
 	secretIgnores       *projectignore.SecretService
+	secretService       *secretcap.Service
 	secretResolver      func(context.Context, map[string]any, secretcap.ResolveContext) (*secretcap.Resolution, error)
 	secretReceiptOnce   sync.Once
 	secretReceiptRT     *secretReceiptRuntime
@@ -177,6 +180,7 @@ func NewExecutor(policy platform.PolicyEngine, registry *tools.DefaultRegistry, 
 	secrets := &Secrets{}
 	rejections := &Rejections{}
 	executor.defaultProfile = defaultProfile
+	metadata.secrets = secrets
 	metadata.policy = policy
 	metadata.registry = registry
 	boundary.packageExecution, boundary.packageExecutionErr = packageexec.NewService()

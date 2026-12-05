@@ -1,4 +1,4 @@
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { createSignal, For, Show } from "solid-js";
 import { SourceReader } from "../../src/components/source/reader/SourceReader.tsx";
 import type { SourceReaderAccess } from "../../src/api/source-reader.ts";

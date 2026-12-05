@@ -153,7 +153,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		for _, ts := range []hoststate.TempState{hoststate.TempNone, hoststate.TempScratchOnly} {
 			st := temp(ts)
 			out := renderStandingForWitness(t, s, st, "")
-			if got, want := strings.Contains(out, "@scratch"), st.SessionScratchDir != ""; got != want {
+			if got, want := strings.Contains(out, "$scratch"), st.SessionScratchDir != ""; got != want {
 				t.Errorf("%s: scratch label delivered=%t, scratch granted=%t", st.ID, got, want)
 			}
 

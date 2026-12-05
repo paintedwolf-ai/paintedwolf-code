@@ -105,6 +105,8 @@ type stateObservation struct {
 	WebSearch             bool
 	Vision                bool
 	ExternalHidden        bool
+	MCPAttached           bool
+	MCPReadOnly           bool
 	Activated             []string
 	Remaining             []string
 }
@@ -120,6 +122,14 @@ func observe(loaded map[string]bool, auth hoststate.TurnAuthority) stateObservat
 		WebSearch:             flag("web_search_enabled"),
 		ExternalHidden:        flag("command_external_hidden"),
 		Remaining:             auth.Reader.Requestable(),
+	}
+	for _, meta := range auth.Metas {
+		if meta.IsMCP() {
+			obs.MCPAttached = true
+			if meta.ReadOnlyHint {
+				obs.MCPReadOnly = true
+			}
+		}
 	}
 	obs.SessionMode, _ = facts["session_mode"].(string)
 	obs.RootCount, _ = facts["root_count"].(int)

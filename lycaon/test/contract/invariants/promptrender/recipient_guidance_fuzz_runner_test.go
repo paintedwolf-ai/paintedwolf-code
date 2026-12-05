@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -213,7 +214,7 @@ func mutateCoordinatorSeed(d *hoststate.SeedDomains, s hoststate.CoordinatorSeed
 func mutateWorkerSeed(d *hoststate.SeedDomains, s hoststate.WorkerSeed, axisSel, valSel uint8) hoststate.WorkerSeed {
 	out := s
 	ov := d.Overlays[s.OverlayIndex]
-	switch axisSel % 8 {
+	switch axisSel % 9 {
 	case 0:
 		if len(ov.WorkerAgents) > 0 {
 			out.AgentID = ov.WorkerAgents[int(valSel)%len(ov.WorkerAgents)].ID
@@ -235,6 +236,8 @@ func mutateWorkerSeed(d *hoststate.SeedDomains, s hoststate.WorkerSeed, axisSel,
 		if out.RootCount == 2 {
 			out.SecondaryRootGit = !s.SecondaryRootGit
 		}
+	case 8:
+		out.MCPState = d.MCPStates[int(valSel)%len(d.MCPStates)]
 	}
 	return out
 }
@@ -966,11 +969,21 @@ func runOARTwoTurnFuzzCheck(
 			data["native_operation"] = natOp
 			invoked = "command"
 		}
+		reject := &toolrejection.ToolReject{Code: code, Data: data, ArgumentValidation: slices.Contains(rule.RequiresFacts, "paintedwolf.arg_validation_errors")}
+		if code == "HTTP_REQUEST_FAILED" {
+			delete(data, "redirect_secret_references")
+			switch {
+			case slices.Contains(auth.Offered, "python") && (role == "worker" || !oarproducers.NativeHTTPAvailable(auth)):
+				invoked = "python"
+				reject = pyhttpfixture.WorkerHTTPFailure()
+			case oarproducers.NativeHTTPAvailable(auth):
+				invoked = "command"
+			default:
+				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+			}
+		}
 		stepObs.Clear()
-		argVal := slices.Contains(rule.RequiresFacts, "paintedwolf.arg_validation_errors")
-		rErr := bp.RejectObservation(cctx, invoked, prof, nil, &toolrejection.ToolReject{
-			Code: code, Data: data, ArgumentValidation: argVal,
-		})
+		rErr := oarproducers.RejectObservation(cctx, bp, invoked, prof, "sess-oar-fuzz", nil, reject)
 		if rErr == nil {
 			return oarFuzzTurnResult{outcome: "omitted"}, "", nil
 		}

@@ -1,11 +1,11 @@
 tags: [edit, filesystem]
-description: "Paths accept @scratch/<path> for private working files. Create a new file, replace a file's full content, or append with append: true. Supported source must parse (MUTATION_BROKE_PARSE). Scope violation: WRITE_SCOPE_DENIED. Read existing editable files in an earlier response; concurrent edits rebase against it. EDITOR_DOCUMENT_READ_REQUIRED or EDITOR_DOCUMENT_CHANGING requires rereading."
+description: "Paths accept $scratch/<path> for private working files. Create a new file, replace a file's full content, or append with append: true. Supported source must parse (MUTATION_BROKE_PARSE). Scope violation: WRITE_SCOPE_DENIED. Read existing editable files in an earlier response; concurrent edits rebase against it. EDITOR_DOCUMENT_READ_REQUIRED or EDITOR_DOCUMENT_CHANGING requires rereading."
 schema:
   type: object
   properties:
     path:
       type: string
-      description: File path relative to the session folder, `@label/path` for any attached folder, `@scratch/path` for session scratch, or absolute
+      description: File path relative to the session folder, `$name/path` for any attached folder, `$scratch/path` for session scratch, or absolute
     content:
       type: string
       description: Full file contents to write (or the chunk to append)

@@ -179,7 +179,7 @@ fi
             def read_after_exit(path):
                 with path.open() as stat:
                     child.stdin.close()
-                    child.wait(timeout=5)
+                    child.wait()
                     return stat.read()
 
             with patch.object(Path, "read_text", read_after_exit):

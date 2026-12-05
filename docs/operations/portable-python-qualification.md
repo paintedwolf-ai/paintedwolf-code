@@ -115,3 +115,9 @@ bash scripts/portable-python-qual/py10/verify-py10-staged.sh \
   --image-archive "$IMAGE_ARCHIVE" --engine-archive "$ENGINE_ARCHIVE" \
   --run-regressions
 ```
+
+## Managed secret requests
+
+Run the commands wiring suite on Linux and macOS with both staged directories exported. Inspect per-test execution in the task receipt. Compare the Python and native curl outcomes for loopback authority, destination grants, approval, redirects, controlled headers and size limits. Check streamed plain and compressed responses for prompt line delivery, read inactivity deadlines, exact limits and echo replacement across chunk boundaries.
+
+Exercise reference and environment forms for Basic credentials, headers, JSON, forms and text, including punctuation, rotation, revocation during approval and out-of-scope references. Check the receiving service, use history, transcript, admission evidence, stored source and guest-visible files. Verify advisories for printed and written references, the names visible to a worker, shell export behavior and the installed application task against the same receiver.

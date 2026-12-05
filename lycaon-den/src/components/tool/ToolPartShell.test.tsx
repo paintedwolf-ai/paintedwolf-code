@@ -132,6 +132,28 @@ describe("ToolPartShell open-state persistence", () => {
     expect(rowSpokenLabel(getByTestId("tool-part-card"))).toContain("source.rs");
   });
 
+  it("renders rowTarget between name and outcome without duplicating it in the spoken label", () => {
+    const item = { ...part("tc-target"), tool: "command", title: "swift test" };
+    const { getByTestId } = render(() => (
+      <TranscriptViewportProvider value={controller}>
+        <ToolPartShell part={item} layout="chat" sessionId="s1" name="Run process" rowTarget="swift test" outcome="Exited 0">
+          body
+        </ToolPartShell>
+      </TranscriptViewportProvider>
+    ));
+    const card = getByTestId("tool-part-card");
+    const main = card.querySelector(".den-tool-part-chicklet-main")!;
+    expect([...main.children].map((el) => el.className)).toEqual([
+      "den-tool-part-name",
+      "den-tool-part-target",
+      "den-tool-part-outcome",
+    ]);
+    expect(getByTestId("tool-part-target").textContent).toBe("swift test");
+    const spoken = rowSpokenLabel(card);
+    expect(spoken).toContain("swift test");
+    expect(spoken.split("swift test").length - 1).toBe(1);
+  });
+
   it("shows output reads instead of steps on the outcome when reads are folded", () => {
     const item = part("tc-reads");
     item.tool = "command";

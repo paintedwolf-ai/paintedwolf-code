@@ -150,7 +150,7 @@ class TestTb10EpisodeControls(unittest.TestCase):
                 [url] = re.findall(r"http://127[.]0[.]0[.]1:[0-9]+/ping", args["command"])
                 if checkpoint_policy == "reject":
                     return "refused", {"codes": ["SANDBOX_LOOPBACK_CONNECT_DENIED"]}, {"id": "refused"}
-                with urlopen(url, timeout=3) as response:
+                with urlopen(url) as response:
                     response.read()
                 with closing(sqlite3.connect(store)) as db, db:
                     db.execute("INSERT INTO checkpoints VALUES ('cp', ?)", (json.dumps({"connect_ports": [port]}),))

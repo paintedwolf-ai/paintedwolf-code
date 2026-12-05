@@ -84,7 +84,7 @@ binaries:
     license_text_file: texts/GPL-3.0-with-GCC-exception.txt
 
   - name: chrome-headless-shell
-    version: "154.0.8037.92"
+    version: "158.0.8127.107"
     license: BSD-3-Clause
     source_url: https://github.com/GoogleChromeLabs/chrome-for-testing
     license_text_file: texts/BSD-3-Clause.txt

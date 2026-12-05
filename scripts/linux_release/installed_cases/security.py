@@ -184,7 +184,10 @@ def wrong_launcher_memory(binding: dict) -> tuple[str, dict, dict]:
         phase = "service-memory-and-stability"
         denied = memory_read_denied(pid)
         stable = service_pid() == pid and process_identity(pid) == (start, uids, capabilities)
-        passed = (outcome['status'] == 'refused' and outcome['code'] == 'executable_mismatch'
+        # Shipped launchverify (lycaon/internal/launchverify/verify.go:27,37) refuses
+        # unconfined direct callers with namespace_invalid or executable_mismatch.
+        passed = (outcome['status'] == 'refused'
+                  and outcome['code'] in {'executable_mismatch', 'namespace_invalid'}
                   and not outcome['identity_returned'] and outcome['launcher_pid'] == 0
                   and all(uid not in {0, os.getuid()} for uid in uids)
                   and capabilities == 1 << 19 and denied and stable)

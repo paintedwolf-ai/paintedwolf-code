@@ -14,6 +14,7 @@ from ..installed_input.focus import EntryFocus
 from ..installed_input.protocol import EDITOR_TEXT
 from .records import CaseFailed, CaseUnavailable, retain
 from .process import run
+from .ui_adapter import dismiss_first_run_gate
 
 BEFORE = 'Installed editor fixture.\nFind the qualification needle.\n'
 
@@ -84,13 +85,10 @@ def edit_and_find(app, path: Path) -> tuple[dict, dict]:
     observations, streams = {'interactive': interactive_window(app)}, {}
     try:
         with DesktopUI(app) as ui:
-            skipped = False
-            try:
-                ui.click('Skip')
-                skipped = True
-            except CaseUnavailable:
-                pass
+            actions = dismiss_first_run_gate(ui)
+            skipped = bool(actions)
             observations['normal_optional_setup_skip'] = skipped
+            observations['normal_onboarding_actions'] = actions
             if skipped:
                 ui.find(ui.api.ROLE_PUSH_BUTTON, 'Open a folder…')
             opened = run(app.binding, 'pw', ['open', str(path.parent)], timeout=30)

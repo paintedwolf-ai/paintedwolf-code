@@ -2,11 +2,13 @@ import { expect, test } from "@playwright/test";
 import type { ArtifactListResponse } from "../src/api/types.ts";
 import {
   activateProject,
-  apiFindHarnessProject,
+  apiCreateProjectWithRoot,
   apiJson,
   apiPostPrompt,
   apiUploadAttachment,
   CONTEXT_NAV_WITH,
+  e2eTempDir,
+  e2eUniqueLabel,
   openNewChatSession,
   seedAppState,
   waitHarnessConnected,
@@ -29,13 +31,17 @@ webE2e(
     );
     test.setTimeout(180_000);
 
+    const project = await apiCreateProjectWithRoot(
+      request,
+      e2eTempDir(request, "artifacts-gallery"),
+      e2eUniqueLabel("Artifacts gallery"),
+    );
     await seedAppState(page, {
       contextNav: CONTEXT_NAV_WITH("artifacts"),
     });
     await page.goto("/");
     await waitHarnessConnected(page);
 
-    const project = await apiFindHarnessProject(request);
     await activateProject(page, project.id);
     const sessionId = await openNewChatSession(page);
 

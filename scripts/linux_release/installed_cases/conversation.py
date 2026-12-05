@@ -10,6 +10,7 @@ from .app import InstalledApp
 from .desktop_ui import DesktopUI, interactive_window
 from .provider import ProviderFixture
 from .records import CaseUnavailable, retain
+from .ui_adapter import add_keyless_provider_via_ui, remove_provider_via_ui
 from .workflow import accepted
 
 
@@ -65,26 +66,39 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         try:
             with app:
                 interactive = interactive_window(app)
-                accepted(app, 'GET', '/v1/providers', None, {200})
-                witness = add_keyless_provider(app, provider)
-                try:
-                    skipped = False
-                    with DesktopUI(app) as ui:
-                        try:
-                            ui.click('Skip')
-                            skipped = True
-                        except CaseUnavailable:
-                            # Optional setup Skip is not completed onboarding.
-                            pass
-                    observations = {'interactive': interactive, 'normal_provider_setup': witness,
-                                    'provider_requests': provider.observations,
-                                    'normal_optional_setup_skip': skipped,
-                                    'remaining_requirements': ['default-model-selection-and-first-turn',
-                                                               'credential-provider-onboarding-and-reconnect']}
-                finally:
-                    removed = app.request('DELETE', '/v1/providers/' + witness['provider_id'])
-                    if removed['status'] != 204:
-                        raise ValueError('installed UI fixture provider cleanup was refused')
+                if app.observations.get('private_api_available') is False:
+                    label, witness, nav = add_keyless_provider_via_ui(app, provider)
+                    try:
+                        observations = {'interactive': interactive, 'normal_provider_setup': witness,
+                                        'provider_requests': provider.observations,
+                                        'normal_onboarding_actions': nav,
+                                        'via': 'atspi_ui_adapter',
+                                        'remaining_requirements': ['default-model-selection-and-first-turn',
+                                                                   'credential-provider-onboarding-and-reconnect']}
+                    finally:
+                        observations_cleanup = remove_provider_via_ui(app, label)
+                        observations['provider_ui_cleanup'] = observations_cleanup
+                else:
+                    accepted(app, 'GET', '/v1/providers', None, {200})
+                    witness = add_keyless_provider(app, provider)
+                    try:
+                        skipped = False
+                        with DesktopUI(app) as ui:
+                            try:
+                                ui.click('Skip')
+                                skipped = True
+                            except CaseUnavailable:
+                                # Optional setup Skip is not completed onboarding.
+                                pass
+                        observations = {'interactive': interactive, 'normal_provider_setup': witness,
+                                        'provider_requests': provider.observations,
+                                        'normal_optional_setup_skip': skipped,
+                                        'remaining_requirements': ['default-model-selection-and-first-turn',
+                                                                   'credential-provider-onboarding-and-reconnect']}
+                    finally:
+                        removed = app.request('DELETE', '/v1/providers/' + witness['provider_id'])
+                        if removed['status'] != 204:
+                            raise ValueError('installed UI fixture provider cleanup was refused')
         finally:
             app.stop()
     return retain(binding, capability, case, root, 'unverified', observations, app.streams())

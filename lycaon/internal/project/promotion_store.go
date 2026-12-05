@@ -188,57 +188,81 @@ func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*P
 		return nil, err
 	}
 	defer unlock()
-	tx, err := r.db.BeginTx(ctx, nil)
+	p, after, err := r.commitPromotionLocked(ctx, projectID, pending)
 	if err != nil {
 		return nil, err
+	}
+	r.notifyProjectEvents()
+	if r.rootsChangedObserver != nil {
+		r.rootsChangedObserver(ctx, projectID, RootRefsFrom(p), RootRefsFrom(after))
+	}
+	return after, nil
+}
+
+func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID string, pending *Promotion) (*Project, *Project, error) {
+	r.rootVarMu.Lock()
+	defer r.rootVarMu.Unlock()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
 	promotionRow, err := q.GetProjectPromotion(ctx, projectID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("%w: %s", ErrPromotionNotFound, projectID)
+		return nil, nil, fmt.Errorf("%w: %s", ErrPromotionNotFound, projectID)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	promotion, err := promotionFromRow(promotionRow)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if promotion.DestinationPath != pending.DestinationPath {
-		return nil, ErrPromotionPhase
+		return nil, nil, ErrPromotionPhase
 	}
 	if promotion.Phase != PromotionInstalled {
-		return nil, fmt.Errorf("%w: have %s want %s", ErrPromotionPhase, promotion.Phase, PromotionInstalled)
+		return nil, nil, fmt.Errorf("%w: have %s want %s", ErrPromotionPhase, promotion.Phase, PromotionInstalled)
 	}
 	p, err := loadProject(ctx, q, projectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	root, err := DraftPromotionRoot(p)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if root.ID != promotion.RootID || !SamePath(root.Path, promotion.SourcePath) {
-		return nil, ErrDraftRootInvariant
+		return nil, nil, ErrDraftRootInvariant
 	}
+	promotedLabel := deriveUniqueRootLabel(nil, promotion.DestinationPath)
+	retired := r.retiredVariablesLocked(projectID)
+	if root.Variable != "" && root.Label != promotedLabel {
+		if retired == nil {
+			retired = map[string]struct{}{}
+		}
+		retired[root.Variable] = struct{}{}
+	}
+	promotedVariable := AllocateRootVariable(promotedLabel, nil, retired)
 	if err := q.PromoteProjectRoot(ctx, db.PromoteProjectRootParams{
 		Path:      promotion.DestinationPath,
-		Label:     deriveUniqueRootLabel(nil, promotion.DestinationPath),
+		Label:     promotedLabel,
+		Variable:  promotedVariable,
 		ID:        promotion.RootID,
 		ProjectID: projectID,
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := q.BumpProjectRootsGeneration(ctx, projectID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if folderName := NameFromFolderPath(promotion.DestinationPath); folderName != "" {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE projects SET name = ?
 			WHERE id = ? AND (name IS NULL OR TRIM(name) = '')
 		`, db.NullString(folderName), projectID); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	n, err := q.AdvanceProjectPromotion(ctx, db.AdvanceProjectPromotionParams{
@@ -250,26 +274,25 @@ func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*P
 		Phase_2:        string(PromotionInstalled),
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if n != 1 {
-		return nil, ErrPromotionPhase
+		return nil, nil, ErrPromotionPhase
 	}
 	after, err := loadProject(ctx, q, projectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	r.notifyProjectEvents()
-	if r.rootsChangedObserver != nil {
-		r.rootsChangedObserver(ctx, projectID, RootRefsFrom(p), RootRefsFrom(after))
+	if root.Variable != "" && root.Variable != promotedVariable {
+		r.recordRetiredVariableLocked(projectID, root.Variable)
 	}
-	return after, nil
+	return p, after, nil
 }
 
 func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string) error {

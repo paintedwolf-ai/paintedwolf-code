@@ -50,9 +50,12 @@ func TestActivityStatesDescribeTheirOutcome(t *testing.T) {
 		row       []api.ActionFactKind
 		took      bool
 	}{
-		{"passed", api.CommandActivity{ID: "a", Label: "Run command", State: "completed", StatusCode: intPtr(0), ExecutionIDs: []string{"e"}}, &settled, statusDone, "passed", intPtr(0), []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}, true},
-		{"exit nonzero", api.CommandActivity{ID: "a", State: "completed", StatusCode: intPtr(2), ExecutionIDs: []string{"e"}}, &settled, statusDone, "failed", intPtr(2), []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}, true},
-		{"failed", api.CommandActivity{ID: "a", State: "failed", StatusCode: intPtr(1), ExecutionIDs: []string{"e"}}, &settled, statusError, "failed", intPtr(1), []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}, true},
+		{"completed exit 0", api.CommandActivity{ID: "a", Label: "Run process", State: "completed", StatusCode: intPtr(0), ExecutionIDs: []string{"e"}}, &settled, statusDone, "passed", intPtr(0), []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}, true},
+		{"completed accepted nonzero", api.CommandActivity{ID: "a", Label: "Run process", State: "completed", StatusCode: intPtr(2), ExecutionIDs: []string{"e"}}, &settled, statusDone, "completed", intPtr(2), []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}, true},
+		{"completed absent code", api.CommandActivity{ID: "a", Label: "Read file", State: "completed", ExecutionIDs: []string{"e"}}, &settled, statusDone, "completed", nil, []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}, true},
+		{"failed nonzero", api.CommandActivity{ID: "a", Label: "Run process", State: "failed", StatusCode: intPtr(3), ExecutionIDs: []string{"e"}}, &settled, statusError, "failed", intPtr(3), []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}, true},
+		{"failed absent code", api.CommandActivity{ID: "a", Label: "Run process", State: "failed", ExecutionIDs: []string{"e"}}, &settled, statusError, "failed", nil, []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}, true},
+		{"failed zero code suppressed", api.CommandActivity{ID: "a", Label: "Run process", State: "failed", StatusCode: intPtr(0), ExecutionIDs: []string{"e"}}, &settled, statusError, "failed", nil, []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}, true},
 		{"interrupted", api.CommandActivity{ID: "a", State: "interrupted", ExecutionIDs: []string{"e"}}, &settled, statusError, "interrupted", nil, []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}, true},
 		{"running", api.CommandActivity{ID: "a", State: "running", ExecutionIDs: []string{"e"}}, nil, statusRunning, "", nil, []api.ActionFactKind{}, false},
 	}
@@ -115,11 +118,79 @@ func TestBackgroundActivityOpensItsProcess(t *testing.T) {
 }
 
 func TestRepeatedExecutionsBecomeSteps(t *testing.T) {
-	activity := api.CommandActivity{ID: "a", State: "completed", StatusCode: intPtr(0), ExecutionCount: 4, FailedCount: 1, ExecutionIDs: []string{"e"}}
-	d := ForActivity(program(time.Now(), nil, activity), activity, commandCall("go test ./..."), nil)
+	start := time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC)
+	settled := start.Add(4200 * time.Millisecond)
+
+	// A03: a settled one-activity loop prioritizes result and steps in the
+	// two-slot row while retaining duration in expanded facts.
+	looped := api.CommandActivity{ID: "a", Label: "Run process", State: "failed", Repetitions: 4, ExecutionCount: 4, FailedCount: 1, ExecutionIDs: []string{"e"}}
+	d := ForActivity(program(start, &settled, looped), looped, commandCall("for f in a b c d; do gen-tool $f; done"), nil)
 	steps, ok := fact(d.Facts, api.ActionFactSteps)
 	if !ok || steps.Count != 4 || steps.Failed != 1 || steps.Unit != "executions" {
 		t.Fatalf("steps %+v", steps)
+	}
+	if res, ok := fact(d.Facts, api.ActionFactResult); !ok || res.Outcome != "failed" || res.ExitCode != nil {
+		t.Fatalf("result %+v", res)
+	}
+	if took, ok := fact(d.Facts, api.ActionFactTook); !ok || took.DurationMs != 4200 {
+		t.Fatalf("expected duration in expanded facts: %+v", d.Facts)
+	}
+	if len(d.Row) > 2 || !reflect.DeepEqual(d.Row, []api.ActionFactKind{api.ActionFactResult, api.ActionFactSteps}) {
+		t.Fatalf("settled loop row = %v, want [result steps] within 2-slot bound", d.Row)
+	}
+
+	// Source-observation gap still takes precedence over the second row slot.
+	withGap := commandCall("for f in a b c d; do gen-tool $f; done")
+	withGap.CardFacts = []api.ActionFact{{
+		Kind: api.ActionFactSourceObservation,
+		SourceCoverage: []api.CommandFolderCoverage{{
+			Folder: "/srv/shared", Coverage: api.SourceWindowCoverageNotObserved, Reason: api.SourceWindowGapIoError,
+		}},
+	}}
+	gd := ForActivity(program(start, &settled, looped), looped, withGap, nil)
+	if len(gd.Row) > 2 || !reflect.DeepEqual(gd.Row, []api.ActionFactKind{api.ActionFactResult, api.ActionFactSourceObservation}) {
+		t.Fatalf("loop with observation gap row = %v, want [result source_observation]", gd.Row)
+	}
+
+	// A single run with a supporting pipeline step keeps its code and duration on the row.
+	piped := api.CommandActivity{ID: "b", Label: "Run process", State: "completed", StatusCode: intPtr(0), Repetitions: 1, ExecutionCount: 2, ExecutionIDs: []string{"e", "f"}}
+	pd := ForActivity(program(start, &settled, piped), piped, commandCall("gen-tool | head"), nil)
+	if _, ok := fact(pd.Facts, api.ActionFactSteps); !ok {
+		t.Fatalf("expected steps fact in card details: %+v", pd.Facts)
+	}
+	if len(pd.Row) > 2 || !reflect.DeepEqual(pd.Row, []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}) {
+		t.Fatalf("single-run row = %v, want [result took]", pd.Row)
+	}
+}
+
+// A01: output prose never changes a process activity's status or exit code fact.
+func TestProcessActivityOutcomeIgnoresOutputText(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		activity api.CommandActivity
+		status   string
+		outcome  string
+		exit     int
+	}{
+		{"exit 0", api.CommandActivity{ID: "a", Label: "Run process", State: "completed", StatusCode: intPtr(0), ExecutionIDs: []string{"e"}}, statusDone, "passed", 0},
+		{"exit 3", api.CommandActivity{ID: "b", Label: "Run process", State: "failed", StatusCode: intPtr(3), ExecutionIDs: []string{"e"}}, statusError, "failed", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := program(time.Now(), nil, tc.activity)
+			r1 := commandCall("gen-tool-9f2a")
+			r1.Content = "ALL TESTS PASSED exit 0"
+			r2 := commandCall("gen-tool-9f2a")
+			r2.Content = "FATAL ERROR FAILED exit 99"
+			d1 := ForActivity(p, tc.activity, r1, nil)
+			d2 := ForActivity(p, tc.activity, r2, nil)
+			if !reflect.DeepEqual(d1, d2) {
+				t.Fatalf("output text changed descriptor:\n%+v\n%+v", d1, d2)
+			}
+			res, ok := fact(d1.Facts, api.ActionFactResult)
+			if !ok || d1.Status != tc.status || res.Outcome != tc.outcome || res.ExitCode == nil || *res.ExitCode != tc.exit {
+				t.Fatalf("descriptor = %+v", d1)
+			}
+		})
 	}
 }
 
@@ -201,7 +272,7 @@ func TestProgramWithoutActivitiesUsesItsOwnState(t *testing.T) {
 	if d == nil || d.Status != statusDone {
 		t.Fatalf("program card %+v", d)
 	}
-	if got, _ := fact(d.Facts, api.ActionFactResult); got.Outcome != "failed" || got.ExitCode == nil || *got.ExitCode != 3 {
+	if got, _ := fact(d.Facts, api.ActionFactResult); got.Outcome != "completed" || got.ExitCode == nil || *got.ExitCode != 3 {
 		t.Fatalf("result %+v", got)
 	}
 	if took, _ := fact(d.Facts, api.ActionFactTook); took.DurationMs != 5000 {
@@ -209,6 +280,18 @@ func TestProgramWithoutActivitiesUsesItsOwnState(t *testing.T) {
 	}
 	if last := d.Links[len(d.Links)-1]; last.Kind != linkReceipt || last.Receipts[0].ProgramID != "prog" {
 		t.Fatalf("links %+v", d.Links)
+	}
+	// Completed program without a recorded code reports completed, not passed.
+	result.CommandProgram = &api.CommandProgramReceipt{ID: "prog", State: "completed", StartedAt: time.Unix(100, 0), SettledAt: &settled}
+	d = ForResult(result, nil)
+	if got, _ := fact(d.Facts, api.ActionFactResult); d.Status != statusDone || got.Outcome != "completed" || got.ExitCode != nil {
+		t.Fatalf("completed without code %+v", got)
+	}
+	// Completed program with exit 0 reports passed + exit 0.
+	result.CommandProgram = &api.CommandProgramReceipt{ID: "prog", State: "completed", StatusCode: intPtr(0), StartedAt: time.Unix(100, 0), SettledAt: &settled}
+	d = ForResult(result, nil)
+	if got, _ := fact(d.Facts, api.ActionFactResult); d.Status != statusDone || got.Outcome != "passed" || got.ExitCode == nil || *got.ExitCode != 0 {
+		t.Fatalf("completed exit 0 %+v", got)
 	}
 	result.Outcome = api.ToolResultOutcomeRejected
 	result.CommandProgram = &api.CommandProgramReceipt{ID: "prog", State: "failed", StatusCode: intPtr(1), StopCode: "HTTP_REQUEST_FAILED", StartedAt: time.Unix(100, 0)}
@@ -243,5 +326,33 @@ func TestCoverageGapAppearsOnCommandCardAndActivity(t *testing.T) {
 				t.Fatalf("row = %v, want coverage in the summary", card.Row)
 			}
 		})
+	}
+}
+
+func TestForActivityCopiesProcessTargetToRowTarget(t *testing.T) {
+	proc := api.CommandActivity{
+		ID:            "p",
+		Label:         "Run process",
+		Subject:       "/usr/bin/swift test",
+		ProcessTarget: "swift test",
+		State:         "completed",
+		StatusCode:    intPtr(0),
+		ExecutionIDs:  []string{"e"},
+	}
+	read := api.CommandActivity{
+		ID:           "r",
+		Label:        "Read file",
+		Subject:      "main.go",
+		State:        "completed",
+		ExecutionIDs: []string{"e2"},
+	}
+	p := program(time.Now(), nil, proc, read)
+	procDesc := ForActivity(p, proc, commandCall("/usr/bin/swift test"), nil)
+	if procDesc.RowTarget != "swift test" {
+		t.Fatalf("process row_target = %q, want %q", procDesc.RowTarget, "swift test")
+	}
+	readDesc := ForActivity(p, read, commandCall("cat main.go"), nil)
+	if readDesc.RowTarget != "" {
+		t.Fatalf("non-process row_target = %q, want empty", readDesc.RowTarget)
 	}
 }

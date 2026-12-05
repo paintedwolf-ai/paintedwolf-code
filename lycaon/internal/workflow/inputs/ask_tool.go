@@ -115,9 +115,10 @@ func parseSecretInputSpec(raw any) (*workflowdef.SecretInputSpec, error) {
 		return nil, &toolrejection.ToolReject{Code: "ASK_USER_SECRET_METADATA_INVALID", Data: map[string]any{"field": "secret"}}
 	}
 	spec := &workflowdef.SecretInputSpec{
-		Name:    strings.TrimSpace(runstate.StringValue(value["name"])),
-		Purpose: strings.TrimSpace(runstate.StringValue(value["purpose"])),
-		Scope:   strings.TrimSpace(runstate.StringValue(value["scope"])),
+		Name:     strings.TrimSpace(runstate.StringValue(value["name"])),
+		Variable: strings.TrimSpace(runstate.StringValue(value["variable"])),
+		Purpose:  strings.TrimSpace(runstate.StringValue(value["purpose"])),
+		Scope:    strings.TrimSpace(runstate.StringValue(value["scope"])),
 	}
 	switch n := value["agent_use_ttl_seconds"].(type) {
 	case float64:

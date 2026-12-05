@@ -112,8 +112,9 @@ impl Image {
         if !manifest_file.metadata()?.is_file() {
             return Err(invalid());
         }
-        manifest_file.take((4 << 20) + 1).read_to_end(&mut raw)?;
-        if raw.len() > 4 << 20 {
+        const MANIFEST_LIMIT: usize = 16 << 20;
+        manifest_file.take((MANIFEST_LIMIT as u64) + 1).read_to_end(&mut raw)?;
+        if raw.len() > MANIFEST_LIMIT {
             return Err(invalid());
         }
         let manifest: Manifest = serde_json::from_slice(&raw)?;

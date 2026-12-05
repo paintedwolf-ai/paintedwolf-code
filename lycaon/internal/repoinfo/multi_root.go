@@ -32,6 +32,7 @@ func DefaultBriefBudget() BriefBudget {
 // RootBrief is one root's analyzed brief within a multi-root composition.
 type RootBrief struct {
 	Label     string
+	Variable  string
 	Path      string
 	IsPrimary bool
 	Brief     *Brief
@@ -80,6 +81,7 @@ func AnalyzeRoots(ctx context.Context, roots []projectroot.RootRef, budget Brief
 		}
 		out.Roots = append(out.Roots, RootBrief{
 			Label:     r.Label,
+			Variable:  r.Variable,
 			Path:      path,
 			IsPrimary: r.IsPrimary,
 			Brief:     brief,
@@ -248,6 +250,7 @@ func (m *MultiRootBrief) OrientationRoots() []api.BoardOrientationRoot {
 		}
 		out = append(out, api.BoardOrientationRoot{
 			Label:     r.Label,
+			Variable:  r.Variable,
 			Path:      r.Path,
 			IsPrimary: r.IsPrimary,
 			Brief:     WireBrief(r.Brief),

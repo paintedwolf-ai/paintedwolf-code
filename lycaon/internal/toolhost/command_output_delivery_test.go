@@ -93,7 +93,7 @@ func TestOutputDeliveryHeadTailNoticeAndSedNextLines(t *testing.T) {
 		t.Fatalf("expected truncated output window, got %+v", out)
 	}
 	win := out.Outputs[0]
-	if win.Stream != "stdout" || win.Ref != out.StdoutRef || win.OutputPath != "@output/"+out.ProgramID+".stdout" {
+	if win.Stream != "stdout" || win.Ref != out.StdoutRef || win.OutputPath != "$output/"+out.ProgramID+".stdout" {
 		t.Fatalf("unexpected window metadata: %+v", win)
 	}
 	if !strings.HasPrefix(out.Stdout, "line-0001: ") || !strings.HasSuffix(out.Stdout, "line-0500: the quick brown fox jumps over the lazy dog\n") {
@@ -123,7 +123,7 @@ func TestOutputDeliveryHeadTailNoticeAndSedNextLines(t *testing.T) {
 	}
 
 	noticeLine := lines[noticeIdx]
-	re := regexp.MustCompile(`\(sed -n '(\d+),(\d+)p' (@output/[^)]+)\)`)
+	re := regexp.MustCompile(`\(sed -n '(\d+),(\d+)p' ("\$output/[^")]+")\)`)
 	m := re.FindStringSubmatch(noticeLine)
 	if m == nil {
 		t.Fatalf("notice line did not match expected sed pattern: %q", noticeLine)
@@ -166,7 +166,7 @@ func TestOutputCopyIsReadOnlyAndRefusesMutation(t *testing.T) {
 		t.Fatalf("output copy mode = %o, want 0444", info.Mode().Perm())
 	}
 
-	outputRef := "@output/" + out.ProgramID + ".stdout"
+	outputRef := `"$output/` + out.ProgramID + `.stdout"`
 	redirectRaw, redirectErr := f.Call(t, t.Context(), "echo overwrite > "+outputRef)
 	if redirectErr == nil {
 		redirectOut := decodeProgramOutcome(t, redirectRaw)
@@ -243,7 +243,7 @@ func TestGoTest200kLinesSummarySurvives(t *testing.T) {
 		t.Fatal("oversized optional source capture acquired read credit")
 	}
 
-	re := regexp.MustCompile(`\(sed -n '(\d+),(\d+)p' (@output/[^)]+)\)`)
+	re := regexp.MustCompile(`\(sed -n '(\d+),(\d+)p' ("\$output/[^")]+")\)`)
 	m := re.FindStringSubmatch(out.Stdout)
 	if m == nil {
 		t.Fatalf("omitted notice missing sed command in 200k-line output")

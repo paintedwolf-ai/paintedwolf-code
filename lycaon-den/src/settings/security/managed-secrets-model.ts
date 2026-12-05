@@ -99,6 +99,7 @@ export function canHold(secret: ManagedSecret): boolean {
 
 export type SecretDraft = {
   name: string;
+  variable?: string;
   purpose: string;
   value: string;
   agentUseEndsAt: string;

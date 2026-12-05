@@ -5,13 +5,14 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
 // The native callback owns the response reader. Only a guest pull starts a read.
 type guestStreamHandle struct {
+	destination string // Protected by the adapter mutex.
 	// The exchange publishes its final wire count before closing done.
 	wireBytes int64
 	pulls     chan guestPull
@@ -55,7 +56,7 @@ func (h *guestStreamHandle) serve(ctx context.Context, body io.Reader, target st
 }
 
 func guestTransferErrorAt(err error, target string) string {
-	return strings.TrimSpace(guestTransferError(err) + " " + target)
+	return pythonruntime.HTTPRequestReason(target, guestTransferError(err))
 }
 
 func guestTransferError(err error) string {
