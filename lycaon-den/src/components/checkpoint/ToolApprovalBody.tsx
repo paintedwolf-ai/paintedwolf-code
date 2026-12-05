@@ -37,11 +37,12 @@ function approvalLocationRows(loc: {
   const rows: { label: string; kind?: ApprovalSecretDestinationKind }[] = [
     { label: loc.destination, kind: loc.destination_kind },
   ];
-  const seen = new Set<string>([loc.destination.trim()]);
+  const seen = new Set<string>([`${loc.destination_kind ?? ""}\0${loc.destination.trim()}`]);
   for (const recipient of loc.recipients) {
     const label = recipient.label.trim();
-    if (!label || seen.has(label)) continue;
-    seen.add(label);
+    const key = `${recipient.kind ?? ""}\0${label}`;
+    if (!label || seen.has(key)) continue;
+    seen.add(key);
     rows.push({ label, kind: recipient.kind });
   }
   return rows;

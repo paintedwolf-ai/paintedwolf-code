@@ -396,6 +396,13 @@ describe("Service secret permissions", () => {
       "http://127.0.0.1:45447",
       "https://api.example.com",
     ]);
+
+    // 5. Same label with different destination kinds: both shown (not collapsed).
+    expect(
+      mountLocation("local-proxy", "process", [
+        { label: "local-proxy", surface: "http_request", kind: "service" },
+      ]),
+    ).toEqual(["local-proxy", "local-proxy"]);
   });
 });
 
