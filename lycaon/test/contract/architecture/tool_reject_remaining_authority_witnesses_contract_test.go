@@ -98,7 +98,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		isolation.CodeControlPlaneDenied, resolveRej)
 
 	// 3. internal/tools/socket_spawn.go (all 5 sites: lines 40, 47, 53, 77, 83).
-	sockDir, err := os.MkdirTemp("/tmp", "b3-")
+	sockDir, err := os.MkdirTemp("/tmp", "b3-") //nolint:usetesting // Kernel Unix socket addresses are bounded.
 	contractcheck.FailErr(t, "mktemp fixture socket dir", err)
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
 	sockPath := filepath.Join(sockDir, "fixture.sock")
