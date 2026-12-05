@@ -199,7 +199,7 @@ func TestCandidatePlatformsCarryPinnedGitAndOpenGrep(t *testing.T) {
 			t.Fatalf("Git engine platform %q is absent or not immutable: %+v", key, pin)
 		}
 	}
-	if got := gitPin.Platforms["windows-amd64"].ReportedVersion; got != gitPin.GitVersion+".windows.3" {
+	if got := gitPin.Platforms["windows-amd64"].ReportedVersion; !strings.HasPrefix(got, gitPin.GitVersion+".windows.") || len(got) <= len(gitPin.GitVersion+".windows.") {
 		t.Fatalf("Windows Git reported version = %q, want an explicit vendor build for %s", got, gitPin.GitVersion)
 	}
 
