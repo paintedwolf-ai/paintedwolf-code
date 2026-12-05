@@ -24,7 +24,7 @@ import {
   stashChanges,
   unbindWorktree,
 } from "../../chat/actions/git-actions.ts";
-import { refreshGitStatus } from "../../chat/actions/git-status-reads.ts";
+import { refreshGitStatus, settleGitWrites } from "../../chat/actions/git-status-reads.ts";
 import { setFilesStagePaneMode } from "../../files/review/review-pane.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 
@@ -116,11 +116,13 @@ export function createChatGitBinding(options: ChatGitOptions) {
       )
     )?.roots ?? [],
   busy: gitBusy,
-  // Reads never hold `busy`; a write in flight publishes its own fresh status.
+  // Reads never hold `busy`; wait for any in-flight write before refreshing.
   onRefreshRepos: async () => {
     const projectId = gitProjectId();
-    if (!getLycaonClient() || !projectId || gitBusy()) return;
+    if (!getLycaonClient() || !projectId) return;
     try {
+      await settleGitWrites(appStore());
+      if (!getLycaonClient() || gitProjectId() !== projectId) return;
       await refreshGitStatus(appStore(), clientOrThrow(), projectId, gitSessionId());
     } catch (err) {
       chatNotices().reportError(err);

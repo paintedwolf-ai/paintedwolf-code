@@ -3,11 +3,9 @@ import type { Message, Session } from "../src/api/types.ts";
 import {
   apiJson,
   apiPostPrompt,
-  apiSeedSessionTranscript,
   bootstrapChatSession,
   liveChatStage,
   settledChatSessionId,
-  transcriptMessages,
   waitForSessionReady,
   webE2e,
 } from "./helpers.ts";
@@ -65,12 +63,12 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
   }
 
   try {
-    if (manualHarness) {
-      const prompt = await apiPostPrompt(request, sessionId, {
-        text: "TB02 native Den desktop keyboard navigation verification.",
-      });
-      expect(prompt.ok(), await prompt.text()).toBe(true);
+    const prompt = await apiPostPrompt(request, sessionId, {
+      text: "TB02 native Den desktop keyboard navigation verification.",
+    });
+    expect(prompt.ok(), await prompt.text()).toBe(true);
 
+    if (manualHarness) {
       const pending = await apiJson<PendingTurn>(
         request,
         "GET",
@@ -82,33 +80,18 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
         id: pending.id,
         content: "TB02 native Den desktop navigation ready.",
       });
-      await waitForSessionReady(request, sessionId);
-    } else {
-      await apiSeedSessionTranscript(
-        request,
-        sessionId,
-        transcriptMessages([
-          {
-            id: crypto.randomUUID(),
-            role: "user",
-            content: "TB02 native Den desktop keyboard navigation verification.",
-            seq: 1,
-            ord: 1,
-          },
-          {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            content: "TB02 native Den desktop navigation ready.",
-            seq: 2,
-            ord: 2,
-          },
-        ]),
-      );
     }
+    await waitForSessionReady(request, sessionId);
     const stage = liveChatStage(page);
-    await expect(stage.getByTestId("transcript-article-assistant").last()).toContainText(
-      "TB02 native Den desktop navigation ready.",
-    );
+    const assistantBubble = stage.getByTestId("transcript-article-assistant").last();
+    if (manualHarness) {
+      await expect(assistantBubble).toContainText(
+        "TB02 native Den desktop navigation ready.",
+      );
+    } else {
+      await expect(assistantBubble).toBeVisible({ timeout: 30_000 });
+      await expect(assistantBubble).not.toBeEmpty();
+    }
 
     // Anchor focus on a known starting landmark (composer textarea/input in the active chat stage).
     const composer = stage.locator("textarea, [contenteditable='true'], input[type='text']").first();
@@ -141,7 +124,11 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
     expect(session.status).toBe("idle");
     expect(
       transcript.messages.some(
-        (m) => m.role === "assistant" && (m.content ?? "").includes("TB02 native Den desktop navigation ready."),
+        (m) =>
+          m.role === "assistant" &&
+          (manualHarness
+            ? (m.content ?? "").includes("TB02 native Den desktop navigation ready.")
+            : (m.content ?? "").trim().length > 0),
       ),
     ).toBe(true);
 
