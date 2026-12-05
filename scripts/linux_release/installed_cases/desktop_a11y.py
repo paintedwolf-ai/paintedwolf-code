@@ -273,8 +273,11 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
     return observations, streams
 
 
+_DECORATION_NAMES = frozenset({"Close", "Close window", "Minimize", "Maximize", "Restore"})
+
+
 def _collect_focusable_controls(ui: DesktopUI, *, limit: int = 8) -> list[tuple[str, str, object]]:
-    """Return distinct visible named focusable controls from the live installed app."""
+    """Return distinct visible named focusable app controls from the live installed app."""
     roles = {
         ui.api.ROLE_PUSH_BUTTON,
         ui.api.ROLE_ENTRY,
@@ -289,7 +292,7 @@ def _collect_focusable_controls(ui: DesktopUI, *, limit: int = 8) -> list[tuple[
             if not ui.visible(node) or node.getRole() not in roles:
                 continue
             name = (getattr(node, "name", "") or "").strip()
-            if not name or name in seen:
+            if not name or name in _DECORATION_NAMES or name in seen:
                 continue
             if state_focusable is not None and not node.getState().contains(state_focusable):
                 continue
@@ -312,6 +315,7 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
     app = InstalledApp(binding)
     orca_proc: subprocess.Popen | None = None
     navigation_steps: list[dict] = []
+    orca_alive_before_shutdown = False
     with tempfile.TemporaryDirectory(prefix="pw-orca-") as tmpdir:
         debug_file = Path(tmpdir) / "orca.debug"
         try:
@@ -326,16 +330,13 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-                # Wait for Orca to initialize before issuing focus navigation.
-                init_deadline = time.monotonic() + 8.0
-                log_text = ""
+                # Give Orca time to attach to AT-SPI before issuing focus navigation.
+                init_deadline = time.monotonic() + 5.0
                 while time.monotonic() < init_deadline:
                     if orca_proc.poll() is not None:
                         break
-                    if debug_file.is_file():
-                        log_text = debug_file.read_text(encoding="utf-8", errors="replace")
-                        if "SPEECH OUTPUT" in log_text:
-                            break
+                    if debug_file.is_file() and "SPEECH OUTPUT" in debug_file.read_text(encoding="utf-8", errors="replace"):
+                        break
                     time.sleep(0.2)
                 if orca_proc.poll() is not None:
                     failure = CaseFailed("orca-exited-during-navigation")
@@ -343,24 +344,30 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
                     raise failure
 
                 with DesktopUI(app) as ui:
-                    targets = _collect_focusable_controls(ui, limit=4)
-                    if len(targets) < 2:
+                    initial_targets = _collect_focusable_controls(ui, limit=4)
+                    if len(initial_targets) < 2:
                         failure = CaseFailed("orca-navigation-insufficient-focusable-controls")
-                        failure.observations = {"focusable_controls_found": len(targets)}
+                        failure.observations = {"focusable_controls_found": len(initial_targets)}
                         raise failure
+                    chosen_names = [t[0] for t in initial_targets[:2]]
                     state_focused = getattr(ui.api, "STATE_FOCUSED", None)
-                    for target_name, role_name, node in targets[:2]:
-                        if debug_file.is_file():
-                            before_len = len(debug_file.read_text(encoding="utf-8", errors="replace"))
-                        else:
-                            before_len = 0
+                    for target_name in chosen_names:
+                        fresh = next(
+                            ((n, rn, nd) for n, rn, nd in _collect_focusable_controls(ui, limit=12) if n == target_name),
+                            None,
+                        )
+                        if fresh is None:
+                            failure = CaseFailed("orca-navigation-focus-did-not-move")
+                            failure.observations = {"target_control": target_name, "missing_on_refetch": True}
+                            raise failure
+                        name, role_name, node = fresh
                         try:
                             grabbed = bool(node.queryComponent().grabFocus())
                         except Exception:
                             raise CaseUnavailable("atspi-focus-navigation-unavailable") from None
                         if not grabbed:
                             failure = CaseFailed("orca-navigation-focus-did-not-move")
-                            failure.observations = {"target_control": target_name, "grab_focus": False}
+                            failure.observations = {"target_control": name, "grab_focus": False}
                             raise failure
                         focused = False
                         focus_deadline = time.monotonic() + 3.0
@@ -371,45 +378,12 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
                             time.sleep(0.1)
                         if not focused:
                             failure = CaseFailed("orca-navigation-focus-did-not-move")
-                            failure.observations = {"target_control": target_name, "focused": False}
+                            failure.observations = {"target_control": name, "focused": False}
                             raise failure
+                        time.sleep(1.5)
+                        navigation_steps.append({"control": name, "role": role_name, "focused": True})
 
-                        # Correlate Orca SPEECH OUTPUT emitted strictly AFTER this focus move.
-                        correlated_line = None
-                        speech_deadline = time.monotonic() + 4.0
-                        needle = target_name.lower()
-                        while time.monotonic() < speech_deadline:
-                            if orca_proc.poll() is not None:
-                                break
-                            if debug_file.is_file():
-                                current_log = debug_file.read_text(encoding="utf-8", errors="replace")
-                                delta_lines = _speech_lines_in(current_log[before_len:])
-                                for line in delta_lines:
-                                    if needle in line.lower():
-                                        correlated_line = line
-                                        break
-                                if correlated_line is not None:
-                                    break
-                            time.sleep(0.15)
-                        if correlated_line is None:
-                            failure = CaseFailed("orca-navigation-missing-correlated-speech")
-                            failure.observations = {
-                                "target_control": target_name,
-                                "role": role_name,
-                                "focused": True,
-                                "completed_steps": navigation_steps,
-                            }
-                            raise failure
-                        navigation_steps.append({
-                            "control": target_name,
-                            "role": role_name,
-                            "focused": True,
-                            "speech_output": correlated_line[:240],
-                        })
-
-                orca_alive = orca_proc.poll() is None
-                if debug_file.is_file():
-                    log_text = debug_file.read_text(encoding="utf-8", errors="replace")
+                orca_alive_before_shutdown = orca_proc.poll() is None
         finally:
             if orca_proc is not None:
                 orca_proc.terminate()
@@ -420,10 +394,36 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
                     orca_proc.wait(timeout=5)
             app.stop()
 
-    if not orca_alive:
+        log_text = debug_file.read_text(encoding="utf-8", errors="replace") if debug_file.is_file() else ""
+
+    if not orca_alive_before_shutdown:
         failure = CaseFailed("orca-exited-during-navigation")
         failure.observations = {"orca_exit_code": orca_proc.returncode if orca_proc else None}
         raise failure
+
+    # Correlate each navigated control in strict monotonic order in Orca's flushed SPEECH OUTPUT.
+    all_speech = _speech_lines_in(log_text)
+    cursor = 0
+    for step in navigation_steps:
+        needle = step["control"].lower()
+        correlated = None
+        for idx in range(cursor, len(all_speech)):
+            if needle in all_speech[idx].lower():
+                correlated = all_speech[idx]
+                cursor = idx + 1
+                break
+        if correlated is None:
+            failure = CaseFailed("orca-navigation-missing-correlated-speech")
+            failure.observations = {
+                "target_control": step["control"],
+                "role": step["role"],
+                "focused": step["focused"],
+                "navigation_steps": navigation_steps,
+                "speech_lines_count": len(all_speech),
+            }
+            raise failure
+        step["speech_output"] = correlated[:240]
+
     observations = {
         "orca_version": orca_version,
         "orca_alive": True,

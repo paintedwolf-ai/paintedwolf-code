@@ -274,6 +274,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
              patch.object(a11y.shutil, "which", return_value="/usr/bin/orca"), \
              patch.object(a11y.subprocess, "run", return_value=subprocess.CompletedProcess(["orca"], 0, "50.3\n", "")), \
              patch.object(a11y.subprocess, "Popen", side_effect=fake_popen), \
+             patch.object(a11y.time, "sleep"), \
              patch.object(ui, "load_api", return_value=api):
             root = Path(tmp)
             result = desktop.execute(BINDING, "accessibility", "orca-navigation", root)
