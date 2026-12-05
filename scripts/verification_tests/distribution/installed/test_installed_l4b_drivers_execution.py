@@ -192,18 +192,6 @@ class InstalledL4bDriversTests(unittest.TestCase):
             root = Path(tmp).resolve()
             root.chmod(0o700)
             open_ok = {'exit_code': 0, 'timed_out': False, 'output_limit': False, 'stdout': b'', 'stderr': b''}
-            open_fail = {'exit_code': 1, 'timed_out': False, 'output_limit': False, 'stdout': b'', 'stderr': b'err'}
-
-            # watch_exhaustion_recovery: unverified when healthy, failed when pw open fails
-            with patch.object(workspace, 'InstalledApp', return_value=_fake_app(rev=4, pid=2001)), \
-                    patch.object(workspace, 'run', return_value=open_ok):
-                st_w, obs_w, _ = workspace.watch_exhaustion_recovery({}, root)
-            self.assertEqual(st_w, 'unverified')
-            self.assertEqual(obs_w['reason'], 'inotify-exhaustion-requires-low-limit-disposable-namespace')
-
-            with patch.object(workspace, 'InstalledApp', return_value=_fake_app(rev=4, pid=2001)), \
-                    patch.object(workspace, 'run', return_value=open_fail):
-                self.assertEqual(workspace.watch_exhaustion_recovery({}, root)[0], 'failed')
 
             # restore_after_restart: positive control (same durable project_id restored in store.db)
             proj = {'project_id': '11111111-1111-1111-1111-111111111111',

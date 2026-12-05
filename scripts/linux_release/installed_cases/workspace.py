@@ -173,39 +173,6 @@ def fixture_path(root: Path) -> Path:
     return path
 
 
-def watch_exhaustion_recovery(binding: dict, root: Path) -> tuple[str, dict, dict]:
-    """Observe inotify watch limit and fail closed unless low-limit exhaustion namespace is armed."""
-    path = fixture_path(root)
-    inotify_limit = None
-    try:
-        inotify_limit = int(Path('/proc/sys/fs/inotify/max_user_watches').read_text().strip())
-    except (OSError, ValueError):
-        pass
-    app = InstalledApp(binding)
-    streams: dict = {}
-    with app:
-        opened = run(binding, 'pw', ['open', str(path.parent)], timeout=30)
-        streams.update({'open-' + k: opened[k] for k in ('stdout', 'stderr')})
-        path.write_text(EDITOR_TEXT)
-        disk = observed_file(path)
-        health = app.request('GET', '/health')
-        streams.update(app.streams())
-    if opened['exit_code'] != 0 or health.get('status') != 200:
-        return 'failed', {
-            'reason': 'installed-workspace-open-or-health-failed',
-            'inotify_max_user_watches': inotify_limit,
-            'project_open_exit_code': opened['exit_code'],
-            'health_status': health.get('status'),
-        }, streams
-    return 'unverified', {
-        'reason': 'inotify-exhaustion-requires-low-limit-disposable-namespace',
-        'inotify_max_user_watches': inotify_limit,
-        'project_open_exit_code': opened['exit_code'],
-        'disk_observed': disk,
-        'health_status': health.get('status'),
-    }, streams
-
-
 def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
     """Verify the installed product persists and restores the opened project across restart."""
     from .profile_observer import project_for_owned_root
@@ -287,8 +254,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return retain(binding, capability, case, root, 'unverified',
                       {'reason': 'remaining-native-workspace-interaction-required'})
     if case == 'watch-exhaustion-recovery':
-        status, observations, streams = watch_exhaustion_recovery(binding, root)
-        return retain(binding, capability, case, root, status, observations, streams)
+        from .watch_exhaustion import run_watch_exhaustion_recovery
+        return run_watch_exhaustion_recovery(binding, root)
     if (capability, case) == TRASH_CASE:
         return execute_same_and_cross_volume_trash(binding, root)
     if case == 'restore-after-restart':
