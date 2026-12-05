@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // The limit binds memory the worker uses, so a runaway parse fails rather than
@@ -53,7 +55,7 @@ func TestWorkerMemoryLimitInstallsEffectiveBoundAndAllowsBenignAllocation(t *tes
 			fmt.Fprintf(os.Stderr, "getrlimit after: %v\n", err)
 			os.Exit(4)
 		}
-		wantMin := effectiveWorkerDataLimit(baseline, uint64(requested), before.Max)
+		wantMin := effectiveWorkerDataLimit(baseline, uint64(requested), min(before.Cur, before.Max))
 		if after.Cur != after.Max {
 			fmt.Fprintf(os.Stderr, "cur=%d != max=%d\n", after.Cur, after.Max)
 			os.Exit(5)
@@ -127,5 +129,27 @@ func TestEffectiveWorkerDataLimitBounds(t *testing.T) {
 	}
 	if got := effectiveWorkerDataLimit(math.MaxUint64-10, 100, unix.RLIM_INFINITY); got != math.MaxUint64 {
 		t.Fatalf("effectiveWorkerDataLimit overflow = %d, want MaxUint64", got)
+	}
+}
+
+func TestWorkerMemoryLimitPreservesInheritedSoftLimit(t *testing.T) {
+	if os.Getenv("DOCEXT_INHERITED_LIMIT_HELPER") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestWorkerMemoryLimitPreservesInheritedSoftLimit$")
+		cmd.Env = append(os.Environ(), "DOCEXT_INHERITED_LIMIT_HELPER=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("worker limit fixture failed: %v\n%s", err, output)
+		}
+		return
+	}
+
+	var inherited unix.Rlimit
+	testutil.FailErr(t, "read inherited worker limit", unix.Getrlimit(unix.RLIMIT_DATA, &inherited))
+	inherited.Cur = min(inherited.Cur, effectiveWorkerDataLimit(workerDataBaselineBytes(), 256<<20, inherited.Max))
+	testutil.FailErr(t, "set inherited worker limit", unix.Setrlimit(unix.RLIMIT_DATA, &inherited))
+	testutil.FailErr(t, "apply worker limit with inherited ceiling", applyWorkerMemoryLimit(512<<20))
+	var applied unix.Rlimit
+	testutil.FailErr(t, "read applied worker limit", unix.Getrlimit(unix.RLIMIT_DATA, &applied))
+	if applied.Cur != inherited.Cur || applied.Max != inherited.Cur {
+		t.Fatalf("worker limit = %+v, want both limits at %d", applied, inherited.Cur)
 	}
 }

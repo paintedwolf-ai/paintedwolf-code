@@ -434,10 +434,10 @@
       "summary": "This exact command execution is already live ({{ paintedwolf.handles_text }})."
     },
     "COMMAND_EFFECT_NOT_ALLOWED": {
-      "branch_instruction": "{% if paintedwolf.tool_is_python %}Report the blocked operation and preserve completed work.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.mode_denied %}Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.{% else %}{% if paintedwolf.session_mode %}Use the read-only observation or gathered evidence to answer, and explain that the user can switch to Agent mode if they want you to apply the change.{% else %}Branch on Code; preserve earlier outcomes and use an operation permitted by the current profile{% if paintedwolf.worker_leg %} or report the required change to the coordinator{% endif %}. Do not retry through external execution or replay the whole program.{% endif %}{% endif %}{% else %}Preserve the authority of the original call.{% endif %}{% endif %}",
+      "branch_instruction": "{% if paintedwolf.python_invalid_prepared_url %}Preserve earlier completed work.{% else %}{% if paintedwolf.python_http_request %}Report the blocked request and preserve completed effects.{% else %}{% if paintedwolf.tool_is_python %}Report the blocked operation and preserve completed work.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.mode_denied %}Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.{% else %}{% if paintedwolf.session_mode %}Use the read-only observation or gathered evidence to answer, and explain that the user can switch to Agent mode if they want you to apply the change.{% else %}Branch on Code; preserve earlier outcomes and use an operation permitted by the current profile{% if paintedwolf.worker_leg %} or report the required change to the coordinator{% endif %}. Do not retry through external execution or replay the whole program.{% endif %}{% endif %}{% else %}Preserve the authority of the original call.{% endif %}{% endif %}{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:command_effect_admission",
-      "summary": "{% if paintedwolf.tool_is_python %}The bundled Python runtime refused {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}the requested effect{% endif %}.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.redirect %}Output redirect{% if paintedwolf.operator %} `{{ paintedwolf.operator }}`{% endif %}{% else %}{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% if paintedwolf.mode %} (`{{ paintedwolf.mode }}`){% endif %}{% else %}This operation{% endif %}{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.mode_denied %} was refused under launch-time Ask authority{% else %}{% if paintedwolf.session_mode %} is unavailable in Ask mode{% else %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}{% endif %}{% endif %}.{% else %}`{{ tool }}` refused the requested effect.{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.python_invalid_prepared_url %}The bundled Python runtime rejected the prepared request URL.{% else %}{% if paintedwolf.python_http_request %}The requests call was refused under this invocation’s authority.{% else %}{% if paintedwolf.tool_is_python %}The bundled Python runtime refused {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}the requested effect{% endif %}.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.redirect %}Output redirect{% if paintedwolf.operator %} `{{ paintedwolf.operator }}`{% endif %}{% else %}{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% if paintedwolf.mode %} (`{{ paintedwolf.mode }}`){% endif %}{% else %}This operation{% endif %}{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.mode_denied %} was refused under launch-time Ask authority{% else %}{% if paintedwolf.session_mode %} is unavailable in Ask mode{% else %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}{% endif %}{% endif %}.{% else %}`{{ tool }}` refused the requested effect.{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "COMMAND_EXEC_DENIED": {
       "category": "recoverable",
@@ -548,6 +548,12 @@
       "category": "recoverable",
       "emit": "guard:command_revision_pin",
       "summary": "{% if paintedwolf.revision_change_observed %}{{ paintedwolf.path }} no longer matches its captured revision.{% else %}The captured revision could not be used{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %}.{% endif %} Publication at this path was refused."
+    },
+    "COMMAND_SCRATCH_OPERAND_RETIRED": {
+      "branch_instruction": "Use \"$scratch\" or \"$scratch\"/\u003cpath\u003e in command source",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "The unquoted command word {{ paintedwolf.retired_word }} is no longer expanded in command source; nothing ran."
     },
     "COMMAND_SETTLED_PROCESSES": {
       "category": "informational",
@@ -1268,18 +1274,18 @@
       "branch_instruction": "{{ paintedwolf.next_steps }}",
       "category": "recoverable",
       "emit": "guard:http_request",
-      "summary": "The HTTP request did not complete.{% if paintedwolf.http_requests_started %} The host started {{ paintedwolf.http_requests_started }} exchange attempts for {{ paintedwolf.http_method }}.{% endif %}{% if paintedwolf.http_responses_received %} It received {{ paintedwolf.http_responses_received }} responses; the last status was {{ paintedwolf.http_last_status }}.{% endif %}"
+      "summary": "{% if paintedwolf.python_guest %}The host stopped the requests call.{% else %}The HTTP request did not complete.{% if paintedwolf.http_requests_started %} The host started {{ paintedwolf.http_requests_started }} exchange attempts for {{ paintedwolf.http_method }}.{% endif %}{% if paintedwolf.http_responses_received %} It received {{ paintedwolf.http_responses_received }} responses; the last status was {{ paintedwolf.http_last_status }}.{% endif %}{% endif %}{% if paintedwolf.redirect_secret_references %} The redirect destination contained credentials for {{ paintedwolf.redirect_secret_references }}. The host refused that hop.{% endif %}"
     },
     "HTTP_REQUEST_HEADER_CONTROLLED": {
       "category": "recoverable",
       "emit": "guard:tool_args",
-      "summary": "The host controls the `{{ paintedwolf.controlled_header }}` request header."
+      "summary": "{% if paintedwolf.python_guest %}The host sets the `{{ paintedwolf.controlled_header }}` header for this requests call.{% else %}The host controls the `{{ paintedwolf.controlled_header }}` request header.{% endif %}"
     },
     "HTTP_REQUEST_HOST_DENIED": {
       "branch_instruction": "Do not bypass the boundary through another network client",
       "category": "recoverable",
       "emit": "guard:http_request",
-      "summary": "The HTTP destination was not authorized."
+      "summary": "{% if paintedwolf.python_guest %}The host denied the destination of the requests call or one of its redirect hops.{% else %}The HTTP destination was not authorized.{% endif %}"
     },
     "HTTP_REQUEST_LOOPBACK_OTHER_SESSION": {
       "branch_instruction": "Do not stop, signal, or reconfigure the other listener yourself",
@@ -1786,16 +1792,16 @@
       "summary": "This orchestrate session cannot start the plan writer."
     },
     "OUTBOUND_SECRET_DENIED": {
-      "branch_instruction": "Preserve the withheld value; use an authorized redacted request or report the blocked send",
+      "branch_instruction": "{% if paintedwolf.python_http_request %}Report the blocked request and preserve completed effects.{% else %}Preserve the withheld value; use an authorized redacted request or report the blocked send{% endif %}",
       "category": "recoverable",
       "emit": "guard:outbound_secret",
-      "summary": "A value matching a secret pattern ({{ paintedwolf.rule_id }}) was detected in outbound {{ paintedwolf.surface }} toward {{ paintedwolf.host }} ({{ paintedwolf.shape }}), so the host did not send it."
+      "summary": "{% if paintedwolf.python_http_request %}The host withheld the requests payload{% if paintedwolf.host %} from {{ paintedwolf.host }}{% endif %}{% if paintedwolf.rule_id %} after matching {{ paintedwolf.rule_id }}{% endif %}.{% else %}A value matching a secret pattern ({{ paintedwolf.rule_id }}) was detected in outbound {{ paintedwolf.surface }} toward {{ paintedwolf.host }} ({{ paintedwolf.shape }}), so the host did not send it.{% endif %}"
     },
     "OUTBOUND_SECRET_SCREEN_FAILED": {
       "branch_instruction": "Report the screening fault and preserve the unsent action",
       "category": "recoverable",
       "emit": "guard:outbound_secret",
-      "summary": "The outbound {{ paintedwolf.surface }} secret screen failed at {{ paintedwolf.fault_stage }}; the protected send did not proceed."
+      "summary": "{% if paintedwolf.python_http_request %}The host could not screen and authorize the requests payload.{% else %}The outbound {{ paintedwolf.surface }} secret screen failed at {{ paintedwolf.fault_stage }}; the protected send did not proceed.{% endif %}"
     },
     "OVERLAY_BASE_MISSING": {
       "branch_instruction": "Preserve the intended dependency; resolve the base or explicitly choose an independent worker on primary before retrying.",
@@ -2416,7 +2422,7 @@
       "summary": "Tried to deliver the closing synthesis while the active review_loop phase's evidence gate is still open."
     },
     "ROOT_NOT_ATTACHED": {
-      "branch_instruction": "Address the folder by its current @label",
+      "branch_instruction": "{% if paintedwolf.address_in_command %}Address the folder with its current $variable{% else %}Address the folder by its current @label{% endif %}",
       "category": "recoverable",
       "emit": "guard:path",
       "summary": "{{ paintedwolf.path }} names folder {{ paintedwolf.root_label }}, which was {{ paintedwolf.root_status }}."
@@ -2501,7 +2507,7 @@
       "branch_instruction": "Respect this rejection; fresh user direction permits a new approval request",
       "category": "user-decision",
       "emit": "guard:sandbox_loopback_connect",
-      "summary": "{{ tool }} was not granted the requested connection to the local service."
+      "summary": "{% if paintedwolf.python_http_request %}The requests call lacks authority to connect to the requested loopback port.{% else %}{{ tool }} was not granted the requested connection to the local service.{% endif %}"
     },
     "SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID": {
       "branch_instruction": "Branch on Code; correct or remove the local connection request",
@@ -2603,7 +2609,7 @@
     "SANDBOX_TRY_LOOPBACK_CONNECT": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "`{{ tool }}` requires access to a local service{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %}."
+      "summary": "{% if paintedwolf.python_http_request %}The requests call stopped before connecting to the loopback destination{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %}.{% else %}`{{ tool }}` requires access to a local service{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %}.{% endif %}"
     },
     "SANDBOX_TRY_PROCESS_CONTROL": {
       "category": "recoverable",
@@ -2756,7 +2762,7 @@
       "branch_instruction": "Do not retry the reference without a user-authorized deadline change",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference is past its agent-use deadline."
+      "summary": "{% if paintedwolf.python_http_request %}The requests call used a managed reference past its agent-use deadline.{% else %}{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a secret past its agent-use deadline.{% else %}The managed secret reference is past its agent-use deadline.{% endif %}{% endif %}"
     },
     "SECRET_REFERENCE_FAILED": {
       "branch_instruction": "Do not reveal or reconstruct the protected value",
@@ -2786,25 +2792,30 @@
       "branch_instruction": "Do not substitute a model-generated value",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference was not found."
+      "summary": "{% if paintedwolf.python_http_request %}The requests call used a managed reference the host could not find.{% else %}{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a secret reference that was not found.{% else %}The managed secret reference was not found.{% endif %}{% endif %}"
+    },
+    "SECRET_REFERENCE_NOT_RESOLVED": {
+      "category": "advisory",
+      "emit": "guard:python",
+      "summary": "These places hold reference tokens, with the count for each place in parentheses: {{ paintedwolf.secret_unresolved_places_display }}."
     },
     "SECRET_REFERENCE_OUTSIDE_SINK": {
-      "branch_instruction": "Do not put a reference in a here-document, `printf`, or a path",
+      "branch_instruction": "{% if paintedwolf.python_http_request %}Keep the URL and field names free of credentials.{% else %}Do not put a secret in a here-document, path, redirect, or non-consuming builtin{% endif %}",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "A managed secret reference reached an argument that does not resolve it."
+      "summary": "{% if paintedwolf.python_http_request %}The requests call contains a managed reference {% if paintedwolf.secret_request_url %}in the request URL, its query, or its Host override{% else %}{% if paintedwolf.secret_request_header_name %}in a header name{% else %}{% if paintedwolf.secret_request_header %}in a malformed Basic authorization header{% else %}{% if paintedwolf.secret_request_json_key %}in a JSON key{% else %}{% if paintedwolf.secret_request_form_name %}in a form field name{% else %}{% if paintedwolf.secret_request_body %}in an unsupported body{% else %}at an unsupported request position{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% else %}{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A managed secret reference{% endif %} reached {% if paintedwolf.secret_place_here_document %}a here-document{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% else %}{% if paintedwolf.secret_place_redirect %}a redirect target{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% else %}{% if paintedwolf.secret_place_path %}a path argument{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% if paintedwolf.native_command %} on `{{ paintedwolf.native_command }}`{% endif %}{% else %}{% if paintedwolf.secret_place_builtin_argument %}an argument to `{% if paintedwolf.native_command %}{{ paintedwolf.native_command }}{% else %}{{ paintedwolf.rejection_field }}{% endif %}`{% else %}{% if paintedwolf.secret_place_non_sink_option %}a non-sink argument{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% if paintedwolf.native_command %} on `{{ paintedwolf.native_command }}`{% endif %}{% else %}an argument that does not resolve it{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% endif %}"
     },
     "SECRET_REFERENCE_OUT_OF_SCOPE": {
       "branch_instruction": "Do not copy identifiers across chat or project boundaries",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference is outside this chat's scope."
+      "summary": "{% if paintedwolf.python_http_request %}The requests call used a managed reference outside this chat’s scope.{% else %}{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a secret reference outside this chat's scope.{% else %}The managed secret reference is outside this chat's scope.{% endif %}{% endif %}"
     },
     "SECRET_REFERENCE_REVOKED": {
       "branch_instruction": "Do not retry the revoked reference",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The managed secret reference is revoked."
+      "summary": "{% if paintedwolf.python_http_request %}The requests call used a revoked managed reference.{% else %}{% if paintedwolf.secret_variable %}`${{ paintedwolf.secret_variable }}` holds a revoked secret.{% else %}The managed secret reference is revoked.{% endif %}{% endif %}"
     },
     "SECRET_REFERENCE_UNAVAILABLE": {
       "branch_instruction": "Do not reveal or reconstruct the protected value",
@@ -2836,10 +2847,32 @@
       "emit": "guard:tool",
       "summary": "The protected secret store is unavailable."
     },
+    "SECRET_USE_SERVICE_INVALID": {
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "`{{ paintedwolf.rejection_field }}` is invalid{% if paintedwolf.secret_use_entry_kind %} ({{ paintedwolf.secret_use_entry_kind }}){% endif %}: `secret_use.services` accepts only `http://` or `https://` origins with scheme, host, and optional port."
+    },
     "SECRET_USE_WITHOUT_REFERENCE": {
       "category": "recoverable",
       "emit": "guard:secret",
-      "summary": "This invocation declares secret_use but passes no managed secret reference."
+      "summary": "This invocation declares secret_use but uses no secret variable or managed reference."
+    },
+    "SECRET_VALUE_OPAQUE": {
+      "branch_instruction": "Do not measure, slice, compare, or split a secret variable",
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A secret value{% endif %} cannot be used in {% if paintedwolf.opaque_operation %}`{{ paintedwolf.opaque_operation }}`{% else %}an inspection or transformation operation{% endif %}."
+    },
+    "SECRET_VARIABLE_INVALID": {
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "{% if paintedwolf.rejection_reason %}{{ paintedwolf.rejection_reason }}{% else %}The requested secret variable name is invalid or unavailable.{% endif %}"
+    },
+    "SECRET_VARIABLE_UNSET": {
+      "branch_instruction": "Do not expand an unset variable into a credential argument",
+      "category": "recoverable",
+      "emit": "guard:secret",
+      "summary": "Variable `${{ paintedwolf.unset_variable }}` is unset{% if paintedwolf.prefix_assignment_unseen %} when this command's arguments expand{% endif %}."
     },
     "SECURITY_DISABLED": {
       "branch_instruction": "Branch on Code; enable Security scanners in Settings before retrying scan tools",

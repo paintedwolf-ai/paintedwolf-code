@@ -371,9 +371,9 @@ async function transcriptWheelHandlingStatus(page: Page): Promise<string> {
 type TranscriptAnchor = { firstVisibleKey: string | null; firstVisibleTop: number | null };
 
 /** The same row leads the viewport at the same painted position. */
-function anchorHeld(before: TranscriptAnchor, after: TranscriptAnchor): boolean {
+function anchorHeld(before: TranscriptAnchor, after: TranscriptAnchor, tolerance = 0.5): boolean {
   return after.firstVisibleKey === before.firstVisibleKey &&
-    Math.abs((after.firstVisibleTop ?? 0) - (before.firstVisibleTop ?? 0)) < 0.5;
+    Math.abs((after.firstVisibleTop ?? 0) - (before.firstVisibleTop ?? 0)) < tolerance;
 }
 
 /** Walk scroll positions until a row with data-msg-id is mounted. */
@@ -837,7 +837,9 @@ webE2e.describe("transcript scale den", () => {
         .poll(async () => {
           await settleTranscriptLayout(page);
           after = await transcriptScrollSample(page);
-          return anchorHeld(before, after) || JSON.stringify({ before, after });
+          // At the bottom, the browser clamps scrollTop to a whole-pixel scroll extent.
+          const clamped = before.scrollTop === before.maxTop && after.scrollTop === after.maxTop;
+          return anchorHeld(before, after, clamped ? 1 : 0.5) || JSON.stringify({ before, after });
         })
         .toBe(true);
 

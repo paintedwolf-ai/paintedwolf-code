@@ -23629,6 +23629,11 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CommandProgramReceipt'
           description: Host portable-program receipt. Its presence excludes legacy stdout fingerprinting; only explicitly confirmed delivered source mappings establish native source observations. Execution pins are not reads.
+        python_receipt_id:
+          x-go-name: PythonReceiptID
+          type: string
+          format: uuid
+          description: Durable Python receipt ID stored at settlement. Present only when the receipt row was stored; absent when storing failed or for legacy executions.
         tool:
           type: string
           description: Name of the tool that produced this result. Carried on the result row so Den renders completed tool cards after the host replaces the assistant tool_calls batch on a reused row.
@@ -23753,6 +23758,9 @@ components:
         label:
           type: string
           description: Verb-first action name from the tool presentation catalog.
+        row_target:
+          type: string
+          description: Optional one-line target shown muted on the row between the label and outcome.
         status:
           type: string
           enum:
@@ -26926,6 +26934,10 @@ components:
           type: string
           format: date-time
           description: When the provider last accepted this instance's credentials on a live call. Omitted until the host has observed an accepted call since the credentials last changed.
+        last_connection_test:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ProviderConnectionTest'
+          description: Outcome of the last explicit connection test for this instance's current configuration and credentials. Omitted until an explicit connection test runs after startup or the last configuration edit.
         requires_api_key:
           type: boolean
           description: |
@@ -30758,6 +30770,8 @@ components:
         - provider_not_found
         - provider_in_use
         - provider_not_configured
+        - provider_credential_rejected
+        - provider_configuration_changed
         - provider_empty_completion
         - provider_response_interrupted
         - provider_context_too_small
@@ -30933,6 +30947,8 @@ components:
         provider_catalog_unavailable: provider_setup
         provider_not_found: provider_setup
         provider_not_configured: provider_setup
+        provider_credential_rejected: provider_setup
+        provider_configuration_changed: provider_setup
         model_catalog_unreachable: provider_setup
         model_catalog_refresh_failed: provider_setup
     NoticeAction:
@@ -31844,6 +31860,9 @@ components:
           type: string
         subject:
           type: string
+        process_target:
+          type: string
+          description: One-line screened process command for external processes and background launches; omitted for other activities.
         job_handle:
           type: string
           description: Registered session-owned background job started by this activity.
@@ -35774,6 +35793,10 @@ components:
           description: True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it.
         name:
           type: string
+        variable:
+          type: string
+          maxLength: 64
+          description: Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars.
         purpose:
           type: string
         scope:
@@ -36505,6 +36528,10 @@ components:
           type: string
           minLength: 1
           maxLength: 80
+        variable:
+          type: string
+          pattern: ^[A-Za-z_][A-Za-z0-9_]{0,63}$
+          description: Optional shell variable name. When omitted, derived deterministically from `name`.
         purpose:
           type: string
           minLength: 1
@@ -42718,6 +42745,33 @@ components:
         - region
         - derived
       description: How base_url is interpreted and presented for this provider kind.
+    ProviderConnectionTest:
+      x-go-generate: true
+      type: object
+      required:
+        - status
+        - checked_at
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+            - passed
+            - credential_rejected
+            - rate_limited
+            - server_error
+            - unreachable
+            - failed
+          description: Structured outcome of the last explicit connection test.
+        code:
+          $ref: '#/components/schemas/ApiErrorCode'
+        message:
+          type: string
+          description: User-facing summary of the last explicit connection test.
+        checked_at:
+          type: string
+          format: date-time
+          description: RFC3339 timestamp when the explicit connection test completed.
     ProviderFeatures:
       x-go-generate: true
       type: object

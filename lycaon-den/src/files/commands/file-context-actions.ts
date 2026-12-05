@@ -55,6 +55,12 @@ const HIDE_LOCATION_FAILED = {
   suggestedAction: "Try again from the location's menu.",
 };
 
+const ADD_TO_CHAT_FAILED = {
+  code: "files_add_to_chat_failed",
+  title: "Couldn’t add to chat",
+  suggestedAction: "Try again from the file's menu.",
+};
+
 export function createFileContextActions(options: FileContextDependencies) {
   const bufferForKey = (key: string) => options.state().byKey[key];
   const moveToTrash: FilesContextMenuActions["moveToTrash"] = (rootId, path, name, isDir) =>
@@ -322,19 +328,59 @@ export function createFilePathIntents(options: Pick<FilesScope, "projectId" | "f
     void copyTextToClipboard(path);
   };
 
-  const addPathToChat = (rootId: string, path: string, isDir: boolean) => {
-    const name =
-      path === "." || path === ""
-        ? options.rootLabelFor(rootId)
-        : fileDisplayName(path);
-    void addToChat({
-      kind: isDir ? "path-folder" : "path-file",
-      projectId: options.projectId(),
-      rootId,
-      path,
-      name,
-    });
+  const reportAddToChatFailure = (failure: unknown, projectId: string) => {
+    reportSurfaceFailure(
+      ADD_TO_CHAT_FAILED,
+      failure instanceof Error
+        ? failure.message
+        : typeof failure === "string"
+          ? failure
+          : "The file could not be added to chat.",
+      projectId,
+    );
   };
+
+  const stagePathToChat = async (
+    rootId: string,
+    path: string,
+    isDir: boolean,
+    nameOverride?: string,
+  ): Promise<void> => {
+    const projectId = options.projectId();
+    const name =
+      nameOverride?.trim() ||
+      (path === "." || path === ""
+        ? options.rootLabelFor(rootId)
+        : fileDisplayName(path));
+    try {
+      const result = isDir
+        ? await addToChat({
+            kind: "path-folder",
+            projectId,
+            rootId,
+            path,
+            name,
+          })
+        : await addToChat(
+            {
+              kind: "path-file",
+              projectId,
+              rootId,
+              path,
+              name,
+            },
+            { roots: options.filesRoots() },
+          );
+      if (!result.ok && !result.canceled) {
+        reportAddToChatFailure(result.reason, projectId);
+      }
+    } catch (error) {
+      reportAddToChatFailure(error, projectId);
+    }
+  };
+
+  const addPathToChat = (rootId: string, path: string, isDir: boolean) =>
+    stagePathToChat(rootId, path, isDir);
 
   const explainFileInReview = (rootId: string, path: string) => {
     options.openReviewRowFile(rootId, path);
@@ -358,13 +404,7 @@ export function createFilePathIntents(options: Pick<FilesScope, "projectId" | "f
       addToChat: () => {
         const rootId = buf.rootId.trim();
         if (!rootId) return;
-        void addToChat({
-          kind: "path-file",
-          projectId: options.projectId(),
-          rootId,
-          path: buf.path,
-          name: buf.name,
-        });
+        void stagePathToChat(rootId, buf.path, false, buf.name);
       },
     };
   };

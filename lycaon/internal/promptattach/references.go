@@ -201,6 +201,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 		name = rel
 	}
 	location.EntryKind = api.NavigationEntryKindFile
+	partPath := replayableDisplayPath(rel, location.Path)
 
 	// If the file is an image, load it for visual perception.
 	if deps.ReadImage != nil {
@@ -211,7 +212,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 				Fence:         FormatFence(name, mime, hint, false),
 				Source:        rel,
 				MediaType:     mime,
-				Path:          rel,
+				Path:          partPath,
 				RootID:        location.RootID,
 				SizeBytes:     int64(len(imgBytes)),
 				ReferenceKind: api.MessageReferenceKindPathFile,
@@ -226,7 +227,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 		Fence:         FormatFence(name, "text/plain", hint, false),
 		Source:        rel,
 		MediaType:     "text/plain",
-		Path:          rel,
+		Path:          partPath,
 		RootID:        location.RootID,
 		ReferenceKind: api.MessageReferenceKindPathFile,
 	}
@@ -439,10 +440,25 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 		Fence:         FormatFence(name, "text/plain", PathFolderHintPrefix+rel+"]", false),
 		Source:        rel,
 		MediaType:     "text/plain",
-		Path:          rel,
+		Path:          replayableDisplayPath(rel, location.Path),
 		RootID:        location.RootID,
 		ReferenceKind: api.MessageReferenceKindPathFolder,
 	}, nil
+}
+
+// replayableDisplayPath keeps the display-locator contract (bare on the active
+// root, @label-qualified on secondary roots) while prefixing an unqualified
+// active-root literal @-path with "./" so replaying FramedPart.Path through
+// ResolveAbs never confuses it with @label/ syntax.
+func replayableDisplayPath(displayRel, locationPath string) string {
+	loc := strings.TrimSpace(locationPath)
+	if loc != "" {
+		loc = path.Clean(strings.ReplaceAll(loc, "\\", "/"))
+	}
+	if strings.HasPrefix(displayRel, "@") && displayRel == loc {
+		return "./" + displayRel
+	}
+	return displayRel
 }
 
 func ingestArtifactRef(deps ReferenceDeps, i int, ref api.PromptReferenceArtifactPart) (string, error) {

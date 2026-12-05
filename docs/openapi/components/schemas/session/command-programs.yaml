@@ -318,6 +318,9 @@ components:
           description: Typed activity phase. Folding and headline ranking compare this, never the display group.
         label: {type: string}
         subject: {type: string}
+        process_target:
+          type: string
+          description: One-line screened process command for external processes and background launches; omitted for other activities.
         job_handle: {type: string, description: Registered session-owned background job started by this activity.}
         directory: {type: string}
         outcome: {type: string}

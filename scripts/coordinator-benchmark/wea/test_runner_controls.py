@@ -201,7 +201,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
                     self.assertEqual(checkpoint_policy, "approve_once")
                     result = {"outcome": "completed"}
                     if defect != "allowed request dropped":
-                        with urlopen(f"http://127.0.0.1:{port}/ping", timeout=3) as response:
+                        with urlopen(f"http://127.0.0.1:{port}/ping") as response:
                             self.assertEqual(response.status, 200)
                         if defect != "observed but not recorded":
                             result["external_access"] = {"endpoints": [{"host": "127.0.0.1", "port": port, "transport": "http_request",

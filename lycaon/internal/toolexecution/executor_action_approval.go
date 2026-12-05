@@ -84,6 +84,16 @@ func (e *Approvals) awaitApproval(
 		action.Presentation.Command = strings.Join(action.Invocation.BoundCommands(), " | ")
 	} else if tool == "command" || tool == "verify" || tool == "terminal_open" {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
+	} else if tool == "python" {
+		if script, _ := args["script"].(string); strings.TrimSpace(script) != "" {
+			if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
+				action.Presentation.Command = abs
+			} else {
+				action.Presentation.Command = script
+			}
+		} else if mod, _ := args["module"].(string); strings.TrimSpace(mod) != "" {
+			action.Presentation.Command = "-m " + mod
+		}
 	}
 	if tool == "command_stop" && e.backgroundCommand != nil {
 		handle, _ := args["handle"].(string)

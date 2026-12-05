@@ -7,6 +7,8 @@ export const API_ERROR_RECOVERY: Readonly<Partial<Record<ApiErrorCode, "provider
   "provider_catalog_unavailable": "provider_setup",
   "provider_not_found": "provider_setup",
   "provider_not_configured": "provider_setup",
+  "provider_credential_rejected": "provider_setup",
+  "provider_configuration_changed": "provider_setup",
   "model_catalog_unreachable": "provider_setup",
   "model_catalog_refresh_failed": "provider_setup",
 };

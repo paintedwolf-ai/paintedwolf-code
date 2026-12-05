@@ -34,20 +34,25 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		}
 		overlay = overlays[0]
 	}
+	mcpState := state.MCPState
+	if mcpState == "" {
+		mcpState = MCPNone
+	}
 	askChild := state.ParentSessionMode == api.SessionModeAsk
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, MCPNone,
+		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, mcpState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
 	}
 
 	cacheKey := fmt.Sprintf(
-		"w|%s|%s|%s|%s|%s|%d|%t|%t|%s",
+		"w|%s|%s|%s|%s|%s|%d|%t|%t|%s|%s",
 		overlay.Catalog.Revision, state.ParentSessionMode, state.Posture,
 		state.AgentID, state.ToolProfile, state.RootCount,
-		state.WebSearch, state.CommandExternalHidden, sortedBoolKeys(state.Loaded),
+		state.WebSearch, state.CommandExternalHidden, mcpState, sortedBoolKeys(state.Loaded),
 	)
+	cacheKey += fmt.Sprintf("|python-host=%+v", state.PythonHost)
 	fullKey := fmt.Sprintf(
 		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|vision=%t",
 		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
@@ -149,6 +154,7 @@ const (
 func workerFixtureSession(state WorkerState) *api.Session {
 	sess := &api.Session{
 		ID:              "worker-fixture",
+		ProjectID:       state.PythonHost.ProjectID,
 		ParentSessionID: "coord-fixture",
 		Mode:            state.ParentSessionMode,
 		Posture:         state.Posture,
@@ -166,16 +172,18 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 	repos := map[string]bool{}
 	var roots []projectroot.RootRef
 	if state.RootCount > 0 {
-		roots = append(roots, projectroot.RootRef{ID: "r1", Label: "primary", Path: workerFixturePrimary, IsPrimary: true})
+		roots = append(roots, projectroot.RootRef{ID: "r1", Label: "primary", Variable: "primary", Path: workerFixturePrimary, IsPrimary: true})
 		repos[workerFixturePrimary] = state.BranchView != BranchMainNonGit
 	}
 	for i := 2; i <= state.RootCount; i++ {
 		path := fmt.Sprintf("%s-%d", workerFixtureSecondary, i)
-		roots = append(roots, projectroot.RootRef{ID: fmt.Sprintf("r%d", i), Label: "secondary", Path: path})
+		roots = append(roots, projectroot.RootRef{ID: fmt.Sprintf("r%d", i), Label: "secondary", Variable: "secondary", Path: path})
 		repos[path] = state.SecondaryRootGit
 	}
 	obs := readerfacts.Observation{
 		Session:               workerFixtureSession(state),
+		PythonServices:        state.PythonHost.Services,
+		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
 		Schemas:               schemas,
 		Roots:                 roots,

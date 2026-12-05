@@ -17,7 +17,7 @@ schema:
       type: string
       enum: [text, single_choice, multi_choice, secret]
       description: >-
-        Defaults to text. Use secret for credentials; returns a managed reference. For visuals, text
+        Defaults to text. Use secret for credentials; returns its variable and reference. For visuals, text
         is open critique and single_choice supplies review or variant choices.
     options:
       type: array
@@ -42,6 +42,10 @@ schema:
           minLength: 1
           maxLength: 80
           description: "Name shown to the user."
+        variable:
+          type: string
+          pattern: '^[A-Za-z_][A-Za-z0-9_]{0,63}$'
+          description: "Shell name to use it by, e.g. `DB_PASSWORD`."
         purpose:
           type: string
           maxLength: 240

@@ -423,3 +423,35 @@ func TestBuildMatcherBundledConcurrentIsolationAndRaceSafety(t *testing.T) {
 		t.Fatal(msg)
 	}
 }
+
+func TestParseGitleaksConfigDefaultAndErrors(t *testing.T) {
+	cfg, err := gitleaksDefaultConfig()
+	testutil.FailErr(t, "gitleaksDefaultConfig", err)
+	if len(cfg.Rules) < 100 {
+		t.Fatalf("default config rules = %d, want >= 100", len(cfg.Rules))
+	}
+	for _, id := range []string{"aws-access-token", "generic-api-key", "github-pat"} {
+		if _, ok := cfg.Rules[id]; !ok {
+			t.Errorf("default config missing expected rule %q", id)
+		}
+	}
+
+	if _, err := parseGitleaksConfig("[[rules]\nbroken = ["); err == nil || !strings.Contains(err.Error(), "read gitleaks config") {
+		t.Fatalf("malformed TOML err = %v, want read error", err)
+	}
+	if _, err := parseGitleaksConfig("rules = \"not-a-slice\"\n"); err == nil || !strings.Contains(err.Error(), "unmarshal gitleaks config") {
+		t.Fatalf("bad unmarshal type err = %v, want unmarshal error", err)
+	}
+	deprecatedConflict := `
+[[rules]]
+id = "conflict"
+regex = "foo"
+[rules.allowlist]
+description = "old"
+[[rules.allowlists]]
+description = "new"
+`
+	if _, err := parseGitleaksConfig(deprecatedConflict); err == nil || !strings.Contains(err.Error(), "translate gitleaks config") {
+		t.Fatalf("translate conflict err = %v, want translate error", err)
+	}
+}

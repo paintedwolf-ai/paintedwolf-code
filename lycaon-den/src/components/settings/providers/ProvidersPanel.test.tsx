@@ -624,4 +624,111 @@ describe("ProvidersPanel model refresh on a dead network", () => {
     );
     expect(failure).not.toContain("Failed to fetch");
   });
+
+  it("shows rejected key status on row and editor after 401 and keeps it after reopening", async () => {
+    const initialOpenRouter: ProviderMeta = {
+      id: "openrouter",
+      kind: "openrouter",
+      label: "OpenRouter",
+      base_url: "https://openrouter.ai/api/v1",
+      configured: true,
+      ready_to_assign: true,
+      credential_present: true,
+      credential_source: "stored",
+      requires_api_key: true,
+      discovery_status: "ok",
+      features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
+      models: [providerModel("anthropic/claude-sonnet-4")],
+    };
+    const rejectedOpenRouter: ProviderMeta = {
+      ...initialOpenRouter,
+      last_connection_test: {
+        status: "credential_rejected",
+        code: "provider_credential_rejected",
+        message: "The provider rejected the API key.",
+        checked_at: "2026-09-01T12:00:00Z",
+      },
+    };
+    let current = initialOpenRouter;
+    const listProviders = vi.fn(async () => [current]);
+    const testProvider = vi.fn(async () => {
+      current = rejectedOpenRouter;
+      return {
+        ok: false,
+        code: "provider_credential_rejected",
+        message: "The provider rejected the API key.",
+        latency_ms: 15,
+      };
+    });
+    const settingsStore = createSettingsStore({ providers: [initialOpenRouter] });
+    const client = {
+      listProviders,
+      listProviderKinds: vi.fn().mockResolvedValue(kinds),
+      replaceProviderCredential: vi.fn(),
+      deleteProviderCredential: vi.fn(),
+      deleteProvider: vi.fn(),
+      testProvider,
+      refreshProviderModels: vi.fn(),
+    } as never;
+
+    const first = render(() => (
+      <ProvidersPanel
+        client={client}
+        settingsStore={settingsStore}
+        providers={settingsStore.state.providers}
+        onRemoveProvider={() => undefined}
+      />
+    ));
+
+    await waitFor(() => {
+      expect(first.getByTestId("providers-row-openrouter").textContent).toContain("Ready");
+    });
+    fireEvent.click(first.getByTestId("providers-row-openrouter"));
+    await waitFor(() => {
+      expect(first.getByTestId("provider-feed-status-openrouter").textContent).toContain(
+        MODELS_SETTINGS_COPY.observedConnectionNotTested,
+      );
+    });
+
+    fireEvent.click(first.getByTestId("provider-test-openrouter"));
+    await waitFor(() => {
+      expect(first.getByTestId("provider-feed-status-openrouter").textContent).toContain(
+        "Last test failed: API key rejected",
+      );
+    });
+    const editorHint = first.getByTestId("provider-feed-status-openrouter").textContent ?? "";
+    expect(editorHint).not.toContain(MODELS_SETTINGS_COPY.observedConnectionNotTested);
+    expect(
+      first.getByTestId("provider-card-openrouter").querySelector(".den-settings-provider-status")?.getAttribute("data-configured"),
+    ).toBe("true");
+    first.unmount();
+
+    // Reopen the editor fresh from host-backed state: the last test outcome remains visible.
+    const reopenedStore = createSettingsStore({ providers: [rejectedOpenRouter] });
+    const reopened = render(() => (
+      <ProvidersPanel
+        client={client}
+        settingsStore={reopenedStore}
+        providers={reopenedStore.state.providers}
+        onRemoveProvider={() => undefined}
+      />
+    ));
+    await waitFor(() => {
+      expect(reopened.getByTestId("providers-row-openrouter").textContent).toContain(
+        MODELS_SETTINGS_COPY.statusKeyRejected,
+      );
+    });
+    fireEvent.click(reopened.getByTestId("providers-row-openrouter"));
+    await waitFor(() => {
+      expect(reopened.getByTestId("provider-feed-status-openrouter").textContent).toContain(
+        "Last test failed: API key rejected",
+      );
+    });
+    expect(reopened.getByTestId("provider-feed-status-openrouter").textContent).not.toContain(
+      MODELS_SETTINGS_COPY.observedConnectionNotTested,
+    );
+    expect(
+      reopened.getByTestId("provider-card-openrouter").querySelector(".den-settings-provider-status")?.getAttribute("data-configured"),
+    ).toBe("true");
+  });
 });

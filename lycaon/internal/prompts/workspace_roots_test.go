@@ -27,13 +27,14 @@ func renderRootsChanged(t *testing.T, before, after []projectroot.RootRef, activ
 }
 
 func TestRootsChangedNoticeNamesEachChange(t *testing.T) {
-	api := projectroot.RootRef{ID: "a", Label: "api", Path: "/abs/api"}
-	web := projectroot.RootRef{ID: "w", Label: "web", Path: "/abs/web"}
-	docs := projectroot.RootRef{ID: "d", Label: "docs", Path: "/abs/docs", IsPrimary: true}
+	api := projectroot.RootRef{ID: "a", Label: "api", Variable: "api", Path: "/abs/api"}
+	web := projectroot.RootRef{ID: "w", Label: "web", Variable: "web", Path: "/abs/web"}
+	docs := projectroot.RootRef{ID: "d", Label: "docs", Variable: "docs", Path: "/abs/docs", IsPrimary: true}
 	moved := docs
 	moved.Path = "/abs/new-docs"
 	renamed := web
 	renamed.Label = "site"
+	renamed.Variable = "site"
 	renamedMoved := renamed
 	renamedMoved.Path = "/abs/new-web"
 	cases := []struct {
@@ -41,12 +42,12 @@ func TestRootsChangedNoticeNamesEachChange(t *testing.T) {
 		before, after []projectroot.RootRef
 		want          []string
 	}{
-		{"added", []projectroot.RootRef{docs}, []projectroot.RootRef{docs, api}, []string{"Folders changed: added @api.", "  • @api"}},
-		{"removed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs}, []string{"Folders changed: removed @web.", "labels no longer resolve"}},
-		{"renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, renamed}, []string{"Folders changed: renamed @web → @site."}},
-		{"moved and renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, renamedMoved}, []string{"Folders changed: renamed @web → @site."}},
-		{"several", []projectroot.RootRef{docs, web}, []projectroot.RootRef{moved, api}, []string{"added @api; removed @web."}},
-		{"last removed", []projectroot.RootRef{docs}, nil, []string{"removed @docs.", "No folder is attached now."}},
+		{"added", []projectroot.RootRef{docs}, []projectroot.RootRef{docs, api}, []string{"Folders changed: added $api.", "  • $api"}},
+		{"removed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs}, []string{"Folders changed: removed $web.", "variables no longer resolve"}},
+		{"renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, renamed}, []string{"Folders changed: renamed $web → $site."}},
+		{"moved and renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, renamedMoved}, []string{"Folders changed: renamed $web → $site."}},
+		{"several", []projectroot.RootRef{docs, web}, []projectroot.RootRef{moved, api}, []string{"added $api; removed $web."}},
+		{"last removed", []projectroot.RootRef{docs}, nil, []string{"removed $docs.", "No folder is attached now."}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -55,6 +56,9 @@ func TestRootsChangedNoticeNamesEachChange(t *testing.T) {
 				if !strings.Contains(out, want) {
 					t.Fatalf("notice missing %q:\n%s", want, out)
 				}
+			}
+			if strings.Contains(out, "@") {
+				t.Fatalf("notice must not contain @:\n%s", out)
 			}
 		})
 	}
@@ -80,12 +84,12 @@ func TestRootsChangedMoveIsNotModelVisible(t *testing.T) {
 }
 
 func TestRootsChangedNoticeNamesNewPrimary(t *testing.T) {
-	a := projectroot.RootRef{ID: "a", Label: "api", Path: "/abs/api", IsPrimary: true}
-	b := projectroot.RootRef{ID: "b", Label: "web", Path: "/abs/web"}
+	a := projectroot.RootRef{ID: "a", Label: "api", Variable: "api", Path: "/abs/api", IsPrimary: true}
+	b := projectroot.RootRef{ID: "b", Label: "web", Variable: "web", Path: "/abs/web"}
 	a2, b2 := a, b
 	a2.IsPrimary, b2.IsPrimary = false, true
 	out := renderRootsChanged(t, []projectroot.RootRef{a, b}, []projectroot.RootRef{a2, b2}, "")
-	if !strings.Contains(out, "Folders changed: primary is now @web.") || !strings.Contains(out, "start in @web (session folder)") {
+	if !strings.Contains(out, "Folders changed: primary is now $web.") || !strings.Contains(out, "start in $web (session folder)") {
 		t.Fatalf("primary notice = %q", out)
 	}
 }

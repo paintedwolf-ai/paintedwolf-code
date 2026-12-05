@@ -16,6 +16,7 @@ import (
 type RootRef struct {
 	ID        string
 	Label     string
+	Variable  string
 	Path      string
 	IsPrimary bool
 	// External marks approved folders outside the attached roots (grants and

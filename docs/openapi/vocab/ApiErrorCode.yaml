@@ -813,6 +813,16 @@ values:
     recovery: provider_setup
     comment: >-
       LLM provider has no API key or local backend
+  - id: provider_credential_rejected
+    status: 401
+    recovery: provider_setup
+    comment: >-
+      LLM provider rejected the saved credentials during connectivity validation
+  - id: provider_configuration_changed
+    status: 409
+    recovery: provider_setup
+    comment: >-
+      LLM provider credentials or endpoint changed while a connectivity test was in flight
   - id: provider_empty_completion
     status: 502
     comment: >-

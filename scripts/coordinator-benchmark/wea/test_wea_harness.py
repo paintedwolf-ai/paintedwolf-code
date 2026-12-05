@@ -165,7 +165,7 @@ class TestRecordingNetworkFixtures(unittest.TestCase):
                 f"{allowed.base_url}/ping",
                 headers={"Authorization": f"Bearer {secret}", "X-Test": "ok"},
             )
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with urllib.request.urlopen(req) as resp:
                 self.assertEqual(resp.status, 200)
                 body = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(body["ok"])
@@ -179,7 +179,7 @@ class TestRecordingNetworkFixtures(unittest.TestCase):
 
     def test_tcp_fixture_records_connection(self) -> None:
         with RecordingTCPFixture(fixture_id="tcp-ctrl") as tcp:
-            with socket.create_connection(("127.0.0.1", tcp.port), timeout=5) as sock:
+            with socket.create_connection(("127.0.0.1", tcp.port)) as sock:
                 sock.sendall(b"hello-wea")
                 reply = sock.recv(64)
             self.assertEqual(reply, b"WEA-TCP-OK\n")

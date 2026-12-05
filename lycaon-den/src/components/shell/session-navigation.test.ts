@@ -88,7 +88,7 @@ describe("shell session navigation", () => {
     expect(calls.showProjects).toHaveBeenCalled();
   });
 
-  it("reuses an empty session when New chat leaves settings", async () => {
+  it("reuses an empty session when New chat leaves Settings", async () => {
     const { navigation, shell, calls } = mountNavigation("settings");
     await navigation.startNewChat("project");
     expect(calls.showProjects).toHaveBeenCalledOnce();

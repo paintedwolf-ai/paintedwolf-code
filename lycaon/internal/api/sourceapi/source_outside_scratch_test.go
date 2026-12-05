@@ -7,14 +7,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
+	dbquery "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	scratchfs "github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -101,17 +103,26 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 	if server.Workspace.isProgramTempPath(ctx, scratch) || server.Workspace.isProgramTempPath(ctx, state) {
 		t.Fatalf("isProgramTempPath falsely matched non-temp path")
 	}
-	_, err = server.Trees.SourceLedger.TrackChatFile(ctx, sourceledger.TrackInput{
-		ProjectID: p.ID, RootID: p.Outside.ID,
-		Path: strings.TrimPrefix(filepath.Join(tmpDir, "junk1"), "/"), EntryKind: sourceledger.EntryKindFile,
-		Content: []byte("junk"), Size: 4,
-	}, chat, sourceledger.ChatFileOpened)
-	testutil.FailErr(t, "track program temp location", err)
-	proj, err := server.Trees.chatLocations(ctx, pagedview.Scope{Project: p.ID, Person: parent.OwnerPersonID}, p, chat)
+	otherTemp := enginepaths.ProgramTempUnder(enginepaths.SessionScratchUnder(state, nameFor(other)))
+	write(filepath.Join(otherTemp, "legacy.txt"))
+	anchor, ok := projectroot.OutsideRel(otherTemp)
+	if !ok {
+		t.Fatalf("resolve program temp path %s", otherTemp)
+	}
+	identity, err := projectroot.OutsideDirectoryIdentity(otherTemp)
+	testutil.FailErr(t, "read program temp directory identity", err)
+	testutil.FailErr(t, "seed legacy program temp location", dbquery.New(db).InsertSourceChatLocation(ctx, dbquery.InsertSourceChatLocationParams{
+		ID: uuid.NewString(), SessionID: other, Anchor: anchor, AnchorIdentity: identity,
+		Kind: string(sourceledger.ChatLocationFolder), CreatedTs: "2026-01-01T00:00:00Z",
+	}))
+	recorded, err := server.Trees.SourceLedger.ChatLocations(ctx, other)
+	testutil.FailErr(t, "read recorded program temp location", err)
+	if len(recorded) != 1 || recorded[0].Anchor != anchor {
+		t.Fatalf("expected an uncovered program temp location, got %+v", recorded)
+	}
+	proj, err := server.Trees.chatLocations(ctx, pagedview.Scope{Person: parent.OwnerPersonID, Project: p.ID}, p, other)
 	testutil.FailErr(t, "project chat locations", err)
-	for _, loc := range proj.details {
-		if loc.Path == tmpDir {
-			t.Fatalf("program temp dir %s surfaced in chat locations: %+v", tmpDir, proj.details)
-		}
+	if len(proj.details) != 0 || len(proj.roots) != 0 {
+		t.Fatalf("program temp surfaced in chat locations: %+v", proj)
 	}
 }

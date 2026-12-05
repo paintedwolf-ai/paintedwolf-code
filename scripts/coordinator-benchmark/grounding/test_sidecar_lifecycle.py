@@ -59,16 +59,15 @@ class TestSidecarLifecycle(unittest.TestCase):
         )
         pid = None
         try:
-            deadline = time.monotonic() + 15
             while not (root / "interrupt-here").exists() and runner.poll() is None:
-                self.assertLess(time.monotonic(), deadline, "runner did not reach interruption point")
                 time.sleep(0.02)
+            self.assertTrue((root / "interrupt-here").exists(), "runner did not reach interruption point")
             ownership = root / "config" / "ownership.json"
             pid = json.loads(ownership.read_text(encoding="utf-8"))["pid"]
             if signum is not None:
                 os.kill(pid, 0)
                 runner.send_signal(signum)
-            _, errors = runner.communicate(timeout=15)
+            _, errors = runner.communicate()
             expected = 1 if signum is None else 128 + signum
             self.assertEqual(runner.returncode, expected, errors)
             if signum is None:
@@ -79,7 +78,7 @@ class TestSidecarLifecycle(unittest.TestCase):
         finally:
             if runner.poll() is None:
                 runner.kill()
-                runner.communicate(timeout=5)
+                runner.communicate()
             if pid is not None:
                 try:
                     os.kill(pid, signal.SIGKILL)

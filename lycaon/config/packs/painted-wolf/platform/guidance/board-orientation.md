@@ -8,11 +8,10 @@
 {% autoescape off %}{{ pack_sentinel }}
 {% endautoescape %}{% if now_line %}{{ now_line }}
 {% endif %}{% if multi_root %}Project spans {{ root_count }} folders.
-{% for root in orientation_roots %}## @{{ root.label }}
+{% for root in orientation_roots %}## {% if root.variable %}${{ root.variable }}{% if root.label != root.variable %} — {{ root.label }}{% endif %}{% else %}{{ root.label }}{% endif %}
 {% for line in root.lines %}{{ line.text }}
 {% endfor %}{% if root.truncated %}(brief trimmed to fit budget)
 {% endif %}{% endfor %}{% if root_omitted_count > 0 %}{{ root_omitted_count }} folders omitted; use workspace tools for the complete set.
-{% endif %}Use @<label>/path to address a specific folder.
-{% endif %}{% for line in lines %}{{ line.text }}
+{% endif %}{% endif %}{% for line in lines %}{{ line.text }}
 {% endfor %}{% if workers_omitted > 0 %}Workers omitted: {{ workers_omitted }} older workers{% if profile_has_pack_board %} — call `pack_board` for full pages{% elif profile_can_request.pack_board %} — load the board tool via `request_tools(need="pack_board")` for full pages{% endif %}.
 {% endif %}

@@ -146,17 +146,17 @@ func TestParsePlanExportAloneRejects(t *testing.T) {
 }
 
 func TestJoinCwdVirtualRootsAndRelativeAtPaths(t *testing.T) {
-	// Virtual root @scratch is not prefixed with cwd.
+	// Relative @-prefixed redirect paths join under cwd as plain paths.
 	planScratch, err := commandsurface.ParsePlan(map[string]any{
-		"command": "echo hi > @scratch/out.txt",
+		"command": "echo hi > '@scratch/out.txt'",
 		"cwd":     "sub",
 	})
 	if err != nil {
 		t.Fatalf("ParsePlan @scratch: %v", err)
 	}
 	writes := planScratch.InlineWrites()
-	if len(writes) != 1 || writes[0].Path != "@scratch/out.txt" {
-		t.Fatalf("writes[0].Path = %q, want @scratch/out.txt", writes[0].Path)
+	if len(writes) != 1 || writes[0].Path != "sub/@scratch/out.txt" {
+		t.Fatalf("writes[0].Path = %q, want sub/@scratch/out.txt", writes[0].Path)
 	}
 
 	// Non-virtual @-prefixed path is joined under cwd.
@@ -170,6 +170,19 @@ func TestJoinCwdVirtualRootsAndRelativeAtPaths(t *testing.T) {
 	writesTypes := planTypes.InlineWrites()
 	if len(writesTypes) != 1 || writesTypes[0].Path != "sub/@types/node/index.d.ts" {
 		t.Fatalf("writesTypes[0].Path = %q, want sub/@types/node/index.d.ts", writesTypes[0].Path)
+	}
+
+	// With empty cwd, a leading @ redirect target is prefixed with ./ so
+	// downstream path resolution treats it as a plain relative path.
+	planRoot, err := commandsurface.ParsePlan(map[string]any{
+		"command": "echo hi > @acme/out.txt",
+	})
+	if err != nil {
+		t.Fatalf("ParsePlan @acme: %v", err)
+	}
+	writesRoot := planRoot.InlineWrites()
+	if len(writesRoot) != 1 || writesRoot[0].Path != "./@acme/out.txt" {
+		t.Fatalf("writesRoot[0].Path = %q, want ./@acme/out.txt", writesRoot[0].Path)
 	}
 }
 

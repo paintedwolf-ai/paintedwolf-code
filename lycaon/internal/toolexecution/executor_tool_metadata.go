@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -66,6 +67,16 @@ func (e *Metadata) invocationArgsSchema(ctx context.Context, sessionID, tool str
 	return schema
 }
 
+// SetPythonAvailability binds Python guidance to its live runner.
+func (e *Metadata) SetPythonAvailability(available func() bool) {
+	e.pythonAvailable = available
+}
+
+// PythonServices observes both host services used for managed requests.
+func (e *Metadata) PythonServices() toolcontract.PythonServices {
+	return toolcontract.PythonServices{Runtime: e.pythonAvailable != nil && e.pythonAvailable(), Resolver: e.secrets.ResolverAvailable()}
+}
+
 // List returns tools from the underlying registry filtered by profile when set.
 func (e *Metadata) List(ctx context.Context, filter platform.ToolFilter) ([]tools.ToolMeta, error) {
 	all := e.registry.List()
@@ -115,6 +126,15 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		meta.ArgsSchema = pruneWatchSchema(meta.ArgsSchema, allowed, profileID, filter)
 	case "watch_control":
 		meta.ArgsSchema = pruneWatchControlSchema(meta.ArgsSchema, profileID)
+	case "python":
+		effects := e.commandEffectsForFilter(ctx, filter)
+		authority := filter.PythonSession.RequestAuthority(true, e.PythonServices(), effects)
+		if authority.ResolvesSecrets {
+			if clause := strings.TrimSpace(meta.DescriptionEffects["python_resolves_secrets"]); clause != "" {
+				meta.Description += " " + clause
+				meta.DescriptionParts = []string{"base", "python_resolves_secrets"}
+			}
+		}
 	case "command":
 		if len(meta.DescriptionEffects) == 0 {
 			if cfg := e.schemasFor(ctx, ""); cfg != nil {

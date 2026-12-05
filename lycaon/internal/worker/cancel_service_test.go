@@ -139,6 +139,15 @@ func (r *recordingOutcomeRecorder) OnOutcomeDelivered(context.Context, api.Worke
 	r.delivered.Add(1)
 }
 
+func expireRuntimeRelease(q *SQLQueue, poller *LocalWorkerPoller) {
+	q.SetRunningCancel(func(ctx context.Context, jobID string) error {
+		// Start with an expired deadline after the durable cancellation fence.
+		releaseCtx, cancel := context.WithDeadline(ctx, time.Now())
+		defer cancel()
+		return poller.Abort(releaseCtx, jobID)
+	})
+}
+
 func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 
 	q := cancellationQueue(t)
@@ -148,16 +157,14 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	}
 	outcomes := &recordingOutcomeRecorder{}
 	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), outcomes)
-	q.SetRunningCancel(poller.Abort)
+	expireRuntimeRelease(q, poller)
 
 	id := enqueueCancellationWorker(t, q)
 	poller.claimAvailable(t.Context())
 	<-exec.started
 
-	stopCtx, cancelStop := context.WithTimeout(t.Context(), 30*time.Millisecond)
-	defer cancelStop()
 	svc := &CancelService{Queue: q}
-	testutil.FailErr(t, "AbortAllWorkers with release timeout", svc.AbortAllWorkers(stopCtx, "parent", testdbseed.DefaultProjectID, "user stopped"))
+	testutil.FailErr(t, "AbortAllWorkers with release timeout", svc.AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "user stopped"))
 
 	// A second sweep after timeout returns immediately without blocking or finalizing early.
 	testutil.FailErr(t, "repeat AbortAllWorkers after timeout", svc.AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "user stopped"))
@@ -202,7 +209,7 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 	}
 	outcomes := &recordingOutcomeRecorder{}
 	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), outcomes)
-	q.SetRunningCancel(poller.Abort)
+	expireRuntimeRelease(q, poller)
 
 	id, err := q.Enqueue(t.Context(), api.WorkerTask{
 		ParentSessionID: "parent",
@@ -217,7 +224,7 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 	poller.claimAvailable(t.Context())
 	<-exec.started
 
-	svc := &RunStopService{Queue: q, ReleaseTimeout: 30 * time.Millisecond}
+	svc := &RunStopService{Queue: q}
 	testutil.FailErr(t, "CancelWorkersByRunID with release timeout", svc.CancelWorkersByRunID(t.Context(), "run-slow", "workflow stopped"))
 	testutil.FailErr(t, "SettleWorkerCancellationsByRunID after timeout", svc.SettleWorkerCancellationsByRunID(t.Context(), "run-slow", "workflow stopped"))
 

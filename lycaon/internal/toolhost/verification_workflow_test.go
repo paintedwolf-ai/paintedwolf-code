@@ -64,7 +64,7 @@ func TestFailedCheckerSupersededByBrowserForSameGameAndSource(t *testing.T) {
 	id := added.AddedItemIDs[0]
 	receipts := f.Recorder.VerificationReceipts()
 	checker := native.VerifyTool{Progress: plans, RootSession: func(context.Context, string) string { return f.Session }, Programs: f.Runtime, Inputs: native.ExecutionRevisions{Boundary: f.Boundary}, ChildReceipt: receipts.ReadChild, SingleChild: receipts.SingleChild, MatchingChild: receipts.MatchingChild}
-	raw, err := f.Invoke(t, ctx, "verify", map[string]any{"command": "printf test > @scratch/game.py; " + cmd, "objective_id": id}, checker.Run)
+	raw, err := f.Invoke(t, ctx, "verify", map[string]any{"command": `printf test > "$scratch/game.py"; ` + cmd, "objective_id": id}, checker.Run)
 	testutil.FailErr(t, "run failed checker", err)
 	written, err := os.ReadFile(filepath.Join(f.ScratchDir, "game.py"))
 	testutil.FailErr(t, "read generated test file", err)

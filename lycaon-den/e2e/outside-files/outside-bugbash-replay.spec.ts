@@ -119,7 +119,7 @@ webE2e("@scratch work is one editable location without program temp", async ({ p
   let draft = "";
   try {
     const write = await driver.invoke("command", {
-      command: "printf 'draft\\n' > @scratch/draft.md && external -- sh -c 'for i in 1 2 3; do : > \"$TMPDIR/junk$i\"; done'",
+      command: "printf 'draft\\n' > \"$scratch\"/draft.md && external -- sh -c 'for i in 1 2 3; do : > \"$TMPDIR/junk$i\"; done'",
     });
     await settle(request, sessionId, write);
     const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);

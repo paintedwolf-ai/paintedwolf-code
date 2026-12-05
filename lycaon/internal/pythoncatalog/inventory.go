@@ -18,7 +18,7 @@ type PipResult struct {
 // ExecuteReadOnlyPip formats read-only pip inventory forms bound to manifest.
 // Supported forms: list, list --format=json (or --format json), show NAME..., freeze.
 // Mutation subcommands return a non-zero status and a DiagnosticImageMutation diagnostic.
-func ExecuteReadOnlyPip(manifest ImageManifest, args []string) (PipResult, error) {
+func ExecuteReadOnlyPip(manifest ImageManifest, args []string, managedRequestHelp bool) (PipResult, error) {
 	if err := manifest.Validate(); err != nil {
 		return PipResult{}, err
 	}
@@ -34,7 +34,7 @@ func ExecuteReadOnlyPip(manifest ImageManifest, args []string) (PipResult, error
 	case "list":
 		return executePipList(manifest, rest), nil
 	case "show":
-		return executePipShow(manifest, rest), nil
+		return executePipShow(manifest, rest, managedRequestHelp), nil
 	case "freeze":
 		return executePipFreeze(manifest, rest), nil
 	case "install", "uninstall", "download", "wheel", "upgrade":
@@ -117,7 +117,7 @@ func executePipList(manifest ImageManifest, args []string) PipResult {
 	}
 }
 
-func executePipShow(manifest ImageManifest, args []string) PipResult {
+func executePipShow(manifest ImageManifest, args []string, managedRequestHelp bool) PipResult {
 	var names []string
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
@@ -165,7 +165,7 @@ func executePipShow(manifest ImageManifest, args []string) PipResult {
 			fmt.Fprintf(&errOut, "WARNING: Package(s) not found: %s\n", m)
 		}
 		if foundCount == 0 {
-			diag := DiagnoseImport(manifest, missing[0])
+			diag := DiagnoseImport(manifest, missing[0], managedRequestHelp)
 			return PipResult{
 				Stderr:     errOut.String() + diag.Format() + "\n",
 				ExitStatus: 1,
@@ -261,7 +261,7 @@ func RenderCompactDiscoverySummary(manifest ImageManifest) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Portable Python %s (%s / %s) — %d public packages\n", manifest.Interpreter.Version, manifest.Interpreter.Name, manifest.Target, len(manifest.PublicDistributions()))
 	b.WriteString("Notable offline capabilities:\n")
-	b.WriteString("- Offline Office & PDF creation: Word (.docx), PowerPoint (.pptx), Excel (.xlsx), Unicode PDF reports (fpdf2 + bundled DejaVu fonts), and PDF reading/merging (pypdf).\n")
+	b.WriteString("- Offline Office & PDF creation: Word (.docx), PowerPoint (.pptx), Excel (.xlsx), Unicode PDF reports (ReportLab Canvas/Platypus for coordinates/flowing reports, fpdf2 for simple layouts + bundled DejaVu fonts), and PDF reading/merging/verification (pypdf).\n")
 	b.WriteString("- Standalone SVG charts & images: offline SVG charts (pygal), workbook charts (openpyxl), and PNG/JPEG processing (Pillow).\n")
 	b.WriteString("- Legacy XLS & structured data: binary Excel .xls reading (xlrd), Java .properties (jproperties), SPDX licenses (license_expression), npm/Maven/RubyGems version ranges (univers), GraphQL validation (graphql), and CSS parsing (tinycss2).\n")
 	b.WriteString("- Calendar files & timezones: ICS files with TZID/recurrence (icalendar), IANA timezones (zoneinfo + tzdata; pytz compat), and cron schedules (croniter).\n")
@@ -278,7 +278,7 @@ func RenderCompactDiscoverySummary(manifest ImageManifest) string {
 // RenderTargetedHelp renders only the installed distributions and curated examples
 // matching query (e.g., "jwt", "repair text", "read .xls", "jproperties", "univers",
 // "spdx", "graphql", "css"). When query is empty, returns RenderCompactDiscoverySummary.
-func RenderTargetedHelp(manifest ImageManifest, query string) string {
+func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp bool) string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return RenderCompactDiscoverySummary(manifest)
@@ -305,6 +305,13 @@ func RenderTargetedHelp(manifest ImageManifest, query string) string {
 				fmt.Fprintf(&b, " — %s", task)
 			}
 			b.WriteByte('\n')
+		}
+	}
+	if q == "requests" && len(matchedDists) > 0 {
+		b.WriteString("With stream=True, response bytes arrive decoded as the server sends them. timeout= bounds each wait for more bytes. The whole response can take longer. Read a generator or file into bytes before sending it as an upload body.\n")
+		if managedRequestHelp {
+			b.WriteString(managedRequestExample)
+			b.WriteString("References resolve in header values, auth=, JSON string values, form values and text bodies with a text/* content type. Use requests.post(url, data=ref, headers={\"Content-Type\":\"text/plain\"}). References in the URL, Host header, params=, files= and raw bytes refuse the request. Printing or writing a reference reports its location and preserves the reference.\n")
 		}
 	}
 	if hasExamples {

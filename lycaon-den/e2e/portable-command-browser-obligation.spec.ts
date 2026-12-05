@@ -45,9 +45,9 @@ webE2e("browser-obligation: build receipt leaves browser obligation open until c
     const driver = manualHarnessTools(request, sessionId);
     await driver.loadTools("update_progress");
     const progressRaw = await driver.completed(await driver.invoke("update_progress", {
-      content: "## Progress\n- [ ] Build index.html and verify via capture_page\n",
+      replace: [{ label: "Build index.html and verify via capture_page" }],
     }));
-    const progressSnap = (JSON.parse(progressRaw) as { snapshot: { revision: string; item_ids: string[] } }).snapshot;
+    const [progressItemId] = (JSON.parse(progressRaw) as { added_item_ids: string[] }).added_item_ids;
 
     // Phase 1: build index.html via portable command (external_exec / completed receipt).
     const buildHtml = [
@@ -88,9 +88,7 @@ webE2e("browser-obligation: build receipt leaves browser obligation open until c
 
     // Mark the progress item complete so closeout is unblocked after browser verification.
     await driver.completed(await driver.invoke("update_progress", {
-      content: "## Progress\n- [x] Build index.html and verify via capture_page\n",
-      expected_revision: progressSnap.revision,
-      item_ids: progressSnap.item_ids,
+      update: [{ id: progressItemId, state: "done" }],
     }));
 
     const pending = await apiJson<PendingTurn>(request, "GET", `/harness/llm/pending?wait=30000&session_id=${sessionId}`);

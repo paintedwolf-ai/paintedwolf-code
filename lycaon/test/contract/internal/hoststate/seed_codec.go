@@ -14,7 +14,7 @@ import (
 // every byte string decodes and every member is reachable from one byte.
 const (
 	SeedCodecVersion uint8 = 1
-	SeedByteLength   int   = 21
+	SeedByteLength   int   = 22
 	maxByteDomain    int   = 256
 )
 
@@ -40,6 +40,7 @@ const (
 	byteChange2Axis
 	byteChange2Value
 	byteItemHigh
+	byteWorkerMCP
 )
 
 const (
@@ -52,6 +53,21 @@ const (
 // workerRootCounts are the worker root counts in byte order; zero comes last
 // so the one- and two-root bytes keep their meaning.
 var workerRootCounts = []int{1, 2, 0}
+
+// workerMCPOrder puts MCPNone at index 0 so 21-byte corpus entries decode
+// without MCP attachment while preserving every member of d.MCPStates.
+func workerMCPOrder(d *SeedDomains) []MCPState {
+	out := make([]MCPState, 0, len(d.MCPStates))
+	if slices.Contains(d.MCPStates, MCPNone) {
+		out = append(out, MCPNone)
+	}
+	for _, m := range d.MCPStates {
+		if m != MCPNone {
+			out = append(out, m)
+		}
+	}
+	return out
+}
 
 // SeedChange is one turn-B mutation selector; the fuzz runner interprets it.
 type SeedChange struct {
@@ -259,6 +275,11 @@ func (d *SeedDomains) EncodeWorker(seed WorkerSeed, tail SeedTail) ([]byte, erro
 	b[byteLoading] = idx(comparableIndex("worker loadings", d.WorkerLoadings, seed.Loading))
 	b[byteApproval] = idx(comparableIndex("approval postures", d.ApprovalPostures, seed.ApprovalPosture))
 	b[byteMCP] = idx(comparableIndex("temp states", d.TempStates, seed.TempState))
+	mcpState := seed.MCPState
+	if mcpState == "" {
+		mcpState = MCPNone
+	}
+	b[byteWorkerMCP] = idx(comparableIndex("MCP states", workerMCPOrder(d), mcpState))
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
@@ -340,6 +361,7 @@ func (d *SeedDomains) Decode(data []byte) (SeedCase, error) {
 		CommandExternalHidden:    flags&flagExternalHidden != 0,
 		ApprovalPosture:          approval,
 		TempState:                d.TempStates[pick(byteMCP, len(d.TempStates))],
+		MCPState:                 workerMCPOrder(d)[pick(byteWorkerMCP, len(d.MCPStates))],
 	}
 	return c, nil
 }

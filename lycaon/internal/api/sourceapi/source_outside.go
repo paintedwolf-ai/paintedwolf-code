@@ -103,6 +103,9 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 
 // isProgramTempPath reports whether abs is a session's program temp dir or inside it.
 func (s *Workspace) isProgramTempPath(ctx context.Context, abs string) bool {
+	if s == nil {
+		return false
+	}
 	folder, _, ok := s.ScratchFolders.OwnerForPath(ctx, abs)
 	return ok && confine.PathAtOrUnder(abs, enginepaths.ProgramTempUnder(folder))
 }

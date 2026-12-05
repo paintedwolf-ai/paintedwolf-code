@@ -9,6 +9,6 @@ attaches: [command_mutation, terminal_open]
 hosts: [coordinator, worker]
 ---
 **Keep credentials and files protected.**
-- Secrets on command lines — `SECRET=… cmd` is recorded verbatim in the session, approval card, and access record, and a value you compose may evade screening. Use a managed secret reference when the host should generate the value; otherwise pass credentials through environment/config or a file.{% if profile_command_network_egress %} Native `curl` accepts protected references in credential, header and body fields.{% endif %}
+- Secrets on command lines — `SECRET=… cmd` is recorded verbatim in the session, approval card, and access record, and a value you compose may evade screening. Use a managed secret{% if runner_secret_variable_tools %} variable (`"$NAME"`){% else %} reference{% endif %} when the host manages the value;{% if secret_process_env_admitted %} `KEY="$NAME" cmd` records only the variable name;{% endif %} otherwise pass credentials through config or a file.{% if profile_command_network_egress %} Native `curl` accepts secret variables (`"$NAME"`) and protected references in credential, header and body fields.{% endif %}
 - Widening file modes to "fix it" — {% if can_run.chmod %}no `chmod 777` or{% else %}no world-writable modes such as 777, and no{% endif %} world-writable secret paths.
 - Logging secrets — do not dump Authorization headers, cookies, tokens, or password fields into logs or debug prints.

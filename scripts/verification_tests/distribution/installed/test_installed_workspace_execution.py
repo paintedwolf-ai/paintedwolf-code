@@ -84,6 +84,34 @@ class InstalledWorkspaceTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in ui.click.call_args_list[:3]], ['Skip', 'Files', path.name])
             self.assertEqual(streams['project-open-stdout'], b'opened')
 
+    def test_first_run_onboarding_gate_dismissed_via_normal_atspi_buttons(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'fixture.txt'
+            path.write_text(workspace.BEFORE)
+            ui = MagicMock()
+            ui.__enter__.return_value = ui
+            ui.api.ROLE_TEXT, ui.api.ROLE_ENTRY = 1, 2
+            clicked = []
+
+            def click(label):
+                if label in {'Skip', 'Continue without configuring a model'}:
+                    raise workspace.CaseUnavailable('not shown')
+                clicked.append(label)
+
+            ui.click.side_effect = click
+            keyboard = Mock(side_effect=lambda *args: (path.write_text(workspace.EDITOR_TEXT), {'focused_entry': True})[1])
+            with patch.object(workspace, 'DesktopUI', return_value=ui), \
+                    patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(workspace, 'fixed_editor_keyboard', keyboard), \
+                    patch.object(workspace, 'run', return_value={'exit_code': 0, 'timed_out': False,
+                        'output_limit': False, 'stdout': b'opened', 'stderr': b''}):
+                result, _ = workspace.edit_and_find(SimpleNamespace(binding={}), path)
+            self.assertTrue(result['normal_optional_setup_skip'])
+            self.assertEqual(result['normal_onboarding_actions'],
+                             ['Continue without a local model', 'Continue', 'Get started'])
+            self.assertEqual(clicked[:5], ['Continue without a local model', 'Continue', 'Get started', 'Files', path.name])
+            ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Open a folder…')
+
     def test_saved_bytes_remain_observed_when_later_search_is_unavailable(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'fixture.txt'

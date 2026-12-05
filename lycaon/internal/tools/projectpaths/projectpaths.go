@@ -400,17 +400,52 @@ func QualifyAbs(tctx tools.ToolContext, root projectroot.RootRef, abs string) st
 	return projectroot.Qualify(tctx.Source.Roots, tctx.Source.ActiveRootID, root, abs)
 }
 
+// FolderVariables returns the shell variable bindings for the caller's
+// attached/draft folders plus scratch and output. Each value follows the
+// caller's own resolution (workers with a branch receive their branch
+// directories) via tools.CallerRootDir. The outside namespace receives no
+// variable.
+func FolderVariables(tctx tools.ToolContext) map[string]string {
+	vars := make(map[string]string, len(tctx.Source.Roots)+2)
+	for _, r := range tctx.Source.Roots {
+		if r.Outside || r.Path == "" || r.Variable == "" {
+			continue
+		}
+		dir, err := tools.CallerRootDir(tctx, r)
+		if err != nil {
+			continue
+		}
+		vars[r.Variable] = dir
+	}
+	if scratch := strings.TrimSpace(tctx.Host.SessionScratchDir); scratch != "" {
+		vars[projectroot.VirtualScratchLabel] = filepath.Clean(scratch)
+	}
+	if output := strings.TrimSpace(tctx.Host.SessionOutputDir); output != "" {
+		vars[projectroot.VirtualOutputLabel] = filepath.Clean(output)
+	}
+	return vars
+}
+
 // CommandCwd resolves a process directory within its attached root or session scratch.
 func CommandCwd(ctx context.Context, tctx tools.ToolContext, cwdArg string) (abs, display string, err error) {
 	if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)); reject != nil {
 		return "", "", reject
 	}
 	cwdClean := cwdArg
+	if expanded, matched, expandErr := projectroot.ExpandVariableAddress(tctx.Source.Roots, cwdClean); matched {
+		if expandErr != nil {
+			return "", "", &toolrejection.ToolReject{
+				Code: "CWD_OUT_OF_SCOPE",
+				Data: map[string]any{"cwd": cwdArg},
+			}
+		}
+		cwdClean = expanded
+	}
 	if area, _, _, session := sessionRel(tctx, cwdClean); session && area == projectroot.VirtualScratchLabel {
 		return commandCwdInScratch(ctx, tctx, cwdClean)
 	}
 	if branch := strings.TrimSpace(tctx.Source.WorkerBranchRoot); branch != "" {
-		return commandCwdUnderBranch(ctx, tctx, branch, cwdArg)
+		return commandCwdUnderBranch(ctx, tctx, branch, cwdClean)
 	}
 	if len(tctx.Source.Roots) == 0 {
 		return "", "", noRootsReject()
@@ -462,7 +497,11 @@ func commandCwdInScratch(ctx context.Context, tctx tools.ToolContext, cwdArg str
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}
-	return res.Abs, res.DisplayPath, nil
+	display = "$" + projectroot.VirtualScratchLabel
+	if res.ScopeRel != "" {
+		display += "/" + res.ScopeRel
+	}
+	return res.Abs, display, nil
 }
 
 // resolveSessionArea answers virtual and absolute names under the current
