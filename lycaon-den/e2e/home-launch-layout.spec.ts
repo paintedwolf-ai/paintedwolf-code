@@ -104,7 +104,8 @@ async function observeFrames(page: Page): Promise<void> {
       if (state.stopped) return;
       const frame = sample(state.phase);
       const key = JSON.stringify(frame);
-      if (key === state.last) state.runs[state.runs.length - 1].frames++;
+      const run = state.runs[state.runs.length - 1];
+      if (run && key === state.last) run.frames++;
       else state.runs.push({ ...frame, firstFrame: state.frame, frames: 1 });
       state.last = key;
       state.frame++;
@@ -153,12 +154,14 @@ function expectStableWorkspace(runs: Run[]): void {
   const first = runs.findIndex((run) => run.ideas.length > 0);
   expect(first, "the idea was painted").toBeGreaterThanOrEqual(0);
   const settled = runs[runs.length - 1];
+  const settledIdea = settled?.ideas[0];
+  if (!settled || !settledIdea) throw new Error("The journey ended without a visible idea");
   expect(settled.ideas.map((idea) => idea.kind), "the journey settles on the bound idea").toEqual(["bound"]);
   const broken = runs.slice(first).flatMap((run) => {
     const faults = [
       run.ideas.length !== 1 && `${run.ideas.length} visible ideas`,
       run.ideas.some((idea) => idea.covered) && `idea covered by ${run.ideas.map((idea) => idea.covered).join()}`,
-      run.ideas.some((idea) => !sameEdges(idea.pane, settled.ideas[0].pane)) && "conversation pane moved",
+      run.ideas.some((idea) => !sameEdges(idea.pane, settledIdea.pane)) && "conversation pane moved",
       !sameEdges(run.stageColumn, settled.stageColumn) && "companion moved",
       !sameEdges(run.divider, settled.divider) && "divider moved",
       run.veil && "veil shown",
