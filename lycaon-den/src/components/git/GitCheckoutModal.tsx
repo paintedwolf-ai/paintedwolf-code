@@ -27,12 +27,16 @@ export function GitCheckoutModal(props: {
   worktree?: GitWorktreeView;
   actionError?: string;
   blockerNav?: WorktreeBlockerNavigation;
+  fallbackFocus?: () => void;
   onNameInput: (value: string) => void;
   onClose: () => void;
   onSubmit: () => void;
 }) {
   const [modal, setModal] = createSignal<HTMLDivElement | undefined>();
-  createModalFocusTrap(() => true, modal, { onEscape: () => props.onClose() });
+  createModalFocusTrap(() => true, modal, {
+    onEscape: () => props.onClose(),
+    fallbackFocus: props.fallbackFocus,
+  });
 
   return (
     <ResidentPortal>

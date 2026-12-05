@@ -343,13 +343,14 @@ webE2e(
     await expect(page.getByTestId("git-worktree-land")).toHaveCount(0);
     await page.getByTestId("git-worktree-unbind").click();
     await page.getByTestId("git-worktree-unbind-confirm").click();
+    await expect(page.getByTestId("git-worktree-unbind-modal")).toHaveCount(0);
     await expect(page.getByTestId("git-checkout-location")).toContainText(
       "Project folder",
     );
     await expect(page.getByTestId("git-branch")).toContainText("main");
-    expect((await fetchWorktree(request, sessionId)).bound).toBe(
-      false,
-    );
+    await expect
+      .poll(async () => (await fetchWorktree(request, sessionId)).bound, { timeout: 15_000 })
+      .toBe(false);
     runGit(root, "show-ref", "--verify", `refs/heads/${wt.branch!}`);
   },
 );

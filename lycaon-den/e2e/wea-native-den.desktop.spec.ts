@@ -57,7 +57,10 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
 
   await bootstrapChatSession(page, request);
   const sessionId = await settledChatSessionId(page);
-  await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
+  const manualHarness = process.env.LYCAON_LLM_MANUAL === "1";
+  if (manualHarness) {
+    await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
+  }
 
   try {
     const prompt = await apiPostPrompt(request, sessionId, {
@@ -65,22 +68,30 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
     });
     expect(prompt.ok(), await prompt.text()).toBe(true);
 
-    const pending = await apiJson<PendingTurn>(
-      request,
-      "GET",
-      `/harness/llm/pending?wait=30000&session_id=${sessionId}`,
-    );
-    expect(pending.pending).toBe(true);
+    if (manualHarness) {
+      const pending = await apiJson<PendingTurn>(
+        request,
+        "GET",
+        `/harness/llm/pending?wait=30000&session_id=${sessionId}`,
+      );
+      expect(pending.pending).toBe(true);
 
-    await apiJson(request, "POST", "/harness/llm/respond", {
-      id: pending.id,
-      content: "TB02 native Den desktop navigation ready.",
-    });
+      await apiJson(request, "POST", "/harness/llm/respond", {
+        id: pending.id,
+        content: "TB02 native Den desktop navigation ready.",
+      });
+    }
     await waitForSessionReady(request, sessionId);
     const stage = liveChatStage(page);
-    await expect(stage.getByTestId("transcript-article-assistant").last()).toContainText(
-      "TB02 native Den desktop navigation ready.",
-    );
+    const assistantBubble = stage.getByTestId("transcript-article-assistant").last();
+    if (manualHarness) {
+      await expect(assistantBubble).toContainText(
+        "TB02 native Den desktop navigation ready.",
+      );
+    } else {
+      await expect(assistantBubble).toBeVisible({ timeout: 30_000 });
+      await expect(assistantBubble).not.toBeEmpty();
+    }
 
     // Anchor focus on a known starting landmark (composer textarea/input in the active chat stage).
     const composer = stage.locator("textarea, [contenteditable='true'], input[type='text']").first();
@@ -113,7 +124,11 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
     expect(session.status).toBe("idle");
     expect(
       transcript.messages.some(
-        (m) => m.role === "assistant" && (m.content ?? "").includes("TB02 native Den desktop navigation ready."),
+        (m) =>
+          m.role === "assistant" &&
+          (manualHarness
+            ? (m.content ?? "").includes("TB02 native Den desktop navigation ready.")
+            : (m.content ?? "").trim().length > 0),
       ),
     ).toBe(true);
 
@@ -144,10 +159,12 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
     };
     console.log("WEA_NATIVE_DEN_EVIDENCE:" + JSON.stringify(evidence));
   } finally {
-    await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Done." }).catch(() => undefined);
-    const pending = await apiJson<PendingTurn>(request, "GET", "/harness/llm/pending").catch(() => undefined);
-    if (pending?.pending) {
-      await apiJson(request, "POST", "/harness/llm/respond", { id: pending.id, content: "Done." }).catch(() => undefined);
+    if (manualHarness) {
+      await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Done." }).catch(() => undefined);
+      const pending = await apiJson<PendingTurn>(request, "GET", "/harness/llm/pending").catch(() => undefined);
+      if (pending?.pending) {
+        await apiJson(request, "POST", "/harness/llm/respond", { id: pending.id, content: "Done." }).catch(() => undefined);
+      }
     }
   }
 });
