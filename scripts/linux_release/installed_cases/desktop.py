@@ -11,6 +11,7 @@ from . import desktop_a11y
 from .app import InstalledApp
 from .desktop_ops import OPS_CASES, execute_ops_case
 from .desktop_clipboard import execute_text_and_image_clipboard
+from .desktop_flatpak import execute_flatpak_file_forwarding
 from .desktop_ui import interactive_window
 from .records import CaseUnavailable, retain
 
@@ -113,6 +114,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if (capability, case) in {("external-files", "unicode-and-uri-paths"), ("recovery", "credential-preservation")}:
         from . import desktop_unicode_recovery
         return desktop_unicode_recovery.execute(binding, capability, case, root)
+    if (capability, case) == ("external-files", "flatpak-file-forwarding"):
+        return execute_flatpak_file_forwarding(binding, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
         from . import desktop_git_recovery
         if (capability, case) in desktop_git_recovery.CASES:
