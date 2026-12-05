@@ -46,8 +46,8 @@ def restore_owner(root: Path):
 
 def apt(root: Path, repository: str, certificate: Path | None, catalog: Path, package: str, version: str):
     root.mkdir(exist_ok=True)
-    for name in ["etc/apt/apt.conf.d", "etc/apt/sources.list.d", "var/lib/dpkg", "var/lib/apt/lists/partial",
-                 "var/cache/apt/archives/partial", "var/log/apt"]:
+    for name in ["etc/apt/apt.conf.d", "etc/apt/preferences.d", "etc/apt/sources.list.d", "var/lib/dpkg",
+                 "var/lib/apt/lists/partial", "var/cache/apt/archives/partial", "var/log/apt"]:
         (root / name).mkdir(parents=True, exist_ok=True)
     status = root / "var/lib/dpkg/status"
     status.touch(exist_ok=True)
