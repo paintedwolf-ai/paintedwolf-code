@@ -1,0 +1,265 @@
+"""Unit and negative-control tests for app-menu-and-shortcuts and notifications drivers."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from linux_release.installed_cases import desktop, desktop_menu_notifications as dmn
+from linux_release.installed_cases.records import CaseUnavailable
+
+BINDING = {
+    "source_commit": "0" * 40,
+    "artifact": {"id": "deb-1.1.0-rc1-amd64", "kind": "deb", "arch": "x86_64", "version": "1.1.0-rc1"},
+}
+
+
+class _FakeApp:
+    def __init__(self, *, health_status: int = 200, capture_complete: bool = True, output_limit: bool = False):
+        self.health_status = health_status
+        self.process = SimpleNamespace(pid=4200, poll=lambda: None)
+        self.observations = {
+            "session": {"display": ":99", "xdg_runtime_dir": "/run/user/1000"},
+            "capture_complete": capture_complete,
+            "output_limit": output_limit,
+        }
+        self.stopped = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def request(self, method: str, path: str) -> dict:
+        if method == "GET" and path == "/health":
+            return {"status": self.health_status}
+        raise AssertionError(f"unexpected request {method} {path}")
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def streams(self) -> dict[str, bytes]:
+        return {"stdout": b"", "stderr": b""}
+
+
+class _FakeMenuNode:
+    def __init__(self, name: str, role: int, *, on_action=None, action_ok: bool = True):
+        self.name = name
+        self._role = role
+        self._on_action = on_action
+        self._action_ok = action_ok
+
+    def getRole(self) -> int:
+        return self._role
+
+    def queryAction(self):
+        node = self
+
+        class _Act:
+            nActions = 1
+
+            def doAction(self, idx: int) -> bool:
+                if node._on_action is not None:
+                    node._on_action()
+                return node._action_ok
+
+        return _Act()
+
+
+class _FakeDesktopUI:
+    def __init__(self, app, nodes_fn):
+        self.app = app
+        self._nodes_fn = nodes_fn
+        self.api = SimpleNamespace(
+            ROLE_COMBO_BOX=11,
+            ROLE_PUSH_BUTTON=12,
+            ROLE_MENU=13,
+            ROLE_TOGGLE_BUTTON=14,
+            ROLE_MENU_ITEM=21,
+            ROLE_CHECK_MENU_ITEM=22,
+            ROLE_RADIO_MENU_ITEM=23,
+            ROLE_LIST_ITEM=24,
+        )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def visible(self, node) -> bool:
+        return True
+
+    def windows(self, deadline: float):
+        return [({"pid": 4242, "window_id": "0x555"}, "win")]
+
+    def descendants(self, window, deadline: float):
+        return list(self._nodes_fn())
+
+
+class MenuAndNotificationsDriverTests(unittest.TestCase):
+    def _run_menu(
+        self,
+        *,
+        app: _FakeApp,
+        menu_opens: bool = True,
+        menu_dismisses: bool = True,
+        dismiss_on_attempt: int = 1,
+        action_ok: bool = True,
+        has_menu_control: bool = True,
+        xdotool_path: str | None = "/usr/bin/xdotool",
+    ) -> tuple[dict, dict]:
+        state = {"open": False, "escape_calls": 0}
+
+        def on_open():
+            if menu_opens:
+                state["open"] = True
+
+        menu_ctrl = _FakeMenuNode("App menu", 11, on_action=on_open, action_ok=action_ok)
+        menu_items = [_FakeMenuNode("Settings", 21), _FakeMenuNode("Quit", 21)]
+
+        def get_nodes():
+            out = [menu_ctrl] if has_menu_control else []
+            if state["open"]:
+                out.extend(menu_items)
+            return out
+
+        def fake_send_key(env, xdotool_bin, keyspec, *, window_id=None, pids=None):
+            if keyspec == "Escape":
+                state["escape_calls"] += 1
+                if menu_dismisses and state["escape_calls"] >= dismiss_on_attempt:
+                    state["open"] = False
+            return window_id
+
+        ticks = iter([0.0] * 16 + [10.0, 20.0, 30.0])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                mock.patch.object(dmn.shutil, "which", return_value=xdotool_path),
+                mock.patch.object(dmn, "InstalledApp", return_value=app),
+                mock.patch.object(dmn, "interactive_window", return_value={"window": "ok"}),
+                mock.patch.object(dmn, "session_environment", return_value={"DISPLAY": ":99"}),
+                mock.patch.object(dmn, "DesktopUI", side_effect=lambda a: _FakeDesktopUI(a, get_nodes)),
+                mock.patch.object(dmn, "_send_window_key", side_effect=fake_send_key),
+                mock.patch.object(dmn.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
+                mock.patch.object(dmn.time, "sleep", return_value=None),
+            ):
+                res = dmn.execute_app_menu_and_shortcuts(BINDING, root)
+                doc = json.loads((root / "input" / "app-menu-and-shortcuts" / "execution.json").read_text())
+                return res, doc["observations"]
+
+    def test_app_menu_passes_when_menu_opens_and_dismisses_via_escape(self):
+        app = _FakeApp()
+        res, obs = self._run_menu(app=app)
+        self.assertEqual(res["status"], "passed")
+        self.assertEqual(obs["opened_menu_items"], ["Settings", "Quit"])
+        self.assertIs(obs["menu_dismissed_by_escape"], True)
+        self.assertEqual(obs["escape_attempts"], 1)
+        self.assertTrue(app.stopped)
+
+        # Retry Escape succeeds if the first key only woke an idle X11 screensaver
+        app_retry = _FakeApp()
+        res_retry, obs_retry = self._run_menu(app=app_retry, dismiss_on_attempt=2)
+        self.assertEqual(res_retry["status"], "passed")
+        self.assertEqual(obs_retry["escape_attempts"], 2)
+        self.assertIs(obs_retry["menu_dismissed_by_escape"], True)
+
+    def test_app_menu_broken_app_negative_controls_fail_closed(self):
+        for label, kwargs in [
+            ("menu_refuses_action", {"action_ok": False}),
+            ("menu_never_opens", {"menu_opens": False}),
+            ("menu_stuck_open_after_escape", {"menu_dismisses": False}),
+            ("unhealthy_engine", {"app": _FakeApp(health_status=500)}),
+            ("incomplete_capture", {"app": _FakeApp(capture_complete=False)}),
+        ]:
+            with self.subTest(label=label):
+                app = kwargs.pop("app", _FakeApp())
+                res, _ = self._run_menu(app=app, **kwargs)
+                self.assertEqual(res["status"], "failed")
+
+    def test_app_menu_missing_tools_or_control_returns_unverified(self):
+        res, obs = self._run_menu(app=_FakeApp(), xdotool_path=None)
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(obs["reason"], "xdotool-unavailable")
+
+        res2, obs2 = self._run_menu(app=_FakeApp(), has_menu_control=False)
+        self.assertEqual(res2["status"], "unverified")
+        self.assertEqual(obs2["reason"], "installed-app-menu-control-not-found")
+
+    def test_notifications_honestly_returns_unverified_and_fails_on_broken_app(self):
+        def run_notif(app: _FakeApp, bus_owner: bool = True) -> tuple[dict, dict]:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with (
+                    mock.patch.object(dmn, "InstalledApp", return_value=app),
+                    mock.patch.object(dmn, "interactive_window", return_value={"window": "ok"}),
+                    mock.patch.object(dmn, "session_environment", return_value={"DISPLAY": ":99"}),
+                    mock.patch.object(dmn.shutil, "which", return_value="/usr/bin/gdbus"),
+                    mock.patch.object(dmn, "_check_notification_bus_owner", return_value=bus_owner),
+                ):
+                    res = dmn.execute_notification_delivery_and_replacement(BINDING, root)
+                    doc = json.loads(
+                        (root / "notifications" / "delivery-and-replacement" / "execution.json").read_text()
+                    )
+                    return res, doc["observations"]
+
+        res, obs = run_notif(_FakeApp(), bus_owner=True)
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(obs["sub_assertions"]["installed_app_launch_and_health"], "passed")
+        self.assertEqual(obs["sub_assertions"]["notification_bus_service_present"], "passed")
+        self.assertIn("unverified", obs["sub_assertions"]["installed_app_notification_delivery_and_replacement"])
+
+        res_bad, _ = run_notif(_FakeApp(health_status=503))
+        self.assertEqual(res_bad["status"], "failed")
+
+        res_inc, _ = run_notif(_FakeApp(capture_complete=False))
+        self.assertEqual(res_inc["status"], "failed")
+
+    def test_helpers_descendant_pids_window_key_and_bus_owner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            for pid, comm, ppid in ((100, "pw-launch", 1), (200, "painted-wolf-code", 100)):
+                (proc / str(pid)).mkdir()
+                (proc / str(pid) / "stat").write_text(f"{pid} ({comm}) S {ppid} 1 1 0\n")
+            self.assertEqual(dmn._descendant_pids([100], proc_root=proc), [100, 200])
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1] == "search":
+                return SimpleNamespace(returncode=0, stdout=b"0x777\n", stderr=b"")
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"no wm")
+            return SimpleNamespace(returncode=0, stdout=b"(true,)\n", stderr=b"")
+
+        with (
+            mock.patch.object(dmn, "_descendant_pids", return_value=[100, 200]),
+            mock.patch.object(dmn.subprocess, "run", side_effect=fake_run),
+        ):
+            wid = dmn._send_window_key({"DISPLAY": ":99"}, "/usr/bin/xdotool", "Escape", pids=[100])
+            self.assertEqual(wid, "0x777")
+            self.assertTrue(dmn._check_notification_bus_owner({"DISPLAY": ":99"}, "/usr/bin/gdbus"))
+
+        with mock.patch.object(
+            dmn.subprocess,
+            "run",
+            return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"err"),
+        ):
+            self.assertFalse(dmn._check_notification_bus_owner({}, "/usr/bin/gdbus"))
+            with self.assertRaises(CaseUnavailable):
+                dmn._send_window_key({}, "/usr/bin/xdotool", "Escape", window_id="0x1")
+
+    def test_desktop_dispatcher_routes_menu_and_notification_cases(self):
+        sentinel = {"status": "unverified", "id": "sentinel"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for cap, case in sorted(dmn.MENU_AND_NOTIFICATION_CASES):
+                with mock.patch.object(desktop, "execute_menu_or_notification_case", return_value=sentinel) as m:
+                    out = desktop.execute(BINDING, cap, case, Path(tmp))
+                self.assertEqual(out, sentinel)
+                m.assert_called_once()
