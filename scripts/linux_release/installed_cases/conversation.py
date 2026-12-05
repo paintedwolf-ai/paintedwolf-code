@@ -88,6 +88,12 @@ def approvals_and_mcp(binding: dict) -> tuple[str, dict, dict]:
         with app:
             window = interactive_window(app)
             health = app.request('GET', '/health')
+            if health.get('status') != 200:
+                return 'failed', {
+                    'reason': 'installed-app-health-failed',
+                    'interactive_window': window,
+                    'health_status': health.get('status'),
+                }, app.streams()
             return 'unverified', {
                 'reason': 'disposable-mcp-server-and-approval-fixture-required',
                 'interactive_window': window,

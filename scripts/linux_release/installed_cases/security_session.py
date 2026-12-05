@@ -38,29 +38,45 @@ def _parse_step_away_facts(stderr_bytes: bytes) -> dict | None:
 
 
 def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
-    """Verify the installed app observes the real logind initial lock state."""
+    """Verify the installed app observes the real logind initial LockedHint state."""
     context = execution_session()
+    session_obj = context.get('session_object')
+    if not isinstance(session_obj, str) or not session_obj.startswith('/org/freedesktop/login1/session/'):
+        raise CaseUnavailable('logind-session-object-unavailable')
+    expected_locked = _bus_property('org.freedesktop.login1', session_obj, 'org.freedesktop.login1.Session', 'LockedHint')
+    if type(expected_locked) is not bool:
+        raise CaseUnavailable('logind-locked-hint-unavailable')
     with InstalledApp(binding) as app:
         health = app.request('GET', '/health')
         streams = app.streams()
+    if health.get('status') != 200:
+        return 'failed', {
+            'reason': 'installed-app-health-failed',
+            'execution_session': context,
+            'expected_locked': expected_locked,
+            'health_status': health.get('status'),
+        }, streams
     facts = _parse_step_away_facts(streams.get('app-stderr', b''))
     if facts is None:
         return 'unverified', {
             'reason': 'step-away-capability-facts-not-emitted',
             'execution_session': context,
+            'expected_locked': expected_locked,
             'health_status': health.get('status'),
         }, streams
     session_facts = facts.get('session') or {}
     locked_observed = session_facts.get('locked')
     mode = facts.get('mode')
     passed = (
-        health.get('status') == 200
-        and isinstance(locked_observed, bool)
+        type(locked_observed) is bool
+        and locked_observed == expected_locked
         and isinstance(mode, str) and bool(mode)
         and facts.get('system_connected') is True
     )
     return ('passed' if passed else 'failed', {
         'execution_session': context,
+        'expected_locked': expected_locked,
+        'observed_locked': locked_observed,
         'step_away_facts': facts,
         'health_status': health.get('status'),
     }, streams)
@@ -72,6 +88,12 @@ def lock_during_presence(binding: dict) -> tuple[str, dict, dict]:
     with InstalledApp(binding) as app:
         health = app.request('GET', '/health')
         streams = app.streams()
+    if health.get('status') != 200:
+        return 'failed', {
+            'reason': 'installed-app-health-failed',
+            'execution_session': context,
+            'health_status': health.get('status'),
+        }, streams
     facts = _parse_step_away_facts(streams.get('app-stderr', b''))
     can_lock = bool((facts or {}).get('session', {}).get('can_lock'))
     if not can_lock:
@@ -108,6 +130,12 @@ def provider_loss_and_reconnect(binding: dict) -> tuple[str, dict, dict]:
     with InstalledApp(binding) as app:
         health = app.request('GET', '/health')
         streams = app.streams()
+    if health.get('status') != 200:
+        return 'failed', {
+            'reason': 'installed-app-health-failed',
+            'execution_session': context,
+            'health_status': health.get('status'),
+        }, streams
     facts = _parse_step_away_facts(streams.get('app-stderr', b''))
     return 'unverified', {
         'reason': 'disposable-session-provider-loss-fixture-required',

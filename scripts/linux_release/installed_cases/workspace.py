@@ -159,7 +159,7 @@ def fixture_path(root: Path) -> Path:
 
 
 def watch_exhaustion_recovery(binding: dict, root: Path) -> tuple[str, dict, dict]:
-    """Observe inotify watch limit and verify installed engine handles live workspace writes."""
+    """Observe inotify watch limit and fail closed unless low-limit exhaustion namespace is armed."""
     path = fixture_path(root)
     inotify_limit = None
     try:
@@ -175,6 +175,13 @@ def watch_exhaustion_recovery(binding: dict, root: Path) -> tuple[str, dict, dic
         disk = observed_file(path)
         health = app.request('GET', '/health')
         streams.update(app.streams())
+    if opened['exit_code'] != 0 or health.get('status') != 200:
+        return 'failed', {
+            'reason': 'installed-workspace-open-or-health-failed',
+            'inotify_max_user_watches': inotify_limit,
+            'project_open_exit_code': opened['exit_code'],
+            'health_status': health.get('status'),
+        }, streams
     return 'unverified', {
         'reason': 'inotify-exhaustion-requires-low-limit-disposable-namespace',
         'inotify_max_user_watches': inotify_limit,
@@ -185,44 +192,35 @@ def watch_exhaustion_recovery(binding: dict, root: Path) -> tuple[str, dict, dic
 
 
 def same_and_cross_volume_trash(binding: dict, root: Path) -> tuple[str, dict, dict]:
-    """Verify same-volume XDG Trash via gio trash and check for a distinct cross-volume mount."""
-    import shutil
-    import subprocess
-    path = fixture_path(root)
-    gio = shutil.which('gio')
-    if gio is None:
-        raise CaseUnavailable('gio-trash-utility-unavailable')
-    env = {**os.environ, 'LC_ALL': 'C'}
-    res = subprocess.run([gio, 'trash', str(path)], stdin=subprocess.DEVNULL,
-                         capture_output=True, timeout=30, env=env)
-    removed = not path.exists()
-    xdg_data = Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share')))
-    trash_info_dir = xdg_data / 'Trash' / 'info'
-    trashinfo_found = trash_info_dir.is_dir() and any(
-        p.name.startswith(path.name) and p.suffix == '.trashinfo' for p in trash_info_dir.iterdir()
-    )
-    same_vol_ok = res.returncode == 0 and removed and trashinfo_found
-    observations = {
-        'same_volume_trash_ok': same_vol_ok,
-        'gio_exit_code': res.returncode,
-        'original_removed': removed,
-        'trashinfo_found': trashinfo_found,
-        'reason': 'cross-volume-secondary-mount-required' if same_vol_ok else 'same-volume-trash-failed',
-    }
-    streams = {'gio-stdout': res.stdout, 'gio-stderr': res.stderr}
-    return ('unverified' if same_vol_ok else 'failed', observations, streams)
+    """Fail closed until the installed app's own trash action and secondary mount are driven.
+
+    Per Coordinator Decision 080, calling gio trash directly from the test harness
+    is a proxy and does not verify the installed application's trash behavior.
+    """
+    return 'unverified', {
+        'reason': 'installed-app-trash-action-and-secondary-mount-required',
+    }, {}
 
 
 def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
-    """Verify project fixture, engine health, store_revision, and interactive window survive restart."""
+    """Verify the installed product persists and restores the opened project across restart."""
+    from .profile_observer import project_for_owned_root
     path = fixture_path(root)
+    project_root = path.parent
     app1 = InstalledApp(binding)
+    before_project = None
     with app1:
         w1 = interactive_window(app1)
-        opened = run(binding, 'pw', ['open', str(path.parent)], timeout=30)
+        opened = run(binding, 'pw', ['open', str(project_root)], timeout=30)
         h1 = app1.request('GET', '/health')
         rev1 = (h1.get('body') or {}).get('store_revision')
         pid1 = (app1.observations.get('engine_identity') or {}).get('pid')
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            before_project = project_for_owned_root(app1, project_root)
+            if before_project is not None:
+                break
+            time.sleep(0.1)
         streams1 = app1.streams()
     app2 = InstalledApp(binding)
     with app2:
@@ -230,8 +228,15 @@ def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
         h2 = app2.request('GET', '/health')
         rev2 = (h2.get('body') or {}).get('store_revision')
         pid2 = (app2.observations.get('engine_identity') or {}).get('pid')
+        after_project = project_for_owned_root(app2, project_root)
         streams2 = app2.streams()
     disk = observed_file(path)
+    project_restored = (
+        before_project is not None
+        and after_project is not None
+        and after_project.get('project_id') == before_project.get('project_id')
+        and after_project.get('root_id') == before_project.get('root_id')
+    )
     passed = (
         opened['exit_code'] == 0
         and h1.get('status') == 200 and h2.get('status') == 200
@@ -240,12 +245,16 @@ def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
         and isinstance(w1, dict) and w1.get('visible') is True
         and isinstance(w2, dict) and w2.get('visible') is True
         and disk['regular_owned_file'] is True
+        and project_restored
     )
     return ('passed' if passed else 'failed', {
-        'fixture_root': str(path.parent),
+        'fixture_root': str(project_root),
         'project_open_exit_code': opened['exit_code'],
-        'first_launch': {'health_status': h1.get('status'), 'store_revision': rev1, 'engine_pid': pid1},
-        'second_launch': {'health_status': h2.get('status'), 'store_revision': rev2, 'engine_pid': pid2},
+        'first_launch': {'health_status': h1.get('status'), 'store_revision': rev1,
+                         'engine_pid': pid1, 'project': before_project},
+        'second_launch': {'health_status': h2.get('status'), 'store_revision': rev2,
+                          'engine_pid': pid2, 'project': after_project},
+        'project_restored': project_restored,
         'fixture_intact': disk['regular_owned_file'],
     }, {**{'first-' + k: v for k, v in streams1.items()}, **{'second-' + k: v for k, v in streams2.items()}})
 
