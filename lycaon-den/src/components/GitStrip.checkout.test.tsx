@@ -405,6 +405,41 @@ describe("GitStrip checkout flow", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("git-branch")));
   });
 
+  it("disables branch options whenever canChangeBranch is false or entry matches active branch", async () => {
+    const [status, setStatus] = createSignal(loaded(dirty));
+    const checkout = vi.fn(async () => {});
+    const list = vi.fn(async () => [
+      { name: "main", current: false },
+      { name: "feature/other", current: false },
+    ]);
+    render(() => (
+      <GitStrip
+        {...base}
+        status={status()}
+        onListBranches={list}
+        onCheckout={checkout}
+      />
+    ));
+    await openBranchMenu();
+    await waitFor(() =>
+      expect(screen.getAllByTestId("git-branch-item")).toHaveLength(2),
+    );
+    const items = screen.getAllByTestId("git-branch-item") as HTMLButtonElement[];
+    // Active branch ("main") must be disabled even if branch list reports current: false
+    expect(items[0].disabled).toBe(true);
+    expect(items[1].disabled).toBe(false);
+
+    // When status becomes temporarily unavailable, all branch options must be disabled
+    setStatus(loaded({ ...dirty, available: false }));
+    await waitFor(() => expect(items[1].disabled).toBe(true));
+
+    // Once available again, non-current option re-enables and dispatches checkout
+    setStatus(loaded(dirty));
+    await waitFor(() => expect(items[1].disabled).toBe(false));
+    click(items[1]);
+    await waitFor(() => expect(checkout).toHaveBeenCalledWith("feature/other", false));
+  });
+
   it("ignores an old chat's delayed worktree response", async () => {
     let resolveOld!: (view: GitWorktreeView) => void;
     const [session, setSession] = createSignal(unboundWorktree.session_id);
