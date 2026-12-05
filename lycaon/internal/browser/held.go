@@ -166,7 +166,7 @@ func (h *HeldPage) LoopbackPolicy() LoopbackPolicy {
 
 // Reload re-navigates the held page with a new route table, re-injecting its driver.
 func (h *HeldPage) Reload(ctx context.Context, width, height int, wait string, routes []RouteRule) error {
-	if h == nil || h.Page == nil {
+	if h == nil || h.Page == nil || h.Page.GetContext() == nil {
 		return browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
 	}
 	if err := ValidateRoutes(routes); err != nil {
