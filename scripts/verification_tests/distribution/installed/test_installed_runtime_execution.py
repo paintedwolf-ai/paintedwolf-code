@@ -224,14 +224,16 @@ class InstalledRuntimeTests(unittest.TestCase):
 
     def test_native_launcher_is_the_exact_sealed_desktop_entry_image(self):
         root = Path("/opt/painted-wolf-code")
-        launcher = root / "bin/painted-wolf-code"
+        app_binary = root / "bin/painted-wolf-code"
         source = "a" * 40
         artifact = {"id": "native-rpm-amd64.rpm", "installation": "rpm", "architecture": "amd64",
                     "source_commit": source, "identity": {"kind": "file", "sha256": "b" * 64}}
         final = {"format_version": 1, "source_commit": source, "artifacts": [artifact]}
         entries = {str((root / "bin" / role).relative_to("/")): {} for role in ROLES}
         entries[str((root / "manifest.json").relative_to("/"))] = {}
-        images = {str(launcher): {"sha256": "sealed", "bytes": 64}}
+        entries[str(SETUID_LAUNCHER.relative_to("/"))] = {}
+        images = {str(app_binary): {"sha256": "sealed-app", "bytes": 64},
+                  str(SETUID_LAUNCHER): {"sha256": "sealed-setuid", "bytes": 64, "mode": 0o4755}}
         with patch("scripts.linux_release.campaign.runtime.platform.system", return_value="Linux"), patch(
                 "scripts.linux_release.campaign.runtime.platform.machine", return_value="x86_64"), patch.object(
                 Path, "resolve", lambda path, **kwargs: path), patch(
@@ -239,13 +241,14 @@ class InstalledRuntimeTests(unittest.TestCase):
                 "scripts.linux_release.campaign.runtime.verify", return_value={"status": "passed"}), patch(
                 "scripts.linux_release.campaign.runtime.manifest", return_value={"version": "1.0.2", "images": images}):
             result = bind(final, source, artifact["id"], Path("/files"), root)
-            self.assertEqual(result["launcher"], {"path": str(launcher), **images[str(launcher)]})
-            entries[str(SETUID_LAUNCHER.relative_to("/"))] = {}
-            images[str(SETUID_LAUNCHER)] = {"sha256": "sealed-setuid", "bytes": 64, "mode": 0o4755}
-            setuid_result = bind(final, source, artifact["id"], Path("/files"), root)
-            self.assertEqual(setuid_result["launcher"], {"path": str(SETUID_LAUNCHER), **images[str(SETUID_LAUNCHER)]})
-            images.clear()
-            with self.assertRaisesRegex(ValueError, "public application launcher"):
+            self.assertEqual(result["launcher"], {"path": str(SETUID_LAUNCHER), **images[str(SETUID_LAUNCHER)]})
+            # Omitting pw-launch from the sealed manifest must fail closed even if bin/painted-wolf-code is present.
+            images.pop(str(SETUID_LAUNCHER))
+            with self.assertRaisesRegex(ValueError, "public setuid application launcher"):
+                bind(final, source, artifact["id"], Path("/files"), root)
+            # Omitting pw-launch from the package archive must also fail closed.
+            entries.pop(str(SETUID_LAUNCHER.relative_to("/")))
+            with self.assertRaisesRegex(ValueError, "required helper"):
                 bind(final, source, artifact["id"], Path("/files"), root)
 
     def test_nix_output_hash_and_native_architecture_are_checked_before_cases(self):
@@ -265,6 +268,7 @@ class InstalledRuntimeTests(unittest.TestCase):
                 "scripts.linux_release.campaign.runtime.file_identity", return_value={"header": b"#!/bin/sh", "mode": 0o755}), patch(
                 "scripts.linux_release.campaign.runtime.nix_command", side_effect=lambda *args: json.dumps(rows).encode()) as query:
             result = bind(final, source, "nix-amd64", Path("/files"), root, Path("/explicit/nix"))
+            self.assertEqual(result["launcher"]["path"], output + "/bin/painted-wolf-code")
             self.assertTrue(result["payload"]["content_verified"])
             self.assertFalse(result["payload"]["publisher_or_custody_authority"])
             rows[output]["narHash"] = "sha256-incorrect"
