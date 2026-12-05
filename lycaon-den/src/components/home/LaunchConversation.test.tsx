@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLaunchRuntime, submitHomeLaunch, updateLaunch } from "../../home/launch/home-launches.ts";
+import { forgetLaunch, setLaunchRuntime, submitHomeLaunch, updateLaunch } from "../../home/launch/home-launches.ts";
 import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
 import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
 import type { LaunchChip } from "../../home/launch/home-launch-model.ts";
@@ -38,6 +38,15 @@ describe("LaunchConversation", () => {
     const bubble = screen.getByTestId("pending-send-bubble");
     expect(bubble.textContent).toContain("Build a tic tac game with AI I can beat");
     expect(bubble.getAttribute("data-operation-id")).toBe(id);
+  });
+
+  it("keeps painting the idea after a handed-off launch is forgotten", () => {
+    const id = launch();
+    render(() => <LaunchConversation launchId={id} controller={controller()} onOpenProviders={vi.fn()} />);
+    const bubble = screen.getByTestId("pending-send-bubble");
+    flush(() => forgetLaunch(id));
+    expect(screen.getByTestId("pending-send-bubble")).toBe(bubble);
+    expect(bubble.textContent).toContain("Build a tic tac game with AI I can beat");
   });
 
   it("focuses on presentation and keeps the pending row mounted through status changes", () => {

@@ -172,9 +172,8 @@ export function parseStageSurfaceKey(key: string): { projectId: string | null; s
 export function retainStageSurface(
   key: string,
   projectId: string | null,
-  foregroundLaunchKey: string | null = null,
 ): boolean {
-  if (key === SURFACE_SETTINGS || key === SURFACE_HOME || key === foregroundLaunchKey) return true;
+  if (key === SURFACE_SETTINGS || key === SURFACE_HOME) return true;
   if (key.startsWith("stage:app:")) return projectId == null;
   if (!projectId) return false;
   return (

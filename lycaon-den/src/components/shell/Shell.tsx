@@ -55,6 +55,7 @@ import {
   resolveSplitCompanion,
   resolveStageColumn,
   splitColumnsOnScreen,
+  subjectSplit,
 } from "../../shell/stage-placement.ts";
 import { workspacePreparation } from "../../shell/workspace-preparation.ts";
 import { NotificationStack } from "../NotificationStack.tsx";
@@ -273,12 +274,15 @@ export function Shell(props: ShellProps) {
   };
 
   const stageColumn = createMemo(() => {
-    const projectId = props.shell.state.activeProjectId;
-    const splitMode = projectId != null && stagePlacementMode() === "split";
+    const { hasChat, splitMode } = subjectSplit({
+      projectId: props.shell.state.activeProjectId,
+      chatPresent: chatPresence().present,
+      launching: launchSurface() != null,
+    }, stagePlacementMode());
     return resolveStageColumn({
       navStage: placeableStageId(),
       foregroundIsChat: nav() === "projects",
-      hasChat: chatPresence().present,
+      hasChat,
       companion: splitMode
         ? resolveSplitCompanion(companionPref(), stageAvailable)
         : null,
@@ -295,11 +299,12 @@ export function Shell(props: ShellProps) {
   const stageEntryActive = (id: ContextNavItemId) =>
     stageColumnStageId() === id;
 
-  const { chatStack, stageStack, presentedChatCurrent, stageHandoff, stageOpeningOverChat,
+  const { chatStack, stageStack, presentedChatCurrent, launchPresented, stageHandoff, stageOpeningOverChat,
     presentedSplitLive, showStageColumn,
     presentedStageColumn, markStageSurfaceReady, stageColDual, chatColDual } = createShellResidency({
     ...scope, showHome, launchSurface, placeableStageId, stageColumn, showChatTabRail, presentedChat,
-    workspaceMounted, projectPresentation,
+    workspaceMounted, workspaceOpen, workspaceRevealed, projectPresentation,
+    focusComposer: () => setPendingRegionFocus("composer"),
   });
   traceShellPresentation({ veiled: () => workspaceVeilKey() != null && !workspaceRevealed(),
     stageStack, chatStack, showStageColumn, contextHidden, conversationHidden, nav, stageScope, presentedSplitLive,
@@ -549,7 +554,7 @@ export function Shell(props: ShellProps) {
         splitLive={presentedSplitLive()}
         stageColumnOccupied={showStageColumn()}
         chatColumnOccupied={
-          presentedChatCurrent() != null || chatStack.pending() != null
+          presentedChatCurrent() != null || chatStack.pending() != null || launchPresented()
         }
         stageOnLeft={stageIsLeading()}
         conversationHidden={conversationHidden()}
@@ -625,6 +630,8 @@ export function Shell(props: ShellProps) {
             sourceBack={!showStageColumn() ? sourceBack() : null}
             stageOpening={stageOpeningOverChat()}
             preparation={workspacePreparation}
+            homeLaunch={homeLaunch}
+            onOpenProviders={openProvidersSettings}
           >
             {(chat, presence) => (
               <ChatWorkspace

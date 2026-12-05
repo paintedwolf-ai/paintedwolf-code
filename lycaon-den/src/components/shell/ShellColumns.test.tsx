@@ -1,9 +1,19 @@
 import { render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { focusRegion, isFocusRegionMounted } from "../../shortcuts/focus-region.ts";
 import { createAppStore } from "../../store/app-state.ts";
-import { ShellStageColumn } from "./ShellColumns.tsx";
+import { launchSurfaceKey } from "../../ui/resident-surfaces.ts";
+import { ShellChatColumn, ShellStageColumn } from "./ShellColumns.tsx";
+import type { HomeLaunchController } from "./home-launch-controller.ts";
+
+const launchSeam = vi.hoisted(() => ({ props: null as null | { launchId: string; controller: unknown; onOpenProviders: () => void } }));
+vi.mock("../home/LaunchConversation.tsx", () => ({
+  LaunchConversation: (p: NonNullable<typeof launchSeam.props>) => {
+    launchSeam.props = p;
+    return <section aria-label="New chat" />;
+  },
+}));
 
 it("forwards context entry to the mounted stage and releases the region when the column unmounts", () => {
   const [occupied, setOccupied] = createSignal(true);
@@ -56,4 +66,32 @@ it("forwards context entry to the mounted stage and releases the region when the
 
   view.unmount();
   expect(focusRegion("context")).toBe(false);
+});
+
+it("renders a foreground launch as a resident conversation surface", () => {
+  const idle = () => undefined;
+  const key = launchSurfaceKey("launch-1");
+  const homeLaunch = {} as HomeLaunchController;
+  const onOpenProviders = vi.fn();
+  render(() => (
+    <ShellChatColumn
+      stack={{
+        keys: () => [key], presence: () => "active", pending: () => null,
+        displayed: () => key, generation: () => 0, markReady: idle, withdraw: idle,
+      }}
+      sourceBack={null}
+      stageOpening={false}
+      preparation={() => ({ pending: () => [] }) as never}
+      homeLaunch={homeLaunch}
+      onOpenProviders={onOpenProviders}
+    >
+      {() => null}
+    </ShellChatColumn>
+  ));
+  const surface = screen.getByRole("region", { name: "New chat" }).closest("[data-resident-key]");
+  expect(surface?.getAttribute("data-resident-key")).toBe(key);
+  expect(launchSeam.props?.launchId).toBe("launch-1");
+  expect(launchSeam.props?.controller).toBe(homeLaunch);
+  launchSeam.props?.onOpenProviders();
+  expect(onOpenProviders).toHaveBeenCalledOnce();
 });
