@@ -25,7 +25,7 @@ function mountNavigation(navView: "projects" | "settings" = "projects") {
   const [rows, setRows] = createSignal<SessionSummary[]>([]);
   const projectSessions = {
     state: { projectId: "project", get rows() { return rows(); }, sort: "recent" },
-    setProject: vi.fn(), setSort: vi.fn(), refresh: vi.fn(async () => undefined),
+    setProject: vi.fn(), setSort: vi.fn(), insertRow: vi.fn(), refresh: vi.fn(async () => undefined),
   };
   const calls = { showProjects: vi.fn(), closeSearch: vi.fn(), closeCrossbar: vi.fn(), closeLauncher: vi.fn(),
     revealConversation: vi.fn(async () => true), focusComposer: vi.fn() };
