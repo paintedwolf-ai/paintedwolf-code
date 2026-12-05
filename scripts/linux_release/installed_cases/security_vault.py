@@ -27,10 +27,13 @@ def _service_active() -> tuple[bool, str]:
 def service_and_password_onboarding(binding: dict) -> tuple[str, dict, dict]:
     """Verify active root-owned vault identity service and healthy InstalledApp startup."""
     active, state = _service_active()
-    info = SOCKET.lstat()
-    parent = SOCKET.parent.stat()
-    socket_ok = (stat.S_ISSOCK(info.st_mode) and info.st_uid == 0
-                 and parent.st_uid == 0 and (parent.st_mode & 0o022) == 0)
+    try:
+        info = SOCKET.lstat()
+        parent = SOCKET.parent.stat()
+        socket_ok = (stat.S_ISSOCK(info.st_mode) and info.st_uid == 0
+                     and parent.st_uid == 0 and (parent.st_mode & 0o022) == 0)
+    except OSError:
+        socket_ok = False
     with InstalledApp(binding) as app:
         window = interactive_window(app)
         health = app.request('GET', '/health')

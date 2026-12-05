@@ -138,6 +138,17 @@ class InstalledL4bDriversTests(unittest.TestCase):
             'password_fallback_onboarding_observed': False,
         })
 
+        # Negative control: missing vault socket fails cleanly without raising FileNotFoundError
+        missing_sock = MagicMock()
+        missing_sock.lstat.side_effect = FileNotFoundError('/run/painted-wolf-code/vault-identity.sock')
+        with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
+                patch.object(security_vault, 'SOCKET', missing_sock), \
+                patch.object(security_vault, 'InstalledApp', return_value=app1), \
+                patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
+            st_miss, obs_miss, _ = security_vault.service_and_password_onboarding({})
+        self.assertEqual(st_miss, 'failed')
+        self.assertFalse(obs_miss['socket_root_owned'])
+
         # Negative control: broken app health fails service_and_password_onboarding
         with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
                 patch.object(security_vault, 'SOCKET', fake_sock), \
@@ -268,6 +279,31 @@ class InstalledL4bDriversTests(unittest.TestCase):
             st_rr, obs_rr, _ = conversation.restart_and_reconnect({})
         self.assertEqual(st_rr, 'passed')
         self.assertTrue(obs_rr['pre_restart_session_retained'])
+
+        # restart_and_reconnect negative control: pre-restart turn failed -> failed even if session record exists
+        with patch.object(conversation, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=3001), _fake_app(rev=5, pid=3002)]), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
+                patch.object(conversation, 'accepted', return_value={'id': 'sess-123'}), \
+                patch('linux_release.installed_cases.workflow.ToolTurn', return_value=turn_err), \
+                patch('linux_release.installed_cases.workflow.wait_settled'):
+            st_rr_err, obs_rr_err, _ = conversation.restart_and_reconnect({})
+        self.assertEqual(st_rr_err, 'failed')
+        self.assertFalse(obs_rr_err['pre_restart_turn_completed'])
+
+        # Negative control: incomplete capture fails all 4 passing drivers
+        ctx = {'Active': True, 'session_object': '/org/freedesktop/login1/session/1'}
+        facts_false = b'Step-away capability facts: {"mode":"logind","system_connected":true,"session":{"locked":false,"can_lock":true}}\n'
+        with patch.object(security_session, 'execution_session', return_value=ctx), \
+                patch.object(security_session, '_bus_property', return_value=False), \
+                patch.object(security_session, 'InstalledApp', return_value=_fake_app(stderr=facts_false, capture_complete=False)):
+            self.assertEqual(security_session.initial_lock_state({})[0], 'failed')
+        with patch.object(conversation, 'InstalledApp', return_value=_fake_app(pid=3001, capture_complete=False)), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
+                patch('linux_release.installed_cases.workflow.ToolTurn', return_value=turn_ok), \
+                patch('linux_release.installed_cases.workflow.wait_settled'):
+            self.assertEqual(conversation.chat_and_workflow({})[0], 'failed')
 
         # restart_and_reconnect negative control: session lost after restart -> failed
         with patch.object(conversation, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=3001), _fake_app(rev=5, pid=3002)]), \

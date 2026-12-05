@@ -67,11 +67,13 @@ def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
     session_facts = facts.get('session') or {}
     locked_observed = session_facts.get('locked')
     mode = facts.get('mode')
+    capture_ok = app.observations.get('capture_complete') is True and not app.observations.get('output_limit')
     passed = (
         type(locked_observed) is bool
         and locked_observed == expected_locked
         and isinstance(mode, str) and bool(mode)
         and facts.get('system_connected') is True
+        and capture_ok
     )
     return ('passed' if passed else 'failed', {
         'execution_session': context,
