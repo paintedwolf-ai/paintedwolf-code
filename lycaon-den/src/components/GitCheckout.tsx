@@ -627,7 +627,7 @@ export function GitCheckout(props: Props) {
                         type="button"
                         class="git-checkout__branch-option"
                         data-testid="git-branch-item"
-                        disabled={busy() || entry.current}
+                        disabled={!canChangeBranch() || entry.current || entry.name === branch()}
                         onClick={() => switchBranch(entry.name)}
                       >
                         <span>{entry.name}</span>
