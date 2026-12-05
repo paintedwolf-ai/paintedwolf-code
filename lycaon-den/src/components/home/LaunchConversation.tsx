@@ -75,7 +75,10 @@ export function LaunchConversation(props: Props) {
     return state ? saveNotice(state) : undefined;
   };
   const active = () => record()?.intent === "send" && runtime()?.blocker?.code !== "stopped";
+  const [pickerError, setPickerError] = createSignal<string | null>(null);
   const statusText = () => {
+    const err = pickerError();
+    if (err) return err;
     const state = runtime();
     if (!state || state.blocker || !state.slow) return undefined;
     return launchStepText(state.step);
@@ -199,6 +202,7 @@ export function LaunchConversation(props: Props) {
                               return;
                             }
                             const itemId = chip.itemId;
+                            setPickerError(null);
                             void pickNativeAttachmentFiles({
                               title: "Choose file",
                               multiple: false,
@@ -207,7 +211,15 @@ export function LaunchConversation(props: Props) {
                                 const file = files?.[0];
                                 if (file) props.controller.replaceChip(props.launchId, itemId, file);
                               })
-                              .catch(() => {});
+                              .catch((error: unknown) => {
+                                const message =
+                                  error instanceof Error
+                                    ? error.message
+                                    : typeof error === "string"
+                                      ? error
+                                      : "Could not open file chooser.";
+                                setPickerError(message);
+                              });
                           }}
                         >
                           Choose again
