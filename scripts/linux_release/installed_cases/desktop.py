@@ -23,6 +23,7 @@ from .desktop_notifications_extended import EXTENDED_NOTIFICATION_CASES, execute
 from .desktop_clipboard_lifetime import CLIPBOARD_LIFETIME_CASES, execute_clipboard_lifetime_case
 from .desktop_portal_files import PORTAL_FILE_CASES, execute_portal_file_case
 from .desktop_pointer_dnd import execute_pointer_and_drag_drop
+from .desktop_reflink_storage import execute_ext4_and_reflink_storage
 from .desktop_ui import interactive_window
 from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
 from .records import CaseUnavailable, retain
@@ -152,6 +153,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return execute_portal_file_case(binding, capability, case, root)
     if (capability, case) == ("input", "pointer-and-drag-drop"):
         return execute_pointer_and_drag_drop(binding, root)
+    if (capability, case) == ("recovery", "ext4-and-reflink-storage"):
+        return execute_ext4_and_reflink_storage(binding, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
         from . import desktop_git_recovery
         if (capability, case) in desktop_git_recovery.CASES:
