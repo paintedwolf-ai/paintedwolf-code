@@ -26,10 +26,11 @@ type SeedDomains struct {
 	RootTopologies   []RootTopology
 	LoadingModes     []LoadingMode
 	ApprovalPostures []gate.Posture
-	TempStates       []TempState
-	MCPStates        []MCPState
-	WorkerBranches   []WorkerBranchView
-	WorkerLoadings   []WorkerLoadingMode
+	TempStates        []TempState
+	MCPStates         []MCPState
+	PythonHostClasses []PythonHostClass
+	WorkerBranches    []WorkerBranchView
+	WorkerLoadings    []WorkerLoadingMode
 }
 
 // CoordinatorSeed specifies primitive coordinates for resolving a single CoordinatorState.
@@ -47,6 +48,7 @@ type CoordinatorSeed struct {
 	ApprovalPosture       gate.Posture
 	TempState             TempState
 	MCPState              MCPState
+	PythonHostClass       PythonHostClass
 }
 
 // WorkerSeed specifies primitive coordinates for resolving a single WorkerState.
@@ -66,6 +68,7 @@ type WorkerSeed struct {
 	ApprovalPosture          gate.Posture
 	TempState                TempState
 	MCPState                 MCPState
+	PythonHostClass          PythonHostClass
 }
 
 var (
@@ -103,9 +106,10 @@ var (
 			RootTopologies:   []RootTopology{RootsDualGitFirst, RootsDualNeitherGit, RootsDualNonGitFirst, RootsNone, RootsSingleGit, RootsSingleNonGit},
 			LoadingModes:     []LoadingMode{LoadingAllLoaded, LoadingFloorOnly, LoadingPartlyLoaded},
 			ApprovalPostures: gate.AllPostures(),
-			TempStates:       []TempState{TempNone, TempScratchOnly},
-			MCPStates:        AllMCPStates(),
-			WorkerBranches:   []WorkerBranchView{BranchIsolatedWorker, BranchLinkedWorktreeGit, BranchMainGit, BranchMainNonGit},
+			TempStates:        []TempState{TempNone, TempScratchOnly},
+			MCPStates:         AllMCPStates(),
+			PythonHostClasses: AllPythonHostClasses(),
+			WorkerBranches:    []WorkerBranchView{BranchIsolatedWorker, BranchLinkedWorktreeGit, BranchMainGit, BranchMainNonGit},
 			WorkerLoadings:   []WorkerLoadingMode{WorkerLoadingAllLoaded, WorkerLoadingPartlyLoaded, WorkerLoadingStickyOnly},
 		}, nil
 	})
@@ -143,6 +147,7 @@ func ResolveCoordinatorSeed(domains *SeedDomains, seed CoordinatorSeed) (Coordin
 		approval:   seed.ApprovalPosture,
 		temp:       seed.TempState,
 		mcp:        seed.MCPState,
+		pythonHost: seed.PythonHostClass,
 	}
 	return resolveCoordinatorSeed(
 		internal,

@@ -36,6 +36,7 @@ const (
 // WorkerState captures one worker agent state across posture, branch, roots, and parent mode.
 type WorkerState struct {
 	PythonHost               PythonHost
+	PythonHostClass          PythonHostClass
 	ID                       string
 	AgentID                  string
 	ToolProfile              string
@@ -266,8 +267,68 @@ func buildNarrowWorkerSeeds(ctx context.Context, domains *SeedDomains) []WorkerS
 		seeds = append(seeds, rootless)
 	}
 
-	// Partial deferred-tool loading: feasible >=2-candidate worker + <2-candidate exclusion.
+	// Sweep all PythonHost domain classes across mutating on-branch, mutating
+	// off-branch, and read-only Ask workers so Runtime, Resolver, and ProjectID
+	// independently witness python_resolves_secrets.
+	baseOnBranch := baseMutating
+	baseOnBranch.BranchView = BranchIsolatedWorker
+	for _, py := range AllPythonHostClasses() {
+		sOn := baseOnBranch
+		sOn.PythonHostClass = py
+		seeds = append(seeds, sOn)
+
+		sOff := baseMutating
+		sOff.PythonHostClass = py
+		seeds = append(seeds, sOff)
+
+		sRO := baseReadOnly
+		sRO.PythonHostClass = py
+		seeds = append(seeds, sRO)
+	}
+
+	// GAP-06: Broaden worker environment sweeps (ApprovalPosture, WebSearch,
+	// Vision, CommandExternalHidden, TempState) across every stock worker agent
+	// profile class beyond implementer and repo-researcher.
 	stock := domains.Overlays[0]
+	for _, ag := range stock.WorkerAgents {
+		if ag.ID == "implementer" {
+			continue
+		}
+		agBase := baseReadOnly
+		agBase.AgentID = ag.ID
+		agBase.ParentSessionMode = api.SessionModeAgent
+		agBase.Posture = api.SessionPostureBuild
+		if profileMutationCapable(stock, ag.ToolProfile) {
+			agBase.BranchView = BranchIsolatedWorker
+		}
+		for _, app := range gate.AllPostures() {
+			s := agBase
+			s.ApprovalPosture = app
+			seeds = append(seeds, s)
+		}
+		for _, web := range []bool{false, true} {
+			s := agBase
+			s.WebSearch = web
+			seeds = append(seeds, s)
+		}
+		for _, vis := range []bool{false, true} {
+			s := agBase
+			s.Vision = vis
+			seeds = append(seeds, s)
+		}
+		for _, extH := range []bool{false, true} {
+			s := agBase
+			s.CommandExternalHidden = extH
+			seeds = append(seeds, s)
+		}
+		for _, ts := range []TempState{TempNone, TempScratchOnly} {
+			s := agBase
+			s.TempState = ts
+			seeds = append(seeds, s)
+		}
+	}
+
+	// Partial deferred-tool loading: feasible >=2-candidate worker + <2-candidate exclusion.
 	addedFeasiblePartial := false
 	addedExcludedPartial := false
 	for _, ag := range stock.WorkerAgents {
@@ -388,10 +449,14 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 		agent.ID, seed.Posture, bv, rootCount, seed.SecondaryRootGit, seed.Loading, seed.ParentSessionMode, seed.ParentUpgradedAskToAgent,
 		overlay.ID, seed.WebSearch, seed.Vision, seed.CommandExternalHidden, seed.ApprovalPosture, seed.TempState, mcpState,
 	)
-	pythonHost := installedPythonProject(rootCount)
+	pythonHost, pyClass := PythonHostForClass(seed.PythonHostClass, rootCount)
 	pythonHost.Source = toolcontract.PythonSource{Worker: true, OnBranch: onBranch, ReadOnly: parentAsk || !mutCapable}
+	if seed.PythonHostClass != "" {
+		id += "/py=" + string(pyClass)
+	}
 	return WorkerState{
-		PythonHost: pythonHost,
+		PythonHost:      pythonHost,
+		PythonHostClass: pyClass,
 		ID:         id, AgentID: agent.ID, ToolProfile: agent.ToolProfile, ExecMode: agent.ExecMode,
 		Posture: seed.Posture, BranchView: bv, RootCount: rootCount, SecondaryRootGit: seed.SecondaryRootGit,
 		Loading: seed.Loading, ParentSessionMode: seed.ParentSessionMode, ParentUpgradedAskToAgent: seed.ParentUpgradedAskToAgent,
