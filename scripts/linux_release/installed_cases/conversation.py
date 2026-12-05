@@ -71,7 +71,8 @@ def chat_and_workflow(binding: dict) -> tuple[str, dict, dict]:
                         turn.submit()
                         results = turn.wait(timeout=60)
                         wait_settled(app, turn.session_id)
-                    passed = bool(results) and all(row.get('outcome') == 'completed' for row in results)
+                    capture_ok = app.observations.get('capture_complete') is True and not app.observations.get('output_limit')
+                    passed = bool(results) and all(row.get('outcome') == 'completed' for row in results) and capture_ok
                     return ('passed' if passed else 'failed', {
                         'interactive_window': window,
                         'turn': turn.observations,
@@ -109,6 +110,7 @@ def restart_and_reconnect(binding: dict) -> tuple[str, dict, dict]:
     from .workflow import ToolTurn, wait_settled
     app1 = InstalledApp(binding)
     session_id = None
+    pre_turn_completed = False
     with tempfile.TemporaryDirectory(prefix='pw-restart-reconnect-') as directory:
         with ProviderFixture([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}]) as provider:
             try:
@@ -121,8 +123,11 @@ def restart_and_reconnect(binding: dict) -> tuple[str, dict, dict]:
                         with ToolTurn(app1, provider, Path(directory)) as turn:
                             session_id = turn.session_id
                             turn.submit()
-                            turn.wait(timeout=60)
+                            turn_results = turn.wait(timeout=60)
                             wait_settled(app1, session_id)
+                            pre_turn_completed = bool(turn_results) and all(
+                                row.get('outcome') == 'completed' for row in turn_results
+                            )
                     streams1 = app1.streams()
             finally:
                 app1.stop()
@@ -140,18 +145,24 @@ def restart_and_reconnect(binding: dict) -> tuple[str, dict, dict]:
             streams2 = app2.streams()
     finally:
         app2.stop()
+    captures_ok = (
+        app1.observations.get('capture_complete') is True and not app1.observations.get('output_limit')
+        and app2.observations.get('capture_complete') is True and not app2.observations.get('output_limit')
+    )
     process_restarted = (
         h1.get('status') == 200 and h2.get('status') == 200
         and isinstance(rev1, int) and isinstance(rev2, int) and rev2 >= rev1
         and pid1 != pid2
         and isinstance(w1, dict) and w1.get('visible') is True
         and isinstance(w2, dict) and w2.get('visible') is True
+        and captures_ok
     )
     observations = {
         'first_launch': {'health_status': h1.get('status'), 'store_revision': rev1, 'engine_pid': pid1},
         'second_launch': {'health_status': h2.get('status'), 'store_revision': rev2, 'engine_pid': pid2},
         'process_restarted': process_restarted,
         'pre_restart_session_id': session_id,
+        'pre_restart_turn_completed': pre_turn_completed,
         'pre_restart_session_retained': session_retained,
     }
     streams = {**{'first-' + k: v for k, v in streams1.items()}, **{'second-' + k: v for k, v in streams2.items()}}
@@ -160,7 +171,7 @@ def restart_and_reconnect(binding: dict) -> tuple[str, dict, dict]:
     if session_id is None:
         observations['reason'] = 'pre-restart-conversation-continuity-unverified'
         return 'unverified', observations, streams
-    return ('passed' if session_retained else 'failed', observations, streams)
+    return ('passed' if (pre_turn_completed and session_retained) else 'failed', observations, streams)
 
 
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:

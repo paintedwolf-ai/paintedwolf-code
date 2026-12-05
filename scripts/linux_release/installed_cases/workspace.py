@@ -237,6 +237,10 @@ def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
         and after_project.get('project_id') == before_project.get('project_id')
         and after_project.get('root_id') == before_project.get('root_id')
     )
+    captures_ok = (
+        app1.observations.get('capture_complete') is True and not app1.observations.get('output_limit')
+        and app2.observations.get('capture_complete') is True and not app2.observations.get('output_limit')
+    )
     passed = (
         opened['exit_code'] == 0
         and h1.get('status') == 200 and h2.get('status') == 200
@@ -246,6 +250,7 @@ def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
         and isinstance(w2, dict) and w2.get('visible') is True
         and disk['regular_owned_file'] is True
         and project_restored
+        and captures_ok
     )
     return ('passed' if passed else 'failed', {
         'fixture_root': str(project_root),
