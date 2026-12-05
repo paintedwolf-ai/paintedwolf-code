@@ -89,7 +89,7 @@ webE2e("An outside text edit opens the recorded file from chat", async ({ page, 
       const quoted = "'" + destination.replaceAll("'", "'\\''") + "'";
       const readCall = await driver.invoke("command", { command: `cat ${quoted}` });
       const checkpoints = `/v1/sessions/${sessionId}/checkpoints`;
-      const settleOutsideCommand = async (callId: string, requiredReason: string) => {
+      const settleOutsideCommand = async (callId: string, requiredReason: "outside_roots_read" | "outside_roots_write") => {
         const approved = new Set<string>();
         await expect.poll(async () => {
           const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
