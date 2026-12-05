@@ -35,12 +35,9 @@ def _installed_pw_binary(binding: dict) -> str:
     candidate = binding.get("pw_bin")
     if isinstance(candidate, str) and candidate and Path(candidate).is_file():
         return candidate
-    for path in ("/usr/bin/pw", "/opt/painted-wolf-code/bin/pw"):
+    for path in ("/opt/painted-wolf-code/bin/pw", "/usr/bin/pw"):
         if Path(path).is_file():
             return path
-    found = shutil.which("pw")
-    if found:
-        return found
     raise CaseUnavailable("installed-pw-binary-unavailable")
 
 
@@ -88,45 +85,49 @@ class _IsolatedGSettingsSession:
         for tool in ("gsettings", "dbus-daemon"):
             if not shutil.which(tool):
                 raise CaseUnavailable(f"gnome-proxy-tool-unavailable:{tool}")
-        self.tmpdir = Path(tempfile.mkdtemp(prefix="pw-net-gsettings-"))
-        home = self.tmpdir / "home"
-        runtime = self.tmpdir / "run"
-        home.mkdir(mode=0o700)
-        runtime.mkdir(mode=0o700)
-        bus_sock = runtime / "bus"
-        self.env = _clean_proxy_env()
-        self.env.update({
-            "HOME": str(home),
-            "XDG_CONFIG_HOME": str(home / ".config"),
-            "XDG_DATA_HOME": str(home / ".local" / "share"),
-            "XDG_RUNTIME_DIR": str(runtime),
-            "XDG_CURRENT_DESKTOP": "GNOME",
-            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={bus_sock}",
-        })
-        self._dbus = subprocess.Popen(
-            ["dbus-daemon", "--session", f"--address=unix:path={bus_sock}", "--nofork"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=self.env,
-        )
-        for _ in range(30):
-            if bus_sock.exists():
-                break
-            time.sleep(0.05)
-        if not bus_sock.exists():
-            raise CaseUnavailable("isolated-gsettings-dbus-unavailable")
-        # Verify org.gnome.system.proxy schema is installed on this host
-        probe = subprocess.run(
-            ["gsettings", "list-keys", "org.gnome.system.proxy"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=self.env,
-            timeout=5,
-            check=False,
-        )
-        if probe.returncode != 0:
-            raise CaseUnavailable("gnome-system-proxy-gsettings-schema-unavailable")
-        return self
+        try:
+            self.tmpdir = Path(tempfile.mkdtemp(prefix="pw-net-gsettings-"))
+            home = self.tmpdir / "home"
+            runtime = self.tmpdir / "run"
+            home.mkdir(mode=0o700)
+            runtime.mkdir(mode=0o700)
+            bus_sock = runtime / "bus"
+            self.env = _clean_proxy_env()
+            self.env.update({
+                "HOME": str(home),
+                "XDG_CONFIG_HOME": str(home / ".config"),
+                "XDG_DATA_HOME": str(home / ".local" / "share"),
+                "XDG_RUNTIME_DIR": str(runtime),
+                "XDG_CURRENT_DESKTOP": "GNOME",
+                "DBUS_SESSION_BUS_ADDRESS": f"unix:path={bus_sock}",
+            })
+            self._dbus = subprocess.Popen(
+                ["dbus-daemon", "--session", f"--address=unix:path={bus_sock}", "--nofork"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=self.env,
+            )
+            for _ in range(30):
+                if bus_sock.exists():
+                    break
+                time.sleep(0.05)
+            if not bus_sock.exists():
+                raise CaseUnavailable("isolated-gsettings-dbus-unavailable")
+            # Verify org.gnome.system.proxy schema is installed on this host
+            probe = subprocess.run(
+                ["gsettings", "list-keys", "org.gnome.system.proxy"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=self.env,
+                timeout=5,
+                check=False,
+            )
+            if probe.returncode != 0:
+                raise CaseUnavailable("gnome-system-proxy-gsettings-schema-unavailable")
+            return self
+        except BaseException:
+            self._cleanup()
+            raise
 
     def set(self, schema: str, key: str, value: str) -> None:
         res = subprocess.run(
@@ -140,15 +141,20 @@ class _IsolatedGSettingsSession:
         if res.returncode != 0:
             raise CaseUnavailable(f"gsettings-set-failed:{schema}.{key}")
 
-    def __exit__(self, *args) -> bool:
+    def _cleanup(self) -> None:
         if self._dbus is not None:
             self._dbus.terminate()
             try:
                 self._dbus.wait(timeout=2)
             except Exception:
                 self._dbus.kill()
+            self._dbus = None
         if self.tmpdir is not None:
             shutil.rmtree(self.tmpdir, ignore_errors=True)
+            self.tmpdir = None
+
+    def __exit__(self, *args) -> bool:
+        self._cleanup()
         return False
 
 

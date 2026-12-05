@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -162,3 +163,114 @@ class NetworkingProxyDriverTests(unittest.TestCase):
                     out = desktop.execute(BINDING, capability, case, Path(tmp))
                 self.assertEqual(out, sentinel)
                 mocked.assert_called_once()
+
+    def test_installed_pw_binary_uses_only_installed_paths_without_path_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "pw"
+            fake_bin.write_text("#!/bin/sh\n")
+            self.assertEqual(desktop_networking._installed_pw_binary({"pw_bin": str(fake_bin)}), str(fake_bin))
+
+        with (
+            mock.patch.object(desktop_networking.Path, "is_file", return_value=False),
+            self.assertRaises(CaseUnavailable),
+        ):
+            desktop_networking._installed_pw_binary({})
+
+    def test_run_pw_system_proxy_invokes_expected_argv_and_decodes_streams(self):
+        fake_res = SimpleNamespace(returncode=0, stdout=b"direct\n", stderr=b"")
+        with mock.patch.object(desktop_networking.subprocess, "run", return_value=fake_res) as mocked:
+            out = desktop_networking._run_pw_system_proxy("/usr/bin/pw", "https://example.com/", {"LC_ALL": "C"})
+        self.assertEqual(out, {"exit_code": 0, "stdout": "direct", "stderr": ""})
+        self.assertEqual(mocked.call_args[0][0], ["/usr/bin/pw", "diagnostics", "system-proxy", "https://example.com/"])
+
+    def test_isolated_gsettings_session_enter_set_exit_and_cleanup_on_failure(self):
+        class _FakeDbusProc:
+            def __init__(self, bus_path: Path, create_sock: bool = True):
+                self.terminated = False
+                self.killed = False
+                if create_sock:
+                    bus_path.write_text("")
+
+            def terminate(self):
+                self.terminated = True
+
+            def wait(self, timeout=None):
+                return 0
+
+            def kill(self):
+                self.killed = True
+
+        # 1. Missing tool -> CaseUnavailable
+        with mock.patch.object(desktop_networking.shutil, "which", return_value=None):
+            with self.assertRaises(CaseUnavailable):
+                with desktop_networking._IsolatedGSettingsSession():
+                    pass
+
+        # 2. Happy path enter + set + exit cleans up dbus and tmpdir
+        created_procs = []
+
+        def fake_popen(cmd, **kwargs):
+            sock = Path(kwargs["env"]["XDG_RUNTIME_DIR"]) / "bus"
+            p = _FakeDbusProc(sock, create_sock=True)
+            created_procs.append(p)
+            return p
+
+        with (
+            mock.patch.object(desktop_networking.shutil, "which", return_value="/usr/bin/tool"),
+            mock.patch.object(desktop_networking.subprocess, "Popen", side_effect=fake_popen),
+            mock.patch.object(
+                desktop_networking.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=0, stdout=b"mode\n", stderr=b""),
+            ),
+            mock.patch.object(desktop_networking.time, "sleep", return_value=None),
+        ):
+            sess = desktop_networking._IsolatedGSettingsSession()
+            with sess as active:
+                tmpdir_path = active.tmpdir
+                self.assertIsNotNone(tmpdir_path)
+                self.assertTrue(tmpdir_path.exists())
+                active.set("org.gnome.system.proxy", "mode", "'manual'")
+            self.assertTrue(created_procs[-1].terminated)
+            self.assertFalse(tmpdir_path.exists())
+
+        # 3. Schema-missing failure during __enter__ MUST still terminate dbus & remove tmpdir (no leak!)
+        leaked_dirs = []
+        orig_mkdtemp = desktop_networking.tempfile.mkdtemp
+
+        def track_mkdtemp(**kwargs):
+            d = orig_mkdtemp(**kwargs)
+            leaked_dirs.append(Path(d))
+            return d
+
+        with (
+            mock.patch.object(desktop_networking.shutil, "which", return_value="/usr/bin/tool"),
+            mock.patch.object(desktop_networking.tempfile, "mkdtemp", side_effect=track_mkdtemp),
+            mock.patch.object(desktop_networking.subprocess, "Popen", side_effect=fake_popen),
+            mock.patch.object(
+                desktop_networking.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"no schema"),
+            ),
+            mock.patch.object(desktop_networking.time, "sleep", return_value=None),
+        ):
+            with self.assertRaises(CaseUnavailable):
+                with desktop_networking._IsolatedGSettingsSession():
+                    pass
+        self.assertTrue(created_procs[-1].terminated)
+        self.assertFalse(leaked_dirs[-1].exists())
+
+        # 4. gsettings set failure -> CaseUnavailable
+        with (
+            mock.patch.object(desktop_networking.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"err")),
+            self.assertRaises(CaseUnavailable),
+        ):
+            sess = desktop_networking._IsolatedGSettingsSession()
+            sess.set("org.gnome.system.proxy", "mode", "'bad'")
+
+    def test_verify_kde_kioslaverc_proxy_and_unknown_case(self):
+        with self.assertRaises(CaseUnavailable):
+            desktop_networking._verify_kde_kioslaverc_proxy("/usr/bin/pw")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = desktop_networking.execute_networking_case(BINDING, "networking", "unknown-case", Path(tmp))
+        self.assertEqual(out["status"], "unverified")
