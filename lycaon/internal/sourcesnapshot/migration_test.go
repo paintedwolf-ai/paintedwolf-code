@@ -18,7 +18,7 @@ import (
 // of the same entries builds, so converted and captured generations dedupe.
 func TestMigratedManifestMatchesCapturedManifest(t *testing.T) {
 	dir := t.TempDir()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.3-rc1", "store.db"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.2", "store.db"))
 	testutil.FailErr(t, "read released corpus", err)
 	path := filepath.Join(dir, "store.db")
 	testutil.FailErr(t, "copy released corpus", os.WriteFile(path, raw, 0o600))

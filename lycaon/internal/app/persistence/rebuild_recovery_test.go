@@ -16,7 +16,7 @@ import (
 
 func TestRebuiltUpgradeRetainsRestorableInstallation(t *testing.T) {
 	root := t.TempDir()
-	archive, err := zip.OpenReader(filepath.Join("..", "..", "..", "testdata", "upgrade-corpus", "1.0.3-rc1", "backup.zip"))
+	archive, err := zip.OpenReader(filepath.Join("..", "..", "..", "testdata", "upgrade-corpus", "1.0.2", "backup.zip"))
 	testutil.FailErr(t, "open released installation fixture", err)
 	testutil.FailErr(t, "extract trusted fixture", os.CopyFS(root, archive))
 	testutil.FailErr(t, "close fixture", archive.Close())

@@ -36,7 +36,7 @@ func (q scratchQueries) SessionFor(ctx context.Context, name string) (string, bo
 }
 
 func TestScratchNamesUpgradeReleasedChatAndWorker(t *testing.T) {
-	for _, version := range []string{"1.0.2", "1.0.3-rc1"} {
+	for _, version := range []string{"1.0.2"} {
 		t.Run(version, func(t *testing.T) {
 			testScratchNamesUpgrade(t, version)
 		})

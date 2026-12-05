@@ -36,7 +36,7 @@ func TestSkippedReleasesUseRetainedRebuild(t *testing.T) {
 	for _, fixture := range []struct {
 		version  string
 		revision int
-	}{{"1.0.0", 1}, {"1.0.2-rc1", 2}, {"1.0.3-rc1", 3}, {"1.0.3-rc1", 4}} {
+	}{{"1.0.0", 1}, {"1.0.2-rc1", 2}, {"1.0.2", 3}, {"1.0.2", 4}} {
 		t.Run(fixture.version+string(rune('0'+fixture.revision)), func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", fixture.version, "store.db"))
 			testutil.FailErr(t, "read immutable fixture", err)

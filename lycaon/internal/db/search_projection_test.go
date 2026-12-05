@@ -141,7 +141,7 @@ func TestSyncMessageWriteThroughReplacesEvidence(t *testing.T) {
 func TestToolResultPathUpgradeRepairsPagedProjectionAndFTS(t *testing.T) {
 	// Revisions 3 and 4 share one shape, so the released revision-4 corpus
 	// restamped as revision 3 is a revision-3 store.
-	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.3-rc1", "store.db"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.2", "store.db"))
 	testutil.FailErr(t, "read released corpus", err)
 	path := filepath.Join(t.TempDir(), "store.db")
 	testutil.FailErr(t, "copy released corpus", os.WriteFile(path, raw, 0o600))

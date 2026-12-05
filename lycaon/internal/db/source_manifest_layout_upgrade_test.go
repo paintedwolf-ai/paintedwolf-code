@@ -18,7 +18,7 @@ import (
 // returns each seeded snapshot's entries by root as "path|sha|oid|identity|size|mode|mtime".
 func seedLegacyManifestStore(t *testing.T, dir string, rootEntries map[string]int) (string, map[string]map[string][]string) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(corpusDir(), "1.0.3-rc1", "store.db"))
+	raw, err := os.ReadFile(filepath.Join(corpusDir(), "1.0.2", "store.db"))
 	testutil.FailErr(t, "read released corpus", err)
 	path := filepath.Join(dir, "store.db")
 	testutil.FailErr(t, "copy released corpus", os.WriteFile(path, raw, 0o600))
