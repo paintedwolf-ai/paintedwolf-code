@@ -435,10 +435,60 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
     return observations, app.streams()
 
 
+def _screenshot_command(session: dict, output_path: Path) -> list[str] | None:
+    """Select an available display screenshot tool matching the active session."""
+    if session.get("WAYLAND_DISPLAY") and shutil.which("grim"):
+        return ["grim", str(output_path)]
+    if shutil.which("import"):
+        return ["import", "-window", "root", str(output_path)]
+    if shutil.which("scrot"):
+        return ["scrot", "-o", str(output_path)]
+    return None
+
+
+def count_changed_pixels(frame_a: bytes, frame_b: bytes) -> int:
+    """Return pixel diff count between two captured PNG frames (0 if identical)."""
+    if frame_a == frame_b:
+        return 0
+    try:
+        from io import BytesIO
+        from PIL import Image
+        img_a = Image.open(BytesIO(frame_a)).convert("RGB")
+        img_b = Image.open(BytesIO(frame_b)).convert("RGB")
+        if img_a.size != img_b.size:
+            return max(img_a.size[0] * img_a.size[1], img_b.size[0] * img_b.size[1])
+        return sum(1 for pa, pb in zip(img_a.getdata(), img_b.getdata()) if pa != pb)
+    except Exception:
+        return sum(1 for ba, bb in zip(frame_a, frame_b) if ba != bb) + abs(len(frame_a) - len(frame_b))
+
+
+def _capture_frame_diffs(session: dict, *, frames: int = 4, interval: float = 0.35) -> list[dict]:
+    """Capture consecutive root frames and compute pairwise changed-pixel counts."""
+    captured: list[bytes] = []
+    with tempfile.TemporaryDirectory(prefix="pw-rm-frames-") as tmpdir:
+        for idx in range(frames):
+            out_path = Path(tmpdir) / f"frame-{idx}.png"
+            cmd = _screenshot_command(session, out_path)
+            if cmd is None:
+                raise CaseUnavailable("reduced-motion-screenshot-tool-unavailable")
+            res = _run_session_command(session, cmd, timeout=10.0)
+            if res.returncode != 0 or not out_path.is_file():
+                raise CaseUnavailable("reduced-motion-screenshot-capture-failed")
+            captured.append(out_path.read_bytes())
+            if idx + 1 < frames:
+                time.sleep(interval)
+    diffs: list[dict] = []
+    for prev, curr in zip(captured, captured[1:]):
+        changed = count_changed_pixels(prev, curr)
+        diffs.append({"identical_bytes": prev == curr, "changed_pixels": changed})
+    return diffs
+
+
 def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
     probe_app = InstalledApp(binding)
     session = probe_app.observations.get("session", {})
     original_anim = _gsettings_get(session, "org.gnome.desktop.interface", "enable-animations")
+    animator = binding.get("reduced_motion_animator")
     try:
         _gsettings_set(session, "org.gnome.desktop.interface", "enable-animations", "true")
         portal_default = _portal_read(session, "org.gnome.desktop.interface", "enable-animations")
@@ -451,29 +501,79 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
                 "portal_reduced_motion": portal_reduced,
             }
             raise failure
-        app = InstalledApp(binding)
+
+        # Require an active repeatable animated-surface hook AND screenshot tool;
+        # portal toggle + static launch alone must NEVER claim passed.
+        if not callable(animator):
+            app = InstalledApp(binding)
+            try:
+                with app:
+                    witness = interactive_window(app)
+            finally:
+                app.stop()
+            refusal = CaseUnavailable("installed-app-reduced-motion-animation-observation-not-yet-wired")
+            refusal.observations = {
+                "portal_default": portal_default,
+                "portal_reduced_motion": portal_reduced,
+                "interactive_window": witness,
+                "desktop": app.observations,
+            }
+            raise refusal
+
+        # Phase 1: enable-animations=true -> verify baseline animation actually moves frames.
+        _gsettings_set(session, "org.gnome.desktop.interface", "enable-animations", "true")
+        app_on = InstalledApp(binding)
         try:
-            with app:
-                witness = interactive_window(app)
+            with app_on:
+                witness_on = interactive_window(app_on)
+                with animator(app_on):
+                    anim_on_diffs = _capture_frame_diffs(app_on.observations.get("session", session))
         finally:
-            app.stop()
+            app_on.stop()
+
+        if not any(d["changed_pixels"] > 0 for d in anim_on_diffs):
+            failure = CaseFailed("reduced-motion-baseline-animation-not-observed")
+            failure.observations = {"portal_default": portal_default, "anim_on_diffs": anim_on_diffs}
+            raise failure
+
+        # Phase 2: enable-animations=false -> verify steady-state frames stop animating.
+        _gsettings_set(session, "org.gnome.desktop.interface", "enable-animations", "false")
+        app_off = InstalledApp(binding)
+        try:
+            with app_off:
+                witness_off = interactive_window(app_off)
+                with animator(app_off):
+                    anim_off_diffs = _capture_frame_diffs(app_off.observations.get("session", session))
+                streams = app_off.streams()
+        finally:
+            app_off.stop()
     finally:
         try:
             _gsettings_set(session, "org.gnome.desktop.interface", "enable-animations", original_anim)
         except CaseUnavailable:
             pass
 
-    # Portal toggle + interactive launch alone do not prove the installed app
-    # honors prefers-reduced-motion on a repeatable animated interaction.
-    # Keep unverified until an actual animated interaction is measured before/after.
-    refusal = CaseUnavailable("installed-app-reduced-motion-animation-observation-not-yet-wired")
-    refusal.observations = {
+    steady_off = anim_off_diffs[1:-1] if len(anim_off_diffs) >= 3 else anim_off_diffs
+    if any(d["changed_pixels"] > 0 for d in steady_off):
+        failure = CaseFailed("installed-app-continued-animating-under-reduced-motion")
+        failure.observations = {
+            "portal_default": portal_default,
+            "portal_reduced_motion": portal_reduced,
+            "anim_on_diffs": anim_on_diffs,
+            "anim_off_diffs": anim_off_diffs,
+        }
+        raise failure
+
+    observations = {
         "portal_default": portal_default,
         "portal_reduced_motion": portal_reduced,
-        "interactive_window": witness,
-        "desktop": app.observations,
+        "anim_on_diffs": anim_on_diffs,
+        "anim_off_diffs": anim_off_diffs,
+        "witness_on": witness_on,
+        "witness_off": witness_off,
+        "desktop": app_off.observations,
     }
-    raise refusal
+    return observations, streams
 
 
 _HANDLERS = {

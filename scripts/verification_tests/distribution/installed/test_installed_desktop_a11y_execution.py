@@ -343,7 +343,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, "", "")
             return subprocess.CompletedProcess(argv, 0, next(portal_values) + "\n", "")
 
-        # Portal toggle + interactive launch alone must NOT claim passed.
+        # Portal toggle + interactive launch alone (without animated-surface hook) must NOT claim passed.
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
              patch.object(a11y.subprocess, "run", side_effect=fake_run):
@@ -353,6 +353,69 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             obs = _read_execution(root, "reduced-motion")["observations"]
             self.assertEqual(obs["reason"], "installed-app-reduced-motion-animation-observation-not-yet-wired")
             self.assertIn("false", obs["failure_observations"]["portal_reduced_motion"])
+
+        # With active animated-surface hook: anim_on changes pixels (>0), anim_off suppresses animation (0) -> passed.
+        binding_with_anim = {**BINDING, "reduced_motion_animator": lambda _app: nullcontext()}
+        portal_pass = iter(["(<<true>>,)", "(<<false>>,)"])
+
+        def pass_run(argv, **_kwargs):
+            if argv[0] == "gsettings" and argv[1] == "get":
+                return subprocess.CompletedProcess(argv, 0, "true\n", "")
+            if argv[0] == "gsettings":
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 0, next(portal_pass) + "\n", "")
+
+        on_diffs = [
+            {"identical_bytes": False, "changed_pixels": 128},
+            {"identical_bytes": False, "changed_pixels": 128},
+            {"identical_bytes": False, "changed_pixels": 128},
+        ]
+        off_diffs = [
+            {"identical_bytes": False, "changed_pixels": 266},
+            {"identical_bytes": True, "changed_pixels": 0},
+            {"identical_bytes": True, "changed_pixels": 0},
+            {"identical_bytes": False, "changed_pixels": 9509},
+        ]
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
+             patch.object(a11y.subprocess, "run", side_effect=pass_run), \
+             patch.object(a11y, "_capture_frame_diffs", side_effect=[on_diffs, off_diffs]):
+            root = Path(tmp)
+            result = desktop.execute(binding_with_anim, "accessibility", "reduced-motion", root)
+            self.assertEqual(result["status"], "passed")
+            obs = _read_execution(root, "reduced-motion")["observations"]
+            self.assertEqual(obs["anim_off_diffs"][1]["changed_pixels"], 0)
+
+        # Broken-app negative control: frames STILL animate when enable-animations=false -> MUST FAIL.
+        portal_broken = iter(["(<<true>>,)", "(<<false>>,)"])
+
+        def broken_run(argv, **_kwargs):
+            if argv[0] == "gsettings" and argv[1] == "get":
+                return subprocess.CompletedProcess(argv, 0, "true\n", "")
+            if argv[0] == "gsettings":
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 0, next(portal_broken) + "\n", "")
+
+        still_animating = [
+            {"identical_bytes": False, "changed_pixels": 128},
+            {"identical_bytes": False, "changed_pixels": 128},
+            {"identical_bytes": False, "changed_pixels": 128},
+        ]
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
+             patch.object(a11y.subprocess, "run", side_effect=broken_run), \
+             patch.object(a11y, "_capture_frame_diffs", side_effect=[on_diffs, still_animating]):
+            root = Path(tmp)
+            result = a11y.execute(binding_with_anim, "accessibility", "reduced-motion", root)
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(
+                _read_execution(root, "reduced-motion")["observations"]["reason"],
+                "installed-app-continued-animating-under-reduced-motion",
+            )
+
+        # Pixel diff helper sanity.
+        self.assertEqual(a11y.count_changed_pixels(b"same", b"same"), 0)
+        self.assertGreater(a11y.count_changed_pixels(b"aaaa", b"aaab"), 0)
 
         # Portal ignores toggle -> failed (negative control).
         stale_portal = iter(["(<<true>>,)", "(<<true>>,)"])
