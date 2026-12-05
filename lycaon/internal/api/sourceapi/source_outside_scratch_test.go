@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/project"
 	scratchfs "github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -106,7 +107,7 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 		Content: []byte("junk"), Size: 4,
 	}, sourceledger.ChatLocation{SessionID: chat, Anchor: strings.TrimPrefix(tmpDir, "/"), Kind: sourceledger.ChatLocationFolder})
 	testutil.FailErr(t, "track program temp location", err)
-	proj, err := server.Trees.chatLocations(ctx, p, chat)
+	proj, err := server.Trees.chatLocations(ctx, pagedview.Scope{Person: parent.OwnerPersonID, Project: p.ID}, p, chat)
 	testutil.FailErr(t, "project chat locations", err)
 	for _, loc := range proj.details {
 		if loc.Path == tmpDir {
