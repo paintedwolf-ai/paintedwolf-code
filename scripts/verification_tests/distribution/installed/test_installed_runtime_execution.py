@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.linux_release.campaign.runtime import (
+    MANIFEST_LIMIT,
     ROLES,
     SETUID_LAUNCHER,
     bind,
@@ -61,6 +62,27 @@ class InstalledRuntimeTests(unittest.TestCase):
             path.write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, "required native helper"):
                 manifest(root, "amd64")
+
+    def test_manifest_admits_sealed_payloads_up_to_16_mib_and_refuses_oversized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "bin").mkdir()
+            roles = sorted(ROLES)
+            entries = [image(root / "bin" / role) for role in roles]
+            payload = [{"path": "bin", "kind": "directory", "mode": 0o755, "sha256": None, "size": None, "target": None},
+                       *[{"path": f"bin/{role}", "kind": "file", "mode": 0o755,
+                          "sha256": row["sha256"], "size": row["size"], "target": None}
+                         for role, row in zip(roles, entries)]]
+            data = {"format_version": 2, "package": "painted-wolf-code", "version": "1.0.3",
+                    "architecture": "x86_64", "install_root": str(root), "executables": entries, "payload": payload}
+            raw = json.dumps(data)
+            self.assertEqual(MANIFEST_LIMIT, 16 << 20)
+            path = root / "manifest.json"
+            path.write_text(raw + " " * ((6 << 20) - len(raw)))
+            self.assertEqual(manifest(root, "amd64")["version"], "1.0.3")
+            with patch.object(Path, "stat", return_value=SimpleNamespace(st_size=MANIFEST_LIMIT + 1)):
+                with self.assertRaisesRegex(ValueError, "bounded physical file"):
+                    manifest(root, "amd64")
 
     def test_native_manifest_allows_sealed_resource_scripts_but_no_foreign_image(self):
         with tempfile.TemporaryDirectory() as directory:

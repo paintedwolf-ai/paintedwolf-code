@@ -24,6 +24,7 @@ from ..installed_cases.package_payload import (
 ARCHES = {"x86_64": ("amd64", 62), "aarch64": ("arm64", 183)}
 ROLES = {"painted-wolf-code", "pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen"}
 SETUID_LAUNCHER = Path("/") / RELATIVE_SETUID_LAUNCHER
+MANIFEST_LIMIT = 16 << 20
 
 
 def file_identity(path: Path) -> dict:
@@ -103,7 +104,7 @@ def manifest_payload(payload: object, root: Path, observed: dict[Path, dict]) ->
 
 def manifest(root: Path, architecture: str) -> dict:
     path = root / "manifest.json"
-    if path.is_symlink() or path.stat().st_size > 16 << 20:
+    if path.is_symlink() or path.stat().st_size > MANIFEST_LIMIT:
         raise ValueError("installed manifest is not a bounded physical file")
     raw_manifest = json.loads(path.read_text())
     version = raw_manifest.get("format_version") if isinstance(raw_manifest, dict) else None

@@ -42,10 +42,10 @@
       "mesa-libgbm",
       "libxkbcommon",
       "alsa-lib",
-      "fuse3"
+      "fuse3",
+      "vulkan-loader"
     ],
     "recommends": [
-      "vulkan-loader",
       "mesa-vulkan-drivers"
     ]
   },
