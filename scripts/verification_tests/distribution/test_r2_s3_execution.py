@@ -300,13 +300,19 @@ class BucketTransportTests(unittest.TestCase):
 
     def test_r2_objects_current_resolves_release_distribution_without_scripts_on_sys_path(self):
         from scripts.linux_release import r2_objects
+        from scripts.release_storage import s3 as release_s3
 
-        scripts_dir = str(r2_objects.ROOT / "scripts")
-        trimmed = [entry for entry in sys.path if entry != scripts_dir]
-        with patch.object(sys, "path", trimmed), \
-                patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
-                patch.object(s3, "read_bytes", return_value=b'{"version":"0.0.1"}'):
+        scripts_dir = r2_objects.ROOT / "scripts"
+        trimmed = [entry for entry in sys.path if Path(entry).resolve() != scripts_dir]
+        with (
+            patch.object(sys, "path", trimmed),
+            patch.dict(sys.modules),
+            patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}),
+            patch.object(release_s3, "read_bytes", return_value=b'{"version":"0.0.1"}') as read,
+        ):
+            sys.modules.pop("release_distribution", None)
             self.assertEqual(r2_objects.current("prefix/current.json", Path(".")), {"version": "0.0.1"})
+            read.assert_called_once_with("prefix/current.json")
 
 
 class RetainedPrefixListingTests(unittest.TestCase):
