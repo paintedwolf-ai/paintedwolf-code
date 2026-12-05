@@ -329,6 +329,7 @@ func TestBatch5EffectAndLocalNetworkRefusalWitnessGateDetectsUnwitnessedSite(t *
 		},
 	} {
 		t.Run(drop.name, func(t *testing.T) {
+			t.Parallel()
 			reduced := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
 				return w.Code == drop.code && w.Decision == drop.decision
 			})
