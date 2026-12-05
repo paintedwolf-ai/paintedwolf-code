@@ -1,16 +1,18 @@
 """Unit and broken-app negative-control tests for clipboard and inhibitor drivers."""
 from __future__ import annotations
 
+import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 from linux_release.installed_cases import desktop, desktop_clipboard, logind_context, security
-from linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 BINDING = {
     "source_commit": "0" * 40,
@@ -171,9 +173,16 @@ class ClipboardDriverTests(unittest.TestCase):
         def fake_set_clip(text: str, env: dict, xclip_bin: str) -> None:
             clipboard_buf["text"] = text
 
-        def fake_paste(env: dict, xdotool_bin: str) -> None:
+        def fake_paste(
+            env: dict,
+            xdotool_bin: str,
+            *,
+            window_id: str | None = None,
+            pids: list[int] | None = None,
+        ) -> str | None:
             if receive_paste:
                 pasted_buf["text"] = clipboard_buf["text"]
+            return window_id
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -274,6 +283,148 @@ class ClipboardDriverTests(unittest.TestCase):
                 out = desktop.execute(BINDING, "clipboard", "text-and-image-clipboard", Path(tmp))
         self.assertEqual(out, sentinel)
         mocked.assert_called_once()
+
+    def test_set_x11_clipboard_never_passes_stderr_pipe_to_xclip(self):
+        captured: dict = {}
+
+        class _FakeProc:
+            def __init__(self, args, **kwargs):
+                captured["args"] = args
+                captured["kwargs"] = kwargs
+                self.stdin = io.BytesIO()
+                self.killed = False
+
+            def wait(self, timeout=None):
+                captured["stdin_closed"] = self.stdin.closed
+                captured["wait_timeout"] = timeout
+                return 0
+
+            def kill(self):
+                self.killed = True
+
+        with mock.patch.object(desktop_clipboard.subprocess, "Popen", side_effect=_FakeProc):
+            desktop_clipboard._set_x11_clipboard("hello-marker", {"DISPLAY": ":99"}, "/usr/bin/xclip")
+
+        self.assertEqual(captured["args"], ["/usr/bin/xclip", "-selection", "clipboard", "-i"])
+        self.assertNotEqual(captured["kwargs"]["stderr"], subprocess.PIPE)
+        self.assertEqual(captured["kwargs"]["stdout"], subprocess.DEVNULL)
+        self.assertTrue(captured["stdin_closed"])
+        self.assertEqual(captured["wait_timeout"], 5)
+
+    def test_set_x11_clipboard_reports_nonzero_and_timeout_as_unavailable(self):
+        class _FailingProc:
+            def __init__(self, args, **kwargs):
+                self.stdin = io.BytesIO()
+                kwargs["stderr"].write(b"Error: Can't open display: :99\n")
+
+            def wait(self, timeout=None):
+                return 1
+
+        with mock.patch.object(desktop_clipboard.subprocess, "Popen", side_effect=_FailingProc):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._set_x11_clipboard("x", {"DISPLAY": ":99"}, "/usr/bin/xclip")
+        self.assertIn("xclip-clipboard-write-failed: rc=1", str(ctx.exception))
+        self.assertIn("Can't open display", str(ctx.exception))
+
+        killed = {"called": False}
+
+        class _TimeoutProc:
+            def __init__(self, args, **kwargs):
+                self.stdin = io.BytesIO()
+                self._waits = 0
+
+            def wait(self, timeout=None):
+                self._waits += 1
+                if self._waits == 1:
+                    raise subprocess.TimeoutExpired("xclip", timeout or 5)
+                return -9
+
+            def kill(self):
+                killed["called"] = True
+
+        with mock.patch.object(desktop_clipboard.subprocess, "Popen", side_effect=_TimeoutProc):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._set_x11_clipboard("x", {"DISPLAY": ":99"}, "/usr/bin/xclip")
+        self.assertIn("xclip-clipboard-write-timed-out", str(ctx.exception))
+        self.assertTrue(killed["called"])
+
+    def test_send_paste_keystroke_resolves_and_activates_installed_window(self):
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1] == "search":
+                return SimpleNamespace(returncode=0, stdout=b"0x420001\n", stderr=b"")
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"no EWMH WM")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run):
+            wid = desktop_clipboard._send_paste_keystroke(
+                {"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242]
+            )
+
+        self.assertEqual(wid, "0x420001")
+        self.assertEqual(
+            calls,
+            [
+                ["/usr/bin/xdotool", "search", "--onlyvisible", "--pid", "4242"],
+                ["/usr/bin/xdotool", "windowactivate", "--sync", "0x420001"],
+                ["/usr/bin/xdotool", "windowfocus", "--sync", "0x420001"],
+                ["/usr/bin/xdotool", "key", "--clearmodifiers", "ctrl+v"],
+            ],
+        )
+
+    def test_send_paste_keystroke_nonzero_raises_unavailable(self):
+        def fake_run(cmd, **kwargs):
+            if cmd[1] == "key":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"xtest failed")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._send_paste_keystroke(
+                    {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x99"
+                )
+        self.assertIn("xdotool-paste-keystroke-failed", str(ctx.exception))
+
+    def test_find_installed_composer_prefers_non_search_and_reads_atspi_text_bounds(self):
+        app = _FakeApp()
+        search_box = _FakeComposerNode(name="Search conversations")
+        composer = _FakeComposerNode(name="Message composer")
+        ui = _FakeDesktopUI(app, [search_box, composer])
+        _, chosen = desktop_clipboard._find_installed_composer(ui, timeout=1.0)
+        self.assertIs(chosen, composer)
+
+        empty_ui = _FakeDesktopUI(app, [])
+        ticks = iter([0.0, 0.1, 2.0])
+        with (
+            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 10.0)),
+            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._find_installed_composer(empty_ui, timeout=1.0)
+        self.assertEqual(str(ctx.exception), "installed-app-composer-control-not-found")
+
+        bad_node = SimpleNamespace(queryText=lambda: SimpleNamespace(characterCount=-1))
+        with self.assertRaises(CaseFailed):
+            desktop_clipboard._read_atspi_text(bad_node)
+        empty_node = SimpleNamespace(queryText=lambda: SimpleNamespace(characterCount=0))
+        self.assertEqual(desktop_clipboard._read_atspi_text(empty_node), "")
+
+        clicked_labels: list[str] = []
+
+        class _OnboardingUI(_FakeDesktopUI):
+            def click(self, role: int, label: str) -> None:
+                if label in ("Skip", "Continue"):
+                    clicked_labels.append(label)
+                    return
+                raise CaseUnavailable(f"absent-{label}")
+
+        self.assertEqual(
+            desktop_clipboard._dismiss_onboarding_if_present(_OnboardingUI(app, [])),
+            ["Skip", "Continue"],
+        )
 
 
 class InhibitorLifetimeTests(unittest.TestCase):

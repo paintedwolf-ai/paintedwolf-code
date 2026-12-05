@@ -6,6 +6,7 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import tempfile
 import time
 
 from .app import InstalledApp, session_environment
@@ -28,26 +29,89 @@ def _clipboard_env(app: InstalledApp) -> dict[str, str]:
 
 
 def _set_x11_clipboard(text: str, env: dict[str, str], xclip_bin: str) -> None:
-    proc = subprocess.Popen(
-        [xclip_bin, "-selection", "clipboard", "-i"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env=env,
-    )
-    try:
-        _, stderr = proc.communicate(text.encode("utf-8"), timeout=5)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate()
-        raise CaseUnavailable("xclip-clipboard-write-timed-out") from None
-    if proc.returncode != 0:
-        raise CaseUnavailable(
-            f"xclip-clipboard-write-failed: rc={proc.returncode} stderr={stderr[:200]!r}"
+    # Never pass stderr=subprocess.PIPE (or stdout=subprocess.PIPE) to xclip -i:
+    # xclip forks a background selection-owner daemon that inherits open pipe FDs,
+    # causing communicate() to block until timeout on every real X11 display.
+    with tempfile.TemporaryFile() as stderr_file:
+        proc = subprocess.Popen(
+            [xclip_bin, "-selection", "clipboard", "-i"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_file,
+            env=env,
         )
+        assert proc.stdin is not None
+        try:
+            proc.stdin.write(text.encode("utf-8"))
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        try:
+            rc = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise CaseUnavailable("xclip-clipboard-write-timed-out") from None
+        if rc != 0:
+            stderr_file.seek(0)
+            stderr = stderr_file.read(200)
+            raise CaseUnavailable(
+                f"xclip-clipboard-write-failed: rc={rc} stderr={stderr!r}"
+            )
 
 
-def _send_paste_keystroke(env: dict[str, str], xdotool_bin: str) -> None:
+def _find_x11_window_id(
+    env: dict[str, str], xdotool_bin: str, pids: list[int]
+) -> str | None:
+    for pid in pids:
+        result = subprocess.run(
+            [xdotool_bin, "search", "--onlyvisible", "--pid", str(pid)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if result.returncode == 0:
+            for line in result.stdout.decode("utf-8", errors="replace").splitlines():
+                wid = line.strip()
+                if wid:
+                    return wid
+    return None
+
+
+def _send_paste_keystroke(
+    env: dict[str, str],
+    xdotool_bin: str,
+    *,
+    window_id: str | None = None,
+    pids: list[int] | None = None,
+) -> str | None:
+    target_wid = window_id
+    if not target_wid and pids:
+        target_wid = _find_x11_window_id(env, xdotool_bin, pids)
+    if target_wid:
+        act = subprocess.run(
+            [xdotool_bin, "windowactivate", "--sync", target_wid],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if act.returncode != 0:
+            # Bare Xvfb without an EWMH WM lacks _NET_ACTIVE_WINDOW; fall back to windowfocus.
+            subprocess.run(
+                [xdotool_bin, "windowfocus", "--sync", target_wid],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                env=env,
+                timeout=5,
+                check=False,
+            )
     result = subprocess.run(
         [xdotool_bin, "key", "--clearmodifiers", "ctrl+v"],
         stdin=subprocess.DEVNULL,
@@ -61,6 +125,7 @@ def _send_paste_keystroke(env: dict[str, str], xdotool_bin: str) -> None:
         raise CaseUnavailable(
             f"xdotool-paste-keystroke-failed: rc={result.returncode} stderr={result.stderr[:200]!r}"
         )
+    return target_wid
 
 
 def _dismiss_onboarding_if_present(ui: DesktopUI) -> list[str]:
@@ -201,7 +266,21 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     raise CaseFailed("installed app composer refused AT-SPI grabFocus()")
 
                 _set_x11_clipboard(marker, env, xclip_bin)
-                _send_paste_keystroke(env, xdotool_bin)
+                candidate_pids = [
+                    pid
+                    for pid in (
+                        identity.get("pid"),
+                        getattr(app.process, "pid", None),
+                    )
+                    if isinstance(pid, int) and pid > 0
+                ]
+                target_wid = _send_paste_keystroke(
+                    env,
+                    xdotool_bin,
+                    window_id=identity.get("window_id"),
+                    pids=candidate_pids,
+                )
+                observations["paste_target_window_id"] = target_wid
 
                 deadline = time.monotonic() + 5.0
                 observed_text = ""
