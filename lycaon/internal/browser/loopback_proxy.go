@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -28,7 +29,7 @@ type loopbackProxy struct {
 }
 
 func startLoopbackProxy(policy LoopbackPolicy) (*loopbackProxy, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
