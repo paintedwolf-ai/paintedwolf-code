@@ -38,13 +38,12 @@ requests==2.34.2
 rich==15.0.0
 rpds-py==2026.9.1
 safetensors==0.8.0
-setuptools==81.0.0 ; sys_platform == 'linux'
-setuptools==84.2.0 ; sys_platform != 'linux'
+setuptools==84.2.1
 shellingham==1.5.4
 sympy==1.14.0
 tokenizers==0.23.3
-torch==2.11.0+cpu ; sys_platform == 'linux'
-torch==2.14.1 ; sys_platform != 'linux'
+torch==2.13.0+cpu ; sys_platform == 'linux'
+torch==2.15.0 ; sys_platform != 'linux'
 tqdm==4.70.1
 transformers==5.20.2
 truststore==0.10.5 ; sys_platform != 'emscripten'
