@@ -67,7 +67,8 @@ SIGNATURE_REFUSAL_TOKENS = (
 )
 TAMPER_REFUSAL_TOKENS = (
     "hash sum mismatch", "checksum", "digest", "corrupted", "invalid", "signature",
-    "bad signature", "does not match", "size mismatch", "failed to verify",
+    "bad signature", "does not match", "size mismatch", "file has unexpected size",
+    "unexpected size", "failed to verify",
 )
 UNAVAILABLE_REFUSAL_TOKENS = (
     "failed to fetch", "could not connect", "connection refused", "cannot download",
@@ -108,7 +109,7 @@ def _require_pkgmgr_refusal(action, expected_tokens: tuple[str, ...], label: str
         if not any(token in lower for token in expected_tokens):
             raise CaseFailed(
                 f"package manager failed during {label} without an expected refusal diagnostic "
-                f"(exit={error.returncode}): {text.strip()[:240]}",
+                f"(exit={error.returncode}): {text.strip()[:600]}",
             ) from error
         return {"exit_code": error.returncode, "matched_refusal": True}
     raise CaseFailed(f"package manager unexpectedly admitted {label}")
@@ -320,7 +321,9 @@ def _case_signature_and_tamper_refusal(family: str, work: Path) -> dict:
         if not served_pkg.is_file():
             raise CaseFailed(f"served package path missing before tamper test: {served_pkg}")
         served_original = served_pkg.read_bytes()
-        served_pkg.write_bytes(served_original + b"tampered")
+        # Flip the final byte in-place (preserving length) so package managers perform
+        # full cryptographic digest verification rather than short-circuiting on size.
+        served_pkg.write_bytes(served_original[:-1] + bytes([served_original[-1] ^ 0xFF]))
         try:
             tampered_pkgmgr = _require_pkgmgr_refusal(
                 lambda: _install(family, work / "tampered-root", uri, certificate, catalog, "0.0.1", served_pkg),
