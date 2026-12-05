@@ -16,10 +16,14 @@ type Frame = {
   /** Visible rows carrying the traced message, pending or in a transcript. */
   messages: MessageRow[];
   home: boolean;
+  /** Home is painted, even while it waits behind a surface that is preparing. */
+  homePainted: boolean;
   veil: boolean;
   pending: string;
   revealed: boolean;
   focus: string;
+  /** Each mounted resident surface as key=presence/presentation, with "+" when it paints. */
+  surfaces: string[];
 };
 export type FrameRun = Frame & { firstFrame: number; frames: number };
 
@@ -49,13 +53,14 @@ export async function observeFrames(page: Page, message: string): Promise<void> 
       const round = (n: number) => Math.round(n * 100) / 100;
       return { left: round(r.left), right: round(r.right), top: round(r.top), bottom: round(r.bottom) };
     };
-    const shown = (el: Element): boolean => {
-      if (el.closest('[inert], [aria-hidden="true"], .den-resident-surface[data-resident="idle"]')) return false;
+    const painted = (el: Element): boolean => {
+      if (el.closest('.den-resident-surface[data-resident="idle"], .den-resident-surface[data-presentation="preparing"]')) return false;
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) return false;
       if (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) return false;
       return getComputedStyle(el).visibility !== "hidden";
     };
+    const shown = (el: Element): boolean => painted(el) && !el.closest('[inert], [aria-hidden="true"]');
     const describe = (el: Element | null): string => {
       if (!el) return "none";
       const owner = el.closest("[data-testid]");
@@ -96,10 +101,13 @@ export async function observeFrames(page: Page, message: string): Promise<void> 
         divider: visibleBox(one("split-divider")),
         messages,
         home: homeInput != null && shown(homeInput),
+        homePainted: homeInput != null && painted(homeInput),
         veil: veil != null && !veil.classList.contains("den-shell-workspace-veil--hidden"),
         pending: shell?.getAttribute("data-workspace-pending") ?? "",
         revealed: shell?.hasAttribute("data-workspace-revealed") ?? false,
         focus: describe(document.activeElement),
+        surfaces: [...document.querySelectorAll("[data-resident-key]")].map((el) =>
+          `${el.getAttribute("data-resident-key")}=${el.getAttribute("data-resident")}/${el.getAttribute("data-presentation")}${shown(el) ? "+" : ""}`),
       };
     };
     const state: TraceState = { phase: "start", frame: 0, runs: [], last: "", stopped: false };
@@ -145,15 +153,19 @@ const sameEdges = (a: Box | null, b: Box | null) =>
   a == null || b == null ? a == b : near(a.left, b.left) && near(a.right, b.right) && near(a.top, b.top);
 
 /**
- * Every frame from the first painted message, or from the first frame of `from`,
- * must already hold the settled workspace: one uncovered message, a still pane,
- * companion and divider, no veil or Home, and focus somewhere.
+ * Until the message first paints, Home keeps its frame. Every frame from the first
+ * painted message, or from the first frame of `from`, must already hold the settled
+ * workspace: one uncovered message, a still pane, companion and divider, no veil or
+ * Home, and focus somewhere. `coldStart` allows an unfocused page before first focus.
  */
 export function expectStableWorkspace(runs: FrameRun[], options: { from?: string; coldStart?: boolean } = {}): void {
   const start = options.from
     ? runs.findIndex((run) => run.phase === options.from)
     : runs.findIndex((run) => run.messages.length > 0);
   expect(start, options.from ? `the ${options.from} phase was sampled` : "the message was painted").toBeGreaterThanOrEqual(0);
+  const firstMessage = runs.findIndex((run) => run.messages.length > 0);
+  const blank = runs.slice(0, Math.max(firstMessage, 0)).filter((run) => !run.homePainted || run.veil);
+  expect(blank.map((run) => `frame ${run.firstFrame} (${run.phase}, ${run.frames} frames)`), "frames before the idea show Home").toEqual([]);
   const settled = runs[runs.length - 1];
   const settledMessage = settled?.messages[0];
   if (!settled || !settledMessage) throw new Error("The journey ended without a visible message");

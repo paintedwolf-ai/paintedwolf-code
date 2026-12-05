@@ -10,8 +10,9 @@ import { createShellResidency } from "./shell-residency.ts";
 const CHAT = { projectId: "p1", sessionId: "s1" };
 const CHAT_KEY = chatSessionKey("p1", "s1");
 const LAUNCH_KEY = launchSurfaceKey("l1");
+const COMPANION_KEY = "stage:app:files";
 
-function mountResidency() {
+function mountResidency({ split = true }: { split?: boolean } = {}) {
   const shell = createShellStore("connected");
   const [presentedChat, setPresentedChat] = createSignal<ActiveChat | null>(null);
   const [workspaceOpen, setWorkspaceOpen] = createSignal(false);
@@ -25,13 +26,17 @@ function mountResidency() {
   let residency!: ReturnType<typeof createShellResidency>;
   const dispose = createRoot((d) => {
     residency = createShellResidency({
-      shell, activeProjectId, nav: () => "projects", showHome: () => false,
+      shell, activeProjectId, nav: () => "projects",
+      showHome: () => !shell.state.launch && activeProjectId() == null,
       launchSurface: () => {
         const launch = shell.state.launch;
         return launch ? launchSurfaceKey(launch.launchId) : null;
       },
       placeableStageId: () => null,
-      stageColumn: () => ({ splitLive: true, stageId: "files" }),
+      // Split with Files whenever the conversation column has a subject.
+      stageColumn: () => (split && (shell.state.launch || activeProjectId())
+        ? { splitLive: true, stageId: "files" }
+        : { splitLive: false, stageId: null }),
       showChatTabRail: () => false,
       presentedChat,
       workspaceMounted: () => activeProjectId() != null,
@@ -42,13 +47,22 @@ function mountResidency() {
     return d;
   });
   flush();
+  residency.stageStack.markReady("home");
+  flush();
   return { shell, residency, setPresentedChat, setWorkspaceOpen, setWorkspaceRevealed, focusComposer, dispose };
+}
+
+/** Submits l1 and paints it with its companion. */
+function presentLaunch(view: ReturnType<typeof mountResidency>) {
+  flush(() => view.shell.openLaunch("l1"));
+  view.residency.chatStack.markReady(LAUNCH_KEY);
+  view.residency.markStageSurfaceReady(COMPANION_KEY);
+  flush();
 }
 
 /** Submits l1, binds it to p1/s1 and makes the bound chat's surface ready. */
 function bindAndPrepare(view: ReturnType<typeof mountResidency>) {
-  flush(() => view.shell.openLaunch("l1"));
-  view.residency.chatStack.markReady(LAUNCH_KEY);
+  presentLaunch(view);
   flush(() => {
     view.shell.bindLaunch("l1", CHAT);
     view.shell.commitStageScope(CHAT);
@@ -66,16 +80,41 @@ afterEach(() => {
 });
 
 describe("shell residency with a launch subject", () => {
-  it("presents a launch in the conversation column beside the split companion", () => {
+  it("keeps Home in its frame until the launch and its companion can both paint", () => {
     const view = mountResidency();
     cleanup = view.dispose;
+    const { chatStack, stageStack } = view.residency;
     flush(() => view.shell.openLaunch("l1"));
+    expect(stageStack.displayed()).toBe("home");
+    expect(view.residency.presentedSplitLive()).toBe(false);
+    expect(view.residency.holdingHome()).toBe(true);
+
+    chatStack.markReady(LAUNCH_KEY);
+    flush();
+    expect(chatStack.displayed()).toBeNull();
+    expect(stageStack.displayed()).toBe("home");
+
+    view.residency.markStageSurfaceReady(COMPANION_KEY);
+    flush();
+    expect(chatStack.displayed()).toBe(LAUNCH_KEY);
+    expect(stageStack.displayed()).toBe(COMPANION_KEY);
+    expect(view.residency.holdingHome()).toBe(false);
+    expect(view.residency.presentedSplitLive()).toBe(true);
+    expect(view.residency.launchPresented()).toBe(true);
+    expect(view.residency.showStageColumn()).toBe(true);
+  });
+
+  it("keeps Home in its frame until an inline launch can paint", () => {
+    const view = mountResidency({ split: false });
+    cleanup = view.dispose;
+    flush(() => view.shell.openLaunch("l1"));
+    expect(view.residency.stageStack.displayed()).toBe("home");
+    expect(view.residency.showStageColumn()).toBe(true);
     view.residency.chatStack.markReady(LAUNCH_KEY);
     flush();
     expect(view.residency.chatStack.displayed()).toBe(LAUNCH_KEY);
-    expect(view.residency.launchPresented()).toBe(true);
-    expect(view.residency.showStageColumn()).toBe(true);
-    expect(view.residency.stageStack.keys()).toEqual(["stage:app:files"]);
+    expect(view.residency.holdingHome()).toBe(false);
+    expect(view.residency.showStageColumn()).toBe(false);
   });
 
   it("holds the bound chat behind the launch until the workspace opens", () => {

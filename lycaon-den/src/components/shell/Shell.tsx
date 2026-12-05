@@ -299,7 +299,7 @@ export function Shell(props: ShellProps) {
   const stageEntryActive = (id: ContextNavItemId) =>
     stageColumnStageId() === id;
 
-  const { chatStack, stageStack, presentedChatCurrent, launchPresented, stageHandoff, stageOpeningOverChat,
+  const { chatStack, stageStack, presentedChatCurrent, launchPresented, holdingHome, stageHandoff, stageOpeningOverChat,
     presentedSplitLive, showStageColumn,
     presentedStageColumn, markStageSurfaceReady, stageColDual, chatColDual } = createShellResidency({
     ...scope, showHome, launchSurface, placeableStageId, stageColumn, showChatTabRail, presentedChat,
@@ -583,7 +583,7 @@ export function Shell(props: ShellProps) {
             windowEdges={panes.windowEdgeClaims("stage")}
             appStore={props.appStore} sessionTabs={stageTabs} workers={sessionDrawer}
             notifications={showHome() ? notificationStack() : null}
-            waitingVisible={!stageOpeningOverChat()}
+            waitingVisible={!stageOpeningOverChat() && !holdingHome()}
             preparation={props.shell.state.activeProjectId ? workspacePreparation(props.shell.state.activeProjectId) : undefined}
             onReady={markStageSurfaceReady}
           >

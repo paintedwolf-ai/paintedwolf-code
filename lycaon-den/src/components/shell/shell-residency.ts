@@ -10,6 +10,7 @@ import {
   retainChatSurface, retainStageSurface, stageSurfaceKey, useResidentStack
 } from "../../ui/resident-surfaces.ts";
 import { useStageHandoff } from "../../ui/surface-reveal.ts";
+import type { ResidentStack } from "../../ui/resident-surfaces.ts";
 import type { ShellScope } from "./shell-scope.ts";
 
 type ResidencyDependencies = Pick<ShellScope, "shell" | "activeProjectId" | "nav"> & {
@@ -87,15 +88,32 @@ export function createShellResidency({ shell, activeProjectId, nav, showHome, la
     const bound = shell.state.launch?.bound;
     return bound ? chatSessionKey(bound.projectId, bound.sessionId) : null;
   };
+  /** The companion a launch from Home opens beside, before any project exists. */
+  const launchCompanion = () => {
+    const stage = stageColumnStageId();
+    return launchSurface() != null && activeProjectId() == null && stage ? stageSurfaceKey(null, stage) : null;
+  };
+  // The stage stack is built below; the chat gate reads it once it exists.
+  let stageStackRef: ResidentStack | undefined;
   const chatStack = useResidentStack(chatSurfaceKey, {
     retain: (key) =>
       key === launchSurface() || retainChatSurface(key, activeProjectId()),
-    // The launch stays on screen until its chat can paint with the whole workspace.
-    canPublish: (key) => key !== boundLaunchChat() || workspaceOpen(),
+    canPublish: (key) => {
+      // The launch stays on screen until its chat can paint with the whole workspace.
+      if (key === boundLaunchChat()) return workspaceOpen();
+      // A launch and its companion replace Home in one frame.
+      const companion = key === launchSurface() ? launchCompanion() : null;
+      return companion == null || stageStackRef?.prepared(companion) === true;
+    },
   });
   const launchPresented = () => {
     const launch = launchSurface();
     return launch != null && chatStack.keys().includes(launch);
+  };
+  /** Home keeps its frame until the launch submitted from it, and its companion, can paint. */
+  const holdingHome = () => {
+    const launch = launchSurface();
+    return launch != null && activeProjectId() == null && chatStack.displayed() !== launch;
   };
   /** The launch whose bound chat has replaced it on screen. */
   const replacedLaunch = () => {
@@ -134,9 +152,10 @@ export function createShellResidency({ shell, activeProjectId, nav, showHome, la
   const presentedSplitLive = () => presentedStageColumn().splitLive;
   const showNonChatStage = () => !showChatTabRail() && launchSurface() == null;
   const showStageColumn = () =>
-    presentedStageHandoff() != null || showNonChatStage() ||
+    presentedStageHandoff() != null || showNonChatStage() || holdingHome() ||
     (launchSurface() != null && presentedSplitLive());
   const stageSurfaceActiveKey = (): string | null => {
+    if (holdingHome() && launchCompanion() == null) return SURFACE_HOME;
     const projectId = activeProjectId();
     const stage = presentedStageHandoff();
     if (stage) return stageSurfaceKey(projectId, stage);
@@ -151,10 +170,15 @@ export function createShellResidency({ shell, activeProjectId, nav, showHome, la
   const stageStack = useResidentStack(stageSurfaceActiveKey, {
     retain: (key) =>
       retainStageSurface(key, activeProjectId()),
+    canPublish: (key) => {
+      const launch = launchSurface();
+      return key !== launchCompanion() || (launch != null && chatStack.prepared(launch));
+    },
   });
+  stageStackRef = stageStack;
   const presentedStageColumn = useStageLayoutPresentation({
     projectId: () => activeProjectId(),
-    mounted: () => workspaceMounted() || launchSurface() != null,
+    mounted: () => workspaceMounted() || (launchSurface() != null && !holdingHome()),
     column: stageColumn,
     requestedSurface: stageSurfaceActiveKey,
     displayedSurface: stageStack.displayed,
@@ -174,7 +198,7 @@ export function createShellResidency({ shell, activeProjectId, nav, showHome, la
   const chatColDual = () => chatStack.pending() != null;
 
   return {
-    chatStack, stageStack, presentedChatCurrent, launchPresented, stageHandoff, stageOpeningOverChat,
+    chatStack, stageStack, presentedChatCurrent, launchPresented, holdingHome, stageHandoff, stageOpeningOverChat,
     presentedSplitLive, showStageColumn,
     presentedStageColumn, markStageSurfaceReady, stageColDual, chatColDual
   };

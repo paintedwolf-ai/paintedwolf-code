@@ -24,7 +24,7 @@ it("forwards context entry to the mounted stage and releases the region when the
       stageId="files"
       stack={{
         keys: () => [], presence: () => "idle", pending: () => null,
-        displayed: () => null, generation: () => 0, markReady: idle, withdraw: idle,
+        displayed: () => null, prepared: () => false, generation: () => 0, markReady: idle, withdraw: idle,
       }}
       back={null}
       edges={{
@@ -77,7 +77,7 @@ it("renders a foreground launch as a resident conversation surface", () => {
     <ShellChatColumn
       stack={{
         keys: () => [key], presence: () => "active", pending: () => null,
-        displayed: () => key, generation: () => 0, markReady: idle, withdraw: idle,
+        displayed: () => key, prepared: () => true, generation: () => 0, markReady: idle, withdraw: idle,
       }}
       sourceBack={null}
       stageOpening={false}
