@@ -11,7 +11,7 @@ Use bundled `python` to author and verify offline PDF reports without external c
 
 ## Route and help
 
-- **General offline PDF authoring:** use `fpdf2` with bundled DejaVu Unicode fonts. Query targeted Python help instead of guessing imports: `python(module="portablepython.help", args=["make a PDF report"])` for `fpdf2` authoring snippets and `python(module="portablepython.help", args=["inspect PDF links"])` for read-only `pypdf` verification snippets.{% if profile_has_command %}
+- **General offline PDF authoring:** use `fpdf2` with bundled DejaVu Unicode fonts. Query targeted Python help instead of guessing imports: `python(module="portablepython.help", args=["make a PDF report"])` for `fpdf2` authoring snippets and `python(module="portablepython.help", args=["inspect PDF links"])` for read-only `pypdf` verification snippets.{% if profile_command_external_exec %}
 - **HTML/CSS print route:** for a supplied print template, existing HTML source, or explicitly styled HTML/CSS deliverable (including a new print-HTML report), use the authorized WeasyPrint CLI when available; an unconstrained fresh brief can also use print HTML on a capable machine when assessed for layout quality.{% endif %}
 
 ## Workflow
