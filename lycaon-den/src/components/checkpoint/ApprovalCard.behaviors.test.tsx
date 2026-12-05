@@ -338,6 +338,65 @@ describe("Service secret permissions", () => {
     fireEvent.click(view.getByTestId("approval-approve-primary"));
     expect(onToolApproval).toHaveBeenCalled();
   });
+
+  it("discloses process destination and distinct declared service recipients without duplicates", () => {
+    const mountLocation = (
+      destination: string,
+      destinationKind: "process" | "service",
+      recipients: { label: string; surface: "command" | "http_request"; kind: "process" | "service" }[],
+    ) => {
+      const item = checkpoint();
+      item.tool_approval!.plan.presentation.location = {
+        origin: "in arguments",
+        origin_kind: "field",
+        destination,
+        destination_kind: destinationKind,
+        secret_names: ["Service password"],
+        recipients,
+      };
+      const view = render(() => (
+        <ApprovalCard checkpoint={item} onToolApproval={vi.fn()} onContentApply={noopContent} />
+      ));
+      const rows = view.getAllByTestId("approval-location-destination").map((row) => row.textContent);
+      view.unmount();
+      return rows;
+    };
+
+    // 1. Zero recipients: process destination shown alone.
+    expect(mountLocation("processes in this chat with mediated network access", "process", [])).toEqual([
+      "processes in this chat with mediated network access",
+    ]);
+
+    // 2. One distinct recipient: process scope and declared service both shown.
+    expect(
+      mountLocation("processes in this chat with mediated network access", "process", [
+        { label: "http://127.0.0.1:45447", surface: "http_request", kind: "service" },
+      ]),
+    ).toEqual([
+      "processes in this chat with mediated network access",
+      "http://127.0.0.1:45447",
+    ]);
+
+    // 3. Identical destination and recipient: deduplicated to one row.
+    expect(
+      mountLocation("http://127.0.0.1:45447", "service", [
+        { label: "http://127.0.0.1:45447", surface: "http_request", kind: "service" },
+      ]),
+    ).toEqual(["http://127.0.0.1:45447"]);
+
+    // 4. Multiple recipients (with duplicate): process scope plus all distinct services.
+    expect(
+      mountLocation("processes in this chat with mediated network access", "process", [
+        { label: "http://127.0.0.1:45447", surface: "http_request", kind: "service" },
+        { label: "http://127.0.0.1:45447", surface: "http_request", kind: "service" },
+        { label: "https://api.example.com", surface: "http_request", kind: "service" },
+      ]),
+    ).toEqual([
+      "processes in this chat with mediated network access",
+      "http://127.0.0.1:45447",
+      "https://api.example.com",
+    ]);
+  });
 });
 
 it("writes a reviewed project ignore without resolving the held approval", async () => {

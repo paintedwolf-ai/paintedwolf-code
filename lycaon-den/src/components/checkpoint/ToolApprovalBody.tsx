@@ -2,7 +2,11 @@ import { GrantMenu } from "./GrantMenu.tsx";
 import { IgnoreSecretDialog } from "../source/secrets/IgnoreSecretDialog.tsx";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { For, Show, createMemo, createSignal, createEffect } from "solid-js";
-import type { ApprovalTarget } from "../../api/types.ts";
+import type {
+  ApprovalSecretDestinationKind,
+  ApprovalSecretRecipient,
+  ApprovalTarget,
+} from "../../api/types.ts";
 import { approvalArgsPreview, approvalCausingCommand } from "../../chat/checkpoint/approval-display.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { DenSelect } from "../primitives/DenSelect.tsx";
@@ -24,6 +28,24 @@ import type { ApprovalCardProps } from "./approval-card-types.ts";
 import { effectiveConsequence, useHighRisk } from "./approval-consequence.ts";
 import { useToolApprovalChoices } from "./tool-approval-choices.ts";
 import { approvalEvidenceRows } from "./approval-evidence.ts";
+
+function approvalLocationRows(loc: {
+  destination: string;
+  destination_kind?: ApprovalSecretDestinationKind;
+  recipients: readonly ApprovalSecretRecipient[];
+}): { label: string; kind?: ApprovalSecretDestinationKind }[] {
+  const rows: { label: string; kind?: ApprovalSecretDestinationKind }[] = [
+    { label: loc.destination, kind: loc.destination_kind },
+  ];
+  const seen = new Set<string>([loc.destination.trim()]);
+  for (const recipient of loc.recipients) {
+    const label = recipient.label.trim();
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    rows.push({ label, kind: recipient.kind });
+  }
+  return rows;
+}
 
 export function ToolApprovalBody(props: ApprovalCardProps) {
   const [ignoreOpen, setIgnoreOpen] = createSignal(false);
@@ -359,30 +381,17 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
                     testid="approval-secret-names"
                   />
                 </Show>
-                <Show
-                  when={loc.recipients.length > 1}
-                  fallback={
+                <For each={approvalLocationRows(loc)}>
+                  {(row) => (
                     <SubjectLocation
-                      destinationKind={loc.destination_kind}
+                      destinationKind={row.kind}
                       origin={loc.origin}
-                      destination={loc.destination}
+                      destination={row.label}
                       originKind={loc.originKind}
                       onOrigin={onLocationOrigin}
                     />
-                  }
-                >
-                  <For each={loc.recipients}>
-                    {(recipient) => (
-                      <SubjectLocation
-                        destinationKind={recipient.kind}
-                        origin={loc.origin}
-                        destination={recipient.label}
-                        originKind={loc.originKind}
-                        onOrigin={onLocationOrigin}
-                      />
-                    )}
-                  </For>
-                </Show>
+                  )}
+                </For>
               </>
             )}
           </Show>
