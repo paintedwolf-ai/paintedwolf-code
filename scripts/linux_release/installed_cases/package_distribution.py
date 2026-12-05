@@ -392,23 +392,23 @@ def _case_running_app_upgrade(family: str, work: Path) -> dict:
         before = _installed_payload(root)
         # Hold an open file handle to the installed v0.0.1 payload in a live child process
         # while the isolated package manager upgrades 0.0.1 -> 0.0.2.
-        holder = subprocess.Popen(
+        with subprocess.Popen(
             [sys.executable, "-c",
              "import sys, time; f = open(sys.argv[1]); print(f.read().strip(), flush=True); time.sleep(60)",
              str(root / "usr/share" / PACKAGE / "value")],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        )
-        try:
-            holder_saw = holder.stdout.readline().strip()
-            src2, _, ver2 = _build_fixture(family, work / "0.0.2", "0.0.2")
-            dst2 = work / "repo-0.0.2"
-            rec2 = _assemble(family, src2, arch, "0.0.2", ver2, dst2, catalog)
-            _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
-            _install(family, root, uri, certificate, catalog, "0.0.2", dst2 / rec2["packages"][0]["file"])
-            alive_during_upgrade = holder.poll() is None
-        finally:
-            holder.terminate()
-            holder.wait(timeout=10)
+        ) as holder:
+            try:
+                holder_saw = holder.stdout.readline().strip()
+                src2, _, ver2 = _build_fixture(family, work / "0.0.2", "0.0.2")
+                dst2 = work / "repo-0.0.2"
+                rec2 = _assemble(family, src2, arch, "0.0.2", ver2, dst2, catalog)
+                _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
+                _install(family, root, uri, certificate, catalog, "0.0.2", dst2 / rec2["packages"][0]["file"])
+                alive_during_upgrade = holder.poll() is None
+            finally:
+                holder.terminate()
+                holder.wait(timeout=10)
         after = _installed_payload(root)
         if before != "0.0.1" or holder_saw != "0.0.1" or not alive_during_upgrade or after != "0.0.2":
             raise ValueError("running-app upgrade did not preserve live process and upgrade to 0.0.2")
