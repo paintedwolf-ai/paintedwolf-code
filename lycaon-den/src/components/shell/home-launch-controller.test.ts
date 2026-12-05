@@ -1,6 +1,6 @@
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { driveLaunch, haltLaunch, wakeLaunch } from "../../home/launch/home-launch-driver.ts";
+import { configureLaunchDriver, driveLaunch, haltLaunch, wakeLaunch } from "../../home/launch/home-launch-driver.ts";
 import { applyHostState, homeLaunches, readLaunchBytes, updateLaunch, waitForHomeSubmission } from "../../home/launch/home-launches.ts";
 import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
 import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
@@ -66,6 +66,25 @@ it("opens and stops a pending launch, then restores its proposed edit to Home", 
   expect(controller.restoredComposition()?.text).toBe("Edited while admission is uncertain");
   expect(homeLaunches.record(id)).toBeUndefined();
   expect(shell.state.launch).toBeNull();
+});
+
+it("binds the shown launch to its chat at handoff, and only the shown one", async () => {
+  const { controller, shell, resumeSession } = fixture();
+  const handoff = vi.mocked(configureLaunchDriver).mock.calls[0]![0].handoff;
+  const chat = { projectId: "p", sessionId: "s" };
+  const shown = controller.submit(draft);
+  await waitForHomeSubmission(shown);
+  shell.openLaunch(shown);
+  handoff(shown, chat);
+  expect(shell.state.launch).toEqual({ launchId: shown, bound: chat });
+  expect(resumeSession).toHaveBeenCalledWith(expect.objectContaining(chat));
+
+  const left = controller.submit({ ...draft, compositionId: "left" });
+  await waitForHomeSubmission(left);
+  shell.clearToHome();
+  handoff(left, { projectId: "p", sessionId: "s2" });
+  expect(shell.state.launch).toBeNull();
+  expect(resumeSession).toHaveBeenCalledOnce();
 });
 
 it("replaces attachments and opens the exact chat already bound by the host", async () => {
