@@ -80,17 +80,44 @@ def fixed_editor_keyboard(app, ui, path: Path, native=None) -> dict:
             'active_owned_frame': True, 'ui_identity': identity, 'text_readback': False}
 
 
+ONBOARDING_MODEL_DISMISS = ('Continue without a local model', 'Continue without configuring a model')
+ONBOARDING_STEPS = ('Continue', 'Get started')
+
+
+def dismiss_first_run_gate(ui) -> list[str]:
+    """Dismiss optional first-run onboarding through ordinary AT-SPI button clicks."""
+    try:
+        ui.click('Skip')
+        return ['Skip']
+    except CaseUnavailable:
+        pass
+    actions: list[str] = []
+    for label in ONBOARDING_MODEL_DISMISS:
+        try:
+            ui.click(label)
+            actions.append(label)
+            break
+        except CaseUnavailable:
+            continue
+    # Shipped OnboardingGate.tsx: layout ("How do you want to work?" -> "Continue")
+    # followed by welcome ("You're ready" -> "Get started").
+    for label in ONBOARDING_STEPS:
+        try:
+            ui.click(label)
+            actions.append(label)
+        except CaseUnavailable:
+            continue
+    return actions
+
+
 def edit_and_find(app, path: Path) -> tuple[dict, dict]:
     observations, streams = {'interactive': interactive_window(app)}, {}
     try:
         with DesktopUI(app) as ui:
-            skipped = False
-            try:
-                ui.click('Skip')
-                skipped = True
-            except CaseUnavailable:
-                pass
+            actions = dismiss_first_run_gate(ui)
+            skipped = bool(actions)
             observations['normal_optional_setup_skip'] = skipped
+            observations['normal_onboarding_actions'] = actions
             if skipped:
                 ui.find(ui.api.ROLE_PUSH_BUTTON, 'Open a folder…')
             opened = run(app.binding, 'pw', ['open', str(path.parent)], timeout=30)
