@@ -46,23 +46,38 @@ def conffile_digests(root: Path, conffiles: set[str]) -> dict[str, str]:
     return digests
 
 
-def apparmor_profile_state(apparmor_root: Path = Path("/sys/kernel/security/apparmor"),
-                           profile: str = "painted-wolf-code") -> str:
-    if not apparmor_root.exists():
-        return "inapplicable"
+def apparmor_profile_observation(
+    apparmor_root: Path = Path("/sys/kernel/security/apparmor"),
+    module_enabled: Path = Path("/sys/module/apparmor/parameters/enabled"),
+    lsm_list: Path = Path("/sys/kernel/security/lsm"),
+    profile: str = "painted-wolf-code",
+) -> tuple[str, str | None]:
     try:
         content = (apparmor_root / "profiles").read_text(encoding="utf-8")
     except OSError:
-        return "unobservable"
+        try:
+            if module_enabled.read_text(encoding="utf-8").strip().upper() == "N":
+                return "inapplicable", None
+        except OSError:
+            pass
+        try:
+            lsms = {item.strip() for item in lsm_list.read_text(encoding="utf-8").split(",") if item.strip()}
+            if lsms and "apparmor" not in lsms:
+                return "inapplicable", None
+        except OSError:
+            pass
+        return "unobservable", None
     for line in content.splitlines():
         entry = line.strip()
         if entry == profile or entry.startswith(profile + " ") or entry.startswith(profile + "("):
-            return "loaded"
-    return "unloaded"
+            return "loaded", entry
+    return "unloaded", None
 
 
 def removal(binding: dict, capability: str, case: str, evidence_root: Path, *,
-            root: Path = Path("/"), apparmor_root: Path = Path("/sys/kernel/security/apparmor")) -> dict:
+            root: Path = Path("/"), apparmor_root: Path = Path("/sys/kernel/security/apparmor"),
+            apparmor_module_enabled: Path = Path("/sys/module/apparmor/parameters/enabled"),
+            apparmor_lsm_list: Path = Path("/sys/kernel/security/lsm")) -> dict:
     require_owned_guest(binding)
     package = current_package(binding)
     family = binding["artifact"]["installation"]
@@ -99,6 +114,12 @@ def removal(binding: dict, capability: str, case: str, evidence_root: Path, *,
     entries = inspect(package, family, binding["artifact"]["identity"]["sha256"])
     pre_remove_conffiles = conffile_digests(root, conffiles)
     observations["pre_remove_conffiles"] = pre_remove_conffiles
+    if family == "deb":
+        pre_aa_state, pre_aa_profile = apparmor_profile_observation(
+            apparmor_root, apparmor_module_enabled, apparmor_lsm_list,
+        )
+        observations["pre_remove_apparmor_state"] = pre_aa_state
+        observations["pre_remove_apparmor_profile"] = pre_aa_profile
     status = "failed"
     try:
         code, _ = run("remove", remove)
@@ -110,8 +131,11 @@ def removal(binding: dict, capability: str, case: str, evidence_root: Path, *,
         remove_ok = code == 0 and not remaining and post_remove_conffiles == pre_remove_conffiles
         apparmor_state = None
         if family == "deb":
-            apparmor_state = apparmor_profile_state(apparmor_root)
+            apparmor_state, post_aa_profile = apparmor_profile_observation(
+                apparmor_root, apparmor_module_enabled, apparmor_lsm_list,
+            )
             observations["apparmor_state"] = apparmor_state
+            observations["post_remove_apparmor_profile"] = post_aa_profile
             if apparmor_state == "loaded":
                 remove_ok = False
         purge = purge_operation(family, owner)
