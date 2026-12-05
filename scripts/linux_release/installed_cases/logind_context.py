@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import stat
 
 from .records import CaseUnavailable
 
@@ -32,12 +33,33 @@ class Reader:
             raise CaseUnavailable('typed-native-session-bus-unavailable') from None
         self.user = None
 
+    def _connect_user_bus(self):
+        try:
+            return self.gio.bus_get_sync(self.gio.BusType.SESSION, None)
+        except self.glib.Error:
+            bus = Path(f'/run/user/{os.getuid()}/bus')
+            if (
+                hasattr(self.gio, 'DBusConnection')
+                and hasattr(self.gio, 'DBusConnectionFlags')
+                and bus.exists()
+            ):
+                info = bus.stat()
+                if info.st_uid == os.getuid() and stat.S_ISSOCK(info.st_mode):
+                    flags = (
+                        self.gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+                        | self.gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+                    )
+                    return self.gio.DBusConnection.new_for_address_sync(
+                        f'unix:path={bus}', flags, None, None
+                    )
+            raise
+
     def call(self, path, interface, method, args, signature, *, user=False):
         destination = 'org.freedesktop.systemd1' if user else LOGIN
         parameters = self.glib.Variant(*args) if args else None
         try:
             if user and self.user is None:
-                self.user = self.gio.bus_get_sync(self.gio.BusType.SESSION, None)
+                self.user = self._connect_user_bus()
             connection = self.user if user else self.system
             return connection.call_sync(destination, path, interface, method, parameters,
                 self.glib.VariantType.new(signature), self.gio.DBusCallFlags.NONE, 5000, None)

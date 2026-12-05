@@ -669,3 +669,95 @@ class InhibitorLifetimeTests(unittest.TestCase):
                 }
             },
         )
+
+    def test_logind_reader_falls_back_to_runtime_user_bus_socket_when_session_env_stripped(self):
+        import types
+
+        class _FakeGLibError(Exception):
+            pass
+
+        class _FakeConn:
+            def __init__(self, addr):
+                self.addr = addr
+
+        created = []
+
+        class _FakeDBusConnection:
+            @staticmethod
+            def new_for_address_sync(address, flags, observer, cancellable):
+                conn = _FakeConn(address)
+                created.append((address, flags))
+                return conn
+
+        fake_gio = types.SimpleNamespace(
+            BusType=types.SimpleNamespace(SYSTEM="SYS", SESSION="SESS"),
+            DBusConnection=_FakeDBusConnection,
+            DBusConnectionFlags=types.SimpleNamespace(
+                AUTHENTICATION_CLIENT=1,
+                MESSAGE_BUS_CONNECTION=2,
+            ),
+            bus_get_sync=lambda kind, _: (_ for _ in ()).throw(_FakeGLibError("no session env"))
+            if kind == "SESS"
+            else _FakeConn("system"),
+        )
+        fake_glib = types.SimpleNamespace(Error=_FakeGLibError)
+
+        reader = object.__new__(logind_context.Reader)
+        reader.gio = fake_gio
+        reader.glib = fake_glib
+
+        fake_stat = types.SimpleNamespace(st_uid=1002, st_mode=0o140600)
+        fake_path = mock.MagicMock()
+        fake_path.exists.return_value = True
+        fake_path.stat.return_value = fake_stat
+        fake_path.__str__.return_value = "/run/user/1002/bus"
+
+        with (
+            mock.patch.object(logind_context.os, "getuid", return_value=1002),
+            mock.patch.object(logind_context, "Path", return_value=fake_path),
+        ):
+            conn = reader._connect_user_bus()
+
+        self.assertEqual(conn.addr, "unix:path=/run/user/1002/bus")
+        self.assertEqual(created, [("unix:path=/run/user/1002/bus", 3)])
+
+    def test_resolve_execution_session_falls_back_to_active_local_graphical_session_when_sessionless(self):
+        original = CaseUnavailable("typed-native-session-observation-unavailable")
+        props = {
+            "User": [1002, "/org/freedesktop/login1/user/_1002"],
+            "Remote": False,
+            "Active": True,
+            "Type": "x11",
+        }
+        with (
+            mock.patch.object(security, "execution_session", side_effect=original),
+            mock.patch.object(security, "graphical_session", return_value={"id": "3", "Type": "x11", "Active": "yes", "Remote": "no"}),
+            mock.patch.object(security, "bus_value", return_value=["/org/freedesktop/login1/session/_33"]),
+            mock.patch.object(security, "_bus_property", side_effect=lambda path, iface, name, sig: props[name]),
+            mock.patch.object(security.os, "getuid", return_value=1002),
+            mock.patch.object(security.os, "getpid", return_value=4242),
+        ):
+            resolved = security._resolve_execution_session()
+
+        self.assertEqual(
+            resolved,
+            {
+                "pid": 4242,
+                "session_object": "/org/freedesktop/login1/session/_33",
+                "binding": "active-local-graphical-session",
+                "Remote": False,
+                "Active": True,
+                "Type": "x11",
+            },
+        )
+
+    def test_resolve_execution_session_preserves_original_error_when_graphical_session_unavailable(self):
+        original = CaseUnavailable("typed-native-session-observation-unavailable")
+        original.observations = {"native_session_error": {"remote_name": None, "domain": "g-io-error-quark", "code": 0}}
+        with (
+            mock.patch.object(security, "execution_session", side_effect=original),
+            mock.patch.object(security, "graphical_session", side_effect=ValueError("no graphical session")),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                security._resolve_execution_session()
+        self.assertIs(ctx.exception, original)
