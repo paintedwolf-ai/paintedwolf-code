@@ -54,7 +54,7 @@ jobs:
       - name: Check S3 object transport
         run: aws --version
 
-      - name: Exercise isolated R2 release system
+      - name: Write isolated R2 rehearsal configuration
         env:
           RELEASE_TEST_R2_ENDPOINT_URL: ${{ vars.RELEASE_TEST_R2_ENDPOINT_URL }}
           RELEASE_TEST_R2_ACCESS_KEY_ID: ${{ secrets.RELEASE_TEST_R2_ACCESS_KEY_ID }}
@@ -64,7 +64,14 @@ jobs:
           RELEASE_TEST_R2_API_TOKEN: ${{ secrets.RELEASE_TEST_R2_API_TOKEN }}
           RELEASE_TEST_R2_BUCKET: ${{ vars.RELEASE_TEST_R2_BUCKET }}
           RELEASE_TEST_DOWNLOAD_BASE_URL: ${{ vars.RELEASE_TEST_DOWNLOAD_BASE_URL }}
+        run: python3 scripts/release_storage/rehearsal.py --write-config
+
+      - name: Exercise isolated R2 release system
         run: ./task release:live-test
+
+      - name: Remove isolated R2 rehearsal configuration
+        if: ${{ always() }}
+        run: rm -f "${HOME}/.config/paintedwolf/release-rehearsal.json"
 
   r2-native-repositories:
     needs: r2-release-controls
@@ -92,7 +99,7 @@ jobs:
           packages: apt-utils rpm createrepo-c dnf libarchive-tools gnupg openssl
           recommends: 'false'
 
-      - name: Exercise signed apt and dnf repositories under an isolated R2 prefix
+      - name: Write isolated R2 rehearsal configuration
         env:
           RELEASE_TEST_R2_ENDPOINT_URL: ${{ vars.RELEASE_TEST_R2_ENDPOINT_URL }}
           RELEASE_TEST_R2_ACCESS_KEY_ID: ${{ secrets.RELEASE_TEST_R2_ACCESS_KEY_ID }}
@@ -102,8 +109,16 @@ jobs:
           RELEASE_TEST_R2_API_TOKEN: ${{ secrets.RELEASE_TEST_R2_API_TOKEN }}
           RELEASE_TEST_R2_BUCKET: ${{ vars.RELEASE_TEST_R2_BUCKET }}
           RELEASE_TEST_DOWNLOAD_BASE_URL: ${{ vars.RELEASE_TEST_DOWNLOAD_BASE_URL }}
+        run: python3 scripts/release_storage/rehearsal.py --write-config
+
+      - name: Exercise signed apt and dnf repositories under an isolated R2 prefix
+        env:
           RECEIPT: ${{ runner.temp }}/native-repositories.json
         run: ./task release:rehearse:native-repositories-r2 -- --receipt "$RECEIPT"
+
+      - name: Remove isolated R2 rehearsal configuration
+        if: ${{ always() }}
+        run: rm -f "${HOME}/.config/paintedwolf/release-rehearsal.json"
 
       - name: Retain the native repository rehearsal receipt
         if: ${{ always() }}
@@ -151,7 +166,7 @@ jobs:
           ln -sf /usr/local/bin/bun /usr/local/bin/bunx
           chown -R pw-repository:pw-repository "$WORKSPACE"
 
-      - name: Exercise isolated signed pacman delivery
+      - name: Write isolated R2 rehearsal configuration
         env:
           RELEASE_TEST_R2_ENDPOINT_URL: ${{ vars.RELEASE_TEST_R2_ENDPOINT_URL }}
           RELEASE_TEST_R2_ACCESS_KEY_ID: ${{ secrets.RELEASE_TEST_R2_ACCESS_KEY_ID }}
@@ -162,8 +177,17 @@ jobs:
           RELEASE_TEST_R2_BUCKET: ${{ vars.RELEASE_TEST_R2_BUCKET }}
           RELEASE_TEST_DOWNLOAD_BASE_URL: ${{ vars.RELEASE_TEST_DOWNLOAD_BASE_URL }}
         run: |
-          sudo -H --preserve-env=PATH,RELEASE_TEST_R2_ENDPOINT_URL,RELEASE_TEST_R2_ACCESS_KEY_ID,RELEASE_TEST_R2_SECRET_ACCESS_KEY,RELEASE_TEST_R2_SESSION_TOKEN,RELEASE_TEST_R2_ACCOUNT_ID,RELEASE_TEST_R2_API_TOKEN,RELEASE_TEST_R2_BUCKET,RELEASE_TEST_DOWNLOAD_BASE_URL \
+          sudo -H --preserve-env=PATH,GITHUB_ACTIONS,RELEASE_TEST_R2_ENDPOINT_URL,RELEASE_TEST_R2_ACCESS_KEY_ID,RELEASE_TEST_R2_SECRET_ACCESS_KEY,RELEASE_TEST_R2_SESSION_TOKEN,RELEASE_TEST_R2_ACCOUNT_ID,RELEASE_TEST_R2_API_TOKEN,RELEASE_TEST_R2_BUCKET,RELEASE_TEST_DOWNLOAD_BASE_URL \
+            -u pw-repository python3 scripts/release_storage/rehearsal.py --write-config
+
+      - name: Exercise isolated signed pacman delivery
+        run: |
+          sudo -H --preserve-env=PATH \
             -u pw-repository ./task release:rehearse:pacman-repositories-r2 -- --receipt /tmp/pacman-repositories.json
+
+      - name: Remove isolated R2 rehearsal configuration
+        if: ${{ always() }}
+        run: rm -f /home/pw-repository/.config/paintedwolf/release-rehearsal.json
 
       - name: Retain the pacman repository rehearsal receipt
         if: ${{ always() }}

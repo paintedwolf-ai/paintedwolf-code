@@ -162,6 +162,62 @@ class RehearsalCredentialsTests(unittest.TestCase):
             configured = rehearsal.configuration({"RELEASE_TEST_CONFIG": str(path)})
             self.assertEqual(rehearsal.environment(configured, {})["AWS_SESSION_TOKEN"], "temporary")
 
+    def test_write_config_delivers_both_input_routes_across_managed_task_environment(self):
+        import stat
+        from verification_plan import execution_environment
+
+        root = Path(__file__).resolve().parents[3]
+        with tempfile.TemporaryDirectory() as home:
+            explicit_env = {
+                "HOME": home, "PATH": os.environ["PATH"], "GITHUB_ACTIONS": "true",
+                "RELEASE_TEST_R2_ENDPOINT_URL": self.config["endpoint_url"],
+                "RELEASE_TEST_R2_BUCKET": self.config["bucket"],
+                "RELEASE_TEST_R2_ACCESS_KEY_ID": "dummy-access",
+                "RELEASE_TEST_R2_SECRET_ACCESS_KEY": "dummy-secret",
+                "RELEASE_TEST_R2_SESSION_TOKEN": "dummy-session",
+                "RELEASE_TEST_DOWNLOAD_BASE_URL": self.config["download_base_url"],
+            }
+            result = subprocess.run([sys.executable, str(root / "scripts/release_storage/rehearsal.py"), "--write-config"],
+                                    env=explicit_env, capture_output=True, text=True, check=True)
+            for secret in ("dummy-access", "dummy-secret", "dummy-session"):
+                self.assertIn("::add-mask::" + secret, result.stdout)
+            target = Path(home) / ".config/paintedwolf/release-rehearsal.json"
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            stripped = execution_environment(explicit_env)
+            self.assertEqual(stripped["HOME"], home)
+            self.assertFalse([key for key in stripped if key.startswith("RELEASE_TEST_")])
+            with patch.object(rehearsal, "DEFAULT_CONFIG", target):
+                configured = rehearsal.environment(rehearsal.configuration(stripped), stripped)
+            self.assertEqual((configured["R2_BUCKET"], configured["AWS_ACCESS_KEY_ID"],
+                              configured["AWS_SECRET_ACCESS_KEY"], configured["AWS_SESSION_TOKEN"]),
+                             (self.config["bucket"], "dummy-access", "dummy-secret", "dummy-session"))
+
+        account, token = "c" * 32, "derived-token-value"
+        def fetch(request, timeout):
+            return io.BytesIO(json.dumps({"success": True, "result": {"id": "derived-access"}}).encode())
+
+        with tempfile.TemporaryDirectory() as home:
+            token_env = {
+                "HOME": home, "PATH": os.environ["PATH"],
+                "RELEASE_TEST_R2_ACCOUNT_ID": account, "RELEASE_TEST_R2_API_TOKEN": token,
+                "RELEASE_TEST_R2_BUCKET": self.config["bucket"],
+                "RELEASE_TEST_DOWNLOAD_BASE_URL": self.config["download_base_url"],
+            }
+            target = Path(home) / ".config/paintedwolf/release-rehearsal.json"
+            rehearsal.write_config(rehearsal.environment_configuration(token_env, fetch), target)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            stripped = execution_environment(token_env)
+            self.assertFalse([key for key in stripped if key.startswith("RELEASE_TEST_")])
+            with patch.object(rehearsal, "DEFAULT_CONFIG", target):
+                configured = rehearsal.environment(rehearsal.configuration(stripped), stripped)
+            self.assertEqual((configured["R2_S3_ENDPOINT"], configured["AWS_ACCESS_KEY_ID"], configured["AWS_SECRET_ACCESS_KEY"]),
+                             (f"https://{account}.r2.cloudflarestorage.com", "derived-access",
+                              hashlib.sha256(token.encode()).hexdigest()))
+            with patch.object(rehearsal.os, "replace", side_effect=OSError("replace failed")), \
+                    self.assertRaises(OSError):
+                rehearsal.write_config(self.config, Path(home) / ".config/paintedwolf/failed.json")
+            self.assertEqual(list((Path(home) / ".config/paintedwolf").glob("*.tmp")), [])
+
 
 class BucketTransportTests(unittest.TestCase):
     def test_absence_is_structured_and_authentication_failure_is_not_absence(self):
