@@ -82,6 +82,7 @@ def fixed_editor_keyboard(app, ui, path: Path, native=None) -> dict:
 
 ONBOARDING_MODEL_DISMISS = ('Continue without a local model', 'Continue without configuring a model')
 ONBOARDING_STEPS = ('Continue', 'Get started')
+POST_ONBOARDING_SHELL_BUTTONS = ('Settings', 'All projects', 'Open a folder…')
 
 
 def dismiss_first_run_gate(ui) -> list[str]:
@@ -110,6 +111,19 @@ def dismiss_first_run_gate(ui) -> list[str]:
     return actions
 
 
+def wait_for_post_onboarding_shell(ui) -> str:
+    """Confirm the workspace shell settled after dismissing first-run onboarding."""
+    last_error: CaseUnavailable | None = None
+    for label in POST_ONBOARDING_SHELL_BUTTONS:
+        try:
+            ui.find(ui.api.ROLE_PUSH_BUTTON, label)
+            return label
+        except CaseUnavailable as error:
+            last_error = error
+    assert last_error is not None
+    raise last_error
+
+
 def edit_and_find(app, path: Path) -> tuple[dict, dict]:
     observations, streams = {'interactive': interactive_window(app)}, {}
     try:
@@ -119,7 +133,7 @@ def edit_and_find(app, path: Path) -> tuple[dict, dict]:
             observations['normal_optional_setup_skip'] = skipped
             observations['normal_onboarding_actions'] = actions
             if skipped:
-                ui.find(ui.api.ROLE_PUSH_BUTTON, 'Open a folder…')
+                observations['normal_post_onboarding_shell'] = wait_for_post_onboarding_shell(ui)
             opened = run(app.binding, 'pw', ['open', str(path.parent)], timeout=30)
             observations['project_open'] = {key: value for key, value in opened.items() if key not in {'stdout', 'stderr'}}
             streams = {'project-open-' + name: opened[name][:512 << 10] for name in ('stdout', 'stderr')}
