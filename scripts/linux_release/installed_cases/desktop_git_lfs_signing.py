@@ -29,12 +29,14 @@ SSH_KEYGEN_BIN = "/usr/bin/ssh-keygen"
 SIGNER_IDENTITY = "pw-release-test@paintedwolf.local"
 
 _GIT_REL_CANDIDATES = (
+    "engine-root/gitengine/bin/git",
     "gitengine/bin/git",
     "libexec/gitengine/bin/git",
     "bin/gitengine/bin/git",
     "bin/git",
 )
 _GIT_LFS_REL_CANDIDATES = (
+    "engine-root/gitengine/bin/git-lfs",
     "gitengine/bin/git-lfs",
     "libexec/gitengine/bin/git-lfs",
     "bin/gitengine/bin/git-lfs",
