@@ -1,27 +1,32 @@
 # Pinned Git toolchain that ./task gitengine:fetch downloads and verifies.
-git_version: "2.53.0"
-lfs_version: "3.7.1"
+git_version: "2.56.1"
+lfs_version: "3.8.1"
 platforms:
   darwin-arm64:
     # The archive name uses git_version and build.
-    url: "https://github.com/desktop/dugite-native/releases/download/v2.53.0-3/dugite-native-v{git_version}-{build}-macOS-arm64.tar.gz"
-    build: "f49d009"
-    reported_version: "2.53.0"
-    sha256: "e561cfc80c755e6f3e938653e81efcd025c9827a5b76dd42778b1159b3fab437"
+    url: "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v{git_version}-{build}-macOS-arm64.tar.gz"
+    build: "238326e"
+    reported_version: "2.56.1"
+    sha256: "a882ec6882416b57d212a22bac845ae27944f96cf73453a864f6a12c17863a79"
   # Linux uses the portable paintedwolf-git build: curl, OpenSSL and zlib are
   # linked statically and no CA bundle ships (gitexec selects the host's).
+  # Bridge overrides keep Linux on v2.53.0+paintedwolf.1 until paintedwolf-git#3 publishes v2.56.1+paintedwolf.1.
   linux-amd64:
+    git_version: "2.53.0"
+    lfs_version: "3.7.1"
     url: "https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v{git_version}+{build}/paintedwolf-git-{git_version}+{build}-linux-amd64.tar.gz"
     build: "paintedwolf.1"
     reported_version: "2.53.0"
     sha256: "58ce0d7b5bbbf869f9047442ddd6d76d279ee35eb95fe1e658c956f645cf05b3"
   linux-arm64:
+    git_version: "2.53.0"
+    lfs_version: "3.7.1"
     url: "https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v{git_version}+{build}/paintedwolf-git-{git_version}+{build}-linux-arm64.tar.gz"
     build: "paintedwolf.1"
     reported_version: "2.53.0"
     sha256: "c6afbebef764cee6f429ebf8902d465de40f12a7bcb40b95c6081a1f7221b6d6"
   windows-amd64:
-    url: "https://github.com/desktop/dugite-native/releases/download/v2.53.0-3/dugite-native-v{git_version}-{build}-windows-x64.tar.gz"
-    build: "f49d009"
-    reported_version: "2.53.0.windows.3"
-    sha256: "f843a87a693bfdabed83b8492bca59db6f64d1168c74d23e2c8dfb7388a97142"
+    url: "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v{git_version}-{build}-windows-x64.tar.gz"
+    build: "238326e"
+    reported_version: "2.56.1.windows.1"
+    sha256: "e9fa2c78952aa2c2154c26dbd4999f93269896e9fc902fa9fe840412d4ffdb04"
