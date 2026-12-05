@@ -269,8 +269,54 @@ class NetworkingProxyDriverTests(unittest.TestCase):
             sess.set("org.gnome.system.proxy", "mode", "'bad'")
 
     def test_verify_kde_kioslaverc_proxy_and_unknown_case(self):
-        with self.assertRaises(CaseUnavailable):
-            desktop_networking._verify_kde_kioslaverc_proxy("/usr/bin/pw")
+        captured_envs = []
+
+        def fake_pw_ok(_pw, url, env):
+            captured_envs.append(dict(env))
+            kio = Path(env["XDG_CONFIG_HOME"]) / "kioslaverc"
+            self.assertTrue(kio.is_file())
+            self.assertEqual(env["XDG_CURRENT_DESKTOP"], "KDE")
+            if "kde-direct.example" in url:
+                return {"exit_code": 0, "stdout": "direct", "stderr": ""}
+            return {"exit_code": 0, "stdout": "http://127.0.0.1:41234", "stderr": ""}
+
+        # 1. Happy path: KDE proxied + KDE exempt both verified
+        with (
+            mock.patch.object(desktop_networking, "_bind_ephemeral_loopback_port", return_value=(mock.MagicMock(), 41234)),
+            mock.patch.object(desktop_networking, "_run_pw_system_proxy", side_effect=fake_pw_ok),
+        ):
+            res = desktop_networking._verify_kde_kioslaverc_proxy("/opt/painted-wolf-code/bin/pw")
+        self.assertTrue(res["passed"])
+        self.assertTrue(res["proxied_ok"])
+        self.assertTrue(res["exempt_ok"])
+        self.assertEqual(len(captured_envs), 2)
+
+        # 2. Broken-app negative control: KDE proxy ignored (returns direct for target) -> passed=False
+        with (
+            mock.patch.object(desktop_networking, "_bind_ephemeral_loopback_port", return_value=(mock.MagicMock(), 41234)),
+            mock.patch.object(
+                desktop_networking,
+                "_run_pw_system_proxy",
+                return_value={"exit_code": 0, "stdout": "direct", "stderr": ""},
+            ),
+        ):
+            res_ignored = desktop_networking._verify_kde_kioslaverc_proxy("/opt/painted-wolf-code/bin/pw")
+        self.assertFalse(res_ignored["passed"])
+        self.assertFalse(res_ignored["proxied_ok"])
+
+        # 3. Broken-app negative control: KDE exempt host still proxied -> passed=False
+        with (
+            mock.patch.object(desktop_networking, "_bind_ephemeral_loopback_port", return_value=(mock.MagicMock(), 41234)),
+            mock.patch.object(
+                desktop_networking,
+                "_run_pw_system_proxy",
+                return_value={"exit_code": 0, "stdout": "http://127.0.0.1:41234", "stderr": ""},
+            ),
+        ):
+            res_leaked = desktop_networking._verify_kde_kioslaverc_proxy("/opt/painted-wolf-code/bin/pw")
+        self.assertFalse(res_leaked["passed"])
+        self.assertFalse(res_leaked["exempt_ok"])
+
         with tempfile.TemporaryDirectory() as tmp:
             out = desktop_networking.execute_networking_case(BINDING, "networking", "unknown-case", Path(tmp))
         self.assertEqual(out["status"], "unverified")

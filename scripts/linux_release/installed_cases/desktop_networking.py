@@ -159,8 +159,51 @@ class _IsolatedGSettingsSession:
 
 
 def _verify_kde_kioslaverc_proxy(pw_bin: str) -> dict:
-    """Hook for KDE kioslaverc proxy verification on Plasma/KDE-capable hosts."""
-    raise CaseUnavailable("kde-kioslaverc-proxy-fixture-not-configured-in-session")
+    """Exercise installed `pw diagnostics system-proxy` against an isolated KDE `kioslaverc`."""
+    sock, port = _bind_ephemeral_loopback_port()
+    try:
+        with tempfile.TemporaryDirectory(prefix="pw-net-kioslaverc-") as tmp:
+            base = Path(tmp)
+            home = base / "home"
+            xdg_config = base / "config"
+            xdg_dirs = base / "etc"
+            home.mkdir(mode=0o700)
+            xdg_config.mkdir(mode=0o700)
+            xdg_dirs.mkdir(mode=0o700)
+            kioslaverc = xdg_config / "kioslaverc"
+            kioslaverc.write_text(
+                "[Proxy Settings]\n"
+                "ProxyType=1\n"
+                f"httpProxy=127.0.0.1:{port}\n"
+                f"httpsProxy=127.0.0.1:{port}\n"
+                "NoProxyFor=localhost,127.0.0.1,kde-direct.example\n",
+                encoding="utf-8",
+            )
+            os.chmod(kioslaverc, 0o600)
+            env = _clean_proxy_env()
+            env.update({
+                "HOME": str(home),
+                "PATH": "/usr/bin:/bin",
+                "LC_ALL": "C",
+                "XDG_CURRENT_DESKTOP": "KDE",
+                "XDG_CONFIG_HOME": str(xdg_config),
+                "XDG_CONFIG_DIRS": str(xdg_dirs),
+            })
+            proxied = _run_pw_system_proxy(pw_bin, "https://kde-target.example/", env)
+            exempt = _run_pw_system_proxy(pw_bin, "https://kde-direct.example/", env)
+            expected = f"http://127.0.0.1:{port}"
+            proxied_ok = proxied["exit_code"] == 0 and proxied["stdout"] == expected
+            exempt_ok = exempt["exit_code"] == 0 and exempt["stdout"] == "direct"
+            return {
+                "passed": proxied_ok and exempt_ok,
+                "expected_proxy": expected,
+                "kde_proxied": proxied,
+                "kde_exempt": exempt,
+                "proxied_ok": proxied_ok,
+                "exempt_ok": exempt_ok,
+            }
+    finally:
+        sock.close()
 
 
 def _run_authentication_and_no_proxy(pw_bin: str, obs: dict) -> None:
