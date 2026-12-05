@@ -67,6 +67,7 @@ export function createShellWorkspacePresentation({ shell, appStore, projects, re
   const workspaceVeilKey = (): string | null => {
     if (nav() === "settings") return null;
     const projectId = shell.state.activeProjectId;
+    if (projectId && shell.state.launch?.bound?.projectId === projectId) return null;
     if (projectId) return `project:${projectId}`;
     const opening = shell.state.opening;
     return opening ? `opening:${opening.token}` : null;

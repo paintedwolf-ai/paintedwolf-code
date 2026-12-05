@@ -14,7 +14,7 @@ import {
 import type { AppStore } from "../../store/app-state-model.ts";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import type { Preparation } from "../../ui/presentation.ts";
-import { parseChatSessionKey, type ResidentPresence, type ResidentStack } from "../../ui/resident-surfaces.ts";
+import { parseChatSessionKey, parseLaunchSurfaceKey, type ResidentPresence, type ResidentStack } from "../../ui/resident-surfaces.ts";
 import type { TabId } from "../chatview/tabs.ts";
 import type { StageEdgePanes } from "../nav/StageEdgeControls.tsx";
 import { StageTabRail } from "../nav/StageTabRail.tsx";
@@ -153,6 +153,7 @@ export function ShellChatColumn(props: {
   /** Keeps the active chat painted while its replacement prepares. */
   stageOpening: boolean;
   preparation: (projectId: string) => Preparation;
+  launch: (launchId: string) => JSX.Element;
   children: (chat: ActiveChat, presence: () => ResidentPresence) => JSX.Element;
 }) {
   return (
@@ -161,6 +162,19 @@ export function ShellChatColumn(props: {
       <div class="den-resident-host">
         <For each={props.stack.keys()}>
           {(key) => {
+            const launchId = parseLaunchSurfaceKey(key);
+            if (launchId) {
+              return (
+                <ResidentSurface
+                  surfaceKey={key}
+                  presence={props.stack.presence(key)}
+                  onReady={props.stack.markReady}
+                  onWithdrawn={props.stack.withdraw}
+                >
+                  {props.launch(launchId)}
+                </ResidentSurface>
+              );
+            }
             const chat = parseChatSessionKey(key);
             if (!chat) return null;
             return (

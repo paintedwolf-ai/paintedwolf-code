@@ -23,7 +23,11 @@ export type WorkspaceOpening = {
 };
 
 /** A submitted Home idea shown as its chat before the host names one. */
-type LaunchForeground = { launchId: string };
+type LaunchForeground = {
+  launchId: string;
+  /** The chat the host bound, kept until that chat replaces the launch on screen. */
+  bound?: { projectId: string; sessionId: string };
+};
 
 export type ShellStoreState = {
   connection: SidecarConnectionStatus;
@@ -100,13 +104,13 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
         setState({
           activeProjectId: opts.projectId,
           foreground: null,
-          launch: null,
+          launch: current.launch?.bound?.projectId === opts.projectId ? current.launch : null,
           opening: null,
         });
       } else {
         setState({
           activeProjectId: opts.projectId,
-          launch: null,
+          launch: current.launch?.bound?.projectId === opts.projectId ? current.launch : null,
           opening: null,
         });
       }
@@ -139,6 +143,16 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
         opening: null,
       });
     },
+    /** Names the chat a foreground launch hands off to. */
+    bindLaunch(launchId: string, bound: { projectId: string; sessionId: string }) {
+      if (current.launch?.launchId !== launchId) return;
+      setState({ launch: { launchId, bound } });
+    },
+    /** Releases a launch once its bound chat is on screen. */
+    settleLaunch(launchId: string) {
+      if (current.launch?.launchId !== launchId || !current.launch.bound) return;
+      setState({ launch: null });
+    },
     /** Leaves a launch for Home unless navigation already moved elsewhere. */
     closeLaunch(launchId: string) {
       if (current.launch?.launchId !== launchId) return;
@@ -156,7 +170,7 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
           sessionId: opts.sessionId,
           ...(opts.initialPrompt ? { initialPrompt: true } : {}),
         },
-        launch: null,
+        launch: current.launch?.bound?.sessionId === opts.sessionId ? current.launch : null,
         opening: null,
       });
       persistLastActiveProject(opts.projectId);

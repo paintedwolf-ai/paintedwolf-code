@@ -19,6 +19,8 @@ import { type ShellScope, type ShellProps } from "./shell-scope.ts";
 import { createShellChatActions } from "./shell-chat-actions.ts";
 import { createShellPeerWindows } from "./shell-peer-windows.ts";
 import { createShellContributions } from "./shell-contributions.ts";
+import { LaunchConversation } from "../home/LaunchConversation.tsx";
+import { chatSessionKey } from "../../ui/resident-surfaces.ts";
 import { createHomeLaunchController } from "./home-launch-controller.ts";
 import { createSessionNavigation } from "./session-navigation.ts";
 import { createProjectLifecycle, createWorkspaceProjectRemoval } from "./project-lifecycle.ts";
@@ -274,11 +276,12 @@ export function Shell(props: ShellProps) {
 
   const stageColumn = createMemo(() => {
     const projectId = props.shell.state.activeProjectId;
-    const splitMode = projectId != null && stagePlacementMode() === "split";
+    const launching = launchSurface() != null;
+    const splitMode = (projectId != null || launching) && stagePlacementMode() === "split";
     return resolveStageColumn({
       navStage: placeableStageId(),
       foregroundIsChat: nav() === "projects",
-      hasChat: chatPresence().present,
+      hasChat: chatPresence().present || launching,
       companion: splitMode
         ? resolveSplitCompanion(companionPref(), stageAvailable)
         : null,
@@ -295,7 +298,7 @@ export function Shell(props: ShellProps) {
   const stageEntryActive = (id: ContextNavItemId) =>
     stageColumnStageId() === id;
 
-  const { chatStack, stageStack, presentedChatCurrent, stageHandoff, stageOpeningOverChat,
+  const { chatStack, stageStack, presentedChatCurrent, launchPresented, stageHandoff, stageOpeningOverChat,
     presentedSplitLive, showStageColumn,
     presentedStageColumn, markStageSurfaceReady, stageColDual, chatColDual } = createShellResidency({
     ...scope, showHome, launchSurface, placeableStageId, stageColumn, showChatTabRail, presentedChat,
@@ -307,6 +310,15 @@ export function Shell(props: ShellProps) {
 
   createEffect(() => props.shell.state.activeProjectId, (projectId) => {
     untrack(() => setSplitProjectId(projectId));
+  });
+  // The launch leaves once its bound chat is the one on screen.
+  createEffect(() => {
+    const launch = props.shell.state.launch;
+    if (!launch?.bound) return null;
+    const key = chatSessionKey(launch.bound.projectId, launch.bound.sessionId);
+    return chatStack.presence(key) === "active" && chatStack.displayed() === key ? launch.launchId : null;
+  }, (launchId) => {
+    if (launchId) untrack(() => props.shell.settleLaunch(launchId));
   });
 
   const publishedChatWidthPx = () => effectiveChatWidthPx(splitHostWidthPx());
@@ -549,7 +561,7 @@ export function Shell(props: ShellProps) {
         splitLive={presentedSplitLive()}
         stageColumnOccupied={showStageColumn()}
         chatColumnOccupied={
-          presentedChatCurrent() != null || chatStack.pending() != null
+          presentedChatCurrent() != null || chatStack.pending() != null || launchPresented()
         }
         stageOnLeft={stageIsLeading()}
         conversationHidden={conversationHidden()}
@@ -625,6 +637,9 @@ export function Shell(props: ShellProps) {
             sourceBack={!showStageColumn() ? sourceBack() : null}
             stageOpening={stageOpeningOverChat()}
             preparation={workspacePreparation}
+            launch={(launchId) => (
+              <LaunchConversation launchId={launchId} controller={homeLaunch} onOpenProviders={openProvidersSettings} />
+            )}
           >
             {(chat, presence) => (
               <ChatWorkspace

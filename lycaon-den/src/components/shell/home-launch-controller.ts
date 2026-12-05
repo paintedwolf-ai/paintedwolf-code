@@ -76,6 +76,7 @@ export function createHomeLaunchController(options: Options) {
       }
       // Completion never takes focus from where the person went meanwhile.
       if (!showing) return;
+      options.shell.bindLaunch(launchId, chat);
       void options.resumeSession({ ...chat, title: DEFAULT_SESSION_TITLE });
     },
   });

@@ -37,8 +37,6 @@ export function createShellResidency({ activeProjectId, nav, showHome, launchSur
       return projectConfigSurfaceKey(projectId);
     }
     if (nav() === "chats" && projectId) return chatsSurfaceKey(projectId);
-    const launch = launchSurface();
-    if (launch) return launch;
     if (showHome()) return SURFACE_HOME;
     return null;
   };
@@ -71,12 +69,16 @@ export function createShellResidency({ activeProjectId, nav, showHome, launchSur
   );
   const chatSurfaceKey = () => {
     const chat = chatActive();
-    return chat ? chatSessionKey(chat.projectId, chat.sessionId) : null;
+    return chat ? chatSessionKey(chat.projectId, chat.sessionId) : launchSurface();
   };
   const chatStack = useResidentStack(chatSurfaceKey, {
     retain: (key) =>
-      retainChatSurface(key, activeProjectId()),
+      key === launchSurface() || retainChatSurface(key, activeProjectId()),
   });
+  const launchPresented = () => {
+    const launch = launchSurface();
+    return launch != null && chatStack.keys().includes(launch);
+  };
   const presentedChatCurrent = () => {
     if (!workspaceMounted()) return null;
     const chat = chatActive();
@@ -99,9 +101,10 @@ export function createShellResidency({ activeProjectId, nav, showHome, launchSur
       ? stageHandoff()
       : null;
   const presentedSplitLive = () => presentedStageColumn().splitLive;
-  const showNonChatStage = () => !showChatTabRail();
+  const showNonChatStage = () => !showChatTabRail() && launchSurface() == null;
   const showStageColumn = () =>
-    presentedStageHandoff() != null || showNonChatStage();
+    presentedStageHandoff() != null || showNonChatStage() ||
+    (launchSurface() != null && presentedSplitLive());
   const stageSurfaceActiveKey = (): string | null => {
     const projectId = activeProjectId();
     const stage = presentedStageHandoff();
@@ -111,18 +114,17 @@ export function createShellResidency({ activeProjectId, nav, showHome, launchSur
       return projectConfigSurfaceKey(projectId);
     }
     if (nav() === "chats" && projectId) return chatsSurfaceKey(projectId);
-    const launch = launchSurface();
-    if (launch) return launch;
+    if (launchSurface() && stageColumnStageId()) return stageSurfaceKey(projectId, stageColumnStageId()!);
     if (showHome()) return SURFACE_HOME;
     return null;
   };
   const stageStack = useResidentStack(stageSurfaceActiveKey, {
     retain: (key) =>
-      retainStageSurface(key, activeProjectId(), launchSurface()),
+      retainStageSurface(key, activeProjectId()),
   });
   const presentedStageColumn = useStageLayoutPresentation({
     projectId: () => activeProjectId(),
-    mounted: workspaceMounted,
+    mounted: () => workspaceMounted() || launchSurface() != null,
     column: stageColumn,
     requestedSurface: stageSurfaceActiveKey,
     displayedSurface: stageStack.displayed,
@@ -142,7 +144,7 @@ export function createShellResidency({ activeProjectId, nav, showHome, launchSur
   const chatColDual = () => chatStack.pending() != null;
 
   return {
-    chatStack, stageStack, presentedChatCurrent, stageHandoff, stageOpeningOverChat,
+    chatStack, stageStack, presentedChatCurrent, launchPresented, stageHandoff, stageOpeningOverChat,
     presentedSplitLive, showStageColumn,
     presentedStageColumn, markStageSurfaceReady, stageColDual, chatColDual
   };
