@@ -87,25 +87,31 @@ webE2e("An outside text edit opens the recorded file from chat", async ({ page, 
       const driver = manualHarnessTools(request, sessionId);
       await driver.loadTools("command");
       const quoted = "'" + destination.replaceAll("'", "'\\''") + "'";
+      const readCall = await driver.invoke("command", { command: `cat ${quoted}` });
+      const checkpoints = `/v1/sessions/${sessionId}/checkpoints`;
+      const settleOutsideCommand = async (callId: string) => {
+        const approved = new Set<string>();
+        await expect.poll(async () => {
+          const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
+          if (transcript.messages.some((message) => message.tool_result?.tool_call_id === callId)) return true;
+          const response = await apiJson<CheckpointListResponse>(request, "GET", `${checkpoints}?kind=tool_approval`);
+          for (const approval of response.checkpoints) {
+            const optionId = approval.tool_approval?.plan?.recommended_option_id;
+            if (approval.status !== "pending" || approved.has(approval.id) || approval.tool_approval?.tool_call_id !== callId || !optionId) continue;
+            await apiJson(request, "POST", `${checkpoints}/${approval.id}`, {
+              kind: "tool_approval", action: "approve", option_id: optionId,
+            });
+            approved.add(approval.id);
+          }
+          return false;
+        }, { timeout: 30_000 }).toBe(true);
+        await driver.completed(callId);
+      };
+      await settleOutsideCommand(readCall);
       const call = await driver.invoke("command", {
         command: `edit --path ${quoted} --old-string 'Original report' --new-string 'Updated report'`,
       });
-      const checkpoints = `/v1/sessions/${sessionId}/checkpoints`;
-      let approval: CheckpointListResponse["checkpoints"][number] | undefined;
-      await expect.poll(async () => {
-        const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
-        if (transcript.messages.some((message) => message.tool_result?.tool_call_id === call)) return true;
-        const response = await apiJson<CheckpointListResponse>(request, "GET", `${checkpoints}?kind=tool_approval`);
-        approval = response.checkpoints.find((item) =>
-          item.tool_approval?.plan?.reasons.includes("outside_roots_write"));
-        return Boolean(approval?.tool_approval?.plan?.recommended_option_id);
-      }, { timeout: 30_000 }).toBe(true);
-      if (approval) {
-        await apiJson(request, "POST", `${checkpoints}/${approval.id}`, {
-          kind: "tool_approval", action: "approve", option_id: approval.tool_approval?.plan?.recommended_option_id,
-        });
-      }
-      await driver.completed(call);
+      await settleOutsideCommand(call);
       expect(readFileSync(destination, "utf8")).toBe("Updated report\n");
       const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
       const message = transcript.messages.find((entry) => entry.tool_result?.tool_call_id === call);

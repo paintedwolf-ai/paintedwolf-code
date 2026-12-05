@@ -12,7 +12,7 @@ vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient:
   projectEventsAreSubscribed: () => true, subscribeProjectEvents: vi.fn(), waitForProjectEvents: vi.fn(async () => true) }));
 vi.mock("../../chat/session/session-lifecycle.ts", async (original) => ({ ...(await original<typeof import("../../chat/session/session-lifecycle.ts")>()), resumeChatSession: seams.hydrate }));
 
-function mountNavigation() {
+function mountNavigation(navView: "projects" | "configuration" = "projects") {
   const shell = createShellStore("connected"); const appStore = createAppStore();
   shell.commitStageScope({ projectId: "project", sessionId: "session" });
   appStore.actions.setCurrentSession({ id: "session", project_id: "project", status: "idle", title: "Original" } as never);
@@ -30,7 +30,7 @@ function mountNavigation() {
     return createSessionNavigation({ shell, appStore, recents: recents as never, projectSessions: projectSessions as never,
       projects: { state: { projects: [] }, byId: () => ({ roots: [] }) } as never,
       activeChat: () => shell.state.foreground ? { projectId: shell.state.foreground.projectId, sessionId: shell.state.foreground.sessionId } : null,
-      nav: () => "projects", conversationInLayout: () => false, ...calls });
+      nav: () => navView, conversationInLayout: () => false, ...calls });
   });
   flush();
   return { shell, appStore, recents, projectSessions, setRows, calls, navigation };
@@ -82,6 +82,14 @@ describe("shell session navigation", () => {
     navigation.abandonWorkspaceOpening(token + 1); expect(shell.state.opening?.token).toBe(token);
     navigation.abandonWorkspaceOpening(token); expect(shell.state.opening).toBeNull();
     expect(calls.showProjects).toHaveBeenCalled();
+  });
+
+  it("reuses an empty session when New chat leaves configuration", async () => {
+    const { navigation, shell, calls } = mountNavigation("configuration");
+    await navigation.startNewChat("project");
+    expect(calls.showProjects).toHaveBeenCalledOnce();
+    expect(calls.focusComposer).toHaveBeenCalledOnce();
+    expect(shell.state.foreground?.sessionId).toBe("session");
   });
 
   it("archiving the last chat in a project clears currentSession and removes it from the sidebar", async () => {

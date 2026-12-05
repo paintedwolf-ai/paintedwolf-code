@@ -378,7 +378,10 @@ export function createSessionNavigation(options: Pick<ShellScope,
     options.closeSearch();
     void options.revealConversation();
     if (!options.conversationInLayout()) options.showProjects();
-    if (onFreshSession() && options.activeChat()?.projectId === projectId) {
+    const hasFreshChat =
+      options.activeChat()?.projectId === projectId &&
+      !hasDenTranscriptMessages(options.appStore.state.messages);
+    if (hasFreshChat) {
       options.focusComposer();
       return;
     }
