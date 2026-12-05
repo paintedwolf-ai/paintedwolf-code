@@ -6,10 +6,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/tools"
 )
+
+// loopbackPolicy converts the invocation's loopback grant into a browser fetch policy.
+func loopbackPolicy(tctx tools.ToolContext) browser.LoopbackPolicy {
+	return browser.NewLoopbackPolicy(tctx.Local.LoopbackConnectGranted, tctx.Local.LoopbackConnectPorts)
+}
 
 // requireLoopbackAuthority checks that loopback connect is granted for URL-mode targets.
 func requireLoopbackAuthority(rawURL string, tctx tools.ToolContext) error {
@@ -37,7 +42,7 @@ func loopbackTargetPort(rawURL string) (uint16, bool) {
 	if err != nil || target.Host == "" {
 		return 0, false
 	}
-	if !egress.SyntacticLoopback(target.Hostname()) {
+	if !browser.IsLocalTargetHost(target.Hostname()) {
 		return 0, false
 	}
 	port := uint16(80)

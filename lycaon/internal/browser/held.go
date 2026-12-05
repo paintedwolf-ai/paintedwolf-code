@@ -18,6 +18,7 @@ import (
 type HeldPage struct {
 	Page         *rod.Page
 	Mount        *CaptureFetch
+	proxy        *loopbackProxy
 	Evidence     *pageEvidence
 	drive        *pageDrive
 	Origin       string
@@ -40,6 +41,7 @@ type OpenOpts struct {
 	Wait         string
 	Routes       []RouteRule
 	CaptureScope captureprojection.Scope
+	Loopback     LoopbackPolicy
 }
 
 // SnapshotOpts configures one settled screenshot of a held page.
@@ -88,16 +90,28 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 	if err != nil {
 		return nil, err
 	}
-	page, err := pool.NewPage(ctx, width, height)
+	var proxy *loopbackProxy
+	proxyAddr := ""
+	if opts.Loopback.Enforced {
+		var perr error
+		proxy, perr = startLoopbackProxy(opts.Loopback)
+		if perr != nil {
+			return nil, browserengine.Reject("CAPTURE_SERVE_FAILED", map[string]any{"reason": "loopback_proxy", "detail": perr.Error()})
+		}
+		proxyAddr = proxy.Addr()
+	}
+	page, err := pool.newPageWithProxy(ctx, width, height, proxyAddr)
 	if err != nil {
+		_ = proxy.Close()
 		return nil, err
 	}
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
-	mount, merr := AttachCaptureFetch(ctx, page, target.RootDir, drive.routes, evidence)
+	mount, merr := AttachCaptureFetch(ctx, page, target.RootDir, drive.routes, evidence, opts.Loopback)
 	if merr != nil {
 		_ = closePage(ctx, page)
+		_ = proxy.Close()
 		return nil, merr
 	}
 	ctx, cancel := pageOperationContext(ctx, page, RasterizeTimeout)
@@ -106,6 +120,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 	if err := navigateInject(ctx, op, target.URL, target.Origin); err != nil {
 		_ = mount.Close(ctx)
 		_ = closePage(ctx, page)
+		_ = proxy.Close()
 		return nil, err
 	}
 	waitMode := strings.TrimSpace(opts.Wait)
@@ -117,14 +132,36 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 	if err := op.GetContext().Err(); err != nil {
 		_ = mount.Close(ctx)
 		_ = closePage(ctx, page)
+		_ = proxy.Close()
 		return nil, err
 	}
 	return &HeldPage{
-		Page: page, Mount: mount, Evidence: evidence, drive: drive,
+		Page: page, Mount: mount, proxy: proxy, Evidence: evidence, drive: drive,
 		Origin: target.Origin, TargetURL: target.URL, RootDir: target.RootDir,
 		Width: width, Height: height, WaitIdle: idle,
 		Projector: projector, CaptureScope: opts.CaptureScope,
 	}, nil
+}
+
+// SetLoopbackPolicy updates the loopback port policy enforced on this held page.
+func (h *HeldPage) SetLoopbackPolicy(policy LoopbackPolicy) {
+	if h == nil {
+		return
+	}
+	if h.Mount != nil {
+		h.Mount.SetLoopbackPolicy(policy)
+	}
+	if h.proxy != nil {
+		h.proxy.SetPolicy(policy)
+	}
+}
+
+// LoopbackPolicy returns the currently active loopback port policy on this held page.
+func (h *HeldPage) LoopbackPolicy() LoopbackPolicy {
+	if h == nil || h.Mount == nil {
+		return LoopbackPolicy{}
+	}
+	return h.Mount.LoopbackPolicy()
 }
 
 // Reload re-navigates the held page with a new route table, re-injecting its driver.
@@ -174,7 +211,7 @@ type ActReport struct {
 
 // Act runs a bounded action script on the held page, settling after each step.
 func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction func(CaptureAction, json.RawMessage)) (ActReport, error) {
-	if h == nil || h.Page == nil {
+	if h == nil || h.Page == nil || h.Page.GetContext() == nil {
 		return ActReport{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
 	}
 	if err := validateActions(actions); err != nil {
@@ -202,7 +239,7 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 
 // Snapshot returns the universal {state, snapshot, log, artifact} without closing the page.
 func (h *HeldPage) Snapshot(ctx context.Context, opts SnapshotOpts) (CaptureResult, error) {
-	if h == nil || h.Page == nil {
+	if h == nil || h.Page == nil || h.Page.GetContext() == nil {
 		return CaptureResult{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
 	}
 	ctx, cancel := pageOperationContext(ctx, h.Page, RasterizeTimeout)
@@ -262,8 +299,8 @@ func (h *HeldPage) Close(ctx context.Context) error {
 	if h == nil {
 		return nil
 	}
-	// Report teardown failures from both resources.
-	var mountErr, pageErr error
+	// Report teardown failures from all resources.
+	var mountErr, pageErr, proxyErr error
 	if h.Mount != nil {
 		mountErr = h.Mount.Close(ctx)
 		h.Mount = nil
@@ -272,7 +309,11 @@ func (h *HeldPage) Close(ctx context.Context) error {
 		pageErr = closePage(ctx, h.Page)
 		h.Page = nil
 	}
-	return errors.Join(mountErr, pageErr)
+	if h.proxy != nil {
+		proxyErr = h.proxy.Close()
+		h.proxy = nil
+	}
+	return errors.Join(mountErr, pageErr, proxyErr)
 }
 
 // Capture opens, drives, snapshots, and closes one page.
@@ -292,6 +333,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait,
 		Routes: req.Routes, CaptureScope: req.CaptureScope,
+		Loopback: req.Loopback,
 	})
 	if err != nil {
 		return CaptureResult{}, err
