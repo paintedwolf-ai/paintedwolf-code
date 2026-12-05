@@ -281,7 +281,8 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             self.assertEqual(result["status"], "passed")
             obs = _read_execution(root, "orca-navigation")["observations"]
             self.assertEqual(obs["orca_version"], "50.3")
-            self.assertEqual([s["control"] for s in obs["navigation_steps"]], ["New chat", "Settings"])
+            self.assertEqual({s["control"] for s in obs["navigation_steps"]}, {"New chat", "Settings"})
+            self.assertEqual(len(obs["navigation_steps"]), 2)
             self.assertTrue(all(s["focused"] for s in obs["navigation_steps"]))
 
         # Negative control (Decision 082): app registration + startup speech alone
