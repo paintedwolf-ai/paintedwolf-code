@@ -12,7 +12,7 @@ vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient:
   projectEventsAreSubscribed: () => true, subscribeProjectEvents: vi.fn(), waitForProjectEvents: vi.fn(async () => true) }));
 vi.mock("../../chat/session/session-lifecycle.ts", async (original) => ({ ...(await original<typeof import("../../chat/session/session-lifecycle.ts")>()), resumeChatSession: seams.hydrate }));
 
-function mountNavigation(navView: "projects" | "configuration" = "projects") {
+function mountNavigation(navView: "projects" | "settings" = "projects") {
   const shell = createShellStore("connected"); const appStore = createAppStore();
   shell.commitStageScope({ projectId: "project", sessionId: "session" });
   appStore.actions.setCurrentSession({ id: "session", project_id: "project", status: "idle", title: "Original" } as never);
@@ -84,8 +84,8 @@ describe("shell session navigation", () => {
     expect(calls.showProjects).toHaveBeenCalled();
   });
 
-  it("reuses an empty session when New chat leaves configuration", async () => {
-    const { navigation, shell, calls } = mountNavigation("configuration");
+  it("reuses an empty session when New chat leaves Settings", async () => {
+    const { navigation, shell, calls } = mountNavigation("settings");
     await navigation.startNewChat("project");
     expect(calls.showProjects).toHaveBeenCalledOnce();
     expect(calls.focusComposer).toHaveBeenCalledOnce();
