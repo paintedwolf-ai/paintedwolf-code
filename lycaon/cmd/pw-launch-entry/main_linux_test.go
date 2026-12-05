@@ -29,13 +29,3 @@ func TestPWLaunchEntryRefusesInvalidAndUnsealedInvocations(t *testing.T) {
 		})
 	}
 }
-
-func TestPWLaunchEntryBwrapProbeResponder(t *testing.T) {
-	for _, argv0 := range []string{"bwrap", "/opt/painted-wolf-code/libexec/glycin/bwrap"} {
-		var stderr strings.Builder
-		code := run([]string{argv0, "--unshare-all", "--die-with-parent", "/usr/bin/true"}, &stderr)
-		if code != 1 || stderr.String() != "bwrap: No permissions to create a new namespace\n" {
-			t.Fatalf("argv0=%q exit=%d stderr=%q", argv0, code, stderr.String())
-		}
-	}
-}

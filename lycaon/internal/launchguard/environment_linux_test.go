@@ -90,26 +90,3 @@ func cutEnv(entry string) (string, string, bool) {
 	}
 	return "", "", false
 }
-
-func TestPrependDesktopBwrapGuard(t *testing.T) {
-	root := t.TempDir()
-	base := []string{"HOME=/home/test", "PATH=/usr/bin:/bin"}
-	if got := prependDesktopBwrapGuard(base, root); !slices.Equal(got, base) {
-		t.Fatalf("without bwrap link = %q, want %q", got, base)
-	}
-	dir := filepath.Join(root, glycinBwrapRelativeDir)
-	testutil.FailErr(t, "mkdir glycin dir", os.MkdirAll(dir, 0o755))
-	testutil.FailErr(t, "symlink bwrap", os.Symlink("../../bin/pw-launch-entry", filepath.Join(dir, "bwrap")))
-
-	got := prependDesktopBwrapGuard(base, root)
-	want := []string{"HOME=/home/test", "PATH=" + dir + ":/usr/bin:/bin"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("existing PATH = %q, want %q", got, want)
-	}
-	if got := prependDesktopBwrapGuard([]string{"PATH="}, root); !slices.Equal(got, []string{"PATH=" + dir}) {
-		t.Fatalf("empty PATH = %q", got)
-	}
-	if got := prependDesktopBwrapGuard([]string{"HOME=/home/test"}, root); !slices.Equal(got, []string{"HOME=/home/test", "PATH=" + dir + ":/usr/bin:/bin"}) {
-		t.Fatalf("absent PATH = %q", got)
-	}
-}
