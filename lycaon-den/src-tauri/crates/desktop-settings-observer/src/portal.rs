@@ -1,4 +1,4 @@
-//! The executable reads only fixed desktop preference keys; it accepts no requests.
+//! Default Settings observer mode: reads only fixed desktop preference keys and accepts no requests.
 #[path = "portal_decode.rs"]
 mod portal_decode;
 
