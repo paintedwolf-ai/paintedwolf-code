@@ -138,6 +138,7 @@ pub fn read(input: &mut impl BufRead, previous: u64) -> io::Result<Option<Frame>
     }
     Ok(Some(frame))
 }
+pub mod file_chooser;
 #[cfg(target_os = "linux")]
 pub mod process;
 
