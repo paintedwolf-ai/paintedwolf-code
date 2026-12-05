@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // The limit binds memory the worker uses, so a runaway parse fails rather than
@@ -60,18 +62,12 @@ func TestWorkerMemoryLimitPreservesInheritedSoftLimit(t *testing.T) {
 	}
 
 	var inherited unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_DATA, &inherited); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read inherited worker limit", unix.Getrlimit(unix.RLIMIT_DATA, &inherited))
 	inherited.Cur = min(inherited.Cur, effectiveWorkerDataLimit(currentProcessDataBytes(), 32<<20))
-	if err := unix.Setrlimit(unix.RLIMIT_DATA, &inherited); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "set inherited worker limit", unix.Setrlimit(unix.RLIMIT_DATA, &inherited))
 	applyWorkerMemoryLimit(512 << 20)
 	var applied unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_DATA, &applied); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read applied worker limit", unix.Getrlimit(unix.RLIMIT_DATA, &applied))
 	if applied.Cur != inherited.Cur || applied.Max != inherited.Cur {
 		t.Fatalf("worker limit = %+v, want both limits at %d", applied, inherited.Cur)
 	}
