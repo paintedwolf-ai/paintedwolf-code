@@ -9,7 +9,3 @@ steps:
       agent_type: "{{ paintedwolf.agent_type }}"
       scope.mode: "write"
     say: "For file edits or host mutations, {% if load %}call {{ load }}, then {% endif %}pass `scope.mode: write` on {{ call }}. Optional paths may guide focus."
-  - tool: "instruct_worker"
-    args:
-      scope.mode: "write"
-    say: "When switching an existing worker to a mutation-capable profile, {% if load %}call {{ load }}, then {% endif %}pass `scope.mode: write` on {{ call }}."
