@@ -539,3 +539,111 @@ class AdmissionTests(unittest.TestCase):
 
             self.assertIn('ID/GO-2026-0001', fetched)
             self.assertEqual(json.loads(kept.read_text()), unchanged)
+
+    def test_vendor_vulndb_persistent_fetch_and_error_paths(self):
+        import gzip
+        import http.client
+        import importlib.util
+        import io
+        import urllib.error
+        import urllib.parse
+
+        spec = importlib.util.spec_from_file_location('vulndb', Path(__file__).resolve().parents[2] / 'vendor-vulndb.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        class FakeResponse:
+            def __init__(self, status: int, body: bytes = b'', headers: dict[str, str] | None = None, reason: str = 'OK'):
+                self.status = status
+                self._body = body
+                self.headers = headers or {}
+                self.reason = reason
+
+            def read(self) -> bytes:
+                return self._body
+
+            def getheader(self, name: str, default: str | None = None) -> str | None:
+                return self.headers.get(name, default)
+
+        class FakeConn:
+            def __init__(self, script: list[object], fail_close: bool = False):
+                self._script = script
+                self._fail_close = fail_close
+                self.requests: list[tuple[str, str]] = []
+                self.closed = False
+
+            def request(self, method: str, path: str, headers: dict[str, str] | None = None) -> None:
+                self.requests.append((method, path))
+
+            def getresponse(self) -> FakeResponse:
+                item = self._script.pop(0)
+                if isinstance(item, Exception):
+                    raise item
+                return item
+
+            def close(self) -> None:
+                self.closed = True
+                if self._fail_close:
+                    raise OSError('already closed')
+
+        try:
+            # Connection caching by origin, scheme dispatch, and unsupported scheme error.
+            module._close_thread_connection()
+            with patch.object(http.client, 'HTTPSConnection', side_effect=lambda *a, **k: FakeConn([], fail_close=True)) as https_ctor, \
+                 patch.object(http.client, 'HTTPConnection', side_effect=lambda *a, **k: FakeConn([])) as http_ctor:
+                c1 = module._get_connection(urllib.parse.urlsplit('https://vuln.go.dev/a'))
+                c2 = module._get_connection(urllib.parse.urlsplit('https://vuln.go.dev/b'))
+                self.assertIs(c1, c2)
+                self.assertEqual(https_ctor.call_count, 1)
+                c3 = module._get_connection(urllib.parse.urlsplit('http://example.test/c'))
+                self.assertIsNot(c1, c3)
+                self.assertTrue(c1.closed)
+                self.assertEqual(http_ctor.call_count, 1)
+                with self.assertRaises(ValueError):
+                    module._get_connection(urllib.parse.urlsplit('ftp://example.test/d'))
+
+            # transient() classification for HTTP and transport errors.
+            self.assertTrue(module.transient(urllib.error.HTTPError('https://x', 429, 'rate', {}, None)))
+            self.assertTrue(module.transient(urllib.error.HTTPError('https://x', 503, 'down', {}, None)))
+            self.assertFalse(module.transient(urllib.error.HTTPError('https://x', 404, 'missing', {}, None)))
+            self.assertTrue(module.transient(OSError('reset')))
+
+            # fetch(): transient OSError + 503 retry, 200 gzip decode, 302 redirect, and non-transient 404 SystemExit.
+            payload = gzip.compress(b'{"ok":true}')
+            redirected_payload = gzip.compress(b'{"redirected":true}')
+            script: list[object] = [
+                OSError('connection reset'),
+                FakeResponse(503, b'', reason='Service Unavailable'),
+                FakeResponse(200, payload),
+                FakeResponse(302, b'', headers={'Location': 'https://mirror.example/item.json.gz'}, reason='Found'),
+                FakeResponse(404, b'', reason='Not Found'),
+            ]
+            created: list[FakeConn] = []
+
+            def make_conn(*_args, **_kwargs) -> FakeConn:
+                conn = FakeConn(script)
+                created.append(conn)
+                return conn
+
+            module._close_thread_connection()
+            with patch.object(http.client, 'HTTPSConnection', side_effect=make_conn), \
+                 patch.object(module.time, 'sleep') as sleep_mock, \
+                 patch.object(module.urllib.request, 'urlopen', return_value=io.BytesIO(redirected_payload)):
+                self.assertEqual(module.fetch('index/db'), b'{"ok":true}')
+                self.assertEqual(sleep_mock.call_count, 2)
+                self.assertEqual(len(created), 3)
+                self.assertEqual(module.fetch('index/redirect'), b'{"redirected":true}')
+                self.assertEqual(len(created), 3)  # reused keep-alive connection
+                with self.assertRaises(SystemExit):
+                    module.fetch('index/missing')
+
+            # cached_entry() empty modified and corrupt JSON handling.
+            with tempfile.TemporaryDirectory() as directory:
+                db = Path(directory)
+                (db / 'ID').mkdir()
+                (db / 'ID/GO-2026-BAD.json').write_text('{not-json', encoding='utf-8')
+                with patch.object(module, 'VENDOR', db):
+                    self.assertIsNone(module.cached_entry('GO-2026-BAD', ''))
+                    self.assertIsNone(module.cached_entry('GO-2026-BAD', '2026-12-01T00:00:00Z'))
+        finally:
+            module._close_thread_connection()
