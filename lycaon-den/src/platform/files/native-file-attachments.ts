@@ -1,0 +1,103 @@
+/** Native file-attachment picker for Linux Tauri (routes through desktop portal instead of in-process WebKitGTK <input type="file">). */
+
+import { isTauriRuntime, tauriPlatform } from "../runtime.ts";
+import { nativePathDialog, type NativePick } from "./native-path-dialog.ts";
+
+const DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
+
+type PickedFileBytes = {
+  name: string;
+  bytes: number[];
+};
+
+const EXT_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  svg: "image/svg+xml",
+  pdf: "application/pdf",
+  txt: "text/plain",
+  md: "text/markdown",
+  markdown: "text/markdown",
+  json: "application/json",
+  csv: "text/csv",
+  html: "text/html",
+  xml: "application/xml",
+  yaml: "application/yaml",
+  yml: "application/yaml",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+};
+
+function inferMimeFromFilename(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return "";
+  const ext = name.slice(dot + 1).toLowerCase();
+  return EXT_MIME[ext] ?? "";
+}
+
+/**
+ * On Linux Tauri (under `pw-launch`), WebKitGTK's in-process `<input type="file">`
+ * triggers `GtkFileChooserDialog` inside the protected mount namespace, where
+ * `glycin`/`bwrap` SVG icon loading aborts with SIGABRT. Route through the
+ * brokered `org.freedesktop.portal.FileChooser` (`pick_paths`/`pick_path`) instead.
+ */
+export function shouldUseNativeFileAttachmentPicker(): boolean {
+  return isTauriRuntime() && tauriPlatform() === "linux";
+}
+
+let multiPickInFlight = false;
+
+/**
+ * Opens the native file chooser and redeems each selected file's single-use
+ * read grant into a standard `File` object. Returns `null` on cancellation.
+ */
+export async function pickNativeAttachmentFiles(options: {
+  title: string;
+  multiple: boolean;
+  maxBytes?: number;
+}): Promise<File[] | null> {
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+  let picks: NativePick[];
+  if (options.multiple) {
+    if (multiPickInFlight) return null;
+    multiPickInFlight = true;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const raw = await invoke<NativePick[]>("pick_paths", {
+        options: { title: options.title, filter: null },
+      });
+      picks = Array.isArray(raw) ? raw.filter((p) => typeof p?.path === "string" && p.path.trim()) : [];
+    } finally {
+      multiPickInFlight = false;
+    }
+  } else {
+    const single = await nativePathDialog(options.title, { kind: "file" });
+    picks = single ? [single] : [];
+  }
+
+  if (picks.length === 0) return null;
+
+  const { invoke } = await import("@tauri-apps/api/core");
+  const files: File[] = [];
+  for (const pick of picks) {
+    if (!pick.grant) {
+      throw new Error("Selected file did not include a read grant");
+    }
+    const read = await invoke<PickedFileBytes>("read_picked_file", {
+      grant: pick.grant,
+      maxBytes,
+    });
+    const payload = Uint8Array.from(read.bytes);
+    files.push(
+      new File([payload], read.name, {
+        type: inferMimeFromFilename(read.name),
+      }),
+    );
+  }
+  return files;
+}

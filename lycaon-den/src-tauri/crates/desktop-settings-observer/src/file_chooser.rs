@@ -4,7 +4,8 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 
 pub const FILE_CHOOSER_FLAG: &str = "--file-chooser";
-pub const MAX_CHOOSER_FRAME: usize = 16 * 1024;
+pub const MAX_CHOOSER_FRAME: usize = 64 * 1024;
+pub const MAX_CHOOSER_PATHS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +22,8 @@ pub enum FileChooserTarget {
     Folder,
     File {
         filter: Option<FileChooserFilter>,
+        #[serde(default)]
+        multiple: bool,
     },
     Save {
         file_name: String,
@@ -51,6 +54,8 @@ pub struct FileChooserResponse {
     pub schema_version: u8,
     pub status: FileChooserStatus,
     pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
     pub detail: Option<String>,
 }
 
@@ -85,7 +90,7 @@ impl FileChooserRequest {
                 }
                 Ok(())
             }
-            FileChooserTarget::File { filter: Some(filter) } => {
+            FileChooserTarget::File { filter: Some(filter), .. } => {
                 if !bounded_text(&filter.name, 1024)
                     || filter.extensions.len() > 32
                     || filter.extensions.iter().any(|ext| {
@@ -103,7 +108,7 @@ impl FileChooserRequest {
                 }
                 Ok(())
             }
-            FileChooserTarget::File { filter: None } => Ok(()),
+            FileChooserTarget::File { filter: None, .. } => Ok(()),
         }
     }
 
@@ -119,7 +124,27 @@ impl FileChooserResponse {
             schema_version: 1,
             status: FileChooserStatus::Selected,
             path: Some(path),
+            paths: Vec::new(),
             detail: None,
+        }
+    }
+
+    pub fn selected_many(paths: Vec<String>) -> Self {
+        let first = paths.first().cloned();
+        Self {
+            schema_version: 1,
+            status: FileChooserStatus::Selected,
+            path: first,
+            paths,
+            detail: None,
+        }
+    }
+
+    pub fn selected_paths(&self) -> Vec<String> {
+        if !self.paths.is_empty() {
+            self.paths.clone()
+        } else {
+            self.path.iter().cloned().collect()
         }
     }
 
@@ -128,6 +153,7 @@ impl FileChooserResponse {
             schema_version: 1,
             status: FileChooserStatus::Cancelled,
             path: None,
+            paths: Vec::new(),
             detail: None,
         }
     }
@@ -140,6 +166,7 @@ impl FileChooserResponse {
             schema_version: 1,
             status,
             path: None,
+            paths: Vec::new(),
             detail: (!text.is_empty()).then_some(text),
         }
     }
@@ -151,12 +178,17 @@ impl FileChooserResponse {
                 "invalid file chooser response version",
             ));
         }
+        let valid_abs_path = |p: &str| !p.is_empty() && bounded_text(p, 4096) && Path::new(p).is_absolute();
         let path_ok = match (self.status, self.path.as_deref()) {
             (FileChooserStatus::Selected, Some(p)) => {
-                !p.is_empty() && bounded_text(p, 4096) && Path::new(p).is_absolute()
+                valid_abs_path(p)
+                    && (self.paths.is_empty()
+                        || (self.paths.len() <= MAX_CHOOSER_PATHS
+                            && self.paths.first().map(String::as_str) == Some(p)
+                            && self.paths.iter().all(|entry| valid_abs_path(entry))))
             }
             (FileChooserStatus::Selected, None) => false,
-            (_, None) => true,
+            (_, None) => self.paths.is_empty(),
             (_, Some(_)) => false,
         };
         let detail_ok = match (self.status, self.detail.as_deref()) {
@@ -248,10 +280,22 @@ mod tests {
                     name: "Bad".into(),
                     extensions: vec!["*.txt".into()],
                 }),
+                multiple: false,
+            },
+            ..req.clone()
+        };
+        assert!(bad_filter.validate().is_err());
+
+        let multi = FileChooserRequest {
+            target: FileChooserTarget::File {
+                filter: None,
+                multiple: true,
             },
             ..req
         };
-        assert!(bad_filter.validate().is_err());
+        let mut raw_multi = Vec::new();
+        multi.write(&mut raw_multi).unwrap();
+        assert_eq!(read_request(&mut Cursor::new(&raw_multi)).unwrap(), multi);
     }
 
     #[test]
@@ -260,6 +304,16 @@ mod tests {
         let mut raw = Vec::new();
         sel.write(&mut raw).unwrap();
         assert_eq!(read_response(&mut Cursor::new(&raw)).unwrap(), sel);
+
+        let sel_many = FileChooserResponse::selected_many(vec!["/tmp/a.md".into(), "/tmp/b.md".into()]);
+        raw.clear();
+        sel_many.write(&mut raw).unwrap();
+        let decoded_many = read_response(&mut Cursor::new(&raw)).unwrap();
+        assert_eq!(decoded_many, sel_many);
+        assert_eq!(decoded_many.selected_paths(), vec!["/tmp/a.md", "/tmp/b.md"]);
+
+        let bad_many = FileChooserResponse::selected_many(vec!["/tmp/a.md".into(), "relative.md".into()]);
+        assert!(bad_many.validate().is_err());
 
         let cancel = FileChooserResponse::cancelled();
         raw.clear();

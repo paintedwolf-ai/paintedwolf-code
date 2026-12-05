@@ -323,6 +323,7 @@ fn open_file_with_filter_and_save_file_pass_expected_portal_options() {
                     name: "Markdown".into(),
                     extensions: vec!["md".into(), "markdown".into()],
                 }),
+                multiple: false,
             },
         });
         assert_eq!(response.status, FileChooserStatus::Selected);
