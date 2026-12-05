@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -319,7 +318,7 @@ func TestBatch4AuthorityRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
 			if len(unwitnessed) != 1 {
 				t.Fatalf("dropping (%s, %s) produced %d findings, want 1: %v", drop.code, drop.decision, len(unwitnessed), unwitnessed)
 			}
-			if !strings.Contains(unwitnessed[0], drop.wantFile) {
+			if unwitnessed[0].Site.Rel != drop.wantFile {
 				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
 			}
 		})
