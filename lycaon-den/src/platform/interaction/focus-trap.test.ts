@@ -229,4 +229,24 @@ describe("activateFocusTrap", () => {
 
     expect(focusableElements(root)).toEqual([enabled, editable]);
   });
+
+  it("never marks the trap container or its ancestors inert", () => {
+    const ancestor = document.createElement("div");
+    const dialog = document.createElement("div");
+    dialog.append(button("Close"));
+    ancestor.append(dialog);
+    document.body.append(ancestor);
+
+    try {
+      const trap = activateFocusTrap(dialog, {
+        inertTarget: [ancestor, dialog],
+        autoFocus: false,
+      });
+      expect(ancestor.hasAttribute("inert")).toBe(false);
+      expect(dialog.hasAttribute("inert")).toBe(false);
+      trap.deactivate();
+    } finally {
+      ancestor.remove();
+    }
+  });
 });

@@ -49,7 +49,7 @@ export function ChatDestinationPicker(props: Props) {
   const [loadingSessions, setLoadingSessions] = createSignal(false);
   const [creating, setCreating] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  let dialogEl: HTMLDivElement | undefined;
+  const [dialogEl, setDialogEl] = createSignal<HTMLDivElement | undefined>();
   let generation = 0;
 
   // A window stop tears this global host down. Resolve the caller as cancelled
@@ -58,8 +58,12 @@ export function ChatDestinationPicker(props: Props) {
 
   createModalFocusTrap(
     () => request() != null,
-    () => dialogEl,
-    { onEscape: () => settleChatDestination(null) },
+    dialogEl,
+    {
+      onEscape: () => {
+        if (!creating()) settleChatDestination(null);
+      },
+    },
   );
 
   const loadSessions = async (nextProjectId: string, gen: number) => {
@@ -156,7 +160,7 @@ export function ChatDestinationPicker(props: Props) {
         >
           <ChromeDragSurface class="den-dialog-backdrop__chrome-drag" />
           <div
-            ref={dialogEl}
+            ref={setDialogEl}
             class="den-dialog"
             role="dialog"
             aria-modal="true"

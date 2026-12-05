@@ -125,7 +125,7 @@ func (s *References) readReferenceLines(ctx context.Context, projectID, rootID, 
 		return "", err
 	}
 	rel = filepath.ToSlash(rel)
-	if s.sourceEditor.EditorDocuments != nil {
+	if s.sourceEditor != nil && s.sourceEditor.EditorDocuments != nil {
 		document, open, draftErr := s.sourceEditor.EditorDocuments.OpenText(ctx, p.ID, p.SourceBranch, root.ID, rel)
 		if draftErr == nil && open {
 			return promptattach.SliceLines(document.Draft, startLine, endLine)
