@@ -213,26 +213,42 @@ def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
     with app1:
         w1 = interactive_window(app1)
         opened = run(binding, 'pw', ['open', str(project_root)], timeout=30)
-        if opened.get('exit_code') == 0 and b'Confirm the new project' in (opened.get('stdout') or b''):
-            try:
-                with DesktopUI(app1) as ui:
-                    ui.click('Open project')
-                    open_confirmation_clicked = True
-            except CaseUnavailable:
-                return 'unverified', {
-                    'reason': 'project-open-confirmation-ui-unavailable',
-                    'fixture_root': str(project_root),
-                    'project_open_exit_code': opened['exit_code'],
-                }, app1.streams()
-        h1 = app1.request('GET', '/health')
-        rev1 = (h1.get('body') or {}).get('store_revision')
-        pid1 = (app1.observations.get('engine_identity') or {}).get('pid')
+        needs_confirm = (
+            opened.get('exit_code') == 0
+            and b'Confirm the new project' in (opened.get('stdout') or b'')
+        )
+        confirm_attempted = False
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             before_project = project_for_owned_root(app1, project_root)
             if before_project is not None:
                 break
+            if needs_confirm and not confirm_attempted:
+                confirm_attempted = True
+                try:
+                    with DesktopUI(app1) as ui:
+                        for label in ('Open project', 'Create new project'):
+                            try:
+                                ui.click(label)
+                                open_confirmation_clicked = True
+                                break
+                            except CaseUnavailable:
+                                continue
+                except CaseUnavailable:
+                    pass
+                before_project = project_for_owned_root(app1, project_root)
+                if before_project is not None:
+                    break
             time.sleep(0.1)
+        if before_project is None and needs_confirm and not open_confirmation_clicked:
+            return 'unverified', {
+                'reason': 'project-open-confirmation-ui-unavailable',
+                'fixture_root': str(project_root),
+                'project_open_exit_code': opened['exit_code'],
+            }, app1.streams()
+        h1 = app1.request('GET', '/health')
+        rev1 = (h1.get('body') or {}).get('store_revision')
+        pid1 = (app1.observations.get('engine_identity') or {}).get('pid')
         streams1 = app1.streams()
     app2 = InstalledApp(binding)
     with app2:
