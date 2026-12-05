@@ -3,13 +3,9 @@ steps:
     args:
       scope.mode: "read"
     say: "For read-only survey or review, use {% if load %}{{ load }}, then {% endif %}{{ call }} with a read-only profile."
-    otherwise: "Use a read-only profile for survey, or pass scope.mode: write when starting a mutation-capable worker."
+    otherwise: "Use a read-only profile for survey, or pass scope.mode: write when starting or instructing a mutation-capable worker."
   - tool: "task"
     args:
       agent_type: "{{ paintedwolf.agent_type }}"
       scope.mode: "write"
     say: "For file edits or host mutations, {% if load %}call {{ load }}, then {% endif %}pass `scope.mode: write` on {{ call }}. Optional paths may guide focus."
-  - tool: "instruct_worker"
-    args:
-      agent_type: "{{ paintedwolf.agent_type }}"
-    say: "To switch an existing idle worker, use {% if load %}{{ load }}, then {% endif %}{{ call }} with the new agent type."
