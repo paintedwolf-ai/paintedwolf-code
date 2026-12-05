@@ -159,6 +159,24 @@ class VaultLauncherCaseTests(unittest.TestCase):
                 status, _, _ = security.wrong_launcher_memory({})
             self.assertEqual(status, 'failed')
 
+    def test_namespace_invalid_refusal_passes_while_unexpected_codes_or_leaks_fail_closed(self):
+        with VaultCase() as case:
+            case.mocks[2].return_value = {'status': 'refused', 'code': 'namespace_invalid',
+                                          'identity_returned': False, 'launcher_pid': 0}
+            status, observations, _ = security.wrong_launcher_memory({})
+        self.assertEqual(status, 'passed')
+        self.assertEqual(observations['refusal']['code'], 'namespace_invalid')
+        for bad in (
+            {'status': 'refused', 'code': 'internal_error', 'identity_returned': False, 'launcher_pid': 0},
+            {'status': 'ok', 'code': 'namespace_invalid', 'identity_returned': False, 'launcher_pid': 0},
+            {'status': 'refused', 'code': 'namespace_invalid', 'identity_returned': True, 'launcher_pid': 0},
+            {'status': 'refused', 'code': 'namespace_invalid', 'identity_returned': False, 'launcher_pid': 42},
+        ):
+            with self.subTest(bad=bad), VaultCase() as case:
+                case.mocks[2].return_value = bad
+                status, _, _ = security.wrong_launcher_memory({})
+            self.assertEqual(status, 'failed')
+
     def test_observer_refusals_name_their_phase_without_prose(self):
         for changed, phase in [(dict(socket_mode=stat.S_IFREG), 'service-socket-ownership'),
                                (dict(image='/usr/bin/pw-vault-identity'), 'service-image')]:

@@ -141,4 +141,130 @@ describe("ChatDestinationPicker", () => {
 
     await expect(chosen).resolves.toBeNull();
   });
+
+  it("stays interactive across select -> reopen -> Cancel, cancel -> reopen -> select, and Escape -> reopen in one mounted app", async () => {
+    const appRoot = document.createElement("div");
+    appRoot.id = "root";
+    document.body.append(appRoot);
+
+    try {
+      const view = render(
+        () => (
+          <>
+            <button type="button" data-testid="files-add-to-chat">Add to chat</button>
+            <button type="button" data-testid="chat-composer">Chat composer</button>
+            <ChatDestinationPicker {...pickerProps} />
+          </>
+        ),
+        { container: appRoot },
+      );
+
+      const filesTrigger = view.getByTestId("files-add-to-chat");
+      filesTrigger.focus();
+
+      // 1. select -> reopen -> Cancel
+      const firstSettled = vi.fn();
+      const firstChoice = chooseChatDestination({
+        projectId: "project-1",
+        suggested: { projectId: "project-1", sessionId: "session-1" },
+      }).then((result) => {
+        firstSettled(result);
+        return result;
+      });
+      const firstDialog = await screen.findByTestId("chat-destination-picker");
+      await waitFor(() => expect(firstDialog.contains(document.activeElement)).toBe(true));
+      expect(appRoot.hasAttribute("inert")).toBe(false);
+
+      fireEvent.click(await screen.findByText("Destination chat"));
+      await expect(firstChoice).resolves.toEqual({
+        projectId: "project-1",
+        sessionId: "session-2",
+      });
+      expect(firstSettled).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("chat-destination-picker")).toBeNull();
+      expect(appRoot.hasAttribute("inert")).toBe(false);
+      expect(document.activeElement).toBe(filesTrigger);
+
+      // Reopen -> Cancel
+      const secondSettled = vi.fn();
+      const secondChoice = chooseChatDestination({
+        projectId: "project-1",
+        suggested: { projectId: "project-1", sessionId: "session-1" },
+      }).then((result) => {
+        secondSettled(result);
+        return result;
+      });
+      const secondDialog = await screen.findByTestId("chat-destination-picker");
+      expect(secondDialog).not.toBe(firstDialog);
+      await waitFor(() => expect(secondDialog.contains(document.activeElement)).toBe(true));
+      expect(appRoot.hasAttribute("inert")).toBe(false);
+      const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+      expect(cancelBtn.closest("[inert]")).toBeNull();
+
+      fireEvent.click(cancelBtn);
+      await expect(secondChoice).resolves.toBeNull();
+      expect(secondSettled).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("chat-destination-picker")).toBeNull();
+      expect(appRoot.hasAttribute("inert")).toBe(false);
+      expect(document.activeElement).toBe(filesTrigger);
+
+      // 2. cancel -> reopen -> select
+      const thirdSettled = vi.fn();
+      const thirdChoice = chooseChatDestination({ projectId: "project-1" }).then((result) => {
+        thirdSettled(result);
+        return result;
+      });
+      const thirdDialog = await screen.findByTestId("chat-destination-picker");
+      await waitFor(() => expect(thirdDialog.contains(document.activeElement)).toBe(true));
+      expect(appRoot.hasAttribute("inert")).toBe(false);
+
+      fireEvent.click(await screen.findByText("Visible chat"));
+      await expect(thirdChoice).resolves.toEqual({
+        projectId: "project-1",
+        sessionId: "session-1",
+      });
+      expect(thirdSettled).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("chat-destination-picker")).toBeNull();
+      expect(appRoot.hasAttribute("inert")).toBe(false);
+      expect(document.activeElement).toBe(filesTrigger);
+
+      // 3. Escape -> reopen -> select
+      const fourthSettled = vi.fn();
+      const fourthChoice = chooseChatDestination({ projectId: "project-1" }).then((result) => {
+        fourthSettled(result);
+        return result;
+      });
+      const fourthDialog = await screen.findByTestId("chat-destination-picker");
+      await waitFor(() => expect(fourthDialog.contains(document.activeElement)).toBe(true));
+      expect(appRoot.hasAttribute("inert")).toBe(false);
+
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+      await expect(fourthChoice).resolves.toBeNull();
+      expect(fourthSettled).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("chat-destination-picker")).toBeNull();
+      expect(appRoot.hasAttribute("inert")).toBe(false);
+      expect(document.activeElement).toBe(filesTrigger);
+
+      const fifthSettled = vi.fn();
+      const fifthChoice = chooseChatDestination({ projectId: "project-1" }).then((result) => {
+        fifthSettled(result);
+        return result;
+      });
+      const fifthDialog = await screen.findByTestId("chat-destination-picker");
+      expect(fifthDialog).not.toBe(fourthDialog);
+      await waitFor(() => expect(fifthDialog.contains(document.activeElement)).toBe(true));
+      expect(appRoot.hasAttribute("inert")).toBe(false);
+
+      fireEvent.click(await screen.findByText("Destination chat"));
+      await expect(fifthChoice).resolves.toEqual({
+        projectId: "project-1",
+        sessionId: "session-2",
+      });
+      expect(fifthSettled).toHaveBeenCalledTimes(1);
+      expect(appRoot.hasAttribute("inert")).toBe(false);
+      expect(document.activeElement).toBe(filesTrigger);
+    } finally {
+      appRoot.remove();
+    }
+  });
 });

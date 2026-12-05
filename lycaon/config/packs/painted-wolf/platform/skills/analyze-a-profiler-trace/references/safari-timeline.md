@@ -23,7 +23,7 @@ In a Tauri app the WKWebView is served from `http://127.0.0.1:<port>`, so these 
 ### Self and total time from the sample stacks
 
 ```python
-# save as @scratch/trace_agg.py and run with the trace path as the argument
+# {% if session_scratch_dir %}save as $scratch/trace_agg.py and {% endif %}run with the trace path as the argument
 import json, collections, sys
 PATH = sys.argv[1]
 d = json.load(open(PATH))

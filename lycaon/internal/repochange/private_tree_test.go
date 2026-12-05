@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -17,12 +18,24 @@ func TestPrivateTreeSuppressesOnlyItsOwnWatcherChanges(t *testing.T) {
 	stage := filepath.Join(root, "staging")
 	release := HoldPrivateTree(stage)
 	defer release()
+	wantDir := canonicalDir(root)
+	var mu sync.Mutex
 	var got []string
-	unbind := RegisterObserver(func(_ context.Context, event Event) { got = append(got, event.Paths...) })
+	unbind := RegisterObserver(func(_ context.Context, event Event) {
+		if event.ProjectDir != wantDir {
+			return
+		}
+		mu.Lock()
+		got = append(got, event.Paths...)
+		mu.Unlock()
+	})
 	defer unbind()
 	Notify(t.Context(), Event{ProjectDir: root, Kind: WorktreeChanged, Source: SourceWatcher, Paths: []string{"staging", "staging/child", "staging-other/file", "source.go"}})
-	if len(got) != 2 || got[0] != "staging-other/file" || got[1] != "source.go" {
-		t.Fatalf("observed paths=%v", got)
+	mu.Lock()
+	observed := slices.Clone(got)
+	mu.Unlock()
+	if len(observed) != 2 || observed[0] != "staging-other/file" || observed[1] != "source.go" {
+		t.Fatalf("observed paths=%v", observed)
 	}
 	if !IsPrivatePath(filepath.Join(stage, "child")) || IsPrivatePath(filepath.Join(root, "staging-other")) {
 		t.Fatal("private tree scope escaped its path boundary")
@@ -34,8 +47,17 @@ func TestInFlightSaveStagingNeverReachesObservers(t *testing.T) {
 	// The user's file follows the staging grammar; only the door's entry is private.
 	lookalike := ".notes.txt.0123456789abcdef01234567.tmp"
 	testutil.FailErr(t, "write user lookalike", os.WriteFile(filepath.Join(root, lookalike), []byte("user"), 0o600))
+	wantDir := canonicalDir(root)
+	var mu sync.Mutex
 	var got []string
-	unbind := RegisterObserver(func(_ context.Context, event Event) { got = append(got, event.Paths...) })
+	unbind := RegisterObserver(func(_ context.Context, event Event) {
+		if event.ProjectDir != wantDir {
+			return
+		}
+		mu.Lock()
+		got = append(got, event.Paths...)
+		mu.Unlock()
+	})
 	defer unbind()
 	var staged string
 	filter := NewPrivateDirectoryFilter(root)
@@ -57,8 +79,11 @@ func TestInFlightSaveStagingNeverReachesObservers(t *testing.T) {
 	testutil.FailErr(t, "save", err)
 	// The watcher reports the staging entry's removal after the commit.
 	Notify(t.Context(), Event{ProjectDir: root, Kind: WorktreeChanged, Source: SourceWatcher, Paths: []string{filepath.Base(staged), "notes.txt"}})
-	if slices.Contains(got, filepath.Base(staged)) || !slices.Contains(got, lookalike) || !slices.Contains(got, "notes.txt") {
-		t.Fatalf("observed paths=%v staging=%q", got, filepath.Base(staged))
+	mu.Lock()
+	observed := slices.Clone(got)
+	mu.Unlock()
+	if slices.Contains(observed, filepath.Base(staged)) || !slices.Contains(observed, lookalike) || !slices.Contains(observed, "notes.txt") {
+		t.Fatalf("observed paths=%v staging=%q", observed, filepath.Base(staged))
 	}
 }
 

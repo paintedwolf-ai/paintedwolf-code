@@ -192,7 +192,7 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     ...scope, resolveRootId,
     startTreeCreate: () => tree?.startCreate, setRenaming, setMoveError, setMoveSource,
     duplicateEntry, setTrashConfirm,
-    addPathToChat: (...args) => addPathToChat(...args),
+    addPathToChat: (...args) => void addPathToChat(...args),
     explainFileInReview: (...args) => explainFileInReview(...args),
     collapseTreeAll: () => tree?.collapseAll,
     expandTreeAll: () => tree?.expandAll, requestCloseTab, requestCloseFamily, openFilesList,

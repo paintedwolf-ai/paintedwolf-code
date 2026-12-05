@@ -186,7 +186,7 @@ func (p *profileCaseProducer) renderCoordinator(ctx context.Context, engine *pro
 	}
 	st := hoststate.CoordinatorState{TurnProfile: tp, RootCount: roots, SpawnAllowlist: spawn.AmbientAllowedAgents()}
 	for i := range roots {
-		st.Roots = append(st.Roots, hoststate.RootSpec{Ref: projectroot.RootRef{ID: fmt.Sprintf("r%d", i+1), Label: fmt.Sprintf("root%d", i+1), Path: fmt.Sprintf("/tmp/fixture-root-%d", i+1), IsPrimary: i == 0}})
+		st.Roots = append(st.Roots, hoststate.RootSpec{Ref: projectroot.RootRef{ID: fmt.Sprintf("r%d", i+1), Label: fmt.Sprintf("root%d", i+1), Variable: fmt.Sprintf("root%d", i+1), Path: fmt.Sprintf("/tmp/fixture-root-%d", i+1), IsPrimary: i == 0}})
 	}
 	vars, err := buildCoordinatorStandingVars(st, reader, skillsList, prompts.ExecutionModePromptTransition{}, true)
 	if err != nil {

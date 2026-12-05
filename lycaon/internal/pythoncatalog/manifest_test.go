@@ -284,19 +284,19 @@ func TestParseRealPY02ManifestAndRenderInventory(t *testing.T) {
 func assertPY02InventoryRendering(t *testing.T, m ImageManifest) {
 	t.Helper()
 	// Render pip list, pip list --format=json, pip show, pip freeze, and compact help directly from PY02 manifest
-	listRes, err := ExecuteReadOnlyPip(m, []string{"list"})
+	listRes, err := ExecuteReadOnlyPip(m, []string{"list"}, false)
 	if err != nil || listRes.ExitStatus != 0 || !strings.Contains(listRes.Stdout, "pluggy") || !strings.Contains(listRes.Stdout, "pytest") {
 		t.Fatalf("pip list from PY02 manifest: err=%v res=%+v", err, listRes)
 	}
-	jsonRes, err := ExecuteReadOnlyPip(m, []string{"list", "--format=json"})
+	jsonRes, err := ExecuteReadOnlyPip(m, []string{"list", "--format=json"}, false)
 	if err != nil || jsonRes.ExitStatus != 0 || !strings.Contains(jsonRes.Stdout, `"version":"8.4.1"`) {
 		t.Fatalf("pip list --format=json from PY02 manifest: err=%v res=%+v", err, jsonRes)
 	}
-	showRes, err := ExecuteReadOnlyPip(m, []string{"show", "pytest"})
+	showRes, err := ExecuteReadOnlyPip(m, []string{"show", "pytest"}, false)
 	if err != nil || showRes.ExitStatus != 0 || !strings.Contains(showRes.Stdout, "Version: 8.4.1") || !strings.Contains(showRes.Stdout, "Location: packages") {
 		t.Fatalf("pip show from PY02 manifest: err=%v res=%+v", err, showRes)
 	}
-	freezeRes, err := ExecuteReadOnlyPip(m, []string{"freeze"})
+	freezeRes, err := ExecuteReadOnlyPip(m, []string{"freeze"}, false)
 	if err != nil || freezeRes.ExitStatus != 0 || !strings.Contains(freezeRes.Stdout, "pytest==8.4.1\n") {
 		t.Fatalf("pip freeze from PY02 manifest: err=%v res=%+v", err, freezeRes)
 	}

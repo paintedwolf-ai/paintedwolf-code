@@ -1,5 +1,7 @@
 package toolcontract
 
+import "github.com/lycaon/lycaon/pkg/api"
+
 // SecretSurface names the outbound screen that reviews a tool's resolved
 // managed-secret references. Values equal secretmatch screen surfaces.
 type SecretSurface string
@@ -33,4 +35,49 @@ func (c Contract) AcceptsSecretReferences() bool {
 // reviewed services a launched process may pass its resolved values to.
 func (c Contract) AcceptsSecretUse() bool {
 	return c.SecretReferenceSurface.ProcessArguments()
+}
+
+// PythonSource describes the source workspace used by the running command.
+type PythonSource struct {
+	Worker, OnBranch, ReadOnly bool
+}
+
+// PythonSession carries the session and workspace facts seen by a Python entry.
+type PythonSession struct {
+	HasProject, AskMode bool
+	Source              PythonSource
+}
+
+// NewPythonSession captures the project, round mode and source used by the entry.
+func NewPythonSession(projectID string, askMode bool, source PythonSource) PythonSession {
+	return PythonSession{HasProject: projectID != "", AskMode: askMode, Source: source}
+}
+
+// SessionPythonSource projects a prompt session and its observed worker job.
+func SessionPythonSource(sess *api.Session, source PythonSource) PythonSession {
+	if sess == nil {
+		return PythonSession{}
+	}
+	source.Worker = sess.IsWorkerChild()
+	return NewPythonSession(sess.ProjectID, sess.Mode == api.SessionModeAsk, source)
+}
+
+// PythonServices reports the host services available to the current entry.
+type PythonServices struct {
+	Runtime, Resolver bool
+}
+
+// PythonAuthority is the effective admission shared by the runner and its descriptions.
+type PythonAuthority struct {
+	ReadOnly, ResolvesSecrets bool
+}
+
+// RequestAuthority builds the request policy from the offered entry, session,
+// invocation workspace and effective command profile.
+func (s PythonSession) RequestAuthority(offered bool, services PythonServices, effects CommandEffects) PythonAuthority {
+	readOnly := s.AskMode || s.Source.ReadOnly || s.Source.Worker && !s.Source.OnBranch || !effects.Allows(commandEffectBit(CommandMutation))
+	return PythonAuthority{
+		ReadOnly:        readOnly,
+		ResolvesSecrets: offered && services.Runtime && services.Resolver && s.HasProject && !readOnly && effects.Allows(commandEffectBit(CommandNetworkEgress)),
+	}
 }

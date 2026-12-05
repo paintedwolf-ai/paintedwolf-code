@@ -33,8 +33,8 @@ func TestPY11_NativeTextAndHCL(t *testing.T) {
 
 	t.Run("engine_pairing_and_targeted_discovery", func(t *testing.T) {
 		info := svc.RuntimeInfo()
-		if info.NativeEngine == nil || info.NativeEngine.EngineTag != "pw-cpython-wasi-engine-v0.6.1" {
-			t.Fatalf("expected v0.6.1 native engine tag, got %+v", info.NativeEngine)
+		if info.NativeEngine == nil || info.NativeEngine.EngineTag != expectedHostEngineTag() {
+			t.Fatalf("expected %s native engine tag, got %+v", expectedHostEngineTag(), info.NativeEngine)
 		}
 		for _, test := range []struct{ query, want string }{
 			{"Unicode text boundaries", "regex"},

@@ -376,15 +376,19 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 		if item.Index != nil {
 			index, err := f.e.expander.EvaluateArithmeticNode(ctx, f, item.Index, item.Span)
 			if err != nil {
+				var expErr *ExpansionError
+				if errors.As(err, &expErr) && expErr.Code == codeSecretValueOpaque {
+					expErr.OpaqueOperation = "subscript"
+				}
 				return nil, err
 			}
 			a.index, a.hasIndex = index, true
 		}
-		value, err := f.e.expander.ExpandScalar(ctx, f, item.Value)
+		field, err := f.e.expander.ExpandScalarField(ctx, f, item.Value)
 		if err != nil {
 			return nil, err
 		}
-		a.value = value
+		a.value, a.unset = field.Value, field.UnsetExpansions()
 		out = append(out, a)
 	}
 	return out, nil

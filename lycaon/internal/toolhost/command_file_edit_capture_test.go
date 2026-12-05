@@ -29,7 +29,7 @@ func newCaptureFixture(t *testing.T) *captureFixture {
 	f.Configure = func(tc *tools.ToolContext) {
 		f.out = &tools.ToolInvocationOut{}
 		tc.Effects.Out = f.out
-		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "r2", Label: "docs", Path: f.docs})
+		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "r2", Label: "docs", Variable: "docs", Path: f.docs})
 	}
 	return f
 }
@@ -65,7 +65,7 @@ func TestCommandTextMutationsRecordRootQualifiedEdits(t *testing.T) {
 		},
 		"edit in a second root": {
 			secondary: true,
-			source:    `edit --path @docs/notes.txt --old-string alpha --new-string beta`,
+			source:    `edit --path "$docs/notes.txt" --old-string alpha --new-string beta`,
 			want:      api.FileEditSnapshot{RootID: "r2", Path: "notes.txt", After: "beta\n"},
 		},
 		"removal in the primary root": {
@@ -74,7 +74,7 @@ func TestCommandTextMutationsRecordRootQualifiedEdits(t *testing.T) {
 		},
 		"removal in a second root": {
 			secondary: true,
-			source:    `rm @docs/notes.txt`,
+			source:    `rm "$docs/notes.txt"`,
 			want:      api.FileEditSnapshot{RootID: "r2", Path: "notes.txt", Deleted: true},
 		},
 	} {

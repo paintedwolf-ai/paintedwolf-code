@@ -68,6 +68,7 @@ var rejectCodeObservation = map[string]string{
 	"CHOWN_UNSUPPORTED":                         "unsupported",
 	"CHOWN_USER_UNKNOWN":                        "user_unknown",
 	"CODE_REWRITE_PATTERN_TOO_BROAD":            "pattern_too_broad",
+	"COMMAND_SCRATCH_OPERAND_RETIRED":           "retired_word",
 	"COMPLETE_LEG_ADDRESSED_SESSION":            "leg_addressed_session",
 	"COMPLETE_LEG_RESULT_NOT_EARLIER":           "result_not_earlier",
 	"COMPLETE_LEG_STATUS_REQUIRED":              "complete_leg_status",

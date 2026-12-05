@@ -168,6 +168,8 @@ class BuildImageTests(unittest.TestCase):
                 runpy.run_path(str(BUILDER), run_name="__main__")
                 initial_tar = (out / "portable-python-image.tar.gz").read_bytes()
                 runpy.run_path(str(BUILDER), run_name="__main__")
+            self.assertEqual(int.from_bytes(initial_tar[4:8], "little"), 0)
+            self.assertFalse(initial_tar[3] & 0x08)
             self.assertEqual(initial_tar, (out / "portable-python-image.tar.gz").read_bytes())
             image = out / "image"
             manifest = json.loads((image / "image-manifest.json").read_text())

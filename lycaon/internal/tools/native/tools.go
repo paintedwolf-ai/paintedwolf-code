@@ -54,25 +54,45 @@ type textEdit struct {
 	deleted bool
 }
 
+// DecodeEditableText validates raw bytes with the native text gateway's codec
+// and mutation budget. Binary, unsupported, or oversized payloads return false.
+func DecodeEditableText(raw []byte) (string, bool) {
+	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(readcaps.MaxMutationBytes))
+	if err != nil {
+		return "", false
+	}
+	return text, true
+}
+
+// RecordFileEdit records a landed text change on the call's outputs with the
+// same secret-reference screening and snapshot bounds as native writes.
+func RecordFileEdit(tctx tools.ToolContext, rootID, path string, before *string, after string, deleted bool) {
+	if tctx.Effects.Out == nil || strings.TrimSpace(path) == "" {
+		return
+	}
+	recorded := api.FileEditSnapshot{RootID: rootID, Path: path, Deleted: deleted}
+	// The recorded edit names each value this call resolved by its reference.
+	if before != nil {
+		referenced := tctx.Effects.Secrets.ReferenceEchoes(*before)
+		recorded.Before = &referenced
+	}
+	recorded.After = tctx.Effects.Secrets.ReferenceEchoes(after)
+	tctx.Effects.Out.RecordFileEdit(recorded)
+}
+
 // captureFileEdit records a landed text change on the call's outputs. A file
 // under an attached root is named by that root and its path within it.
 func captureFileEdit(tctx tools.ToolContext, resolved projectpaths.Resolved, edit textEdit) {
 	if tctx.Effects.Out == nil || strings.TrimSpace(resolved.DisplayPath) == "" {
 		return
 	}
-	recorded := api.FileEditSnapshot{Path: resolved.DisplayPath, Deleted: edit.deleted}
+	rootID, path := "", resolved.DisplayPath
 	if resolved.Root.ID != "" && resolved.ScopeRel != "" {
-		recorded.RootID, recorded.Path = resolved.Root.ID, resolved.ScopeRel
+		rootID, path = resolved.Root.ID, resolved.ScopeRel
 	} else if root, rel, ok := tctx.SourceLocation(resolved.Abs); ok && rel != "" {
-		recorded.RootID, recorded.Path = root.ID, rel
+		rootID, path = root.ID, rel
 	}
-	// The recorded edit names each value this call resolved by its reference.
-	if edit.before != nil {
-		referenced := tctx.Effects.Secrets.ReferenceEchoes(*edit.before)
-		recorded.Before = &referenced
-	}
-	recorded.After = tctx.Effects.Secrets.ReferenceEchoes(edit.after)
-	tctx.Effects.Out.RecordFileEdit(recorded)
+	RecordFileEdit(tctx, rootID, path, edit.before, edit.after, edit.deleted)
 }
 
 // verifyTextWriteBase compares the destination immediately before replacement.

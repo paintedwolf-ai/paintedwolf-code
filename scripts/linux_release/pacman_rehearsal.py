@@ -17,7 +17,8 @@ from .pacman_repository import assemble
 from .pacman_validation import admit
 from .pacman_publication import publish
 from .pacman_r2 import publish_r2
-from .r2_objects import rehearsal_environment, warm_absence, tamper_fixture_object, delete_fixture_object, put, public_bytes
+from .r2_objects import (cleanup_rehearsal_prefix, rehearsal_environment, warm_absence,
+                         tamper_fixture_object, delete_fixture_object, put, public_bytes)
 from .repository_objects import replace
 from .signing import digest
 
@@ -31,6 +32,18 @@ def rejected(action):
 
 
 def rehearse(work: Path, r2_origin: str | None = None):
+    storage_prefix = "release-system-tests/pacman-repositories-" + uuid.uuid4().hex
+    if r2_origin is not None:
+        print("Pacman repository rehearsal prefix: " + storage_prefix, flush=True)
+    try:
+        return _rehearse_with_prefix(work, r2_origin, storage_prefix)
+    finally:
+        if r2_origin is not None:
+            deleted = cleanup_rehearsal_prefix(storage_prefix)
+            print(f"Pacman repository rehearsal exact-key cleanup verified ({deleted} objects deleted)", flush=True)
+
+
+def _rehearse_with_prefix(work: Path, r2_origin: str | None, storage_prefix: str):
     os.environ.pop("LINUX_PACKAGE_SIGNING_KEY", None)
     architecture = platform.machine()
     catalog = ephemeral(work / "key")
@@ -44,9 +57,6 @@ def rehearse(work: Path, r2_origin: str | None = None):
     active = None
     retained = None
     remote_active = None
-    storage_prefix = "release-system-tests/pacman-repositories-" + uuid.uuid4().hex
-    if r2_origin is not None:
-        print("Pacman repository rehearsal prefix: " + storage_prefix, flush=True)
     for version in ["0.0.1", "0.0.2", "0.0.3"]:
         catalog = rotation if version == "0.0.3" else original_catalog
         operation = "rotate" if version == "0.0.3" else "publish"

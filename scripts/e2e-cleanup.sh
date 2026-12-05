@@ -10,6 +10,7 @@ source "${DIR}/e2e/docker-lib.sh"
 if [[ -n "${LYCAON_E2E_STATE_DIR:-}" ]]; then
   bash "${DIR}/e2e/docker-stack-down.sh" || true
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" ]]; then
+    chmod -R u+w "${LYCAON_E2E_STATE_DIR}" 2>/dev/null || true
     rm -rf "${LYCAON_E2E_STATE_DIR}"
   fi
 fi

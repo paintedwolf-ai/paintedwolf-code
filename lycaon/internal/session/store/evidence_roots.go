@@ -41,12 +41,12 @@ func projectRootRefs(rows []db.ProjectRoots) []projectroot.RootRef {
 	refs := make([]projectroot.RootRef, 0, len(rows))
 	for _, r := range rows {
 		if r.IsPrimary != 0 {
-			refs = append(refs, projectroot.RootRef{ID: r.ID, Label: r.Label, Path: r.Path, IsPrimary: true})
+			refs = append(refs, projectroot.RootRef{ID: r.ID, Label: r.Label, Variable: r.Variable, Path: r.Path, IsPrimary: true})
 		}
 	}
 	for _, r := range rows {
 		if r.IsPrimary == 0 {
-			refs = append(refs, projectroot.RootRef{ID: r.ID, Label: r.Label, Path: r.Path})
+			refs = append(refs, projectroot.RootRef{ID: r.ID, Label: r.Label, Variable: r.Variable, Path: r.Path})
 		}
 	}
 	return refs

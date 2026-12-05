@@ -1,5 +1,6 @@
 surfaces:
   - host_error
+  - http
 notification: { tier: non_catastrophic, scope: session }
 context_schema:
   optional:

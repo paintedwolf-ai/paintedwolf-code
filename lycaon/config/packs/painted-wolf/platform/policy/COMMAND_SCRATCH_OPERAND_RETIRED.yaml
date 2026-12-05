@@ -1,0 +1,32 @@
+spec_version: "1.0"
+id: COMMAND_SCRATCH_OPERAND_RETIRED
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code, paintedwolf.retired_word, paintedwolf.successor_word]
+when: paintedwolf.rejection_code == "COMMAND_SCRATCH_OPERAND_RETIRED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:tool
+message: retired @scratch command operand
+what: 'The unquoted command word {{ paintedwolf.retired_word }} is no longer expanded in command source; nothing ran.'
+cause: Command source no longer expands @scratch operands. Without a refusal, the word would reach the program as a literal relative path in the working directory.
+why: Session scratch is addressed with the $scratch shell variable in command source so literal @ words stay plain.
+fix: 'Replace {{ paintedwolf.retired_word }} with {{ paintedwolf.successor_word }} and re-run. Quote the word if you meant a literal filename starting with @.'
+instead: Use "$scratch" or "$scratch"/<path> in command source
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      retired_word: '@scratch/notes.txt'
+      successor_word: '"$scratch"/notes.txt'
+      tool: command
+  - id: bare_word
+    vars:
+      retired_word: '@Scratch'
+      successor_word: '"$scratch"'
+      tool: command
+  - id: terminal_open
+    vars:
+      retired_word: '@scratch/test-app.mjs'
+      successor_word: '"$scratch"/test-app.mjs'
+      tool: terminal_open

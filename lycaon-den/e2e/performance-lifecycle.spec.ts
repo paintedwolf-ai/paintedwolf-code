@@ -166,7 +166,7 @@ test("keeps synchronized review reveals anchored and records their handler time"
       const walkUrl = "/src/files/walk/walk-store.ts"; const walk = await import(/* @vite-ignore */ walkUrl) as typeof import("../src/files/walk/walk-store.ts");
       const start = performance.now(); walk.setWalkAt("review-investigation", at); return performance.now() - start;
     }, at);
-    const mark = page.locator(`.den-activity-span:has([data-tool-call-id="call-${at}"]).den-walk-step-mark`);
+    const mark = page.locator(`[data-tool-call-ids~="call-${at}"] .den-activity-span.den-walk-step-mark`);
     await expect(mark).toHaveCount(1); await expect(mark).toBeInViewport({ ratio: 1 });
     await frames(page, 15);
     const positions = await mark.evaluate(async el => { const a: number[] = []; for (let i = 0; i < 10; i++) { await new Promise(requestAnimationFrame); a.push(el.getBoundingClientRect().top); } return a; });

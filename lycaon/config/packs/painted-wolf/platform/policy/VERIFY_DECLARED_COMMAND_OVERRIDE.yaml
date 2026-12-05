@@ -14,7 +14,7 @@ message: verify runs the declared command, not a substitute
 what: This project declares `{{ paintedwolf.declared }}`, but this invocation requested `{{ paintedwolf.requested }}`.
 cause: The requested check does not match the declared project check; it was refused before execution.
 why: ''
-fix: 'Omit the `command` argument and the `pipeline` argument to run `{{ paintedwolf.declared }}`. {{ paintedwolf.next_steps }}'
+fix: 'To run the declared check, omit both the command and pipeline fields. {{ paintedwolf.next_steps }}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: default

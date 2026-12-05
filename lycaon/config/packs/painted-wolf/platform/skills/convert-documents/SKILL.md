@@ -20,7 +20,7 @@ Check the resolved host-resource header above for `pandoc`, `weasyprint`, or bot
    - `pandoc` PDF: check the installed engine (LaTeX, Typst, HTML renderer) and pass `--pdf-engine`.
 5. Pass assets and metadata explicitly (`--extract-media` out of DOCX, resource paths in, title/author, relative HTML/CSS assets).
 6. Verify by opening the result, not exit code: check tables, code blocks, required images, links, and parsed page count (WeasyPrint can exit zero with a missing image).
-7. For batches, verify one representative file in `@scratch/` first.
+7. For batches, verify one representative file {% if session_scratch_dir %}in `$scratch/` {% endif %}first.
 
 ## Boundaries
 

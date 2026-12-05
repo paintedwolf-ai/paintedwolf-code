@@ -17,5 +17,5 @@ instead: Keep the delivered result until output storage is available
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      path: '@output/program.stdout'
+      path: '$output/program.stdout'
       tool: read

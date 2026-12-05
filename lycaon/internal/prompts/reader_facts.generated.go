@@ -16,6 +16,7 @@ var declaredReaderFactScalarNames = []string{
 	"can_git_bisect",
 	"can_git_commit",
 	"can_git_read",
+	"can_name_secret_variable",
 	"can_orient",
 	"can_request_command_verify",
 	"can_request_git_bisect",
@@ -60,6 +61,7 @@ var declaredReaderFactScalarNames = []string{
 	"profile_mutation_capable",
 	"progress_gated_tools",
 	"progress_ungated_lifecycle_tools",
+	"python_resolves_secrets",
 	"read_globs",
 	"recall_may_widen",
 	"reject_codes",
@@ -74,9 +76,11 @@ var declaredReaderFactScalarNames = []string{
 	"runner_loopback_connect_tools",
 	"runner_park_seconds",
 	"runner_secret_use_tools",
+	"runner_secret_variable_tools",
 	"runner_socket_tools",
 	"runner_socks_proxy_tools",
 	"runner_write_root_tools",
+	"secret_process_env_admitted",
 	"session_mode",
 	"session_scratch_dir",
 	"surface_card_label",
@@ -107,6 +111,7 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"can_git_bisect":                     {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
 	"can_git_commit":                     {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
 	"can_git_read":                       {Name: "can_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command."},
+	"can_name_secret_variable":           {Name: "can_name_secret_variable", Type: "bool", States: "An offered tool that creates a secret accepts variable in its projected schema."},
 	"can_orient":                         {Name: "can_orient", Type: "bool", States: "An inline workspace orientation tool is offered on this turn."},
 	"can_request_command_verify":         {Name: "can_request_command_verify", Type: "bool", States: "Command is loadable via request_tools and will admit external verification checks."},
 	"can_request_git_bisect":             {Name: "can_request_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git bisect/worktree plus external check execution are loadable via request_tools."},
@@ -151,6 +156,7 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"profile_mutation_capable":           {Name: "profile_mutation_capable", Type: "bool", States: "At least one workspace-mutating tool or mutating command is reachable."},
 	"progress_gated_tools":               {Name: "progress_gated_tools", Type: "[]string", States: "Offered tools gated on an active progress checklist item."},
 	"progress_ungated_lifecycle_tools":   {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
+	"python_resolves_secrets":            {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
 	"read_globs":                         {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
 	"recall_may_widen":                   {Name: "recall_may_widen", Type: "bool", States: "Recall supports widening beyond the current leg."},
 	"reject_codes":                       {Name: "reject_codes", Type: "[]map[string]any", States: "Recoverable rejection codes reachable by this reader's tools."},
@@ -165,9 +171,11 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"runner_loopback_connect_tools":      {Name: "runner_loopback_connect_tools", Type: "[]string", States: "Offered host-runner tools that can connect to loopback ports."},
 	"runner_park_seconds":                {Name: "runner_park_seconds", Type: "int", States: "Seconds a command call holds a waiting program before parking it in the background."},
 	"runner_secret_use_tools":            {Name: "runner_secret_use_tools", Type: "[]string", States: "Offered tools whose projected schema accepts secret_use."},
+	"runner_secret_variable_tools":       {Name: "runner_secret_variable_tools", Type: "[]string", States: "Offered tools whose programs start with secret variables bound."},
 	"runner_socket_tools":                {Name: "runner_socket_tools", Type: "[]string", States: "Offered host-runner tools that can connect to Unix sockets."},
 	"runner_socks_proxy_tools":           {Name: "runner_socks_proxy_tools", Type: "[]string", States: "Offered tools whose projected schema accepts socks_proxy."},
 	"runner_write_root_tools":            {Name: "runner_write_root_tools", Type: "[]string", States: "Offered host-runner tools that can write inside workspace roots."},
+	"secret_process_env_admitted":        {Name: "secret_process_env_admitted", Type: "bool", States: "A tool in runner_secret_variable_tools admits external execution so NAME=\"$VAR\" ./program is usable."},
 	"session_mode":                       {Name: "session_mode", Type: "string", States: "Active session mode (agent or ask)."},
 	"session_scratch_dir":                {Name: "session_scratch_dir", Type: "string", States: "Session-private scratch directory path when allocated."},
 	"surface_card_label":                 {Name: "surface_card_label", Type: "string", States: "Human-readable label for the active coordinator surface card."},
@@ -222,6 +230,7 @@ type ReaderFacts struct {
 	CanGitBisect                   bool
 	CanGitCommit                   bool
 	CanGitRead                     bool
+	CanNameSecretVariable          bool
 	CanOrient                      bool
 	CanRequestCommandVerify        bool
 	CanRequestGitBisect            bool
@@ -266,6 +275,7 @@ type ReaderFacts struct {
 	ProfileMutationCapable         bool
 	ProgressGatedTools             []string
 	ProgressUngatedLifecycleTools  []string
+	PythonResolvesSecrets          bool
 	ReadGlobs                      []string
 	RecallMayWiden                 bool
 	RejectCodes                    []map[string]any
@@ -280,9 +290,11 @@ type ReaderFacts struct {
 	RunnerLoopbackConnectTools     []string
 	RunnerParkSeconds              int
 	RunnerSecretUseTools           []string
+	RunnerSecretVariableTools      []string
 	RunnerSocketTools              []string
 	RunnerSocksProxyTools          []string
 	RunnerWriteRootTools           []string
+	SecretProcessEnvAdmitted       bool
 	SessionMode                    string
 	SessionScratchDir              string
 	SurfaceCardLabel               string
@@ -312,7 +324,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 94+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 98+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -321,6 +333,7 @@ func (f ReaderFacts) Map() map[string]any {
 	out["can_git_bisect"] = f.CanGitBisect
 	out["can_git_commit"] = f.CanGitCommit
 	out["can_git_read"] = f.CanGitRead
+	out["can_name_secret_variable"] = f.CanNameSecretVariable
 	out["can_orient"] = f.CanOrient
 	out["can_request_command_verify"] = f.CanRequestCommandVerify
 	out["can_request_git_bisect"] = f.CanRequestGitBisect
@@ -381,6 +394,7 @@ func (f ReaderFacts) Map() map[string]any {
 	} else {
 		out["progress_ungated_lifecycle_tools"] = []string(nil)
 	}
+	out["python_resolves_secrets"] = f.PythonResolvesSecrets
 	if f.ReadGlobs != nil {
 		out["read_globs"] = append([]string(nil), f.ReadGlobs...)
 	} else {
@@ -427,6 +441,11 @@ func (f ReaderFacts) Map() map[string]any {
 	} else {
 		out["runner_secret_use_tools"] = []string(nil)
 	}
+	if f.RunnerSecretVariableTools != nil {
+		out["runner_secret_variable_tools"] = append([]string(nil), f.RunnerSecretVariableTools...)
+	} else {
+		out["runner_secret_variable_tools"] = []string(nil)
+	}
 	if f.RunnerSocketTools != nil {
 		out["runner_socket_tools"] = append([]string(nil), f.RunnerSocketTools...)
 	} else {
@@ -442,6 +461,7 @@ func (f ReaderFacts) Map() map[string]any {
 	} else {
 		out["runner_write_root_tools"] = []string(nil)
 	}
+	out["secret_process_env_admitted"] = f.SecretProcessEnvAdmitted
 	out["session_mode"] = f.SessionMode
 	out["session_scratch_dir"] = f.SessionScratchDir
 	out["surface_card_label"] = f.SurfaceCardLabel

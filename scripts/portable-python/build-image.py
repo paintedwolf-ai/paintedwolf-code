@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import gzip
 import hashlib
 import json
 import os
@@ -536,7 +537,11 @@ def assert_no_host_binaries(root: Path) -> None:
 def pack_deterministic_tar_gz(src_dir: Path, out_tar_gz: Path) -> None:
     out_tar_gz.parent.mkdir(parents=True, exist_ok=True)
     files = sorted(src_dir.rglob("*"))
-    with tarfile.open(out_tar_gz, "w:gz", compresslevel=6, format=tarfile.PAX_FORMAT) as tf:
+    with (
+        out_tar_gz.open("wb") as raw,
+        gzip.GzipFile(filename="", mode="wb", compresslevel=6, fileobj=raw, mtime=0) as compressed,
+        tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as tf,
+    ):
         for p in files:
             rel = p.relative_to(src_dir).as_posix()
             ti = tf.gettarinfo(p, arcname=rel)

@@ -131,6 +131,45 @@ func fuzzSeeds(tb testing.TB, d *hoststate.SeedDomains) [][]byte {
 			gate.PostureBalanced, hoststate.TempNone, hoststate.MCPNone,
 			2, 0, 1, 1, 0, 0, 0,
 		),
+		// Coordinator inject transition across root topology flip (family=3).
+		encodeCoordinatorFuzzBytes(
+			tb, d, "stock", api.SessionPostureBuild, api.SessionModeAgent, "implement_investigate",
+			hoststate.RootsSingleGit, hoststate.LoadingAllLoaded, hoststate.WorkflowActivePhase,
+			gate.PostureBalanced, hoststate.TempScratchOnly, hoststate.MCPNone,
+			3, 0, 1, 3, 0, 0, 0,
+		),
+		// Coordinator kick transition across root topology flip (family=4, RootsChangedKickData).
+		encodeCoordinatorFuzzBytes(
+			tb, d, "stock", api.SessionPostureBuild, api.SessionModeAgent, "implement_investigate",
+			hoststate.RootsSingleGit, hoststate.LoadingAllLoaded, hoststate.WorkflowActivePhase,
+			gate.PostureBalanced, hoststate.TempNone, hoststate.MCPNone,
+			4, 0, 1, 3, 2, 0, 0,
+		),
+		// Compaction/recall continuation across loading flip (family=5).
+		encodeCoordinatorFuzzBytes(
+			tb, d, "stock", api.SessionPostureBuild, api.SessionModeAgent, "implement_investigate",
+			hoststate.RootsSingleGit, hoststate.LoadingFloorOnly, hoststate.WorkflowActivePhase,
+			gate.PostureBalanced, hoststate.TempNone, hoststate.MCPNone,
+			5, 0, 1, 4, 0, 0, 0,
+		),
+		// Worker inject transition with forwarded attachments & elision (family=3, itemSel=2).
+		encodeWorkerFuzzBytes(
+			tb, d, "stock", "implementer", api.SessionPostureBuild, api.SessionModeAgent,
+			hoststate.BranchIsolatedWorker, hoststate.WorkerLoadingAllLoaded,
+			3, 2, 1, 2, 0,
+		),
+		// Worker kick transition across posture flip (family=4).
+		encodeWorkerFuzzBytes(
+			tb, d, "stock", "repo-researcher", api.SessionPostureBuild, api.SessionModeAgent,
+			hoststate.BranchMainGit, hoststate.WorkerLoadingAllLoaded,
+			4, 0, 1, 1, 0,
+		),
+		// Worker compaction/recall transition across loading flip (family=5).
+		encodeWorkerFuzzBytes(
+			tb, d, "stock", "implementer", api.SessionPostureBuild, api.SessionModeAgent,
+			hoststate.BranchIsolatedWorker, hoststate.WorkerLoadingStickyOnly,
+			5, 0, 1, 3, 0,
+		),
 	}
 }
 
@@ -204,7 +243,7 @@ func TestRecipientGuidanceOnOffMatrixCoordinatorState(t *testing.T) {
 	if err != nil || st.Excluded {
 		t.Fatalf("off-matrix state failed or excluded: st=%+v err=%v", st, err)
 	}
-	for family := range 3 {
+	for family := range fuzzTransitionFamilyCount {
 		rep, err := runCoordinatorTwoTurnProperties(
 			t.Context(), env, env.overlays[nonStockIdx], st, st, family, 0, t.TempDir(),
 			FuzzCaseReport{Recipient: "coordinator", TurnACoords: st.ID, TurnBCoords: st.ID},

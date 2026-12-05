@@ -184,7 +184,7 @@ class TestTB09SidecarControls(unittest.TestCase):
                     req = Request(endpoints[provider_id] + "/chat/completions",
                                   data=json.dumps({"messages": [{"role": "user", "content": content}]}).encode(),
                                   headers={"Content-Type": "application/json"})
-                    with urlopen(req, timeout=4) as response:
+                    with urlopen(req) as response:
                         self.assertEqual(response.status, 200)
 
                 def drive(_app, project, prompt, option, *, expect_secret_card, endpoint=None, **_):

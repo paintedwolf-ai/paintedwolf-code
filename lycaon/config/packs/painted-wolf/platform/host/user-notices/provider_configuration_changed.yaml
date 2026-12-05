@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+title: Provider configuration changed
+message: The provider credentials or endpoint changed while the connection test was running.
+suggested_action: Run Test connection again to check the updated configuration.
+scenarios:
+  - id: default
+    vars: {}

@@ -3,13 +3,13 @@
 -- name: CreateManagedSecret :exec
 INSERT INTO managed_secrets (
     id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
-    purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, variable
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetManagedSecretByOperation :one
 SELECT id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
        purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, revoked_at,
-       revoked_by, revoked_by_person_id
+       revoked_by, revoked_by_person_id, variable
 FROM managed_secrets
 WHERE project_id = sqlc.arg(project_id)
   AND created_by_session_id = sqlc.arg(created_by_session_id)
@@ -19,7 +19,7 @@ WHERE project_id = sqlc.arg(project_id)
 -- NULL creator ids require project-level idempotency.
 SELECT id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
        purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, revoked_at,
-       revoked_by, revoked_by_person_id
+       revoked_by, revoked_by_person_id, variable
 FROM managed_secrets
 WHERE project_id = sqlc.arg(project_id)
   AND created_by_session_id IS NULL
@@ -28,14 +28,14 @@ WHERE project_id = sqlc.arg(project_id)
 -- name: GetManagedSecret :one
 SELECT id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
        purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, revoked_at,
-       revoked_by, revoked_by_person_id
+       revoked_by, revoked_by_person_id, variable
 FROM managed_secrets
 WHERE id = ?;
 
 -- name: ListVisibleManagedSecrets :many
 SELECT id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
        purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, revoked_at,
-       revoked_by, revoked_by_person_id
+       revoked_by, revoked_by_person_id, variable
 FROM managed_secrets
 WHERE project_id = sqlc.arg(project_id)
   AND (scope = 'project' OR chat_session_id = sqlc.arg(chat_session_id))
@@ -44,10 +44,25 @@ ORDER BY CASE scope WHEN 'project' THEN 0 ELSE 1 END, created_at ASC, id ASC;
 -- name: ListProjectManagedSecrets :many
 SELECT id, project_id, chat_session_id, created_by_session_id, created_by_person_id, scope, name,
        purpose, origin, format, entropy_bits, operation_id, created_at, agent_use_ends_at, revoked_at,
-       revoked_by, revoked_by_person_id
+       revoked_by, revoked_by_person_id, variable
 FROM managed_secrets
 WHERE project_id = ?
 ORDER BY created_at DESC, id DESC;
+
+-- name: ListProjectScopeSecretVariables :many
+SELECT variable, name
+FROM managed_secrets
+WHERE project_id = sqlc.arg(project_id)
+  AND scope = 'project'
+  AND variable <> '';
+
+-- name: ListChatScopeSecretVariables :many
+SELECT variable, name
+FROM managed_secrets
+WHERE project_id = sqlc.arg(project_id)
+  AND scope = 'chat'
+  AND chat_session_id = sqlc.arg(chat_session_id)
+  AND variable <> '';
 
 -- name: RevokeManagedSecret :execrows
 UPDATE managed_secrets

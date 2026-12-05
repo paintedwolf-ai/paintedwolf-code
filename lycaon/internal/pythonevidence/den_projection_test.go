@@ -258,3 +258,63 @@ func TestDenProjectionVisibilityScopingAndFailClosedNegativeControls(t *testing.
 		})
 	}
 }
+
+func TestPublicationLandedAndFileCount(t *testing.T) {
+	t.Parallel()
+
+	rev := func(sha string) *pythondocuments.DocumentRevision {
+		return &pythondocuments.DocumentRevision{DiskSHA256: sha}
+	}
+	draftRev := func(id string) *pythondocuments.DocumentRevision {
+		return &pythondocuments.DocumentRevision{DocumentID: "doc-open", DocumentRevision: id, UnsavedDraft: true}
+	}
+	delRev := &pythondocuments.DocumentRevision{Absent: true}
+
+	pubs := []pythondocuments.PublicationRecord{
+		// Same file written twice -> counts once.
+		{OperationID: "op-1", Operation: "write", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "a.txt"}, CommittedRevision: rev("sha1")},
+		{OperationID: "op-2", Operation: "write", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "./a.txt"}, CommittedRevision: rev("sha2")},
+		// Move -> counts once at destination.
+		{OperationID: "op-3", Operation: "move", PreviousTarget: &pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "old.txt"}, Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "new.txt"}, CommittedRevision: rev("sha3")},
+		// Partial move: destination landed, source removal failed (nil CommittedRevision) -> counts once.
+		{OperationID: "op-4", Operation: "create", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "moved.txt"}, CommittedRevision: rev("sha4"), PartialFailure: true},
+		{OperationID: "op-5", Operation: "move", PreviousTarget: &pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "src.txt"}, Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "moved.txt"}, PartialFailure: true},
+		// Directory creation, deletion, and move -> do not count.
+		{OperationID: "op-6", Operation: "mkdir", IsDir: true, Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "subdir"}, CommittedRevision: rev("dir1")},
+		{OperationID: "op-7", Operation: "delete", IsDir: true, Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "olddir"}, CommittedRevision: delRev},
+		// Conflict and failed write without committed revision -> do not count.
+		{OperationID: "op-8", Operation: "write", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "conflict.txt"}, Conflict: &pythonruntime.RevisionConflict{ExpectedRevision: "1", ActualRevision: "2"}},
+		{OperationID: "op-9", Operation: "write", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "failed.txt"}},
+		// Unsaved editor buffer edit -> counts once.
+		{OperationID: "op-10", Operation: "write", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "open.md"}, CommittedRevision: draftRev("rev-9")},
+		// Binary PDF creation -> counts once.
+		{OperationID: "op-11", Operation: "create", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "out.pdf"}, CommittedRevision: rev("pdf-sha")},
+		// Deletion of a file -> counts once.
+		{OperationID: "op-12", Operation: "delete", Target: pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "gone.txt"}, CommittedRevision: delRev},
+		// Same relpath in a second root -> distinct file.
+		{OperationID: "op-13", Operation: "write", Target: pythonruntime.CanonicalTarget{RootID: "r2", RelPath: "a.txt"}, CommittedRevision: rev("sha-r2")},
+	}
+
+	// Expected distinct landed files: a.txt (r1), new.txt, moved.txt, open.md, out.pdf, gone.txt, a.txt (r2) = 7.
+	if got := LandedFileCount(pubs); got != 7 {
+		t.Fatalf("LandedFileCount = %d, want 7", got)
+	}
+
+	// Verify projectPublications uses the same landed predicate and omits failed attempts.
+	ledger := NewExecutionLedger(ExecutionRecord{
+		ExecutionID: "exec-landed", CallID: "call-1", SessionID: "s1", Actor: "agent", View: "main",
+	}, nil, fixedClock())
+	for i, p := range pubs {
+		p.ExecutionID = "exec-landed"
+		err := ledger.RecordPublication(p, "call-1", fmt.Sprintf("pub-%d", i), AttributionPythonWorkspacePublication, nil, nil)
+		testutil.FailErr(t, "RecordPublication", err)
+	}
+	proj := ProjectForDen(ledger, ViewerScope{Role: RoleCoordinator, SessionID: "s1", Actor: "agent", View: "main"})
+	if len(proj.Conflicts) != 1 {
+		t.Fatalf("conflicts = %d, want 1", len(proj.Conflicts))
+	}
+	// 13 total records - 1 conflict (op-8) - 2 unlanded failures (op-5, op-9) = 10 landed publications.
+	if len(proj.PublishedDiffs) != 10 {
+		t.Fatalf("published diffs = %d, want 10 (failed attempts must not be listed)", len(proj.PublishedDiffs))
+	}
+}

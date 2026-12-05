@@ -485,8 +485,8 @@ func TestPDF01PromptBudgetDeltas(t *testing.T) {
 			{Name: "pypdf", NormalizedName: "pypdf", Version: "5.1.0", Public: true, Imports: []string{"pypdf"}},
 		},
 	}
-	helpReport := pythoncatalog.RenderTargetedHelp(m, "make a PDF report")
-	helpMerge := pythoncatalog.RenderTargetedHelp(m, "merge PDF")
+	helpReport := pythoncatalog.RenderTargetedHelp(m, "make a PDF report", false)
+	helpMerge := pythoncatalog.RenderTargetedHelp(m, "merge PDF", false)
 
 	t.Logf("ONDEMAND python_schema(o200k=%d->%d cl100k=%d->%d) write_pdf_body(o200k=%d cl100k=%d) pdf_reports_ref(o200k=%d cl100k=%d) convert_docs_body(o200k=%d cl100k=%d) help_pdf_report(o200k=%d cl100k=%d) help_merge_pdf(o200k=%d cl100k=%d)",
 		pyBeforeO, pyAfterO, pyBeforeC, pyAfterC,

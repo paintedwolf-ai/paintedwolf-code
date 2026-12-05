@@ -85,6 +85,8 @@ func parseOutputSource(sourceID, outputDir string) (programID, stream string, ok
 	var base string
 	if strings.HasPrefix(trimmed, "@output/") {
 		base = strings.TrimPrefix(trimmed, "@output/")
+	} else if strings.HasPrefix(trimmed, "$output/") {
+		base = strings.TrimPrefix(trimmed, "$output/")
 	} else if outputDir != "" {
 		cleanPath := filepath.Clean(rest)
 		dir := filepath.Dir(cleanPath)

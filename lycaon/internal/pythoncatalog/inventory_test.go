@@ -11,7 +11,7 @@ func TestExecuteReadOnlyPipInventoryForms(t *testing.T) {
 	m := DefaultLaunchManifest()
 
 	// list (default columns)
-	res, err := ExecuteReadOnlyPip(m, []string{"list"})
+	res, err := ExecuteReadOnlyPip(m, []string{"list"}, false)
 	if err != nil {
 		t.Fatalf("pip list: %v", err)
 	}
@@ -21,7 +21,7 @@ func TestExecuteReadOnlyPipInventoryForms(t *testing.T) {
 
 	// list --format=json and --format json
 	for _, args := range [][]string{{"list", "--format=json"}, {"list", "--format", "json"}} {
-		res, err := ExecuteReadOnlyPip(m, args)
+		res, err := ExecuteReadOnlyPip(m, args, false)
 		if err != nil || res.ExitStatus != 0 {
 			t.Fatalf("pip %v: err=%v res=%+v", args, err, res)
 		}
@@ -39,7 +39,7 @@ func TestExecuteReadOnlyPipInventoryForms(t *testing.T) {
 
 	// list --format=freeze and freeze
 	for _, args := range [][]string{{"list", "--format=freeze"}, {"freeze"}} {
-		res, err := ExecuteReadOnlyPip(m, args)
+		res, err := ExecuteReadOnlyPip(m, args, false)
 		if err != nil || res.ExitStatus != 0 {
 			t.Fatalf("pip %v: err=%v res=%+v", args, err, res)
 		}
@@ -49,7 +49,7 @@ func TestExecuteReadOnlyPipInventoryForms(t *testing.T) {
 	}
 
 	// show NAME (normalized lookup + multiple packages)
-	res, err = ExecuteReadOnlyPip(m, []string{"show", "pyyaml", "ruamel_yaml"})
+	res, err = ExecuteReadOnlyPip(m, []string{"show", "pyyaml", "ruamel_yaml"}, false)
 	if err != nil || res.ExitStatus != 0 {
 		t.Fatalf("pip show: err=%v res=%+v", err, res)
 	}
@@ -58,13 +58,13 @@ func TestExecuteReadOnlyPipInventoryForms(t *testing.T) {
 	}
 
 	// show missing package
-	res, err = ExecuteReadOnlyPip(m, []string{"show", "scipy"})
+	res, err = ExecuteReadOnlyPip(m, []string{"show", "scipy"}, false)
 	if err != nil || res.ExitStatus != 1 || res.Diagnostic == nil || res.Diagnostic.Kind != DiagnosticMissingDistribution {
 		t.Fatalf("expected missing distribution diagnostic, got err=%v res=%+v", err, res)
 	}
 
 	// show partial hit + miss
-	res, err = ExecuteReadOnlyPip(m, []string{"show", "PyYAML", "scipy"})
+	res, err = ExecuteReadOnlyPip(m, []string{"show", "PyYAML", "scipy"}, false)
 	if err != nil || res.ExitStatus != 0 || !strings.Contains(res.Stdout, "Name: PyYAML") || !strings.Contains(res.Stderr, "not found: scipy") {
 		t.Fatalf("unexpected partial show result: err=%v res=%+v", err, res)
 	}
@@ -75,7 +75,7 @@ func TestExecuteReadOnlyPipMutationAndErrors(t *testing.T) {
 	m := DefaultLaunchManifest()
 
 	for _, sub := range []string{"install", "uninstall", "download", "wheel", "upgrade"} {
-		res, err := ExecuteReadOnlyPip(m, []string{sub, "numpy"})
+		res, err := ExecuteReadOnlyPip(m, []string{sub, "numpy"}, false)
 		if err != nil {
 			t.Fatalf("pip %s: %v", sub, err)
 		}
@@ -97,14 +97,14 @@ func TestExecuteReadOnlyPipMutationAndErrors(t *testing.T) {
 		{"show", "--files"},
 		{"freeze", "--all"},
 	} {
-		res, err := ExecuteReadOnlyPip(m, args)
+		res, err := ExecuteReadOnlyPip(m, args, false)
 		if err != nil || res.ExitStatus == 0 {
 			t.Fatalf("pip %v expected non-zero exit without fatal error, got err=%v res=%+v", args, err, res)
 		}
 	}
 
 	// Invalid manifest returns error
-	if _, err := ExecuteReadOnlyPip(ImageManifest{}, []string{"list"}); err == nil {
+	if _, err := ExecuteReadOnlyPip(ImageManifest{}, []string{"list"}, false); err == nil {
 		t.Fatal("expected error for invalid manifest")
 	}
 }
@@ -250,7 +250,7 @@ func TestCompactDiscoverySummaryAndTargetedHelp(t *testing.T) {
 		{query: "merge PDFs", wantMatch: "pypdf", wantOmit: "PyJWT"},
 	}
 	for _, tc := range targetedCases {
-		got := RenderTargetedHelp(m, tc.query)
+		got := RenderTargetedHelp(m, tc.query, true)
 		if !strings.Contains(got, tc.wantMatch) {
 			t.Errorf("RenderTargetedHelp(%q) missing %q:\n%s", tc.query, tc.wantMatch, got)
 		}
@@ -260,14 +260,14 @@ func TestCompactDiscoverySummaryAndTargetedHelp(t *testing.T) {
 	}
 
 	// Verify explicit ReportLab & Platypus discovery plus general PDF authoring still exposing fpdf2.
-	rlHelp := RenderTargetedHelp(m, "reportlab")
+	rlHelp := RenderTargetedHelp(m, "reportlab", false)
 	for _, want := range []string{"reportlab 5.1.3", "Canvas", "Platypus", "xml.sax.saxutils", "escape(", "repeatRows=1", "/packages/fonts/DejaVuSans.ttf", "Image(", "pypdf.PdfReader"} {
 		if !strings.Contains(rlHelp, want) {
 			t.Errorf("RenderTargetedHelp(\"reportlab\") missing %q:\n%s", want, rlHelp)
 		}
 	}
 	for _, generalQuery := range []string{"generate PDF", "lay out a PDF report"} {
-		pdfHelp := RenderTargetedHelp(m, generalQuery)
+		pdfHelp := RenderTargetedHelp(m, generalQuery, false)
 		for _, want := range []string{"(fpdf2)", "(reportlab)"} {
 			if !strings.Contains(pdfHelp, want) {
 				t.Errorf("RenderTargetedHelp(%q) missing %q:\n%s", generalQuery, want, pdfHelp)
@@ -281,26 +281,26 @@ func TestDiagnosticsDistinguishFailureClasses(t *testing.T) {
 	m := DefaultLaunchManifest()
 
 	// Wrong import name: distribution name passed as import
-	d := DiagnoseImport(m, "PyYAML")
+	d := DiagnoseImport(m, "PyYAML", false)
 	if d.Kind != DiagnosticWrongImportName || !strings.Contains(d.Format(), "yaml") {
 		t.Fatalf("DiagnoseImport(PyYAML) = %+v", d)
 	}
 
 	// Wrong import name: legacy alias
-	d = DiagnoseImport(m, "PyPDF2")
+	d = DiagnoseImport(m, "PyPDF2", false)
 	if d.Kind != DiagnosticWrongImportName || !strings.Contains(d.Format(), "pypdf") {
 		t.Fatalf("DiagnoseImport(PyPDF2) = %+v", d)
 	}
 
 	// Wrong import name: wrong casing
-	d = DiagnoseImport(m, "BS4")
+	d = DiagnoseImport(m, "BS4", false)
 	if d.Kind != DiagnosticWrongImportName || !strings.Contains(d.Format(), "bs4") {
 		t.Fatalf("DiagnoseImport(BS4) = %+v", d)
 	}
 
 	// Check the supported alternatives and declared project runner for missing distributions.
 	for _, pkg := range []string{"scipy", "polars", "matplotlib"} {
-		d = DiagnoseImport(m, pkg)
+		d = DiagnoseImport(m, pkg, false)
 		formatted := d.Format()
 		if d.Kind != DiagnosticMissingDistribution ||
 			!strings.Contains(formatted, "numpy") ||
@@ -314,7 +314,7 @@ func TestDiagnosticsDistinguishFailureClasses(t *testing.T) {
 
 	// Missing HTTP clients -> mediated requests
 	for _, pkg := range []string{"httpx", "aiohttp"} {
-		d = DiagnoseImport(m, pkg)
+		d = DiagnoseImport(m, pkg, false)
 		if d.Kind != DiagnosticMissingDistribution || !strings.Contains(d.Format(), "requests") {
 			t.Fatalf("DiagnoseImport(%s) = %+v", pkg, d)
 		}
@@ -322,38 +322,38 @@ func TestDiagnosticsDistinguishFailureClasses(t *testing.T) {
 
 	// Missing fast JSON -> stdlib json
 	for _, pkg := range []string{"orjson", "ujson"} {
-		d = DiagnoseImport(m, pkg)
+		d = DiagnoseImport(m, pkg, false)
 		if d.Kind != DiagnosticMissingDistribution || !strings.Contains(d.Format(), "json") {
 			t.Fatalf("DiagnoseImport(%s) = %+v", pkg, d)
 		}
 	}
 
 	// Missing fuzzy matching -> difflib noting different semantics
-	d = DiagnoseImport(m, "rapidfuzz")
+	d = DiagnoseImport(m, "rapidfuzz", false)
 	if d.Kind != DiagnosticMissingDistribution || !strings.Contains(d.Format(), "difflib") || !strings.Contains(d.Format(), "semantics") {
 		t.Fatalf("DiagnoseImport(rapidfuzz) = %+v", d)
 	}
 
 	// Missing scapy -> dpkt for offline capture reading
-	d = DiagnoseImport(m, "scapy")
+	d = DiagnoseImport(m, "scapy", false)
 	if d.Kind != DiagnosticMissingDistribution || !strings.Contains(d.Format(), "dpkt") {
 		t.Fatalf("DiagnoseImport(scapy) = %+v", d)
 	}
 
 	// Omitted yamllint -> strict ruamel.yaml
-	d = DiagnoseImport(m, "yamllint")
+	d = DiagnoseImport(m, "yamllint", false)
 	if d.Kind != DiagnosticMissingDistribution || !strings.Contains(d.Format(), "ruamel.yaml") {
 		t.Fatalf("DiagnoseImport(yamllint) = %+v", d)
 	}
 
 	// Keccak -> never suggest hashlib.sha3_256
-	d = DiagnoseImport(m, "eth_hash")
+	d = DiagnoseImport(m, "eth_hash", false)
 	if d.Kind != DiagnosticMissingDistribution || strings.Contains(d.Format(), "hashlib.sha3_256") || !strings.Contains(d.Format(), ExternalPythonRoute) {
 		t.Fatalf("DiagnoseImport(eth_hash) = %+v", d)
 	}
 
 	// Empty import
-	d = DiagnoseImport(m, "")
+	d = DiagnoseImport(m, "", false)
 	if d.Kind != DiagnosticMissingDistribution {
 		t.Fatalf("DiagnoseImport('') = %+v", d)
 	}
@@ -386,5 +386,28 @@ func TestDiagnosticsDistinguishFailureClasses(t *testing.T) {
 	d = DiagnoseMutation("pip install requests")
 	if d.Kind != DiagnosticImageMutation || !strings.Contains(d.Format(), ExternalPythonRoute) {
 		t.Fatalf("DiagnoseMutation = %+v", d)
+	}
+}
+
+func TestManagedRequestsDiscovery(t *testing.T) {
+	manifest := DefaultLaunchManifest()
+	for _, admitted := range []bool{false, true} {
+		help := RenderTargetedHelp(manifest, "requests", admitted)
+		for _, fact := range []string{"stream=True", "decoded", "timeout=", "each wait", "The whole response can take longer."} {
+			if !strings.Contains(help, fact) {
+				t.Errorf("requests help omitted %q", fact)
+			}
+		}
+		for _, fact := range []string{`os.environ["NAME"]`, "auth=", "header values", "JSON string values", "form values", "text bodies with a text/* content type", `requests.post(url, data=ref, headers={"Content-Type":"text/plain"})`, "Host header", "params=", "files=", "raw bytes", "Printing or writing a reference"} {
+			if strings.Contains(help, fact) != admitted {
+				t.Errorf("managed capability %t, unexpected visibility of %q", admitted, fact)
+			}
+		}
+		pip, err := ExecuteReadOnlyPip(manifest, []string{"show", "httpx"}, admitted)
+		t.Logf("requests help (admitted=%t): %s", admitted, help)
+		t.Logf("httpx diagnostic (admitted=%t): %s", admitted, pip.Stderr)
+		if err != nil || strings.Contains(pip.Stderr, "resolves managed secret references") != admitted {
+			t.Errorf("managed capability %t, unexpected unsupported-client diagnostic", admitted)
+		}
 	}
 }

@@ -19,6 +19,14 @@ type FieldPart struct {
 	Substitution *ProcessSubstitution
 }
 
+// UnsetExpansion records an unset variable expansion that contributed an empty
+// string at byte Offset within an expanded Field.
+type UnsetExpansion struct {
+	Name   string
+	Span   toolcontract.SourceSpan
+	Offset int
+}
+
 // Field is one expanded argv word with the span of the source word it came from.
 // Substitution is set when the field (or sliced option value) is a single
 // process substitution; parts holds the span decomposition when one or more
@@ -27,7 +35,25 @@ type Field struct {
 	Value        string
 	Span         toolcontract.SourceSpan
 	Substitution *ProcessSubstitution
+	unset        *[]UnsetExpansion
 	parts        *[]FieldPart
+}
+
+// UnsetExpansions returns any unset variable expansions that contributed an
+// empty string to f, or nil when none occurred.
+func (f Field) UnsetExpansions() []UnsetExpansion {
+	if f.unset == nil {
+		return nil
+	}
+	return *f.unset
+}
+
+func unsetPointer(unset []UnsetExpansion) *[]UnsetExpansion {
+	if len(unset) == 0 {
+		return nil
+	}
+	copied := append([]UnsetExpansion(nil), unset...)
+	return &copied
 }
 
 // NewFieldWithParts constructs a Field from contiguous literal and
@@ -84,18 +110,19 @@ func (f Field) Parts() []FieldPart {
 }
 
 // SliceFrom returns the suffix of f starting at byte offset, preserving any
-// process-substitution attachments in the suffix.
+// process-substitution attachments and unset-expansion provenance in the suffix.
 func (f Field) SliceFrom(offset int) Field {
 	if offset <= 0 {
 		return f
 	}
+	slicedUnset := unsetPointer(sliceUnsetFrom(f.UnsetExpansions(), offset))
 	if offset >= len(f.Value) {
-		return Field{Value: "", Span: f.Span}
+		return Field{Value: "", Span: f.Span, unset: slicedUnset}
 	}
 	suffix := f.Value[offset:]
 	parts := f.Parts()
 	if len(parts) == 0 {
-		return Field{Value: suffix, Span: f.Span}
+		return Field{Value: suffix, Span: f.Span, unset: slicedUnset}
 	}
 	remaining := offset
 	var sliced []FieldPart
@@ -111,7 +138,23 @@ func (f Field) SliceFrom(offset int) Field {
 		}
 		sliced = append(sliced, part)
 	}
-	return NewFieldWithParts(suffix, f.Span, sliced)
+	out := NewFieldWithParts(suffix, f.Span, sliced)
+	out.unset = slicedUnset
+	return out
+}
+
+func sliceUnsetFrom(unset []UnsetExpansion, offset int) []UnsetExpansion {
+	if len(unset) == 0 {
+		return nil
+	}
+	var out []UnsetExpansion
+	for _, u := range unset {
+		if u.Offset >= offset {
+			u.Offset -= offset
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // Fields is an ordered argv. Values never reparse or rejoin the words.

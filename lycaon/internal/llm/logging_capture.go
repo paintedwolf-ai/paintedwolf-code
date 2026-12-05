@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,6 +21,8 @@ func captureLLMComplete(providerID string, profile providerprofile.Profile, req 
 	elapsed := time.Since(start).Milliseconds()
 	var usage observability.LLMUsageCapture
 	var summary *observability.LLMCompletionCapture
+	var routeProvider, generationID string
+	capturedTools := captureTools(req.Tools)
 	if out != nil {
 		usage = observability.LLMUsageCapture{
 			PromptTokens:               out.Usage.PromptTokens,
@@ -30,7 +33,9 @@ func captureLLMComplete(providerID string, profile providerprofile.Profile, req 
 			Incomplete:                 out.Usage.Incomplete,
 			CacheCreation1HInputTokens: out.Usage.CacheCreation1HInputTokens,
 		}
-		summary = observability.SummarizeLLMCompletion(out.Content, out.ToolCalls)
+		routeProvider = out.RouteProvider
+		generationID = out.GenerationID
+		summary = observability.SummarizeLLMCompletionForTools(out.Content, out.ToolCalls, capturedTools, out.ToolArgsDiagnostics)
 		var reasoning reasoningCapture
 		reasoning.append(out.Reasoning)
 		summary = reasoning.summarize(summary, err)
@@ -44,7 +49,7 @@ func captureLLMComplete(providerID string, profile providerprofile.Profile, req 
 	if purpose := strings.TrimSpace(req.Debug.Purpose); purpose != "" {
 		callLabel = purpose
 	}
-	observability.LogLLMRequest(providerID, req.Model, callLabel, req.Messages, captureTools(req.Tools), observability.LLMRequestTiming{
+	observability.LogLLMRequest(providerID, req.Model, callLabel, req.Messages, capturedTools, observability.LLMRequestTiming{
 		DurationMs: elapsed,
 		TTFTMs:     elapsed,
 	}, usage, observability.LLMRequestDebug{
@@ -62,6 +67,8 @@ func captureLLMComplete(providerID string, profile providerprofile.Profile, req 
 		MaxIterations:     req.Debug.MaxIterations,
 		WorkflowRevision:  req.Debug.WorkflowRevision,
 		CommandGuidance:   captureCommandGuidance(req.Debug.CommandGuidance),
+		RouteProvider:     routeProvider,
+		GenerationID:      generationID,
 	}, summary, errString(err))
 	return out, err
 }
@@ -79,10 +86,11 @@ func captureLLMStream(ctx context.Context, providerID string, profile providerpr
 	if err != nil {
 		// Capture failures that happen before a stream opens.
 		providerwire.NotePromptCacheUsage(providerID, req, profile, modelcall.TokenUsage{}, start, true)
-		logStreamCapture(providerID, req, start, 0, observability.LLMUsageCapture{}, nil, err)
+		logStreamCapture(providerID, req, start, 0, observability.LLMUsageCapture{}, "", "", nil, err)
 		return nil, err
 	}
 	out := make(chan modelcall.StreamChunk, 64)
+	capturedTools := captureTools(req.Tools)
 	go func() {
 		defer close(out)
 		var ttftMs int64
@@ -90,14 +98,25 @@ func captureLLMStream(ctx context.Context, providerID string, profile providerpr
 		var usage observability.LLMUsageCapture
 		var content strings.Builder
 		var toolCalls []api.ToolCall
+		var toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic
 		var streamErr error
 		var abandoned bool
 		var reasoning reasoningCapture
+		var routeProvider, generationID string
 		for chunk := range ch {
 			if chunk.ResetAttempt() {
 				content.Reset()
 				toolCalls = nil
+				toolArgsDiags = nil
 				reasoning.reset()
+				routeProvider = ""
+				generationID = ""
+			}
+			if routeProvider == "" && chunk.RouteProvider != "" {
+				routeProvider = chunk.RouteProvider
+			}
+			if generationID == "" && chunk.GenerationID != "" {
+				generationID = chunk.GenerationID
 			}
 			reasoning.append(chunk.Reasoning)
 			if chunk.Err != nil {
@@ -112,6 +131,9 @@ func captureLLMStream(ctx context.Context, providerID string, profile providerpr
 			}
 			if len(chunk.ToolCalls) > 0 {
 				toolCalls = chunk.ToolCalls
+			}
+			if len(chunk.ToolArgsDiagnostics) > 0 {
+				toolArgsDiags = chunk.ToolArgsDiagnostics
 			}
 			if chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0 ||
 				chunk.Usage.CacheReadInputTokens > 0 || chunk.Usage.CacheCreationInputTokens > 0 {
@@ -132,7 +154,7 @@ func captureLLMStream(ctx context.Context, providerID string, profile providerpr
 				break
 			}
 		}
-		summary := reasoning.summarize(observability.SummarizeLLMCompletion(content.String(), toolCalls), streamErr)
+		summary := reasoning.summarize(observability.SummarizeLLMCompletionForTools(content.String(), toolCalls, capturedTools, toolArgsDiags), streamErr)
 		providerwire.NotePromptCacheUsage(providerID, req, profile, modelcall.TokenUsage{
 			PromptTokens:               usage.PromptTokens,
 			CompletionTokens:           usage.CompletionTokens,
@@ -142,12 +164,12 @@ func captureLLMStream(ctx context.Context, providerID string, profile providerpr
 			Incomplete:                 usage.Incomplete,
 			CacheCreation1HInputTokens: usage.CacheCreation1HInputTokens,
 		}, start, streamErr != nil || abandoned)
-		logStreamCapture(providerID, req, start, ttftMs, usage, summary, streamErr)
+		logStreamCapture(providerID, req, start, ttftMs, usage, routeProvider, generationID, summary, streamErr)
 	}()
 	return out, nil
 }
 
-func logStreamCapture(providerID string, req modelcall.CompletionRequest, start time.Time, ttftMs int64, usage observability.LLMUsageCapture, summary *observability.LLMCompletionCapture, responseErr error) {
+func logStreamCapture(providerID string, req modelcall.CompletionRequest, start time.Time, ttftMs int64, usage observability.LLMUsageCapture, routeProvider, generationID string, summary *observability.LLMCompletionCapture, responseErr error) {
 	// Purpose identifies utility streams in the capture.
 	callLabel := "stream"
 	if purpose := strings.TrimSpace(req.Debug.Purpose); purpose != "" {
@@ -171,6 +193,8 @@ func logStreamCapture(providerID string, req modelcall.CompletionRequest, start 
 		MaxIterations:     req.Debug.MaxIterations,
 		WorkflowRevision:  req.Debug.WorkflowRevision,
 		CommandGuidance:   captureCommandGuidance(req.Debug.CommandGuidance),
+		RouteProvider:     routeProvider,
+		GenerationID:      generationID,
 	}, summary, errString(responseErr))
 }
 

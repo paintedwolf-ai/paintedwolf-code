@@ -78,11 +78,11 @@ func TestWorkspaceRootsPromptMarksSessionFolderAndOmittedCount(t *testing.T) {
 			assertNoHostPaths(t, "workspace-roots", block, refs)
 			if tc.rootCount > 1 {
 				for _, r := range refs[:listed] {
-					if !strings.Contains(block, "@"+r.Label) {
-						t.Fatalf("row missing @%s in\n%s", r.Label, block)
+					if !strings.Contains(block, "$"+r.Variable) {
+						t.Fatalf("row missing $%s in\n%s", r.Variable, block)
 					}
 				}
-				if line := lineContaining(block, "@"+active.Label); line == "" || !strings.Contains(line, "(session folder)") {
+				if line := lineContaining(block, "$"+active.Variable); line == "" || !strings.Contains(line, "(session folder)") {
 					t.Fatalf("active root line missing (session folder): %q", line)
 				}
 				if strings.Contains(block, "(primary)") {
@@ -98,7 +98,7 @@ func TestWorkspaceRootsPromptMarksSessionFolderAndOmittedCount(t *testing.T) {
 
 func TestWorkspaceRootsPromptKeepsProtectedAttachmentQualified(t *testing.T) {
 	root := projectroot.RootRef{
-		ID: "state", Label: "private-folder", Path: rootfacts.Install(t).InsideState, IsPrimary: true,
+		ID: "state", Label: "private-folder", Variable: "private_folder", Path: rootfacts.Install(t).InsideState, IsPrimary: true,
 	}
 	refs := []projectroot.RootRef{root}
 	engine := contractcheck.BundledPromptEngineForRoot(t)
@@ -118,7 +118,7 @@ func TestWorkspaceRootsPromptKeepsProtectedAttachmentQualified(t *testing.T) {
 
 	for kind, text := range map[string]string{"workspace": block, "notice": kick} {
 		assertNoHostPaths(t, kind, text, refs)
-		if !strings.Contains(text, "@private-folder (exact item access requires approval)") || strings.Contains(text, "(session folder)") {
+		if !strings.Contains(text, "$private_folder") || !strings.Contains(text, "private-folder") || !strings.Contains(text, "(exact item access requires approval)") || strings.Contains(text, "(session folder)") {
 			t.Errorf("%s did not explain the exact-approval folder: %q", kind, text)
 		}
 	}
@@ -155,13 +155,13 @@ func TestUnifiedFolderBlockGrammarAtEveryRootCount(t *testing.T) {
 			assertNoHostPaths(t, "workspace-roots", block, refs)
 			if tc.rootCount > 0 {
 				active, _ := projectroot.ActiveRoot(refs, activeID)
-				activeLine := lineContaining(block, "@"+active.Label)
+				activeLine := lineContaining(block, "$"+active.Variable)
 				if activeLine == "" || !strings.Contains(activeLine, "(session folder)") {
 					t.Fatalf("active row not marked: %q in\n%s", activeLine, block)
 				}
 				for _, r := range refs {
-					if !strings.Contains(block, "@"+r.Label) {
-						t.Fatalf("row missing @%s in\n%s", r.Label, block)
+					if !strings.Contains(block, "$"+r.Variable) {
+						t.Fatalf("row missing $%s in\n%s", r.Variable, block)
 					}
 				}
 				if strings.Contains(block, "(primary)") {
@@ -173,7 +173,7 @@ func TestUnifiedFolderBlockGrammarAtEveryRootCount(t *testing.T) {
 			contractcheck.FailErr(t, "render command-surface", err)
 			assertNoHostPaths(t, "command-surface", cmd, refs)
 
-			// The roots-changed kick names every change and row by @label.
+			// The roots-changed kick names every change and row by $variable.
 			profiles, err := sandbox.LoadToolProfiles()
 			contractcheck.FailErr(t, "LoadToolProfiles", err)
 			reader, err := prompts.NewReader(prompts.HostFacts{
@@ -187,41 +187,41 @@ func TestUnifiedFolderBlockGrammarAtEveryRootCount(t *testing.T) {
 			})
 			contractcheck.FailErr(t, "NewReader coordinator", err)
 			before := refs
-			added := projectroot.RootRef{ID: "extra", Label: "extra", Path: filepath.Join(t.TempDir(), "extra")}
+			added := projectroot.RootRef{ID: "extra", Label: "extra", Variable: "extra", Path: filepath.Join(t.TempDir(), "extra")}
 			after := append(append([]projectroot.RootRef{}, refs...), added)
 			change := projectroot.DiffRoots(before, after)
 			kick, err := engine.RenderKick(ctx, reader, "coordinator-roots-changed", prompts.RootsChangedKickData(change, after, activeID))
 			contractcheck.FailErr(t, "render roots-changed kick", err)
 			assertNoHostPaths(t, "roots-changed kick", kick, append(refs, added))
-			if !strings.Contains(kick, "@extra") {
-				t.Fatalf("kick does not name the added folder by @label:\n%s", kick)
+			if !strings.Contains(kick, "$extra") {
+				t.Fatalf("kick does not name the added folder by $variable:\n%s", kick)
 			}
 			if tc.rootCount > 0 {
 				active, _ := projectroot.ActiveRoot(after, activeID)
-				if activeLine := lineContaining(kick, "@"+active.Label); activeLine == "" || !strings.Contains(activeLine, "(session folder)") {
+				if activeLine := lineContaining(kick, "$"+active.Variable); activeLine == "" || !strings.Contains(activeLine, "(session folder)") {
 					t.Fatalf("kick active row not marked: %q in\n%s", activeLine, kick)
 				}
 			}
 
-			// The detach-canceled kick names the folder by @label, and stays
+			// The detach-canceled kick names the folder by label in words, and stays
 			// grammatical when the host cannot supply one (project delete).
 			detach, err := engine.RenderKick(ctx, reader, "coordinator-root-detach-canceled", map[string]any{
 				"root_id": "extra", "label": "extra", "workers": []any{}, "overlays": []any{}, "reason": "folder removed",
 			})
 			contractcheck.FailErr(t, "render detach-canceled kick", err)
 			assertNoHostPaths(t, "detach-canceled kick", detach, refs)
-			if !strings.Contains(detach, "@extra") {
-				t.Fatalf("detach kick does not name the folder by @label:\n%s", detach)
+			if !strings.Contains(detach, "extra") || strings.Contains(detach, "@extra") {
+				t.Fatalf("detach kick must name the folder in words without @:\n%s", detach)
 			}
 			plain, err := engine.RenderKick(ctx, reader, "coordinator-root-detach-canceled", map[string]any{})
 			contractcheck.FailErr(t, "render bare detach-canceled kick", err)
 			assertNoHostPaths(t, "bare detach-canceled kick", plain, refs)
 
-			// The board orientation names every root by @label at multi-root
+			// The board orientation names every root by $variable at multi-root
 			// and stays single-root at one folder.
 			orientationRoots := make([]api.BoardOrientationRoot, 0, len(refs))
 			for _, r := range refs {
-				orientationRoots = append(orientationRoots, api.BoardOrientationRoot{Label: r.Label, IsPrimary: r.IsPrimary, Brief: api.RepoBrief{FileCount: 3}})
+				orientationRoots = append(orientationRoots, api.BoardOrientationRoot{Label: r.Label, Variable: r.Variable, IsPrimary: r.IsPrimary, Brief: api.RepoBrief{FileCount: 3}})
 			}
 			snap := api.BoardSnapshot{Repo: api.RepoBrief{FileCount: 3}, OrientationRoots: orientationRoots}
 			board, err := inject.RenderBoardOrientationInject(ctx, renderer, reader, "sess-ac-wr03", snap, packboard.InjectScopeFull, false, false, time.Now().UTC())
@@ -229,11 +229,11 @@ func TestUnifiedFolderBlockGrammarAtEveryRootCount(t *testing.T) {
 			assertNoHostPaths(t, "board orientation", board, refs)
 			if tc.rootCount > 1 {
 				for _, r := range refs {
-					if !strings.Contains(board, "## @"+r.Label) {
-						t.Fatalf("board missing @%s header in\n%s", r.Label, board)
+					if !strings.Contains(board, "## $"+r.Variable) {
+						t.Fatalf("board missing $%s header in\n%s", r.Variable, board)
 					}
 				}
-			} else if strings.Contains(board, "## @") {
+			} else if strings.Contains(board, "## $") || strings.Contains(board, "## @") {
 				t.Fatalf("board grew multi-root headers below two roots:\n%s", board)
 			}
 		})
@@ -305,9 +305,11 @@ func workspaceRootsReferenceFixture(t *testing.T, rootCount int) (scope.Projects
 	base := t.TempDir()
 	p := &project.Project{ID: "workspace-roots-project", Roots: make([]project.Root, rootCount)}
 	for i := range p.Roots {
+		label := workspaceRootLabel(i, rootCount)
 		p.Roots[i] = project.Root{
 			ID: fmt.Sprintf("root-%03d", i), ProjectID: p.ID, IsPrimary: i == 0,
-			Path: filepath.Join(base, fmt.Sprintf("root-%03d", i)), Label: workspaceRootLabel(i, rootCount),
+			Path: filepath.Join(base, fmt.Sprintf("root-%03d", i)), Label: label,
+			Variable: strings.ToLower(strings.ReplaceAll(label, "-", "_")),
 		}
 	}
 	refs, active := workspaceRootsActive(t, project.RootRefsFrom(p), rootCount)

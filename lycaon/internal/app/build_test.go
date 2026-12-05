@@ -15,7 +15,10 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/app/configuration"
+	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/app/persistence"
+	"github.com/lycaon/lycaon/internal/app/security"
+	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -27,12 +30,17 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow"
+	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -409,5 +417,35 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	testutil.FailErr(t, "compose worker assignment", err)
 	if !strings.Contains(rendered, "auth-fixer") || !strings.Contains(rendered, "check middleware") {
 		t.Fatalf("rendered assignment missing worker or prompt: %s", rendered)
+	}
+}
+
+func TestWireSecretCapabilitiesChecksVariableAvailability(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	database := testdbfixture.Open(t, "wire-secrets.db")
+	testdbseed.InsertSession(t, database, "wire-chat", testdbseed.DefaultProjectID)
+
+	asks := &workflowinputs.Asks{}
+	b := &serveBuilder{
+		security: security.New(t.Context(), database, sessionstore.NewSQL(database), nil, nil),
+		execution: execution.Runtime{
+			Host: &toolhost.Runtime{
+				Registry: tools.NewDefaultRegistry(),
+				Executor: &toolexecution.Executor{Secrets: &toolexecution.Secrets{}},
+			},
+		},
+		workflows: &workflows.Runtime{
+			Manager: &workflow.RunManager{Asks: asks},
+		},
+	}
+	testutil.FailErr(t, "wireSecretCapabilities", b.wireSecretCapabilities())
+	if asks.SecretVariableCheck == nil {
+		t.Fatal("expected SecretVariableCheck to be wired")
+	}
+	if _, _, ok, err := asks.SecretVariableCheck(t.Context(), testdbseed.DefaultProjectID, "wire-chat", "chat", "NEW_API_KEY"); err != nil || !ok {
+		t.Fatalf("available var = (%v, %v), want (true, nil)", ok, err)
+	}
+	if reason, holder, ok, err := asks.SecretVariableCheck(t.Context(), testdbseed.DefaultProjectID, "wire-chat", "chat", "PATH"); err != nil || ok || reason == "" || holder == "" {
+		t.Fatalf("reserved var = (reason=%q holder=%q ok=%v err=%v)", reason, holder, ok, err)
 	}
 }
