@@ -82,28 +82,20 @@ func makeProfileReader(t *testing.T, eff *extpacks.EffectiveCatalog, id string, 
 	return reader
 }
 
-func TestPDFSkillEligibilityAcrossProfilesAndHostResources(t *testing.T) {
-	t.Parallel()
+type pdfSkillEligibilityCase struct {
+	name               string
+	offered            []string
+	cmdEffects         toolcontract.CommandEffects
+	resources          []hostresources.State
+	wantWritePDF       bool
+	wantConvertDocs    bool
+	wantHeaderContains []string
+	wantHeaderOmits    []string
+	wantDeniedDiag     bool
+}
 
-	eff := stockCatalogForPDFTest(t)
-	bundled := loadBundledPDFSkills(t, eff)
-	allCmdEffects := toolcontract.AllCommandEffects()
-	readOnlyEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	testutil.FailErr(t, "read-only command effects", err)
-
-	reachExec := hostresources.Reach{Surfaces: []hostresources.ExecutionSurface{hostresources.SurfaceProcessExec}}
-
-	cases := []struct {
-		name               string
-		offered            []string
-		cmdEffects         toolcontract.CommandEffects
-		resources          []hostresources.State
-		wantWritePDF       bool
-		wantConvertDocs    bool
-		wantHeaderContains []string
-		wantHeaderOmits    []string
-		wantDeniedDiag     bool
-	}{
+func pdfSkillEligibilityCases(allCmdEffects, readOnlyEffects toolcontract.CommandEffects) []pdfSkillEligibilityCase {
+	return []pdfSkillEligibilityCase{
 		{
 			name:            "python-only",
 			offered:         []string{"python"},
@@ -229,6 +221,19 @@ func TestPDFSkillEligibilityAcrossProfilesAndHostResources(t *testing.T) {
 			wantDeniedDiag:  true,
 		},
 	}
+}
+
+func TestPDFSkillEligibilityAcrossProfilesAndHostResources(t *testing.T) {
+	t.Parallel()
+
+	eff := stockCatalogForPDFTest(t)
+	bundled := loadBundledPDFSkills(t, eff)
+	allCmdEffects := toolcontract.AllCommandEffects()
+	readOnlyEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "read-only command effects", err)
+
+	reachExec := hostresources.Reach{Surfaces: []hostresources.ExecutionSurface{hostresources.SurfaceProcessExec}}
+	cases := pdfSkillEligibilityCases(allCmdEffects, readOnlyEffects)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
