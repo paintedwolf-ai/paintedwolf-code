@@ -29,7 +29,7 @@ func (s stubDirectIPRuntime) ConsumePermit(hitl.EffectPermitIdentity, string, st
 	return s.allow, s.err
 }
 func (s stubDirectIPRuntime) Authorized(hitl.EffectPermitIdentity, string) bool { return false }
-func (s stubDirectIPRuntime) LeaseCovers(string, hitl.DirectIPLease) bool      { return false }
+func (s stubDirectIPRuntime) LeaseCovers(string, hitl.DirectIPLease) bool       { return false }
 func (s stubDirectIPRuntime) GrantChat(string, hitl.DirectIPLease, string, string, *time.Time) bool {
 	return false
 }
