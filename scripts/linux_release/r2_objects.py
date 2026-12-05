@@ -7,6 +7,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -59,6 +60,36 @@ def delete_fixture_object(key: str):
                     os.environ["R2_BUCKET"] + "/" + key, "--remote"], check=True)
 
 
+def cleanup_rehearsal_prefix(storage_prefix: str) -> int:
+    """Delete every object under a run-owned release-system-tests/ prefix and verify emptiness."""
+    prefix(storage_prefix, True)
+    if os.environ.get("RELEASE_R2_TRANSPORT") != "s3":
+        raise ValueError("rehearsal prefix cleanup requires S3 transport")
+    from scripts.release_storage.s3 import request
+    scope = storage_prefix + "/"
+    deleted, token, seen_tokens = 0, None, set()
+    while True:
+        args = ["list-objects-v2", "--prefix", scope]
+        if token is not None:
+            args += ["--continuation-token", token]
+        response = request(*args)
+        for item in response.get("Contents") or []:
+            key = item.get("Key") if isinstance(item, dict) else None
+            if not isinstance(key, str) or not key.startswith(scope):
+                raise ValueError("rehearsal cleanup listing returned a key outside the run-owned prefix")
+            delete_fixture_object(key)
+            deleted += 1
+        if not response.get("IsTruncated"):
+            break
+        token = response.get("NextContinuationToken")
+        if not isinstance(token, str) or not token or token in seen_tokens:
+            raise ValueError("rehearsal cleanup listing returned an invalid continuation token")
+        seen_tokens.add(token)
+    if request("list-objects-v2", "--prefix", scope).get("Contents"):
+        raise ValueError("rehearsal prefix cleanup left objects behind")
+    return deleted
+
+
 def tamper_fixture_object(key: str, source: Path, destination: Path):
     prefix(key, True)
     destination.write_bytes(source.read_bytes() + b"changed fixture bytes")
@@ -109,6 +140,9 @@ def public_bytes(url: str, source: Path, mutable=False, *, expected_identity=Non
 
 
 def current(key: str, directory: Path) -> dict | None:
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
     from release_distribution import decode_storage
     if os.environ.get("RELEASE_R2_TRANSPORT") == "s3":
         from scripts.release_storage.s3 import read_bytes
