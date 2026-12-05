@@ -102,6 +102,7 @@ class DesktopX11GeometryRecoveryTests(unittest.TestCase):
         with patch.object(x11, "InstalledApp", side_effect=make_app), \
                 patch.object(x11, "session_environment", return_value=ENV), \
                 patch.object(x11, "process_identity", return_value=IDENTITY), \
+                patch.object(x11, "_descendant_pids", return_value=[IDENTITY["pid"]]), \
                 patch.object(x11, "interactive_window", return_value={"visible": True}), \
                 patch.object(x11.shutil, "which", return_value="/usr/bin/xdotool"), \
                 patch.object(x11.subprocess, "run", side_effect=lambda *a, **kw: next(responses)):
@@ -113,6 +114,22 @@ class DesktopX11GeometryRecoveryTests(unittest.TestCase):
         obs = self._read_execution("windowing", "geometry-recovery")["observations"]
         self.assertEqual(obs["resized_geometry"], {"x": 80, "y": 60, "width": 960, "height": 680})
         self.assertEqual(obs["restarted_geometry"], {"x": 80, "y": 60, "width": 960, "height": 680})
+
+    def test_find_app_window_traverses_three_hop_pw_launch_descendant_tree(self):
+        # pw-launch (4242) -> pw-launch-entry (4300) -> painted-wolf-code (4400) owns X11 window 987654
+        app = _FakeApp(_binding())
+
+        def fake_run(cmd, **kw):
+            if cmd == ["/usr/bin/xdotool", "search", "--onlyvisible", "--pid", "4400"]:
+                return _completed(b"987654\n", returncode=0)
+            return _completed(b"", returncode=1)
+
+        with patch.object(x11, "_descendant_pids", return_value=[4242, 4300, 4400]), \
+                patch.object(x11.subprocess, "run", side_effect=fake_run) as run_mock:
+            wid = x11._find_app_window_id("/usr/bin/xdotool", ENV, app)
+
+        self.assertEqual(wid, "987654")
+        self.assertEqual(run_mock.call_count, 3)
 
     def test_negative_control_broken_app_ignores_resize_fails(self):
         responses = iter([
@@ -126,6 +143,7 @@ class DesktopX11GeometryRecoveryTests(unittest.TestCase):
         with patch.object(x11, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
                 patch.object(x11, "session_environment", return_value=ENV), \
                 patch.object(x11, "process_identity", return_value=IDENTITY), \
+                patch.object(x11, "_descendant_pids", return_value=[IDENTITY["pid"]]), \
                 patch.object(x11, "interactive_window", return_value={"visible": True}), \
                 patch.object(x11.shutil, "which", return_value="/usr/bin/xdotool"), \
                 patch.object(x11.subprocess, "run", side_effect=lambda *a, **kw: next(responses)):
@@ -148,6 +166,7 @@ class DesktopX11GeometryRecoveryTests(unittest.TestCase):
         with patch.object(x11, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
                 patch.object(x11, "session_environment", return_value=ENV), \
                 patch.object(x11, "process_identity", return_value=IDENTITY), \
+                patch.object(x11, "_descendant_pids", return_value=[IDENTITY["pid"]]), \
                 patch.object(x11, "interactive_window", return_value={"visible": True}), \
                 patch.object(x11.shutil, "which", return_value="/usr/bin/xdotool"), \
                 patch.object(x11.subprocess, "run", side_effect=lambda *a, **kw: next(responses)):

@@ -62,20 +62,50 @@ def _verify_app_alive_and_healthy(app: InstalledApp) -> dict:
     return {"interactive": interactive, "engine_health": health["status"]}
 
 
+def _descendant_pids(root_pid: int) -> list[int]:
+    """Return [root_pid, ...descendants] in BFS order by reading /proc/<pid>/stat."""
+    children_by_parent: dict[int, list[int]] = {}
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            try:
+                ident = process_identity(pid)
+            except (OSError, ValueError):
+                continue
+            children_by_parent.setdefault(ident["parent_pid"], []).append(pid)
+    ordered: list[int] = []
+    queue = [root_pid]
+    seen = {root_pid}
+    while queue and len(ordered) < 256:
+        current = queue.pop(0)
+        ordered.append(current)
+        for child in sorted(children_by_parent.get(current, ())):
+            if child not in seen:
+                seen.add(child)
+                queue.append(child)
+    return ordered
+
+
 def _find_app_window_id(xdotool: str, env: dict[str, str], app: InstalledApp) -> str:
     launch = app.observations.get("launch_identity") or {}
-    pid = launch.get("pid")
-    if type(pid) is not int or pid <= 1:
+    root_pid = launch.get("pid")
+    if type(root_pid) is not int or root_pid <= 1:
         raise CaseUnavailable("installed-desktop-pid-unavailable-for-x11-window-lookup")
-    proc = _run_tool([xdotool, "search", "--onlyvisible", "--pid", str(pid)], env)
-    window_ids = [
-        line.strip()
-        for line in proc.stdout.decode("utf-8", errors="replace").splitlines()
-        if re.fullmatch(r"[0-9]+", line.strip())
-    ]
-    if proc.returncode != 0 or not window_ids:
-        raise CaseUnavailable("installed-desktop-x11-window-not-found")
-    return window_ids[0]
+    # pw-launch spawns sealed descendants (pw-launch -> pw-launch-entry -> painted-wolf-code);
+    # search all live process-tree PIDs rooted at launch_identity["pid"].
+    for candidate_pid in _descendant_pids(root_pid):
+        proc = _run_tool([xdotool, "search", "--onlyvisible", "--pid", str(candidate_pid)], env)
+        window_ids = [
+            line.strip()
+            for line in proc.stdout.decode("utf-8", errors="replace").splitlines()
+            if re.fullmatch(r"[0-9]+", line.strip())
+        ]
+        if proc.returncode == 0 and window_ids:
+            return window_ids[0]
+    raise CaseUnavailable("installed-desktop-x11-window-not-found")
 
 
 def _parse_geometry(raw: str) -> dict[str, int]:
