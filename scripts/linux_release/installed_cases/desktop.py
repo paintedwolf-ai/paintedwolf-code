@@ -102,6 +102,9 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if inputs not in ({}, {"format_version": 1}):
         raise ValueError("desktop driver does not accept arbitrary fixture or command inputs")
     if (capability, case) != ("installation", "clean-install-and-launch"):
+        from . import desktop_git_recovery
+        if (capability, case) in desktop_git_recovery.CASES:
+            return desktop_git_recovery.execute(binding, capability, case, root)
         return retain(binding, capability, case, root, "unverified",
                       {"reason": "native-desktop-interaction-driver-required"})
     transaction = installation_transaction(binding, root)
