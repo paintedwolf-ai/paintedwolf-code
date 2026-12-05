@@ -44,6 +44,7 @@ function chipToPending(
         mediaType: chip.mime,
         startLine: chip.startLine,
         endLine: chip.endLine,
+        preserveWirePath: true,
       };
     }
     case "path-folder": {
@@ -58,6 +59,7 @@ function chipToPending(
         projectId,
         rootId,
         path,
+        preserveWirePath: true,
       };
     }
     case "external-file":
