@@ -146,11 +146,18 @@ func OnDemandExamples() []CapabilityExample {
 			Snippet:      "from fpdf import FPDF\npdf = FPDF()\npdf.add_font('DejaVu', '', '/packages/fonts/DejaVuSans.ttf')\npdf.add_font('DejaVu', 'B', '/packages/fonts/DejaVuSans-Bold.ttf')\npdf.add_page()\npdf.set_font('DejaVu', 'B', 14)\npdf.cell(0, 10, 'Quarterly Report — Zurich & Tokyo', new_x='LMARGIN', new_y='NEXT')\npdf.output('report.pdf')",
 		},
 		{
-			ID:           "pypdf",
-			Title:        "Extract text, inspect links and merge PDF files with pypdf",
+			ID:           "pypdf-inspect-pdf",
+			Title:        "Inspect PDF page count, text and link URIs read-only with pypdf",
 			Distribution: "pypdf",
-			TaskPhrases:  []string{"merge PDF", "extract PDF text", "inspect PDF links", "pypdf"},
-			Snippet:      "from pypdf import PdfReader, PdfWriter\nreader = PdfReader('report.pdf')\npages = [p.extract_text() or '' for p in reader.pages]\nwriter = PdfWriter()\nfor src in ('part1.pdf', 'part2.pdf'):\n    writer.append(src)\nwriter.write('merged.pdf')",
+			TaskPhrases:  []string{"inspect PDF links", "verify PDF report", "extract PDF text", "check PDF pages", "pypdf"},
+			Snippet:      "from pypdf import PdfReader\nreader = PdfReader('report.pdf')\npage_count = len(reader.pages)\ntexts = [p.extract_text() or '' for p in reader.pages]\nlinks = []\nfor idx, p in enumerate(reader.pages, 1):\n    for ref in p.get('/Annots') or []:\n        obj = ref.get_object()\n        act = obj.get('/A')\n        uri = act.get_object().get('/URI') if act is not None else None\n        if obj.get('/Subtype') == '/Link' and uri:\n            links.append((idx, str(uri)))",
+		},
+		{
+			ID:           "pypdf-merge-pdf",
+			Title:        "Merge PDF files in order with pypdf",
+			Distribution: "pypdf",
+			TaskPhrases:  []string{"merge PDF", "combine PDFs", "rearrange PDF pages", "pypdf"},
+			Snippet:      "from pypdf import PdfWriter\nwriter = PdfWriter()\nfor src in ('part1.pdf', 'part2.pdf'):\n    writer.append(src)\nwith open('merged.pdf', 'wb') as out:\n    writer.write(out)",
 		},
 		{
 			ID:           "pygments",

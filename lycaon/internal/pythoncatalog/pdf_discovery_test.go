@@ -18,51 +18,66 @@ func TestPDFTargetedHelpAndTokenOrderIndependence(t *testing.T) {
 		{
 			query:     "make a PDF report",
 			wantMatch: []string{"(fpdf2)", "DejaVuSans.ttf"},
-			wantOmit:  []string{"(pypdf)", "(python-pptx)"},
+			wantOmit:  []string{"(pypdf-inspect-pdf)", "(pypdf-merge-pdf)", "(python-pptx)"},
 		},
 		{
 			query:     "make a report in PDF",
 			wantMatch: []string{"(fpdf2)", "DejaVuSans.ttf"},
-			wantOmit:  []string{"(pypdf)", "(python-pptx)"},
+			wantOmit:  []string{"(pypdf-inspect-pdf)", "(pypdf-merge-pdf)", "(python-pptx)"},
 		},
 		{
 			query:     "report in PDF make a",
 			wantMatch: []string{"(fpdf2)", "DejaVuSans.ttf"},
-			wantOmit:  []string{"(pypdf)"},
+			wantOmit:  []string{"(pypdf-inspect-pdf)", "(pypdf-merge-pdf)"},
 		},
 		{
 			query:     "PDF report",
-			wantMatch: []string{"(fpdf2)", "fpdf2 2.9.0"},
-			wantOmit:  []string{"(pypdf)"},
+			wantMatch: []string{"(fpdf2)", "(pypdf-inspect-pdf)", "fpdf2 2.9.0"},
+			wantOmit:  []string{"(pypdf-merge-pdf)"},
 		},
 		{
 			query:     "report PDF",
-			wantMatch: []string{"(fpdf2)"},
-			wantOmit:  []string{"(pypdf)"},
+			wantMatch: []string{"(fpdf2)", "(pypdf-inspect-pdf)"},
+			wantOmit:  []string{"(pypdf-merge-pdf)"},
 		},
 		{
 			query:     "DejaVuSans report",
 			wantMatch: []string{"(fpdf2)"},
-			wantOmit:  []string{"(pypdf)"},
+			wantOmit:  []string{"(pypdf-inspect-pdf)", "(pypdf-merge-pdf)"},
+		},
+		{
+			query:     "inspect PDF links",
+			wantMatch: []string{"(pypdf-inspect-pdf)", "PdfReader('report.pdf')", "/Annots", "/Link", "/URI"},
+			wantOmit:  []string{"(pypdf-merge-pdf)", "PdfWriter", "merged.pdf", "(fpdf2)"},
+		},
+		{
+			query:     "verify PDF report",
+			wantMatch: []string{"(pypdf-inspect-pdf)", "PdfReader('report.pdf')", "page_count", "/URI"},
+			wantOmit:  []string{"(pypdf-merge-pdf)", "PdfWriter", "merged.pdf", "(fpdf2)"},
+		},
+		{
+			query:     "links PDF inspect",
+			wantMatch: []string{"(pypdf-inspect-pdf)", "/URI"},
+			wantOmit:  []string{"(pypdf-merge-pdf)", "PdfWriter"},
 		},
 		{
 			query:     "merge PDF",
-			wantMatch: []string{"(pypdf)", "PdfWriter", "pypdf"},
-			wantOmit:  []string{"(fpdf2)"},
+			wantMatch: []string{"(pypdf-merge-pdf)", "PdfWriter", "merged.pdf", "pypdf"},
+			wantOmit:  []string{"(pypdf-inspect-pdf)", "(fpdf2)"},
 		},
 		{
 			query:     "PDF merge",
-			wantMatch: []string{"(pypdf)", "PdfWriter"},
-			wantOmit:  []string{"(fpdf2)"},
+			wantMatch: []string{"(pypdf-merge-pdf)", "PdfWriter", "merged.pdf"},
+			wantOmit:  []string{"(pypdf-inspect-pdf)", "(fpdf2)"},
 		},
 		{
 			query:     "fpdf",
 			wantMatch: []string{"(fpdf2)", "from fpdf import FPDF"},
-			wantOmit:  []string{"(pypdf)"},
+			wantOmit:  []string{"(pypdf-inspect-pdf)", "(pypdf-merge-pdf)"},
 		},
 		{
 			query:     "pypdf",
-			wantMatch: []string{"(pypdf)", "from pypdf import PdfReader, PdfWriter"},
+			wantMatch: []string{"(pypdf-inspect-pdf)", "(pypdf-merge-pdf)", "from pypdf import PdfReader", "from pypdf import PdfWriter"},
 			wantOmit:  []string{"(fpdf2)"},
 		},
 		// Punctuated package identifiers preserved through exact/substring match first.
@@ -122,7 +137,7 @@ func TestPDFTargetedHelpRetainsManifestFilter(t *testing.T) {
 		return d.NormalizedName == "fpdf2" || d.NormalizedName == "pypdf"
 	})
 
-	for _, query := range []string{"make a PDF report", "make a report in PDF", "PDF report", "merge PDF", "PDF merge"} {
+	for _, query := range []string{"make a PDF report", "make a report in PDF", "PDF report", "inspect PDF links", "verify PDF report", "merge PDF", "PDF merge"} {
 		got := RenderTargetedHelp(filtered, query)
 		if !strings.HasPrefix(got, "No matching Portable Python package or example.") {
 			t.Errorf("RenderTargetedHelp(without pdf pkgs, %q) leaked unavailable package:\n%s", query, got)
