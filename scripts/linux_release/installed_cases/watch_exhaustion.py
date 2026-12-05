@@ -79,23 +79,21 @@ def _is_recovered(watch: dict) -> bool:
     )
 
 
-def _create_many_dir_workspace(base: Path, count: int = WORKSPACE_DIR_COUNT) -> Path:
-    ws = Path(tempfile.mkdtemp(prefix='watch-exhaustion-', dir=base))
+def _populate_many_dir_workspace(ws: Path, count: int = WORKSPACE_DIR_COUNT) -> None:
     for idx in range(count):
         sub = ws / f'dir_{idx:03d}'
         sub.mkdir(parents=True, exist_ok=True)
         (sub / 'item.txt').write_text(f'watch fixture {idx}\n', encoding='utf-8')
-    return ws
 
 
 def _poll_watch(app, project_id: str, predicate, *, timeout: float = 10.0, interval: float = 0.25) -> dict:
     deadline = time.monotonic() + timeout
     last_watch: dict = {}
     while True:
-        health = app.api.request('GET', '/health')
+        health = app.request('GET', '/health')
         if health.get('status') != 200:
             raise CaseFailed('installed-engine-unhealthy-during-watch-exhaustion')
-        resp = app.api.request('GET', f'/v1/projects/{project_id}/source/workspace')
+        resp = app.request('GET', f'/v1/projects/{project_id}/source/workspace')
         if resp.get('status') != 200:
             raise CaseFailed('source-workspace-endpoint-failed')
         last_watch = _extract_watch_coverage(resp.get('body') or {})
@@ -124,63 +122,82 @@ def run_watch_exhaustion_recovery(
     if orig_watches <= low_limit:
         raise CaseUnavailable('host-inotify-limit-already-at-or-below-exhaustion-threshold')
 
-    ws = _create_many_dir_workspace(root, count=dir_count)
-    app = app_factory(binding)
-    observations: dict = {
-        'orig_max_user_watches': orig_watches,
-        'low_max_user_watches': low_limit,
-        'workspace_dir_count': dir_count,
-        'workspace_root': str(ws),
-        'watches_restored': False,
-    }
-    lowered = False
-    try:
-        with app:
-            init_health = app.api.request('GET', '/health')
-            if init_health.get('status') != 200:
-                raise CaseFailed('installed-engine-unhealthy-before-watch-exhaustion')
-            observations['health_initial'] = init_health['status']
+    with tempfile.TemporaryDirectory(prefix='watch-exhaustion-') as ws_tmp:
+        ws = Path(ws_tmp)
+        _populate_many_dir_workspace(ws, count=dir_count)
+        app = app_factory(binding)
+        observations: dict = {
+            'orig_max_user_watches': orig_watches,
+            'low_max_user_watches': low_limit,
+            'workspace_dir_count': dir_count,
+            'workspace_root': str(ws),
+            'watches_restored': False,
+        }
+        lowered = False
+        status = 'failed'
+        try:
+            with app:
+                init_health = app.request('GET', '/health')
+                if init_health.get('status') != 200:
+                    raise CaseFailed('installed-engine-unhealthy-before-watch-exhaustion')
+                observations['health_initial'] = init_health['status']
+                if app.observations.get('private_api_available') is not True:
+                    raise CaseUnavailable('private-api-unavailable-for-watch-exhaustion')
 
-            write_watches(low_limit, proc_path=proc_path)
-            lowered = True
-            observations['applied_low_watches'] = read_watches(proc_path)
+                write_watches(low_limit, proc_path=proc_path)
+                lowered = True
+                observations['applied_low_watches'] = read_watches(proc_path)
 
-            created = app.api.request('POST', '/v1/projects', {'name': 'watch-exhaustion-test', 'path': str(ws)})
-            if created.get('status') not in {200, 201} or not isinstance(created.get('body'), dict) or not created['body'].get('id'):
-                raise CaseFailed('project-create-failed-under-watch-exhaustion')
-            project_id = str(created['body']['id'])
-            observations['project_id'] = project_id
+                created = app.request('POST', '/v1/projects', {'name': 'watch-exhaustion-test', 'path': str(ws)})
+                if (
+                    created.get('status') not in {200, 201}
+                    or not isinstance(created.get('body'), dict)
+                    or not created['body'].get('id')
+                ):
+                    raise CaseFailed('project-create-failed-under-watch-exhaustion')
+                project_id = str(created['body']['id'])
+                observations['project_id'] = project_id
 
-            under_exhaustion = _poll_watch(app, project_id, _is_exhausted, timeout=poll_timeout, interval=poll_interval)
-            observations['watch_under_exhaustion'] = under_exhaustion
-            if not _is_exhausted(under_exhaustion):
-                error = CaseFailed('watch-exhaustion-not-observed')
-                error.observations = observations
-                raise error
+                under_exhaustion = _poll_watch(
+                    app, project_id, _is_exhausted, timeout=poll_timeout, interval=poll_interval
+                )
+                observations['watch_under_exhaustion'] = under_exhaustion
+                if not _is_exhausted(under_exhaustion):
+                    raise CaseFailed('watch-exhaustion-not-observed')
 
-            write_watches(orig_watches, proc_path=proc_path)
-            lowered = False
-            observations['restored_watches'] = read_watches(proc_path)
-            observations['watches_restored'] = observations['restored_watches'] == orig_watches
-
-            (ws / 'dir_000' / 'recovery-trigger.txt').write_text('recovered\n', encoding='utf-8')
-            after_recovery = _poll_watch(app, project_id, _is_recovered, timeout=poll_timeout, interval=poll_interval)
-            observations['watch_after_recovery'] = after_recovery
-            if not _is_recovered(after_recovery):
-                error = CaseFailed('watch-exhaustion-did-not-recover')
-                error.observations = observations
-                raise error
-
-        return retain(binding, 'files', 'watch-exhaustion-recovery', root, 'passed', observations, app.streams())
-    except CaseFailed as error:
-        merged = {**observations, **(getattr(error, 'observations', None) or {})}
-        return retain(binding, 'files', 'watch-exhaustion-recovery', root, 'failed',
-                      {'reason': str(error), **merged}, app.streams())
-    finally:
-        if lowered:
-            try:
                 write_watches(orig_watches, proc_path=proc_path)
-                observations['watches_restored'] = True
-            except Exception:
-                observations['watches_restored'] = False
-        app.stop()
+                lowered = False
+                observations['restored_watches'] = read_watches(proc_path)
+                observations['watches_restored'] = observations['restored_watches'] == orig_watches
+
+                (ws / 'dir_000' / 'recovery-trigger.txt').write_text('recovered\n', encoding='utf-8')
+                after_recovery = _poll_watch(
+                    app, project_id, _is_recovered, timeout=poll_timeout, interval=poll_interval
+                )
+                observations['watch_after_recovery'] = after_recovery
+                if not _is_recovered(after_recovery):
+                    raise CaseFailed('watch-exhaustion-did-not-recover')
+            status = 'passed'
+        except CaseUnavailable as error:
+            observations['reason'] = str(error)
+            status = 'unverified'
+        except CaseFailed as error:
+            observations['reason'] = str(error)
+            status = 'failed'
+        finally:
+            if lowered:
+                try:
+                    write_watches(orig_watches, proc_path=proc_path)
+                    observations['watches_restored'] = True
+                except Exception:
+                    observations['watches_restored'] = False
+            app.stop()
+
+        if status == 'passed' and (
+            app.observations.get('capture_complete') is not True
+            or app.observations.get('output_limit')
+        ):
+            observations['reason'] = 'installed-app-capture-incomplete-or-output-limit'
+            status = 'failed'
+        observations['app'] = app.observations
+        return retain(binding, 'files', 'watch-exhaustion-recovery', root, status, observations, app.streams())

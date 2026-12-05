@@ -5,11 +5,12 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from scripts.linux_release.installed_cases import watch_exhaustion, workspace
-from scripts.linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases import watch_exhaustion, workspace
+from linux_release.installed_cases.records import CaseUnavailable
 
 
 def _binding() -> dict:
@@ -46,8 +47,20 @@ class _FakeAPI:
 
 
 class _FakeInstalledApp:
-    def __init__(self, api: _FakeAPI):
-        self.api = api
+    def __init__(
+        self,
+        api: _FakeAPI,
+        *,
+        private_api_available: bool = True,
+        capture_complete: bool = True,
+        output_limit: bool = False,
+    ):
+        self._api = api
+        self.observations = {
+            'private_api_available': private_api_available,
+            'capture_complete': capture_complete,
+            'output_limit': output_limit,
+        }
         self.stopped = False
 
     def __enter__(self):
@@ -56,22 +69,87 @@ class _FakeInstalledApp:
     def __exit__(self, exc_type, exc, tb):
         return False
 
+    def request(self, method: str, path: str, payload=None) -> dict:
+        return self._api.request(method, path, payload)
+
     def stop(self):
         self.stopped = True
 
     def streams(self) -> dict:
-        return {}
+        return {'app-stdout': b'ok', 'app-stderr': b''}
+
+
+class WatchExhaustionHelperTests(unittest.TestCase):
+    def test_read_and_write_max_watches_direct_sudo_and_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp) / 'max_user_watches'
+            # Missing procfs file -> CaseUnavailable
+            with self.assertRaises(CaseUnavailable):
+                watch_exhaustion._read_max_watches(proc)
+
+            # Invalid contents -> ValueError
+            proc.write_text('not-a-number\n', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                watch_exhaustion._read_max_watches(proc)
+
+            # Valid direct write and read
+            watch_exhaustion._write_max_watches(64, proc_path=proc)
+            self.assertEqual(watch_exhaustion._read_max_watches(proc), 64)
+
+            # Non-positive / non-int write -> ValueError
+            with self.assertRaises(ValueError):
+                watch_exhaustion._write_max_watches(0, proc_path=proc)
+            with self.assertRaises(ValueError):
+                watch_exhaustion._write_max_watches(True, proc_path=proc)
+
+            # PermissionError falls back to sudo sysctl when available
+            with (
+                patch.object(Path, 'write_text', side_effect=PermissionError('denied')),
+                patch.object(watch_exhaustion.shutil, 'which', return_value='/usr/bin/tool'),
+                patch.object(
+                    watch_exhaustion.subprocess,
+                    'run',
+                    return_value=SimpleNamespace(returncode=0),
+                ) as run_mock,
+            ):
+                watch_exhaustion._write_max_watches(128, proc_path=proc)
+            run_mock.assert_called_once()
+
+            # PermissionError with failing sudo sysctl -> CaseUnavailable
+            with (
+                patch.object(Path, 'write_text', side_effect=PermissionError('denied')),
+                patch.object(watch_exhaustion.shutil, 'which', return_value='/usr/bin/tool'),
+                patch.object(
+                    watch_exhaustion.subprocess,
+                    'run',
+                    return_value=SimpleNamespace(returncode=1),
+                ),
+            ):
+                with self.assertRaises(CaseUnavailable):
+                    watch_exhaustion._write_max_watches(128, proc_path=proc)
 
 
 class WatchExhaustionExecutionTests(unittest.TestCase):
-    def _run_with_state(self, *, exhaustion_watch: dict, recovery_watch: dict, health_during: int = 200):
+    def _run_with_state(
+        self,
+        *,
+        exhaustion_watch: dict,
+        recovery_watch: dict,
+        health_during: int = 200,
+        private_api_available: bool = True,
+        capture_complete: bool = True,
+        output_limit: bool = False,
+    ):
         watch_state = {'value': 45930, 'writes': []}
         fake_app = _FakeInstalledApp(
             _FakeAPI(
                 exhaustion_watch=exhaustion_watch,
                 recovery_watch=recovery_watch,
                 health_during=health_during,
-            )
+            ),
+            private_api_available=private_api_available,
+            capture_complete=capture_complete,
+            output_limit=output_limit,
         )
 
         def read_watches(_path: Path) -> int:
@@ -94,6 +172,8 @@ class WatchExhaustionExecutionTests(unittest.TestCase):
                     read_watches=read_watches,
                     write_watches=write_watches,
                 )
+            # Confirm zero workspace temp dirs leaked into the evidence root
+            self.assertEqual([p.name for p in root.iterdir()], ['files'])
             execution = json.loads((root / 'files' / 'watch-exhaustion-recovery' / 'execution.json').read_text())
         return record, execution['observations'], watch_state, fake_app
 
@@ -108,13 +188,26 @@ class WatchExhaustionExecutionTests(unittest.TestCase):
         self.assertEqual(watch_state['value'], 45930)
         self.assertTrue(fake_app.stopped)
 
-    def test_negative_control_broken_app_never_reports_exhaustion_fails(self) -> None:
+    def test_private_api_unavailable_returns_honest_unverified_without_mutating_sysctl(self) -> None:
+        record, obs, watch_state, fake_app = self._run_with_state(
+            exhaustion_watch={'state': 'partial', 'watch_limit_reached': True, 'unwatched_directories': 56},
+            recovery_watch={'state': 'live', 'watch_limit_reached': False, 'unwatched_directories': 0},
+            private_api_available=False,
+        )
+        self.assertEqual(record['status'], 'unverified')
+        self.assertEqual(obs['reason'], 'private-api-unavailable-for-watch-exhaustion')
+        self.assertEqual(watch_state['writes'], [])
+        self.assertEqual(watch_state['value'], 45930)
+        self.assertTrue(fake_app.stopped)
+
+    def test_negative_control_broken_app_never_reports_exhaustion_fails_and_records_restore(self) -> None:
         record, obs, watch_state, _ = self._run_with_state(
             exhaustion_watch={'state': 'live', 'watch_limit_reached': False, 'unwatched_directories': 0},
             recovery_watch={'state': 'live', 'watch_limit_reached': False, 'unwatched_directories': 0},
         )
         self.assertEqual(record['status'], 'failed')
         self.assertEqual(obs['reason'], 'watch-exhaustion-not-observed')
+        self.assertTrue(obs['watches_restored'])
         self.assertEqual(watch_state['value'], 45930)
 
     def test_negative_control_broken_app_never_recovers_after_restore_fails(self) -> None:
@@ -124,6 +217,7 @@ class WatchExhaustionExecutionTests(unittest.TestCase):
         )
         self.assertEqual(record['status'], 'failed')
         self.assertEqual(obs['reason'], 'watch-exhaustion-did-not-recover')
+        self.assertTrue(obs['watches_restored'])
         self.assertEqual(watch_state['value'], 45930)
 
     def test_negative_control_engine_unhealthy_under_exhaustion_fails_and_restores(self) -> None:
@@ -134,7 +228,19 @@ class WatchExhaustionExecutionTests(unittest.TestCase):
         )
         self.assertEqual(record['status'], 'failed')
         self.assertEqual(obs['reason'], 'installed-engine-unhealthy-during-watch-exhaustion')
+        self.assertTrue(obs['watches_restored'])
         self.assertEqual(watch_state['value'], 45930)
+
+    def test_negative_control_incomplete_capture_or_output_limit_fails_closed(self) -> None:
+        for kwargs in ({'capture_complete': False}, {'output_limit': True}):
+            with self.subTest(**kwargs):
+                record, obs, _, _ = self._run_with_state(
+                    exhaustion_watch={'state': 'partial', 'watch_limit_reached': True, 'unwatched_directories': 56},
+                    recovery_watch={'state': 'live', 'watch_limit_reached': False, 'unwatched_directories': 0},
+                    **kwargs,
+                )
+                self.assertEqual(record['status'], 'failed')
+                self.assertEqual(obs['reason'], 'installed-app-capture-incomplete-or-output-limit')
 
     def test_safety_refuses_sysctl_mutation_without_explicit_disposable_opt_in(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
