@@ -53,8 +53,9 @@ export function StageEdgeControls(props: StageEdgePanes & { edge: Side }) {
     (props.conversation.collapsed || props.conversation.hiddenWhenNarrow);
   return (
     <>
-      <Show when={props.context?.side !== props.edge ? props.context : undefined} keyed>
-        {(context) => <ContextPaneToggle side={context.side} onClick={() => context.onHide()} />}
+      {/* Keyed by side: refreshed pane facts keep the focused toggle. */}
+      <Show when={props.context?.side !== props.edge ? props.context?.side : undefined} keyed>
+        {(side) => <ContextPaneToggle side={side} onClick={() => props.context?.onHide()} />}
       </Show>
       <Show when={props.nav.collapsed && props.nav.side === props.edge}>
         <span
