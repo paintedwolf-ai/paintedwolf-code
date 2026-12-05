@@ -44,7 +44,8 @@ def install(package: Path, root: Path, catalog: Path, expected: str, repository:
             subprocess.run(["sudo", "-n", "pacman", "--config", str(config), "--root", str(root),
                             "--dbpath", str(root / "db"), "--cachedir", str(root / "cache"),
                             "--hookdir", str(root / "hooks"), "--gpgdir", str(home),
-                            "--logfile", str(root / "pacman.log"), *action], check=True)
+                            "--logfile", str(root / "pacman.log"), *action],
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         finally:
             subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", "--", str(root)], check=True)
     query = root / "query.conf"

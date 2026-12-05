@@ -66,5 +66,5 @@ class InstalledPackagesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary).resolve()/"selected.deb"
             path.write_bytes(b"package")
-            result = packages.execute(self.binding(path), "updates", "interrupted-upgrade", Path(temporary).resolve()/"evidence")
+            result = packages.execute(self.binding(path), "updates", "unknown-unimplemented-case", Path(temporary).resolve()/"evidence")
             self.assertEqual(result["status"], "unverified")
