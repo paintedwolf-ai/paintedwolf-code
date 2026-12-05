@@ -18,6 +18,7 @@ from .desktop_networking import NETWORKING_CASES, execute_networking_case
 from .desktop_kconfig_proxy import execute_inherited_and_immutable_kconfig
 from .desktop_low_disk import execute_low_and_full_disk
 from .desktop_git_lfs_signing import execute_git_lfs_and_signing
+from .desktop_git_transport import GIT_TRANSPORT_CASES, execute_git_transport_case
 from .desktop_ui import interactive_window
 from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
 from .records import CaseUnavailable, retain
@@ -137,6 +138,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return execute_low_and_full_disk(binding, root)
     if (capability, case) == ("git", "lfs-and-signing"):
         return execute_git_lfs_and_signing(binding, root)
+    if (capability, case) in GIT_TRANSPORT_CASES:
+        return execute_git_transport_case(binding, capability, case, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
         from . import desktop_git_recovery
         if (capability, case) in desktop_git_recovery.CASES:
