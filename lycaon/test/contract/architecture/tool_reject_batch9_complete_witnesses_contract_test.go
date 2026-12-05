@@ -253,6 +253,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	cpAsk := command.SandboxReadPathAsk{
 		SessionID:        "b9-chat",
 		ToolCallID:       "call-b9-cp",
+		ToolName:         "command",
 		ProjectDir:       projectRoot,
 		ProposedReadPath: cpFile,
 	}
