@@ -161,6 +161,9 @@ def fixture_path(root: Path) -> Path:
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if binding.get('case_inputs', {}).get('desktop', {}) not in ({}, {'format_version': 1}):
         raise ValueError('workspace driver refuses arbitrary fixture paths and command hooks')
+    if (capability, case) == ('files', 'watch-exhaustion-recovery'):
+        from .watch_exhaustion import run_watch_exhaustion_recovery
+        return run_watch_exhaustion_recovery(binding, root)
     if (capability, case) != ('files', 'edit-search-review'):
         return retain(binding, capability, case, root, 'unverified',
                       {'reason': 'remaining-native-workspace-interaction-required'})
