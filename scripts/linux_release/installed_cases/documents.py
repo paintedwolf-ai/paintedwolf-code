@@ -174,30 +174,39 @@ def read_pixels(binding: dict, raw: bytes) -> tuple[dict, dict]:
 
 
 def visual_roundtrip(binding: dict, secret: bool) -> tuple[dict, dict]:
+    from .ui_adapter import GuiToolTurn, approve_redacted_send_via_ui
     from .workflow import wait_settled
     app = InstalledApp(binding)
     observations, streams = {}, {}
     with tempfile.TemporaryDirectory(prefix='paintedwolf-installed-visual-') as directory:
         with VisualProvider([{'name': 'view_image', 'arguments': {'path': 'fixture.svg'}}]) as provider:
             try:
-                with app, ToolTurn(app, provider, Path(directory), vision=True) as turn:
-                    path = turn.workspace / 'fixture.svg'
-                    path.write_text(SVG.format(SECRET if secret else ''))
-                    turn.submit()
-                    if secret:
-                        observations['redacted_send'] = redact(turn, path)
-                    results = turn.wait(timeout=90)
-                    wait_settled(app, turn.session_id)
-                    observations['result'] = visual_result(results, secret)
-                    if len(provider.images) != 1 or provider.canary_in_text:
-                        raise ValueError('visual provider received missing/ambiguous pixels or an unredacted fixture value')
-                    pixels, raw_streams = read_pixels(binding, provider.images[0])
-                    if not pixels['public_heading_read'] or pixels['fixture_canary_read']:
-                        raise ValueError('actual provider pixels lost public content or retained the fixture canary')
-                    observations.update({'pixels': pixels, 'provider_requests': provider.observations,
-                                         'source_fixture_sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
-                    streams.update({'pixels': provider.images[0], 'ocr-stdout': raw_streams['stdout'],
-                                    'ocr-stderr': raw_streams['stderr']})
+                with app:
+                    gui_mode = app.observations.get('private_api_available') is False
+                    turn_cls = GuiToolTurn if gui_mode else ToolTurn
+                    with turn_cls(app, provider, Path(directory), vision=True) as turn:
+                        path = turn.workspace / 'fixture.svg'
+                        path.write_text(SVG.format(SECRET if secret else ''))
+                        turn.submit()
+                        if secret:
+                            observations['redacted_send'] = (
+                                approve_redacted_send_via_ui(app) if gui_mode else redact(turn, path)
+                            )
+                        results = turn.wait(timeout=90)
+                        if not gui_mode:
+                            wait_settled(app, turn.session_id)
+                            observations['result'] = visual_result(results, secret)
+                        else:
+                            observations['result'] = {'via': 'atspi_ui_adapter', 'invocations': results}
+                        if len(provider.images) != 1 or provider.canary_in_text:
+                            raise ValueError('visual provider received missing/ambiguous pixels or an unredacted fixture value')
+                        pixels, raw_streams = read_pixels(binding, provider.images[0])
+                        if not pixels['public_heading_read'] or pixels['fixture_canary_read']:
+                            raise ValueError('actual provider pixels lost public content or retained the fixture canary')
+                        observations.update({'pixels': pixels, 'provider_requests': provider.observations,
+                                             'source_fixture_sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+                        streams.update({'pixels': provider.images[0], 'ocr-stdout': raw_streams['stdout'],
+                                        'ocr-stderr': raw_streams['stderr']})
             finally:
                 app.stop()
                 streams.update(app.streams())
