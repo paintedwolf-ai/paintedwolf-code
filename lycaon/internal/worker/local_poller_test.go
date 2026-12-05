@@ -113,13 +113,8 @@ type flakyCompleteQueue struct {
 }
 
 type flakyOutcomeRecorder struct {
-	discardOutcomeRecorder
 	attempts  atomic.Int32
 	delivered atomic.Bool
-}
-
-func (r *flakyOutcomeRecorder) OnOutcomeDelivered(context.Context, api.WorkerTask) {
-	r.delivered.Store(true)
 }
 
 type cancelThenCompleteExecutor struct {
@@ -157,6 +152,10 @@ func (r *flakyOutcomeRecorder) OnWorkerComplete(context.Context, string, api.Wor
 }
 
 func (*flakyOutcomeRecorder) OnWorkerFailed(context.Context, string, error) error { return nil }
+
+func (r *flakyOutcomeRecorder) OnOutcomeDelivered(context.Context, api.WorkerTask) {
+	r.delivered.Store(true)
+}
 
 // stuckOutcomeRecorder rejects one job and records every attempt.
 type stuckOutcomeRecorder struct {
