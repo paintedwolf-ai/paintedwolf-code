@@ -20,7 +20,7 @@ type Frame = {
   home: boolean;
   veil: boolean;
   pending: string;
-  revealed: string;
+  revealed: boolean;
   focus: string;
 };
 type Run = Frame & { firstFrame: number; frames: number };
@@ -95,7 +95,7 @@ async function observeFrames(page: Page): Promise<void> {
         home: homeInput != null && shown(homeInput),
         veil: veil != null && !veil.classList.contains("den-shell-workspace-veil--hidden"),
         pending: shell?.getAttribute("data-workspace-pending") ?? "",
-        revealed: shell?.getAttribute("data-workspace-revealed") ?? "",
+        revealed: shell?.hasAttribute("data-workspace-revealed") ?? false,
         focus: describe(document.activeElement),
       };
     };
@@ -185,7 +185,7 @@ webE2e("a Home idea opens in the settled split frame while its reservation is he
   release();
   await phase(page, "released", 1);
   await expect(liveChatStage(page).getByTestId("transcript-article-user")).toContainText(IDEA, { timeout: 60_000 });
-  await expect(page.getByTestId("shell")).toHaveAttribute("data-workspace-revealed", "true");
+  await expect(page.getByTestId("shell")).toHaveAttribute("data-workspace-revealed");
   await phase(page, "settled");
 
   expectStableWorkspace(await collectFrames(page, testInfo));
@@ -209,7 +209,7 @@ webE2e("a Home idea keeps its frame while the bound transcript is held", async (
   release();
   await phase(page, "released", 1);
   await expect(liveChatStage(page).getByTestId("transcript-article-user")).toContainText(IDEA, { timeout: 60_000 });
-  await expect(page.getByTestId("shell")).toHaveAttribute("data-workspace-revealed", "true");
+  await expect(page.getByTestId("shell")).toHaveAttribute("data-workspace-revealed");
   await phase(page, "settled");
 
   expectStableWorkspace(await collectFrames(page, testInfo));
