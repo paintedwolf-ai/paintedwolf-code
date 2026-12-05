@@ -148,7 +148,7 @@ class InstalledPerformanceTests(unittest.TestCase):
             self.assertEqual(result[4], 'failed')
             self.assertEqual(result[5]['reason'], 'software-renderer-detected')
 
-        # Negative control 2 (accelerated profile): missing /dev/dri/renderD* FD on desktop tree -> CaseFailed -> status='failed'.
+        # An accelerated profile fails when the desktop tree has no render device open.
         with patch.object(performance.platform, 'system', return_value='Linux'), \
                 patch.object(performance.platform, 'machine', return_value='x86_64'), \
                 patch.object(performance, '_probe_graphical_session', return_value=hw_session), \
