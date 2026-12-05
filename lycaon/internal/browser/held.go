@@ -211,7 +211,7 @@ type ActReport struct {
 
 // Act runs a bounded action script on the held page, settling after each step.
 func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction func(CaptureAction, json.RawMessage)) (ActReport, error) {
-	if h == nil || h.Page == nil {
+	if h == nil || h.Page == nil || h.Page.GetContext() == nil {
 		return ActReport{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
 	}
 	if err := validateActions(actions); err != nil {
