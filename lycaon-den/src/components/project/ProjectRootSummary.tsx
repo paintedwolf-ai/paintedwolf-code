@@ -176,7 +176,7 @@ async function loadRootSummary(
     const repo = repos.repos.find((entry) => entry.root_ids.includes(root.id));
     if (!repo) return null;
     const checkout = workspaceRootCheckout(projectId, root.id);
-    if (checkout?.worktreeId && typeof client.getGitStatus === "function") {
+    if (checkout?.worktreeId && repo.repo_id && typeof client.getGitStatus === "function") {
       return gitSummaryFromStatus(
         await client.getGitStatus(projectId, repo.repo_id, sessionId, checkout.worktreeId),
       );
