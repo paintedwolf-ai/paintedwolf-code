@@ -240,3 +240,68 @@ class InstalledAppTests(unittest.TestCase):
                  400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4}},
                 {300: (1, 20, 200), 400: (1, 10, 100)},
             )
+
+    def test_pw_launch_accepts_root_owned_sealed_generation_copy_and_refuses_tampered_generation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "bin").mkdir()
+            gen_ok = root / "generations" / ("a" * 64) / "bin"
+            gen_bad = root / "generations" / ("b" * 64) / "bin"
+            gen_ok.mkdir(parents=True)
+            gen_bad.mkdir(parents=True)
+            from scripts.linux_release.campaign.runtime import file_identity
+            images = {}
+            gen_ok_ids = {}
+            gen_bad_ids = {}
+            for name, payload in (("pw", b"engine-bytes"), ("painted-wolf-code", b"shell-bytes"), ("pw-launch-entry", b"guardian-bytes")):
+                p = root / "bin" / name
+                p.write_bytes(payload)
+                p.chmod(0o755)
+                ident = file_identity(p)
+                ident.pop("header")
+                images[str(p)] = ident
+                g_ok = gen_ok / name
+                g_ok.write_bytes(payload)
+                g_ok.chmod(0o755)
+                ok_id = file_identity(g_ok)
+                gen_ok_ids[name] = (ok_id["device"], ok_id["inode"], ok_id["bytes"])
+                g_bad = gen_bad / name
+                g_bad.write_bytes(payload + b"-tampered")
+                g_bad.chmod(0o755)
+                bad_id = file_identity(g_bad)
+                gen_bad_ids[name] = (bad_id["device"], bad_id["inode"], bad_id["bytes"])
+
+            api = Mock()
+            api.request.return_value = {"status": 200, "body": {"ready": True}}
+            procs = {
+                200: {"pid": 200, "parent_pid": 100, "start_time_ticks": 2},
+                300: {"pid": 300, "parent_pid": 200, "start_time_ticks": 3},
+                400: {"pid": 400, "parent_pid": 300, "start_time_ticks": 4},
+            }
+            orig_lstat = Path.lstat
+
+            def root_owned_lstat(path):
+                st = orig_lstat(path)
+                if path == root / "generations" or path.parent == root / "generations":
+                    return SimpleNamespace(st_mode=st.st_mode & ~0o022, st_uid=0, st_gid=0, st_dev=st.st_dev, st_ino=st.st_ino, st_size=st.st_size)
+                return st
+
+            # Matching root-owned generation copy (different inode, identical SHA-256/bytes/mode) passes!
+            app = InstalledApp({'artifact': {}, 'source_commit': 'a' * 40})
+            app.process = SimpleNamespace(pid=100)
+            app.binding = {"install_root": str(root), "launcher": {"path": "/usr/libexec/painted-wolf-code/pw-launch"}, "images": images}
+            with patch.object(Path, "lstat", root_owned_lstat), patch(
+                    'scripts.linux_release.installed_cases.app.process_identity', side_effect=lambda p: procs[p]), patch(
+                    'scripts.linux_release.installed_cases.app.engine_image', side_effect=lambda p: {200: gen_ok_ids["pw-launch-entry"], 300: gen_ok_ids["painted-wolf-code"], 400: gen_ok_ids["pw"]}[p]), patch(
+                    'scripts.linux_release.installed_cases.app.EngineAPI', return_value=api):
+                self.assertTrue(app._bind_engine({"pid": 400, "port": 12345, "host": "127.0.0.1"}, root / "no-token-dir"))
+
+            # Tampered generation copy (different SHA-256) fails closed!
+            app_bad = InstalledApp({'artifact': {}, 'source_commit': 'a' * 40})
+            app_bad.process = SimpleNamespace(pid=100)
+            app_bad.binding = {"install_root": str(root), "launcher": {"path": "/usr/libexec/painted-wolf-code/pw-launch"}, "images": images}
+            with patch.object(Path, "lstat", root_owned_lstat), patch(
+                    'scripts.linux_release.installed_cases.app.process_identity', side_effect=lambda p: procs[p]), patch(
+                    'scripts.linux_release.installed_cases.app.engine_image', side_effect=lambda p: {200: gen_ok_ids["pw-launch-entry"], 300: gen_bad_ids["painted-wolf-code"], 400: gen_ok_ids["pw"]}[p]):
+                with self.assertRaisesRegex(ValueError, "selected final application image"):
+                    app_bad._bind_engine({"pid": 400, "port": 12345, "host": "127.0.0.1"}, Path('/unused'))
