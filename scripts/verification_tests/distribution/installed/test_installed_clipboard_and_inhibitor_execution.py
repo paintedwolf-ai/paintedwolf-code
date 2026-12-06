@@ -158,13 +158,14 @@ class ClipboardDriverTests(unittest.TestCase):
         app: _FakeApp,
         composer: _FakeComposerNode,
         receive_paste: bool = True,
+        atspi_exposes_text: bool = True,
         xclip_path: str | None = "/usr/bin/xclip",
         xdotool_path: str | None = "/usr/bin/xdotool",
     ) -> dict:
         clipboard_buf = {"text": ""}
         pasted_buf = {"text": ""}
 
-        if receive_paste:
+        if receive_paste and atspi_exposes_text:
             composer._text = _FakeText(lambda: pasted_buf["text"])
 
         def fake_which(name: str):
@@ -173,16 +174,28 @@ class ClipboardDriverTests(unittest.TestCase):
         def fake_set_clip(text: str, env: dict, xclip_bin: str) -> None:
             clipboard_buf["text"] = text
 
+        def fake_read_clip(env: dict, xclip_bin: str) -> str:
+            return clipboard_buf["text"]
+
         def fake_paste(
             env: dict,
             xdotool_bin: str,
             *,
             window_id: str | None = None,
             pids: list[int] | None = None,
+            focus_callback=None,
+            click_point=None,
         ) -> str | None:
+            if focus_callback is not None:
+                focus_callback()
             if receive_paste:
                 pasted_buf["text"] = clipboard_buf["text"]
             return window_id
+
+        def fake_subproc_run(cmd, **kwargs):
+            if len(cmd) >= 4 and cmd[1] == "key" and cmd[-1] == "ctrl+c" and pasted_buf["text"]:
+                clipboard_buf["text"] = pasted_buf["text"]
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -201,7 +214,9 @@ class ClipboardDriverTests(unittest.TestCase):
                     side_effect=lambda a: _FakeDesktopUI(a, [composer]),
                 ),
                 mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set_clip),
+                mock.patch.object(desktop_clipboard, "_read_x11_clipboard", side_effect=fake_read_clip),
                 mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=fake_paste),
+                mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_subproc_run),
                 mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
             ):
                 result = desktop_clipboard.execute_text_and_image_clipboard(BINDING, root)
@@ -271,6 +286,65 @@ class ClipboardDriverTests(unittest.TestCase):
             "installed-desktop-clipboard-tools-unavailable",
         )
         self.assertIs(result["observations"]["xclip_present"], False)
+
+    def test_text_paste_observed_via_sentinel_app_copy_readback_when_atspi_empty(self):
+        app = _FakeApp()
+        composer = _FakeComposerNode(text_getter=lambda: "")
+        ticks = iter([0.0] * 8 + [10.0, 10.1, 10.2, 20.0])
+        with mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)):
+            result = self._run_clipboard(
+                app=app, composer=composer, receive_paste=True, atspi_exposes_text=False
+            )
+        self.assertEqual(result["status"], "unverified")
+        obs = result["observations"]
+        self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertEqual(obs["observation_channel"], "app_copy_readback")
+        self.assertIs(obs["marker_observed_in_composer_atspi"], False)
+
+    def test_send_paste_activates_then_focuses_clicks_and_pastes_and_reads_xclip(self):
+        events: list[str] = []
+
+        def fake_run(cmd, **kwargs):
+            if cmd[0] == "/usr/bin/xclip":
+                return SimpleNamespace(returncode=0, stdout=b"hello", stderr=b"")
+            events.append(" ".join(cmd[1:]))
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"no wm")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run):
+            self.assertEqual(desktop_clipboard._read_x11_clipboard({"DISPLAY": ":99"}, "/usr/bin/xclip"), "hello")
+            wid = desktop_clipboard._send_paste_keystroke(
+                {"DISPLAY": ":99"},
+                "/usr/bin/xdotool",
+                window_id="0x123",
+                focus_callback=lambda: events.append("grabFocus"),
+                click_point=(320, 240),
+            )
+        self.assertEqual(wid, "0x123")
+        self.assertEqual(
+            events,
+            [
+                "windowactivate --sync 0x123",
+                "windowfocus --sync 0x123",
+                "grabFocus",
+                "mousemove --sync 320 240 click 1",
+                "key --clearmodifiers ctrl+v",
+            ],
+        )
+
+        with mock.patch.object(
+            desktop_clipboard.subprocess,
+            "run",
+            return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"err"),
+        ):
+            self.assertEqual(desktop_clipboard._read_x11_clipboard({}, "/usr/bin/xclip"), "")
+
+        ui = _FakeDesktopUI(_FakeApp(), [])
+        comp = SimpleNamespace(getExtents=lambda coord: SimpleNamespace(x=100, y=200, width=80, height=40))
+        node = SimpleNamespace(queryComponent=lambda: comp)
+        self.assertEqual(desktop_clipboard._composer_center(ui, node), (140, 220))
+        self.assertIsNone(desktop_clipboard._composer_center(ui, SimpleNamespace()))
 
     def test_desktop_dispatcher_routes_clipboard_case(self):
         sentinel = {"status": "unverified", "case": "text-and-image-clipboard"}
