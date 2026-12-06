@@ -242,10 +242,9 @@ export function GitStrip(props: Props) {
     commitActive = true;
     setCommitting(true);
     try {
-      const committed = await props.onCommit(
-        submitted.trim(),
-        signCommit() ? { sign: true } : undefined,
-      );
+      const committed = signCommit()
+        ? await props.onCommit(submitted.trim(), { sign: true })
+        : await props.onCommit(submitted.trim());
       if (committed && currentMessage === submitted && props.projectId === projectId &&
           props.sessionId === sessionId && status()?.repo_id === repoId &&
           status()?.worktree_id === worktreeId) {
