@@ -146,13 +146,63 @@ def visual_result(results: list[dict], redacted: bool) -> dict:
             'screening': document}
 
 
+def _png_to_pgm(raw: bytes) -> bytes:
+    """Decode PNG bytes via an installed tested decoder (GdkPixbuf or PIL) to 8-bit grayscale PGM (P5)."""
+    try:
+        import gi
+        gi.require_version('GdkPixbuf', '2.0')
+        from gi.repository import GdkPixbuf
+    except (ImportError, ValueError):
+        GdkPixbuf = None
+    if GdkPixbuf is not None:
+        loader = GdkPixbuf.PixbufLoader.new_with_type('png')
+        try:
+            loader.write(raw)
+        finally:
+            loader.close()
+        pixbuf = loader.get_pixbuf()
+        if pixbuf is None:
+            raise ValueError('GdkPixbuf could not decode provider PNG bytes')
+        width, height = pixbuf.get_width(), pixbuf.get_height()
+        rowstride, n_channels = pixbuf.get_rowstride(), pixbuf.get_n_channels()
+        pixels = pixbuf.get_pixels()
+        gray = bytearray(width * height)
+        for y in range(height):
+            row_start = y * rowstride
+            dst = y * width
+            for x in range(width):
+                off = row_start + x * n_channels
+                if n_channels >= 4:
+                    r, g, b, a = pixels[off], pixels[off + 1], pixels[off + 2], pixels[off + 3]
+                    r = (r * a + 255 * (255 - a) + 127) // 255
+                    g = (g * a + 255 * (255 - a) + 127) // 255
+                    b = (b * a + 255 * (255 - a) + 127) // 255
+                elif n_channels == 3:
+                    r, g, b = pixels[off], pixels[off + 1], pixels[off + 2]
+                else:
+                    r = g = b = pixels[off]
+                gray[dst + x] = (299 * r + 587 * g + 114 * b + 500) // 1000
+        return f'P5\n{width} {height}\n255\n'.encode('ascii') + bytes(gray)
+    from PIL import Image
+    img = Image.open(io.BytesIO(raw))
+    if img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info):
+        bg = Image.new('RGBA', img.size, (255, 255, 255, 255))
+        img = Image.alpha_composite(bg, img.convert('RGBA'))
+    gray = img.convert('L')
+    return f'P5\n{gray.width} {gray.height}\n255\n'.encode('ascii') + gray.tobytes()
+
+
 def read_pixels(binding: dict, raw: bytes) -> tuple[dict, dict]:
+    payload = _png_to_pgm(raw) if raw.startswith(b'\x89PNG\r\n\x1a\n') else raw
     with tempfile.TemporaryDirectory(prefix='paintedwolf-screened-pixels-') as directory:
-        image = Path(directory) / 'screened.png'
-        image.write_bytes(raw)
+        image = Path(directory) / 'screened.pgm'
+        image.write_bytes(payload)
         tessdata = str(Path(binding['install_root']) / 'engine-root/ocr/tessdata')
-        result = run(binding, 'ocr-observer', [str(image), 'stdout', '--tessdata-dir', tessdata,
-                                             '-l', 'eng', '--psm', '1', 'tsv'], timeout=45)
+        result = run(binding, 'ocr-observer', [
+            str(image), 'stdout', '--tessdata-dir', tessdata,
+            '-l', 'eng', '--psm', '1',
+            '-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0',
+        ], timeout=45)
     if result['exit_code'] or result['timed_out'] or result['output_limit']:
         raise ValueError('selected installed OCR observer could not inspect the actual provider pixels')
     rows = csv.DictReader(io.StringIO(result['stdout'].decode('utf-8')), delimiter='\t', quoting=csv.QUOTE_NONE)
@@ -193,7 +243,12 @@ def visual_roundtrip(binding: dict, secret: bool) -> tuple[dict, dict]:
                             observations['redacted_send'] = (
                                 approve_redacted_send_via_ui(app) if gui_mode else redact(turn, path)
                             )
-                        results = turn.wait(timeout=90)
+                        try:
+                            results = turn.wait(timeout=90)
+                        except CaseUnavailable as error:
+                            if 'redacted_send' in observations:
+                                error.observations = {**getattr(error, 'observations', {}), 'redacted_send': observations['redacted_send']}
+                            raise
                         if not gui_mode:
                             wait_settled(app, turn.session_id)
                             observations['result'] = visual_result(results, secret)
