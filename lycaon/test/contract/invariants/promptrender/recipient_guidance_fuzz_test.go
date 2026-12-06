@@ -277,8 +277,8 @@ func TestWorkerCloseoutKickOmittedWithoutSecurityOverlay(t *testing.T) {
 	st, err := hoststate.ResolveWorkerSeed(t.Context(), env.domains, hoststate.WorkerSeed{
 		OverlayIndex:      ovIdx,
 		AgentID:           bundle.overlay.WorkerAgents[0].ID,
-		ParentSessionMode: env.domains.Modes[0],
-		Posture:           env.domains.Postures[0],
+		ParentSessionMode: api.SessionModeAgent,
+		Posture:           api.SessionPostureBuild,
 		RootCount:         1,
 	})
 	if err != nil || st.Excluded {
