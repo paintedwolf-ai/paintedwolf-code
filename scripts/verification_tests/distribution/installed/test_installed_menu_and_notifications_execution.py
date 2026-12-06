@@ -484,3 +484,33 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
         self.assertEqual(res["status"], "unverified")
         self.assertEqual(doc["observations"]["reason"], "x11-session-required-for-xdotool-input")
         run_mock.assert_not_called()
+
+    def test_activate_and_send_key_enforce_windowfocus_for_gnome_x11(self):
+        cmds: list[list[str]] = []
+        state = {"focused": False}
+
+        def fake_run(cmd, **_kwargs):
+            cmds.append(cmd)
+            if cmd[1] == "windowactivate":
+                # Simulate GNOME Shell returning 0 without moving _NET_ACTIVE_WINDOW.
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "windowfocus":
+                state["focused"] = True
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                wid = b"25165839\n" if state["focused"] else b"999\n"
+                return SimpleNamespace(returncode=0, stdout=wid, stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=fake_run):
+            wid = dmn._send_window_key(
+                {"DISPLAY": ":0"},
+                "/usr/bin/xdotool",
+                "Escape",
+                window_id="25165839",
+                activate=True,
+            )
+        self.assertEqual(wid, "25165839")
+        actions = [c[1] for c in cmds]
+        self.assertIn("windowfocus", actions)
+        self.assertEqual(actions[-2:], ["windowfocus", "key"])
