@@ -270,10 +270,11 @@ func CloseToolCallGroupsForPrompt(messages []Message) []Message {
 	return out
 }
 
-// FilterPromptHistory is the model-history projection: transcript chrome and retracted
+// FilterPromptHistory is the prompt-history projection: transcript chrome and retracted
 // attempts are removed, unanswered tool calls are closed, and surviving groups are made
-// contiguous — all before diet, fit, or provider assembly. Lossy intermediate IRs can
-// drop Kind, so every boundary that builds model-facing messages applies it.
+// contiguous — all before diet, fit, or provider assembly. Derived mid-turn notes stay
+// present so loop guards read durable publication; provider assembly applies
+// DropDerivedMidTurnNotes before sending messages to the model.
 func FilterPromptHistory(messages []Message) []Message {
 	if len(messages) == 0 {
 		return messages
@@ -284,7 +285,7 @@ func FilterPromptHistory(messages []Message) []Message {
 			out = append(out, msg)
 		}
 	}
-	return EnsureToolCallGroupContiguityForPrompt(CloseToolCallGroupsForPrompt(orderDraftRecovery(dropConsumedPolicyFeedback(dropDerivedMidTurnNotes(out)))))
+	return EnsureToolCallGroupContiguityForPrompt(CloseToolCallGroupsForPrompt(orderDraftRecovery(dropConsumedPolicyFeedback(out))))
 }
 
 // RehydrateTranscriptProjectionFields restores transcript projection fields that

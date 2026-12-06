@@ -71,7 +71,7 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	rootDelivery := contextAssembler.agentsMDRootInject(ctx, sess, turn)
 	preHistoryPolicies, _ := splitPreHistoryAgentsMDPolicies(rootDelivery)
 	out = append(out, preHistoryPolicies...)
-	messages := api.FilterPromptHistory(history)
+	messages := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(history))
 	if deps.EnrichHistory != nil {
 		messages = deps.EnrichHistory(sess.ID, messages)
 	}
