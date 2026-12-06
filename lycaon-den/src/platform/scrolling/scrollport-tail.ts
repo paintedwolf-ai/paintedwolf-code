@@ -167,6 +167,9 @@ export class ScrollportTail {
       this.ports.resizeRetainedExtent("finishTailGlide");
       this.reconcilePinnedTail();
     });
+    if (this.ports.extentHeld() > 0) {
+      this.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
+    }
   }
 
   private deferTailBoundReconcile(attempts: number): void {
@@ -207,7 +210,6 @@ export class ScrollportTail {
   }
 
   private tailOverrunTail(): number | null {
-    // A press anchor holds the overrun, and its settle glide is already returning it.
     if (this.disposed || this.ports.isDirectInputActive() || this.ports.pressActive() || this.glidingToTail) return null;
     const tail = this.ports.tailOffsetY();
     if (this.viewport.scrollTop <= tail + SCROLL_EPSILON_PX) return null;

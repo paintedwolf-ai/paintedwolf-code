@@ -2,6 +2,7 @@
 import { transcriptDisclosureKey } from "../transcript/presentation/transcript-disclosure-key.ts";
 
 import { flushScrollportFrameForTests, scheduleScrollportFrame } from "../../platform/scrolling/scrollport-frame.ts";
+import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
 import { describe, expect, it, vi } from "vitest";
 
 import { cancelStreamSpringScroll } from "./stream-scroll-spring.ts";
@@ -139,6 +140,93 @@ describe("following the latest message", () => {
     flushScrollportFrameForTests(f.stream);
     expect(f.controller.following()).toBe(true);
     expect(f.stream.scrollTop).toBe(1_700);
+  });
+
+  it("keeps following through a close that began while following without a deferred repin on settle", () => {
+    const f = followingFixture("s-motion-close-following", { content: 2_000, scrollTop: 1_700 });
+    expect(f.controller.following()).toBe(true);
+
+    const finishClose = f.controller.beginDisclosureMotion(transcriptDisclosureKey.tool("card-1"), "close");
+    expect(f.controller.following()).toBe(true);
+    f.resize(1_700);
+    expect(f.stream.scrollTop).toBe(1_400);
+
+    let writesOnSettle = 0;
+    const stopCommits = scrollportMotionForViewport(f.stream)!.subscribeCommits(() => {
+      writesOnSettle += 1;
+    });
+    finishClose();
+    flushScrollportFrameForTests(f.stream);
+    stopCommits();
+    expect(f.controller.following()).toBe(true);
+    expect(f.stream.scrollTop).toBe(1_400);
+    expect(writesOnSettle).toBe(0);
+  });
+
+  it("open at the tail while following keeps the clicked header at the same viewport position on every frame", () => {
+    const f = followingFixture("s-motion-open-tail", { content: 2_000, scrollTop: 1_700 });
+    expect(f.controller.following()).toBe(true);
+
+    const shell = document.createElement("details");
+    const header = document.createElement("summary");
+    shell.appendChild(header);
+    f.stream.appendChild(shell);
+    const headerDocumentTop = 1_820;
+    const rect = () => ({ top: headerDocumentTop - f.stream.scrollTop, height: 40 }) as DOMRect;
+    shell.getBoundingClientRect = rect;
+    header.getBoundingClientRect = rect;
+    const initialHeaderTop = rect().top;
+
+    header.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    const finishMotion = f.controller.beginDisclosureMotion(transcriptDisclosureKey.tool("card-open"), "open");
+    const change = scrollportMotionForViewport(f.stream)!.declareHeightChange(shell, "open");
+
+    for (const height of [2_120, 2_260, 2_400]) {
+      f.resize(height);
+      flushScrollportFrameForTests(f.stream);
+      expect(f.stream.scrollTop).toBe(1_700);
+      expect(rect().top).toBe(initialHeaderTop);
+    }
+
+    change.end();
+    finishMotion();
+    flushScrollportFrameForTests(f.stream);
+    expect(f.controller.following()).toBe(false);
+    expect(f.stream.scrollTop).toBe(1_700);
+    expect(rect().top).toBe(initialHeaderTop);
+  });
+
+  it("open mid-history keeps the clicked header at the same viewport position on every frame", () => {
+    const f = followingFixture("s-motion-open-mid", { content: 2_000, scrollTop: 400 });
+    f.controller.stopFollowing();
+
+    const shell = document.createElement("details");
+    const header = document.createElement("summary");
+    shell.appendChild(header);
+    f.stream.appendChild(shell);
+    const headerDocumentTop = 520;
+    const rect = () => ({ top: headerDocumentTop - f.stream.scrollTop, height: 40 }) as DOMRect;
+    shell.getBoundingClientRect = rect;
+    header.getBoundingClientRect = rect;
+    const initialHeaderTop = rect().top;
+
+    header.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    const finishMotion = f.controller.beginDisclosureMotion(transcriptDisclosureKey.tool("card-open-mid"), "open");
+    const change = scrollportMotionForViewport(f.stream)!.declareHeightChange(shell, "open");
+
+    for (const height of [2_120, 2_260, 2_400]) {
+      f.resize(height);
+      flushScrollportFrameForTests(f.stream);
+      expect(f.stream.scrollTop).toBe(400);
+      expect(rect().top).toBe(initialHeaderTop);
+    }
+
+    change.end();
+    finishMotion();
+    flushScrollportFrameForTests(f.stream);
+    expect(f.controller.following()).toBe(false);
+    expect(f.stream.scrollTop).toBe(400);
+    expect(rect().top).toBe(initialHeaderTop);
   });
 
   // An accordion closes the open row and opens the pressed one in one motion, in either call order.

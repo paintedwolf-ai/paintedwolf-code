@@ -3,9 +3,6 @@ import { cancelScrollportFrame, scheduleScrollportFrame } from "./scrollport-fra
 /** Movement below this is layout rounding, not drift. */
 const DRIFT_EPSILON_PX = 0.5;
 
-/** The macOS default double-click interval; a later press starts a new click sequence. */
-const MULTI_CLICK_WINDOW_MS = 500;
-
 /** A height change a toggle declared to the scrollport that contains it. */
 export interface DeclaredHeightChange {
   /** The change reached its final height or was reversed. */
@@ -17,8 +14,6 @@ const INERT_CHANGE: DeclaredHeightChange = { end: () => {} };
 export interface PressAnchorHost {
   /** Content around the anchor moved by `delta`; carry the offset with it. */
   carry(delta: number): void;
-  /** The offset sits past the painted tail, so ending the anchor would move the view. */
-  holdsRange(): boolean;
   /** The anchor ended; any range it retained may settle. */
   released(): void;
 }
@@ -31,18 +26,15 @@ type Anchor = {
   /** Viewport-relative top the subject keeps. */
   top: number;
   changes: Set<object>;
-  /** When the click sequence can no longer continue. */
-  sequenceEndsAt: number;
 };
 
 /**
- * Keeps a pressed control in place while the height changes its click started run and
- * until that click sequence can no longer continue, so a quick second press lands on it.
+ * Keeps a pressed control in place while the height changes its click started run,
+ * yielding whenever carrying it would push the offset past the painted tail.
  */
 export class ScrollportPressAnchor {
   private activation: { target: Element; timer: ReturnType<typeof setTimeout> } | null = null;
   private anchor: Anchor | null = null;
-  private sequenceTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly hostEl: HTMLElement,
@@ -67,7 +59,6 @@ export class ScrollportPressAnchor {
         subject: press,
         top: press.getBoundingClientRect().top,
         changes: new Set(),
-        sequenceEndsAt: performance.now() + MULTI_CLICK_WINDOW_MS,
       };
       this.anchor = anchor;
     }
@@ -101,11 +92,11 @@ export class ScrollportPressAnchor {
     };
   }
 
-  /** Layout changed while the anchor rests; content that reached the offset ends the claim. */
+  /** Layout changed while the anchor rests; a disconnected subject ends the claim. */
   noteLayout(): void {
     const anchor = this.anchor;
     if (!anchor || anchor.changes.size > 0) return;
-    if (!anchor.subject.isConnected || !this.host.holdsRange()) this.end();
+    if (!anchor.subject.isConnected) this.end();
   }
 
   /** Releases the claim so the reader or the application moves the offset. */
@@ -113,8 +104,6 @@ export class ScrollportPressAnchor {
     if (!this.anchor) return;
     this.anchor = null;
     cancelScrollportFrame(this.viewport, this.frame);
-    clearTimeout(this.sequenceTimer);
-    this.sequenceTimer = undefined;
     this.host.released();
   }
 
@@ -123,7 +112,6 @@ export class ScrollportPressAnchor {
     this.hostEl.removeEventListener("keydown", this.onKeyDown, true);
     if (this.activation) clearTimeout(this.activation.timer);
     this.activation = null;
-    clearTimeout(this.sequenceTimer);
     cancelScrollportFrame(this.viewport, this.frame);
     this.anchor = null;
   }
@@ -131,7 +119,6 @@ export class ScrollportPressAnchor {
   private readonly onClick = (event: MouseEvent): void => {
     // Keyboard activation reports no click count.
     if (event.detail <= 0 || !(event.target instanceof Element)) return;
-    if (this.anchor) this.anchor.sequenceEndsAt = performance.now() + MULTI_CLICK_WINDOW_MS;
     if (this.activation) clearTimeout(this.activation.timer);
     const target = event.target;
     // The next task begins after this dispatch and every microtask it queued.
@@ -157,20 +144,15 @@ export class ScrollportPressAnchor {
       return;
     }
     const drift = anchor.subject.getBoundingClientRect().top - anchor.top;
-    if (Math.abs(drift) >= DRIFT_EPSILON_PX) this.host.carry(drift);
+    if (Math.abs(drift) >= DRIFT_EPSILON_PX) {
+      this.host.carry(drift);
+      // carry() may yield the anchor if carrying would push past the painted tail.
+      if (this.anchor !== anchor) return;
+    }
     if (anchor.changes.size > 0) {
       this.schedule();
       return;
     }
-    const remaining = anchor.sequenceEndsAt - performance.now();
-    if (remaining <= 0 || !this.host.holdsRange()) {
-      this.end();
-      return;
-    }
-    clearTimeout(this.sequenceTimer);
-    this.sequenceTimer = setTimeout(() => {
-      this.sequenceTimer = undefined;
-      if (this.anchor === anchor) this.schedule();
-    }, remaining);
+    this.end();
   };
 }
