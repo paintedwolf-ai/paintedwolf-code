@@ -22,6 +22,10 @@ func (r briefLedgerReader) WorkerLegs(context.Context, string, time.Time) ([]gui
 	return nil, nil
 }
 
+func (r briefLedgerReader) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 // briefOnlyTurn is a turn whose only source is its opening brief. An earlier turn's
 // read remains in the ledger, as it does in a real session.
 func briefOnlyTurn(t *testing.T, draft guidance.CloseoutDraft) guard.CloseoutGroundingVerdict {

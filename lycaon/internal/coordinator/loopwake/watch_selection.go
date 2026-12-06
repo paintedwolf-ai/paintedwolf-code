@@ -188,7 +188,24 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 			Conditions:    []awaitstore.Condition{selResult.Winner},
 			ActiveHandles: selResult.ActiveHandles,
 		})
-		return string(out), err
+		if err != nil {
+			return "", err
+		}
+		receiptHandles := watch.MatchReceiptHandles(selResult.Matches)
+		if len(receiptHandles) == 0 {
+			return string(out), nil
+		}
+		var tagged strings.Builder
+		for _, h := range receiptHandles {
+			if tctx.Effects.Out != nil {
+				tctx.Effects.Out.AddSourceDelivery(tools.SourceDeliveryTag{Handle: h})
+			}
+			tagged.WriteString("[")
+			tagged.WriteString(h)
+			tagged.WriteString("]\n")
+		}
+		tagged.Write(out)
+		return tagged.String(), nil
 	}
 
 	lease := selResult.Lease

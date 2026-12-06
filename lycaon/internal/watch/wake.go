@@ -173,7 +173,7 @@ func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, no
 		return CollectedBatch{}, retryAt, true, nil
 	}
 
-	batch, ok, err := reserveWakeMatchesTx(ctx, tx, sessionID, now)
+	batch, ok, err := reserveWakeMatchesTx(ctx, s, tx, sessionID, now)
 	if err != nil || !ok {
 		return CollectedBatch{}, time.Time{}, false, err
 	}
@@ -221,7 +221,7 @@ func checkHourlyWakeBudget(rawJSON string, now time.Time) ([]string, time.Time) 
 	return kept, time.Time{}
 }
 
-func reserveWakeMatchesTx(ctx context.Context, tx *sql.Tx, sessionID string, now time.Time) (CollectedBatch, bool, error) {
+func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID string, now time.Time) (CollectedBatch, bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations
 		WHERE session_id = ? AND owner_kind = 'session' ORDER BY seq ASC`, sessionID)
 	if err != nil {
@@ -275,6 +275,13 @@ func reserveWakeMatchesTx(ctx context.Context, tx *sql.Tx, sessionID string, now
 	}
 	if len(claimed) == 0 {
 		return CollectedBatch{}, false, nil
+	}
+	projectID := ""
+	if len(regs) > 0 {
+		projectID = regs[0].Owner.ProjectID
+	}
+	if err := mintMatchReceiptsTx(ctx, s, tx, sessionID, projectID, claimed); err != nil {
+		return CollectedBatch{}, false, err
 	}
 	deliveryID := uuid.NewString()
 	nowStr := now.UTC().Format(time.RFC3339Nano)

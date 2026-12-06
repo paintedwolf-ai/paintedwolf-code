@@ -241,7 +241,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 		}
 	}
 
-	finalReceipt, woke, err := finalizeKeptAgentWatchTx(ctx, tx, liveAgent, standingID, now)
+	finalReceipt, woke, err := finalizeKeptAgentWatchTx(ctx, e.store, tx, liveAgent, standingID, now)
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
@@ -329,8 +329,8 @@ func populateKeepDefaults(ctx context.Context, e *StandingEngine, agentReg Regis
 	return ""
 }
 
-func finalizeKeptAgentWatchTx(ctx context.Context, tx *sql.Tx, liveAgent Registration, standingID string, now time.Time) (CancelReceipt, []wokeLease, error) {
-	finalReceipt, woke, err := cancelRegistrationTx(ctx, tx, liveAgent, OutcomeKept, now)
+func finalizeKeptAgentWatchTx(ctx context.Context, s *Store, tx *sql.Tx, liveAgent Registration, standingID string, now time.Time) (CancelReceipt, []wokeLease, error) {
+	finalReceipt, woke, err := cancelRegistrationTx(ctx, s, tx, liveAgent, OutcomeKept, now)
 	if err != nil {
 		return CancelReceipt{}, nil, err
 	}
@@ -408,7 +408,7 @@ func (e *StandingEngine) CancelByPerson(ctx context.Context, sessionID, handle s
 		outcome = OutcomeDismissed
 	}
 	wasLive := reg.Lifecycle.State == StateLive
-	receipt, woke, err := cancelRegistrationTx(ctx, tx, reg, outcome, now)
+	receipt, woke, err := cancelRegistrationTx(ctx, e.store, tx, reg, outcome, now)
 	if err != nil {
 		return CancelReceipt{}, err
 	}
