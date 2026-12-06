@@ -590,6 +590,9 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
             val = root / "usr/share/paintedwolf-repository-fixture/value"
             val.parent.mkdir(parents=True, exist_ok=True)
             val.write_text("0.0.1\n", encoding="utf-8")
+            stale_list = root / "var/lib/apt/lists/127.0.0.1_InRelease"
+            stale_list.parent.mkdir(parents=True, exist_ok=True)
+            stale_list.write_text("stale-0.0.1-index\n", encoding="utf-8")
             with (
                 patch.object(repository_installation, "selection", return_value=({"fingerprint": "0" * 40}, pub)),
                 patch.object(repository_installation, "restore_owner"),
@@ -608,6 +611,7 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
                     "paintedwolf-repository-fixture",
                     "0.0.1",
                 )
+            self.assertFalse(stale_list.exists())
         update_cmd = seen_cmds[0]
         self.assertIn("APT::Update::Error-Mode=any", update_cmd)
         self.assertIn("Acquire::Retries=0", update_cmd)

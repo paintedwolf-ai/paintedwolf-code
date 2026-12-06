@@ -548,11 +548,25 @@ def _case_holds_stale_and_unavailable_source(family: str, work: Path) -> dict:
         )
         _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
         if family == "deb":
+            _, public = selection(catalog, True)
+            sources_dir = root / "etc/apt/sources.list.d"
+            sources_dir.mkdir(parents=True, exist_ok=True)
+            (sources_dir / "fixture.sources").write_text(
+                f"Types: deb\nURIs: {uri}/\nSuites: preview\nComponents: main\nSigned-By: {public}\n",
+                encoding="utf-8",
+            )
+            lists_dir = root / "var/lib/apt/lists"
+            if lists_dir.is_dir():
+                for entry in lists_dir.iterdir():
+                    if entry.is_file():
+                        entry.unlink()
             try:
                 subprocess.run(["sudo", "-n", "dpkg", "--admindir=" + str(root / "var/lib/dpkg"), "--set-selections"],
                                input=f"{PACKAGE} hold\n", text=True, check=True)
                 subprocess.run(["sudo", "-n", "env", "APT_CONFIG=" + str(root / "apt.conf"),
-                                "apt-get", "--assume-yes", "update"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                "apt-get", "--assume-yes", "-o", "Acquire::Retries=0",
+                                "-o", "APT::Update::Error-Mode=any", "update"],
+                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 subprocess.run(["sudo", "-n", "env", "APT_CONFIG=" + str(root / "apt.conf"),
                                 "apt-get", "--assume-yes", "upgrade"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             finally:

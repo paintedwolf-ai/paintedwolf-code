@@ -74,6 +74,12 @@ DPkg::Options {{ "--root={root}"; "--log={root}/dpkg.log"; }};
                "-o", "Acquire::Retries=0", "-o", "APT::Update::Error-Mode=any",
                "--no-install-recommends"]
     try:
+        # Clear cached APT index files so rapid consecutive generations published within
+        # the same 1-second HTTP Last-Modified window never hit a stale 304 Not Modified.
+        lists_dir = root / "var/lib/apt/lists"
+        for entry in lists_dir.iterdir():
+            if entry.is_file():
+                entry.unlink()
         subprocess.run([*command, "update"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         action = ["upgrade"] if (root / "usr/share" / package / "value").exists() else ["install", package]
         subprocess.run([*command, *action], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
