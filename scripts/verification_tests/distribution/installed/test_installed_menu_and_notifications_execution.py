@@ -129,11 +129,16 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
                 out.extend(menu_items)
             return out
 
-        def fake_send_key(env, xdotool_bin, keyspec, *, window_id=None, pids=None):
+        def fake_send_key(env, xdotool_bin, keyspec, *, window_id=None, pids=None, activate=True):
+            state.setdefault("events", []).append(("send_key", keyspec, activate))
             if keyspec == "Escape":
                 state["escape_calls"] += 1
                 if menu_dismisses and state["escape_calls"] >= dismiss_on_attempt:
                     state["open"] = False
+            return window_id
+
+        def fake_activate(env, xdotool_bin, *, window_id=None, pids=None):
+            state.setdefault("events", []).append(("activate", window_id))
             return window_id
 
         ticks = iter([0.0] * 16 + [10.0, 20.0, 30.0])
@@ -146,6 +151,7 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
                 mock.patch.object(dmn, "interactive_window", return_value={"window": "ok"}),
                 mock.patch.object(dmn, "session_environment", return_value={"DISPLAY": ":99"}),
                 mock.patch.object(dmn, "DesktopUI", side_effect=lambda a: _FakeDesktopUI(a, get_nodes)),
+                mock.patch.object(dmn, "_activate_x11_window", side_effect=fake_activate),
                 mock.patch.object(dmn, "_send_window_key", side_effect=fake_send_key),
                 mock.patch.object(dmn, "_active_x11_window_id", return_value="0x555"),
                 mock.patch.object(dmn, "_is_session_locked", return_value=session_locked),
@@ -310,3 +316,49 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
             ),
         ):
             self.assertFalse(dmn._is_session_locked({}, {"id": "3"}))
+
+    def test_app_menu_ignores_list_items_and_activates_window_before_focusing_menu_item(self):
+        order: list[str] = []
+        state = {"open": False}
+        menu_ctrl = _FakeMenuNode("App menu", 11, on_action=lambda: state.__setitem__("open", True))
+        home_list_item = _FakeMenuNode("Describe it", 24)
+        menu_item = _FakeMenuNode("File", 21)
+
+        def get_nodes():
+            nodes = [menu_ctrl, home_list_item]
+            if state["open"]:
+                nodes.append(menu_item)
+            return nodes
+
+        def fake_activate(env, xdotool_bin, *, window_id=None, pids=None):
+            order.append("activate")
+            return window_id or "0x555"
+
+        def fake_focus(ui, deadline):
+            order.append("focus")
+            return True
+
+        def fake_send_key(env, xdotool_bin, keyspec, *, window_id=None, pids=None, activate=True):
+            order.append(f"key:{keyspec}:activate={activate}")
+            state["open"] = False
+            return window_id
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                mock.patch.object(dmn.shutil, "which", return_value="/usr/bin/xdotool"),
+                mock.patch.object(dmn, "InstalledApp", return_value=_FakeApp()),
+                mock.patch.object(dmn, "interactive_window", return_value={"window": "ok"}),
+                mock.patch.object(dmn, "session_environment", return_value={"DISPLAY": ":99"}),
+                mock.patch.object(dmn, "DesktopUI", side_effect=lambda a: _FakeDesktopUI(a, get_nodes)),
+                mock.patch.object(dmn, "_activate_x11_window", side_effect=fake_activate),
+                mock.patch.object(dmn, "_focus_first_visible_menu_item", side_effect=fake_focus),
+                mock.patch.object(dmn, "_send_window_key", side_effect=fake_send_key),
+                mock.patch.object(dmn.time, "sleep", return_value=None),
+            ):
+                res = dmn.execute_app_menu_and_shortcuts(BINDING, root)
+                doc = json.loads((root / "input" / "app-menu-and-shortcuts" / "execution.json").read_text())
+        self.assertEqual(res["status"], "passed")
+        self.assertEqual(doc["observations"]["baseline_menu_items_count"], 0)
+        self.assertEqual(doc["observations"]["opened_menu_items"], ["File"])
+        self.assertEqual(order, ["activate", "focus", "key:Escape:activate=False"])
