@@ -2214,3 +2214,27 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertEqual(err_code, 'x11-window-activation-failed')
         self.assertEqual(diag_err['candidate_wids'], ['555'])
         self.assertEqual(diag_err['active_wid'], '999')
+
+        # 7. windowactivate exits 0 while focus stays on a foreign window -> windowfocus --sync recovers.
+        focus_calls: list[list[str]] = []
+        active_seq = iter(['4194307', '555'])
+
+        def fake_silent_activate_then_focus(cmd, **kw):
+            focus_calls.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
+        diag_silent: dict = {}
+        wid_silent, err_silent = ownership.activate_x11_window_with_reason(
+            {'DISPLAY': ':0'}, '/usr/bin/xdotool',
+            find_fn=lambda *a, **k: (['555'], set(), {100}),
+            ownership_fn=lambda *a, **k: 'owned',
+            active_fn=lambda *a, **k: next(active_seq),
+            run=fake_silent_activate_then_focus,
+            diag=diag_silent,
+        )
+        self.assertEqual(wid_silent, '555')
+        self.assertIsNone(err_silent)
+        self.assertEqual([c[1] for c in focus_calls], ['windowactivate', 'windowfocus'])
+        self.assertEqual(diag_silent['windowactivate_rc'], 0)
+        self.assertEqual(diag_silent['windowfocus_rc'], 0)
+        self.assertEqual(diag_silent['active_wid'], '555')
