@@ -317,6 +317,114 @@ class DesktopUI:
                     queue.append(child)
         return ordered
 
+    @staticmethod
+    def _decode_stdout(res) -> str:
+        raw_out = getattr(res, 'stdout', b'') or b''
+        return raw_out.decode('utf-8', errors='replace') if isinstance(raw_out, bytes) else str(raw_out)
+
+    def _x11_session_env(self) -> dict[str, str] | None:
+        session = getattr(self.app, 'observations', {}).get('session', {})
+        if isinstance(session, dict) and 'Type' in session:
+            if str(session.get('Type', '')).strip().lower() != 'x11':
+                return None
+        if isinstance(session, dict) and 'id' in session and 'Type' in session:
+            env = dict(session_environment(session))
+            if (
+                str(env.get('XDG_SESSION_TYPE', '')).strip().lower() == 'wayland'
+                or env.get('WAYLAND_DISPLAY')
+                or not env.get('DISPLAY')
+            ):
+                return None
+            env['LC_ALL'] = 'C'
+            return env
+        if isinstance(session, dict) and session.get('WAYLAND_DISPLAY'):
+            return None
+        if (
+            os.environ.get('XDG_SESSION_TYPE', '').strip().lower() == 'wayland'
+            or os.environ.get('WAYLAND_DISPLAY')
+        ):
+            return None
+        env = dict(os.environ)
+        if not env.get('DISPLAY') and isinstance(session, dict):
+            disp = session.get('Display') or session.get('display')
+            if isinstance(disp, str) and disp.strip():
+                env['DISPLAY'] = disp.strip()
+        if not env.get('DISPLAY'):
+            return None
+        env['LC_ALL'] = 'C'
+        return env
+
+    @classmethod
+    def _active_x11_window(cls, env: dict[str, str], xdotool_bin: str) -> str | None:
+        for subcmd in ('getactivewindow', 'getwindowfocus'):
+            try:
+                res = subprocess.run(
+                    [xdotool_bin, subcmd],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    env=env, timeout=5, check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if res.returncode == 0:
+                wid = cls._decode_stdout(res).strip()
+                if wid and wid != '0':
+                    return wid
+        return None
+
+    def _x11_window_is_owned_active(
+        self,
+        env: dict[str, str],
+        xdotool_bin: str,
+        expected_wid: str,
+        identity: dict,
+    ) -> bool:
+        if not expected_wid or expected_wid == '0' or self.app.process.poll() is not None:
+            return False
+        try:
+            if process_identity(identity['pid']) != identity or not owned_process(identity['pid'], self.app):
+                return False
+            active_wid = self._active_x11_window(env, xdotool_bin)
+            if active_wid != expected_wid:
+                return False
+            return process_identity(identity['pid']) == identity and owned_process(identity['pid'], self.app)
+        except Exception:
+            return False
+
+    @classmethod
+    def _x11_point_in_window(
+        cls,
+        env: dict[str, str],
+        xdotool_bin: str,
+        window_id: str,
+        x: int,
+        y: int,
+    ) -> bool:
+        try:
+            res = subprocess.run(
+                [xdotool_bin, 'getwindowgeometry', '--shell', window_id],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                env=env, timeout=5, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if res.returncode != 0:
+            return False
+        geom: dict[str, str] = {}
+        for line in cls._decode_stdout(res).splitlines():
+            key, sep, val = line.partition('=')
+            if sep:
+                geom[key.strip()] = val.strip()
+        if 'WINDOW' in geom and geom['WINDOW'] != window_id:
+            return False
+        try:
+            wx = int(geom['X'])
+            wy = int(geom['Y'])
+            ww = int(geom['WIDTH'])
+            wh = int(geom['HEIGHT'])
+        except (KeyError, ValueError):
+            return False
+        return ww > 0 and wh > 0 and wx <= x < wx + ww and wy <= y < wy + wh
+
     @classmethod
     def _activate_x11_window(
         cls,
@@ -326,7 +434,7 @@ class DesktopUI:
         window_id: str | None = None,
         pids: list[int] | None = None,
     ) -> str | None:
-        target_wid = window_id
+        target_wid = window_id.strip() if isinstance(window_id, str) and window_id.strip() else None
         if not target_wid and pids:
             for pid in cls._descendant_pids(pids):
                 try:
@@ -338,30 +446,37 @@ class DesktopUI:
                 except (OSError, subprocess.SubprocessError):
                     continue
                 if res.returncode == 0:
-                    raw_out = getattr(res, 'stdout', b'') or b''
-                    text_out = raw_out.decode('utf-8', errors='replace') if isinstance(raw_out, bytes) else str(raw_out)
-                    for line in text_out.splitlines():
+                    for line in cls._decode_stdout(res).splitlines():
                         wid = line.strip()
-                        if wid:
+                        if wid and wid != '0':
                             target_wid = wid
                             break
                 if target_wid:
                     break
-        if target_wid:
-            try:
-                act = subprocess.run(
-                    [xdotool_bin, 'windowactivate', '--sync', target_wid],
+        if not target_wid:
+            return None
+        activated = False
+        try:
+            act = subprocess.run(
+                [xdotool_bin, 'windowactivate', '--sync', target_wid],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                env=env, timeout=5, check=False,
+            )
+            if act.returncode == 0:
+                activated = True
+            else:
+                foc = subprocess.run(
+                    [xdotool_bin, 'windowfocus', '--sync', target_wid],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                     env=env, timeout=5, check=False,
                 )
-                if act.returncode != 0:
-                    subprocess.run(
-                        [xdotool_bin, 'windowfocus', '--sync', target_wid],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                        env=env, timeout=5, check=False,
-                    )
-            except (OSError, subprocess.SubprocessError):
-                pass
+                activated = foc.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if not activated:
+            return None
+        if cls._active_x11_window(env, xdotool_bin) != target_wid:
+            return None
         return target_wid
 
     def _fill_via_keyboard_fallback(
@@ -380,13 +495,10 @@ class DesktopUI:
         xdotool_bin = shutil.which('xdotool')
         if not xdotool_bin:
             return 'xdotool-unavailable'
-        env = dict(os.environ)
-        session = getattr(self.app, 'observations', {}).get('session', {})
-        if isinstance(session, dict) and 'id' in session and 'Type' in session:
-            env.update(session_environment(session))
-        env['LC_ALL'] = 'C'
-        # Activate the Painted Wolf Code X11 window FIRST before grabFocus() and typing,
-        # matching desktop_clipboard.py / desktop_clipboard_lifetime.py.
+        env = self._x11_session_env()
+        if env is None:
+            return 'x11-session-required'
+        # Activate and verify the owned X11 window BEFORE grabFocus(), geometry click, or typing.
         candidate_pids = [
             pid for pid in (
                 identity.get('pid'),
@@ -394,11 +506,13 @@ class DesktopUI:
             )
             if isinstance(pid, int) and pid > 0
         ]
-        self._activate_x11_window(
+        owned_wid = self._activate_x11_window(
             env, xdotool_bin,
             window_id=identity.get('window_id'),
             pids=candidate_pids,
         )
+        if not owned_wid or not self._x11_window_is_owned_active(env, xdotool_bin, owned_wid, identity):
+            return 'x11-window-activation-failed'
         try:
             comp = node.queryComponent()
         except Exception:
@@ -417,16 +531,20 @@ class DesktopUI:
                 ext = comp.getExtents(coord_type)
                 if ext.width > 0 and ext.height > 0:
                     cx, cy = int(ext.x + ext.width // 2), int(ext.y + ext.height // 2)
-                    # Never pass --sync to mousemove: X11/Xvfb hangs if pointer is already at (cx, cy).
-                    click_res = subprocess.run(
-                        [xdotool_bin, 'mousemove', str(cx), str(cy), 'click', '1'],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                        env=env, timeout=5, check=False,
-                    )
-                    if click_res.returncode == 0:
-                        focused = self._wait_for_entry_focus(
-                            role, name, identity, require_showing=require_showing, dialog_name=dialog_name,
+                    if (
+                        self._x11_window_is_owned_active(env, xdotool_bin, owned_wid, identity)
+                        and self._x11_point_in_window(env, xdotool_bin, owned_wid, cx, cy)
+                    ):
+                        # Never pass --sync to mousemove: X11/Xvfb hangs if pointer is already at (cx, cy).
+                        click_res = subprocess.run(
+                            [xdotool_bin, 'mousemove', str(cx), str(cy), 'click', '1'],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                            env=env, timeout=5, check=False,
                         )
+                        if click_res.returncode == 0:
+                            focused = self._wait_for_entry_focus(
+                                role, name, identity, require_showing=require_showing, dialog_name=dialog_name,
+                            )
             except Exception:
                 pass
         if not focused:
@@ -438,6 +556,8 @@ class DesktopUI:
         if value:
             commands.append(('type', [xdotool_bin, 'type', '--clearmodifiers', '--delay', '5', '--', value]))
         for op, cmd in commands:
+            if not self._x11_window_is_owned_active(env, xdotool_bin, owned_wid, identity):
+                return f'x11-window-lost-before-{op}'
             if not self._entry_has_focus(
                 role,
                 name,
