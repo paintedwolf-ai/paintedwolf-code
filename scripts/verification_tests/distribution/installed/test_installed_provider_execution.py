@@ -27,36 +27,96 @@ class InstalledProviderTests(unittest.TestCase):
         self.assertEqual(json.loads(first['message']['tool_calls'][0]['function']['arguments']),
                          {'command': '/usr/bin/true'})
         self.assertEqual(fixture.completion(self.request(True))['choices'][0]['finish_reason'], 'stop')
-        # A trailing synthetic user message carrying an image_url visual projection after a tool
-        # result must complete the turn rather than starting a new user turn and re-emitting tool_calls.
+        # A trailing synthetic user message carrying alternating ToolImageCaption + image_url pairs
+        # tied to the immediately preceding tool-result group completes the turn.
+        caption_0 = '[tool:image] {"tool_call_id":"qualification-0","tool":"command","artifact_id":"art-0"}'
         visual_req = self.request(True)
         visual_req['messages'].append({
             'role': 'user',
             'content': [
-                {'type': 'text', 'text': 'Tool image from qualification-0'},
+                {'type': 'text', 'text': caption_0},
                 {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}},
             ],
         })
         self.assertEqual(fixture.completion(visual_req)['choices'][0]['finish_reason'], 'stop')
         self.assertIs(fixture.observations[-1]['completed'], True)
-        # Subsequent independent user messages (text or multimodal image_url) must NEVER borrow
-        # completion from the earlier turn.
+        # Multiple alternating ToolImageCaption + image_url pairs tied to a multi-tool result group also pass.
+        multi_fixture = ProviderFixture([
+            {'name': 'command', 'arguments': {'command': '/usr/bin/true'}},
+            {'name': 'view_image', 'arguments': {'path': 'a.png'}},
+        ])
+        multi_req = {
+            'model': MODEL,
+            'tools': [
+                {'type': 'function', 'function': {'name': 'command'}},
+                {'type': 'function', 'function': {'name': 'view_image'}},
+            ],
+            'messages': [
+                {'role': 'user', 'content': 'inspect both'},
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': 'qualification-0', 'type': 'function', 'function': {'name': 'command', 'arguments': '{}'}},
+                    {'id': 'qualification-1', 'type': 'function', 'function': {'name': 'view_image', 'arguments': '{}'}},
+                ]},
+                {'role': 'tool', 'tool_call_id': 'qualification-0', 'content': 'ok-0'},
+                {'role': 'tool', 'tool_call_id': 'qualification-1', 'content': 'ok-1'},
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': caption_0},
+                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}},
+                    {'type': 'text', 'text': '[tool:image] {"tool_call_id":"qualification-1","tool":"view_image","artifact_id":"art-1"}'},
+                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,BBBB'}},
+                ]},
+            ],
+        }
+        self.assertEqual(multi_fixture.completion(multi_req)['choices'][0]['finish_reason'], 'stop')
+        self.assertIs(multi_fixture.observations[-1]['completed'], True)
+        # Uncaptioned adjacent user images, mismatched tool_call_id captions, malformed pair layouts,
+        # and subsequent independent user messages must NEVER borrow completion from the earlier turn.
         for follow_up in [
             [
                 {'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}]},
+            ],
+            [
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': 'look at this adjacent user image'},
+                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}},
+                ]},
+            ],
+            [
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': '[tool:image] {"tool_call_id":"foreign-call","tool":"command"}'},
+                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}},
+                ]},
+            ],
+            [
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': caption_0},
+                    {'type': 'text', 'text': 'not an image_url'},
+                ]},
+            ],
+            [
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': caption_0},
+                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}},
+                ]},
                 {'role': 'assistant', 'content': 'Fixture complete.'},
                 {'role': 'user', 'content': 'independent second turn'},
             ],
             [
                 {'role': 'assistant', 'content': 'Fixture complete.'},
                 {'role': 'user', 'content': [
-                    {'type': 'text', 'text': 'independent multimodal turn'},
+                    {'type': 'text', 'text': caption_0},
                     {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,BBBB'}},
                 ]},
             ],
             [
-                {'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}]},
-                {'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,CCCC'}}]},
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': caption_0},
+                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}},
+                ]},
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': caption_0},
+                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,CCCC'}},
+                ]},
             ],
             [
                 {'role': 'user', 'content': 'plain text user message after tool'},

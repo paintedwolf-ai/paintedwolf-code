@@ -58,14 +58,31 @@ class ProviderFixture:
                      and isinstance(row.get('function'), dict)
                      and isinstance(row['function'].get('name'), str)}
         def _is_trailing_visual_projection(idx: int) -> bool:
-            if idx != len(messages) - 1 or idx < 1 or messages[idx - 1]['role'] != 'tool':
+            if idx != len(messages) - 1 or idx < 1 or messages[idx]['role'] != 'user':
                 return False
+            preceding_tool_ids: set[str] = set()
+            cursor = idx - 1
+            while cursor >= 0 and messages[cursor]['role'] == 'tool':
+                tid = messages[cursor].get('tool_call_id')
+                if isinstance(tid, str) and tid:
+                    preceding_tool_ids.add(tid)
+                cursor -= 1
             content = messages[idx].get('content')
-            return (
-                messages[idx]['role'] == 'user'
-                and isinstance(content, list)
-                and any(isinstance(part, dict) and part.get('type') == 'image_url' for part in content)
-            )
+            if not preceding_tool_ids or not isinstance(content, list) or len(content) < 2 or len(content) % 2 != 0:
+                return False
+            for caption_part, image_part in zip(content[0::2], content[1::2]):
+                if (
+                    not isinstance(caption_part, dict)
+                    or caption_part.get('type') != 'text'
+                    or not isinstance(caption_part.get('text'), str)
+                    or not isinstance(image_part, dict)
+                    or image_part.get('type') != 'image_url'
+                ):
+                    return False
+                caption_text = caption_part['text']
+                if not any(f'"tool_call_id":{json.dumps(tid)}' in caption_text for tid in preceding_tool_ids):
+                    return False
+            return True
 
         last_user = max(
             (i for i, row in enumerate(messages) if row['role'] == 'user' and not _is_trailing_visual_projection(i)),
