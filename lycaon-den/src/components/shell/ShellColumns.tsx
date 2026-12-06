@@ -157,6 +157,7 @@ export function ShellChatColumn(props: {
   /** Keeps the active chat painted while its replacement prepares. */
   stageOpening: boolean;
   preparation: (projectId: string) => Preparation;
+  chatPayloadAvailable?: (chat: ActiveChat) => boolean;
   homeLaunch: HomeLaunchController;
   onOpenProviders: () => void;
   children: (chat: ActiveChat, presence: () => ResidentPresence) => JSX.Element;
@@ -186,6 +187,7 @@ export function ShellChatColumn(props: {
               <ResidentSurface
                 surfaceKey={key}
                 presence={props.stack.presence(key)}
+                payloadAvailable={props.chatPayloadAvailable?.(chat)}
                 retained={
                   props.stack.presence(key) === "active" &&
                   (props.stack.pending() !== null || props.stageOpening)

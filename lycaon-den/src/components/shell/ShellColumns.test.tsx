@@ -3,7 +3,7 @@ import { createSignal, flush } from "solid-js";
 import { expect, it, vi } from "vitest";
 import { focusRegion, isFocusRegionMounted } from "../../shortcuts/focus-region.ts";
 import { createAppStore } from "../../store/app-state.ts";
-import { launchSurfaceKey } from "../../ui/resident-surfaces.ts";
+import { chatSessionKey, launchSurfaceKey } from "../../ui/resident-surfaces.ts";
 import { ShellChatColumn, ShellStageColumn } from "./ShellColumns.tsx";
 import type { HomeLaunchController } from "./home-launch-controller.ts";
 
@@ -94,4 +94,31 @@ it("renders a foreground launch as a resident conversation surface", () => {
   expect(launchSeam.props?.controller).toBe(homeLaunch);
   launchSeam.props?.onOpenProviders();
   expect(onOpenProviders).toHaveBeenCalledOnce();
+});
+
+it("passes chatPayloadAvailable through to a resident chat surface", () => {
+  const idle = () => undefined;
+  const key = chatSessionKey("p1", "s1");
+  const chatPayloadAvailable = vi.fn(() => false);
+  const onReady = vi.fn();
+  render(() => (
+    <ShellChatColumn
+      stack={{
+        keys: () => [key], presence: () => "pending", pending: () => key,
+        displayed: () => null, prepared: () => false, generation: () => 0, markReady: onReady, withdraw: idle,
+      }}
+      sourceBack={null}
+      stageOpening={false}
+      preparation={() => ({ register: () => idle, pending: () => [] }) as never}
+      chatPayloadAvailable={chatPayloadAvailable}
+      homeLaunch={{} as HomeLaunchController}
+      onOpenProviders={idle}
+    >
+      {() => <div data-testid="chat-body" />}
+    </ShellChatColumn>
+  ));
+  expect(chatPayloadAvailable).toHaveBeenCalledWith({ projectId: "p1", sessionId: "s1" });
+  const surface = document.querySelector(`[data-resident-key="${key}"]`);
+  expect(surface?.getAttribute("data-presentation")).toBe("preparing");
+  expect(onReady).not.toHaveBeenCalled();
 });

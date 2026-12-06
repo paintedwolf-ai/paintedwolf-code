@@ -175,6 +175,7 @@ export function Shell(props: ShellProps) {
     railStatusProject,
     showHome,
     launchSurface,
+    chatPayloadAvailable,
   } = createShellWorkspacePresentation(scope);
 
   const projectDirForChat = () =>
@@ -623,6 +624,7 @@ export function Shell(props: ShellProps) {
             sourceBack={!showStageColumn() ? sourceBack() : null}
             stageOpening={stageOpeningOverChat()}
             preparation={workspacePreparation}
+            chatPayloadAvailable={chatPayloadAvailable}
             homeLaunch={homeLaunch}
             onOpenProviders={openProvidersSettings}
           >
