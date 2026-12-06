@@ -600,13 +600,17 @@ class PureWaylandSession:
 
         # Dismiss first-launch onboarding or navigate from the welcome shell to a mounted
         # editable entry (Settings -> AI providers -> Add AI provider, never toggle-closing Settings).
+        # Radio choices like "Files and chat" stay visible alongside "Continue", so click each
+        # radio choice at most once before advancing with "Continue" / "Skip".
         nav_roles = {
             pyatspi.ROLE_PUSH_BUTTON,
             getattr(pyatspi, "ROLE_PAGE_TAB", 37),
             getattr(pyatspi, "ROLE_LIST_ITEM", 33),
         }
+        one_shot_labels = {"Files and chat"}
+        clicked_one_shot: set[str] = set()
         settings_clicked = False
-        for _ in range(10):
+        for _ in range(12):
             if find_once() is not None:
                 break
             onboarding_buttons = {}
@@ -623,6 +627,8 @@ class PureWaylandSession:
                         role = n.getRole()
                         is_btn = role == pyatspi.ROLE_PUSH_BUTTON
                         for lbl in _ONBOARDING_PRIORITY_LABELS:
+                            if lbl in clicked_one_shot:
+                                continue
                             if nm == lbl or nm.startswith(lbl):
                                 if lbl not in onboarding_buttons or is_btn:
                                     onboarding_buttons[lbl] = n
@@ -632,7 +638,10 @@ class PureWaylandSession:
                                 welcome_nav[nm] = n
                     except Exception:
                         pass
-            chosen = next((onboarding_buttons[lbl] for lbl in _ONBOARDING_PRIORITY_LABELS if lbl in onboarding_buttons), None)
+            chosen_lbl = next((lbl for lbl in _ONBOARDING_PRIORITY_LABELS if lbl in onboarding_buttons), None)
+            chosen = onboarding_buttons[chosen_lbl] if chosen_lbl is not None else None
+            if chosen_lbl in one_shot_labels:
+                clicked_one_shot.add(chosen_lbl)
             if chosen is None:
                 for lbl in ("Add AI provider", "AI providers"):
                     if lbl in welcome_nav:
