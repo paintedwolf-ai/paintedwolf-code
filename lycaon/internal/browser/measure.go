@@ -158,7 +158,7 @@ func (m *MeasurePool) Measure(ctx context.Context, req MeasureRequest) (MeasureR
 
 // MeasureHeld probes the exact authenticated, interaction-driven state retained by page_open.
 func MeasureHeld(ctx context.Context, held *HeldPage, pageID string, req MeasureRequest) (MeasureResult, error) {
-	if held == nil || held.Page == nil {
+	if held == nil || held.Page == nil || held.Page.GetContext() == nil {
 		return MeasureResult{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
 	}
 	ctx, cancel := pageOperationContext(ctx, held.Page, RasterizeTimeout)
