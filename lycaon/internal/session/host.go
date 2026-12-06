@@ -271,7 +271,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Coordinator.Loading.SetHostFacts(m.ReaderFacts.HostFacts)
 	m.Workers.Harness = workerharness.New(store.Transcript, store.Evidence, m.Profiles, m.ToolContext, m.Workers.Workspaces, m.Workspace, registry, m.Verification, OverlaySourceProofForWorkspaces(m.Workers.Workspaces))
 	m.Admission.Bind(m.Runner, turnSettlement, m.Submissions)
-	m.Coordinator.Closeout = closeoutassembly.New(store.Sessions, store.Transcript, store.Evidence, m.Workspace, workerState, m.Verification.Evidence)
+	m.Coordinator.Closeout = closeoutassembly.New(store.Sessions, store.Transcript, store.Evidence, m.Workspace, m.Verification.Evidence)
 	m.Coordinator.Closeout.SetSourceVerification(m.Verification)
 	m.ProjectControl = projectcontrol.New(store.Sessions, store.Transcript, m.Stops, turnStatus, m.Admission, m.Coordinator.Batch, turnInstructions, turnTranscript)
 	m.ProjectControl.SetRootHistory(m.Workspace.RootHistory())

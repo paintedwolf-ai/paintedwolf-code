@@ -247,6 +247,10 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 				deps.Board.InvalidateOrientation(sess.ID)
 				return frame, "", err
 			}
+			if e.surface != nil {
+				e.surface.invalidateState()
+			}
+			frame.SessionState = nil
 		}
 		if deps.CoordinatorFrame == nil || pass == boardOrientRefreshLimit {
 			break
@@ -265,6 +269,9 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 		frame.PostureRules = postureRules
 		frame.ProjectRootCount = projectRootCount
 		frame.OverlayRootPaths = overlayRootPaths
+		if e.surface != nil {
+			e.surface.stampCurrentState(&frame)
+		}
 		if frame.RunContext.RunID == run.RunID && frame.RunContext.CurrentPhase == run.CurrentPhase {
 			break
 		}
@@ -287,6 +294,10 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 						deps.Board.InvalidateOrientation(sess.ID)
 						return frame, "", err
 					}
+					if e.surface != nil {
+						e.surface.invalidateState()
+					}
+					frame.SessionState = nil
 				}
 			}
 		}
@@ -310,7 +321,7 @@ func (e *turnContextAssembler) turnStateInject(
 	if e == nil || e.deps.Injects == nil || sess == nil || e.surface == nil {
 		return "", false
 	}
-	_, implState := e.surface.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+	implState := e.surface.sessionState(ctx, sess)
 	reader, err := e.surface.turnReader(ctx, sess, frame, history, turn)
 	if err != nil {
 		return "", false

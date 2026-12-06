@@ -107,10 +107,10 @@ func (m *Service) BeforeFinish(
 			return nil
 		})
 	}
-	if reject, block := m.PendingOverlays(ctx, sess, invokeAllowed); block {
+	implState := m.state.ForSession(ctx, sess)
+	if reject, block := m.PendingOverlays(ctx, sess, implState, invokeAllowed); block {
 		return reject, true
 	}
-	implState := m.state.ForSession(ctx, sess)
 	openProgressChecked := false
 	if invokeAllowed && workersIdle && len(implState.PendingOverlayIDs) == 0 && guard.SurfaceFinishesWithUserProse(surfaceID) && implState.ProgressOpenCount > 0 {
 		openProgressChecked = true

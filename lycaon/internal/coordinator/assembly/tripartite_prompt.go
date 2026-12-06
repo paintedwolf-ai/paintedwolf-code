@@ -22,7 +22,7 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 	turn *TurnAssemblyScratch,
 	vars map[string]any,
 ) (string, error) {
-	profile, implState := e.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+	profile, implState := e.coordinatorProfile(ctx, sess, frame, history, turn)
 	current := surface.ExecutionModeFamily(profile.SurfaceID)
 	if turn != nil {
 		turn.CurrentExecutionModeFamily = current
@@ -116,13 +116,6 @@ func copyPromptVarsSorted(dst, src map[string]any) {
 	for _, k := range keys {
 		dst[k] = src[k]
 	}
-}
-
-func (e *promptSurface) implementSessionState(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
-	if e == nil || e.deps.ImplementSessionState == nil || sess == nil {
-		return surface.ImplementSessionState{}
-	}
-	return e.deps.ImplementSessionState(ctx, sess)
 }
 
 // loadedTools returns the turn ledger's loaded set for the session.
