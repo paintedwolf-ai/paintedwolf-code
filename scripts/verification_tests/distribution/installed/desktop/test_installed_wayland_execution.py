@@ -608,6 +608,7 @@ class PureWaylandDriverTests(unittest.TestCase):
                             return_value=SimpleNamespace(returncode=0, stdout=tree_json, stderr=b""),
                         ),
                         mock.patch.object(desktop_wayland.time, "sleep", return_value=None),
+                        mock.patch.object(session, "health_status", return_value=200),
                     ):
                         with session:
                             self.assertEqual(
