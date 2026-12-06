@@ -449,6 +449,64 @@ class ClipboardDriverTests(unittest.TestCase):
             ],
         )
 
+    def test_clipboard_falls_back_cleanly_when_query_text_and_component_raise_not_implemented(self):
+        class _UnsupportedAtspiNode:
+            name = "Describe your idea"
+
+            def getRole(self):
+                return 79
+
+            def queryText(self):
+                raise NotImplementedError()
+
+            def queryComponent(self):
+                raise NotImplementedError()
+
+        composer = _UnsupportedAtspiNode()
+        self.assertEqual(desktop_clipboard._read_atspi_text(composer), "")
+        self.assertIsNone(desktop_clipboard._focus_composer(composer))
+
+        app = mock.MagicMock()
+        app.__enter__.return_value = app
+        app.observations = {"session": {"DISPLAY": ":99"}}
+        app.process = SimpleNamespace(pid=4242)
+        app.request.return_value = {"status": 200}
+        app.streams.return_value = {}
+
+        fake_ui = mock.MagicMock()
+        fake_ui.__enter__.return_value = fake_ui
+        fake_ui.api = SimpleNamespace(DESKTOP_COORDS=0)
+
+        pasted: dict[str, str] = {}
+
+        def fake_set(text, _env, _xclip):
+            pasted["marker"] = text
+
+        def fake_readback(_node, _env, _xclip, _xdotool, marker):
+            return marker, True
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(desktop_clipboard, "InstalledApp", return_value=app),
+            mock.patch.object(desktop_clipboard, "interactive_window", return_value={"visible": True}),
+            mock.patch.object(desktop_clipboard, "DesktopUI", return_value=fake_ui),
+            mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(desktop_clipboard, "_find_installed_composer", return_value=({"pid": 4242, "window_id": "0x42"}, composer)),
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set),
+            mock.patch.object(desktop_clipboard, "_send_paste_keystroke", return_value="0x42"),
+            mock.patch.object(desktop_clipboard, "_readback_pasted_via_app_copy", side_effect=fake_readback),
+            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=[0.0, 0.5, 3.0]),
+            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+        ):
+            res = desktop_clipboard.execute_text_and_image_clipboard(BINDING, Path(tmp))
+
+        obs = res["observations"]
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertEqual(obs["observation_channel"], "app_copy_readback")
+        self.assertTrue(obs["composer_component_unavailable"])
+
     def test_descendant_pids_bfs_finds_3hop_painted_wolf_code_under_pw_launch(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = Path(tmp)
