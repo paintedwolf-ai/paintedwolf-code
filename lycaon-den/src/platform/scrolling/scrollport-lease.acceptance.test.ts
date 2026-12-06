@@ -109,8 +109,8 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
   });
 
   describe("height-transient invariance (I7) for each of the three lease owners", () => {
-    it("direct_input: transient at each frame leaves held offset and post-settle offset identical to baseline", () => {
-      function runDirectInput(transient?: TransientSpec) {
+    it("direct_input: transient at each frame leaves held offset and post-settle offset identical to baseline", async () => {
+      async function runDirectInput(transient?: TransientSpec) {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
         const frames = stubAnimationFrames();
         const fixture = createScrollportFixture({
@@ -147,10 +147,11 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         const heldOffset = fixture.viewport.scrollTop;
         expect(extentHoldPx(fixture.viewport)).toBe(300);
 
-        // Let direct input settle; lease releases and range settles to the painted tail.
+        // Let direct input settle; lease hands off to settle glide and settles to the painted tail.
         vi.advanceTimersByTime(700);
         for (let t = 0; t < 40; t += 1) {
           frames.flush(4, 800 + t * 16);
+          await Promise.resolve();
           vi.advanceTimersByTime(16);
         }
         const settledOffset = fixture.viewport.scrollTop;
@@ -162,14 +163,14 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         return { heldOffset, settledOffset };
       }
 
-      const baseline = runDirectInput();
+      const baseline = await runDirectInput();
       expect(baseline.heldOffset).toBe(1400);
       expect(baseline.settledOffset).toBe(1100);
 
       for (const delta of [69, 240, -69]) {
         for (const durationFrames of [1, 2]) {
           for (let injectAtFrame = 1; injectAtFrame <= 5; injectAtFrame += 1) {
-            const actual = runDirectInput({ injectAtFrame, delta, durationFrames });
+            const actual = await runDirectInput({ injectAtFrame, delta, durationFrames });
             expect(actual, `direct_input delta=${delta} dur=${durationFrames} f=${injectAtFrame}`).toEqual(baseline);
           }
         }
@@ -358,7 +359,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
   });
 
   describe("wheel during a close", () => {
-    it("direct input wins mid-close and its lease is released when input settles", () => {
+    it("direct input wins mid-close and its lease is released when input settles", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       const frames = stubAnimationFrames();
       const fixture = createScrollportFixture({
@@ -412,10 +413,11 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       expect(fixture.viewport.scrollTop).toBe(1280);
       expect(extentHoldPx(fixture.viewport)).toBe(180);
 
-      // Once direct input settles, the lease is released and the viewport settles to the painted tail (1100).
+      // Once direct input settles, the lease hands off to the settle glide and settles to the painted tail (1100).
       vi.advanceTimersByTime(700);
       for (let t = 0; t < 40; t += 1) {
         frames.flush(4, 800 + t * 16);
+        await Promise.resolve();
         vi.advanceTimersByTime(16);
       }
       expect(fixture.motion.input.isDirectInputActive()).toBe(false);
@@ -467,5 +469,83 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         expect(line).not.toMatch(/holders=[^ ]*(press|tail_pin|compensation|thumb_drag)/);
       }
     });
+  });
+
+  describe("settle glide spacer writes and content-height reads", () => {
+    async function measureSettleGlide(kind: "undeclared_contraction" | "direct_input", stepMs: number) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const frames = stubAnimationFrames();
+      const fixture = createScrollportFixture({
+        clientHeight: 600,
+        initialScrollHeight: 2000,
+        initialScrollTop: 1400,
+      });
+      document.body.append(fixture.host);
+
+      if (kind === "direct_input") {
+        fixture.motion.input.noteNativeInput("wheel");
+      }
+      fixture.setNaturalScrollHeight(1700);
+      fixture.motion.notifyLayoutMutated();
+      if (kind === "direct_input") {
+        vi.advanceTimersByTime(160);
+      }
+      frames.flush(1, performance.now());
+      expect(fixture.viewport.scrollTop).toBe(1400);
+      expect(extentHoldPx(fixture.viewport)).toBe(300);
+
+      if (kind === "direct_input") {
+        // Expire the direct-input settle window so the range hands off to the settle glide.
+        vi.advanceTimersByTime(700);
+      }
+
+      // Count spacer writes and scrollHeight reads starting once the hold is in place.
+      let spacerWrites = 0;
+      fixture.motion.extent.subscribeExtent(() => {
+        spacerWrites += 1;
+      });
+      fixture.resetScrollHeightReads();
+
+      let glideFrames = 0;
+      const visited = new Set<number>();
+      let now = performance.now();
+      for (let step = 0; step < 200; step += 1) {
+        now += stepMs;
+        frames.flush(1, now);
+        await Promise.resolve();
+        if (fixture.motion.tail.glidingToTail) {
+          glideFrames += 1;
+          visited.add(fixture.viewport.scrollTop);
+        }
+        if (extentHoldPx(fixture.viewport) === 0 && !fixture.motion.tail.glidingToTail && step >= 4) {
+          break;
+        }
+      }
+
+      const reads = fixture.scrollHeightReads();
+      const finalOffset = fixture.viewport.scrollTop;
+      expect(finalOffset).toBe(1100);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
+      expect([...visited].some((offset) => offset > 1100 && offset < 1400)).toBe(true);
+
+      unbindScrollportMotion(fixture.host);
+      fixture.host.remove();
+      vi.useRealTimers();
+      return { spacerWrites, reads, glideFrames };
+    }
+
+    it.each(["undeclared_contraction", "direct_input"] as const)(
+      "performs exactly one spacer write and O(1) extent reads across a %s settle glide",
+      async (kind) => {
+        const coarse = await measureSettleGlide(kind, 32);
+        const fine = await measureSettleGlide(kind, 8);
+
+        expect(coarse.spacerWrites).toBe(1);
+        expect(fine.spacerWrites).toBe(1);
+        expect(fine.glideFrames).toBeGreaterThan(coarse.glideFrames * 2);
+        // Extent scrollHeight reads stay constant regardless of glide frame count.
+        expect(fine.reads).toBe(coarse.reads);
+      },
+    );
   });
 });

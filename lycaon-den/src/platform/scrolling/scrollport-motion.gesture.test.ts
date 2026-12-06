@@ -210,14 +210,15 @@ describe("ScrollportMotion direct input past the tail", () => {
     frames.flush(4, performance.now());
     expect(fixture.viewport.scrollTop).toBe(1325);
     expect(extentHoldPx(fixture.viewport)).toBeGreaterThan(0);
-    /** Runs queued reclaim microtasks and the frames they schedule. */
+    /** Runs queued microtasks and the frames they schedule, advancing fake time when active. */
     const settleFrames = async () => {
-      for (let pass = 0; pass < 4; pass += 1) {
+      for (let pass = 0; pass < 32; pass += 1) {
         await Promise.resolve();
-        frames.flush(20, performance.now());
+        frames.flush(4, performance.now());
+        if (vi.isFakeTimers()) vi.advanceTimersByTime(16);
       }
     };
-    return { fixture, stop, settleFrames };
+    return { fixture, frames, stop, settleFrames };
   }
 
   it("refuses a wheel that would carry the reader further past the newest content without extending the input hold", () => {
@@ -261,7 +262,7 @@ describe("ScrollportMotion direct input past the tail", () => {
   it("lowers the direct-input lease as the reader scrolls up and releases it when input settles", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
-      const { fixture, stop, settleFrames } = heldPastTail();
+      const { fixture, frames, stop, settleFrames } = heldPastTail();
       const held = extentHoldPx(fixture.viewport);
       expect(held).toBe(300);
       // Scrolling up partway past the tail lowers the lease floor to the new offset.
@@ -281,12 +282,11 @@ describe("ScrollportMotion direct input past the tail", () => {
       // While direct input is still active, a further contraction holds the lowered floor (900).
       fixture.setNaturalScrollHeight(1400);
       fixture.motion.notifyLayoutMutated();
-      vi.advanceTimersByTime(160);
-      await settleFrames();
+      frames.flush(2, performance.now());
       expect(extentHoldPx(fixture.viewport)).toBe(175);
       expect(fixture.viewport.scrollTop).toBe(900);
 
-      // Once direct input settles, the lease is released and the tail is a hard end again.
+      // Once direct input settles, the lease hands off to the settle glide and clears at the tail.
       vi.advanceTimersByTime(700);
       await settleFrames();
       expect(extentHoldPx(fixture.viewport)).toBe(0);

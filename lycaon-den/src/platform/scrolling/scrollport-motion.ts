@@ -68,7 +68,7 @@ class ScrollportMotion {
       nativeStreamLive: () => this.input.nativeStreamLive(),
       inputDeadline: () => this.input.inputDeadline(),
       pressActive: () => this.pressAnchor.active,
-      commit: (offset, source) => this.commit(offset, source),
+      commit: (offset, source, opts) => this.commit(offset, source, opts),
       revealOffset: (offset, options) => this.revealOffset(offset, options),
       acquireExtentLease: (owner, floorOffset, opts) => this.extent.acquire(owner, floorOffset, opts),
     });
@@ -81,6 +81,7 @@ class ScrollportMotion {
         if (this.clampDetected) this.scheduleLayoutCorrection();
       },
       scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
+      handOffHeldRange: (offset, caller) => this.tail.holdUndeclaredContraction(offset, caller),
       acquireExtentLease: (owner, floorOffset, opts) => this.extent.acquire(owner, floorOffset, opts),
       extentHeld: () => this.extent.extentHoldAppliedPx,
       resetApplicationClaim: () => {
@@ -115,6 +116,7 @@ class ScrollportMotion {
     if (this.extent.extentHoldAppliedPx === 0) {
       this.tail.releaseContractionLease("declareHeightChange");
       if (closing && !this.input.isDirectInputActive()) {
+        if (this.tail.glidingToTail) this.cancelReveal();
         // A declared close holds no range past the painted tail.
         this.tail.tailRangeReleased = true;
       }

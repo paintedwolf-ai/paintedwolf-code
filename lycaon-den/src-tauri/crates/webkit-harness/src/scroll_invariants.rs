@@ -153,6 +153,7 @@ pub fn run(url: &str) -> i32 {
     }
 
     close_under_resting_pointer(&den, &mut failures);
+    glide_journals(&den, &mut failures);
 
     // A chat long enough that rows unmount far above and mount at their estimates on the way
     // back; flicks of several lines, a selection dragged as the last glide lands.
@@ -279,6 +280,65 @@ fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
         }
     }
     den.eval("__scrollThread.padTail(0), 0");
+}
+
+/// Prints level-2 journals for one undeclared-contraction glide and one input-settle glide.
+fn glide_journals(den: &Driver, failures: &mut Vec<String>) {
+    // 1. Undeclared-contraction glide: unpin above the tail, let input settle, then contract.
+    den.eval("__scrollThread.setTailBlock(240), 0");
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+    flick(den, 1, 1);
+    den.spin(SETTLE);
+    den.eval("__scrollThread.journal(), 0");
+    den.eval("__scrollThread.setTailBlock(0), 0");
+    let journal = check_in_sync(den, "undeclared-contraction glide", failures);
+    println!(
+        "  undeclared-contraction glide journal:\n    {}",
+        journal.replace('\n', "\n    ")
+    );
+    check_glide_journal("undeclared-contraction glide", &journal, failures);
+
+    // 2. Input-settle glide: wheel up so follow ends while direct input stays active, then contract.
+    den.eval("__scrollThread.setTailBlock(240), 0");
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+    flick(den, 1, 1);
+    // Let the 200 ms wheel glide finish unfollowing while staying inside the 600 ms input window.
+    den.spin(Duration::from_millis(250));
+    den.eval("__scrollThread.journal(), 0");
+    den.eval("__scrollThread.setTailBlock(0), 0");
+    let journal = check_in_sync(den, "input-settle glide", failures);
+    println!(
+        "  input-settle glide journal:\n    {}",
+        journal.replace('\n', "\n    ")
+    );
+    check_glide_journal("input-settle glide", &journal, failures);
+
+    // Restore tail following so subsequent scenarios start pinned to the newest row.
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+}
+
+fn check_glide_journal(label: &str, journal: &str, failures: &mut Vec<String>) {
+    let holds: Vec<&str> = journal
+        .lines()
+        .filter(|line| line.contains("[den:scroll] extent-hold "))
+        .collect();
+    if holds.is_empty() {
+        failures.push(format!("{label}: expected extent-hold records in journal"));
+        return;
+    }
+    let releases = holds.iter().filter(|line| line.contains(" to=0 ")).count();
+    let resizes = holds
+        .iter()
+        .filter(|line| !line.contains(" from=0 ") && !line.contains(" to=0 "))
+        .count();
+    if releases != 1 || resizes != 0 {
+        failures.push(format!(
+            "{label}: expected 1 release and 0 mid-glide resizes, got {releases} releases and {resizes} resizes"
+        ));
+    }
 }
 
 fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) -> String {
