@@ -249,3 +249,26 @@ class InstalledOnboardingTests(unittest.TestCase):
                 onboarding.onboard(app)
         inventory.assert_called_once()
         self.assertEqual(app.require_running.call_count, 2)
+
+    def test_transient_none_atspi_child_raises_inventory_changed_and_retries_cleanly(self):
+        # Transient None child in controls() raises _InventoryChanged (not AttributeError).
+        window_with_none_child = Node(API.ROLE_FRAME, 'Painted Wolf Code', children=[None])
+        with self.assertRaises(onboarding._InventoryChanged):
+            onboarding.controls(window_with_none_child, API)
+
+        # Transient None application or window in form() raises _InventoryChanged (not AttributeError).
+        none_desktop = Node(0, 'desktop', children=[None])
+        api_none_app = SimpleNamespace(**vars(API), Registry=SimpleNamespace(getDesktop=lambda _i: none_desktop))
+        app = SimpleNamespace(timeout=5, observations={'session': {}}, try_ready=lambda: False, require_running=Mock())
+        with self.assertRaises(onboarding._InventoryChanged):
+            onboarding.form(api_none_app, app)
+
+        app_with_none_window = Node(0, 'app', children=[None])
+        app_with_none_window.get_process_id = lambda: IDENTITY['pid']
+        desktop_none_win = Node(0, 'desktop', children=[app_with_none_window])
+        api_none_win = SimpleNamespace(**vars(API), Registry=SimpleNamespace(getDesktop=lambda _i: desktop_none_win))
+        with patch.object(onboarding, 'owned_process', return_value=True), \
+             patch.object(onboarding, 'process_identity', return_value=IDENTITY):
+            with self.assertRaises(onboarding._InventoryChanged) as caught:
+                onboarding.form(api_none_win, app)
+        self.assertEqual(caught.exception.identity, IDENTITY)
