@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -96,22 +97,43 @@ func screenCacheKeyFor(s string) screenCacheKey {
 	return sha256.Sum256([]byte(s))
 }
 
+type catalogScanHook struct {
+	scans atomic.Int64
+	fn    func(context.Context, string) []Match
+}
+
+// CatalogScanCount returns the number of catalog passes executed by m.
+func (m *Matcher) CatalogScanCount() int64 {
+	if m == nil {
+		return 0
+	}
+	return m.catalogHook.scans.Load()
+}
+
 // catalogMatches returns cached or fresh catalog spans.
 func (m *Matcher) catalogMatches(ctx context.Context, s string) []Match {
-	if m == nil || m.detector == nil {
+	if m == nil || (m.detector == nil && m.catalogHook.fn == nil) {
 		return nil
 	}
 	if s == "" {
-		return m.runCatalog(ctx, s)
+		return m.scanCatalog(ctx, s)
 	}
 	key := screenCacheKeyFor(s)
 	if hits, ok := m.screenCache.get(key); ok {
 		return hits
 	}
-	hits := m.runCatalog(ctx, s)
+	hits := m.scanCatalog(ctx, s)
 	// Canceled passes contain partial evidence.
 	if ctx.Err() == nil {
 		m.screenCache.put(key, hits)
 	}
 	return hits
+}
+
+func (m *Matcher) scanCatalog(ctx context.Context, s string) []Match {
+	m.catalogHook.scans.Add(1)
+	if m.catalogHook.fn != nil {
+		return m.catalogHook.fn(ctx, s)
+	}
+	return m.runCatalog(ctx, s)
 }

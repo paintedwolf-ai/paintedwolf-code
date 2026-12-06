@@ -75,6 +75,7 @@ type Matcher struct {
 	// screenCache remembers catalog-pass spans by content digest, least recently
 	// used first out within a byte budget.
 	screenCache *screenCache
+	catalogHook catalogScanHook
 	// Zero window sizes use the defaults.
 	windowBytes  int
 	overlapBytes int

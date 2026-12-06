@@ -1,6 +1,7 @@
 package secretmatch
 
 import (
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"runtime"
@@ -9,30 +10,23 @@ import (
 	"testing"
 )
 
-// countingDetector substitutes for the catalog detector so residency properties
-// assert scan counts and charged bytes directly.
-type countingDetector struct {
-	cache  *screenCache
-	scans  int
-	byBody map[string]int
-	hits   func(body string) []Match
-}
-
-func (d *countingDetector) screen(body string) []Match {
-	key := screenCacheKeyFor(body)
-	if hits, ok := d.cache.get(key); ok {
-		return hits
+// newCountingMatcher builds a Matcher wired to the production screenRaw /
+// catalogMatches / screenCache path with a counting catalog scanner.
+func newCountingMatcher(budget int, hits func(body string) []Match) (*Matcher, map[string]int) {
+	byBody := map[string]int{}
+	m := &Matcher{
+		screenCache: newScreenCache(budget),
+		catalogHook: catalogScanHook{
+			fn: func(_ context.Context, body string) []Match {
+				byBody[body]++
+				if hits != nil {
+					return hits(body)
+				}
+				return nil
+			},
+		},
 	}
-	d.scans++
-	if d.byBody != nil {
-		d.byBody[body]++
-	}
-	var out []Match
-	if d.hits != nil {
-		out = d.hits(body)
-	}
-	d.cache.put(key, out)
-	return out
+	return m, byBody
 }
 
 func randomMatches(rng *rand.Rand, maxSpans int) []Match {
@@ -56,6 +50,8 @@ func randomMatches(rng *rand.Rand, maxSpans int) []Match {
 // I4: Content in use is never rescanned while entries used since its last use
 // charge less than budget minus its own charge.
 func TestScreenCacheInvariantI4ContentInUseNeverRescanned(t *testing.T) {
+	ctx := context.Background()
+
 	t.Run("FullBudgetRange", func(t *testing.T) {
 		cases := []struct{ n, k int }{
 			{1, 0},
@@ -75,21 +71,21 @@ func TestScreenCacheInvariantI4ContentInUseNeverRescanned(t *testing.T) {
 			if totalCharge > screenCacheBudgetBytes {
 				continue
 			}
-			d := &countingDetector{cache: newScreenCache(screenCacheBudgetBytes)}
+			m, _ := newCountingMatcher(screenCacheBudgetBytes, nil)
 			for i := range tc.n {
-				d.screen("req-" + strconv.Itoa(i))
+				m.ScreenContext(ctx, "req-"+strconv.Itoa(i))
 			}
-			if d.scans != tc.n {
-				t.Fatalf("case %d (N=%d, K=%d): initial scans = %d, want %d", idx, tc.n, tc.k, d.scans, tc.n)
+			if got := m.CatalogScanCount(); got != int64(tc.n) {
+				t.Fatalf("case %d (N=%d, K=%d): initial catalog scans = %d, want %d", idx, tc.n, tc.k, got, tc.n)
 			}
 			for i := range tc.k {
-				d.screen("unrelated-" + strconv.Itoa(i))
+				m.ScreenContext(ctx, "unrelated-"+strconv.Itoa(i))
 			}
-			beforeSecond := d.scans
+			beforeSecond := m.CatalogScanCount()
 			for i := range tc.n {
-				d.screen("req-" + strconv.Itoa(i))
+				m.ScreenContext(ctx, "req-"+strconv.Itoa(i))
 			}
-			if rescans := d.scans - beforeSecond; rescans != 0 {
+			if rescans := m.CatalogScanCount() - beforeSecond; rescans != 0 {
 				t.Fatalf("case %d (N=%d, K=%d): rescanned %d bodies on second pass, want 0", idx, tc.n, tc.k, rescans)
 			}
 		}
@@ -100,12 +96,9 @@ func TestScreenCacheInvariantI4ContentInUseNeverRescanned(t *testing.T) {
 		for trial := range 30 {
 			budget := (16 + rng.IntN(128)) * screenCacheEntryBytes
 			hitsByBody := make(map[string][]Match)
-			d := &countingDetector{
-				cache: newScreenCache(budget),
-				hits: func(body string) []Match {
-					return hitsByBody[body]
-				},
-			}
+			m, _ := newCountingMatcher(budget, func(body string) []Match {
+				return hitsByBody[body]
+			})
 			target := "target-" + strconv.Itoa(trial)
 			targetHits := randomMatches(rng, 4)
 			targetCharge := screenCacheCharge(targetHits)
@@ -113,7 +106,7 @@ func TestScreenCacheInvariantI4ContentInUseNeverRescanned(t *testing.T) {
 				continue
 			}
 			hitsByBody[target] = targetHits
-			d.screen(target)
+			m.ScreenContext(ctx, target)
 
 			remaining := budget - targetCharge
 			interleavedCharge := 0
@@ -125,13 +118,13 @@ func TestScreenCacheInvariantI4ContentInUseNeverRescanned(t *testing.T) {
 					break
 				}
 				hitsByBody[body] = hits
-				d.screen(body)
+				m.ScreenContext(ctx, body)
 				interleavedCharge += ch
 			}
 
-			before := d.scans
-			d.screen(target)
-			if d.scans != before {
+			before := m.CatalogScanCount()
+			m.ScreenContext(ctx, target)
+			if m.CatalogScanCount() != before {
 				t.Fatalf("trial %d: target (charge=%d) was rescanned after interleavedCharge=%d <= budget-charge=%d (budget=%d)",
 					trial, targetCharge, interleavedCharge, remaining, budget)
 			}
@@ -141,6 +134,8 @@ func TestScreenCacheInvariantI4ContentInUseNeverRescanned(t *testing.T) {
 
 // I5: A growing session scans only what is new.
 func TestScreenCacheInvariantI5GrowingSessionScansOnlyNew(t *testing.T) {
+	ctx := context.Background()
+
 	t.Run("SessionWorkload", func(t *testing.T) {
 		const requests = 60
 		for _, shape := range []struct{ live, fresh, foreign int }{
@@ -150,10 +145,7 @@ func TestScreenCacheInvariantI5GrowingSessionScansOnlyNew(t *testing.T) {
 			{2500, 30, 20},
 		} {
 			t.Run(fmt.Sprintf("live=%d", shape.live), func(t *testing.T) {
-				d := &countingDetector{
-					cache:  newScreenCache(screenCacheBudgetBytes),
-					byBody: make(map[string]int, shape.live+requests*shape.fresh),
-				}
+				m, byBody := newCountingMatcher(screenCacheBudgetBytes, nil)
 				live := make([]string, shape.live)
 				for i := range live {
 					live[i] = "live-" + strconv.Itoa(i)
@@ -161,23 +153,27 @@ func TestScreenCacheInvariantI5GrowingSessionScansOnlyNew(t *testing.T) {
 				seq := 0
 				for range requests {
 					for _, b := range live {
-						d.screen(b)
+						m.ScreenContext(ctx, b)
 					}
 					for range shape.fresh {
 						seq++
 						b := "fresh-" + strconv.Itoa(seq)
 						live = append(live, b)
-						d.screen(b)
+						m.ScreenContext(ctx, b)
 					}
 					for range shape.foreign {
 						seq++
-						d.screen("foreign-" + strconv.Itoa(seq))
+						m.ScreenContext(ctx, "foreign-"+strconv.Itoa(seq))
 					}
 				}
 				for _, b := range live {
-					if got := d.byBody[b]; got != 1 {
+					if got := byBody[b]; got != 1 {
 						t.Fatalf("live body %q scanned %d times across %d requests, want 1", b, got, requests)
 					}
+				}
+				wantTotal := int64(len(live) + requests*shape.foreign)
+				if got := m.CatalogScanCount(); got != wantTotal {
+					t.Fatalf("total catalog scans = %d, want %d (exact distinct bodies)", got, wantTotal)
 				}
 			})
 		}
@@ -186,10 +182,7 @@ func TestScreenCacheInvariantI5GrowingSessionScansOnlyNew(t *testing.T) {
 	t.Run("RandomGrowingSubsets", func(t *testing.T) {
 		rng := rand.New(rand.NewPCG(501, 502))
 		for trial := range 20 {
-			d := &countingDetector{
-				cache:  newScreenCache(screenCacheBudgetBytes),
-				byBody: map[string]int{},
-			}
+			m, byBody := newCountingMatcher(screenCacheBudgetBytes, nil)
 			live := make([]string, 200+rng.IntN(1000))
 			for i := range live {
 				live[i] = fmt.Sprintf("t%d-init-%d", trial, i)
@@ -198,13 +191,12 @@ func TestScreenCacheInvariantI5GrowingSessionScansOnlyNew(t *testing.T) {
 			const steps = 40
 			for step := range steps {
 				for _, b := range live {
-					prev := d.byBody[b]
-					d.screen(b)
-					if prev > 0 && d.byBody[b] != prev {
-						t.Fatalf("trial %d step %d: retained live body %q was rescanned (%d -> %d)", trial, step, b, prev, d.byBody[b])
+					prev := byBody[b]
+					m.ScreenContext(ctx, b)
+					if prev > 0 && byBody[b] != prev {
+						t.Fatalf("trial %d step %d: retained live body %q was rescanned (%d -> %d)", trial, step, b, prev, byBody[b])
 					}
 				}
-				// Next request keeps a random subset of live bodies and adds new ones.
 				next := make([]string, 0, len(live)+40)
 				for _, b := range live {
 					if rng.IntN(10) < 8 {
@@ -217,11 +209,10 @@ func TestScreenCacheInvariantI5GrowingSessionScansOnlyNew(t *testing.T) {
 					next = append(next, fmt.Sprintf("t%d-new-%d", trial, seq))
 				}
 				live = next
-				// Insert unrelated bodies between requests while staying well within budget.
 				unrelated := rng.IntN(300)
 				for range unrelated {
 					seq++
-					d.screen(fmt.Sprintf("t%d-foreign-%d", trial, seq))
+					m.ScreenContext(ctx, fmt.Sprintf("t%d-foreign-%d", trial, seq))
 				}
 			}
 		}
