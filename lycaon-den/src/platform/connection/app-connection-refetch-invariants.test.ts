@@ -52,7 +52,7 @@ function makeBootstrap(session: Session, progressRevision: number): SessionBoots
   return {
     session,
     progress: makeProgress(progressRevision),
-    queue: { revision: 0, hold: false, items: [] },
+    queue: { revision: 0, hold: false, sending: false, queue_items: [] },
     workers: [],
     checkpoints: [],
     event_cursor: `cursor-${progressRevision}`,
@@ -60,8 +60,8 @@ function makeBootstrap(session: Session, progressRevision: number): SessionBoots
       total: 0,
       has_more: false,
       messages: [],
-      turn_clocks: [],
-      turn_loads: [],
+      turn_clocks: {},
+      turn_loads: {},
     },
   };
 }
@@ -489,10 +489,10 @@ describe("TF04 refetch invariants (I9, I10)", () => {
         appStore.actions.installSessionBootstrap(makeBootstrap(makeSession("sess-1", "sess-1"), 1));
         appStore.actions.addCodeScan({
           scan_id: "scan-1",
-          project_id: "proj-1",
           status: "running",
           categories: ["sast"],
           findings_count: 0,
+          long_running: false,
         });
         refreshCodeScanCache.mockClear();
 
@@ -503,10 +503,10 @@ describe("TF04 refetch invariants (I9, I10)", () => {
             : { kind: "project", project_id: "proj-1" };
           appStore.actions.addCodeScan({
             scan_id: `scan-${i + 1}`,
-            project_id: "proj-1",
-            status: rand() < 0.5 ? "running" : "completed",
+            status: rand() < 0.5 ? "running" : "complete",
             categories: ["sast"],
             findings_count: i,
+            long_running: false,
           });
           lastSubscribeOptions?.onInvalidate?.([...TOPIC_STORE_INVALIDATION.scan], scope);
         }
