@@ -46,8 +46,8 @@ export async function applySessionTranscriptSnapshot(
   ) {
     return;
   }
+  const applyCatalog = catalogLoaded && !!catalogRead?.isFresh(epoch);
   if (appStore.state.workflowEventEpoch === workflowEpoch) {
-    const applyCatalog = catalogLoaded && !!catalogRead?.isFresh(epoch);
     const workflowCatalog = applyCatalog
       ? workflow.workflowCatalog
       : appStore.state.workflowCatalog;
@@ -58,6 +58,11 @@ export async function applySessionTranscriptSnapshot(
       workflowCatalog,
       blueprints: workflow.blueprints,
     });
+  } else if (applyCatalog && catalogRead) {
+    // Streamed run/board events bump workflowEventEpoch but never carry the
+    // workflow catalog; commit the fresh catalog so launcher/picker do not stall empty.
+    catalogRead.commit(epoch);
+    appStore.actions.setWorkflowCatalog(sessionId, epoch, workflow.workflowCatalog);
   }
   appStore.actions.installTranscriptBaseline(
     sessionId,

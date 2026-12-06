@@ -197,17 +197,21 @@ export async function refreshWorkflowState(
     projects,
     opts,
   );
-  if (workflowRefreshes.get(appStore) !== request || appStore.state.workflowEventEpoch !== eventEpoch) return;
+  const isSameSession =
+    appStore.state.currentSession?.id?.trim() === sessionId.trim() &&
+    appStore.state.sessionViewEpoch === epoch;
   const applyCatalog = catalogLoaded && !!catalogRead?.isFresh(epoch);
+  if (workflowRefreshes.get(appStore) !== request || appStore.state.workflowEventEpoch !== eventEpoch) {
+    if (applyCatalog && catalogRead && isSameSession) {
+      catalogRead.commit(epoch);
+      appStore.actions.setWorkflowCatalog(sessionId, epoch, snapshot.workflowCatalog);
+    }
+    return;
+  }
   const workflowCatalog = applyCatalog
     ? snapshot.workflowCatalog
     : appStore.state.workflowCatalog;
-  if (
-    applyCatalog &&
-    catalogRead &&
-    appStore.state.currentSession?.id?.trim() === sessionId.trim() &&
-    appStore.state.sessionViewEpoch === epoch
-  ) {
+  if (applyCatalog && catalogRead && isSameSession) {
     catalogRead.commit(epoch);
   }
   appStore.actions.setWorkflowState(sessionId, epoch, {

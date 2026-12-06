@@ -188,6 +188,15 @@ test.describe.serial("portable command desktop smoke", () => {
       await expect(midReceiptLink).toBeVisible({ timeout: 15_000 });
       await midReceiptLink.click();
 
+      await expect(page.getByTestId("chat-content-page")).toBeVisible({ timeout: 15_000 });
+      await expect.poll(async () => {
+        await recorder.drain();
+        return (
+          recorder.receipts.some((entry) => entry.phase === "live" && entry.status === 200 && entry.executionsLength > 0) &&
+          recorder.documents.some((entry) => entry.phase === "live" && entry.status === 200 && entry.rowsLength > 0)
+        );
+      }, { timeout: 20_000 }).toBe(true);
+
       const pending = await apiJson<PendingTurn>(request, "GET", `/harness/llm/pending?wait=30000&session_id=${sessionId}`);
       expect(pending.pending).toBe(true);
       recorder.setPhase("settled");
@@ -251,12 +260,20 @@ test.describe.serial("portable command desktop smoke", () => {
         expect(receiptRevisions[index]).toBeGreaterThanOrEqual(receiptRevisions[index - 1] ?? 0);
       }
 
+      const liveReceipts = recorder.receipts.filter(
+        (entry) => entry.phase === "live" && entry.status === 200 && entry.executionsLength > 0,
+      );
+      const liveDocs = recorder.documents.filter(
+        (entry) => entry.phase === "live" && entry.status === 200 && entry.rowsLength > 0,
+      );
       const settledDocs = recorder.documents.filter(
         (entry) => entry.phase === "settled" && entry.status === 200 && entry.settled === true,
       );
       const reloadDocs = recorder.documents.filter(
         (entry) => entry.phase === "reload" && entry.status === 200 && entry.settled === true,
       );
+      expect(liveReceipts.length).toBeGreaterThanOrEqual(1);
+      expect(liveDocs.length).toBeGreaterThanOrEqual(1);
       expect(settledDocs.length).toBeGreaterThanOrEqual(1);
       expect(reloadDocs.length).toBeGreaterThanOrEqual(1);
       expect(reloadDocs[0]?.revision).toBe(settledDocs.at(-1)?.revision);
