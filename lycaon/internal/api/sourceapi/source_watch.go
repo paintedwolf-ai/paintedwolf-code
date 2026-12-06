@@ -80,14 +80,18 @@ func (s *Watch) ensureWorkspaceWatch(ctx context.Context, p *project.Project) bo
 	}
 	defer finish()
 	uncovered := uncoveredWorkspaceRoots(p)
-	bound := s.bindWorkspaceWatch(ctx, p)
+	bound, active, covState, boundGen := s.bindWorkspaceWatch(ctx, p)
+	if !active {
+		return false
+	}
 	if bound {
 		resyncUncoveredRoots(ctx, uncovered)
 		s.scheduleWorkspaceInventory(ctx, p)
 		s.RevalidateEditorDocuments(ctx, p, sourcefeed.ExternalBatch{Resync: true})
 	}
+	s.publishWatchCoverageChangesForState(ctx, p, covState, boundGen)
 	s.seedSourceWatch(ctx, p)
-	s.publishWatchCoverageChanges(ctx, p)
+	s.publishWatchCoverageChangesForState(ctx, p, covState, boundGen)
 	return bound
 }
 
@@ -101,7 +105,11 @@ func watchCoverageDegraded(c wire.SourceWatchCoverage) bool {
 	return c.State != wire.SourceWatchLive || c.WatchLimitReached || c.UnwatchedDirectories > 0
 }
 
-func (s *Watch) watchCoverageState(projectID string) *projectWatchCoverage {
+func (s *Watch) bindWatchCoverageState(projectID string, active []project.Root) (*projectWatchCoverage, uint64) {
+	keep := make(map[string]struct{}, len(active))
+	for _, r := range active {
+		keep[filepath.Clean(r.Path)] = struct{}{}
+	}
 	s.sourceWatchMu.Lock()
 	defer s.sourceWatchMu.Unlock()
 	if s.watchCoverage == nil {
@@ -111,8 +119,14 @@ func (s *Watch) watchCoverageState(projectID string) *projectWatchCoverage {
 	if state == nil {
 		state = &projectWatchCoverage{roots: make(map[string]wire.SourceWatchCoverage)}
 		s.watchCoverage[projectID] = state
+	} else {
+		for path := range state.roots {
+			if _, ok := keep[path]; !ok {
+				delete(state.roots, path)
+			}
+		}
 	}
-	return state
+	return state, state.generation
 }
 
 func (s *Watch) clearProjectWatchCoverage(projectID string) {
@@ -146,16 +160,12 @@ func (s *Watch) retainProjectWatchCoverageRoots(projectID string, active []proje
 	if state == nil {
 		return
 	}
-	pruned := false
 	for path := range state.roots {
 		if _, ok := keep[path]; !ok {
 			delete(state.roots, path)
-			pruned = true
 		}
 	}
-	if pruned {
-		state.generation++
-	}
+	state.generation++
 }
 
 func (s *Watch) clearAllWatchCoverage() {
@@ -180,10 +190,26 @@ func (s *Watch) publishWatchCoverageChanges(ctx context.Context, p *project.Proj
 	if p == nil || len(p.Roots) == 0 || ctx.Err() != nil {
 		return false
 	}
-	state := s.watchCoverageState(p.ID)
+	if !s.watchBindingCurrent(ctx, p) {
+		return false
+	}
+	state, boundGen := s.bindWatchCoverageState(p.ID, p.Roots)
+	return s.publishWatchCoverageChangesForState(ctx, p, state, boundGen)
+}
+
+func (s *Watch) publishWatchCoverageChangesForState(ctx context.Context, p *project.Project, state *projectWatchCoverage, boundGen uint64) bool {
+	if p == nil || len(p.Roots) == 0 || state == nil || ctx.Err() != nil {
+		return false
+	}
 	state.publishMu.Lock()
 	defer state.publishMu.Unlock()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || !s.watchBindingCurrent(ctx, p) {
+		return false
+	}
+	s.sourceWatchMu.Lock()
+	stale := s.watchCoverage[p.ID] != state || state.generation != boundGen
+	s.sourceWatchMu.Unlock()
+	if stale {
 		return false
 	}
 	coverageOf := s.CoverageForRoot
@@ -196,16 +222,10 @@ func (s *Watch) publishWatchCoverageChanges(ctx context.Context, p *project.Proj
 	}
 
 	s.sourceWatchMu.Lock()
-	if s.watchCoverage[p.ID] != state {
+	if s.watchCoverage[p.ID] != state || state.generation != boundGen {
 		s.sourceWatchMu.Unlock()
 		return false
 	}
-	for path := range state.roots {
-		if _, ok := sampled[path]; !ok {
-			delete(state.roots, path)
-		}
-	}
-	observedGen := state.generation
 	changed := false
 	for path, current := range sampled {
 		prev, seen := state.roots[path]
@@ -230,8 +250,11 @@ func (s *Watch) publishWatchCoverageChanges(ctx context.Context, p *project.Proj
 		return false
 	}
 
+	if !s.watchBindingCurrent(ctx, p) {
+		return true
+	}
 	s.sourceWatchMu.Lock()
-	if s.watchCoverage[p.ID] == state && state.generation == observedGen {
+	if s.watchCoverage[p.ID] == state && state.generation == boundGen {
 		if state.roots == nil {
 			state.roots = make(map[string]wire.SourceWatchCoverage, len(sampled))
 		}

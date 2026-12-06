@@ -3,6 +3,7 @@ package sourcefeed
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -483,6 +484,28 @@ func TestHostEmitContinuesWhileWatcherIsActive(t *testing.T) {
 	})
 	if len(cap.events()) != 1 {
 		t.Fatalf("host emits must continue")
+	}
+}
+
+func TestPublishWorkspaceResyncHonorsContextAndScope(t *testing.T) {
+	cap := &capturePub{}
+	t.Cleanup(Bind(cap))
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := PublishWorkspaceResync(cancelled, "proj-1", "ws-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PublishWorkspaceResync(cancelled) = %v, want context.Canceled", err)
+	}
+	if len(cap.batches()) != 0 {
+		t.Fatalf("cancelled resync emitted %d batches, want 0", len(cap.batches()))
+	}
+
+	if err := PublishWorkspaceResync(t.Context(), "proj-1", "ws-1"); err != nil {
+		t.Fatalf("PublishWorkspaceResync: %v", err)
+	}
+	batches := cap.batches()
+	if len(batches) != 1 || batches[0].ProjectID != "proj-1" || batches[0].WorkspaceID != "ws-1" || !batches[0].Resync {
+		t.Fatalf("unexpected resync batch: %+v", batches)
 	}
 }
 

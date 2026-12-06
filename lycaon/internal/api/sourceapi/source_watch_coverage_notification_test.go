@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/project"
@@ -397,5 +398,168 @@ func TestWatchCoverageNotificationSerializesConcurrentAndOutOfOrderObservations(
 	server.Watch.sourceWatchMu.Unlock()
 	if resurrected {
 		t.Fatal("in-flight publish resurrected cleared watchCoverage entry after StopProjectWatch")
+	}
+}
+
+func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T) {
+	cases := []struct {
+		name            string
+		initialDegraded bool
+		partialDetach   bool
+		suspend         bool
+	}{
+		{name: "root_detach_mid_seed_from_healthy", initialDegraded: false},
+		{name: "root_detach_mid_seed_from_degraded", initialDegraded: true},
+		{name: "project_suspend_mid_seed_from_healthy", initialDegraded: false, suspend: true},
+		{name: "partial_root_detach_mid_seed_from_healthy", initialDegraded: false, partialDetach: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &recordingSourceSink{}
+			t.Cleanup(sourcefeed.Bind(sink))
+
+			var mu sync.Mutex
+			covByRoot := map[string]repochange.WatchCoverage{}
+			setCov := func(root string, c repochange.WatchCoverage) {
+				mu.Lock()
+				defer mu.Unlock()
+				covByRoot[root] = c
+			}
+			getCov := func(root string) repochange.WatchCoverage {
+				mu.Lock()
+				defer mu.Unlock()
+				return covByRoot[root]
+			}
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			var pauseOnce sync.Once
+			var needsSeed atomic.Bool
+			needsSeed.Store(true)
+
+			server := newSourceHandlerFixture(t, func(d *Deps) {
+				d.SourceInventory = &countingInventory{}
+				d.WatchNeedsSeed = func(string) bool { return needsSeed.Load() }
+				d.CatalogSnapshot = func(ctx context.Context, _ string, _ []sourcecatalog.Root) (sourcecatalog.Snapshot, error) {
+					pauseOnce.Do(func() {
+						close(entered)
+						select {
+						case <-release:
+						case <-ctx.Done():
+						}
+					})
+					return sourcecatalog.Snapshot{}, nil
+				}
+			})
+			server.Watch.CoverageForRoot = getCov
+
+			rootA := t.TempDir()
+			proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootA)
+			testutil.FailErr(t, "create project", err)
+			t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), proj.ID) })
+
+			var rootB string
+			targetProj := proj
+			if tc.partialDetach {
+				rootB = t.TempDir()
+				setCov(rootB, repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true})
+				projWithTwo := *proj
+				projWithTwo.Roots = append([]project.Root(nil), proj.Roots...)
+				projWithTwo.Roots = append(projWithTwo.Roots, project.Root{ID: "root-b", Path: rootB})
+				targetProj = &projWithTwo
+			}
+
+			wantBeforeRelease := 0
+			if tc.initialDegraded {
+				setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 1, WatchLimit: true})
+				wantBeforeRelease = 1
+			} else {
+				setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Complete: true})
+			}
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if tc.partialDetach {
+					server.Watch.ensureWorkspaceWatch(t.Context(), targetProj)
+				} else {
+					server.Watch.EnsureSourceWatch(t.Context(), proj.ID)
+				}
+			}()
+
+			select {
+			case <-entered:
+			case <-t.Context().Done():
+				t.Fatal("timed out waiting for CatalogSnapshot barrier")
+			}
+
+			if got := len(sink.snapshot()); got != wantBeforeRelease {
+				t.Fatalf("got %d pre-seed events, want %d", got, wantBeforeRelease)
+			}
+
+			// Simulate seeding-era watch-limit transition, then detach/suspend mid-seed.
+			degraded := repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 56, WatchLimit: true}
+			setCov(rootA, degraded)
+
+			restore := func() {}
+			switch {
+			case tc.suspend:
+				resume, suspendErr := server.Watch.SuspendProjectWatch(t.Context(), proj.ID)
+				testutil.FailErr(t, "suspend project mid-seed", suspendErr)
+				restore = resume
+			case tc.partialDetach:
+				onlyB := *proj
+				onlyB.Roots = []project.Root{{ID: "root-b", Path: rootB}}
+				testutil.FailErr(t, "partial detach rootA mid-seed", server.Watch.RebindProjectWatch(t.Context(), &onlyB))
+			default:
+				detached := &project.Project{ID: proj.ID, Roots: nil}
+				testutil.FailErr(t, "detach rootA mid-seed", server.Watch.RebindProjectWatch(t.Context(), detached))
+			}
+
+			beforeRelease := len(sink.snapshot())
+			close(release)
+			select {
+			case <-done:
+			case <-t.Context().Done():
+				t.Fatal("timed out waiting for in-flight EnsureSourceWatch to finish")
+			}
+
+			// Old producer must NOT publish to the old workspace and must NOT recreate/reinsert rootA.
+			if got := len(sink.snapshot()); got != beforeRelease {
+				t.Fatalf("stale in-flight EnsureSourceWatch emitted event: got %d total, want %d", got, beforeRelease)
+			}
+			server.Watch.sourceWatchMu.Lock()
+			state := server.Watch.watchCoverage[proj.ID]
+			hasRootA := state != nil && state.roots != nil && func() bool {
+				_, ok := state.roots[filepath.Clean(rootA)]
+				return ok
+			}()
+			server.Watch.sourceWatchMu.Unlock()
+			if tc.partialDetach {
+				if hasRootA {
+					t.Fatal("stale in-flight ensureWorkspaceWatch reinserted detached rootA into watchCoverage")
+				}
+			} else if state != nil {
+				t.Fatal("stale in-flight EnsureSourceWatch recreated cleared watchCoverage entry")
+			}
+
+			// Reattach/resume in the unchanged degraded state MUST deliver the workspace resync notification.
+			restore()
+			needsSeed.Store(false)
+			if tc.partialDetach {
+				server.Watch.ensureWorkspaceWatch(t.Context(), targetProj)
+			} else {
+				server.Watch.EnsureSourceWatch(t.Context(), proj.ID)
+			}
+			events := sink.snapshot()
+			if len(events) != beforeRelease+1 {
+				t.Fatalf("reattached/resumed degraded root emitted %d total events, want %d", len(events), beforeRelease+1)
+			}
+			last := events[len(events)-1]
+			if last.ProjectID != proj.ID || last.WorkspaceID != targetProj.WorkspaceID() || !last.Resync {
+				t.Fatalf("unexpected reattach/resume resync event: %+v", last)
+			}
+		})
 	}
 }
