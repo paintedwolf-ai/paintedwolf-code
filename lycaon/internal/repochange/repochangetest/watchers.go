@@ -62,7 +62,7 @@ func Watch(t testing.TB, root string) {
 	if coverage := repochange.Coverage(root); !coverage.Complete {
 		t.Fatalf("watcher fixture is incomplete: %+v", coverage)
 	}
-	repochange.WaitQuiet(t.Context(), root, repochange.DefaultDebounce, 5*time.Second)
+	repochange.SettleRootStatus(t.Context(), root, 5*time.Second)
 }
 
 // DisableSentinel forces the watcher to report that it cannot prove delivery.

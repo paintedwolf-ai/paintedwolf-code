@@ -155,7 +155,7 @@ func TestOpenWaitsForWatcherEventsStillArriving(t *testing.T) {
 	repochangetest.Acquire(t)
 	store, ctx, root := openLedgerOnDisk(t)
 	// The wait under test runs on its production values.
-	store.Commands.startQuietGrace, store.Commands.startQuietWait = windowStartQuietGrace, windowStartQuietWait
+	store.Commands.startUnprovenGrace, store.Commands.startQuietWait = windowStartUnprovenGrace, windowStartQuietWait
 	repochangetest.Watch(t, root)
 	t.Cleanup(func() { repochange.CloseRoot(root) })
 	writeRootFile(t, root, "seed.txt", "seed\n")
