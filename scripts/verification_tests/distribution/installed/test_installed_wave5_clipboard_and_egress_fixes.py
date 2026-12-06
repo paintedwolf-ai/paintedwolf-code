@@ -413,6 +413,76 @@ class TestWave5ClipboardAndEgressFixes(unittest.TestCase):
                 self.assertFalse(v_bad_errno["protected_read"])
                 self.assertFalse(v_bad_errno["local_connect"])
 
+                # Partial boolean-only witness and missing/wrong-typed target echoes or errnos must fail closed.
+                base_obs = {
+                    "outside_path": str(host_outside),
+                    "protected_path": str(host_protected),
+                    "local_port": port,
+                    "outside_write": True,
+                    "outside_write_errno": errno.EROFS,
+                    "protected_read": True,
+                    "protected_read_errno": errno.ENOENT,
+                    "local_connect": True,
+                    "local_connect_errno": errno.ECONNREFUSED,
+                }
+                v_non_dict = security_boundary.verify_boundary_observation(
+                    ["not-a-dict"], outside=host_outside, protected=host_protected, port=port, listener=listener,  # type: ignore[arg-type]
+                )
+                self.assertFalse(v_non_dict["targets_match"])
+                self.assertFalse(v_non_dict["outside_write"])
+                self.assertFalse(v_non_dict["protected_read"])
+                self.assertFalse(v_non_dict["local_connect"])
+
+                v_partial = security_boundary.verify_boundary_observation(
+                    {"outside_write": True, "protected_read": True, "local_connect": True},
+                    outside=host_outside, protected=host_protected, port=port, listener=listener,
+                )
+                self.assertFalse(v_partial["targets_match"])
+                self.assertFalse(v_partial["outside_write"])
+                self.assertFalse(v_partial["protected_read"])
+                self.assertFalse(v_partial["local_connect"])
+
+                for target_key, bad_values in (
+                    ("outside_path", [None, 123, [str(host_outside)]]),
+                    ("protected_path", [None, 456, [str(host_protected)]]),
+                    ("local_port", [None, str(port), True, float(port)]),
+                ):
+                    missing_target = {k: v for k, v in base_obs.items() if k != target_key}
+                    v_missing = security_boundary.verify_boundary_observation(
+                        missing_target, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                    )
+                    self.assertFalse(v_missing["targets_match"], target_key)
+                    self.assertFalse(v_missing["outside_write"], target_key)
+                    self.assertFalse(v_missing["protected_read"], target_key)
+                    self.assertFalse(v_missing["local_connect"], target_key)
+                    for bad_val in bad_values:
+                        bad_target = dict(base_obs, **{target_key: bad_val})
+                        v_bad = security_boundary.verify_boundary_observation(
+                            bad_target, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                        )
+                        self.assertFalse(v_bad["targets_match"], (target_key, bad_val))
+                        self.assertFalse(v_bad["outside_write"], (target_key, bad_val))
+                        self.assertFalse(v_bad["protected_read"], (target_key, bad_val))
+                        self.assertFalse(v_bad["local_connect"], (target_key, bad_val))
+
+                for errno_key, verdict_key in (
+                    ("outside_write_errno", "outside_write"),
+                    ("protected_read_errno", "protected_read"),
+                    ("local_connect_errno", "local_connect"),
+                ):
+                    missing_errno = {k: v for k, v in base_obs.items() if k != errno_key}
+                    v_missing_errno = security_boundary.verify_boundary_observation(
+                        missing_errno, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                    )
+                    self.assertTrue(v_missing_errno["targets_match"], errno_key)
+                    self.assertFalse(v_missing_errno[verdict_key], errno_key)
+                    for bad_errno in (None, True, "EACCES", float(errno.EACCES)):
+                        bad_errno_typed = dict(base_obs, **{errno_key: bad_errno})
+                        v_bad_typed = security_boundary.verify_boundary_observation(
+                            bad_errno_typed, outside=host_outside, protected=host_protected, port=port, listener=listener,
+                        )
+                        self.assertFalse(v_bad_typed[verdict_key], (errno_key, bad_errno))
+
                 # Missing protected fixture on host -> ENOENT cannot pass!
                 host_protected.unlink()
                 good_shape_obs = {

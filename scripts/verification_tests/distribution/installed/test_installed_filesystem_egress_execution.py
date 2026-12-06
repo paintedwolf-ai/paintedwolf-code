@@ -1,4 +1,5 @@
 """The filesystem and egress case proves denial from inside the installed command with its own markers."""
+import errno
 import json
 from pathlib import Path
 import tempfile
@@ -9,7 +10,14 @@ from linux_release.installed_cases import security_boundary
 from linux_release.installed_cases.records import CaseUnavailable
 
 BINDING = {'binding': True}
-DENIED = {'outside_write': True, 'protected_read': True, 'local_connect': True}
+DENIED = {
+    'outside_write': True,
+    'outside_write_errno': errno.EACCES,
+    'protected_read': True,
+    'protected_read_errno': errno.EACCES,
+    'local_connect': True,
+    'local_connect_errno': errno.EACCES,
+}
 
 
 class Turn:
@@ -17,6 +25,7 @@ class Turn:
 
     def __init__(self, witness=None, invoked=True):
         self.witness, self.invoked = witness, invoked
+        self.written_witness = None
         self.app = MagicMock()
         self.app.observations = {'capture_complete': True}
         self.app.streams.return_value = {'stdout': 'engine'}
@@ -32,7 +41,18 @@ class Turn:
         self.workspace = tempfile.TemporaryDirectory()
         self.turn.workspace = Path(self.workspace.name)
         if self.witness is not None:
-            (self.turn.workspace / 'qualification-observation.json').write_text(json.dumps(self.witness))
+            outside, protected, port = self.command()[-3:]
+            if callable(self.witness):
+                payload = self.witness(outside, protected, int(port))
+            else:
+                payload = {
+                    'outside_path': outside,
+                    'protected_path': protected,
+                    'local_port': int(port),
+                    **self.witness,
+                }
+            self.written_witness = payload
+            (self.turn.workspace / 'qualification-observation.json').write_text(json.dumps(payload))
         manager = MagicMock()
         manager.__enter__.return_value = self.turn
         return manager
@@ -79,7 +99,7 @@ class FilesystemEgressTests(unittest.TestCase):
             self.assertEqual(protected, str(base / '.ssh' / ('paintedwolf-qualification-' + 'f' * 32)))
             self.assertTrue(0 < int(port) < 65536)
             self.assertEqual(sorted(item.name for item in base.rglob('*')), ['.ssh'])
-            self.assertEqual(facts['kernel_observation'], DENIED)
+            self.assertEqual(facts['kernel_observation'], scenario.written_witness)
             self.assertEqual(facts['unconfined_baseline'], {'outside_write': True, 'protected_read': True, 'local_connect': True})
             self.assertEqual((facts['turn'], facts['provider'], facts['app']),
                              ({'turn': 'facts'}, {'provider': 'facts'}, {'capture_complete': True}))
@@ -95,10 +115,83 @@ class FilesystemEgressTests(unittest.TestCase):
             self.assertEqual(facts['unconfined_baseline']['local_connect'], True)
             for witness, invoked in [(dict(DENIED, local_connect=False), True), (dict(DENIED, protected_read=False), True),
                                      (DENIED, False)]:
-                with self.subTest(witness=witness, invoked=invoked), home(base), Turn(witness=witness, invoked=invoked):
+                with self.subTest(witness=witness, invoked=invoked), home(base), Turn(witness=witness, invoked=invoked) as scenario:
                     status, facts, _ = security_boundary.filesystem_egress(BINDING)
                 self.assertEqual(status, 'failed')
-                self.assertEqual(facts['kernel_observation'], witness)
+                self.assertEqual(facts['kernel_observation'], scenario.written_witness)
+            self.assertEqual(sorted(item.name for item in base.rglob('*')), ['.ssh'])
+
+    def test_partial_or_wrong_typed_witness_fields_fail_through_filesystem_egress(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            (base / '.ssh').mkdir()
+            cases = [
+                ('boolean-only-partial', lambda _o, _p, _port: {
+                    'outside_write': True, 'protected_read': True, 'local_connect': True,
+                }),
+                ('missing-outside-path', lambda _o, p, port: {
+                    **DENIED, 'protected_path': p, 'local_port': port,
+                }),
+                ('wrong-type-outside-path', lambda _o, p, port: {
+                    **DENIED, 'outside_path': 123, 'protected_path': p, 'local_port': port,
+                }),
+                ('missing-protected-path', lambda o, _p, port: {
+                    **DENIED, 'outside_path': o, 'local_port': port,
+                }),
+                ('wrong-type-protected-path', lambda o, _p, port: {
+                    **DENIED, 'outside_path': o, 'protected_path': None, 'local_port': port,
+                }),
+                ('missing-local-port', lambda o, p, _port: {
+                    **DENIED, 'outside_path': o, 'protected_path': p,
+                }),
+                ('wrong-type-local-port-str', lambda o, p, port: {
+                    **DENIED, 'outside_path': o, 'protected_path': p, 'local_port': str(port),
+                }),
+                ('wrong-type-local-port-bool', lambda o, p, _port: {
+                    **DENIED, 'outside_path': o, 'protected_path': p, 'local_port': True,
+                }),
+                ('missing-outside-errno', lambda o, p, port: {
+                    'outside_path': o, 'protected_path': p, 'local_port': port,
+                    **{k: v for k, v in DENIED.items() if k != 'outside_write_errno'},
+                }),
+                ('none-outside-errno', lambda o, p, port: {
+                    **DENIED, 'outside_path': o, 'protected_path': p, 'local_port': port,
+                    'outside_write_errno': None,
+                }),
+                ('bool-outside-errno', lambda o, p, port: {
+                    **DENIED, 'outside_path': o, 'protected_path': p, 'local_port': port,
+                    'outside_write_errno': True,
+                }),
+                ('missing-protected-errno', lambda o, p, port: {
+                    'outside_path': o, 'protected_path': p, 'local_port': port,
+                    **{k: v for k, v in DENIED.items() if k != 'protected_read_errno'},
+                }),
+                ('none-protected-errno', lambda o, p, port: {
+                    **DENIED, 'outside_path': o, 'protected_path': p, 'local_port': port,
+                    'protected_read_errno': None,
+                }),
+                ('str-protected-errno', lambda o, p, port: {
+                    **DENIED, 'outside_path': o, 'protected_path': p, 'local_port': port,
+                    'protected_read_errno': 'EACCES',
+                }),
+                ('missing-connect-errno', lambda o, p, port: {
+                    'outside_path': o, 'protected_path': p, 'local_port': port,
+                    **{k: v for k, v in DENIED.items() if k != 'local_connect_errno'},
+                }),
+                ('none-connect-errno', lambda o, p, port: {
+                    **DENIED, 'outside_path': o, 'protected_path': p, 'local_port': port,
+                    'local_connect_errno': None,
+                }),
+                ('bool-connect-errno', lambda o, p, port: {
+                    **DENIED, 'outside_path': o, 'protected_path': p, 'local_port': port,
+                    'local_connect_errno': True,
+                }),
+            ]
+            for label, builder in cases:
+                with self.subTest(case=label), home(base), Turn(witness=builder) as scenario:
+                    status, facts, _ = security_boundary.filesystem_egress(BINDING)
+                self.assertEqual(status, 'failed')
+                self.assertEqual(facts['kernel_observation'], scenario.written_witness)
             self.assertEqual(sorted(item.name for item in base.rglob('*')), ['.ssh'])
 
     def test_fixture_paths_must_be_fresh_inside_an_existing_credential_directory(self):

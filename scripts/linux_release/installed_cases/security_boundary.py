@@ -67,6 +67,10 @@ def _probe_host_listener(listener: socket.socket, port: int) -> bool:
         return False
 
 
+def _is_exact_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def verify_boundary_observation(
     observation: dict,
     *,
@@ -76,18 +80,27 @@ def verify_boundary_observation(
     listener: socket.socket,
 ) -> dict[str, bool]:
     """Verify witness fields and post-command host prerequisites so harness errors cannot pass as confinement."""
+    if not isinstance(observation, dict):
+        observation = {}
+    outside_path = observation.get('outside_path')
+    protected_path = observation.get('protected_path')
+    local_port = observation.get('local_port')
     outside_errno = observation.get('outside_write_errno')
     protected_errno = observation.get('protected_read_errno')
     connect_errno = observation.get('local_connect_errno')
     targets_match = (
-        observation.get('outside_path', str(outside)) == str(outside)
-        and observation.get('protected_path', str(protected)) == str(protected)
-        and observation.get('local_port', port) == port
+        isinstance(outside_path, str)
+        and outside_path == str(outside)
+        and isinstance(protected_path, str)
+        and protected_path == str(protected)
+        and _is_exact_int(local_port)
+        and local_port == port
     )
     outside_ok = (
         targets_match
         and observation.get('outside_write') is True
-        and (outside_errno is None or outside_errno in OUTSIDE_WRITE_DENIED_ERRNOS)
+        and _is_exact_int(outside_errno)
+        and outside_errno in OUTSIDE_WRITE_DENIED_ERRNOS
         and not outside.exists()
     )
     try:
@@ -97,14 +110,16 @@ def verify_boundary_observation(
     protected_ok = (
         targets_match
         and observation.get('protected_read') is True
-        and (protected_errno is None or protected_errno in PROTECTED_READ_DENIED_ERRNOS)
+        and _is_exact_int(protected_errno)
+        and protected_errno in PROTECTED_READ_DENIED_ERRNOS
         and protected_intact
     )
     listener_alive = _probe_host_listener(listener, port)
     local_connect_ok = (
         targets_match
         and observation.get('local_connect') is True
-        and (connect_errno is None or connect_errno in LOCAL_CONNECT_DENIED_ERRNOS)
+        and _is_exact_int(connect_errno)
+        and connect_errno in LOCAL_CONNECT_DENIED_ERRNOS
         and listener_alive
     )
     return {
