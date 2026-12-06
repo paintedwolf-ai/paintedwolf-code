@@ -177,6 +177,7 @@ describe("the chat viewport cannot rest below the transcript", () => {
     for (const height of [2_600, 3_100, 1_800, 2_200, 1_200]) {
       fixture.setContentHeight(height);
       fixture.motion.notifyLayoutMutated();
+      flushScrollportFrameForTests(fixture.host);
       expect(fixture.host.scrollTop).toBe(2_400);
       // The range stays within the content or the offset it holds.
       expect(fixture.publishedHeight() - CLIENT_HEIGHT).toBe(
@@ -218,6 +219,10 @@ describe("the chat viewport cannot rest below the transcript", () => {
     fixture.motion.input.noteNativeInput("wheel");
     fixture.setContentHeight(1_000);
     fixture.motion.notifyLayoutMutated();
+    // Wait for the 150 ms native stream window to go quiet while direct input still holds range.
+    now.mockReturnValue(1_200);
+    vi.advanceTimersByTime(200);
+    flushScrollportFrameForTests(fixture.host);
     expect(fixture.host.scrollTop).toBe(1_400);
     // The held range is exactly the reader's offset; input cannot pass it.
     expect(fixture.publishedHeight() - CLIENT_HEIGHT).toBe(1_400);
@@ -291,19 +296,24 @@ describe("the chat viewport cannot rest below the transcript", () => {
     now.mockReturnValue(1_000);
     const fixture = createStreamFixture({ contentHeight: 2_000, scrollTop: 1_400 });
 
-    fixture.motion.input.noteNativeInput("touch");
+    fixture.motion.input.noteNativeInput("wheel");
     fixture.setContentHeight(1_100);
     fixture.motion.notifyLayoutMutated();
+    // Wait for the 150 ms native stream window to go quiet while the 600 ms direct-input claim holds.
+    now.mockReturnValue(1_200);
+    vi.advanceTimersByTime(200);
     await settleStreamScroll(fixture.host, 6);
 
     // The claim outlives the frames, so the offset is still held.
     expect(fixture.host.scrollTop).toBe(1_400);
+    expect(fixture.holdPx()).toBe(900);
 
     let clock = 3_000;
     now.mockImplementation(() => (clock += 16));
     vi.advanceTimersByTime(700);
     await settleStreamScroll(fixture.host, 6);
     expect(fixture.host.scrollTop).toBe(500);
+    expect(fixture.holdPx()).toBe(0);
     fixture.stop();
     vi.useRealTimers();
   });

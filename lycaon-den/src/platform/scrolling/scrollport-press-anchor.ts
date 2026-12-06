@@ -17,8 +17,10 @@ export interface PressAnchorHost {
 }
 
 export type PressAnchorDriftSample = {
-  /** Document-coordinate drift of the anchored subject relative to the intended offset. */
+  /** Document-coordinate drift of the anchored subject since it was anchored. */
   drift: number;
+  /** Desired vertical offset to keep the anchored subject at its anchored viewport top. */
+  target: number;
   /** True while at least one declared height change is still in flight. */
   keepObserving: boolean;
 };
@@ -30,6 +32,8 @@ type Anchor = {
   subject: Element;
   /** Viewport-relative top the subject keeps. */
   top: number;
+  /** Document-coordinate top of the subject when anchored (`viewport.scrollTop + top`). */
+  docTop: number;
   changes: Set<object>;
 };
 
@@ -59,10 +63,12 @@ export class ScrollportPressAnchor {
     if (!press?.isConnected) return INERT_CHANGE;
     let anchor = this.anchor;
     if (!anchor || anchor.press !== press) {
+      const initialTop = press.getBoundingClientRect().top;
       anchor = {
         press,
         subject: press,
-        top: press.getBoundingClientRect().top,
+        top: initialTop,
+        docTop: this.viewport.scrollTop + initialTop,
         changes: new Set(),
       };
       this.anchor = anchor;
@@ -83,6 +89,7 @@ export class ScrollportPressAnchor {
     ) {
       anchor.subject = shell;
       anchor.top = shellTop;
+      anchor.docTop = this.viewport.scrollTop + shellTop;
     }
     const declaredOn = anchor;
     const change = {};
@@ -98,10 +105,11 @@ export class ScrollportPressAnchor {
   }
 
   /**
-   * Reports the anchored subject's document-coordinate drift relative to `intendedOffsetY`,
-   * removing any native clamp applied to `viewport.scrollTop` in the same frame.
+   * Reports the anchored subject's document-coordinate drift and desired scroll offset.
+   * Because `viewport.scrollTop + rectTop` is the subject's document coordinate, any
+   * native clamp applied to `viewport.scrollTop` in the same frame cancels out.
    */
-  sampleDrift(intendedOffsetY: number): PressAnchorDriftSample | null {
+  sampleDrift(): PressAnchorDriftSample | null {
     const anchor = this.anchor;
     if (!anchor) return null;
     if (!anchor.subject.isConnected) {
@@ -109,9 +117,11 @@ export class ScrollportPressAnchor {
       return null;
     }
     const rectTop = anchor.subject.getBoundingClientRect().top;
-    const rawDrift = (this.viewport.scrollTop + rectTop) - (intendedOffsetY + anchor.top);
+    const docTop = this.viewport.scrollTop + rectTop;
+    const rawDrift = docTop - anchor.docTop;
     return {
       drift: Math.abs(rawDrift) >= DRIFT_EPSILON_PX ? rawDrift : 0,
+      target: Math.max(0, docTop - anchor.top),
       keepObserving: anchor.changes.size > 0,
     };
   }

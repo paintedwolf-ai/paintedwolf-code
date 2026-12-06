@@ -163,12 +163,12 @@ class ScrollportMotion {
       const nativeClamped =
         (wasClamped && nativeOffset < intended - SCROLL_EPSILON_PX) || clampedNow;
 
-      // Sample press-anchor drift against intendedOffsetY, never a clamped scrollTop.
-      const anchorSample = this.pressAnchor.sampleDrift(intended);
+      // Sample press-anchor drift in document coordinates, invariant to any same-frame clamp.
+      const anchorSample = this.pressAnchor.sampleDrift();
       const drift = anchorSample?.drift ?? 0;
 
       if (anchorSample && drift !== 0) {
-        const target = Math.max(0, intended + drift);
+        const target = anchorSample.target;
         const tail = this.extent.tailOffsetY();
         if (target > tail + SCROLL_EPSILON_PX) {
           // A close never holds range past the painted tail; yield and adopt the clamped offset.
