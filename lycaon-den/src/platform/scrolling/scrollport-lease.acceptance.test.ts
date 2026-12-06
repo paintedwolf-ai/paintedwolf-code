@@ -539,5 +539,73 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         expect(fine.reads).toBe(coarse.reads);
       },
     );
+
+    it("keeps held range through a press interrupting a settle glide, then closes once the press ends", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const frames = stubAnimationFrames();
+      const fixture = createScrollportFixture({
+        clientHeight: 600,
+        initialScrollHeight: 2000,
+        initialScrollTop: 1400,
+      });
+      const shell = document.createElement("details");
+      const press = document.createElement("summary");
+      shell.appendChild(press);
+      fixture.viewport.querySelector("section")!.prepend(shell);
+      document.body.append(fixture.host);
+      const rect = () => ({ top: 1500 - fixture.viewport.scrollTop, height: 0 }) as DOMRect;
+      shell.getBoundingClientRect = rect;
+      press.getBoundingClientRect = rect;
+
+      // Undeclared contraction leaves offset 1400 held past tail 1100 and starts a settle glide.
+      fixture.setNaturalScrollHeight(1700);
+      fixture.motion.notifyLayoutMutated();
+      expect(extentHoldPx(fixture.viewport)).toBe(300);
+
+      let now = 0;
+      for (let step = 0; step < 20; step += 1) {
+        now += 16;
+        frames.flush(1, now);
+        await Promise.resolve();
+        if (fixture.motion.tail.glidingToTail && fixture.viewport.scrollTop < 1350) break;
+      }
+      expect(fixture.motion.tail.glidingToTail).toBe(true);
+      const interruptedOffset = fixture.viewport.scrollTop;
+      expect(interruptedOffset).toBeGreaterThan(1100);
+      expect(interruptedOffset).toBeLessThan(1400);
+
+      // A pointer press interrupts the settle glide and anchors the pressed control.
+      fixture.host.dispatchEvent(new Event("pointerdown"));
+      press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      const change = fixture.motion.declareHeightChange(shell, "open");
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+      expect(fixture.motion.tail.glidingToTail).toBe(false);
+
+      // While the press is active, the spacer stays live and the offset does not move.
+      for (let frame = 0; frame < 6; frame += 1) {
+        now += 16;
+        frames.flush(1, now);
+        await Promise.resolve();
+        expect(fixture.viewport.scrollTop).toBe(interruptedOffset);
+        expect(extentHoldPx(fixture.viewport)).toBeGreaterThan(0);
+      }
+
+      // Ending the press releases the anchor and lets the tail bound close the held range.
+      change.end();
+      for (let step = 0; step < 80; step += 1) {
+        now += 16;
+        frames.flush(1, now);
+        await Promise.resolve();
+        if (extentHoldPx(fixture.viewport) === 0 && !fixture.motion.tail.glidingToTail && step >= 4) {
+          break;
+        }
+      }
+      expect(fixture.viewport.scrollTop).toBe(1100);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
+
+      unbindScrollportMotion(fixture.host);
+      fixture.host.remove();
+      vi.useRealTimers();
+    });
   });
 });

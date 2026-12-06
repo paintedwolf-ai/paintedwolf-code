@@ -230,7 +230,6 @@ export class ScrollportTail {
     if (!arrived) {
       if (this.ports.pressActive()) {
         this.interruptedGlideRetries = 0;
-        this.releaseContractionLease("finishTailGlide:press");
         return;
       }
       this.interruptedGlideRetries += 1;
