@@ -236,25 +236,29 @@ describe("bounded card lists", () => {
       </div>
     ));
 
+    const scroller = view.getByTestId("shared-scroller");
     const list = view.getByTestId("virtual-card-list");
     list.getClientRects = () => ({ length: 1 } as DOMRectList);
-    list.getBoundingClientRect = () => new DOMRect(0, listTop, 600, 4800);
+    list.getBoundingClientRect = () => new DOMRect(0, listTop - scroller.scrollTop, 600, 4800);
 
-    const scroller = view.getByTestId("shared-scroller");
-    scroller.scrollTop = 600;
+    // Let mount-time microtask + rAF origin measurement finish before scrolling away from row 0.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    scroller.scrollTop = 1800;
     fireEvent.scroll(scroller);
-    await waitFor(() => expect(view.container.querySelector('[data-row="15"]')).not.toBeNull());
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-row="36"]')).not.toBeNull();
+      expect(view.container.querySelector('[data-row="0"]')).toBeNull();
+    });
 
-    // Opening the disclosure inside the sibling ActivityGroupCard shifts the list down.
-    listTop = 280;
+    // Opening the disclosure inside the sibling ActivityGroupCard shifts the list down to y=1800,
+    // so only the bubbling disclosure-layout event can trigger VirtualCardList's origin re-measure.
+    listTop = 1800;
     const toggle = view.container.querySelector<HTMLButtonElement>(
       '[data-testid="activity-group-card"] button.den-transcript-disclosure-toggle',
     )!;
     fireEvent.click(toggle);
     flush();
 
-    // VirtualCardList must receive the bubbling disclosure-layout event and re-measure its origin
-    // (row 0 is now within the scroll window at scrollTop=600 when origin=280+600=880).
-    await waitFor(() => expect(view.container.querySelector('[data-row="0"]')).not.toBeNull());
+    expect(view.container.querySelector('[data-row="0"]')).not.toBeNull();
   });
 });
