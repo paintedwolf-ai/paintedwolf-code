@@ -1,5 +1,6 @@
 import { ChromeDragSurface } from "./shell/ChromeDragSurface.tsx";
 import { DenButton } from "./primitives/DenButton.tsx";
+import { DenCheckboxControl } from "./primitives/DenCheckbox.tsx";
 import { chromeProps } from "../styling/ui-chrome.ts";
 import {
   For,
@@ -698,8 +699,7 @@ export function GitStrip(props: Props) {
                   data-testid="git-sign-label"
                   data-tip="Explicitly sign this commit with your configured Git signing identity"
                 >
-                  <input
-                    type="checkbox"
+                  <DenCheckboxControl
                     class="git-strip__sign-input"
                     data-testid="git-sign"
                     aria-label="Sign commit"
