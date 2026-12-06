@@ -21,10 +21,23 @@ class EntryFocus:
         self.deadline = time.monotonic() + 90
         self.node = ui.find(self.role, label)
         self.entry = process_identity(self.node.get_process_id())
-        self.launch = dict(app.observations['launch_identity'])
+        self.root_launch = dict(app.observations['launch_identity'])
+        shell = app.observations.get('shell_identity')
+        self.launch = dict(shell) if isinstance(shell, dict) and 'pid' in shell else self.root_launch
+        self._ensure_window_active()
         if self.node.queryComponent().grabFocus() is not True:
             raise CaseUnavailable('normal-owned-editor-focus-refused')
         self.observe()
+
+    def _ensure_window_active(self) -> None:
+        session = self.app.observations.get('session')
+        if not isinstance(session, dict) or session.get('Type') != 'x11':
+            return
+        try:
+            from ..installed_cases.x11.ownership import activate_app_window
+            activate_app_window(self.app)
+        except Exception:
+            pass
 
     def _stable(self, expected: dict):
         try:
@@ -93,6 +106,9 @@ class EntryFocus:
             refusal.observations = {'editor_focus': {'entry_identity': self.entry,
                 'entry_focused': True, 'container_identity': frame_identity, 'container_active': bool(active)}}
             raise refusal
+        root_launch = getattr(self, 'root_launch', self.launch)
+        if root_launch != self.launch:
+            self._stable(root_launch)
         self._stable(self.launch)
         self._stable(self.entry)
         return focus({'launch': self.launch, 'entry': self.entry, 'frame': frame_identity,
