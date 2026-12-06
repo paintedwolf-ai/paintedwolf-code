@@ -758,7 +758,7 @@ describe("GitStrip", () => {
     inputEvent(msg, { target: { value: "chore: unsigned default" } });
     click(screen.getByTestId("git-commit"));
     await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1));
-    expect(onCommit).toHaveBeenLastCalledWith("chore: unsigned default", undefined);
+    expect(onCommit).toHaveBeenLastCalledWith("chore: unsigned default");
 
     click(signCheckbox);
     expect(signCheckbox.checked).toBe(true);
