@@ -9,6 +9,14 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
+	// Nullable receipt_handle addition uses a constant default and rewrites no rows.
+	if len(p.steps) == 7 && p.Target == watchMatchReceiptStep.To {
+		last := p.steps[6]
+		if last.ID != watchMatchReceiptStep.ID || last.Checksum != watchMatchReceiptStep.Checksum || last.To != p.Target || last.From != watchMatchReceiptStep.From {
+			return false
+		}
+		p.Target, p.steps = last.From, p.steps[:6]
+	}
 	// Folder-variable backfill and receipt allocation have separate write estimates.
 	if len(p.steps) == 6 && p.Target == folderVariablesStep.To {
 		last := p.steps[5]

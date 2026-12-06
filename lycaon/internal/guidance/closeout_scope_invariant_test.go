@@ -26,6 +26,10 @@ func (r staticCloseoutReader) WorkerLegs(_ context.Context, _ string, _ time.Tim
 	return r.legs, nil
 }
 
+func (r staticCloseoutReader) WatchMatches(_ context.Context, _ string, _ time.Time) ([]string, error) {
+	return nil, nil
+}
+
 // TestCloseoutReferencesScopeInvariant proves I5: for any ledger and history,
 // the references a closeout attaches or samples are observations from the
 // current turn or handles the reply cites.

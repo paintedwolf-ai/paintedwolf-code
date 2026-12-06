@@ -5243,6 +5243,7 @@ CREATE TABLE watch_matches (
     reservation_state TEXT NOT NULL CHECK (reservation_state IN ('pending','reserved','delivered','canceled')),
     delivery_id TEXT,
     created_at TEXT NOT NULL,
+    receipt_handle TEXT,
     UNIQUE (watch_id, source_occurrence_id),
     UNIQUE (watch_id, seq)
 ) STRICT;

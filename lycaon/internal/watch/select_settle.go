@@ -79,7 +79,7 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 	if destID == "" {
 		destID = uuid.NewString()
 	}
-	immediate, ready, err := claimSelectedImmediateTx(ctx, tx, req.Owner, regs, DestinationRequest, destID, now)
+	immediate, ready, err := claimSelectedImmediateTx(ctx, s, tx, req.Owner, regs, DestinationRequest, destID, now)
 	if err != nil {
 		return SelectResult{}, err
 	}
@@ -169,7 +169,7 @@ func activeHandleNames(regs []Registration) []string {
 	return out
 }
 
-func claimSelectedImmediateTx(ctx context.Context, tx *sql.Tx, owner Owner, regs []Registration, destKind DestinationKind, destID string, now time.Time) (SelectResult, bool, error) {
+func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner Owner, regs []Registration, destKind DestinationKind, destID string, now time.Time) (SelectResult, bool, error) {
 	if len(regs) == 0 {
 		return SelectResult{}, false, nil
 	}
@@ -212,6 +212,13 @@ func claimSelectedImmediateTx(ctx context.Context, tx *sql.Tx, owner Owner, regs
 	}
 
 	if len(claimed) > 0 {
+		projectID := owner.ProjectID
+		if projectID == "" && len(regs) > 0 {
+			projectID = regs[0].Owner.ProjectID
+		}
+		if err := mintMatchReceiptsTx(ctx, s, tx, owner.SessionID, projectID, claimed); err != nil {
+			return SelectResult{}, false, err
+		}
 		deliveryID := uuid.NewString()
 		nowStr := now.UTC().Format(time.RFC3339Nano)
 		for _, id := range matchIDs {
@@ -334,7 +341,7 @@ func armLeaseWithSelectionsTx(ctx context.Context, tx *sql.Tx, lease awaitstore.
 	return lease, earliest, nil
 }
 
-func settleSelectedLeasesForWatchTx(ctx context.Context, tx *sql.Tx, watchID string, now time.Time) ([]wokeLease, error) {
+func settleSelectedLeasesForWatchTx(ctx context.Context, s *Store, tx *sql.Tx, watchID string, now time.Time) ([]wokeLease, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT wl.id, wl.session_id, COALESCE(wl.worker_job_id, ''), wl.project_id
 		FROM watch_wait_selections wws
 		JOIN wait_leases wl ON wl.id = wws.lease_id
@@ -367,7 +374,7 @@ func settleSelectedLeasesForWatchTx(ctx context.Context, tx *sql.Tx, watchID str
 			return nil, err
 		}
 		owner := Owner{ProjectID: c.projectID, SessionID: c.sessionID, WorkerJobID: c.workerJobID}.Normalized()
-		res, ready, err := claimSelectedImmediateTx(ctx, tx, owner, regs, DestinationLease, c.leaseID, now)
+		res, ready, err := claimSelectedImmediateTx(ctx, s, tx, owner, regs, DestinationLease, c.leaseID, now)
 		if err != nil || !ready {
 			if err != nil {
 				return nil, err
@@ -455,7 +462,7 @@ func buildWatchWinner(matches []RecordedMatch, term *TerminalSelection, active [
 
 func loadPendingMatchesTx(ctx context.Context, tx *sql.Tx, watchID string) ([]RecordedMatch, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT match_id, watch_id, seq, source_kind, source_occurrence_id,
-		outcome, evidence_json, COALESCE(retained_ref, ''), restricted
+		outcome, evidence_json, COALESCE(retained_ref, ''), restricted, COALESCE(receipt_handle, '')
 		FROM watch_matches WHERE watch_id = ? AND reservation_state = 'pending' ORDER BY seq ASC`, watchID)
 	if err != nil {
 		return nil, err
@@ -467,7 +474,7 @@ func loadPendingMatchesTx(ctx context.Context, tx *sql.Tx, watchID string) ([]Re
 		var evidenceStr string
 		var restricted int
 		if err := rows.Scan(&m.MatchID, &m.WatchID, &m.Seq, &m.SourceKind, &m.OccurrenceID,
-			&m.Outcome, &evidenceStr, &m.RetainedRef, &restricted); err != nil {
+			&m.Outcome, &evidenceStr, &m.RetainedRef, &restricted, &m.ReceiptHandle); err != nil {
 			return nil, err
 		}
 		m.Evidence = json.RawMessage(evidenceStr)

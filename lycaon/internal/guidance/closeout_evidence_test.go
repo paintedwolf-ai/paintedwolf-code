@@ -151,6 +151,10 @@ func (r *sinceRecordingReader) WorkerLegs(_ context.Context, _ string, since tim
 	return nil, nil
 }
 
+func (r *sinceRecordingReader) WatchMatches(_ context.Context, _ string, _ time.Time) ([]string, error) {
+	return nil, nil
+}
+
 func TestUnionLegEvidence_childLedgerObserved(t *testing.T) {
 	root := t.TempDir()
 	grepJSON := `{"matches":[{"path":"src/a.go","line":1,"content":"package a"}]}`
