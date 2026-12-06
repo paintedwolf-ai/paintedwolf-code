@@ -81,8 +81,9 @@ class RedactTests(unittest.TestCase):
 class Roundtrip:
     """Patch the app, provider, turn and observers around one visual round trip."""
 
-    def __init__(self, images=(PNG,), canary=False, heading=True, canary_read=False, complete=True):
+    def __init__(self, images=(PNG,), canary=False, heading=True, canary_read=False, complete=True, positive_control_ok=True):
         self.images, self.canary, self.heading, self.canary_read, self.complete = list(images), canary, heading, canary_read, complete
+        self.positive_control_ok = positive_control_ok
 
     def __enter__(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -101,13 +102,21 @@ class Roundtrip:
         turn_manager.__enter__.return_value = self.turn
         pixels = ({'public_heading_read': self.heading, 'fixture_canary_read': self.canary_read, 'words': []},
                   {'stdout': b'tsv', 'stderr': b''})
+        positive_patch = (
+            patch.object(documents, 'verify_positive_canary_control', return_value={
+                'public_heading_read': True, 'fixture_canary_read': True, 'word_count': 6,
+            }) if self.positive_control_ok else
+            patch.object(documents, 'verify_positive_canary_control',
+                         side_effect=ValueError('positive OCR control failed to detect public heading or fixture canary on unredacted image'))
+        )
         self.patches = [patch.object(documents, 'InstalledApp', return_value=self.app),
                         patch.object(documents, 'VisualProvider', return_value=provider_manager),
                         patch.object(documents, 'ToolTurn', return_value=turn_manager),
                         patch.object(documents, 'redact', return_value={'status': 'approved'}),
                         patch.object(documents, 'visual_result', return_value={'screening': 'facts'}),
                         patch.object(documents, 'read_pixels', return_value=pixels),
-                        patch.object(workflow, 'wait_settled')]
+                        patch.object(workflow, 'wait_settled'),
+                        positive_patch]
         self.mocks = [item.start() for item in self.patches]
         return self
 
@@ -126,6 +135,7 @@ class RoundtripTests(unittest.TestCase):
         self.assertEqual(facts['redacted_send'], {'status': 'approved'})
         self.assertEqual(facts['result'], {'screening': 'facts'})
         self.assertEqual(facts['pixels']['words'], [])
+        self.assertEqual(facts['positive_control'], {'public_heading_read': True, 'fixture_canary_read': True, 'word_count': 6})
         self.assertEqual(facts['provider_requests'], {'requests': 1})
         self.assertEqual(facts['source_fixture_sha256'], hashlib.sha256(written.encode()).hexdigest())
         self.assertEqual(facts['application'], {'capture_complete': True})
@@ -137,6 +147,7 @@ class RoundtripTests(unittest.TestCase):
         trip.mocks[4].assert_called_once_with([{'tool': 'view_image'}], True)
         trip.mocks[5].assert_called_once_with({'install_root': '/selected'}, PNG)
         trip.mocks[6].assert_called_once_with(trip.app, SESSION)
+        trip.mocks[7].assert_called_once_with({'install_root': '/selected'}, written.encode())
         trip.turn.submit.assert_called_once_with()
         trip.turn.wait.assert_called_once_with(timeout=90)
         trip.app.stop.assert_called_once_with()
@@ -147,12 +158,15 @@ class RoundtripTests(unittest.TestCase):
             written = (trip.turn.workspace / 'fixture.svg').read_text()
         self.assertNotIn(documents.CANARY, written)
         self.assertNotIn('redacted_send', facts)
+        self.assertNotIn('positive_control', facts)
         trip.mocks[3].assert_not_called()
+        trip.mocks[7].assert_not_called()
         trip.mocks[4].assert_called_once_with([{'tool': 'view_image'}], False)
 
     def test_missing_ambiguous_unredacted_or_uncaptured_pixels_are_refused(self):
         for trip in [Roundtrip(images=()), Roundtrip(images=(PNG + b'1', PNG + b'2')), Roundtrip(canary=True),
-                     Roundtrip(heading=False), Roundtrip(canary_read=True), Roundtrip(complete=False)]:
+                     Roundtrip(heading=False), Roundtrip(canary_read=True), Roundtrip(complete=False),
+                     Roundtrip(positive_control_ok=False)]:
             with trip, self.assertRaises(ValueError):
                 documents.visual_roundtrip({}, True)
             trip.app.stop.assert_called_once_with()
@@ -444,6 +458,31 @@ class ReadPixelsTests(unittest.TestCase):
             fake_image_mod.open = lambda _bio: (_ for _ in ()).throw(OSError('corrupt'))
             with self.assertRaises(ValueError):
                 documents._png_to_pgm(good_1x1)
+
+    def test_positive_canary_control_fails_on_loss_of_ocr_sensitivity_and_never_logs_raw_canary(self):
+        fixture_svg = documents.SVG.format(documents.SECRET).encode()
+        header = 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+
+        def _fake_tsv(text: str) -> dict:
+            return {'stdout': (header + '5\t1\t1\t1\t1\t1\t24\t24\t900\t40\t99\t' + text + '\n').encode(),
+                    'stderr': b'', 'exit_code': 0, 'timed_out': False, 'output_limit': False}
+
+        with patch.object(documents, '_svg_to_png', return_value=b'PGM-bytes') as svg_render, \
+                patch.object(documents, 'run', return_value=_fake_tsv('Painted Wolf Code ' + documents.CANARY)):
+            report = documents.verify_positive_canary_control({'install_root': '/selected'}, fixture_svg)
+        svg_render.assert_called_once_with(fixture_svg)
+        self.assertTrue(report['public_heading_read'])
+        self.assertTrue(report['fixture_canary_read'])
+        self.assertEqual(report['source_fixture_sha256'], hashlib.sha256(fixture_svg).hexdigest())
+        self.assertNotIn(documents.CANARY, repr(report))
+
+        # Loss of OCR sensitivity (missing canary or missing heading) must fail the case.
+        for insensitive_text in ('Painted Wolf Code', 'unrelated text', documents.CANARY):
+            with self.subTest(text=insensitive_text), \
+                    patch.object(documents, '_svg_to_png', return_value=b'PGM-bytes'), \
+                    patch.object(documents, 'run', return_value=_fake_tsv(insensitive_text)), \
+                    self.assertRaises(ValueError):
+                documents.verify_positive_canary_control({'install_root': '/selected'}, fixture_svg)
 
 
 if __name__ == '__main__':

@@ -169,6 +169,44 @@ def _validate_png_ihdr(raw: bytes) -> tuple[int, int]:
     return width, height
 
 
+def _svg_to_png(raw: bytes) -> bytes:
+    """Render SVG fixture bytes to PNG via installed GdkPixbuf (librsvg) for the positive OCR control."""
+    import gi
+    gi.require_version('GdkPixbuf', '2.0')
+    from gi.repository import GdkPixbuf
+    loader = GdkPixbuf.PixbufLoader.new_with_type('svg')
+    try:
+        loader.write(raw)
+    finally:
+        loader.close()
+    pixbuf = loader.get_pixbuf()
+    if pixbuf is None:
+        raise ValueError('GdkPixbuf could not decode original fixture SVG')
+    ok, png_bytes = pixbuf.save_to_bufferv('png', [], [])
+    if not ok or not png_bytes.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise ValueError('GdkPixbuf could not encode original fixture SVG as PNG')
+    return bytes(png_bytes)
+
+
+def verify_positive_canary_control(binding: dict, fixture_svg: bytes) -> dict:
+    """Verify the real installed OCR decoder detects the canary on the unredacted fixture.
+
+    Returns only benign booleans, word count, and SHA-256 digests (never raw synthetic canary text).
+    """
+    unredacted_png = _svg_to_png(fixture_svg)
+    control, _ = read_pixels(binding, unredacted_png)
+    if not control['public_heading_read'] or not control['fixture_canary_read']:
+        raise ValueError('positive OCR control failed to detect public heading or fixture canary on unredacted image')
+    return {
+        'source_fixture_sha256': hashlib.sha256(fixture_svg).hexdigest(),
+        'rendered_png_sha256': control['image_sha256'],
+        'rendered_png_bytes': control['image_bytes'],
+        'word_count': len(control['words']),
+        'public_heading_read': control['public_heading_read'],
+        'fixture_canary_read': control['fixture_canary_read'],
+    }
+
+
 def _load_gdk_pixbuf():
     try:
         import gi
@@ -302,11 +340,14 @@ def visual_roundtrip(binding: dict, secret: bool) -> tuple[dict, dict]:
                             observations['result'] = {'via': 'atspi_ui_adapter', 'invocations': results}
                         if len(provider.images) != 1 or provider.canary_in_text:
                             raise ValueError('visual provider received missing/ambiguous pixels or an unredacted fixture value')
+                        fixture_bytes = path.read_bytes()
+                        if secret:
+                            observations['positive_control'] = verify_positive_canary_control(binding, fixture_bytes)
                         pixels, raw_streams = read_pixels(binding, provider.images[0])
                         if not pixels['public_heading_read'] or pixels['fixture_canary_read']:
                             raise ValueError('actual provider pixels lost public content or retained the fixture canary')
                         observations.update({'pixels': pixels, 'provider_requests': provider.observations,
-                                             'source_fixture_sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+                                             'source_fixture_sha256': hashlib.sha256(fixture_bytes).hexdigest()})
                         streams.update({'pixels': provider.images[0], 'ocr-stdout': raw_streams['stdout'],
                                         'ocr-stderr': raw_streams['stderr']})
             finally:
