@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -156,6 +158,25 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 			for _, sub := range tc.forbidSub {
 				if strings.Contains(got.Text, sub) {
 					t.Errorf("unexpected %q in rendered text: %q", sub, got.Text)
+				}
+			}
+
+			facts := oarcopy.FactsFromData(gc.ObservationData)
+			facts[oar.NextStepsFact] = got.Text
+			renderedFix := strings.TrimSpace(oarcore.RenderCopy(rule.Copy.Fix, facts))
+			if renderedFix == "" {
+				t.Fatalf("rule.Copy.Fix rendered empty for %s", tc.name)
+			}
+			if tc.wantEmpty {
+				if !strings.Contains(renderedFix, "read-only profile") || !strings.Contains(renderedFix, "write-workspace authority") {
+					t.Errorf("unexpected empty-reach fix fallback: %q", renderedFix)
+				}
+			} else if renderedFix != strings.TrimSpace(got.Text) {
+				t.Errorf("rule.Copy.Fix = %q, want %q when next_steps is non-empty", renderedFix, got.Text)
+			}
+			for _, sub := range tc.forbidSub {
+				if strings.Contains(renderedFix, sub) {
+					t.Errorf("unexpected %q in rendered fix: %q", sub, renderedFix)
 				}
 			}
 		})
