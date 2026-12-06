@@ -317,12 +317,23 @@ def _verify_app_credential_cancel(binding: dict, git_bin: Path, install_root: Pa
                         if clicked is None:
                             raise CaseUnavailable("installed-gui-git-remote-action-unavailable")
                         obs["trigger_button"] = clicked
-                    deadline = time.monotonic() + 15.0
-                    while time.monotonic() < deadline and srv.requests < 1:
-                        time.sleep(0.1)
-                    obs["http_requests"] = srv.requests
-                    if srv.requests < 1:
-                        raise CaseFailed("installed GUI remote action did not contact the 401 HTTP fixture")
+                        deadline = time.monotonic() + 15.0
+                        while time.monotonic() < deadline and srv.requests < 1:
+                            time.sleep(0.1)
+                        obs["http_requests"] = srv.requests
+                        if srv.requests < 1:
+                            raise CaseFailed("installed GUI remote action did not contact the 401 HTTP fixture")
+                        cancel_btn = None
+                        for label in ("Cancel", "Decline", "Keep"):
+                            try:
+                                ui.click(label)
+                                cancel_btn = label
+                                break
+                            except CaseUnavailable:
+                                continue
+                        obs["user_cancellation_observed"] = cancel_btn is not None
+                        if cancel_btn is not None:
+                            obs["cancel_button"] = cancel_btn
                     post_health = app.request("GET", "/health")
                     obs["engine_health_after"] = post_health["status"]
                     if post_health["status"] != 200:
@@ -336,6 +347,20 @@ def _verify_app_credential_cancel(binding: dict, git_bin: Path, install_root: Pa
                     obs["leaked_credential_files"] = leaked
                     if leaked:
                         raise CaseFailed(f"installed app wrote credential files after 401 cancel: {leaked!r}")
+                    if not obs["user_cancellation_observed"]:
+                        obs["non_interactive_401_observed"] = True
+                        raise CaseUnavailable(
+                            "installed-app-interactive-credential-cancel-prompt-unavailable"
+                        )
+                    obs["matching_operation_terminated"] = True
+                    followup_bare, followup_canary = _seed_bare_repo(git_bin, env, base, "app-postcancel")
+                    followup_res, followup_ok = _clone_http_loopback(
+                        git_bin, env, followup_bare, base / "app-postcancel-clone", followup_canary
+                    )
+                    obs["followup_operation"] = followup_res
+                    obs["followup_succeeded"] = bool(followup_ok)
+                    if not followup_ok:
+                        raise CaseFailed(f"post-cancel followup git operation failed: {followup_res!r}")
                     obs["passed"] = True
                     return obs
             finally:
