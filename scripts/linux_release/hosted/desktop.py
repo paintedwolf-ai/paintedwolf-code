@@ -207,6 +207,23 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
         raise ValueError('hosted GDM did not supply a private display authority for its account')
     (home / '.Xauthority').symlink_to(authority)
     os.lchown(home / '.Xauthority', account.pw_uid, account.pw_gid)
+    runtime_dir = f'/run/user/{account.pw_uid}'
+    dbus_env = [
+        'runuser', '-u', USER, '--', 'env',
+        f'HOME={home}',
+        f'XDG_RUNTIME_DIR={runtime_dir}',
+        f'DBUS_SESSION_BUS_ADDRESS=unix:path={runtime_dir}/bus',
+        'gsettings', 'set',
+    ]
+    for schema, key, value in (
+        ('org.gnome.desktop.session', 'idle-delay', 'uint32 0'),
+        ('org.gnome.desktop.screensaver', 'lock-enabled', 'false'),
+        ('org.gnome.desktop.screensaver', 'idle-activation-enabled', 'false'),
+    ):
+        run([*dbus_env, schema, key, value], timeout=15, cwd=home)
+    session_id = session.get('id')
+    if isinstance(session_id, str) and session_id:
+        run(['loginctl', 'unlock-session', session_id], timeout=15)
     fresh(marker, json.dumps({'format_version': 1, 'desktop': 'gnome', 'package': '/opt/painted-wolf-code'}) + '\n')
     result = desktop_record(os.environ, selected, controller, session, account)
     result['install_parent_preparation'] = install_parent

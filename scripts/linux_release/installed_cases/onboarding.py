@@ -42,6 +42,8 @@ def controls(window, api, deadline=None, ready=None):
             raise CaseUnavailable('normal native vault inventory deadline exceeded')
         node, depth = pending.pop()
         visited += 1
+        if node is None:
+            raise _InventoryChanged(visited, depth)
         children = node.childCount
         if type(children) is not int or not -1 <= children <= 1024 or visited > 4096 or depth > 64:
             raise _InventoryBound(visited, depth, children if type(children) is int else None)
@@ -81,6 +83,8 @@ def form(api, app, deadline=None, ready=None):
         if ready is not None:
             ready()
         application = desktop[index]
+        if application is None:
+            raise _InventoryChanged(0, 0)
         pid = application.get_process_id()
         if not owned_process(pid, app):
             continue
@@ -91,6 +95,10 @@ def form(api, app, deadline=None, ready=None):
             if time.monotonic() >= deadline:
                 raise CaseUnavailable('normal native vault inventory deadline exceeded')
             window = application[offset]
+            if window is None:
+                error = _InventoryChanged(0, 0)
+                error.identity = before
+                raise error
             if window.getRole() not in {api.ROLE_FRAME, api.ROLE_DIALOG}:
                 continue
             if not window.getState().contains(api.STATE_SHOWING):
