@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -44,9 +45,14 @@ func (s *i7CountingStateSource) ForSession(ctx context.Context, sess *api.Sessio
 	s.readings++
 	_, _ = s.transcript.GetMessages(ctx, sess.ID)
 	st := s.base
-	// Encode the post-write generation in BatchSeq so callers can prove a
-	// reading was taken after the last board-orientation write.
+	// Encode the post-write generation in BatchSeq and vary projection-visible
+	// fields (VerifyCommand, ProgressMissing) on each board-orientation write so
+	// any stale reading after a write visibly diverges from the fresh reference.
 	st.BatchSeq = s.orient.writes + 1
+	if s.orient.writes > 0 {
+		st.VerifyCommand = fmt.Sprintf("verify-after-write-%d", s.orient.writes)
+		st.ProgressMissing = s.orient.writes%2 == 1
+	}
 	return st
 }
 
@@ -76,9 +82,20 @@ type i7BoardHook struct {
 	targetWrites  int
 	orientedPhase string
 	renders       int
+	lastBlock     string
+	staticBlock   string
+	staticEmitted bool
 }
 
 func (b *i7BoardHook) PrependBoardIfChanged(_ context.Context, _ *api.Session, _ prompts.Reader, run api.CoordinatorRunContext) (string, bool) {
+	if b.staticBlock != "" {
+		if b.staticEmitted {
+			return "", false
+		}
+		b.staticEmitted = true
+		b.lastBlock = b.staticBlock
+		return b.staticBlock, true
+	}
 	if b.targetWrites == 0 || b.orient.writes >= b.targetWrites {
 		return "", false
 	}
@@ -91,7 +108,8 @@ func (b *i7BoardHook) PrependBoardIfChanged(_ context.Context, _ *api.Session, _
 	}
 	b.orientedPhase = phase
 	b.renders++
-	return fmt.Sprintf("board-%s-%d", phase, b.renders), true
+	b.lastBlock = fmt.Sprintf("board-%s-%d", phase, b.renders)
+	return b.lastBlock, true
 }
 
 func (b *i7BoardHook) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool) {
@@ -127,12 +145,14 @@ func (f *i7FrameSource) BuildCoordinatorTurnFrame(_ context.Context, _ string, _
 }
 
 type i7SynthesisEvidence struct {
-	calls int
+	calls     int
+	lastState surface.ImplementSessionState
 }
 
-func (s *i7SynthesisEvidence) SynthesisEvidenceForAssembly(_ context.Context, _ *api.Session, _ string, _ surface.ImplementSessionState) string {
+func (s *i7SynthesisEvidence) SynthesisEvidenceForAssembly(_ context.Context, _ *api.Session, _ string, st surface.ImplementSessionState) string {
 	s.calls++
-	return ""
+	s.lastState = st
+	return fmt.Sprintf("synthesis-gen-%d-verify-%s", st.BatchSeq, st.VerifyCommand)
 }
 
 type i7PolicyStub struct {
@@ -188,12 +208,22 @@ type i7RunResult struct {
 	stateReadings          int
 	transcriptReads        int
 	boardWrites            int
+	finalBoardBlock        string
+	synthesisState         surface.ImplementSessionState
 	turnReaderFrames       []inject.CoordinatorTurnFrame
 	turnReaderWritesAtCall []int
 	writeBackFrame         *inject.CoordinatorTurnFrame
 }
 
-func runI7Build(t *testing.T, pe *prompts.FileTemplateEngine, profiles []sandbox.ToolProfile, shape i7TurnShape, forceFreshReadings bool) i7RunResult {
+func runI7Build(
+	t *testing.T,
+	pe *prompts.FileTemplateEngine,
+	profiles []sandbox.ToolProfile,
+	shape i7TurnShape,
+	independentRef bool,
+	refFinalWrites int,
+	refFinalBoardBlock string,
+) i7RunResult {
 	t.Helper()
 	rng := rand.New(rand.NewPCG(uint64(shape.transcriptLen+1), 99))
 	history := generateI7Transcript(rng, shape.transcriptLen)
@@ -209,6 +239,12 @@ func runI7Build(t *testing.T, pe *prompts.FileTemplateEngine, profiles []sandbox
 	transcript := &i7CountingTranscript{messages: history}
 	phases := []string{"boot", "work", "verify"}
 	orient := &i7CountingOrientRecorder{phases: phases}
+	if independentRef {
+		// Independent reference starts directly at the post-write state and
+		// phase, never observing pre-write state, and takes fresh readings at
+		// TurnReader and coordinatorToolsForTurn.
+		orient.writes = refFinalWrites
+	}
 	stateSrc := &i7CountingStateSource{
 		transcript: transcript,
 		orient:     orient,
@@ -222,6 +258,14 @@ func runI7Build(t *testing.T, pe *prompts.FileTemplateEngine, profiles []sandbox
 	board := &i7BoardHook{
 		orient:       orient,
 		targetWrites: shape.boardWrites,
+	}
+	var orientRecorder assembly.BoardOrientReadyRecorder = orient
+	if independentRef {
+		orientRecorder = nil
+		board.targetWrites = 0
+		if shape.iteration == 0 {
+			board.staticBlock = refFinalBoardBlock
+		}
 	}
 	frameSrc := &i7FrameSource{
 		orient:    orient,
@@ -273,7 +317,12 @@ func runI7Build(t *testing.T, pe *prompts.FileTemplateEngine, profiles []sandbox
 		turn.Iteration = shape.iteration
 		turn.BoardBlock = "prior-board"
 		turn.SurfaceID = shape.surfaceID
-		if shape.surfaceMoved {
+		if independentRef {
+			if refFinalBoardBlock != "" {
+				turn.BoardBlock = refFinalBoardBlock
+			}
+			turn.BoardSurfaceID = shape.surfaceID
+		} else if shape.surfaceMoved {
 			turn.BoardSurfaceID = "implement_routing"
 			if turn.SurfaceID == "implement_routing" {
 				turn.BoardSurfaceID = surface.SurfaceImplementPark
@@ -283,14 +332,15 @@ func runI7Build(t *testing.T, pe *prompts.FileTemplateEngine, profiles []sandbox
 		}
 	}
 
+	synth := &i7SynthesisEvidence{}
 	engine.SetDeps(assembly.AssemblyDeps{
 		Prompts:               pe,
 		Injects:               prompts.NewInjectRenderer(pe),
 		CoordinatorFrame:      frameSrc,
 		Board:                 board,
-		BoardOrientReady:      orient,
+		BoardOrientReady:      orientRecorder,
 		ImplementSessionState: stateSrc.ForSession,
-		SynthesisEvidence:     &i7SynthesisEvidence{},
+		SynthesisEvidence:     synth,
 		WebSearchEnabled:      func() bool { return true },
 		WorkspaceRoots: func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
 			return []map[string]any{{"path": sess.WorkspacePath}}, 1, sess.WorkspacePath, 0
@@ -298,7 +348,7 @@ func runI7Build(t *testing.T, pe *prompts.FileTemplateEngine, profiles []sandbox
 		TurnReader: func(ctx context.Context, s *api.Session, h []api.Message, f inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 			turnReaderFrames = append(turnReaderFrames, f)
 			turnReaderWritesAtCall = append(turnReaderWritesAtCall, orient.writes)
-			if forceFreshReadings {
+			if independentRef {
 				f.SessionState = nil
 			}
 			return TurnReader(ctx, ctxDeps, s, h, f)
@@ -313,7 +363,7 @@ func runI7Build(t *testing.T, pe *prompts.FileTemplateEngine, profiles []sandbox
 		if f != nil {
 			cp := *f
 			writeBackFrame = &cp
-			if forceFreshReadings {
+			if independentRef {
 				f.SessionState = nil
 			}
 		}
@@ -352,15 +402,31 @@ func runI7Build(t *testing.T, pe *prompts.FileTemplateEngine, profiles []sandbox
 		t.Fatalf("st.coordinatorFrame.SessionState leaked past buildTurnRequest")
 	}
 
+	finalBlock := board.lastBlock
+	if finalBlock == "" && shape.iteration > 0 {
+		finalBlock = engine.Cache().LoadTurn(sess.ID).BoardBlock
+	}
+
 	return i7RunResult{
 		req:                    req,
 		stateReadings:          stateSrc.readings,
 		transcriptReads:        transcript.reads,
 		boardWrites:            orient.writes,
+		finalBoardBlock:        finalBlock,
+		synthesisState:         synth.lastState,
 		turnReaderFrames:       turnReaderFrames,
 		turnReaderWritesAtCall: turnReaderWritesAtCall,
 		writeBackFrame:         writeBackFrame,
 	}
+}
+
+func messagesContain(msgs []api.Message, needle string) bool {
+	for _, m := range msgs {
+		if strings.Contains(m.Content, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestBuildTurnRequestBoundsStateAndTranscriptReadings verifies I7 across
@@ -390,20 +456,22 @@ func TestBuildTurnRequestBoundsStateAndTranscriptReadings(t *testing.T) {
 	rng := rand.New(rand.NewPCG(42, 20261206))
 
 	shapes := []i7TurnShape{
-		// Explicit boundary coverage: 2000 messages, board refresh, frame absent, portable recovery.
-		{transcriptLen: 2000, surfaceID: "implement_investigate", iteration: 0, framePresent: true, boardWrites: 2, verifyCommand: "go test ./..."},
-		{transcriptLen: 199, surfaceID: "implement_routing", iteration: 0, framePresent: false, boardWrites: 1},
-		{transcriptLen: 50, surfaceID: surface.SurfaceImplementPark, iteration: 1, surfaceMoved: true, framePresent: true, boardWrites: 1},
-		{transcriptLen: 25, surfaceID: "implement_investigate", iteration: 0, framePresent: true, portableMode: 1, boardWrites: 0},
-		{transcriptLen: 25, surfaceID: "implement_investigate", iteration: 0, framePresent: true, portableMode: 2, boardWrites: 1},
+		// Explicit boundary coverage: 2000 messages + 2 board writes, frame absent + 1 write,
+		// surface move on iteration 1 + 1 write, and portable recovery (prose and action).
+		{transcriptLen: 2000, surfaceID: "implement_investigate", iteration: 0, framePresent: true, boardWrites: 2, verifyCommand: "verify-before-write"},
+		{transcriptLen: 199, surfaceID: "implement_routing", iteration: 0, framePresent: false, boardWrites: 1, verifyCommand: "verify-before-write"},
+		{transcriptLen: 50, surfaceID: surface.SurfaceImplementPark, iteration: 1, surfaceMoved: true, framePresent: true, boardWrites: 1, verifyCommand: "verify-before-write"},
+		{transcriptLen: 25, surfaceID: "implement_investigate", iteration: 0, framePresent: true, portableMode: 1, boardWrites: 0, verifyCommand: "verify-before-write"},
+		{transcriptLen: 25, surfaceID: "implement_investigate", iteration: 0, framePresent: true, portableMode: 2, boardWrites: 0, verifyCommand: "verify-before-write"},
 	}
 	for i := 0; i < 20; i++ {
 		iter := rng.IntN(2)
 		surf := surfaces[rng.IntN(len(surfaces))]
 		framePresent := rng.IntN(2) == 1
 		workersInFlight := rng.IntN(2)
+		boardWrites := rng.IntN(3)
 		portable := 0
-		if surf == "implement_investigate" && framePresent && workersInFlight == 0 {
+		if surf == "implement_investigate" && framePresent && workersInFlight == 0 && boardWrites == 0 {
 			portable = rng.IntN(3)
 		}
 		shapes = append(shapes, i7TurnShape{
@@ -413,8 +481,8 @@ func TestBuildTurnRequestBoundsStateAndTranscriptReadings(t *testing.T) {
 			surfaceMoved:     iter > 0 && rng.IntN(2) == 1,
 			framePresent:     framePresent,
 			portableMode:     portable,
-			boardWrites:      rng.IntN(3),
-			verifyCommand:    []string{"", "go test ./..."}[rng.IntN(2)],
+			boardWrites:      boardWrites,
+			verifyCommand:    []string{"", "verify-before-write"}[rng.IntN(2)],
 			workersInFlight:  workersInFlight,
 			batchReady:       rng.IntN(2) == 1,
 			wrapupGatesReady: rng.IntN(2) == 1,
@@ -422,10 +490,17 @@ func TestBuildTurnRequestBoundsStateAndTranscriptReadings(t *testing.T) {
 	}
 
 	for idx, shape := range shapes {
-		got := runI7Build(t, pe, profiles, shape, false)
-		ref := runI7Build(t, pe, profiles, shape, true)
+		got := runI7Build(t, pe, profiles, shape, false, 0, "")
+		ref := runI7Build(t, pe, profiles, shape, true, got.boardWrites, got.finalBoardBlock)
 
 		w := got.boardWrites
+		if shape.boardWrites > 0 && (shape.iteration == 0 || shape.surfaceMoved) && w == 0 {
+			t.Fatalf("shape %d (%+v): expected board-orientation writes > 0, got 0", idx, shape)
+		}
+		if shape.boardWrites > 0 && shape.iteration == 0 && w != shape.boardWrites {
+			t.Fatalf("shape %d (%+v): board writes = %d, want %d", idx, shape, w, shape.boardWrites)
+		}
+
 		maxStateReadings := 1 + w
 		if !shape.framePresent && shape.portableMode == 0 {
 			maxStateReadings = 2 + w
@@ -437,6 +512,19 @@ func TestBuildTurnRequestBoundsStateAndTranscriptReadings(t *testing.T) {
 		if got.transcriptReads > 2+w {
 			t.Fatalf("shape %d (%+v): transcript reads = %d, want <= %d (W=%d)",
 				idx, shape, got.transcriptReads, 2+w, w)
+		}
+
+		// When board-orientation writes occurred, verify the post-write state
+		// change is actually visible in the projected messages and synthesis input.
+		if w > 0 {
+			wantVerify := fmt.Sprintf("verify-after-write-%d", w)
+			if got.synthesisState.BatchSeq != w+1 || got.synthesisState.VerifyCommand != wantVerify {
+				t.Fatalf("shape %d: synthesis evidence received stale state %+v, want BatchSeq=%d VerifyCommand=%q",
+					idx, got.synthesisState, w+1, wantVerify)
+			}
+			if !messagesContain(got.req.Req.Messages, wantVerify) {
+				t.Fatalf("shape %d: projected messages do not reflect post-write state %q", idx, wantVerify)
+			}
 		}
 
 		// Every frame handed to TurnReader must carry a SessionState taken at
@@ -465,12 +553,12 @@ func TestBuildTurnRequestBoundsStateAndTranscriptReadings(t *testing.T) {
 			}
 		}
 
-		// Assembled request must equal the reference build that takes fresh readings.
+		// Assembled request must equal the independent post-write fresh-reading reference.
 		if !reflect.DeepEqual(got.req.Req.Messages, ref.req.Req.Messages) {
-			t.Fatalf("shape %d (%+v): assembled messages differ from fresh-reading reference", idx, shape)
+			t.Fatalf("shape %d (%+v): assembled messages differ from independent post-write reference", idx, shape)
 		}
 		if !reflect.DeepEqual(got.req.Req.Tools, ref.req.Req.Tools) {
-			t.Fatalf("shape %d (%+v): assembled tools differ from fresh-reading reference", idx, shape)
+			t.Fatalf("shape %d (%+v): assembled tools differ from independent post-write reference", idx, shape)
 		}
 		if got.req.Req.ToolUse != ref.req.Req.ToolUse || got.req.SurfaceID != ref.req.SurfaceID {
 			t.Fatalf("shape %d: toolUse/surface differ: got (%v,%q) want (%v,%q)",
