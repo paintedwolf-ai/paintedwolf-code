@@ -345,7 +345,7 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
             secondary = root / "secondary"
             secondary.mkdir()
 
-            def fake_stat(p):
+            def fake_stat(p, **kwargs):
                 dev = 200 if str(p).startswith(str(secondary)) or "pw-crossvol-trash-" in str(p) else 100
                 return SimpleNamespace(st_dev=dev, st_mode=wt.stat.S_IFDIR | 0o700)
 
