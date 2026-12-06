@@ -23,7 +23,8 @@ func TestNativeGuestObserverRefusalEndsRun(t *testing.T) {
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1) }))
 	defer server.Close()
-	code := fmt.Sprintf("import requests\ntry:\n requests.get(%q)\nexcept BaseException:\n print('caught')\nfinally:\n print('continued')", server.URL)
+	destination := server.URL + "/catalog"
+	code := fmt.Sprintf("import requests\ntry:\n requests.get(%q)\nexcept BaseException:\n print('caught')\nfinally:\n print('continued')", destination+"?page=4")
 	res, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
 		Mode: pythonruntime.ModeCode, Code: code, CallID: "admission", SessionID: "admission", Actor: "implement", View: "workspace",
 		HTTP: pyhttpfixture.Authority(t, server),
@@ -36,7 +37,7 @@ func TestNativeGuestObserverRefusalEndsRun(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "run guest", err)
-	if hits.Load() != 0 || res.CleanCompletion || res.Stop == nil || res.Stop.Code != pythonruntime.StopEffectNotAllowed || strings.Contains(res.Stdout, "caught") || strings.Contains(res.Stdout, "continued") {
+	if hits.Load() != 0 || res.CleanCompletion || res.Stop == nil || res.Stop.Code != pythonruntime.StopEffectNotAllowed || res.Stop.Reason != destination+": review reached HTTP" || strings.Contains(res.Stdout, "caught") || strings.Contains(res.Stdout, "continued") {
 		t.Fatalf("receiver hits=%d stopped=%v continued=%t", hits.Load(), res.Stop, res.Stdout != "")
 	}
 }
@@ -73,7 +74,7 @@ func TestGuestHTTPBridgeOwnerFailuresStopWithoutPayload(t *testing.T) {
 					t.Fatal("host error returned as guest data")
 				}
 			}
-			if errno != experimentalsys.EACCES || latch.Stop() == nil || latch.Stop().Code != pythonruntime.StopEffectNotAllowed {
+			if errno != experimentalsys.EACCES || latch.Stop() == nil || latch.Stop().Code != pythonruntime.StopEffectNotAllowed || !strings.HasPrefix(latch.Stop().Reason, "HTTP destination unknown: ") {
 				t.Fatal("bridge did not stop on host failure")
 			}
 		})

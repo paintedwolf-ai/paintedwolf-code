@@ -25,6 +25,14 @@ type parameterMatcher struct {
 }
 
 func (r *expansionRun) patternOperation(value string, part commandsurface.ParameterPart, quoted bool) error {
+	if containsSecretReferenceToken(value) {
+		op := "replace"
+		switch part.Operator {
+		case "#", "##", "%", "%%":
+			op = "pattern"
+		}
+		return opaqueSecretError(part.Span, part.Name, op)
+	}
 	matcher, err := r.parameterPattern(value, part)
 	if err != nil {
 		return err

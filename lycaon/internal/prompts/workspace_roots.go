@@ -21,6 +21,7 @@ func WorkspaceRootRows(roots []projectroot.RootRef, activeRootID string) ([]map[
 	for _, r := range roots[:limit] {
 		row := map[string]any{
 			"label":      r.Label,
+			"variable":   r.Variable,
 			"path":       r.Path,
 			"is_primary": r.IsPrimary,
 			"is_active":  active.ID != "" && r.ID == active.ID,
@@ -61,22 +62,28 @@ func MergeWorkspaceRootsVars(vars map[string]any, roots []projectroot.RootRef, a
 
 // RootsChangedKickData builds the root-change notice context: one row per
 // added, removed, or renamed root in the change, then the root set the next
-// turn resolves against. Rows carry labels only: a host path move under an
-// unchanged ID and label is not announced, and no row ever names a host
-// path.
+// turn resolves against. Rows carry variables and labels only: a host path
+// move under an unchanged ID and label is not announced, and no row ever
+// names a host path.
 func RootsChangedKickData(change projectroot.RootChange, after []projectroot.RootRef, activeRootID string) map[string]any {
 	rows := make([]map[string]any, 0, len(change.Added)+len(change.Retired)+len(change.Renamed))
 	for _, r := range change.Added {
-		rows = append(rows, map[string]any{"kind": "added", "label": r.Label})
+		rows = append(rows, map[string]any{"kind": "added", "label": r.Label, "variable": r.Variable})
 	}
 	for _, r := range change.Retired {
 		if r.Reason != projectroot.RootDetached {
 			continue
 		}
-		rows = append(rows, map[string]any{"kind": "removed", "label": r.Root.Label})
+		rows = append(rows, map[string]any{"kind": "removed", "label": r.Root.Label, "variable": r.Root.Variable})
 	}
 	for _, r := range change.Renamed {
-		rows = append(rows, map[string]any{"kind": "renamed", "label": r.NewLabel, "old_label": r.OldLabel})
+		rows = append(rows, map[string]any{
+			"kind":         "renamed",
+			"label":        r.NewLabel,
+			"old_label":    r.OldLabel,
+			"variable":     r.NewVariable,
+			"old_variable": r.OldVariable,
+		})
 	}
 	omitted := 0
 	if len(rows) > pongoplain.MaxCollectionItems {
@@ -89,12 +96,17 @@ func RootsChangedKickData(change projectroot.RootChange, after []projectroot.Roo
 		"changes_omitted": omitted,
 		"generation":      change.Generation,
 		"primary_changed": change.Primary.ID != "",
-		"new_primary":     map[string]any{"label": change.Primary.Label},
+		"new_primary":     map[string]any{"label": change.Primary.Label, "variable": change.Primary.Variable},
 		"after_count":     len(after),
 	}
 	if active, err := projectroot.ActiveRoot(after, activeRootID); err == nil {
 		activeID = active.ID
-		data["active_root"] = map[string]any{"id": active.ID, "label": active.Label, "requires_exact_approval": confine.PathObservationRestricted(active.Path)}
+		data["active_root"] = map[string]any{
+			"id":                      active.ID,
+			"label":                   active.Label,
+			"variable":                active.Variable,
+			"requires_exact_approval": confine.PathObservationRestricted(active.Path),
+		}
 	}
 	afterRows := rootsKickRows(after, activeID)
 	data["after"] = afterRows
@@ -112,6 +124,7 @@ func rootsKickRows(roots []projectroot.RootRef, activeID string) []map[string]an
 		row := map[string]any{
 			"id":        r.ID,
 			"label":     r.Label,
+			"variable":  r.Variable,
 			"is_active": activeID != "" && r.ID == activeID,
 		}
 		if confine.PathObservationRestricted(r.Path) {

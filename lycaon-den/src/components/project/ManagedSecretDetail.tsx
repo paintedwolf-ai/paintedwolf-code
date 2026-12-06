@@ -32,6 +32,7 @@ type ManagedSecretDetailProps = {
   secretId: string;
   mode: DetailMode;
   copied: boolean;
+  variableCopied?: boolean;
   busy: boolean;
   revealBusy: boolean;
   revealedValue?: string;
@@ -41,6 +42,7 @@ type ManagedSecretDetailProps = {
   uses: SecretUses;
   form: JSX.Element;
   onCopyReference: () => void;
+  onCopyVariable?: () => void;
   onReveal: () => void;
   onHideReveal: () => void;
   /** Called with the bytes actually copied; absent means copy the whole value. */
@@ -82,6 +84,28 @@ export function ManagedSecretDetail(props: ManagedSecretDetailProps) {
           {secretStateLabel(secret())}
         </span>
       </header>
+
+      <Show when={secret().variable?.trim()} keyed>
+        {(variable) => (
+          <section class="den-secret-reference" data-testid="managed-secret-variable-section">
+            <div class="den-secret-reference__head">
+              <span class="den-settings-pref-label">{C.variableLabel}</span>
+              <Show when={props.onCopyVariable}>
+                <DenButton
+                  variant="secondary"
+                  compact
+                  data-testid="managed-secret-copy-variable"
+                  onClick={() => props.onCopyVariable?.()}
+                >
+                  {props.variableCopied ? C.copiedVariable : C.copyVariable}
+                </DenButton>
+              </Show>
+            </div>
+            <code class="den-managed-secret-reference" data-testid="managed-secret-variable">{variable}</code>
+            <p class="den-settings-hint">{C.variableHint}</p>
+          </section>
+        )}
+      </Show>
 
       <section class="den-secret-reference">
         <div class="den-secret-reference__head">

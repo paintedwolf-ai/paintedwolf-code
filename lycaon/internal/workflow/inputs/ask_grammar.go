@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
@@ -106,10 +107,20 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 			}
 			secret := *req.Secret
 			secret.Name = strings.TrimSpace(secret.Name)
+			secret.Variable = strings.TrimSpace(secret.Variable)
 			secret.Purpose = strings.TrimSpace(secret.Purpose)
 			secret.Scope = strings.TrimSpace(secret.Scope)
 			if secret.Scope == "" {
 				secret.Scope = "chat"
+			}
+			if secret.Variable != "" {
+				if reason, holder, ok := secretmatch.ValidateSecretVariable(secret.Variable); !ok {
+					data := map[string]any{"field": "secret.variable", "reason": reason}
+					if holder != "" {
+						data["secret_variable_holder"] = holder
+					}
+					return normalizedAskUser{}, askUserReject("SECRET_VARIABLE_INVALID", data)
+				}
 			}
 			if field := invalidSecretMetadataField(secret); field != "" {
 				return normalizedAskUser{}, askUserReject("ASK_USER_SECRET_METADATA_INVALID", map[string]any{"field": field})

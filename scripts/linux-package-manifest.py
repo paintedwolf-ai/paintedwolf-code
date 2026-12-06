@@ -40,6 +40,23 @@ BOOTSTRAP = PAYLOAD["setuid_bootstrap"]
 LAUNCH_CATALOG = "protected-launch.json"
 ARCHITECTURES = {"x86_64-unknown-linux-gnu": "x86_64", "aarch64-unknown-linux-gnu": "aarch64"}
 HEX_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+# Must match pkgmanifest.MaxManifestBytes (Go) and MANIFEST_LIMIT (Rust).
+MAX_MANIFEST_BYTES = 16 << 20
+
+
+def encode_manifest(manifest: dict) -> bytes:
+    raw = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise ValueError(f"manifest exceeds {MAX_MANIFEST_BYTES} bytes ({len(raw)} bytes)")
+    return raw
+
+
+def read_manifest_bytes(path: Path) -> bytes:
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_MANIFEST_BYTES + 1)
+    if len(raw) == 0 or len(raw) > MAX_MANIFEST_BYTES:
+        raise ValueError(f"manifest size {len(raw)} bytes is outside 1..{MAX_MANIFEST_BYTES}")
+    return raw
 
 
 def digest(path: Path) -> tuple[str, int]:
@@ -101,9 +118,10 @@ def generate(args: argparse.Namespace) -> int:
         "payload": collect_payload(sources, canonical_modes=True),
     }
     validate(manifest)
+    encoded = encode_manifest(manifest)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(f"linux-package-manifest: {len(executables)} executables recorded in {args.output}", file=sys.stderr)
+    args.output.write_bytes(encoded)
+    print(f"linux-package-manifest: {len(executables)} executables recorded in {args.output} ({len(encoded)} bytes)", file=sys.stderr)
     return 0
 
 
@@ -139,7 +157,8 @@ def validate(manifest: dict) -> None:
 def verify_tree(args: argparse.Namespace) -> int:
     tree: Path = args.tree.resolve()
     manifest_path = tree / INSTALL_ROOT.lstrip("/") / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    raw = read_manifest_bytes(manifest_path)
+    manifest = json.loads(raw.decode("utf-8"))
     validate(manifest)
     if args.version is not None and manifest["version"] != args.version:
         raise ValueError(f"manifest version {manifest['version']} does not equal {args.version}")
@@ -177,7 +196,7 @@ def seal_tree(args: argparse.Namespace) -> int:
     """
     tree: Path = args.tree.resolve()
     manifest_path = tree / INSTALL_ROOT.lstrip("/") / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = json.loads(read_manifest_bytes(manifest_path).decode("utf-8"))
     validate(manifest)
     rows = []
     for base in (tree / INSTALL_ROOT.lstrip("/"), tree / "usr" / "bin", (tree / BOOTSTRAP["path"].lstrip("/")).parent):
@@ -190,12 +209,13 @@ def seal_tree(args: argparse.Namespace) -> int:
     manifest["executables"] = sorted(rows, key=lambda row: row["path"])
     manifest["payload"] = payload_tree(tree / INSTALL_ROOT.lstrip("/"))
     validate(manifest)
+    encoded = encode_manifest(manifest)
     # The staged file may be a hard link to the build output; replace it rather than writing through.
     sealed = manifest_path.with_suffix(".json.sealed")
-    sealed.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    sealed.write_bytes(encoded)
     sealed.chmod(0o644)
     sealed.replace(manifest_path)
-    print(f"linux-package-manifest: sealed {len(manifest['executables'])} executables in {manifest_path}", file=sys.stderr)
+    print(f"linux-package-manifest: sealed {len(manifest['executables'])} executables in {manifest_path} ({len(encoded)} bytes)", file=sys.stderr)
     return 0
 
 

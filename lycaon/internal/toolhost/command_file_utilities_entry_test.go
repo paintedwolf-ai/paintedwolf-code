@@ -149,16 +149,16 @@ func TestCommandDuSummarizesAFolder(t *testing.T) {
 	}
 }
 
-// TestCommandDfReportsScratchInodes: df -i @scratch reports the scratch
+// TestCommandDfReportsScratchInodes: df -i "$scratch" reports the scratch
 // volume's inode totals.
 func TestCommandDfReportsScratchInodes(t *testing.T) {
 	env := newPipeSemanticsEnv(t)
-	out, err := env.Call(t, t.Context(), `df -i @scratch`)
+	out, err := env.Call(t, t.Context(), `df -i "$scratch"`)
 	testutil.FailErr(t, "df", err)
 	result := decodePipeOutcome(t, out)
 	lines := strings.Split(strings.TrimSuffix(result.Stdout, "\n"), "\n")
 	if result.Refusal != nil || result.Status != 0 || len(lines) != 2 || strings.Join(strings.Fields(lines[0]), " ") != "Filesystem Inodes IUsed IFree IUse% Mounted on" {
-		t.Fatalf("df -i @scratch %+v", result)
+		t.Fatalf("df -i \"$scratch\" %+v", result)
 	}
 	fields := strings.Fields(lines[1])
 	if len(fields) < 6 {

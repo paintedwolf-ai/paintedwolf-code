@@ -104,6 +104,11 @@ def optional_files(root: Path, family: str) -> dict[str, Path]:
     overrides = linux / "deb" / "lintian-overrides"
     if family == "deb" and overrides.is_file():
         files[f"/usr/share/lintian/overrides/{PACKAGE_NAME}"] = overrides
+    font_notices = linux / "deb" / "reportlab-fonts-copyright"
+    if family == "deb" and font_notices.is_file():
+        doc = f"/usr/share/doc/{PACKAGE_NAME}"
+        files[f"{doc}/reportlab-fonts-copyright"] = font_notices
+        files[f"{doc}/Apache-2.0.txt"] = root / "LICENSE"
     return files
 
 

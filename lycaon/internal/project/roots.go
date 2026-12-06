@@ -148,6 +148,7 @@ func rootRefFrom(r Root) projectroot.RootRef {
 	return projectroot.RootRef{
 		ID:        r.ID,
 		Label:     r.Label,
+		Variable:  r.Variable,
 		Path:      r.Path,
 		IsPrimary: r.IsPrimary,
 		Outside:   r.Kind == RootKindOutside,

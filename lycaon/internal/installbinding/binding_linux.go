@@ -18,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pkgmanifest"
 )
 
-const maxManifestBytes = 4 << 20
+const maxManifestBytes = pkgmanifest.MaxManifestBytes
 
 // Binding is the captured identity of the running installation.
 type Binding struct {

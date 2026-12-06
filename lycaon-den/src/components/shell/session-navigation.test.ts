@@ -6,13 +6,17 @@ import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import type { SessionSummary } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
-const seams = vi.hoisted(() => ({ update: vi.fn(), hydrate: vi.fn(), report: vi.fn(), retire: vi.fn() }));
+const seams = vi.hoisted(() => ({ update: vi.fn(), hydrate: vi.fn(), create: vi.fn(), report: vi.fn(), retire: vi.fn() }));
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => ({ updateSession: seams.update }),
   getEntityRetire: () => ({ session: seams.retire }), noticeReporterFor: () => ({ reportError: seams.report }),
   projectEventsAreSubscribed: () => true, subscribeProjectEvents: vi.fn(), waitForProjectEvents: vi.fn(async () => true) }));
-vi.mock("../../chat/session/session-lifecycle.ts", async (original) => ({ ...(await original<typeof import("../../chat/session/session-lifecycle.ts")>()), resumeChatSession: seams.hydrate }));
+vi.mock("../../chat/session/session-lifecycle.ts", async (original) => ({
+  ...(await original<typeof import("../../chat/session/session-lifecycle.ts")>()),
+  resumeChatSession: seams.hydrate,
+  createSessionForProject: seams.create,
+}));
 
-function mountNavigation() {
+function mountNavigation(navView: "projects" | "settings" = "projects") {
   const shell = createShellStore("connected"); const appStore = createAppStore();
   shell.commitStageScope({ projectId: "project", sessionId: "session" });
   appStore.actions.setCurrentSession({ id: "session", project_id: "project", status: "idle", title: "Original" } as never);
@@ -21,7 +25,7 @@ function mountNavigation() {
   const [rows, setRows] = createSignal<SessionSummary[]>([]);
   const projectSessions = {
     state: { projectId: "project", get rows() { return rows(); }, sort: "recent" },
-    setProject: vi.fn(), setSort: vi.fn(), refresh: vi.fn(async () => undefined),
+    setProject: vi.fn(), setSort: vi.fn(), insertRow: vi.fn(), refresh: vi.fn(async () => undefined),
   };
   const calls = { showProjects: vi.fn(), closeSearch: vi.fn(), closeCrossbar: vi.fn(), closeLauncher: vi.fn(),
     revealConversation: vi.fn(async () => true), focusComposer: vi.fn() };
@@ -30,7 +34,7 @@ function mountNavigation() {
     return createSessionNavigation({ shell, appStore, recents: recents as never, projectSessions: projectSessions as never,
       projects: { state: { projects: [] }, byId: () => ({ roots: [] }) } as never,
       activeChat: () => shell.state.foreground ? { projectId: shell.state.foreground.projectId, sessionId: shell.state.foreground.sessionId } : null,
-      nav: () => "projects", conversationInLayout: () => false, ...calls });
+      nav: () => navView, conversationInLayout: () => false, ...calls });
   });
   flush();
   return { shell, appStore, recents, projectSessions, setRows, calls, navigation };
@@ -82,6 +86,46 @@ describe("shell session navigation", () => {
     navigation.abandonWorkspaceOpening(token + 1); expect(shell.state.opening?.token).toBe(token);
     navigation.abandonWorkspaceOpening(token); expect(shell.state.opening).toBeNull();
     expect(calls.showProjects).toHaveBeenCalled();
+  });
+
+  it("reuses an empty session when New chat leaves Settings", async () => {
+    const { navigation, shell, calls } = mountNavigation("settings");
+    await navigation.startNewChat("project");
+    expect(calls.showProjects).toHaveBeenCalledOnce();
+    expect(calls.focusComposer).toHaveBeenCalledOnce();
+    expect(seams.create).not.toHaveBeenCalled();
+    expect(shell.state.foreground?.sessionId).toBe("session");
+  });
+
+  it("does not reuse a loading, mismatched, or populated session on New chat", async () => {
+    seams.create.mockImplementation(async (_client, projectId: string) => ({
+      id: `fresh-${seams.create.mock.calls.length}`,
+      project_id: projectId,
+      status: "idle",
+    }));
+
+    // Loading / switching: messages are cleared while chatHydrationLock is held.
+    const loading = mountNavigation();
+    loading.appStore.actions.clearChatForSessionSwitch("session");
+    await loading.navigation.startNewChat("project");
+    expect(seams.create).toHaveBeenCalledTimes(1);
+    expect(loading.shell.state.foreground?.sessionId).toBe("fresh-1");
+
+    // Mismatched transcriptSessionId: empty messages belong to another session.
+    const mismatched = mountNavigation();
+    mismatched.appStore.actions.installTranscriptBaseline("other-session", [], 0);
+    await mismatched.navigation.startNewChat("project");
+    expect(seams.create).toHaveBeenCalledTimes(2);
+    expect(mismatched.shell.state.foreground?.sessionId).toBe("fresh-2");
+
+    // Populated session: existing user message prevents reuse.
+    const populated = mountNavigation();
+    populated.appStore.actions.installTranscriptBaseline("session", [
+      { id: "m1", role: "user", content: "hello", seq: 1, ord: 1 } as never,
+    ], 1);
+    await populated.navigation.startNewChat("project");
+    expect(seams.create).toHaveBeenCalledTimes(3);
+    expect(populated.shell.state.foreground?.sessionId).toBe("fresh-3");
   });
 
   it("archiving the last chat in a project clears currentSession and removes it from the sidebar", async () => {

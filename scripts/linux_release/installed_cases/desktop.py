@@ -9,7 +9,24 @@ from .. import installed_evidence as evidence
 
 from . import desktop_a11y
 from .app import InstalledApp
+from .desktop_ops import OPS_CASES, execute_ops_case
+from .desktop_clipboard import execute_text_and_image_clipboard
+from .desktop_flatpak import execute_flatpak_file_forwarding
+from .desktop_menu_notifications import MENU_AND_NOTIFICATION_CASES, execute_menu_or_notification_case
+from .desktop_primary_selection import execute_primary_selection
+from .desktop_networking import NETWORKING_CASES, execute_networking_case
+from .desktop_kconfig_proxy import execute_inherited_and_immutable_kconfig
+from .desktop_low_disk import execute_low_and_full_disk
+from .desktop_git_lfs_signing import execute_git_lfs_and_signing
+from .desktop_git_transport import GIT_TRANSPORT_CASES, execute_git_transport_case
+from .desktop_notifications_extended import EXTENDED_NOTIFICATION_CASES, execute_extended_notification_case
+from .desktop_clipboard_lifetime import CLIPBOARD_LIFETIME_CASES, execute_clipboard_lifetime_case
+from .desktop_portal_files import PORTAL_FILE_CASES, execute_portal_file_case
+from .desktop_pointer_dnd import execute_pointer_and_drag_drop
+from .desktop_reflink_storage import execute_ext4_and_reflink_storage
+from .desktop_ime_dead_keys import IME_DEAD_KEY_CASES, execute_ime_dead_keys_case
 from .desktop_ui import interactive_window
+from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
 from .records import CaseUnavailable, retain
 
 
@@ -102,9 +119,49 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     inputs = binding.get("case_inputs", {}).get("desktop", {})
     if inputs not in ({}, {"format_version": 1}):
         raise ValueError("desktop driver does not accept arbitrary fixture or command inputs")
+    if (capability, case) in OPS_CASES:
+        return execute_ops_case(binding, capability, case, root)
     if capability == "accessibility":
         return desktop_a11y.execute(binding, capability, case, root)
+    if (capability, case) == ("clipboard", "text-and-image-clipboard"):
+        return execute_text_and_image_clipboard(binding, root)
+    if (capability, case) in {("external-files", "unicode-and-uri-paths"), ("recovery", "credential-preservation")}:
+        from . import desktop_unicode_recovery
+        return desktop_unicode_recovery.execute(binding, capability, case, root)
+    if (capability, case) == ("external-files", "flatpak-file-forwarding"):
+        return execute_flatpak_file_forwarding(binding, root)
+    if (capability, case) in PURE_WAYLAND_CASES:
+        return execute_pure_wayland_case(binding, capability, case, root)
+    if (capability, case) in MENU_AND_NOTIFICATION_CASES:
+        return execute_menu_or_notification_case(binding, capability, case, root)
+    if (capability, case) == ("clipboard", "primary-selection"):
+        return execute_primary_selection(binding, root)
+    if (capability, case) in NETWORKING_CASES:
+        return execute_networking_case(binding, capability, case, root)
+    if (capability, case) == ("networking", "inherited-and-immutable-kconfig"):
+        return execute_inherited_and_immutable_kconfig(binding, root)
+    if (capability, case) == ("recovery", "low-and-full-disk"):
+        return execute_low_and_full_disk(binding, root)
+    if (capability, case) == ("git", "lfs-and-signing"):
+        return execute_git_lfs_and_signing(binding, root)
+    if (capability, case) in GIT_TRANSPORT_CASES:
+        return execute_git_transport_case(binding, capability, case, root)
+    if (capability, case) in EXTENDED_NOTIFICATION_CASES:
+        return execute_extended_notification_case(binding, capability, case, root)
+    if (capability, case) in CLIPBOARD_LIFETIME_CASES:
+        return execute_clipboard_lifetime_case(binding, capability, case, root)
+    if (capability, case) in PORTAL_FILE_CASES:
+        return execute_portal_file_case(binding, capability, case, root)
+    if (capability, case) == ("input", "pointer-and-drag-drop"):
+        return execute_pointer_and_drag_drop(binding, root)
+    if (capability, case) == ("recovery", "ext4-and-reflink-storage"):
+        return execute_ext4_and_reflink_storage(binding, root)
+    if (capability, case) in IME_DEAD_KEY_CASES:
+        return execute_ime_dead_keys_case(binding, capability, case, root)
     if (capability, case) != ("installation", "clean-install-and-launch"):
+        from . import desktop_git_recovery
+        if (capability, case) in desktop_git_recovery.CASES:
+            return desktop_git_recovery.execute(binding, capability, case, root)
         return retain(binding, capability, case, root, "unverified",
                       {"reason": "native-desktop-interaction-driver-required"})
     transaction = installation_transaction(binding, root)

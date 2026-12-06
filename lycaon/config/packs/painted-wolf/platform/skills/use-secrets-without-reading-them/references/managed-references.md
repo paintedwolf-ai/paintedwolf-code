@@ -2,10 +2,26 @@
 
 ## Where references resolve
 
-The host resolves references in execution copies for outbound process and network tools ({% if profile_has_command %}`command`, {% endif %}{% if profile_has_verify %}`verify`, {% endif %}{% if profile_has_terminal_open %}`terminal_open`, {% endif %}{% if profile_has_terminal_send %}`terminal_send`, {% endif %}MCP tools), and{% if profile_command_mutation %} in the value arguments of `edit` (`--old-string`, `--new-string`), `replace-lines` (`--content`) and `jq-edit` (`--arg`) when configuring files{% else %} in the value arguments of file-edit tools when configuring files{% endif %}. Here-documents, `printf`, and paths stay literal and are refused. The canonical call, transcript, approval action, and invocation receipt retain the reference. For file writes, the host writes the value when the file is saved; your approval posture decides whether you're asked first. Once written, the host tracks and highlights the secret span, and reads of the file project dynamic references. Use project scope for durable project files.
+The host resolves references (and bound secret variables expanded whole) in execution copies for outbound process and network tools ({% if profile_has_command %}`command`, {% endif %}{% if profile_has_verify %}`verify`, {% endif %}{% if profile_has_terminal_open %}`terminal_open`, {% endif %}{% if profile_has_terminal_send %}`terminal_send`, {% endif %}MCP tools), and{% if profile_command_mutation %} in the value arguments of `edit` (`--old-string`, `--new-string`), `replace-lines` (`--content`) and `jq-edit` (`--arg`) when configuring files{% else %} in the value arguments of file-edit tools when configuring files{% endif %}.{% if runner_secret_variable_tools %} Secret variables are bound unexported at the start of {% for tool in runner_secret_variable_tools %}{% if not forloop.First %} and {% endif %}`{{ tool }}`{% endfor %} programs (which have no `env` field; `env` and child shells do not see them unless exported or prefixed).{% endif %}{% if profile_has_terminal_open %} In `terminal_open`, the command argument is argv (not a shell) so `$NAME` does not expand; pass the returned reference in `env` instead — e.g. `{"command": "python3 server.py 8080", "env": {"ADMIN_PASSWORD": "{% verbatim %}{{paintedwolf-secret:…}}{% endverbatim %}"}}` (adding `secret_use: {"services": ["http://127.0.0.1:8080"]}` when declaring process-to-service handoff).{% endif %} Here-documents, `printf`, redirects, and paths stay literal and are refused. The canonical call, transcript, approval action, and invocation receipt retain only the variable name or reference. For file writes, the host writes the value when the file is saved; your approval posture decides whether you're asked first. Once written, the host tracks and highlights the secret span, and reads of the file project dynamic references. Use project scope for durable project files.
 
 A reference can also appear where the host found a managed value in a read or other tool output. The source still holds the real value: pass the reference unchanged when writing to configuration files or executing processes.{% if runner_secret_use_tools %}
 
 ## Repeated service use
 
-When {% for tool in runner_secret_use_tools %}{% if not forloop.First %}{% if forloop.Last %} or {% else %}, {% endif %}{% endif %}`{{ tool }}`{% endfor %} sets up an authenticated service, include `secret_use: {"services": ["http://127.0.0.1:8080"]}` with the actual intended origins. Each origin contains only scheme, host, and port. Keep the managed reference in the consumer arguments and request the setup's normal capabilities. The host can review process access, protected-value use, and the named local service connections together.{% if profile_command_network_egress %} Later native `curl` requests in `command` use that reference and origin.{% endif %} This is explicit permission, not evidence that a daemon or process cannot retain or forward the value. A changed value or recipient may require review again.{% endif %}
+When {% for tool in runner_secret_use_tools %}{% if not forloop.First %}{% if forloop.Last %} or {% else %}, {% endif %}{% endif %}`{{ tool }}`{% endfor %} launches an external process that sends secrets to a service, include `secret_use: {"services": ["http://127.0.0.1:8080"]}` with the actual intended HTTP origins only (scheme, host, and optional port — never a secret reference, path, or credentials). Keep the secret variable or reference in the consumer arguments.{% if profile_command_network_egress %} Native `curl` records its recipient from the request URL and needs no `secret_use` declaration.{% endif %} This is explicit permission, not evidence that a daemon or process cannot retain or forward the value. A changed value or recipient may require review again.{% endif %}{% if python_resolves_secrets %}
+
+## Portable Python
+
+Read the reference from `os.environ` and use it in `requests`. The host delivers the value to the approved recipient.
+
+```python
+import os
+import requests
+
+ref = os.environ["NAME"]
+requests.get(url, auth=("admin", ref))
+requests.get(url, headers={"Authorization": "Bearer " + ref})
+requests.post(url, json={"token": ref})
+```
+
+A literal `{% verbatim %}{{paintedwolf-secret:…}}{% endverbatim %}` reference can replace `os.environ["NAME"]` in the same calls. Only the host's `requests` bridge resolves a reference. In Python, `len(ref)` counts its characters and `print(ref)` prints the reference. Never print the variable to check it. A printed or written reference gets an advisory.{% endif %}

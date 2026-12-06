@@ -155,6 +155,7 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 				URL: in.URL, ProjectDir: in.ProjectDir, Path: in.Path,
 				Width: width, Height: height, Wait: in.Wait, Routes: in.Routes,
 				CaptureScope: captureScope(tctx),
+				Loopback:     loopbackPolicy(tctx),
 			})
 			if err != nil {
 				return "", mapBrowserReject(err)
@@ -207,6 +208,7 @@ func reopenHeld(ctx context.Context, pages *pagesession.Registry, tctx tools.Too
 	if err != nil || entry == nil || entry.Held == nil {
 		return nil, nil //nolint:nilerr // A page that stopped running is replaced by a fresh one.
 	}
+	entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
 	if err := entry.Held.Reload(ctx, width, height, in.Wait, in.Routes); err != nil {
 		return nil, mapBrowserReject(err)
 	}

@@ -137,7 +137,14 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	if cwd == "" {
 		cwd = "."
 	}
-	bound, err := p.Bind(ctx, cwd, false)
+	bindCwd := cwd
+	if expanded, matched, expandErr := projectroot.ExpandVariableAddress(tc.Source.Roots, bindCwd); matched {
+		if expandErr != nil {
+			return nil, callCwdReject(ctx, "CWD_OUT_OF_SCOPE", cwd, expandErr)
+		}
+		bindCwd = expanded
+	}
+	bound, err := p.bind(ctx, bindCwd, false, nil, false)
 	if err != nil {
 		return nil, callCwdReject(ctx, "CWD_OUT_OF_SCOPE", cwd, err)
 	}
@@ -181,13 +188,17 @@ func (p *ProgramPaths) adoptDirectories(from *ProgramPaths) {
 // ToolContext returns the path authority bound to this program frame.
 func (p *ProgramPaths) ToolContext() tools.ToolContext { return p.context }
 
+// FolderVariables returns the unexported shell variables seeded for this
+// program frame and its forks.
+func (p *ProgramPaths) FolderVariables() map[string]string { return FolderVariables(p.context) }
+
 // Bind resolves one exact native operand. A write binding checks mutation scope
 // but does not record a mutation before a complete operation actually runs.
 func (p *ProgramPaths) Bind(ctx context.Context, operand string, write bool) (BoundPath, error) {
-	return p.bind(ctx, operand, write, nil)
+	return p.bind(ctx, operand, write, nil, true)
 }
 
-func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, observeEntry func(addressed, modelPath string)) (BoundPath, error) {
+func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, observeEntry func(addressed, modelPath string), inCommand bool) (BoundPath, error) {
 	if err := ctx.Err(); err != nil {
 		return BoundPath{}, err
 	}
@@ -229,6 +240,9 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 		resolved, err = ResolveRead(ctx, nil, p.context, modelPath)
 	}
 	if err != nil {
+		if inCommand {
+			err = markCommandAddressReject(err)
+		}
 		return BoundPath{}, err
 	}
 	return p.bindResolved(ctx, resolved, addressed, write)
@@ -269,7 +283,9 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
-	bound.attached = func() error { return currentRootReject(p.context, resolved.Root, resolved.Abs) }
+	bound.attached = func() error {
+		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
+	}
 	bound.admitRead = func(actual string) error {
 		if err := ctx.Err(); err != nil {
 			return err

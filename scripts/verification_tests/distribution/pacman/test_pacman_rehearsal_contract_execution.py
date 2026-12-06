@@ -222,7 +222,9 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             stack.enter_context(patch.object(pacman_rehearsal, "public_bytes"))
             stack.enter_context(patch.object(pacman_rehearsal, "tamper_fixture_object", side_effect=lambda *_a: state.__setitem__("tampered", True)))
             stack.enter_context(patch.object(pacman_rehearsal, "delete_fixture_object", side_effect=lambda *_a: state.__setitem__("tampered", False)))
+            cleaned = stack.enter_context(patch.object(pacman_rehearsal, "cleanup_rehearsal_prefix", return_value=0))
             result = pacman_rehearsal.rehearse(self.work / "run", "https://r2.example.invalid")
+        cleaned.assert_called_once_with(result["storage_prefix"])
         self.assertTrue(result["isolated_r2_published"])
         receipt_out = self.work / "rehearsal-receipt.json"
         with patch.object(sys, "argv", ["pacman_rehearsal", "r2", "--receipt", str(receipt_out)]), \

@@ -58,7 +58,7 @@ func projectNonzeroExecution(programID string, child invocation.ExecutionProject
 			return ProgramExecutionOutcome{}, err
 		}
 		observed.Outputs = append(observed.Outputs, ProgramExecutionOutput{
-			Stream: output.Stream, Ref: output.Ref, OutputPath: "@output/" + path, SizeBytes: output.SizeBytes, Complete: output.Complete,
+			Stream: output.Stream, Ref: output.Ref, OutputPath: "$output/" + path, SizeBytes: output.SizeBytes, Complete: output.Complete,
 		})
 	}
 	return observed, nil

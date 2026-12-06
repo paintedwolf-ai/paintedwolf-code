@@ -54,15 +54,24 @@ export const MODELS_SETTINGS_COPY = {
   ambientCredentialsActive: "Ambient credentials detected.",
   ambientCredentialsMissing: "Ambient credentials not detected yet.",
   /** When the provider last accepted the saved credentials (ProviderMeta.credential_verified_at). */
-  observedCredentialsAccepted: (checkedAt?: string) => {
-    const d = checkedAt ? new Date(checkedAt) : null;
-    return d && !Number.isNaN(d.getTime())
-      ? `Credentials verified ${d.toLocaleString(undefined, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        })}`
-      : "Credentials verified";
-  },
+  observedCredentialsAccepted: (checkedAt?: string) =>
+    formatObservedStatus("Credentials verified", checkedAt),
+  /** When a keyless provider last passed a connection test. */
+  observedConnectionVerified: (checkedAt?: string) =>
+    formatObservedStatus("Connection verified", checkedAt),
+  /** Explicit connection test outcomes when the last test did not pass. */
+  observedCredentialRejected: (checkedAt?: string) =>
+    formatObservedStatus("Last test failed: API key rejected", checkedAt),
+  observedTestRateLimited: (checkedAt?: string) =>
+    formatObservedStatus("Last test rate-limited", checkedAt),
+  observedTestServerError: (checkedAt?: string) =>
+    formatObservedStatus("Last test failed: server error", checkedAt),
+  observedTestUnreachable: (checkedAt?: string) =>
+    formatObservedStatus("Last test unreachable", checkedAt),
+  observedTestFailed: (checkedAt?: string) =>
+    formatObservedStatus("Last test failed", checkedAt),
+  /** Shown when a configured provider has no verified connection test since startup or last edit. */
+  observedConnectionNotTested: "Connection not tested",
   saveApiKey: "Save key",
   clearApiKey: "Clear key",
   /** Device-scope decision to send detected credentials to one provider without a card. */
@@ -139,6 +148,7 @@ export const MODELS_SETTINGS_COPY = {
   discoveryEmpty: "No live models",
   /** Provider list and card badges — each states something the host established. */
   statusReady: "Ready",
+  statusKeyRejected: "Key rejected",
   statusNeedsSetup: "Needs setup",
   statusNeedsApiKey: "Needs API key",
   statusCannotReach: "Can't reach",
@@ -190,6 +200,16 @@ export const MODELS_SETTINGS_COPY = {
   providerGroupCustom: "Custom",
   providerRequireApiKey: "Requires an API key",
 } as const;
+
+function formatObservedStatus(label: string, checkedAt?: string): string {
+  const d = checkedAt ? new Date(checkedAt) : null;
+  return d && !Number.isNaN(d.getTime())
+    ? `${label} ${d.toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })}`
+    : label;
+}
 
 function formatQuotaNumber(n: number): string {
   if (n >= 10_000) {

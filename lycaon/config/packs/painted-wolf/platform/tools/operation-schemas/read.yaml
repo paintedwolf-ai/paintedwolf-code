@@ -1,10 +1,10 @@
-description: "Paths accept @scratch/<path> for this chat or worker’s private working files. Read a file and return its content or structure in JSON; unscoped large files return a structure digest. For literal content, set mode / offset / limit / ranges / symbol."
+description: "Paths accept $scratch/<path> for this chat or worker’s private working files. Read a file and return its content or structure in JSON; unscoped large files return a structure digest. For literal content, set mode / offset / limit / ranges / symbol."
 schema:
   type: object
   properties:
     path:
       type: string
-      description: Path relative to the session folder, `@label/path` for any attached folder, `@scratch/path` or `@output/path` for session scratch/output, or absolute; list_dir for directories. Attached roots and default temp/cache/tool data locations are permitted; other paths need approval. Protected paths stay blocked.
+      description: Path relative to the session folder, `$name/path` for any attached folder, `$scratch/path` or `$output/path` for session scratch/output, or absolute; list_dir for directories. Attached roots and default temp/cache/tool data locations are permitted; other paths need approval. Protected paths stay blocked.
     mode:
       type: string
       enum: [content, outline]

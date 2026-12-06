@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolreach"
-
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -15,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/workerprogress"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -104,6 +103,7 @@ type turnCloseoutState struct {
 	blockedStreakCodes        map[string]struct{}
 	blockedTool               string
 	blockedCode               string
+	repeatedInvalidRecovery   repeatedInvalidRecoveryTracker
 	// toollessResponses counts a worker's consecutive responses without a tool call.
 	toollessResponses int
 	// closeoutCauseText is the clause the final-turn nudge opened with.
@@ -322,8 +322,13 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 		batchProgress := batchResult.progress
 		if batchProgress.Advanced {
 			st.clearBlockedStreak()
+			st.repeatedInvalidRecovery.reset()
 			st.noteBatchLifecycle(judgeBatch(l.Context.Deps.Tools, st.history, assistantMsg.ID))
 		} else if batchProgress.Blocked {
+			if repeatErr := st.repeatedInvalidRecovery.observeBatch(st.history, assistantMsg.ID, st.turnID, completion.ToolArgsDiagnostics); repeatErr != nil {
+				_ = l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID)
+				return out, repeatErr
+			}
 			code, tool := batchRejectCode(st.history, assistantMsg.ID)
 			if !schemaRejectExemptFromBlockedLoop(code) && st.noteBlockedBatch(code, tool) {
 				out.breakLoop = true

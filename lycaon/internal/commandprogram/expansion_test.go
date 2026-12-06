@@ -68,6 +68,19 @@ func TestExpandFieldsQuotingSplittingAndParameters(t *testing.T) {
 	}
 }
 
+func TestCustomIFSOnlySplitsUnquotedExpansion(t *testing.T) {
+	memory := testMemory(t)
+	scope := testScope(t, memory, []string{"PARTS=a:b-c", "SECRET=" + secretToken})
+	testutil.FailErr(t, "set invocation IFS", scope.Assign(t.Context(), "IFS", ":-"))
+	expander, _ := fixtureExpander(t, commandsurface.OSGlobFiles{Dir: t.TempDir()}, memory)
+	words := parsedWords(t, `: admin:$SECRET plain:literal $PARTS ${UNSET:-d:e-f}`)[1:]
+	got := fieldValues(t, expander, scope, words)
+	want := []string{"admin:" + secretToken, "plain:literal", "a", "b", "c", "d", "e", "f"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("fields = %q, want %q", got, want)
+	}
+}
+
 func TestTildeWithoutHomeStaysLiteral(t *testing.T) {
 	memory := testMemory(t)
 	expander, _ := fixtureExpander(t, commandsurface.OSGlobFiles{Dir: t.TempDir()}, memory)

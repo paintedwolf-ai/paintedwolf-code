@@ -108,6 +108,7 @@ export function ActionCard(props: Props) {
       projectId={props.projectId}
       client={props.client}
       name={props.action.label}
+      rowTarget={action().row_target}
       outcome={props.liveOutcome || outcome()}
       status={status()}
       testId="action-card"

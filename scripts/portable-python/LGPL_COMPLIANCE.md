@@ -44,8 +44,8 @@ Under LGPL-3.0 Sections 4(d) and 4(e), a recipient may modify `fpdf2` or `pygal`
    in `/tmp/custom-cache/packages/` under that filename, or set `source_url` to the URL of the rebuilt wheel.
 
 ### Step 2: Rebuild the Deterministic Checked-Hash `.pyc` Image
-Run `build-image.py` with the cumulative WASI archive `python-3.12.0-wasi-cumulative.tar.gz` from the
-[pinned v0.5.0 engine release](https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/tag/pw-cpython-wasi-engine-v0.5.0).
+Run `build-image.py` with the cumulative WASI archive `python-3.12.0-wasi-v0.6.0.tar.gz` from the
+[pinned v0.6.0 engine release](https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/tag/pw-cpython-wasi-engine-v0.6.0).
 The builder downloads and verifies the archive using `lock.json`.
 
 ```bash
@@ -67,7 +67,7 @@ The stock Painted Wolf binary verifies the staged image against the exact digest
 To run your modified LGPL library in your own product build:
 1. Update `image_id`, `archive_sha256`, `archive_bytes`, `manifest_sha256`, `packages_tree_sha256`, `pyc_count`, and
    `pyc_tree_sha256` under `portable_python_image` in `lycaon/config/runtime/portable-python/bundled-manifest.yaml`.
-   Keep the interpreter and engine pins for the v0.5.0 pair.
+   Keep the interpreter and engine pins for the v0.6.0 pair.
 2. Stage the paired engine and rebuilt image:
    ```bash
    scripts/portable-python/stage-bundled.sh \

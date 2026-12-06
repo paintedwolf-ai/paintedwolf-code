@@ -48,6 +48,25 @@ func startsSegment(runes []rune, idx int) bool {
 }
 
 // credentialSlot checks exclusions before explicit keys and trailing credential terms.
+// IsCredentialEnvKey reports whether key is a catalogued credential environment slot.
+func (i *Inspector) IsCredentialEnvKey(key string) bool {
+	if i == nil {
+		return false
+	}
+	_, ok := i.credentialSlot(key, i.envKeys)
+	return ok
+}
+
+// IsCredentialFlag reports whether name (without leading "--") is a catalogued
+// credential CLI flag slot.
+func (i *Inspector) IsCredentialFlag(name string) bool {
+	if i == nil {
+		return false
+	}
+	_, ok := i.credentialSlot(name, i.flags)
+	return ok
+}
+
 func (i *Inspector) credentialSlot(key string, enumerated map[string]string) (string, bool) {
 	if key == "" || i.excludedKeys[strings.Join(splitKeySegments(key), "_")] {
 		return "", false

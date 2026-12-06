@@ -17,6 +17,8 @@ ENVIRONMENT = {"endpoint_url": "RELEASE_TEST_R2_ENDPOINT_URL", "bucket": "RELEAS
                "download_base_url": "RELEASE_TEST_DOWNLOAD_BASE_URL", "session_token": "RELEASE_TEST_R2_SESSION_TOKEN"}
 S3_FIELDS = {"endpoint_url", "access_key_id", "secret_access_key"}
 TOKEN_ENVIRONMENT = ("RELEASE_TEST_R2_ACCOUNT_ID", "RELEASE_TEST_R2_API_TOKEN")
+PRODUCTION_BUCKET = "paintedwolf"
+PRODUCTION_DOWNLOAD_HOST = "downloads.paintedwolf.dev"
 
 
 class MissingFields(ValueError):
@@ -75,6 +77,8 @@ def validate(config):
     if (url.scheme != "https" or not url.hostname or url.username or url.password
             or url.path not in {"", "/"} or url.query or url.fragment):
         raise ValueError("download_base_url must be an HTTPS origin without credentials, path, query or fragment")
+    if config["bucket"] == PRODUCTION_BUCKET or url.hostname.lower() == PRODUCTION_DOWNLOAD_HOST:
+        raise ValueError("rehearsal configuration cannot target the production bucket or download origin")
     return config
 
 
@@ -118,10 +122,7 @@ def derived_credentials(account, token, fetch=urllib.request.urlopen):
             "secret_access_key": hashlib.sha256(token.encode()).hexdigest()}
 
 
-def configuration(inherited, fetch=urllib.request.urlopen):
-    selected = inherited.get("RELEASE_TEST_CONFIG")
-    if selected or DEFAULT_CONFIG.exists():
-        return load_file(Path(selected).expanduser() if selected else DEFAULT_CONFIG)
+def environment_configuration(inherited, fetch=urllib.request.urlopen):
     config = {"schema_version": 1, **{field: inherited[name] for field, name in ENVIRONMENT.items()
                                      if inherited.get(name)}}
     account, token = (inherited.get(name) for name in TOKEN_ENVIRONMENT)
@@ -130,8 +131,41 @@ def configuration(inherited, fetch=urllib.request.urlopen):
     return config
 
 
+def configuration(inherited, fetch=urllib.request.urlopen):
+    selected = inherited.get("RELEASE_TEST_CONFIG")
+    if selected or DEFAULT_CONFIG.exists():
+        return load_file(Path(selected).expanduser() if selected else DEFAULT_CONFIG)
+    return environment_configuration(inherited, fetch)
+
+
+def write_config(config, path=None):
+    validated = validate(config)
+    target = Path(path) if path is not None else DEFAULT_CONFIG
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(target.parent, 0o700)
+    raw = (json.dumps(validated, sort_keys=True) + "\n").encode()
+    temporary = target.parent / f".{target.name}.{os.getpid()}.tmp"
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(raw)
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return validated
+
+
 def main():
     try:
+        if len(sys.argv) == 2 and sys.argv[1] == "--write-config":
+            written = write_config(environment_configuration(os.environ))
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                for key in ("access_key_id", "secret_access_key", "session_token"):
+                    if written.get(key):
+                        print("::add-mask::" + written[key], flush=True)
+            return
         configured = environment(configuration(os.environ), os.environ)
         if configured.get("GITHUB_ACTIONS") == "true":
             for key in ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"]:

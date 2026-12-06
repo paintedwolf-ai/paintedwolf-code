@@ -409,6 +409,10 @@ func (v *BacktickVocab) classifyHandleOrRoot(s string) (BacktickKind, string, bo
 		}
 		return BacktickUnclassified, fmt.Sprintf("undeclared evidence handle kind %q", kind), true
 	}
+	root, _, _ := strings.Cut(s, "/")
+	if root == "$"+projectroot.VirtualScratchLabel || root == "$"+projectroot.VirtualOutputLabel {
+		return BacktickHandleOrRoot, "session folder variable", true
+	}
 	if m := virtualRootRe.FindStringSubmatch(s); len(m) == 2 {
 		label := m[1]
 		if projectroot.IsVirtualRootLabel(label) || label == "<label>" || (!strings.Contains(label, "_") && plainWordLitRe.MatchString(label)) {
@@ -548,6 +552,9 @@ func (v *BacktickVocab) matchesDeclaredCode(code string) bool {
 }
 
 func isExplicitSyntaxLiteral(s string) bool {
+	if s == `os.environ["NAME"]` {
+		return true
+	}
 	if strings.HasPrefix(s, "{{paintedwolf-secret:") && strings.HasSuffix(s, "}}") {
 		return true
 	}

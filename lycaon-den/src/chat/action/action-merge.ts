@@ -72,6 +72,7 @@ export function mergeActions(actions: readonly ActionDescriptor[]): CardAction |
   return withSourceObservation({
     ...last,
     label: first.label,
+    row_target: first.row_target,
     status,
     ran: first.ran,
     more: texts.size - 1 || undefined,

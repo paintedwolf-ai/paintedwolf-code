@@ -28,8 +28,8 @@ type sinkBehavior int
 const (
 	// refuseBeforeBody answers 401 as soon as headers arrive, without 100 Continue.
 	refuseBeforeBody sinkBehavior = iota
-	// closeAfterHeaders drops the connection once headers arrive.
-	closeAfterHeaders
+	// closeAfterBodyStarts drops the connection once a body byte arrives.
+	closeAfterBodyStarts
 	// readAllThenClose reads the whole request and closes without a response.
 	readAllThenClose
 	// answer reads the whole request and replies 204.
@@ -86,7 +86,12 @@ func startDispatchSink(t *testing.T, useTLS bool, behavior sinkBehavior, bodyLen
 			_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
 			rest, _ := io.ReadAll(conn)
 			got = append(got, rest...)
-		case closeAfterHeaders:
+		case closeAfterBodyStarts:
+			// Reading a body byte orders the close after a client body write.
+			if len(got) == headerEnd+4 {
+				n, _ := io.ReadFull(conn, buf[:1])
+				got = append(got, buf[:n]...)
+			}
 		case readAllThenClose, answer:
 			for len(got)-headerEnd-4 < bodyLen {
 				n, err := conn.Read(buf)
@@ -177,15 +182,16 @@ func TestFirstHopDispatchSeparatesHeadersFromBody(t *testing.T) {
 			})
 			// The transport took the body, so the host cannot claim it stayed in
 			// custody even though this sink never read the late secret.
-			t.Run("late_body_secret_after_peer_close_still_counts_as_dispatched", func(t *testing.T) {
-				sink := startDispatchSink(t, useTLS, closeAfterHeaders, len(large))
+			t.Run("body_started_before_peer_close_counts_as_dispatched", func(t *testing.T) {
+				sink := startDispatchSink(t, useTLS, closeAfterBodyStarts, len(large))
 				var counts dispatchCounts
 				_, err := Do(t.Context(), dispatchRequest(sink, useTLS, large, false, &counts))
 				if err == nil {
 					t.Fatal("exchange against a closed peer succeeded")
 				}
-				if got := sink.wait(t); strings.Contains(got, bodySecret) {
-					t.Fatalf("sink unexpectedly read the late secret")
+				_, body, _ := strings.Cut(sink.wait(t), "\r\n\r\n")
+				if !strings.HasPrefix(body, "a") || strings.Contains(body, bodySecret) {
+					t.Fatal("sink must read the body prefix without receiving the late secret")
 				}
 				if counts.headers.Load() != 1 || counts.body.Load() != 1 {
 					t.Fatalf("dispatch headers=%d body=%d, want 1 and 1", counts.headers.Load(), counts.body.Load())

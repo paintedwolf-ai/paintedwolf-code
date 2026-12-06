@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/spf13/viper"
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
 	"github.com/zricethezav/gitleaks/v8/detect"
 	"gopkg.in/yaml.v3"
@@ -60,24 +62,46 @@ const (
 	scannerProfile
 )
 
+var (
+	bundledMatcherOnce sync.Once
+	bundledTemplate    *Matcher
+	bundledOCRConfig   gconfig.Config
+	bundledOCRConf     ocrConfusionCatalog
+	bundledMatcherErr  error
+)
+
 // BuildMatcher compiles the merged outbound catalog.
 func BuildMatcher(layers ...Layer) (*Matcher, error) {
+	if len(layers) == 1 && layers[0].bundled == config.SecretPatternsDir && layers[0].dir == "" {
+		bundledMatcherOnce.Do(func() {
+			bundledTemplate, bundledOCRConfig, bundledOCRConf, bundledMatcherErr = buildMatcherTemplate(layers...)
+		})
+		if bundledMatcherErr != nil {
+			return nil, bundledMatcherErr
+		}
+		return cloneMatcherTemplate(bundledTemplate, bundledOCRConfig, bundledOCRConf), nil
+	}
+	m, _, _, err := buildMatcherTemplate(layers...)
+	return m, err
+}
+
+func buildMatcherTemplate(layers ...Layer) (*Matcher, gconfig.Config, ocrConfusionCatalog, error) {
 	cfg, units, err := buildConfig(outboundProfile, layers...)
 	if err != nil {
-		return nil, err
+		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
 
 	vendor, err := bundledKingfisherCatalog()
 	if err != nil {
-		return nil, err
+		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
 	placeholders, err := bundledPlaceholders()
 	if err != nil {
-		return nil, err
+		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
 	ocrConfusions, err := bundledOCRConfusions()
 	if err != nil {
-		return nil, err
+		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
 	m := matcherFromUnits(units)
 	m.addKingfisher(vendor)
@@ -86,7 +110,22 @@ func BuildMatcher(layers ...Layer) (*Matcher, error) {
 	built := detect.NewDetector(cfg)
 	built.MaxDecodeDepth = 2
 	m.detector = built
-	return m, nil
+	return m, cfg, ocrConfusions, nil
+}
+
+func cloneMatcherTemplate(tpl *Matcher, cfg gconfig.Config, ocrConfusions ocrConfusionCatalog) *Matcher {
+	return &Matcher{
+		detector:       tpl.detector,
+		titles:         tpl.titles,
+		severities:     tpl.severities,
+		localIDs:       tpl.localIDs,
+		vendorIDs:      tpl.vendorIDs,
+		requirements:   tpl.requirements,
+		screenCache:    newScreenCache(),
+		catalogVersion: tpl.catalogVersion,
+		placeholders:   tpl.placeholders,
+		ocr:            newOCRState(cfg, ocrConfusions),
+	}
 }
 
 // ScannerProfile couples repository rules with offline constraints.
@@ -143,21 +182,33 @@ func findingRank(ruleID string) int {
 	return 1
 }
 
-// Default configuration parsing mutates process-wide state.
+// Default configuration is parsed once into an immutable base rule set.
 var (
 	defaultConfigOnce sync.Once
 	defaultConfig     gconfig.Config
 	defaultConfigErr  error
 )
 
+func parseGitleaksConfig(raw string) (gconfig.Config, error) {
+	v := viper.New()
+	v.SetConfigType("toml")
+	if err := v.ReadConfig(strings.NewReader(raw)); err != nil {
+		return gconfig.Config{}, fmt.Errorf("secretmatch: read gitleaks config: %w", err)
+	}
+	var vc gconfig.ViperConfig
+	if err := v.Unmarshal(&vc); err != nil {
+		return gconfig.Config{}, fmt.Errorf("secretmatch: unmarshal gitleaks config: %w", err)
+	}
+	cfg, err := vc.Translate()
+	if err != nil {
+		return gconfig.Config{}, fmt.Errorf("secretmatch: translate gitleaks config: %w", err)
+	}
+	return cfg, nil
+}
+
 func gitleaksDefaultConfig() (gconfig.Config, error) {
 	defaultConfigOnce.Do(func() {
-		detector, err := detect.NewDetectorDefaultConfig()
-		if err != nil {
-			defaultConfigErr = fmt.Errorf("secretmatch: gitleaks detector: %w", err)
-			return
-		}
-		defaultConfig = detector.Config
+		defaultConfig, defaultConfigErr = parseGitleaksConfig(gconfig.DefaultConfig)
 	})
 	return defaultConfig, defaultConfigErr
 }
