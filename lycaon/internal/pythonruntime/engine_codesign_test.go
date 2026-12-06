@@ -124,7 +124,7 @@ func TestVerifySignedDarwinEngineBindingExactPreLoadAndFailClosedControls(t *tes
 
 	// 4. Missing signed-engine-binding.json -> FAIL CLOSED.
 	if err := os.Remove(filepath.Join(engineDir, signedEngineBindingFileName)); err != nil {
-		t.Fatal(err)
+		t.Fatalf("remove signed engine binding: %v", err)
 	}
 	if err := verifySignedDarwinEngineFile(libPath, art); err == nil || !strings.Contains(err.Error(), "signed engine binding unavailable") {
 		t.Fatalf("expected missing binding failure, got %v", err)
@@ -206,14 +206,14 @@ func TestVerifySignedDarwinEngineBindingExactPreLoadAndFailClosedControls(t *tes
 	// 12. Non-Mach-O and symlink -> FAIL CLOSED.
 	notMachO := filepath.Join(engineDir, "not-macho.dylib")
 	if err := os.WriteFile(notMachO, []byte("not a mach-o"), 0o644); err != nil {
-		t.Fatal(err)
+		t.Fatalf("write non-Mach-O fixture: %v", err)
 	}
 	if err := verifySignedDarwinEngineFile(notMachO, art); err == nil || !strings.Contains(err.Error(), "not a Mach-O") {
 		t.Fatalf("expected non-Mach-O failure, got %v", err)
 	}
 	linkPath := filepath.Join(engineDir, "link.dylib")
 	if err := os.Symlink(libPath, linkPath); err != nil {
-		t.Fatal(err)
+		t.Fatalf("symlink dylib fixture: %v", err)
 	}
 	if err := verifySignedDarwinEngineFile(linkPath, art); err == nil || !strings.Contains(err.Error(), "regular non-symlink") {
 		t.Fatalf("expected symlink failure, got %v", err)
@@ -230,11 +230,11 @@ func TestVerifySignedDarwinEngineBindingExactPreLoadAndFailClosedControls(t *tes
 	escapedApp := filepath.Join(root, "Escaped.app")
 	escapedParent := filepath.Join(escapedApp, "Contents", "Resources", "engine-root", "portable-python")
 	if err := os.MkdirAll(escapedParent, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatalf("create escaped app parent directory: %v", err)
 	}
 	escapedEngineLink := filepath.Join(escapedParent, "engine")
 	if err := os.Symlink(extDir, escapedEngineLink); err != nil {
-		t.Fatal(err)
+		t.Fatalf("symlink escaped engine directory: %v", err)
 	}
 	escapedLibPath := filepath.Join(escapedEngineLink, "libpw_cpython_wasi.dylib")
 	if err := verifySignedDarwinEngineFile(escapedLibPath, art); err == nil || !strings.Contains(err.Error(), "non-symlink directory") {
@@ -253,15 +253,15 @@ func TestVerifySignedDarwinEngineBindingExactPreLoadAndFailClosedControls(t *tes
 	// 15. Symlinked signed-engine-binding.json pointing outside .app -> FAIL CLOSED.
 	extBindingDir := filepath.Join(root, "external-binding")
 	if err := os.MkdirAll(extBindingDir, 0o755); err != nil {
-		t.Fatal(err)
+		t.Fatalf("create external binding directory: %v", err)
 	}
 	extBinding := writeSignedBindingFile(t, extBindingDir, validBinding)
 	origBindingPath := filepath.Join(engineDir, signedEngineBindingFileName)
 	if err := os.Remove(origBindingPath); err != nil {
-		t.Fatal(err)
+		t.Fatalf("remove original signed engine binding: %v", err)
 	}
 	if err := os.Symlink(extBinding, origBindingPath); err != nil {
-		t.Fatal(err)
+		t.Fatalf("symlink external signed engine binding: %v", err)
 	}
 	if err := verifySignedDarwinEngineFile(libPath, art); err == nil || !strings.Contains(err.Error(), "physically resolves outside expected sealed resource directory") {
 		t.Fatalf("expected symlinked external signed-engine-binding.json to fail closed, got %v", err)
