@@ -196,3 +196,24 @@ func TestUnresolvedSigningProgramReadsTheResolvedPath(t *testing.T) {
 		t.Fatalf("program %q missing, want it found on the resolved PATH", program)
 	}
 }
+
+func TestHostSigningConfigEntriesPinsSafeDefaultsAndUserKey(t *testing.T) {
+	entries := hostSigningConfigEntries(HostSigningConfig{
+		Format:     "ssh",
+		SigningKey: "/home/user/.ssh/id_ed25519.pub",
+	})
+	joined := strings.Join(entries, "\n")
+	for _, want := range []string{
+		"gpg.format=ssh",
+		"gpg.program=gpg",
+		"gpg.openpgp.program=gpg",
+		"gpg.ssh.program=ssh-keygen",
+		"gpg.x509.program=gpgsm",
+		"gpg.ssh.defaultKeyCommand=",
+		"user.signingkey=/home/user/.ssh/id_ed25519.pub",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("hostSigningConfigEntries missing %q in:\n%s", want, joined)
+		}
+	}
+}

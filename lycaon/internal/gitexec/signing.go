@@ -173,6 +173,56 @@ var signingProgramDefaults = map[string]string{
 
 const defaultSigningFormat = "openpgp"
 
+// HostSigningConfig holds user-owned global signing settings read from the
+// user's global gitconfig, never from repository-local .git/config.
+type HostSigningConfig struct {
+	Format               string
+	SigningKey           string
+	Program              string
+	OpenPGPProgram       string
+	SSHProgram           string
+	X509Program          string
+	SSHDefaultKeyCommand string
+}
+
+// hostSigningConfigEntries translates user-owned global signing settings into
+// command-line -c overrides that outrank repository-local .git/config so an
+// untrusted repository cannot hijack signing format or signer program paths.
+func hostSigningConfigEntries(cfg HostSigningConfig) []string {
+	format := strings.ToLower(strings.TrimSpace(cfg.Format))
+	if format == "" {
+		format = defaultSigningFormat
+	}
+	openpgpProg := strings.TrimSpace(cfg.Program)
+	if openpgpProg == "" {
+		openpgpProg = signingProgramDefaults[defaultSigningFormat]
+	}
+	explicitOpenPGP := strings.TrimSpace(cfg.OpenPGPProgram)
+	if explicitOpenPGP == "" {
+		explicitOpenPGP = openpgpProg
+	}
+	sshProg := strings.TrimSpace(cfg.SSHProgram)
+	if sshProg == "" {
+		sshProg = signingProgramDefaults["ssh"]
+	}
+	x509Prog := strings.TrimSpace(cfg.X509Program)
+	if x509Prog == "" {
+		x509Prog = signingProgramDefaults["x509"]
+	}
+	entries := []string{
+		"gpg.format=" + format,
+		"gpg.program=" + openpgpProg,
+		"gpg.openpgp.program=" + explicitOpenPGP,
+		"gpg.ssh.program=" + sshProg,
+		"gpg.x509.program=" + x509Prog,
+		"gpg.ssh.defaultKeyCommand=" + strings.TrimSpace(cfg.SSHDefaultKeyCommand),
+	}
+	if key := strings.TrimSpace(cfg.SigningKey); key != "" {
+		entries = append(entries, "user.signingkey="+key)
+	}
+	return entries
+}
+
 // unresolvedSigningProgram resolves the configured or format-default program.
 func unresolvedSigningProgram(extraConfig []string) (string, bool) {
 	format := strings.ToLower(strings.TrimSpace(configValue(extraConfig, "gpg.format")))

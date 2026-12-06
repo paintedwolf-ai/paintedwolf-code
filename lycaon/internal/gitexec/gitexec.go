@@ -51,12 +51,14 @@ type Opts struct {
 	Input []byte
 }
 
-// hostConfigReader reads user transport configuration.
+// hostConfigReader reads user transport and signing configuration.
 type hostConfigReader interface {
 	// HelperFor returns the configured credential helper.
 	HelperFor(ctx context.Context, remoteURL string) string
 	// SSHCommand returns the configured SSH command.
 	SSHCommand(ctx context.Context) string
+	// SigningConfig returns user-owned global signing settings.
+	SigningConfig(ctx context.Context) HostSigningConfig
 }
 
 // hostSSHCommand is the user's SSH command for host launches; an agent launch
@@ -74,6 +76,23 @@ func (e execution) resolveSSHCommand(ctx context.Context) string {
 		return ""
 	}
 	return strings.TrimSpace(h.SSHCommand(ctx))
+}
+
+// hostSigningEntries returns user-owned global signing -c overrides when a
+// host launch explicitly requests signing. Agent launches stay confined and
+// never inherit host signing configuration.
+func (e execution) hostSigningEntries(ctx context.Context, args []string, opts Opts) []string {
+	if agentLaunched(ctx) {
+		return nil
+	}
+	if _, ok := signingRequested(args, opts.ExtraConfig); !ok {
+		return nil
+	}
+	var cfg HostSigningConfig
+	if e.hostConfig != nil {
+		cfg = e.hostConfig.SigningConfig(ctx)
+	}
+	return hostSigningConfigEntries(cfg)
 }
 
 // SigningUnsupportedError reports unavailable commit or tag signing.
@@ -120,11 +139,12 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 	if err := e.auditRepoConfig(ctx, cwd); err != nil {
 		return nil, -1, err
 	}
-	argv, network, err := e.buildArgv(ctx, cwd, opts, args)
+	hostSigning := e.hostSigningEntries(ctx, args, opts)
+	argv, network, err := e.buildArgvWithSigning(ctx, cwd, opts, args, hostSigning)
 	if err != nil {
 		return nil, -1, err
 	}
-	env, err := e.buildEnv(ctx, bin, opts)
+	env, err := e.buildEnv(ctx, bin, opts, len(hostSigning) > 0)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -203,7 +223,11 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 		return out, code, err
 	}
 	if code != 0 {
-		if se := signingUnsupported(args, opts); se != nil {
+		effectiveOpts := opts
+		if len(hostSigning) > 0 {
+			effectiveOpts.ExtraConfig = append(append([]string{}, hostSigning...), opts.ExtraConfig...)
+		}
+		if se := signingUnsupported(args, effectiveOpts); se != nil {
 			return out, code, se
 		}
 	}
@@ -237,6 +261,10 @@ type networkFacts struct {
 }
 
 func (e execution) buildArgv(ctx context.Context, cwd string, opts Opts, args []string) ([]string, networkFacts, error) {
+	return e.buildArgvWithSigning(ctx, cwd, opts, args, e.hostSigningEntries(ctx, args, opts))
+}
+
+func (e execution) buildArgvWithSigning(ctx context.Context, cwd string, opts Opts, args []string, hostSigning []string) ([]string, networkFacts, error) {
 	var network networkFacts
 	prefix, err := e.neutralizeArgs(e.hostSSHCommand(ctx))
 	if err != nil {
@@ -246,6 +274,13 @@ func (e execution) buildArgv(ctx context.Context, cwd string, opts Opts, args []
 	out := append([]string{}, prefix...)
 	out = append(out, transportArgs(ctx)...)
 	out = append(out, e.lfsFilterArgs()...)
+	for _, kv := range hostSigning {
+		kv = strings.TrimSpace(kv)
+		if kv == "" {
+			continue
+		}
+		out = append(out, "-c", kv)
+	}
 	for _, kv := range opts.ExtraConfig {
 		kv = strings.TrimSpace(kv)
 		if kv == "" {
