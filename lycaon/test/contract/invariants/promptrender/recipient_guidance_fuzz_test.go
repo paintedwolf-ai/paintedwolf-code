@@ -254,50 +254,63 @@ func TestRecipientGuidanceOnOffMatrixCoordinatorState(t *testing.T) {
 	}
 }
 
-// TestWorkerCloseoutKickOmittedWithoutSecurityOverlay verifies that fuzzing
-// kick:worker:worker.closeout under the without-security overlay cleanly treats
-// the absent security-pack binding as an omitted outcome instead of failing on
-// a missing template in the overlay catalog.
-func TestWorkerCloseoutKickOmittedWithoutSecurityOverlay(t *testing.T) {
+// TestWorkerCloseoutKicksFollowOverlayRegistration witnesses both the negative
+// overlay (without-security: no security-pack binding registered, omitted
+// delivery with zero fallback) and the positive neighboring overlay (stock:
+// binding registered and full worker closeout guidance rendered cleanly) for
+// both worker.closeout and worker.cancel.closeout.
+func TestWorkerCloseoutKicksFollowOverlayRegistration(t *testing.T) {
 	t.Cleanup(hoststate.HoldAuthorityMemos())
 	env, err := loadFuzzEnvOnce()
 	if err != nil {
 		t.Fatalf("loadFuzzEnvOnce: %v", err)
 	}
-	ovIdx := slices.IndexFunc(env.domains.Overlays, func(ov hoststate.PackOverlay) bool {
-		return ov.ID == "without-security"
-	})
-	if ovIdx < 0 {
-		t.Fatal("without-security overlay not found in seed domains")
-	}
-	bundle := env.overlays[ovIdx]
-	if len(bundle.overlay.WorkerAgents) == 0 {
-		t.Fatal("without-security overlay has no worker agents")
-	}
-	st, err := hoststate.ResolveWorkerSeed(t.Context(), env.domains, hoststate.WorkerSeed{
-		OverlayIndex:      ovIdx,
-		AgentID:           bundle.overlay.WorkerAgents[0].ID,
-		ParentSessionMode: api.SessionModeAgent,
-		Posture:           api.SessionPostureBuild,
-		ApprovalPosture:   gate.PostureStrict,
-		TempState:         hoststate.TempNone,
-		RootCount:         1,
-	})
-	if err != nil || st.Excluded {
-		t.Fatalf("ResolveWorkerSeed failed: st=%+v err=%v", st, err)
-	}
-	auth, err := hoststate.FreezeWorkerAuthority(t.Context(), st)
-	if err != nil {
-		t.Fatalf("FreezeWorkerAuthority: %v", err)
-	}
-	rep, err := runWorkerKickTwoTurnFuzzCheck(
-		t.Context(), env, bundle, st, st, auth, auth, 0,
-		FuzzCaseReport{Recipient: "worker", TurnACoords: st.ID, TurnBCoords: st.ID},
-	)
-	if err != nil {
-		t.Fatalf("runWorkerKickTwoTurnFuzzCheck failed (property=%s): %v", rep.FailedProperty, err)
-	}
-	if !rep.PropertyExecuted || !rep.OmittedOutcome {
-		t.Fatalf("expected omitted outcome on without-security overlay, got %+v", rep)
+	for _, tc := range []struct {
+		overlayID   string
+		wantOmitted bool
+	}{
+		{overlayID: "without-security", wantOmitted: true},
+		{overlayID: "stock", wantOmitted: false},
+	} {
+		ovIdx := slices.IndexFunc(env.domains.Overlays, func(ov hoststate.PackOverlay) bool {
+			return ov.ID == tc.overlayID
+		})
+		if ovIdx < 0 {
+			t.Fatalf("%s overlay not found in seed domains", tc.overlayID)
+		}
+		bundle := env.overlays[ovIdx]
+		if len(bundle.overlay.WorkerAgents) == 0 {
+			t.Fatalf("%s overlay has no worker agents", tc.overlayID)
+		}
+		st, err := hoststate.ResolveWorkerSeed(t.Context(), env.domains, hoststate.WorkerSeed{
+			OverlayIndex:      ovIdx,
+			AgentID:           bundle.overlay.WorkerAgents[0].ID,
+			ParentSessionMode: api.SessionModeAgent,
+			Posture:           api.SessionPostureBuild,
+			ApprovalPosture:   gate.PostureStrict,
+			TempState:         hoststate.TempNone,
+			RootCount:         1,
+		})
+		if err != nil || st.Excluded {
+			t.Fatalf("%s ResolveWorkerSeed failed: st=%+v err=%v", tc.overlayID, st, err)
+		}
+		auth, err := hoststate.FreezeWorkerAuthority(t.Context(), st)
+		if err != nil {
+			t.Fatalf("%s FreezeWorkerAuthority: %v", tc.overlayID, err)
+		}
+		for itemSel := range 2 {
+			rep, err := runWorkerKickTwoTurnFuzzCheck(
+				t.Context(), env, bundle, st, st, auth, auth, itemSel,
+				FuzzCaseReport{Recipient: "worker", TurnACoords: st.ID, TurnBCoords: st.ID},
+			)
+			if err != nil {
+				t.Fatalf("%s itemSel=%d failed (contrib=%s property=%s): %v",
+					tc.overlayID, itemSel, rep.SelectedContribution, rep.FailedProperty, err)
+			}
+			if !rep.PropertyExecuted || rep.OmittedOutcome != tc.wantOmitted {
+				t.Fatalf("%s itemSel=%d (%s): PropertyExecuted=%t OmittedOutcome=%t, want omitted=%t",
+					tc.overlayID, itemSel, rep.SelectedContribution, rep.PropertyExecuted, rep.OmittedOutcome, tc.wantOmitted)
+			}
+		}
 	}
 }
