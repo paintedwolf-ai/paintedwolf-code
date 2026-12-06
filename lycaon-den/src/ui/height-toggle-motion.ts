@@ -114,10 +114,7 @@ export function animateHeightToggle(
 
   const scrollport = shell.parentElement ? scrollportMotionContaining(shell.parentElement) : undefined;
   if (previous?.waitingForBody || typeof shell.animate !== "function" || prefersReducedMotion(shell.ownerDocument.defaultView)) {
-    // A collapse states its contraction before it lands, so its scrollport can keep the range.
-    const change = scrollport?.declareHeightChange(shell, {
-      contraction: opening ? 0 : Math.max(0, shell.getBoundingClientRect().height - ctrl.collapsedHeight()),
-    });
+    const change = scrollport?.declareHeightChange(shell);
     if (previous) {
       previous.supersede();
       unlockShell(shell);
@@ -186,8 +183,7 @@ export function animateHeightToggle(
     }
     state.waitingForBody = false;
     const endHeight = opening ? shell.scrollHeight : collapsedHeight;
-    // Declare the contraction before the first frame.
-    const change = scrollport?.declareHeightChange(shell, { contraction: Math.max(0, startHeight - endHeight) });
+    const change = scrollport?.declareHeightChange(shell);
     endHeightChange = change ? () => change.end() : undefined;
     const opacity = ctrl.opacity;
     const keyframes: Keyframe[] | PropertyIndexedKeyframes = opacity

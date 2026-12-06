@@ -2,6 +2,7 @@
 import { transcriptDisclosureKey } from "../transcript/presentation/transcript-disclosure-key.ts";
 
 import { flushScrollportFrameForTests, scheduleScrollportFrame } from "../../platform/scrolling/scrollport-frame.ts";
+import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
 import { describe, expect, it, vi } from "vitest";
 
 import { cancelStreamSpringScroll } from "./stream-scroll-spring.ts";
@@ -139,6 +140,27 @@ describe("following the latest message", () => {
     flushScrollportFrameForTests(f.stream);
     expect(f.controller.following()).toBe(true);
     expect(f.stream.scrollTop).toBe(1_700);
+  });
+
+  it("keeps following through a close that began while following without a deferred repin on settle", () => {
+    const f = followingFixture("s-motion-close-following", { content: 2_000, scrollTop: 1_700 });
+    expect(f.controller.following()).toBe(true);
+
+    const finishClose = f.controller.beginDisclosureMotion(transcriptDisclosureKey.tool("card-1"), "close");
+    expect(f.controller.following()).toBe(true);
+    f.resize(1_700);
+    expect(f.stream.scrollTop).toBe(1_400);
+
+    let writesOnSettle = 0;
+    const stopCommits = scrollportMotionForViewport(f.stream)!.subscribeCommits(() => {
+      writesOnSettle += 1;
+    });
+    finishClose();
+    flushScrollportFrameForTests(f.stream);
+    stopCommits();
+    expect(f.controller.following()).toBe(true);
+    expect(f.stream.scrollTop).toBe(1_400);
+    expect(writesOnSettle).toBe(0);
   });
 
   // An accordion closes the open row and opens the pressed one in one motion, in either call order.
