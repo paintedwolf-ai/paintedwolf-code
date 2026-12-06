@@ -60,6 +60,7 @@ export type CitationGroundingCitedEvidenceView = {
   verdict?: CitationVerdict;
   verdictLabel?: string;
   openable?: boolean;
+  toolCallId?: string;
 };
 
 export type CitationGroundingFindingView = {
@@ -210,6 +211,7 @@ export function buildCitationGroundingView(
       verdict: item.verdict,
       verdictLabel: citationVerdictLabel(item.verdict),
       openable: item.openable,
+      toolCallId: item.tool_call_id?.trim() || undefined,
     })),
     proseLeakCount: grounding.prose_leak_count,
     proseLeaksSample: grounding.prose_leaks_sample ?? [],

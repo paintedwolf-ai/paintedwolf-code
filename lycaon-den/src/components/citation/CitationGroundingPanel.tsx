@@ -24,12 +24,16 @@ import {
   exploreDslField,
 } from "../../search/search-query-model.ts";
 import { isExternalLinkHref } from "../../platform/desktop/external-link.ts";
+import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
+import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import { SourcePathLink } from "../source/SourcePathLink.tsx";
 import { SourceUrlLink } from "../source/SourceUrlLink.tsx";
 
 export type CitationExploreContext = {
   sessionId?: string;
   legId?: string;
+  /** False in the worker panel, where cited calls belong to another session's transcript. */
+  allowChatReveal?: boolean;
 };
 
 type CitationRowItem = CitationGroundingCitedEvidenceView | CitationGroundingFindingView;
@@ -42,10 +46,27 @@ function citationEndLine(item: CitationRowItem): number | undefined {
   return "endLine" in item ? item.endLine : undefined;
 }
 
+function citationToolCallId(item: CitationRowItem): string | undefined {
+  return "toolCallId" in item ? item.toolCallId?.trim() || undefined : undefined;
+}
+
+function citationRowLabel(item: CitationRowItem): string {
+  const path = item.path?.trim();
+  if (!path) return item.handle?.trim() || "";
+  const line = item.line;
+  const endLine = citationEndLine(item);
+  if (line == null || !Number.isFinite(line)) return path;
+  if (endLine != null && Number.isFinite(endLine) && endLine !== line) {
+    return `${path}:${line}-${endLine}`;
+  }
+  return `${path}:${line}`;
+}
+
 function CitationRow(props: {
   item: CitationRowItem;
   projectId?: string;
   rootRefs?: readonly import("../../api/project-path.ts").ResolveProjectRoot[];
+  revealSessionId?: string;
   onExplore?: (query: string) => void;
 }) {
   const item = () => props.item;
@@ -53,6 +74,25 @@ function CitationRow(props: {
   const handle = () => item().handle?.trim() || undefined;
   const hasPathChrome = () => Boolean(repoPath() || handle());
   const exploreQuery = () => exploreCitationRowQuery(item());
+  const revealTarget = (): TranscriptRevealTarget | undefined => {
+    const sessionId = props.revealSessionId?.trim();
+    const toolCallId = citationToolCallId(item());
+    if (!sessionId || !toolCallId) return undefined;
+    const path = repoPath();
+    return {
+      sessionId,
+      anchor: {
+        chicklet: "tool",
+        anchorId: toolCallId,
+        ...(path ? { path } : {}),
+        persistExpansion: true,
+      },
+    };
+  };
+  const revealAriaLabel = () => {
+    const label = citationRowLabel(item());
+    return label ? `Show in chat ${label}` : "Show in chat";
+  };
   return (
     <li
       class={["den-citation-grounding-citation", {
@@ -94,6 +134,26 @@ function CitationRow(props: {
             rootRefs={props.rootRefs}
             openable={item().openable}
           />
+        </Show>
+        <Show when={revealTarget()}>
+          {(target) => (
+            <button
+              type="button"
+              class="den-citation-grounding-reveal"
+              data-testid="citation-grounding-row-reveal"
+              aria-label={revealAriaLabel()}
+              onClick={(e) => {
+                e.stopPropagation();
+                const stream = e.currentTarget.closest<HTMLElement>(".den-chat-stream");
+                void revealChicklet(
+                  () => stream ?? document.querySelector<HTMLElement>(".den-chat-stream"),
+                  target(),
+                );
+              }}
+            >
+              Show in chat
+            </button>
+          )}
         </Show>
       </div>
       <Show when={item().excerpt}>
@@ -306,6 +366,11 @@ export function CitationGroundingPanel(props: Props) {
     const legId = exploreContext()?.legId?.trim();
     return legId ? exploreDslField("leg", legId) : undefined;
   };
+  const revealSessionId = () => {
+    const ctx = exploreContext();
+    if (ctx?.allowChatReveal === false) return undefined;
+    return ctx?.sessionId?.trim() || undefined;
+  };
   return (
     <div
       class={["den-citation-grounding", {
@@ -441,6 +506,7 @@ export function CitationGroundingPanel(props: Props) {
                   item={item}
                   projectId={props.projectId}
                   rootRefs={props.rootRefs}
+                  revealSessionId={revealSessionId()}
                   onExplore={props.onExplore}
                 />
               )}
