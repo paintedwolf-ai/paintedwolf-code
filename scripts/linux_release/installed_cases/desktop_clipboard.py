@@ -25,9 +25,14 @@ _ATSPI_INTERFACE_UNAVAILABLE = (NotImplementedError, AttributeError)
 
 
 def _clipboard_env(app: InstalledApp) -> dict[str, str]:
+    session_env = session_environment(app.observations.get("session", {}))
     env = dict(os.environ)
-    env.update(session_environment(app.observations.get("session", {})))
+    for key in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"):
+        env.pop(key, None)
+    env.update(session_env)
     env["LC_ALL"] = "C"
+    if not env.get("DISPLAY"):
+        raise CaseUnavailable("installed-desktop-x11-display-unavailable")
     return env
 
 
@@ -217,7 +222,6 @@ def _match_owned_active_x11_window(
     allowed_wids: set[int] | None = None,
     owned_pids: set[int] | None = None,
 ) -> int | None:
-    seen: list[int] = []
     for query in ("getactivewindow", "getwindowfocus"):
         res = subprocess.run(
             [xdotool_bin, query],
@@ -235,13 +239,13 @@ def _match_owned_active_x11_window(
             continue
         if wid == target_wid_int or (allowed_wids and wid in allowed_wids):
             return wid
-        if wid not in seen:
-            seen.append(wid)
-    if owned_pids:
-        for wid in seen:
+        if owned_pids:
             pid = _x11_window_pid(env, xdotool_bin, wid)
             if pid is not None and pid in owned_pids:
                 return wid
+        # Authoritative active/focused X11 window is foreign or unapproved:
+        # never fall through to getwindowfocus after getactivewindow reported a window.
+        return None
     return None
 
 
@@ -311,10 +315,13 @@ def _activate_x11_window(
     pids: list[int] | None = None,
 ) -> str:
     candidate_wids: list[str] = []
-    owned_pids: set[int] | None = set(_descendant_pids(pids)) if pids else None
+    # When window_id is explicitly pinned, require that exact window rather than
+    # accepting an arbitrary sibling window of the same PID.
+    owned_pids: set[int] | None = None
     if window_id:
         candidate_wids = [window_id]
     elif pids:
+        owned_pids = set(_descendant_pids(pids))
         candidate_wids = _find_x11_window_ids(env, xdotool_bin, pids)
     if not candidate_wids:
         raise CaseUnavailable("installed-app-x11-window-unavailable")
@@ -479,13 +486,12 @@ def _readback_pasted_via_app_copy(
     focused = _focus_composer(composer)
     if focused is False:
         raise CaseFailed("installed app composer refused AT-SPI grabFocus() during copy readback")
+    fresh_point = _composer_center(ui, composer) if ui is not None else None
+    if fresh_point is not None:
+        _verify_point_in_x11_window(env, xdotool_bin, target_wid, fresh_point)
     if focused is not True:
-        if ui is None:
-            raise CaseUnavailable("installed-app-composer-component-unavailable")
-        fresh_point = _composer_center(ui, composer)
         if fresh_point is None:
             raise CaseUnavailable("installed-app-composer-component-unavailable")
-        _verify_point_in_x11_window(env, xdotool_bin, target_wid, fresh_point)
         cx, cy = fresh_point
         click_res = subprocess.run(
             [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
