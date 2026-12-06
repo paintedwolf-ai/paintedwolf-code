@@ -21,32 +21,31 @@ async function writeSourceWithBusyRetry(
   payload: { root_id: string; path: string; content: string; base_sha256: string },
 ): Promise<string> {
   const operationId = crypto.randomUUID();
-  const deadline = Date.now() + 15_000;
-  let lastBusyBody = "";
-  for (let attempt = 0; ; attempt++) {
-    const result = await request.put(url, {
-      headers,
-      data: { operation_id: operationId, ...payload, encoding: "utf-8" },
-    });
-    if (result.ok()) {
-      return (await result.json()).sha256 as string;
-    }
-    const raw = await result.text();
-    let refusal: { code?: string; retryable?: boolean } | null = null;
-    try {
-      refusal = JSON.parse(raw) as { code?: string; retryable?: boolean };
-    } catch {
-      refusal = null;
-    }
-    if (refusal?.code !== "source_path_busy" || refusal.retryable !== true) {
-      throw new Error(`source write failed (${result.status()}): ${raw}`);
-    }
-    lastBusyBody = raw;
-    if (Date.now() >= deadline) {
-      throw new Error(`source write remained source_path_busy after ${attempt + 1} attempts: ${lastBusyBody}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, Math.min(250, 50 * (attempt + 1))));
-  }
+  let sha256 = "";
+  await expect
+    .poll(async () => {
+      const result = await request.put(url, {
+        headers,
+        data: { operation_id: operationId, ...payload, encoding: "utf-8" },
+      });
+      if (result.ok()) {
+        sha256 = (await result.json()).sha256 as string;
+        return "ok";
+      }
+      const raw = await result.text();
+      let refusal: { code?: string; retryable?: boolean } | null = null;
+      try {
+        refusal = JSON.parse(raw) as { code?: string; retryable?: boolean };
+      } catch {
+        refusal = null;
+      }
+      if (refusal?.code !== "source_path_busy" || refusal.retryable !== true) {
+        throw new Error(`source write failed (${result.status()}): ${raw}`);
+      }
+      return "busy";
+    })
+    .toBe("ok");
+  return sha256;
 }
 
 modelIndependentWebE2e("source writes refresh clean editors and preserve unsaved typing", async ({ page, request }) => {
