@@ -1430,7 +1430,8 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertIn(['/usr/bin/xdotool', 'windowactivate', '--sync', '23068687'], cmds)
         self.assertIn(['/usr/bin/xdotool', 'type', '--clearmodifiers', '--delay', '5', '--', 'http://127.0.0.1:9999/v1'], cmds)
 
-        # When prefer_keyboard=True fails, raises CaseUnavailable with phase=keyboard-input (never falls back to setTextContents).
+        # When prefer_keyboard=True fails, raises CaseUnavailable with phase=keyboard-input
+        # without falling back to setTextContents.
         with patch.object(ui, 'windows', return_value=[(identity, win)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
