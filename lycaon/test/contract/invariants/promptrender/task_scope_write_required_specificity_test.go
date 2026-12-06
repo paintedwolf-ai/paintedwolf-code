@@ -1,0 +1,134 @@
+package promptrender
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolsurface"
+)
+
+// TestTaskScopeWriteRequiredNextStepsSpecificity verifies Decision 128
+// render-time specificity on TASK_SCOPE_WRITE_REQUIRED across adjacent
+// recipient tool-availability states through the real OAR next-steps renderer.
+func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
+	t.Parallel()
+	s := LoadStock(t)
+	bundle, err := loadEffectiveOARNextStepsBundle(s)
+	if err != nil {
+		t.Fatalf("loadEffectiveOARNextStepsBundle: %v", err)
+	}
+	var rule *oar.Rule
+	for _, r := range bundle.nextStepRules {
+		if r.ID == "TASK_SCOPE_WRITE_REQUIRED" {
+			rule = r
+			break
+		}
+	}
+	if rule == nil {
+		t.Fatal("TASK_SCOPE_WRITE_REQUIRED rule not found in effective OAR bundle")
+	}
+
+	cases := []struct {
+		name      string
+		request   toolreach.Request
+		wantCalls []string
+		wantSub   []string
+		forbidSub []string
+	}{
+		{
+			name:      "task_and_instruct_worker_active",
+			request:   toolreach.Offered([]string{"task", "instruct_worker"}),
+			wantCalls: []string{"task", "task", "instruct_worker"},
+			wantSub: []string{
+				"task(scope.mode: read",
+				"task(agent_type:",
+				"instruct_worker(agent_type:",
+				"scope follows the agent",
+			},
+			forbidSub: []string{"tool_search"},
+		},
+		{
+			name: "task_active_instruct_worker_deferred",
+			request: toolreach.Freeze(
+				[]string{"task", "tool_search"},
+				toolsurface.Compile(nil, []string{"instruct_worker"}),
+			),
+			wantCalls: []string{"task", "task", "instruct_worker"},
+			wantSub: []string{
+				"task(agent_type:",
+				"tool_search",
+				"instruct_worker(agent_type:",
+			},
+		},
+		{
+			name:      "task_only_no_instruct_worker",
+			request:   toolreach.Offered([]string{"task"}),
+			wantCalls: []string{"task", "task"},
+			wantSub: []string{
+				"task(scope.mode: read",
+				"task(agent_type:",
+			},
+			forbidSub: []string{"instruct_worker"},
+		},
+		{
+			name:      "instruct_worker_only_no_task",
+			request:   toolreach.Offered([]string{"instruct_worker"}),
+			wantCalls: []string{"instruct_worker"},
+			wantSub: []string{
+				"Use a read-only profile for survey",
+				"instruct_worker(agent_type:",
+				"scope follows the agent",
+			},
+			forbidSub: []string{"`task("},
+		},
+		{
+			name:      "neither_tool_available",
+			request:   toolreach.Request{},
+			wantCalls: nil,
+			wantSub: []string{
+				"Use a read-only profile for survey",
+				"switch an existing worker's agent_type, where scope follows the agent",
+			},
+			forbidSub: []string{"`task(", "`instruct_worker("},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gc := oar.NewGuardContext()
+			gc.Reach = tc.request
+			gc.ObservationData = map[string]any{
+				"agent_type": "implementer",
+				"scope_mode": "read",
+				"tool":       "task",
+			}
+			gc.ObserveToolCall("task", map[string]any{
+				"agent_type": "implementer",
+			})
+			got := oar.ResolveNextSteps(t.Context(), rule, gc)
+			t.Logf("PAIRED_OUTPUT[%s]: %s", tc.name, got.Text)
+
+			var calls []string
+			for _, c := range got.Calls {
+				calls = append(calls, c.Tool)
+			}
+			if !slices.Equal(calls, tc.wantCalls) {
+				t.Fatalf("calls = %v, want %v (text=%q)", calls, tc.wantCalls, got.Text)
+			}
+			for _, sub := range tc.wantSub {
+				if !strings.Contains(got.Text, sub) {
+					t.Errorf("missing %q in rendered text: %q", sub, got.Text)
+				}
+			}
+			for _, sub := range tc.forbidSub {
+				if strings.Contains(got.Text, sub) {
+					t.Errorf("unexpected %q in rendered text: %q", sub, got.Text)
+				}
+			}
+		})
+	}
+}
