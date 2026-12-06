@@ -3,6 +3,7 @@ package sourceapi
 import (
 	"context"
 	"path/filepath"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/project"
@@ -62,6 +63,7 @@ func (s *Watch) ScheduleSourceWatch(parent context.Context, projectID string) {
 func (s *Watch) EnsureSourceWatch(ctx context.Context, projectID string) (int, bool) {
 	p, err := s.ProjectRegistry.Get(ctx, projectID)
 	if err != nil || p == nil {
+		s.clearProjectWatchCoverage(projectID)
 		return 0, false
 	}
 	s.ensureWorkspaceWatch(ctx, p)
@@ -89,45 +91,155 @@ func (s *Watch) ensureWorkspaceWatch(ctx context.Context, p *project.Project) bo
 	return bound
 }
 
-func watchCoverageKey(projectID, rootPath string) string {
-	return projectID + "\x00" + filepath.Clean(rootPath)
+type projectWatchCoverage struct {
+	publishMu  sync.Mutex
+	generation uint64
+	roots      map[string]wire.SourceWatchCoverage
 }
 
 func watchCoverageDegraded(c wire.SourceWatchCoverage) bool {
 	return c.State != wire.SourceWatchLive || c.WatchLimitReached || c.UnwatchedDirectories > 0
 }
 
+func (s *Watch) watchCoverageState(projectID string) *projectWatchCoverage {
+	s.sourceWatchMu.Lock()
+	defer s.sourceWatchMu.Unlock()
+	if s.watchCoverage == nil {
+		s.watchCoverage = make(map[string]*projectWatchCoverage)
+	}
+	state := s.watchCoverage[projectID]
+	if state == nil {
+		state = &projectWatchCoverage{roots: make(map[string]wire.SourceWatchCoverage)}
+		s.watchCoverage[projectID] = state
+	}
+	return state
+}
+
+func (s *Watch) clearProjectWatchCoverage(projectID string) {
+	if s == nil || projectID == "" {
+		return
+	}
+	s.sourceWatchMu.Lock()
+	defer s.sourceWatchMu.Unlock()
+	if state := s.watchCoverage[projectID]; state != nil {
+		state.generation++
+		state.roots = nil
+		delete(s.watchCoverage, projectID)
+	}
+}
+
+func (s *Watch) retainProjectWatchCoverageRoots(projectID string, active []project.Root) {
+	if s == nil || projectID == "" {
+		return
+	}
+	if len(active) == 0 {
+		s.clearProjectWatchCoverage(projectID)
+		return
+	}
+	keep := make(map[string]struct{}, len(active))
+	for _, r := range active {
+		keep[filepath.Clean(r.Path)] = struct{}{}
+	}
+	s.sourceWatchMu.Lock()
+	defer s.sourceWatchMu.Unlock()
+	state := s.watchCoverage[projectID]
+	if state == nil {
+		return
+	}
+	pruned := false
+	for path := range state.roots {
+		if _, ok := keep[path]; !ok {
+			delete(state.roots, path)
+			pruned = true
+		}
+	}
+	if pruned {
+		state.generation++
+	}
+}
+
+func (s *Watch) clearAllWatchCoverage() {
+	if s == nil {
+		return
+	}
+	s.sourceWatchMu.Lock()
+	defer s.sourceWatchMu.Unlock()
+	for _, state := range s.watchCoverage {
+		state.generation++
+		state.roots = nil
+	}
+	s.watchCoverage = nil
+}
+
 // publishWatchCoverageChanges emits a project-scoped resync signal whenever
 // any attached root's observable watch coverage transitions (including root
 // enrollment failure, background seeding ENOSPC, or recovery to live), while
-// suppressing duplicate notifications for unchanged coverage.
+// suppressing duplicate notifications, serializing concurrent observations per
+// project, and committing state only after durable publication succeeds.
 func (s *Watch) publishWatchCoverageChanges(ctx context.Context, p *project.Project) bool {
 	if p == nil || len(p.Roots) == 0 || ctx.Err() != nil {
+		return false
+	}
+	state := s.watchCoverageState(p.ID)
+	state.publishMu.Lock()
+	defer state.publishMu.Unlock()
+	if ctx.Err() != nil {
 		return false
 	}
 	coverageOf := s.CoverageForRoot
 	if coverageOf == nil {
 		coverageOf = repochange.Coverage
 	}
-	changed := false
-	s.sourceWatchMu.Lock()
-	if s.lastWatchCoverage == nil {
-		s.lastWatchCoverage = make(map[string]wire.SourceWatchCoverage)
-	}
+	sampled := make(map[string]wire.SourceWatchCoverage, len(p.Roots))
 	for _, r := range p.Roots {
-		key := watchCoverageKey(p.ID, r.Path)
-		current := SourceWatchCoverageDTO(coverageOf(r.Path))
-		prev, seen := s.lastWatchCoverage[key]
-		if (!seen && watchCoverageDegraded(current)) || (seen && current != prev) {
-			changed = true
-		}
-		s.lastWatchCoverage[key] = current
+		sampled[filepath.Clean(r.Path)] = SourceWatchCoverageDTO(coverageOf(r.Path))
 	}
-	s.sourceWatchMu.Unlock()
-	if !changed {
+
+	s.sourceWatchMu.Lock()
+	if s.watchCoverage[p.ID] != state {
+		s.sourceWatchMu.Unlock()
 		return false
 	}
-	_ = sourcefeed.PublishWorkspaceResync(ctx, p.ID, p.WorkspaceID())
+	for path := range state.roots {
+		if _, ok := sampled[path]; !ok {
+			delete(state.roots, path)
+		}
+	}
+	observedGen := state.generation
+	changed := false
+	for path, current := range sampled {
+		prev, seen := state.roots[path]
+		if (!seen && watchCoverageDegraded(current)) || (seen && current != prev) {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		if state.roots == nil {
+			state.roots = make(map[string]wire.SourceWatchCoverage, len(sampled))
+		}
+		for path, current := range sampled {
+			state.roots[path] = current
+		}
+		s.sourceWatchMu.Unlock()
+		return false
+	}
+	s.sourceWatchMu.Unlock()
+
+	if err := sourcefeed.PublishWorkspaceResync(ctx, p.ID, p.WorkspaceID()); err != nil {
+		return false
+	}
+
+	s.sourceWatchMu.Lock()
+	if s.watchCoverage[p.ID] == state && state.generation == observedGen {
+		if state.roots == nil {
+			state.roots = make(map[string]wire.SourceWatchCoverage, len(sampled))
+		}
+		for path, current := range sampled {
+			state.roots[path] = current
+		}
+	}
+	s.sourceWatchMu.Unlock()
 	return true
 }
 
