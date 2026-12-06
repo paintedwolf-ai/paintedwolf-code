@@ -108,6 +108,7 @@ export function createTranscriptViewportController(opts: {
   let activeSessionId = "";
   let sessionGeneration = 0;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let savePendingAfterMotion = false;
   let glideGeneration = 0;
   let gliding = false;
   let panelOpenedManually = false;
@@ -135,11 +136,23 @@ export function createTranscriptViewportController(opts: {
   /** Drops older pages cut off by a gap so the live tail is presented again. */
   let closeHistoryGap = () => {};
   const scheduleSave = () => {
+    if (disclosureMotion) {
+      savePendingAfterMotion = true;
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+      return;
+    }
     clearTimeout(saveTimer);
     saveTimer = setTimeout(
       () => controller.saveSession(),
       TRANSCRIPT_VIEWPORT_SAVE_IDLE_MS,
     );
+  };
+  const clearDisclosureMotion = () => {
+    disclosureMotion = undefined;
+    if (!savePendingAfterMotion) return;
+    savePendingAfterMotion = false;
+    scheduleSave();
   };
   // Jump motion and active search suspend the tail pin.
   const tailPinned = () =>
@@ -193,7 +206,7 @@ export function createTranscriptViewportController(opts: {
   /** The reader's intent applies at once; an unreadable layout only defers sampling the place. */
   const holdPlace = () => {
     if (disclosureMotion) disclosureMotion.userScrolledAway = true;
-    disclosureMotion = undefined;
+    clearDisclosureMotion();
     openTailDisclosures.clear();
     proseDelivery.cancel();
     cancelGlide();
@@ -202,7 +215,7 @@ export function createTranscriptViewportController(opts: {
 
   const followLatest = () => {
     closeHistoryGap();
-    disclosureMotion = undefined;
+    clearDisclosureMotion();
     openTailDisclosures.clear();
     pendingRestore = null;
     proseDelivery.cancel();
@@ -262,6 +275,7 @@ export function createTranscriptViewportController(opts: {
     attachStream: (next) => {
       if (stream === next) return;
       disclosureMotion = undefined;
+      savePendingAfterMotion = false;
       openTailDisclosures.clear();
       navigation.invalidate();
       proseDelivery.cancel();
@@ -275,6 +289,7 @@ export function createTranscriptViewportController(opts: {
     },
     activateSession: (sessionId, previousSessionId, preserveCurrent = false) => {
       disclosureMotion = undefined;
+      savePendingAfterMotion = false;
       openTailDisclosures.clear();
       const next = (sessionId).trim();
       const previous = (previousSessionId ?? activeSessionId).trim();
@@ -389,7 +404,7 @@ export function createTranscriptViewportController(opts: {
           onReaderInput: (direction) => {
             if (direction) paging.readerInput(direction);
             if (disclosureMotion) disclosureMotion.userScrolledAway = true;
-            disclosureMotion = undefined;
+            clearDisclosureMotion();
             openTailDisclosures.clear();
             pendingRestore = null;
             panelOpenedManually = false;
@@ -475,6 +490,11 @@ export function createTranscriptViewportController(opts: {
       if (direction === "close") {
         scrollportMotionForViewport(target)?.tail.releaseTailRange();
       }
+      if (saveTimer !== undefined) {
+        clearTimeout(saveTimer);
+        saveTimer = undefined;
+        savePendingAfterMotion = true;
+      }
       if (!disclosureMotion) {
         const wasFollowing =
           direction === "close"
@@ -525,7 +545,7 @@ export function createTranscriptViewportController(opts: {
         // Row measurements publish the final tail before following can resume.
         scheduleScrollportFrame(target, "observe", () => {
           if (disclosureMotion !== motion || motion.pending.size > 0) return;
-          disclosureMotion = undefined;
+          clearDisclosureMotion();
           denScrollDebugLog("scroll", "disclosure-motion", {
             key,
             direction,

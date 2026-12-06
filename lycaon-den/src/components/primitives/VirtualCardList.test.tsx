@@ -6,6 +6,8 @@ import {
 } from "../../find/find-controller.ts";
 import { listFindRevealHosts } from "../../find/find-reveal.ts";
 import { VirtualCardList } from "./VirtualCardList.tsx";
+import { ActivityGroupCard } from "../transcript/activity-group/ActivityGroupCard.tsx";
+import type { ActivityGroupItem } from "../../chat/transcript/projection/transcript-item-model.ts";
 import { createScrollportFixture, unbindTrackedScrollportMotion } from "../../platform/scrolling/scrollport-motion-test-harness.ts";
 import type { SharedResizeListener } from "../../layout/shared-resize-observer.ts";
 
@@ -175,5 +177,84 @@ describe("bounded card lists", () => {
     expect(frame.getAttribute("data-den-scrollport")).toBe("y");
     expect(frame.style.height).toBe("min(26rem, 50vh)");
     expect(viewport.querySelector('[data-index="0"]')).not.toBeNull();
+  });
+
+  it("remeasures an ancestor-scrolling list when a disclosure inside a sibling ActivityGroupCard toggles", async () => {
+    const groupItem: ActivityGroupItem = {
+      kind: "activity_group",
+      key: "ag-sibling",
+      anchorMessageId: "a1",
+      headline: "Read main.go",
+      sectionOrder: ["activities"],
+      entries: [
+        {
+          kind: "tool",
+          part: {
+            id: "tool-1",
+            toolCallId: "c1",
+            assistantMessageId: "a1",
+            messageId: "m1",
+            tool: "read",
+            kind: "read",
+            args: { path: "main.go" },
+            status: "completed",
+            output: "package main",
+          },
+        },
+      ],
+      approvals: [],
+      folds: [],
+      filesOmitted: 0,
+    };
+
+    let listTop = 40;
+    const view = render(() => (
+      <div
+        ref={(element) => {
+          element.scrollTo = vi.fn();
+          element.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
+        }}
+        style={{ height: "400px", "overflow-y": "auto" }}
+        data-testid="shared-scroller"
+      >
+        <ActivityGroupCard
+          item={groupItem}
+          taskMatches={new Map()}
+          sessionWorkers={[]}
+          messages={[]}
+          sessionId="s-vcl-sibling"
+        />
+        <VirtualCardList
+          scroll="ancestor"
+          items={Array.from({ length: 100 }, (_, i) => String(i))}
+          keyOf={(item) => item}
+          label="Rows"
+          estimateSize={48}
+        >
+          {(item) => <span data-row={item()}>{item()}</span>}
+        </VirtualCardList>
+      </div>
+    ));
+
+    const list = view.getByTestId("virtual-card-list");
+    list.getClientRects = () => ({ length: 1 } as DOMRectList);
+    list.getBoundingClientRect = () => new DOMRect(0, listTop, 600, 4800);
+
+    const scroller = view.getByTestId("shared-scroller");
+    scroller.scrollTop = 600;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(view.container.querySelector('[data-row="15"]')).not.toBeNull());
+
+    // Opening the disclosure inside the sibling ActivityGroupCard shifts the list down.
+    listTop = 280;
+    const toggle = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="activity-group-card"] button.den-transcript-disclosure-toggle',
+    )!;
+    fireEvent.click(toggle);
+    flush();
+
+    // VirtualCardList must receive the bubbling disclosure-layout event and re-measure its origin
+    // (row 0 is now within the scroll window at scrollTop=600 when origin=280+600=880).
+    await waitFor(() => expect(view.container.querySelector('[data-row="0"]')).not.toBeNull());
   });
 });
