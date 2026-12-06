@@ -141,7 +141,11 @@ class DesktopUI:
                     'limits': {'visited': 4096, 'depth': 64, 'child_count': 1024}}}
                 raise error
             yield node
-            pending.extend((node[index], depth + 1) for index in range(count))
+            for index in range(count):
+                try:
+                    pending.append((node[index], depth + 1))
+                except (IndexError, Exception):
+                    continue
 
     def _dialog_roots(self, window, dialog_name: str, deadline: float):
         for node in self.descendants(window, deadline):
@@ -233,8 +237,9 @@ class DesktopUI:
         identity: dict,
         *,
         require_showing: bool,
-        dialog_name: str,
+        dialog_name: str | None,
         deadline: float,
+        node=None,
     ) -> bool:
         state_focused = getattr(self.api, 'STATE_FOCUSED', None)
         if state_focused is None or self.app.process.poll() is not None:
@@ -246,7 +251,8 @@ class DesktopUI:
             for win_identity, window in self.windows(deadline):
                 if win_identity != identity:
                     continue
-                for root in self._dialog_roots(window, dialog_name, deadline):
+                roots = self._dialog_roots(window, dialog_name, deadline) if dialog_name is not None else [window]
+                for root in roots:
                     for candidate in self.descendants(root, deadline):
                         if (
                             candidate.getRole() == role
@@ -254,9 +260,13 @@ class DesktopUI:
                             and self.visible(candidate, require_showing=require_showing)
                         ):
                             matches.append(candidate)
-            if len(matches) != 1:
-                return False
-            if not matches[0].getState().contains(state_focused):
+            target = matches[0] if len(matches) == 1 else None
+            if target is None and node is not None:
+                # WebKitGTK recomputes entry accessible names from label + value/placeholder
+                # when BackSpace clears a pre-filled value (e.g. "Endpoint URL http://..." -> "Endpoint URL https://…").
+                if node.getRole() == role and self.visible(node, require_showing=require_showing):
+                    target = node
+            if target is None or not target.getState().contains(state_focused):
                 return False
             return process_identity(identity['pid']) == identity and owned_process(identity['pid'], self.app)
         except Exception:
@@ -572,6 +582,7 @@ class DesktopUI:
                 require_showing=require_showing,
                 dialog_name=dialog_name,
                 deadline=time.monotonic() + 2.0,
+                node=node,
             ):
                 return f'focus-lost-before-{op}'
             try:
@@ -602,12 +613,15 @@ class DesktopUI:
             raise ValueError('desktop fill keyboard fallback flag must be explicit')
         if type(prefer_keyboard) is not bool:
             raise ValueError('desktop fill prefer_keyboard flag must be explicit')
-        if (allow_keyboard_fallback or prefer_keyboard) and (dialog_name is None or role != self.api.ROLE_ENTRY):
+        allowed_kb_roles = {self.api.ROLE_ENTRY, getattr(self.api, 'ROLE_PASSWORD_TEXT', self.api.ROLE_ENTRY)}
+        if (allow_keyboard_fallback or prefer_keyboard) and role not in allowed_kb_roles:
+            raise ValueError('keyboard fallback requires an explicit editable entry fixture')
+        if allow_keyboard_fallback and not prefer_keyboard and dialog_name is None:
             raise ValueError('keyboard fallback requires an explicit dialog-scoped entry fixture')
         identity, node = self._find_owned(role, name, require_showing=require_showing, dialog_name=dialog_name)
         if not isinstance(value, str) or len(value.encode()) > 65536:
             raise ValueError('normal native editable input exceeds its fixture bound')
-        if prefer_keyboard and dialog_name is not None:
+        if prefer_keyboard:
             node_state = node.getState()
             read_only = hasattr(self.api, 'STATE_READ_ONLY') and node_state.contains(self.api.STATE_READ_ONLY)
             non_editable = hasattr(self.api, 'STATE_EDITABLE') and not node_state.contains(self.api.STATE_EDITABLE)

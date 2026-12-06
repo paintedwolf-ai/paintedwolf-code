@@ -215,7 +215,7 @@ def invocations(app, session_id, tool_names, *, include_result: bool = False):
     return result
 
 
-def provider_for_endpoint(app, label: str, endpoint: str) -> dict | None:
+def provider_for_endpoint(app, label: str, endpoint: str, *, expected_kind: str = 'openai-compatible') -> dict | None:
     """Read-only nonsecret witness of a keyless custom provider in providers.local.yaml."""
     if not isinstance(label, str) or not 1 <= len(label) <= 128 or not isinstance(endpoint, str) or not endpoint:
         raise ValueError('provider observer requires bounded label and endpoint')
@@ -270,11 +270,14 @@ def provider_for_endpoint(app, label: str, endpoint: str) -> dict | None:
     row = matches[0]
     provider_id = row.get('id')
     if (not isinstance(provider_id, str) or re.fullmatch(r'[a-zA-Z0-9_.-]{1,128}', provider_id) is None
-            or row.get('label') != label or row.get('kind') != 'openai-compatible'
-            or row.get('base_url') != endpoint or row.get('requires_api_key') is True):
-        raise ValueError('normal provider setup differs from its keyless fixture identity')
-    return {'provider_id': provider_id, 'kind': 'openai-compatible', 'configured': True,
-            'requires_api_key': False, 'credential_present': False, 'witness_source': 'profile_observer'}
+            or row.get('label') != label or row.get('kind') != expected_kind
+            or row.get('base_url') != endpoint
+            or (expected_kind == 'openai-compatible' and row.get('requires_api_key') is True)):
+        raise ValueError('normal provider setup differs from its fixture identity')
+    return {'provider_id': provider_id, 'kind': expected_kind, 'configured': True,
+            'requires_api_key': bool(row.get('requires_api_key')),
+            'credential_present': expected_kind == 'litellm-proxy',
+            'witness_source': 'profile_observer'}
 
 
 def default_model_policy(app) -> dict | None:
