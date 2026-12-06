@@ -139,7 +139,16 @@ class DesktopUI:
             yield node
             pending.extend((node[index], depth + 1) for index in range(count))
 
-    def find(self, role: int, name: str, *, require_showing: bool = True):
+    def _dialog_roots(self, window, dialog_name: str, deadline: float):
+        for node in self.descendants(window, deadline):
+            if (
+                node.getRole() == self.api.ROLE_DIALOG
+                and node.name == dialog_name
+                and self.visible(node, require_showing=True)
+            ):
+                yield node
+
+    def find(self, role: int, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
         if not isinstance(name, str) or not 0 < len(name) <= 256:
             raise ValueError('desktop action requires an exact bounded control name')
         matches, observed_roles, deadline = [], set(), time.monotonic() + 15
@@ -147,16 +156,25 @@ class DesktopUI:
             matches = []
             try:
                 for identity, window in self.windows(deadline):
-                    for node in self.descendants(window, deadline):
-                        node_role = node.getRole()
-                        if self.visible(node, require_showing=require_showing) and node.name == name:
-                            observed_roles.add(int(node_role))
-                            if node_role == role:
-                                matches.append((identity, node))
+                    roots = (
+                        self._dialog_roots(window, dialog_name, deadline)
+                        if dialog_name is not None
+                        else (window,)
+                    )
+                    for root in roots:
+                        for node in self.descendants(root, deadline):
+                            node_role = node.getRole()
+                            if self.visible(node, require_showing=require_showing) and node.name == name:
+                                observed_roles.add(int(node_role))
+                                if node_role == role:
+                                    matches.append((identity, node))
             except CaseUnavailable as error:
-                error.observations = {**getattr(error, 'observations', {}), 'desktop_control': {
+                control_obs = {
                     'role': int(role), 'name': name, 'match_count': len(matches),
-                    'inventory_complete': False, 'observed_roles': sorted(observed_roles)}}
+                    'inventory_complete': False, 'observed_roles': sorted(observed_roles)}
+                if dialog_name is not None:
+                    control_obs['dialog_name'] = dialog_name
+                error.observations = {**getattr(error, 'observations', {}), 'desktop_control': control_obs}
                 raise
             except (ValueError, TypeError):
                 raise
@@ -165,8 +183,10 @@ class DesktopUI:
                     time.sleep(0.05)
                     continue
                 refusal = CaseUnavailable('normal-native-control-inventory-unavailable')
-                refusal.observations = {'desktop_control': {'role': int(role), 'name': name},
-                                        'exception_type': type(error).__name__}
+                control_obs = {'role': int(role), 'name': name}
+                if dialog_name is not None:
+                    control_obs['dialog_name'] = dialog_name
+                refusal.observations = {'desktop_control': control_obs, 'exception_type': type(error).__name__}
                 raise refusal from None
             if len(matches) > 1:
                 break
@@ -182,12 +202,15 @@ class DesktopUI:
             error.observations = {'launcher_exit_code': code}
             raise error
         error = CaseUnavailable('normal-native-control-is-missing-or-ambiguous')
-        error.observations = {'desktop_control': {'role': int(role), 'name': name, 'match_count': len(matches),
-            'observed_roles': sorted(observed_roles)}}
+        control_obs = {'role': int(role), 'name': name, 'match_count': len(matches),
+                       'observed_roles': sorted(observed_roles)}
+        if dialog_name is not None:
+            control_obs['dialog_name'] = dialog_name
+        error.observations = {'desktop_control': control_obs}
         raise error
 
-    def click(self, name: str, *, require_showing: bool = True):
-        node = self.find(self.api.ROLE_PUSH_BUTTON, name, require_showing=require_showing)
+    def click(self, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
+        node = self.find(self.api.ROLE_PUSH_BUTTON, name, require_showing=require_showing, dialog_name=dialog_name)
         try:
             action = node.queryAction()
             if action.nActions != 1 or action.doAction(0) is not True:

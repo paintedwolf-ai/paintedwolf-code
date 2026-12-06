@@ -570,10 +570,83 @@ class InstalledUiAdapterTests(unittest.TestCase):
             ui.click('OpenAI-compatible', require_showing=False)
         self.assertEqual(scrolled_btn._action.clicks, 1)
 
+        # Dialog-scoped lookup: matches scrolled STATE_VISIBLE option inside visible 'Add an AI provider' dialog,
+        # rejects matching button on a background surface outside the dialog, and rejects non-actionable disabled button.
+        class _DialogState:
+            def __init__(self, states):
+                self._states = set(states)
+            def contains(self, s):
+                return s in self._states
+
+        class _DialogAction:
+            def __init__(self):
+                self.nActions = 1
+                self.clicks = 0
+            def doAction(self, _idx):
+                self.clicks += 1
+                return True
+
+        class _DialogNode:
+            def __init__(self, role, name, states, children=()):
+                self._role = role
+                self.name = name
+                self._states = _DialogState(states)
+                self._children = list(children)
+                self._action = _DialogAction()
+            @property
+            def childCount(self):
+                return len(self._children)
+            def __getitem__(self, idx):
+                return self._children[idx]
+            def getRole(self):
+                return self._role
+            def getState(self):
+                return self._states
+            def queryAction(self):
+                return self._action
+
+        api2 = SimpleNamespace(
+            STATE_DEFUNCT=1, STATE_SHOWING=2, STATE_VISIBLE=3, STATE_SENSITIVE=4, STATE_ENABLED=5,
+            ROLE_PUSH_BUTTON=43, ROLE_DIALOG=16,
+        )
+        ui2 = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
+        ui2.api = api2
+        ui2.app = SimpleNamespace(process=SimpleNamespace(poll=lambda: None))
+        identity = {'pid': 1234, 'start_time_ticks': 99}
+
+        # Background surface button (outside dialog) + dialog scrolled button -> only dialog button clicked.
+        bg_btn = _DialogNode(43, 'OpenAI-compatible', {2, 3, 4, 5})
+        dlg_btn = _DialogNode(43, 'OpenAI-compatible', {3, 4, 5})
+        dlg = _DialogNode(16, 'Add an AI provider', {2, 3, 4, 5}, children=[dlg_btn])
+        win_with_dlg = _DialogNode(0, 'Main', {2, 3, 4, 5}, children=[bg_btn, dlg])
+        with patch.object(ui2, 'windows', return_value=[(identity, win_with_dlg)]), \
+             patch.object(desktop_ui, 'process_identity', return_value=identity), \
+             patch.object(desktop_ui, 'owned_process', return_value=True):
+            ui2.click('OpenAI-compatible', require_showing=False, dialog_name='Add an AI provider')
+        self.assertEqual(dlg_btn._action.clicks, 1)
+        self.assertEqual(bg_btn._action.clicks, 0)
+
+        # Wrong-surface negative control: button exists on background surface only, no visible dialog -> CaseUnavailable.
+        win_bg_only = _DialogNode(0, 'Main', {2, 3, 4, 5}, children=[bg_btn])
+        with patch.object(ui2, 'windows', return_value=[(identity, win_bg_only)]), \
+             patch.object(desktop_ui.time, 'monotonic', side_effect=[0.0, 0.1, 20.0]):
+            with self.assertRaises(CaseUnavailable):
+                ui2.click('OpenAI-compatible', require_showing=False, dialog_name='Add an AI provider')
+
+        # Non-actionable (disabled) button inside visible dialog -> CaseUnavailable.
+        disabled_btn = _DialogNode(43, 'OpenAI-compatible', {3, 4})  # missing STATE_ENABLED (5)
+        dlg_disabled = _DialogNode(16, 'Add an AI provider', {2, 3, 4, 5}, children=[disabled_btn])
+        win_disabled = _DialogNode(0, 'Main', {2, 3, 4, 5}, children=[dlg_disabled])
+        with patch.object(ui2, 'windows', return_value=[(identity, win_disabled)]), \
+             patch.object(desktop_ui.time, 'monotonic', side_effect=[0.0, 0.1, 20.0]):
+            with self.assertRaises(CaseUnavailable):
+                ui2.click('OpenAI-compatible', require_showing=False, dialog_name='Add an AI provider')
+
     def test_add_keyless_provider_via_ui_passes_require_showing_false_for_desktop_ui(self):
         from linux_release.installed_cases import desktop_ui
 
         clicks = []
+        fills = []
 
         class RecordingDesktopUI(desktop_ui.DesktopUI):
             def __init__(self, _app):
@@ -589,6 +662,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 clicks.append((name, kwargs))
 
             def fill(self, role, name, value):
+                fills.append((role, name, value))
                 return None
 
         app = MagicMock()
@@ -604,6 +678,8 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertEqual(got, witness)
         self.assertEqual(clicks, [
             ('Add AI provider', {}),
-            ('OpenAI-compatible', {'require_showing': False}),
+            ('OpenAI-compatible', {'require_showing': False, 'dialog_name': 'Add an AI provider'}),
             ('Add AI provider', {}),
         ])
+        self.assertEqual(len(fills), 2)
+        self.assertEqual(fills[1][2], 'http://127.0.0.1:4444/v1')
