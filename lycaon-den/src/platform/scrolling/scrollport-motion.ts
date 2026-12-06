@@ -79,12 +79,21 @@ class ScrollportMotion {
       reconcilePinnedTail: () => this.tail.reconcilePinnedTail(),
       scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
       handOffHeldRange: (offset, caller) => this.tail.holdUndeclaredContraction(offset, caller),
+      directInputFloor: () => {
+        const nativeOffset = this.viewport.scrollTop;
+        return this.extent.hasActiveLease("direct_input") && this.isNativelyClamped(nativeOffset)
+          ? this.intendedOffsetY
+          : nativeOffset;
+      },
       acquireExtentLease: (owner, floorOffset, opts) => this.extent.acquire(owner, floorOffset, opts),
       extentHeld: () => this.extent.extentHoldAppliedPx,
-      resetApplicationClaim: () => {
-        this.lastObservedOffsetY = this.viewport.scrollTop;
-        this.intendedOffsetY = this.viewport.scrollTop;
-        this.clampDetected = false;
+      resetApplicationClaim: (floorOffset) => {
+        const nativeOffset = this.viewport.scrollTop;
+        this.lastObservedOffsetY = nativeOffset;
+        if (Math.abs(floorOffset - nativeOffset) <= SCROLL_EPSILON_PX) {
+          this.intendedOffsetY = nativeOffset;
+          this.clampDetected = false;
+        }
         this.pressAnchor.end();
         this.trace.resetDisclosure();
         this.contentShiftRemainder = 0;

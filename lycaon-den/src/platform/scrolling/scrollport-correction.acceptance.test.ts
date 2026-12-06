@@ -363,4 +363,40 @@ describe("ScrollportMotion single measure-phase layout correction", () => {
     expect(writes).toEqual([]);
     unbindScrollportMotion(fixture.host);
   });
+
+  it("preserves the direct-input lease floor when a wheel event arrives after a contraction clamp before layout notifies", () => {
+    const frames = stubAnimationFrames();
+    const fixture = createScrollportFixture({
+      clientHeight: 558,
+      initialScrollHeight: 2573,
+      initialScrollTop: 1998,
+    });
+    document.body.append(fixture.host);
+    fixture.motion.tail.setTailPin(() => false);
+
+    const commits: Array<{ source: string; top: number }> = [];
+    fixture.motion.subscribeCommits((source, pos) => {
+      commits.push({ source, top: pos.top });
+    });
+
+    // Wheel stream active at 1998 (height 2573, tail 2015).
+    fixture.motion.input.noteNativeInput("wheel");
+    expect(fixture.viewport.scrollTop).toBe(1998);
+
+    // Content contracts 2573 -> 2325, clamping scrollTop 1998 -> 1767, and another wheel event
+    // arrives before ResizeObserver notifies layout.
+    fixture.setNaturalScrollHeight(2325, { notify: false });
+    expect(fixture.viewport.scrollTop).toBe(1767);
+    fixture.motion.input.noteNativeInput("wheel");
+    fixture.viewport.dispatchEvent(new Event("scroll"));
+
+    // Layout observation publishes the retained spacer and the measure phase restores 1998.
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+
+    expect(extentHoldPx(fixture.viewport)).toBe(231);
+    expect(fixture.viewport.scrollTop).toBe(1998);
+    expect(commits).toEqual([{ source: "layout_compensation", top: 1998 }]);
+    unbindScrollportMotion(fixture.host);
+  });
 });
