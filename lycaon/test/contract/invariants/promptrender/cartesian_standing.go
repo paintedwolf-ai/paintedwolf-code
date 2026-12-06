@@ -58,8 +58,8 @@ func runCoordinatorPromptAndProcedureMatrix(
 			checkPythonFloor("coordinator:"+st.ID, auth, sum)
 		}
 		if st.SessionMode == api.SessionModeAgent && st.RootCount == 0 && st.WorkflowState == hoststate.WorkflowWorkersInFlight {
-			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["pack_board"] {
-				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q pack_board=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["pack_board"]))
+			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["pack_board"] || auth.Reader.Held()["command"] {
+				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q pack_board=%t command=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["pack_board"], auth.Reader.Held()["command"]))
 			} else {
 				sum.FolderlessParkVerified = true
 			}
@@ -92,7 +92,7 @@ func runCoordinatorPromptAndProcedureMatrix(
 		if err := renderRunStateVariants(ctx, s, bundle, st, auth, stSkills, idx, resolveNamed, cache, runStateAuthChecked, sum); err != nil {
 			return err
 		}
-		if err := renderAndCheckToolProcedures(ctx, s, bundle.inj, "coord:"+st.ID, st.Overlay.Catalog.Revision, auth, st.SessionMode, st.Posture, resolveNamed, cache, sum); err != nil {
+		if err := renderAndCheckToolProcedures(ctx, s, bundle.inj, "coord:"+st.ID, st.Overlay.Catalog.Revision, &st, auth, st.SessionMode, st.Posture, resolveNamed, cache, sum); err != nil {
 			return err
 		}
 		if !checkedToolDescAuth[auth.Digest] {
@@ -151,8 +151,15 @@ func renderAndCheckCoordinatorStandingPrompt(
 	}
 	sum.CoordinatorPromptCount++
 	label := fmt.Sprintf("coordinator standing %s (%s)", st.TurnProfile.SurfaceID, st.ID)
+	if msg := checkDirectWorkReturnsInput(st.DirectWorkReturns, label, vars); msg != "" {
+		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, msg)
+	}
 	checkClaimsCached(cache, rKey, auth.Digest, func(v string) { sum.Violations = append(sum.Violations, v) }, func() []string {
-		return checkClaimsOnce(s, label, promptText, auth, st.SessionMode, st.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+		viols := checkClaimsOnce(s, label, promptText, auth, st.SessionMode, st.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+		if roViols := checkCoordinatingReadOnlyRender(label, promptText, st, auth, viols); len(roViols) > 0 {
+			sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, roViols...)
+		}
+		return viols
 	})
 	return nil
 }
@@ -343,6 +350,7 @@ func renderAndCheckToolProcedures(
 	s *Stock,
 	injRenderer *prompts.InjectRenderer,
 	idLabel, rev string,
+	coordState *hoststate.CoordinatorState,
 	auth hoststate.TurnAuthority,
 	mode api.SessionMode,
 	posture api.SessionPosture,
@@ -375,7 +383,13 @@ func renderAndCheckToolProcedures(
 	}
 	label := fmt.Sprintf("tool-procedures (%s)", idLabel)
 	checkClaimsCached(cache, rKey, auth.Digest, func(v string) { sum.Violations = append(sum.Violations, v) }, func() []string {
-		return checkClaimsOnce(s, label, procText, auth, mode, posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+		viols := checkClaimsOnce(s, label, procText, auth, mode, posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+		if coordState != nil {
+			if roViols := checkCoordinatingReadOnlyRender(label, procText, *coordState, auth, viols); len(roViols) > 0 {
+				sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, roViols...)
+			}
+		}
+		return viols
 	})
 	return nil
 }
@@ -521,8 +535,15 @@ func runCoordinatorStandingBoundaryVariants(
 			return rErr
 		}
 		sum.CoordinatorPromptCount++
-		viols := checkClaimsOnce(s, "standing-boundary/"+tr.ExecutionModeEntered, text, auth, sample.SessionMode, sample.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+		lbl := "standing-boundary/" + tr.ExecutionModeEntered
+		if msg := checkDirectWorkReturnsInput(sample.DirectWorkReturns, lbl, vars); msg != "" {
+			sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, msg)
+		}
+		viols := checkClaimsOnce(s, lbl, text, auth, sample.SessionMode, sample.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 		sum.Violations = append(sum.Violations, viols...)
+		if roViols := checkCoordinatingReadOnlyRender(lbl, text, sample, auth, viols); len(roViols) > 0 {
+			sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, roViols...)
+		}
 	}
 
 	sum.markCase("investigate delegation with read-only roster and without worker messaging")
@@ -634,7 +655,7 @@ func runWorkerPersonaAndInjectMatrix(
 		if wEngine != engine {
 			wInjRenderer = prompts.NewInjectRenderer(wEngine)
 		}
-		if err := renderAndCheckToolProcedures(ctx, s, wInjRenderer, "worker:"+ws.ID, wRev, auth, ws.ParentSessionMode, ws.Posture, nil, cache, sum); err != nil {
+		if err := renderAndCheckToolProcedures(ctx, s, wInjRenderer, "worker:"+ws.ID, wRev, nil, auth, ws.ParentSessionMode, ws.Posture, nil, cache, sum); err != nil {
 			return err
 		}
 		if !checkedDesc[auth.Digest] {

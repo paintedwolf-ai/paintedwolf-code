@@ -298,7 +298,7 @@ func (f concurrentRenderFixture) renderRecipientPrompts(ctx context.Context, coo
 	}
 	renderer := prompts.NewInjectRenderer(f.engine)
 	sum := &CartesianSummary{}
-	if err := renderAndCheckToolProcedures(ctx, f.stock, renderer, f.coord.ID, f.stock.Catalog.Revision, coord,
+	if err := renderAndCheckToolProcedures(ctx, f.stock, renderer, f.coord.ID, f.stock.Catalog.Revision, &f.coord, coord,
 		f.coord.SessionMode, f.coord.Posture, nil, f.cache, sum); err != nil {
 		return err
 	}
