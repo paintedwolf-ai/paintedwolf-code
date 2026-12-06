@@ -582,3 +582,94 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 		})
 	}
 }
+
+func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
+	sink := &recordingSourceSink{}
+	t.Cleanup(sourcefeed.Bind(sink))
+
+	root := t.TempDir()
+	var covMu sync.Mutex
+	currentCov := repochange.WatchCoverage{Root: root, Watching: true, Truncated: 56, WatchLimit: true}
+	reseeded := make(chan struct{}, 1)
+	setCov := func(c repochange.WatchCoverage) {
+		covMu.Lock()
+		defer covMu.Unlock()
+		currentCov = c
+	}
+	getCov := func(string) repochange.WatchCoverage {
+		covMu.Lock()
+		defer covMu.Unlock()
+		return currentCov
+	}
+
+	server := newSourceHandlerFixture(t, func(d *Deps) {
+		d.SourceInventory = &countingInventory{}
+		d.WatchNeedsSeed = func(string) bool {
+			return getCov(root).Truncated > 0
+		}
+		d.CatalogSnapshot = func(context.Context, string, []sourcecatalog.Root) (sourcecatalog.Snapshot, error) {
+			setCov(repochange.WatchCoverage{Root: root, Watching: true, Complete: true, Truncated: 0, WatchLimit: false})
+			select {
+			case reseeded <- struct{}{}:
+			default:
+			}
+			return sourcecatalog.Snapshot{}, nil
+		}
+	})
+	server.Watch.CoverageForRoot = getCov
+
+	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
+	testutil.FailErr(t, "create project", err)
+	t.Cleanup(func() {
+		_ = server.Watch.StopProjectWatch(context.Background(), proj.ID)
+		server.Views.background.Wait(context.Background())
+	})
+
+	// 1. Initial degraded observation emits watch-limit resync.
+	if !publishWatchCoverageForTest(t.Context(), server.Watch, proj) {
+		t.Fatal("expected initial degraded watch-limit resync")
+	}
+	if got := len(sink.snapshot()); got != 1 {
+		t.Fatalf("got %d events, want 1", got)
+	}
+
+	// 2. User reopens a file in-session via Editor.OnDocumentOpened -> schedules
+	//    degraded watch recovery, re-seeds to live, and emits recovery resync.
+	if server.Editor.OnDocumentOpened == nil {
+		t.Fatal("expected sourceapi.New to wire Editor.OnDocumentOpened")
+	}
+	server.Editor.OnDocumentOpened(t.Context(), proj)
+	select {
+	case <-reseeded:
+	case <-t.Context().Done():
+		t.Fatal("timed out waiting for reopen-triggered watch reseed")
+	}
+
+	testutil.WaitFor(t, "recovery resync published after reopen", func() bool {
+		return len(sink.snapshot()) == 2
+	})
+	events := sink.snapshot()
+	if events[1].ProjectID != proj.ID || events[1].WorkspaceID != proj.WorkspaceID() || !events[1].Resync {
+		t.Fatalf("unexpected recovery resync event: %+v", events[1])
+	}
+
+	// 3. Once coverage is live, ScheduleDegradedWatchRecovery is a zero-work no-op.
+	if server.Watch.ScheduleDegradedWatchRecovery(t.Context(), proj) {
+		t.Fatal("expected ScheduleDegradedWatchRecovery to return false on healthy live project")
+	}
+
+	// 4. Suspended or stale-generation projects must NOT trigger redundant recovery scheduling.
+	setCov(repochange.WatchCoverage{Root: root, Watching: true, Truncated: 12, WatchLimit: true})
+	resume, err := server.Watch.SuspendProjectWatch(t.Context(), proj.ID)
+	testutil.FailErr(t, "suspend project", err)
+	if server.Watch.ScheduleDegradedWatchRecovery(t.Context(), proj) {
+		t.Fatal("expected ScheduleDegradedWatchRecovery to return false while project watch is suspended")
+	}
+	resume()
+
+	staleProj := *proj
+	staleProj.RootsGeneration++
+	if server.Watch.ScheduleDegradedWatchRecovery(t.Context(), &staleProj) {
+		t.Fatal("expected ScheduleDegradedWatchRecovery to return false for stale RootsGeneration")
+	}
+}
