@@ -149,15 +149,18 @@ def _right_click_node(env: dict[str, str], xdotool_bin: str, ui: DesktopUI, node
         raise CaseUnavailable("installed-trash-node-extents-empty")
     cx = int(ext.x) + max(int(ext.width) // 2, 1)
     cy = int(ext.y) + max(int(ext.height) // 2, 1)
-    result = subprocess.run(
-        [xdotool_bin, "mousemove", "--sync", str(cx), str(cy), "click", "3"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env=env,
-        timeout=10,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [xdotool_bin, "mousemove", str(cx), str(cy), "click", "3"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=10,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise CaseUnavailable("xdotool-right-click-timed-out") from None
     if result.returncode != 0:
         raise CaseUnavailable(
             f"xdotool-right-click-failed: rc={result.returncode} stderr={result.stderr[:200]!r}"
