@@ -20,8 +20,8 @@ import { manualHarnessTools } from "./manual-harness-tools.ts";
 
 type Phase = "live" | "settled" | "reload";
 type PendingTurn = { pending: boolean; id: string; session_id: string };
-type ReceiptRecord = { phase: Phase; status: number; limit: string | null; state: string | null; activityRevision: number | null; executionsLength: number; activitiesLength: number };
-type DocumentRecord = { phase: Phase; status: number; revision: string | null; settled: boolean | null; rowsLength: number; totalRows: number; complete: boolean | null };
+type ReceiptRecord = { phase: Phase; status: number; programId: string | null; limit: string | null; state: string | null; activityRevision: number | null; executionsLength: number; activitiesLength: number };
+type DocumentRecord = { phase: Phase; status: number; scopes: string | null; revision: string | null; settled: boolean | null; rowsLength: number; totalRows: number; complete: boolean | null; rowText: string };
 type WindowRecord = { phase: Phase; status: number; windowId: string; errorCode: string | null };
 
 const scriptsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts");
@@ -66,6 +66,7 @@ function attachEvidenceRecorder(page: Page) {
       receipts.push({
         phase: currentPhase,
         status,
+        programId: body?.program?.id ?? null,
         limit: parsed.searchParams.get("limit"),
         state: body?.program?.state ?? null,
         activityRevision: body?.program?.activity_revision ?? null,
@@ -81,11 +82,13 @@ function attachEvidenceRecorder(page: Page) {
       documents.push({
         phase: currentPhase,
         status,
+        scopes: parsed.searchParams.get("scopes"),
         revision: body?.revision ?? null,
         settled: body?.settled ?? null,
         rowsLength: body?.rows?.length ?? 0,
         totalRows: body?.total_rows ?? 0,
         complete: body?.complete ?? null,
+        rowText: (body?.rows ?? []).map((row) => row.text).join("\n"),
       });
       return;
     }
@@ -188,14 +191,27 @@ test.describe.serial("portable command desktop smoke", () => {
       await expect(midReceiptLink).toBeVisible({ timeout: 15_000 });
       await midReceiptLink.click();
 
-      await expect(page.getByTestId("chat-content-page")).toBeVisible({ timeout: 15_000 });
+      const contentPage = page.getByTestId("chat-content-page");
+      await expect(contentPage).toBeVisible({ timeout: 15_000 });
       await expect.poll(async () => {
         await recorder.drain();
-        return (
-          recorder.receipts.some((entry) => entry.phase === "live" && entry.status === 200 && entry.executionsLength > 0) &&
-          recorder.documents.some((entry) => entry.phase === "live" && entry.status === 200 && entry.rowsLength > 0)
+        const liveReceipt = recorder.receipts.find(
+          (entry) => entry.phase === "live" && entry.status === 200 && entry.executionsLength > 0 && entry.programId !== null,
+        );
+        if (!liveReceipt?.programId) return false;
+        const pid = liveReceipt.programId;
+        return recorder.documents.some(
+          (entry) =>
+            entry.phase === "live" &&
+            entry.status === 200 &&
+            entry.rowsLength > 0 &&
+            ((entry.scopes?.includes(pid) ?? false) || entry.rowText.includes(pid)),
         );
       }, { timeout: 20_000 }).toBe(true);
+      const liveProgramId = recorder.receipts.find(
+        (entry) => entry.phase === "live" && entry.status === 200 && entry.executionsLength > 0 && entry.programId !== null,
+      )?.programId;
+      expect(liveProgramId).toBeTruthy();
 
       const pending = await apiJson<PendingTurn>(request, "GET", `/harness/llm/pending?wait=30000&session_id=${sessionId}`);
       expect(pending.pending).toBe(true);
@@ -216,19 +232,43 @@ test.describe.serial("portable command desktop smoke", () => {
 
       await expect.poll(async () => {
         await recorder.drain();
-        return recorder.receipts.some((entry) => entry.status === 200 && entry.state === "completed" && entry.executionsLength > 0);
-      }, { timeout: 20_000 }).toBe(true);
-
-      await expect.poll(async () => {
-        await recorder.drain();
         return recorder.documents.some(
-          (entry) => entry.phase === "settled" && entry.status === 200 && entry.settled === true && entry.rowsLength > 0,
+          (entry) =>
+            entry.phase === "settled" &&
+            entry.status === 200 &&
+            entry.settled === true &&
+            entry.rowsLength > 0 &&
+            ((entry.scopes?.includes(liveProgramId!) ?? false) || entry.rowText.includes(liveProgramId!)),
         );
       }, { timeout: 20_000 }).toBe(true);
 
-      await expect(page.getByTestId("chat-content-page")).toBeVisible({ timeout: 15_000 });
+      await expect(contentPage).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId("chat-process-pretty-refresh")).toHaveCount(0);
       await recorder.drain();
+
+      const settledPhaseReceipts = recorder.receipts.filter(
+        (entry) => entry.phase === "settled" && entry.status === 200,
+      );
+      if (settledPhaseReceipts.length > 0) {
+        // Any settled-phase receipt fetch must be completed for this command.
+        expect(
+          settledPhaseReceipts.some(
+            (entry) => entry.programId === liveProgramId && entry.state === "completed" && entry.executionsLength > 0,
+          ),
+        ).toBe(true);
+      } else {
+        // Cached receipt reuse for the same command is valid when live already observed completion.
+        expect(
+          recorder.receipts.some(
+            (entry) =>
+              entry.phase === "live" &&
+              entry.status === 200 &&
+              entry.programId === liveProgramId &&
+              entry.state === "completed" &&
+              entry.executionsLength > 0,
+          ),
+        ).toBe(true);
+      }
 
       recorder.setPhase("reload");
       await reloadToSession(page, project.id, sessionId);
@@ -260,17 +300,19 @@ test.describe.serial("portable command desktop smoke", () => {
         expect(receiptRevisions[index]).toBeGreaterThanOrEqual(receiptRevisions[index - 1] ?? 0);
       }
 
+      const matchesProgram = (entry: DocumentRecord) =>
+        (entry.scopes?.includes(liveProgramId!) ?? false) || entry.rowText.includes(liveProgramId!);
       const liveReceipts = recorder.receipts.filter(
-        (entry) => entry.phase === "live" && entry.status === 200 && entry.executionsLength > 0,
+        (entry) => entry.phase === "live" && entry.status === 200 && entry.programId === liveProgramId && entry.executionsLength > 0,
       );
       const liveDocs = recorder.documents.filter(
-        (entry) => entry.phase === "live" && entry.status === 200 && entry.rowsLength > 0,
+        (entry) => entry.phase === "live" && entry.status === 200 && entry.rowsLength > 0 && matchesProgram(entry),
       );
       const settledDocs = recorder.documents.filter(
-        (entry) => entry.phase === "settled" && entry.status === 200 && entry.settled === true,
+        (entry) => entry.phase === "settled" && entry.status === 200 && entry.settled === true && matchesProgram(entry),
       );
       const reloadDocs = recorder.documents.filter(
-        (entry) => entry.phase === "reload" && entry.status === 200 && entry.settled === true,
+        (entry) => entry.phase === "reload" && entry.status === 200 && entry.settled === true && matchesProgram(entry),
       );
       expect(liveReceipts.length).toBeGreaterThanOrEqual(1);
       expect(liveDocs.length).toBeGreaterThanOrEqual(1);
@@ -278,7 +320,9 @@ test.describe.serial("portable command desktop smoke", () => {
       expect(reloadDocs.length).toBeGreaterThanOrEqual(1);
       expect(reloadDocs[0]?.revision).toBe(settledDocs.at(-1)?.revision);
 
-      const reloadReceipts = recorder.receipts.filter((entry) => entry.phase === "reload" && entry.status === 200);
+      const reloadReceipts = recorder.receipts.filter(
+        (entry) => entry.phase === "reload" && entry.status === 200 && entry.programId === liveProgramId,
+      );
       expect(reloadReceipts.length).toBeGreaterThanOrEqual(1);
       expect(reloadReceipts.length).toBeLessThanOrEqual(6);
 
