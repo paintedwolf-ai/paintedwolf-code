@@ -321,6 +321,15 @@ def execute(binding: dict, capability: str, case: str, evidence_root: Path) -> d
         status, observations, streams = 'unverified', {'reason': 'native-security-observer-unavailable',
             **getattr(error, 'observations', {})}, getattr(error, 'streams', {})
     except (ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
-        status, observations, streams = 'failed', {'reason': 'native-security-contract-refused',
-            **getattr(error, 'observations', {})}, getattr(error, 'streams', {})
+        import traceback
+        tb = traceback.extract_tb(error.__traceback__)
+        origin = f'{Path(tb[-1].filename).name}:{tb[-1].lineno}:{tb[-1].name}' if tb else ''
+        detail = str(error).replace('\n', ' ')[:200]
+        status, observations, streams = 'failed', {
+            'reason': 'native-security-contract-refused',
+            'exception_type': type(error).__name__,
+            'exception_origin': origin,
+            'exception_detail': detail,
+            **getattr(error, 'observations', {}),
+        }, getattr(error, 'streams', {})
     return retain(binding, capability, case, evidence_root, status, observations, streams)

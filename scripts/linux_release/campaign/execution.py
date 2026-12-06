@@ -206,10 +206,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             for case_index, case in enumerate(row["cases"]):
                 case_key = f"{row['capability']}/{case}"
                 if case_key not in {
-                    "accessibility/atspi-text-attributes",
-                    "accessibility/overflow-and-large-text",
                     "browser/allowed-local-server",
-                    "clipboard/primary-selection",
                     "confinement/system-v-ipc-isolation",
                 }:
                     cases.append(retain(binding, row["capability"], case, retained, "unverified",
