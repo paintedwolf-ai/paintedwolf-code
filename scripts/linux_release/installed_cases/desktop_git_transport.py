@@ -29,7 +29,11 @@ import tempfile
 import threading
 import time
 
+from .app import InstalledApp
+from .desktop_ui import DesktopUI, interactive_window
+from .process import run
 from .records import CaseFailed, CaseUnavailable, retain
+from .ui_adapter import dismiss_first_run_gate
 
 GIT_TRANSPORT_CASES = frozenset({
     ("git", "credential-cancel"),
@@ -257,8 +261,97 @@ def _clone_http_loopback(
 
 
 def _verify_app_credential_cancel(binding: dict, git_bin: Path, install_root: Path) -> dict:
-    """Hook for installed-app credential-release / vault cancellation witness."""
-    raise CaseUnavailable("installed-app-credential-cancel-witness-unwired")
+    """Exercise a 401-protected remote via installed GUI Pull/Push and verify clean cancellation."""
+    if not isinstance(binding.get("launcher"), dict):
+        raise CaseUnavailable("installed-app-credential-cancel-witness-unwired")
+    with tempfile.TemporaryDirectory(prefix="pw-git-app-credcancel-") as tmp:
+        base = Path(tmp)
+        repo = base / "repo"
+        repo.mkdir()
+        home = base / "home"
+        home.mkdir(mode=0o700)
+        env = _thin_git_env(home)
+        for args in (
+            ["init", "--quiet", "-b", "main"],
+            ["config", "user.name", "PW Test"],
+            ["config", "user.email", "pw-test@example.invalid"],
+        ):
+            r = _run_sealed_git(git_bin, args, env, cwd=repo)
+            if r["exit_code"] != 0 or r["timed_out"]:
+                raise CaseFailed(f"failed seeding app credential-cancel repo ({args}): {r!r}")
+        (repo / "readme.txt").write_text("credential cancel fixture\n", encoding="utf-8")
+        for args in (["add", "readme.txt"], ["commit", "--quiet", "-m", "init"]):
+            r = _run_sealed_git(git_bin, args, env, cwd=repo)
+            if r["exit_code"] != 0 or r["timed_out"]:
+                raise CaseFailed(f"failed committing app credential-cancel repo ({args}): {r!r}")
+
+        obs: dict = {}
+        app = InstalledApp(binding)
+        with _UnauthorizedServer() as srv:
+            remote_url = f"http://127.0.0.1:{srv.port}/repo.git"
+            for args in (
+                ["remote", "add", "origin", remote_url],
+                ["config", "branch.main.remote", "origin"],
+                ["config", "branch.main.merge", "refs/heads/main"],
+                ["update-ref", "refs/remotes/origin/main", "HEAD"],
+            ):
+                r = _run_sealed_git(git_bin, args, env, cwd=repo)
+                if r["exit_code"] != 0 or r["timed_out"]:
+                    raise CaseFailed(f"failed configuring 401 remote ({args}): {r!r}")
+            try:
+                with app:
+                    obs["interactive_window"] = interactive_window(app)
+                    health = app.request("GET", "/health")
+                    obs["engine_health_before"] = health["status"]
+                    if health["status"] != 200:
+                        raise CaseFailed(f"installed app engine unhealthy before credential cancel: {health['status']}")
+                    with DesktopUI(app) as ui:
+                        obs["onboarding"] = dismiss_first_run_gate(ui)
+                        opened = run(binding, "pw", ["open", str(repo)], timeout=30)
+                        if opened["exit_code"] or opened["timed_out"] or opened["output_limit"]:
+                            raise CaseFailed("installed CLI refused credential-cancel fixture repo")
+                        try:
+                            ui.click("Create project")
+                        except CaseUnavailable:
+                            pass
+                        try:
+                            ui.click("Git")
+                        except CaseUnavailable:
+                            pass
+                        clicked = None
+                        for btn in ("Pull", "Push"):
+                            try:
+                                ui.click(btn)
+                                clicked = btn
+                                break
+                            except CaseUnavailable:
+                                continue
+                        if clicked is None:
+                            raise CaseUnavailable("installed-gui-git-remote-action-unavailable")
+                        obs["trigger_button"] = clicked
+                    deadline = time.monotonic() + 15.0
+                    while time.monotonic() < deadline and srv.requests < 1:
+                        time.sleep(0.1)
+                    obs["http_requests"] = srv.requests
+                    if srv.requests < 1:
+                        raise CaseFailed("installed GUI remote action did not contact the 401 HTTP fixture")
+                    post_health = app.request("GET", "/health")
+                    obs["engine_health_after"] = post_health["status"]
+                    if post_health["status"] != 200:
+                        raise CaseFailed(f"installed app engine unhealthy after credential cancel: {post_health['status']}")
+                    user_home = Path.home()
+                    leaked = [
+                        name
+                        for name in (".git-credentials", ".netrc")
+                        if (user_home / name).exists()
+                    ]
+                    obs["leaked_credential_files"] = leaked
+                    if leaked:
+                        raise CaseFailed(f"installed app wrote credential files after 401 cancel: {leaked!r}")
+                    obs["passed"] = True
+                    return obs
+            finally:
+                app.stop()
 
 
 def _expected_canary_from_bare(git_bin: Path, bare_repo: Path, env: dict[str, str]) -> str:

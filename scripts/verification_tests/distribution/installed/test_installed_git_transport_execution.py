@@ -591,3 +591,50 @@ class GitTransportExecutionTests(unittest.TestCase):
                 {**BINDING, "install_root": str(root / "absent")}, "git", "credential-cancel", root
             )
             self.assertEqual(res["status"], "unverified")
+
+    def test_verify_app_credential_cancel_exercises_gui_pull_against_401_server(self):
+        fake_app = mock.MagicMock()
+        fake_app.__enter__.return_value = fake_app
+        fake_app.request.return_value = {"status": 200}
+        fake_ui = mock.MagicMock()
+        fake_ui.__enter__.return_value = fake_ui
+        seen_url = {"url": ""}
+
+        def fake_git(git_bin, args, env, *, cwd=None, timeout=15.0):
+            if args[:3] == ["remote", "add", "origin"]:
+                seen_url["url"] = args[3]
+            return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+
+        def fake_click(label):
+            if label == "Pull":
+                try:
+                    urllib.request.urlopen(seen_url["url"] + "/info/refs")
+                except urllib.error.HTTPError:
+                    pass
+                return
+            raise CaseUnavailable("absent")
+
+        fake_ui.click.side_effect = fake_click
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.object(gt, "InstalledApp", return_value=fake_app),
+                mock.patch.object(gt, "interactive_window", return_value={"visible": True}),
+                mock.patch.object(gt, "DesktopUI", return_value=fake_ui),
+                mock.patch.object(gt, "dismiss_first_run_gate", return_value=[]),
+                mock.patch.object(
+                    gt,
+                    "run",
+                    return_value={"exit_code": 0, "timed_out": False, "output_limit": False},
+                ),
+                mock.patch.object(gt, "_run_sealed_git", side_effect=fake_git),
+                mock.patch.object(gt.Path, "home", return_value=Path(tmp)),
+            ):
+                obs = gt._verify_app_credential_cancel(
+                    {**BINDING, "launcher": {"path": "/usr/libexec/pw-launch"}},
+                    Path("/opt/git"),
+                    Path("/opt"),
+                )
+        self.assertTrue(obs["passed"])
+        self.assertEqual(obs["trigger_button"], "Pull")
+        self.assertGreaterEqual(obs["http_requests"], 1)
+        self.assertEqual(obs["leaked_credential_files"], [])
