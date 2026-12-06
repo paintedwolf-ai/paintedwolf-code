@@ -21,6 +21,7 @@ _ONBOARDING_SKIP_LABELS = (
     "Continue without configuring a model",
 )
 _ONBOARDING_ADVANCE_LABELS = ("Continue", "Get started")
+_ATSPI_INTERFACE_UNAVAILABLE = (NotImplementedError, AttributeError)
 
 
 def _descendant_pids(root_pids: list[int], proc_root: Path = Path("/proc")) -> list[int]:
@@ -123,6 +124,125 @@ def _find_x11_window_id(env: dict[str, str], xdotool_bin: str, pids: list[int]) 
     return None
 
 
+def _normalize_x11_window_id(raw: str | None) -> int | None:
+    if not raw:
+        return None
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    token = stripped.splitlines()[0].strip()
+    if not token:
+        return None
+    try:
+        wid = int(token, 0)
+    except ValueError:
+        return None
+    return wid if wid > 0 else None
+
+
+def _active_x11_window_id(env: dict[str, str], xdotool_bin: str) -> int | None:
+    for query in ("getactivewindow", "getwindowfocus"):
+        res = subprocess.run(
+            [xdotool_bin, query],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode == 0:
+            wid = _normalize_x11_window_id(res.stdout.decode("utf-8", errors="replace"))
+            if wid is not None:
+                return wid
+    return None
+
+
+def _verify_point_in_x11_window(
+    env: dict[str, str],
+    xdotool_bin: str,
+    window_id: str,
+    point: tuple[int, int],
+) -> None:
+    geo = subprocess.run(
+        [xdotool_bin, "getwindowgeometry", "--shell", window_id],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=5,
+        check=False,
+    )
+    if geo.returncode != 0:
+        raise CaseUnavailable(f"installed-app-x11-window-geometry-unavailable: rc={geo.returncode}")
+    parsed: dict[str, int] = {}
+    for line in geo.stdout.decode("utf-8", errors="replace").splitlines():
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip().upper()
+        if key in {"X", "Y", "WIDTH", "HEIGHT"}:
+            try:
+                parsed[key] = int(value.strip())
+            except ValueError:
+                raise CaseUnavailable("installed-app-x11-window-geometry-invalid") from None
+    if not {"X", "Y", "WIDTH", "HEIGHT"}.issubset(parsed):
+        raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
+    win_x, win_y = parsed["X"], parsed["Y"]
+    win_w, win_h = parsed["WIDTH"], parsed["HEIGHT"]
+    if win_w <= 0 or win_h <= 0:
+        raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
+    cx, cy = point
+    if not (win_x <= cx < win_x + win_w and win_y <= cy < win_y + win_h):
+        raise CaseUnavailable("installed-app-composer-geometry-outside-window")
+
+
+def _require_active_x11_window(env: dict[str, str], xdotool_bin: str, target_wid: str) -> None:
+    target_wid_int = _normalize_x11_window_id(target_wid)
+    if target_wid_int is None or _active_x11_window_id(env, xdotool_bin) != target_wid_int:
+        raise CaseUnavailable("installed-app-x11-window-not-active")
+
+
+def _activate_x11_window(
+    env: dict[str, str],
+    xdotool_bin: str,
+    *,
+    window_id: str | None = None,
+    pids: list[int] | None = None,
+) -> str:
+    target_wid = window_id
+    if not target_wid and pids:
+        target_wid = _find_x11_window_id(env, xdotool_bin, pids)
+    target_wid_int = _normalize_x11_window_id(target_wid)
+    if not target_wid or target_wid_int is None:
+        raise CaseUnavailable("installed-app-x11-window-unavailable")
+    act = subprocess.run(
+        [xdotool_bin, "windowactivate", "--sync", target_wid],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=5,
+        check=False,
+    )
+    if act.returncode != 0:
+        foc = subprocess.run(
+            [xdotool_bin, "windowfocus", "--sync", target_wid],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if foc.returncode != 0:
+            raise CaseUnavailable(
+                f"installed-app-x11-window-activation-failed: activate_rc={act.returncode} focus_rc={foc.returncode}"
+            )
+    _require_active_x11_window(env, xdotool_bin, target_wid)
+    return target_wid
+
+
 def _middle_click_point(
     x: int,
     y: int,
@@ -132,36 +252,22 @@ def _middle_click_point(
     window_id: str | None = None,
     pids: list[int] | None = None,
     focus_callback=None,
+    geometry_callback=None,
     before_middle_click=None,
-) -> str | None:
-    target_wid = window_id
-    if not target_wid and pids:
-        target_wid = _find_x11_window_id(env, xdotool_bin, pids)
-    if target_wid:
-        act = subprocess.run(
-            [xdotool_bin, "windowactivate", "--sync", target_wid],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            env=env,
-            timeout=5,
-            check=False,
-        )
-        if act.returncode != 0:
-            subprocess.run(
-                [xdotool_bin, "windowfocus", "--sync", target_wid],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                env=env,
-                timeout=5,
-                check=False,
-            )
+    focus_state_callback=None,
+) -> str:
+    target_wid = _activate_x11_window(env, xdotool_bin, window_id=window_id, pids=pids)
+    refocused: bool | None = None
     if focus_callback is not None:
-        focus_callback()
+        refocused = focus_callback()
+        if refocused is False:
+            raise CaseFailed("installed app composer refused AT-SPI grabFocus() before middle-click")
+    if geometry_callback is not None:
+        x, y = geometry_callback()
+    _verify_point_in_x11_window(env, xdotool_bin, target_wid, (x, y))
     # Focus the composer at (x, y) via left-click before asserting PRIMARY and
     # middle-clicking so GTK/WebKitGTK has active caret focus inside the entry.
-    subprocess.run(
+    click_res = subprocess.run(
         [xdotool_bin, "mousemove", "--sync", str(x), str(y), "click", "1"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -170,8 +276,15 @@ def _middle_click_point(
         timeout=5,
         check=False,
     )
+    if click_res.returncode != 0 and refocused is not True:
+        raise CaseUnavailable(
+            f"xdotool-composer-click-failed: rc={click_res.returncode} stderr={click_res.stderr[:200]!r}"
+        )
     if before_middle_click is not None:
         before_middle_click()
+    _require_active_x11_window(env, xdotool_bin, target_wid)
+    if focus_state_callback is not None and focus_state_callback() is False:
+        raise CaseFailed("installed app composer is not focused before primary middle-click")
     result = subprocess.run(
         [xdotool_bin, "mousemove", "--sync", str(x), str(y), "click", "2"],
         stdin=subprocess.DEVNULL,
@@ -188,6 +301,25 @@ def _middle_click_point(
     return target_wid
 
 
+def _composer_has_atspi_focus(ui: DesktopUI | None, composer) -> bool | None:
+    if ui is None:
+        return None
+    state_focused = getattr(ui.api, "STATE_FOCUSED", None)
+    if state_focused is None:
+        return None
+    try:
+        state = composer.getState()
+        if state is None:
+            return None
+        return bool(state.contains(state_focused))
+    except _ATSPI_INTERFACE_UNAVAILABLE:
+        return None
+    except Exception as error:
+        raise CaseFailed(
+            f"installed app composer AT-SPI getState() failed unexpectedly: {type(error).__name__}: {error}"
+        ) from None
+
+
 def _readback_primary_via_app_copy(
     composer,
     env: dict[str, str],
@@ -195,15 +327,41 @@ def _readback_primary_via_app_copy(
     xdotool_bin: str,
     primary_marker: str,
     clip_marker: str,
+    *,
+    ui: DesktopUI | None = None,
+    window_id: str | None = None,
+    pids: list[int] | None = None,
 ) -> tuple[str, bool]:
     # Caller has already verified CLIPBOARD == clip_marker (which differs from
     # primary_marker). Sending Ctrl+A + Ctrl+C can only replace CLIPBOARD with
     # primary_marker if the installed app genuinely pasted PRIMARY into its composer.
-    try:
-        composer.queryComponent().grabFocus()
-    except Exception:
-        pass
+    target_wid = _activate_x11_window(env, xdotool_bin, window_id=window_id, pids=pids)
+    focused = _focus_composer(composer)
+    if focused is False:
+        raise CaseFailed("installed app composer refused AT-SPI grabFocus() during copy readback")
+    if focused is not True:
+        if ui is None:
+            raise CaseUnavailable("installed-app-composer-component-unavailable")
+        fresh_point = _composer_center(ui, composer)
+        _verify_point_in_x11_window(env, xdotool_bin, target_wid, fresh_point)
+        cx, cy = fresh_point
+        click_res = subprocess.run(
+            [xdotool_bin, "mousemove", "--sync", str(cx), str(cy), "click", "1"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if click_res.returncode != 0:
+            raise CaseUnavailable(
+                f"xdotool-composer-click-failed: rc={click_res.returncode} stderr={click_res.stderr[:200]!r}"
+            )
     for key_combo in ("ctrl+a", "ctrl+c"):
+        _require_active_x11_window(env, xdotool_bin, target_wid)
+        if _composer_has_atspi_focus(ui, composer) is False:
+            return "", False
         res = subprocess.run(
             [xdotool_bin, "key", "--clearmodifiers", key_combo],
             stdin=subprocess.DEVNULL,
@@ -313,21 +471,39 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 10.0):
 def _focus_composer(node) -> bool | None:
     try:
         component = node.queryComponent()
-    except (NotImplementedError, Exception):
+    except _ATSPI_INTERFACE_UNAVAILABLE:
+        return None
+    except Exception as error:
+        raise CaseFailed(
+            f"installed app composer AT-SPI queryComponent() failed unexpectedly: {type(error).__name__}: {error}"
+        ) from None
+    if component is None:
         return None
     try:
         return bool(component.grabFocus())
-    except (NotImplementedError, Exception):
+    except _ATSPI_INTERFACE_UNAVAILABLE:
         return None
+    except Exception as error:
+        raise CaseFailed(
+            f"installed app composer AT-SPI grabFocus() failed unexpectedly: {type(error).__name__}: {error}"
+        ) from None
 
 
 def _composer_center(ui: DesktopUI, composer) -> tuple[int, int]:
     try:
         comp = composer.queryComponent()
+        if comp is None:
+            raise CaseUnavailable("installed-app-composer-component-unavailable")
         coord_type = getattr(ui.api, "DESKTOP_COORDS", 0)
         ext = comp.getExtents(coord_type)
-    except (NotImplementedError, Exception):
+    except _ATSPI_INTERFACE_UNAVAILABLE:
         raise CaseUnavailable("installed-app-composer-component-unavailable") from None
+    except CaseUnavailable:
+        raise
+    except Exception as error:
+        raise CaseFailed(
+            f"installed app composer AT-SPI getExtents() failed unexpectedly: {type(error).__name__}: {error}"
+        ) from None
     if ext.width <= 0 or ext.height <= 0:
         raise CaseFailed(f"installed app composer reported non-positive AT-SPI extents: {ext.width}x{ext.height}")
     return int(ext.x + ext.width // 2), int(ext.y + ext.height // 2)
@@ -336,17 +512,34 @@ def _composer_center(ui: DesktopUI, composer) -> tuple[int, int]:
 def _read_atspi_text(node) -> str:
     try:
         text_iface = node.queryText()
-        length = text_iface.characterCount
-    except (NotImplementedError, Exception):
+    except _ATSPI_INTERFACE_UNAVAILABLE:
         return ""
+    except Exception as error:
+        raise CaseFailed(
+            f"installed app composer AT-SPI queryText() failed unexpectedly: {type(error).__name__}: {error}"
+        ) from None
+    if text_iface is None:
+        return ""
+    try:
+        length = text_iface.characterCount
+    except _ATSPI_INTERFACE_UNAVAILABLE:
+        return ""
+    except Exception as error:
+        raise CaseFailed(
+            f"installed app composer AT-SPI characterCount failed unexpectedly: {type(error).__name__}: {error}"
+        ) from None
     if type(length) is not int or length < 0:
         raise CaseFailed("installed app composer returned invalid AT-SPI text length")
     if length == 0:
         return ""
     try:
         return text_iface.getText(0, min(length, 65536))
-    except (NotImplementedError, Exception):
+    except _ATSPI_INTERFACE_UNAVAILABLE:
         return ""
+    except Exception as error:
+        raise CaseFailed(
+            f"installed app composer AT-SPI getText() failed unexpectedly: {type(error).__name__}: {error}"
+        ) from None
 
 
 def execute_primary_selection(binding: dict, root: Path) -> dict:
@@ -396,6 +589,7 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
                     "name": composer.name or "",
                 }
                 focused = _focus_composer(composer)
+                observations["composer_focused"] = bool(focused)
                 if focused is False:
                     raise CaseFailed("installed app composer refused AT-SPI grabFocus()")
                 if focused is None:
@@ -411,7 +605,7 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
                     for pid in (identity.get("pid"), getattr(app.process, "pid", None))
                     if isinstance(pid, int) and pid > 0
                 ]
-                observations["target_window_id"] = _middle_click_point(
+                target_wid = _middle_click_point(
                     cx,
                     cy,
                     env,
@@ -419,8 +613,11 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
                     window_id=identity.get("window_id"),
                     pids=candidate_pids,
                     focus_callback=lambda: _focus_composer(composer),
+                    geometry_callback=lambda: _composer_center(ui, composer),
                     before_middle_click=lambda: _set_x11_selection("primary", primary_marker, env, xclip_bin),
+                    focus_state_callback=lambda: _composer_has_atspi_focus(ui, composer),
                 )
+                observations["target_window_id"] = target_wid
 
                 observed_text = ""
                 primary_matched = False
@@ -443,7 +640,15 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
 
                 if not primary_matched:
                     readback_text, readback_matched = _readback_primary_via_app_copy(
-                        composer, env, xclip_bin, xdotool_bin, primary_marker, clip_marker
+                        composer,
+                        env,
+                        xclip_bin,
+                        xdotool_bin,
+                        primary_marker,
+                        clip_marker,
+                        ui=ui,
+                        window_id=target_wid,
+                        pids=candidate_pids,
                     )
                     if readback_matched:
                         observed_text = readback_text
