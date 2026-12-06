@@ -27,6 +27,15 @@ class InstalledProviderTests(unittest.TestCase):
         self.assertEqual(json.loads(first['message']['tool_calls'][0]['function']['arguments']),
                          {'command': '/usr/bin/true'})
         self.assertEqual(fixture.completion(self.request(True))['choices'][0]['finish_reason'], 'stop')
+        # A trailing synthetic user message carrying an image_url visual projection after a tool
+        # result must complete the turn rather than starting a new user turn and re-emitting tool_calls.
+        visual_req = self.request(True)
+        visual_req['messages'].append({
+            'role': 'user',
+            'content': [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}],
+        })
+        self.assertEqual(fixture.completion(visual_req)['choices'][0]['finish_reason'], 'stop')
+        self.assertIs(fixture.observations[-1]['completed'], True)
         self.assertNotIn('private', json.dumps(fixture.observations))
         request = self.request()
         request['messages'][0]['content'] = 'tool result qualification-0'
