@@ -1,15 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindContextAction, contextAction } from "./context-actions.ts";
 import { seedStockFrame } from "../contributions/stock-frame-test.ts";
 import { resetContributionStoreForTest } from "../contributions/contribution-store.ts";
+import { APP_SCOPE, noticeScopeKey } from "../notices/notice-scope.ts";
+import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
 
-const publish = vi.hoisted(() => vi.fn());
-vi.mock("../platform/connection/app-connection.ts", async (original) => ({
-  ...await original<typeof import("../platform/connection/app-connection.ts")>(),
-  appNoticeReporter: () => ({ publish }),
-}));
-beforeEach(() => publish.mockClear());
-afterEach(resetContributionStoreForTest);
+afterEach(() => {
+  registerNoticePublisher(null);
+  resetContributionStoreForTest();
+});
 
 describe("context action dispatch", () => {
   it("disables native commands until the host frame exists", () => {
@@ -50,13 +49,38 @@ describe("context action dispatch", () => {
     item.onSelect();
     expect(run).not.toHaveBeenCalled();
   });
-  it.each([false, true])("reports action failures once (async: %s)", async (async) => {
+  it("reports synchronous action failures once", () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
     const error = new Error("The item is unavailable.");
     const item = contextAction("open", {
-      onSelect: async ? () => Promise.reject(error) : () => { throw error; },
+      onSelect: () => { throw error; },
     });
     item.onSelect();
-    await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
-    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ severity: "error", message: error.message }));
+    const published = notices.index().get(noticeScopeKey(APP_SCOPE)) ?? [];
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatchObject({
+      severity: "error",
+      title: `Could not complete “${item.label}”`,
+      message: error.message,
+    });
+  });
+  it("reports async action failures once", async () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    const error = new Error("The item is unavailable.");
+    let rejectAction!: (reason: unknown) => void;
+    const pending = new Promise<void>((_, reject) => { rejectAction = reject; });
+    const item = contextAction("open", { onSelect: () => pending });
+    item.onSelect();
+    rejectAction(error);
+    await pending.catch(() => undefined);
+    const published = notices.index().get(noticeScopeKey(APP_SCOPE)) ?? [];
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatchObject({
+      severity: "error",
+      title: `Could not complete “${item.label}”`,
+      message: error.message,
+    });
   });
 });
