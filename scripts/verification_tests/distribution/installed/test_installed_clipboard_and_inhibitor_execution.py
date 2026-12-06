@@ -504,6 +504,53 @@ class ClipboardDriverTests(unittest.TestCase):
             ],
         )
 
+    def test_activate_x11_window_falls_back_to_windowfocus_when_windowactivate_exits_zero_without_focus(self):
+        calls: list[list[str]] = []
+        focused = {"done": False}
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "windowfocus":
+                focused["done"] = True
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                wid = b"0x420001\n" if focused["done"] else b"0x999999\n"
+                return SimpleNamespace(returncode=0, stdout=wid, stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run):
+            wid = desktop_clipboard._activate_x11_window(
+                {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x420001"
+            )
+
+        self.assertEqual(wid, "0x420001")
+        self.assertEqual(
+            calls,
+            [
+                ["/usr/bin/xdotool", "windowactivate", "--sync", "0x420001"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+                ["/usr/bin/xdotool", "windowfocus", "--sync", "0x420001"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+            ],
+        )
+
+    def test_activate_x11_window_fails_closed_when_foreign_window_remains_active_after_windowfocus(self):
+        def fake_run(cmd, **kwargs):
+            if cmd[1] in ("windowactivate", "windowfocus"):
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x999999\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._activate_x11_window(
+                    {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x420001"
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
     def test_clipboard_missing_component_without_valid_geometry_returns_unverified_without_passing_paste(self):
         class _NoComponentNode:
             name = "Describe your idea"

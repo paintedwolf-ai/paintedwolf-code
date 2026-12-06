@@ -265,22 +265,29 @@ def _activate_x11_window(
                 timeout=5,
                 check=False,
             )
-            if act.returncode != 0:
-                # Bare Xvfb without an EWMH WM lacks _NET_ACTIVE_WINDOW; fall back to windowfocus.
-                foc = subprocess.run(
-                    [xdotool_bin, "windowfocus", "--sync", target_wid],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
-                    env=env,
-                    timeout=5,
-                    check=False,
+            if act.returncode == 0:
+                matched = _match_owned_active_x11_window(
+                    env, xdotool_bin, target_wid_int, allowed_wids=pinned_wids or None, owned_pids=owned_pids
                 )
-                if foc.returncode != 0:
+                if matched is not None:
+                    return target_wid if matched == target_wid_int else str(matched)
+            # Fall back to windowfocus --sync both when windowactivate fails and when
+            # windowactivate exits 0 without moving focus (e.g. Mutter focus stealing).
+            foc = subprocess.run(
+                [xdotool_bin, "windowfocus", "--sync", target_wid],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                env=env,
+                timeout=5,
+                check=False,
+            )
+            if foc.returncode != 0:
+                if act.returncode != 0:
                     last_activation_error = CaseUnavailable(
                         f"installed-app-x11-window-activation-failed: activate_rc={act.returncode} focus_rc={foc.returncode}"
                     )
-                    continue
+                continue
             matched = _match_owned_active_x11_window(
                 env, xdotool_bin, target_wid_int, allowed_wids=pinned_wids or None, owned_pids=owned_pids
             )

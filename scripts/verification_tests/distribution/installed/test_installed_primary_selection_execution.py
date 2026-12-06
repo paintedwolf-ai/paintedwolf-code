@@ -1114,3 +1114,46 @@ class PrimarySelectionDriverTests(unittest.TestCase):
             obs = json.loads((Path(tmp) / "clipboard" / "primary-selection" / "execution.json").read_text())["observations"]
         self.assertEqual(res["status"], "unverified")
         self.assertEqual(obs["reason"], "installed-desktop-x11-display-unavailable")
+
+    def test_activate_x11_window_falls_back_to_windowfocus_when_windowactivate_exits_zero_without_focus(self):
+        calls: list[list[str]] = []
+        focused = {"done": False}
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "windowfocus":
+                focused["done"] = True
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                wid = b"0x555\n" if focused["done"] else b"0x999\n"
+                return SimpleNamespace(returncode=0, stdout=wid, stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(dps.subprocess, "run", side_effect=fake_run):
+            wid = dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x555")
+
+        self.assertEqual(wid, "0x555")
+        self.assertEqual(
+            calls,
+            [
+                ["/usr/bin/xdotool", "windowactivate", "--sync", "0x555"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+                ["/usr/bin/xdotool", "windowfocus", "--sync", "0x555"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+            ],
+        )
+
+    def test_activate_x11_window_fails_closed_when_foreign_window_remains_active_after_windowfocus(self):
+        def fake_run(cmd, **kwargs):
+            if cmd[1] in ("windowactivate", "windowfocus"):
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(dps.subprocess, "run", side_effect=fake_run):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x555")
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
