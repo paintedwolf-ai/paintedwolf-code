@@ -59,12 +59,20 @@ def _parse_trashinfo(path: Path) -> dict | None:
     return {"path": raw_path, "deletion_date": deletion_date}
 
 
-def _find_trashed_entry(trash_root: Path, original_path: Path, expected_bytes: bytes) -> dict | None:
+def _find_trashed_entry(
+    trash_root: Path,
+    original_path: Path,
+    expected_bytes: bytes,
+    *,
+    extra_expected_paths: set[str] | None = None,
+) -> dict | None:
     info_dir = trash_root / "info"
     files_dir = trash_root / "files"
     if not info_dir.is_dir() or not files_dir.is_dir():
         return None
     expected_paths = {str(original_path)}
+    if extra_expected_paths:
+        expected_paths.update(extra_expected_paths)
     try:
         expected_paths.add(str(original_path.resolve()))
     except OSError:
@@ -94,6 +102,100 @@ def _find_trashed_entry(trash_root: Path, original_path: Path, expected_bytes: b
             "sha256": expected_sha,
         }
     return None
+
+
+def _find_cross_volume_trashed_entry(
+    mount_top: Path,
+    original_path: Path,
+    expected_bytes: bytes,
+) -> dict | None:
+    uid = os.getuid()
+    rel_paths: set[str] = set()
+    try:
+        rel_paths.add(str(original_path.relative_to(mount_top)))
+    except ValueError:
+        pass
+    try:
+        rel_paths.add(str(original_path.resolve().relative_to(mount_top.resolve())))
+    except (OSError, ValueError):
+        pass
+    for trash_dir in (mount_top / f".Trash-{uid}", mount_top / ".Trash" / str(uid)):
+        found = _find_trashed_entry(
+            trash_dir,
+            original_path,
+            expected_bytes,
+            extra_expected_paths=rel_paths,
+        )
+        if found is not None:
+            return found
+    return None
+
+
+class _CrossVolumeMount:
+    """Provide a verified distinct-mount directory via env var or disposable tmpfs mount."""
+
+    def __init__(self, home_trash_root: Path):
+        self.home_trash_root = home_trash_root
+        self.mount_top: Path | None = None
+        self._mounted_tmpfs = False
+        self._tmpdir: tempfile.TemporaryDirectory | None = None
+
+    def _home_dev(self) -> int:
+        probe = self.home_trash_root
+        while not probe.exists() and probe.parent != probe:
+            probe = probe.parent
+        return os.stat(probe).st_dev
+
+    def __enter__(self) -> Path:
+        home_dev = self._home_dev()
+        configured = (os.environ.get("PW_TEST_TRASH_SECONDARY_MOUNT") or "").strip()
+        if configured:
+            cand = Path(configured)
+            if cand.is_dir() and os.stat(cand).st_dev != home_dev:
+                self.mount_top = cand.resolve()
+                return self.mount_top
+            raise CaseUnavailable("cross-volume-mount-fixture-unavailable")
+        sudo_bin = shutil.which("sudo")
+        mount_bin = shutil.which("mount")
+        if not sudo_bin or not mount_bin:
+            raise CaseUnavailable("cross-volume-mount-fixture-unavailable")
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="pw-crossvol-trash-")
+        mnt = Path(self._tmpdir.name).resolve()
+        uid, gid = os.getuid(), os.getgid()
+        res = subprocess.run(
+            [sudo_bin, "-n", mount_bin, "-t", "tmpfs", "-o", f"size=16m,uid={uid},gid={gid},mode=0700", "tmpfs", str(mnt)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=10,
+            check=False,
+        )
+        if res.returncode != 0 or os.stat(mnt).st_dev == home_dev:
+            self._tmpdir.cleanup()
+            self._tmpdir = None
+            raise CaseUnavailable("cross-volume-mount-fixture-unavailable")
+        self._mounted_tmpfs = True
+        self.mount_top = mnt
+        return mnt
+
+    def __exit__(self, *args) -> bool:
+        if self._mounted_tmpfs and self.mount_top is not None:
+            sudo_bin = shutil.which("sudo")
+            umount_bin = shutil.which("umount")
+            if sudo_bin and umount_bin:
+                subprocess.run(
+                    [sudo_bin, "-n", umount_bin, "-l", str(self.mount_top)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                    check=False,
+                )
+            self._mounted_tmpfs = False
+        if self._tmpdir is not None:
+            self._tmpdir.cleanup()
+            self._tmpdir = None
+        return False
 
 
 def _find_visible_node(
@@ -133,13 +235,22 @@ def _click_visible_node(
     timeout: float = 10.0,
 ) -> dict:
     identity, node = _find_visible_node(ui, exact_name=exact_name, roles=roles, timeout=timeout)
+    role = int(node.getRole())
     action = node.queryAction()
     if action.nActions <= 0 or action.doAction(0) is not True:
         raise CaseFailed(f"installed app control {exact_name!r} refused AT-SPI doAction(0)")
-    return {"pid": identity.get("pid"), "role": int(node.getRole()), "name": exact_name}
+    return {"pid": identity.get("pid"), "role": role, "name": exact_name}
 
 
 def _right_click_node(env: dict[str, str], xdotool_bin: str, ui: DesktopUI, node) -> dict:
+    app = getattr(ui, "app", None)
+    obs = getattr(app, "observations", None)
+    if isinstance(obs, dict) and isinstance(obs.get("session"), dict) and obs["session"].get("Type") == "x11":
+        try:
+            from .x11.ownership import activate_app_window
+            activate_app_window(app)
+        except Exception:
+            pass
     coords = getattr(ui.api, "DESKTOP_COORDS", 0)
     try:
         ext = node.queryComponent().getExtents(coords)
@@ -301,6 +412,17 @@ def execute_same_and_cross_volume_trash(binding: dict, root: Path) -> dict:
                 except CaseUnavailable:
                     observations["project_confirm_clicked"] = False
 
+                try:
+                    _click_visible_node(
+                        ui,
+                        exact_name="Files",
+                        roles={int(ui.api.ROLE_PUSH_BUTTON)},
+                        timeout=5.0,
+                    )
+                    observations["files_view_clicked"] = True
+                except CaseUnavailable:
+                    observations["files_view_clicked"] = False
+
                 observations["gui_trash"] = _trigger_move_to_trash_via_gui(
                     ui,
                     target_name=canary.name,
@@ -332,13 +454,78 @@ def execute_same_and_cross_volume_trash(binding: dict, root: Path) -> dict:
             observations["trashed_entry"] = trashed_entry
             observations["sub_assertions"]["same_volume_trash"] = "passed"
 
+            try:
+                with _CrossVolumeMount(trash_root) as mount_top:
+                    cv_proj = mount_top / "project"
+                    cv_proj.mkdir(mode=0o700, exist_ok=True)
+                    cv_canary = cv_proj / "qualification-crossvol-canary.txt"
+                    cv_bytes = b"Painted Wolf Code cross-volume trash qualification canary.\n"
+                    cv_canary.write_bytes(cv_bytes)
+                    observations["cross_volume_mount"] = str(mount_top)
+                    observations["cross_volume_canary"] = str(cv_canary)
+                    cv_open = run(binding, "pw", ["open", str(cv_proj)], timeout=30)
+                    if cv_open["exit_code"] or cv_open["timed_out"] or cv_open["output_limit"]:
+                        raise CaseFailed("installed CLI refused the cross-volume trash fixture project")
+                    with DesktopUI(app) as cv_ui:
+                        try:
+                            _click_visible_node(
+                                cv_ui,
+                                exact_name="Create project",
+                                roles={int(cv_ui.api.ROLE_PUSH_BUTTON)},
+                                timeout=2.0,
+                            )
+                        except CaseUnavailable:
+                            pass
+                        try:
+                            _click_visible_node(
+                                cv_ui,
+                                exact_name="Files",
+                                roles={int(cv_ui.api.ROLE_PUSH_BUTTON)},
+                                timeout=5.0,
+                            )
+                        except CaseUnavailable:
+                            pass
+                        observations["cross_volume_gui_trash"] = _trigger_move_to_trash_via_gui(
+                            cv_ui,
+                            target_name=cv_canary.name,
+                            env=env,
+                            xdotool_bin=xdotool_bin,
+                        )
+                    cv_entry = None
+                    cv_deadline = time.monotonic() + 10.0
+                    while time.monotonic() < cv_deadline:
+                        if not cv_canary.exists():
+                            cv_entry = _find_cross_volume_trashed_entry(mount_top, cv_canary, cv_bytes)
+                            if cv_entry is not None:
+                                break
+                        time.sleep(0.1)
+                    if cv_canary.exists():
+                        observations["sub_assertions"]["cross_volume_trash"] = "failed"
+                        raise CaseFailed("installed app did not remove cross-volume file after Move to trash")
+                    if cv_entry is None:
+                        cv_entry = _find_cross_volume_trashed_entry(mount_top, cv_canary, cv_bytes)
+                    if cv_entry is None:
+                        observations["sub_assertions"]["cross_volume_trash"] = "failed"
+                        raise CaseFailed("cross-volume Move to trash did not place entry in volume-local Trash")
+                    if _find_trashed_entry(trash_root, cv_canary, cv_bytes) is not None:
+                        observations["sub_assertions"]["cross_volume_trash"] = "failed"
+                        raise CaseFailed("cross-volume Move to trash copied entry into home Trash across mounts")
+                    observations["cross_volume_trashed_entry"] = cv_entry
+                    observations["sub_assertions"]["cross_volume_trash"] = "passed"
+            except CaseUnavailable as cv_err:
+                observations["sub_assertions"]["cross_volume_trash"] = f"unverified: {cv_err}"
+                observations["reason"] = str(cv_err)
+
             post_health = app.request("GET", "/health")
             observations["engine_health_after"] = post_health["status"]
             if post_health["status"] != 200:
                 raise CaseFailed(f"installed app engine unhealthy after Move to trash: {post_health['status']}")
 
-        observations["reason"] = "cross-volume-mount-fixture-unavailable"
-        status = "unverified"
+        if observations["sub_assertions"]["cross_volume_trash"] == "passed":
+            status = "passed"
+        else:
+            observations.setdefault("reason", "cross-volume-mount-fixture-unavailable")
+            status = "unverified"
     except CaseUnavailable as error:
         observations["error_type"], observations["reason"] = type(error).__name__, str(error)
         observations["failure_observations"] = getattr(error, "observations", {})

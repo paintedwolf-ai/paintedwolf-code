@@ -217,6 +217,14 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
                 ),
                 mock.patch.object(wt, "DesktopUI", side_effect=lambda a: _FakeDesktopUI(a, get_nodes)),
                 mock.patch.object(wt, "_right_click_node", side_effect=fake_right_click),
+                mock.patch.object(
+                    wt,
+                    "_CrossVolumeMount",
+                    side_effect=lambda _r: mock.MagicMock(
+                        __enter__=mock.MagicMock(side_effect=CaseUnavailable("cross-volume-mount-fixture-unavailable")),
+                        __exit__=mock.MagicMock(return_value=False),
+                    ),
+                ),
                 mock.patch.object(wt.time, "monotonic", side_effect=fast_monotonic),
                 mock.patch.object(wt.time, "sleep", return_value=None),
             ):
@@ -307,3 +315,24 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
                 out = workspace.execute(BINDING, "files", "same-and-cross-volume-trash", Path(tmp))
             self.assertEqual(out, sentinel)
             m.assert_called_once()
+
+    def test_cross_volume_trash_helper_verifies_volume_local_trash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mnt = Path(tmp)
+            proj = mnt / "project"
+            proj.mkdir()
+            orig = proj / "qualification-crossvol-canary.txt"
+            payload = b"cross-vol-bytes\n"
+            uid = wt.os.getuid()
+            trash_dir = mnt / f".Trash-{uid}"
+            (trash_dir / "files").mkdir(parents=True)
+            (trash_dir / "info").mkdir(parents=True)
+            (trash_dir / "files" / "abc-123").write_bytes(payload)
+            (trash_dir / "info" / "abc-123.trashinfo").write_text(
+                "[Trash Info]\nPath=project/qualification-crossvol-canary.txt\nDeletionDate=2026-12-06T17:00:00\n",
+                encoding="utf-8",
+            )
+            entry = wt._find_cross_volume_trashed_entry(mnt, orig, payload)
+            self.assertIsNotNone(entry)
+            self.assertEqual(entry["entry_id"], "abc-123")
+            self.assertIsNone(wt._find_cross_volume_trashed_entry(mnt, orig, b"wrong"))
