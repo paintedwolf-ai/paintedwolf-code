@@ -43,7 +43,7 @@ type Opts struct {
 	RemoteURL   string
 	Timeout     time.Duration // defaults to exec.DefaultGitTimeout
 	MaxOutput   int64         // defaults to exec.DefaultMaxOutputBytes
-	ExtraConfig []string // key=value overrides
+	ExtraConfig []string      // key=value overrides
 	// HostSign explicitly authorizes a host-launched commit or tag to use the
 	// user's trusted global signing configuration. Signing authority is never
 	// inferred from raw argv tokens (such as a commit message "-S").
