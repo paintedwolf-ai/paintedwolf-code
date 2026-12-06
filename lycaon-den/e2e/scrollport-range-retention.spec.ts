@@ -132,29 +132,80 @@ async function trackPaintedTop(page: Page, summary: Locator): Promise<() => Prom
   });
 }
 
-webE2e("a card collapsed at the tail holds through a click sequence, then glides back", async ({ page, request }) => {
-  const { card, summary, top } = await expandedCardAtBottom(page, request);
-  const painted = await trackPaintedTop(page, summary);
-  // Quick presses that follow the first land on the same control.
-  await page.mouse.down({ clickCount: 1 });
-  await page.mouse.up({ clickCount: 1 });
-  await page.mouse.down({ clickCount: 2 });
-  await page.mouse.up({ clickCount: 2 });
-  await page.mouse.down({ clickCount: 3 });
-  await page.mouse.up({ clickCount: 3 });
+/**
+ * Records painted viewport geometry on every frame: a task queued from a frame callback
+ * runs after that frame renders, so a clamp or spacer repaired later in the frame is not hidden.
+ */
+async function trackPaintedClose(page: Page): Promise<() => Promise<Array<{ top: number; gap: number; holdCount: number }>>> {
+  await stream(page).evaluate((el) => {
+    const w = window as unknown as {
+      __paintedClose: Array<{ top: number; gap: number; holdCount: number }>;
+      __stopPaintedClose: boolean;
+    };
+    w.__paintedClose = [];
+    w.__stopPaintedClose = false;
+    const sample = () => {
+      const end = el.querySelector("[data-transcript-end]");
+      const gap = end ? Math.max(0, el.getBoundingClientRect().bottom - end.getBoundingClientRect().bottom) : 0;
+      const holdCount = el.querySelectorAll("[data-scrollport-extent-hold]").length;
+      w.__paintedClose.push({ top: el.scrollTop, gap, holdCount });
+    };
+    const tick = () => setTimeout(() => {
+      sample();
+      if (!w.__stopPaintedClose) requestAnimationFrame(tick);
+    }, 0);
+    requestAnimationFrame(tick);
+  });
+  return () => page.evaluate(() => {
+    const w = window as unknown as {
+      __paintedClose: Array<{ top: number; gap: number; holdCount: number }>;
+      __stopPaintedClose: boolean;
+    };
+    w.__stopPaintedClose = true;
+    return w.__paintedClose;
+  });
+}
+
+webE2e("a card collapsed at the tail follows the painted content end in-frame without hold or delayed glide", async ({ page, request }) => {
+  const { card, summary, x, y } = await expandedCardAtBottom(page, request);
+  const inset = await spaceBelowNewest(page);
+  const beforeTop = await stream(page).evaluate((el) => el.scrollTop);
+  const stopCloseTrace = await trackPaintedClose(page);
+
+  await page.mouse.click(x, y);
+  await expect(card).toHaveAttribute("data-expanded", "false");
   await expect(card).not.toHaveAttribute("data-animating", "true");
+  const samples = await stopCloseTrace();
 
-  // Scroll offsets land on device pixels, so the header holds within one on every painted frame:
-  // a frame that shows it elsewhere is where the next click lands.
-  expect(Math.abs((await summary.boundingBox())!.y - top)).toBeLessThanOrEqual(1);
-  const tops = await painted();
-  const moved = tops.filter((frameTop) => Math.abs(frameTop - tops[0]!) > 1);
-  expect(moved, `painted header tops ${tops.map(Math.round).join(", ")}`).toEqual([]);
+  // No extent-hold spacer and no blank area beyond normal inset on any painted frame during close.
+  expect(samples.length).toBeGreaterThan(0);
+  const heldFrames = samples.filter((s) => s.holdCount > 0 || s.gap > inset + 2);
+  expect(heldFrames, `held frames ${JSON.stringify(heldFrames)}`).toEqual([]);
+  await expect(stream(page).locator(`[${SCROLLPORT_EXTENT_HOLD_ATTR}]`)).toHaveCount(0);
 
-  // With the pointer still resting, the space below the last card closes on its own.
-  const held = await stream(page).evaluate((el) => el.scrollTop);
-  await expect.poll(() => stream(page).evaluate((el) => el.scrollTop), { intervals: [16] }).toBeLessThan(held - 20);
-  await expect.poll(() => stream(page).evaluate((el) => el.scrollTop > el.scrollHeight - el.clientHeight - 2)).toBe(true);
+  // Offset followed the contracting tail in-frame without reversing or waiting for a delayed glide.
+  const reversals = samples.slice(1).filter((s, idx) => s.top > samples[idx]!.top + 1);
+  expect(reversals, `close offsets ${samples.map((s) => Math.round(s.top)).join(", ")}`).toEqual([]);
+  const settledTop = await stream(page).evaluate((el) => el.scrollTop);
+  expect(settledTop).toBeLessThan(beforeTop - 20);
+  expect(await stream(page).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+
+  await settleFrames(page);
+  await scrollSettled(stream(page));
+  const afterSettleTop = await stream(page).evaluate((el) => el.scrollTop);
+  expect(Math.abs(afterSettleTop - settledTop)).toBeLessThanOrEqual(1);
+
+  // Re-opening at the tail retains press anchoring: the clicked header stays stationary on every frame.
+  const openBox = (await summary.boundingBox())!;
+  await page.mouse.move(openBox.x + 40, openBox.y + openBox.height - 8);
+  const stopOpenTrace = await trackPaintedTop(page, summary);
+  await page.mouse.click(openBox.x + 40, openBox.y + openBox.height - 8);
+  await expect(card).toHaveAttribute("data-expanded", "true");
+  await expect(card).not.toHaveAttribute("data-animating", "true");
+  const openTops = await stopOpenTrace();
+  expect(Math.abs((await summary.boundingBox())!.y - openBox.y)).toBeLessThanOrEqual(1);
+  const openMoved = openTops.filter((frameTop) => Math.abs(frameTop - openBox.y) > 1);
+  expect(openMoved, `painted open header tops ${openTops.map(Math.round).join(", ")}`).toEqual([]);
 });
 
 webE2e("wheeling up after a collapse at the tail never pulls back", async ({ page, request }) => {
@@ -190,19 +241,17 @@ webE2e("the newest card is the end of the chat: a wheel never scrolls further pa
   const inset = await spaceBelowNewest(page);
   await page.mouse.click(x, y);
   await expect(card).not.toHaveAttribute("data-animating", "true");
-  const held = (await spaceBelowNewest(page)) - inset;
-  expect(held).toBeGreaterThan(40);
-  // Reading back up inside the space the collapse left, then turning around: input may shrink
-  // that space, never grow it.
-  const up = -Math.round(held / 4);
+  // Collapsing at the tail leaves no blank space beyond the normal inset and no extent-hold spacer.
+  expect(await spaceBelowNewest(page)).toBeLessThanOrEqual(inset + 1);
+  await expect(stream(page).locator(`[${SCROLLPORT_EXTENT_HOLD_ATTR}]`)).toHaveCount(0);
+  // Reading back up and then wheeling back down never scrolls past the newest card.
   const seen = [await spaceBelowNewest(page)];
-  for (const deltaY of [up, up, 120, 120, 120, 120, 120, 120]) {
+  for (const deltaY of [-60, -60, 120, 120, 120, 120, 120, 120]) {
     await page.mouse.wheel(0, deltaY);
     await settleFrames(page);
     seen.push(await spaceBelowNewest(page));
   }
-  const grew = seen.slice(1).filter((gap, index) => gap > seen[index]! + 1);
-  expect(grew, `space below the newest card ${seen.map(Math.round).join(", ")}`).toEqual([]);
-  // Once input settles, the space closes by itself.
+  const pastEnd = seen.filter((gap) => gap > inset + 1);
+  expect(pastEnd, `space below the newest card ${seen.map(Math.round).join(", ")}`).toEqual([]);
   await expect.poll(() => spaceBelowNewest(page), { timeout: 30_000 }).toBeLessThanOrEqual(inset + 1);
 });
