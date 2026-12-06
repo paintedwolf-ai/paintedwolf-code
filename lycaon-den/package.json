@@ -51,7 +51,7 @@
     "@tauri-apps/plugin-notification": "^2.8.1",
     "@tauri-apps/plugin-shell": "^2.6.0",
     "diff": "^9.0.0",
-    "isomorphic-dompurify": "4.9.0",
+    "isomorphic-dompurify": "4.10.0",
     "marked": "18.3.0",
     "overlayscrollbars": "^2.16.0",
     "semver": "^7.8.6",
@@ -61,7 +61,7 @@
   },
   "overrides": {
     "@codemirror/state": "^6.7.6",
-    "undici": "8.13.1",
+    "undici": "8.14.1",
     "js-yaml": "^4.3.1",
     "browserslist": "^4.28.7",
     "postcss": "^8.5.23",
@@ -92,7 +92,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
-    "undici": "^8.13.1",
+    "undici": "^8.14.1",
     "vite": "^8.4.0",
     "vitest": "^5.1.2",
     "yaml": "^2.9.1"
