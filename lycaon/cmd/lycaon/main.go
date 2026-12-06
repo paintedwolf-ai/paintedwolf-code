@@ -166,9 +166,9 @@ func parseServeDBFlag(args []string) (string, error) {
 
 // defaultServeMemoryLimit bounds the Go runtime heap/metadata soft limit for
 // `pw serve` so total process RSS (including binary text, cgo/SQLite, and
-// goroutine stacks) stays comfortably below the 512 MiB sidecar ceiling when
-// callers have not explicitly configured GOMEMLIMIT.
-const defaultServeMemoryLimit int64 = 320 << 20
+// goroutine stacks across long soaks) stays comfortably below the 512 MiB
+// sidecar ceiling when callers have not explicitly configured GOMEMLIMIT.
+const defaultServeMemoryLimit int64 = 256 << 20
 
 func applyDefaultServeMemoryLimit() (int64, bool) {
 	if strings.TrimSpace(os.Getenv("GOMEMLIMIT")) != "" {
