@@ -265,6 +265,10 @@ fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
             ));
         }
         let journal = check_in_sync(den, &format!("close under a resting pointer pad={pad}"), failures);
+        println!(
+            "  resting-pointer journal pad={pad}:\n    {}",
+            journal.replace('\n', "\n    ")
+        );
         for line in journal.lines().filter(|line| {
             line.contains("natural-height-transient") || line.contains("offset-reversal")
         }) {
