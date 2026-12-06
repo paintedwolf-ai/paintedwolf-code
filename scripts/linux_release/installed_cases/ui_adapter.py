@@ -228,7 +228,7 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
         try:
             ui.click('Add AI provider')
         except CaseUnavailable as error:
-            if isinstance(ui, DesktopUI):
+            if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
                 buttons, _ = _visible_controls(ui, time.monotonic() + 3.0)
                 error.observations = {
                     **getattr(error, 'observations', {}),
@@ -313,27 +313,33 @@ def add_litellm_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
     raise ValueError('normal provider form did not persist the selected LiteLLM provider')
 
 
-def select_discovered_model_via_ui(app, label: str, model: str, provider_id: str, timeout: float = 20.0) -> dict:
+def select_discovered_model_via_ui(app, label: str, model: str, provider_id: str, timeout: float = 15.0) -> dict:
     """Select a discovered model as the Default model via AT-SPI and verify model-policy.yaml."""
     item_label = f'{label} — {model}'
     with DesktopUI(app) as ui:
         # From the newly added provider detail page, click the breadcrumb 'AI providers' button
         # (last matching visible push button) to return to the overview containing Default model.
-        ai_matches = []
-        deadline_nav = time.monotonic() + 5.0
-        for _, window in ui.windows(deadline_nav):
-            for candidate in ui.descendants(window, deadline_nav):
-                try:
-                    if (
-                        candidate.getRole() == ui.api.ROLE_PUSH_BUTTON
-                        and candidate.name == 'AI providers'
-                        and ui.visible(candidate, require_showing=False)
-                    ):
-                        ai_matches.append(candidate)
-                except Exception:
-                    continue
-        if ai_matches:
-            ai_matches[-1].queryAction().doAction(0)
+        if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
+            ai_matches = []
+            deadline_nav = time.monotonic() + 5.0
+            for _, window in ui.windows(deadline_nav):
+                for candidate in ui.descendants(window, deadline_nav):
+                    try:
+                        if (
+                            candidate.getRole() == ui.api.ROLE_PUSH_BUTTON
+                            and candidate.name == 'AI providers'
+                            and ui.visible(candidate, require_showing=False)
+                        ):
+                            ai_matches.append(candidate)
+                    except Exception:
+                        continue
+            if ai_matches:
+                ai_matches[-1].queryAction().doAction(0)
+        else:
+            try:
+                ui.click('AI providers')
+            except CaseUnavailable:
+                pass
         combo = ui.find(ui.api.ROLE_COMBO_BOX, 'Default model')
         if combo.queryAction().doAction(0) is not True:
             raise ValueError('Default model combo box refused its open action')
