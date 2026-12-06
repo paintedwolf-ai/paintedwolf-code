@@ -55,3 +55,31 @@ func tightenRegularFileNonUnix(path string, allowMissing bool) error {
 	}
 	return nil
 }
+
+// verifyPrivateStoreFiles performs a metadata-only (os.Lstat) invariant check
+// while SQLite connections are live.
+func verifyPrivateStoreFiles(dbPath string) error {
+	if err := verifyRegularFileNonUnix(dbPath, false); err != nil {
+		return err
+	}
+	for _, suffix := range storeSidecarSuffixes {
+		if err := verifyRegularFileNonUnix(dbPath+suffix, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyRegularFileNonUnix(path string, allowMissing bool) error {
+	info, err := os.Lstat(path) // #nosec G703 -- local SQLite store/sidecar path
+	if err != nil {
+		if allowMissing && os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("lstat store file %s: %w", filepath.Base(path), err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("refuse non-regular store file %s: %w", filepath.Base(path), fs.ErrPermission)
+	}
+	return nil
+}
