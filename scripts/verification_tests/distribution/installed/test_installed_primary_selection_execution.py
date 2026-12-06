@@ -82,15 +82,43 @@ class _FakeComposer:
         return _Txt()
 
 
+class _FakeNavNode:
+    def __init__(self, name: str, *, role: int = 43, on_action=None, n_actions: int = 1):
+        self.name = name
+        self._role = role
+        self._on_action = on_action
+        self._n_actions = n_actions
+
+    def getRole(self) -> int:
+        return self._role
+
+    def getState(self):
+        return SimpleNamespace(contains=lambda s: False)
+
+    def queryAction(self):
+        on_action = self._on_action
+        n_actions = self._n_actions
+
+        def _do_action(index: int) -> bool:
+            if on_action is not None:
+                return bool(on_action(index))
+            return True
+
+        return SimpleNamespace(nActions=n_actions, doAction=_do_action)
+
+
 class _FakeDesktopUI:
     def __init__(self, app, nodes):
         self.app = app
-        self.nodes = list(nodes)
+        self.nodes = nodes
         self.api = SimpleNamespace(
             ROLE_ENTRY=10,
             ROLE_TEXT=11,
             ROLE_DOCUMENT_TEXT=12,
             ROLE_PARAGRAPH=13,
+            ROLE_PUSH_BUTTON=43,
+            ROLE_PAGE_TAB=37,
+            ROLE_LIST_ITEM=33,
             STATE_EDITABLE=99,
             DESKTOP_COORDS=0,
         )
@@ -111,6 +139,8 @@ class _FakeDesktopUI:
         return [({"pid": 4242, "window_id": "0x555"}, "win")]
 
     def descendants(self, window, deadline: float):
+        if callable(self.nodes):
+            return list(self.nodes())
         return list(self.nodes)
 
 
@@ -259,3 +289,87 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                 out = desktop.execute(BINDING, "clipboard", "primary-selection", Path(tmp))
         self.assertEqual(out, sentinel)
         m.assert_called_once()
+
+    def test_find_installed_composer_navigates_welcome_shell_without_toggling_settings(self):
+        clock = {"t": 0.0}
+        stage = {"value": "welcome"}
+        polls_after_settings = {"count": 0}
+        clicks: list[str] = []
+        composer = _FakeComposer(name="API key")
+
+        def click_settings(_idx: int) -> bool:
+            clicks.append("Settings")
+            stage["value"] = "settings_opening"
+            return True
+
+        def click_ai_providers(_idx: int) -> bool:
+            clicks.append("AI providers")
+            stage["value"] = "ai_providers"
+            return True
+
+        def click_add_provider(_idx: int) -> bool:
+            clicks.append("Add AI provider")
+            stage["value"] = "add_form"
+            return True
+
+        settings_btn = _FakeNavNode(" Settings ", role=43, on_action=click_settings)
+        ai_providers_tab = _FakeNavNode("AI providers", role=37, on_action=click_ai_providers)
+        add_provider_btn = _FakeNavNode("Add AI provider", role=43, on_action=click_add_provider)
+
+        def current_nodes():
+            if stage["value"] == "welcome":
+                return [settings_btn]
+            if stage["value"] == "settings_opening":
+                polls_after_settings["count"] += 1
+                if polls_after_settings["count"] == 1:
+                    return [settings_btn]
+                stage["value"] = "settings_open"
+            if stage["value"] == "settings_open":
+                return [settings_btn, ai_providers_tab]
+            if stage["value"] == "ai_providers":
+                return [settings_btn, ai_providers_tab, add_provider_btn]
+            return [settings_btn, ai_providers_tab, add_provider_btn, composer]
+
+        ui = _FakeDesktopUI(_FakeApp(), current_nodes)
+        with (
+            mock.patch.object(dps.time, "monotonic", side_effect=lambda: clock["t"]),
+            mock.patch.object(dps.time, "sleep", side_effect=lambda dt: clock.__setitem__("t", clock["t"] + dt)),
+        ):
+            identity, found = dps._find_installed_composer(ui, timeout=5.0)
+
+        self.assertEqual(identity["window_id"], "0x555")
+        self.assertIs(found, composer)
+        self.assertEqual(clicks, ["Settings", "AI providers", "Add AI provider"])
+        self.assertEqual(polls_after_settings["count"], 2)
+
+    def test_find_installed_composer_throttles_repeat_clicks_and_recovers_from_action_error(self):
+        clock = {"t": 0.0}
+        attempts = {"count": 0}
+        clicks: list[float] = []
+        composer = _FakeComposer(name="API key")
+
+        def click_add_provider(_idx: int) -> bool:
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("stale AT-SPI node")
+            clicks.append(round(clock["t"], 2))
+            return True
+
+        add_provider_btn = _FakeNavNode("Add AI provider", role=43, on_action=click_add_provider)
+
+        def current_nodes():
+            if len(clicks) >= 2:
+                return [add_provider_btn, composer]
+            return [add_provider_btn]
+
+        ui = _FakeDesktopUI(_FakeApp(), current_nodes)
+        with (
+            mock.patch.object(dps.time, "monotonic", side_effect=lambda: clock["t"]),
+            mock.patch.object(dps.time, "sleep", side_effect=lambda dt: clock.__setitem__("t", clock["t"] + dt)),
+        ):
+            _, found = dps._find_installed_composer(ui, timeout=5.0)
+
+        self.assertIs(found, composer)
+        self.assertEqual(attempts["count"], 3)
+        self.assertEqual(len(clicks), 2)
+        self.assertGreaterEqual(clicks[1] - clicks[0], 1.0)
