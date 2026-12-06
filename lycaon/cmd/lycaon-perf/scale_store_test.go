@@ -70,7 +70,7 @@ func TestRecordProjectHistoryPreservesEngineAppVersion(t *testing.T) {
 	storePath := filepath.Join(configDir, "store.db")
 	store := testdbfixture.OpenPath(t, storePath)
 	testdbseed.InsertProjectRootWithID(t, store, "proj-ver", "root-ver", filepath.Join(t.TempDir(), "proj"))
-	testdbseed.InsertSession(t, store, "sess-ver", "proj-ver", "build")
+	testdbseed.InsertSession(t, store, "sess-ver", "proj-ver")
 	const releaseVersion = "1.1.0-test.1"
 	testutil.FailErr(t, "stamp release version", db.RecordAppVersionTransition(t.Context(), store, releaseVersion, "", false))
 	testutil.FailErr(t, "close seeded store", store.Shutdown(t.Context()))
