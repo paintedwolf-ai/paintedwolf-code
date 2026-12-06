@@ -123,6 +123,13 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	}
 
 	if len(live) == 0 {
+		if ledgerHits, ledgerErr := s.ledgerHandleHits(ctx, scope, result.Interpretation, limit); ledgerErr != nil {
+			return nil, ledgerErr
+		} else if len(ledgerHits) > 0 {
+			live = ledgerHits
+		}
+	}
+	if len(live) == 0 {
 		return s.emptyResult(ctx, req, scope, out, removed)
 	}
 

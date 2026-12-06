@@ -133,6 +133,9 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 	if len(claimed) == 0 {
 		return CollectedBatch{}, false, nil
 	}
+	if err := mintMatchReceiptsTx(ctx, s, tx, owner.SessionID, owner.ProjectID, claimed); err != nil {
+		return CollectedBatch{}, false, err
+	}
 
 	deliveryID := uuid.NewString()
 	for _, id := range matchIDs {
@@ -323,7 +326,11 @@ func FormatCollectedBatch(batch CollectedBatch) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Watch observations (receipt %s):", batch.DeliveryID)
 	for _, m := range batch.Matches {
-		fmt.Fprintf(&b, "\n- %s [%s/%s]: %s", m.Handle, m.SourceKind, m.Outcome, string(m.Evidence))
+		if h := strings.TrimSpace(m.ReceiptHandle); h != "" {
+			fmt.Fprintf(&b, "\n- [%s] %s", h, FormatDeliveredMatch(m))
+		} else {
+			fmt.Fprintf(&b, "\n- %s", FormatDeliveredMatch(m))
+		}
 	}
 	if batch.Overflow != nil && batch.Overflow.CompactedCount > 0 {
 		fmt.Fprintf(&b, "\n- compacted: %d earlier matches (seq %d..%d, outcomes=%s, had_failure=%v, had_recovery=%v)",
