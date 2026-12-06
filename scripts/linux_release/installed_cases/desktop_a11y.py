@@ -445,6 +445,7 @@ def _wait_for_text_scale_propagation(
     expected: float,
     *,
     timeout: float = _SCALE_PROPAGATION_TIMEOUT_S,
+    require_portal: bool = False,
 ) -> dict:
     """Confirm gsettings and org.freedesktop.portal.Settings reflect the target text-scaling-factor."""
     deadline = time.monotonic() + max(0.0, timeout)
@@ -464,8 +465,9 @@ def _wait_for_text_scale_propagation(
             try:
                 last_portal = _portal_read(session, "org.gnome.desktop.interface", "text-scaling-factor")
             except CaseUnavailable:
-                portal_available = False
                 last_portal = None
+                if not require_portal:
+                    portal_available = False
             else:
                 portal_val = _parse_scale_value(last_portal)
                 portal_ok = portal_val is not None and abs(portal_val - expected) < 1e-3
@@ -545,7 +547,12 @@ def _set_and_verify_text_scale(
             restart_portal=True,
         )
         prior_dconf = probe.get("dconf_fallback")
-        probe = _wait_for_text_scale_propagation(session, expected, timeout=min(_SCALE_PROPAGATION_TIMEOUT_S, 3.0))
+        probe = _wait_for_text_scale_propagation(
+            session,
+            expected,
+            timeout=min(_SCALE_PROPAGATION_TIMEOUT_S, 3.0),
+            require_portal=True,
+        )
         probe["gsettings_set_stderr"] = gsettings_stderr
         if recovery:
             probe["dconf_env_recovery"] = recovery
