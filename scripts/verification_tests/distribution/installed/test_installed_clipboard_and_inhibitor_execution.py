@@ -491,7 +491,7 @@ class ClipboardDriverTests(unittest.TestCase):
 
         app = mock.MagicMock()
         app.__enter__.return_value = app
-        app.observations = {"session": {"DISPLAY": ":99"}}
+        app.observations = {"session": {"DISPLAY": ":99"}, "capture_complete": True, "output_limit": False}
         app.process = SimpleNamespace(pid=4242)
         app.request.return_value = {"status": 200}
         app.streams.return_value = {}
