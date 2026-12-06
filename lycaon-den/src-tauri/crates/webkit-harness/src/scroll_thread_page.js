@@ -358,11 +358,23 @@ window.__scrollThread = {
    */
   async startLiveThreeSectionTurn() {
     await __harness.llm.manual();
-    const sent = await __harness.sendPrompt("Apply three file updates and inspect them.");
+    const sent = await __harness.sendPrompt("Update probe-1.txt, probe-2.txt, probe-3.txt and inspect them.");
     if (sent?.ok !== true) throw new Error(`sendPrompt failed: ${JSON.stringify(sent)}`);
     await __harness.llm.pending(30_000);
     const held = await __harness.goto("checkpoint-held", { command: "git push origin main" });
     if (held?.ok !== true) throw new Error(`checkpoint-held failed: ${JSON.stringify(held)}`);
+    // Load and call `update_progress` first so the host's work-tracking guard admits file writes.
+    await __harness.llm.respond({
+      toolCalls: [{ name: "request_tools", args: { need: "update_progress" } }],
+    });
+    await __harness.llm.pending(30_000);
+    await __harness.llm.respond({
+      toolCalls: [{
+        name: "update_progress",
+        args: { replace: [{ label: "Write three probe files" }, { label: "Inspect the probe files" }] },
+      }],
+    });
+    await __harness.llm.pending(30_000);
     await __harness.llm.respond({
       toolCalls: [
         { name: "command", args: { command: "printf 'probe line 1\\nprobe line 2\\nprobe line 3\\n' > probe-1.txt" } },
@@ -390,7 +402,9 @@ window.__scrollThread = {
     const group = [...(this.stream()?.querySelectorAll('[data-testid="activity-group-card"]') ?? [])].at(-1);
     const sections = [...(group?.querySelectorAll(":scope > [data-activity-group-section]") ?? [])]
       .map((el) => el.dataset.activityGroupSection);
-    throw new Error(`live turn activity group did not reach 3 sections (got ${JSON.stringify(sections)})`);
+    throw new Error(
+      `live turn activity group did not reach 3 sections (got ${JSON.stringify(sections)}; transcript=${JSON.stringify(__harness.transcript())})`,
+    );
   },
 
   /** Finishes the held manual turn so subsequent scenarios run on an idle session. */
