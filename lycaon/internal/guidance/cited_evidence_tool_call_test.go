@@ -1,0 +1,219 @@
+package guidance_test
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// TestCitedEvidenceToolCallIDInvariant proves I3: for any history, each cited
+// handle's tool_call_id equals the call id of the tool result message that
+// lists the handle, and is empty when no message in that history lists it or
+// the handle is leg-namespaced.
+func TestCitedEvidenceToolCallIDInvariant(t *testing.T) {
+	t.Parallel()
+
+	makeRecord := func(kind string, seq int, path string) evidence.Record {
+		handle := fmt.Sprintf("%s#%d", kind, seq)
+		if kind == "read" {
+			return evidence.Record{
+				Handle:     handle,
+				Kind:       "read",
+				SourceTool: "read",
+				Shape:      evidence.ShapeFileRegion,
+				Path:       path,
+				Body:       []string{"1|observed line"},
+				LineRanges: []evidence.LineRange{{Start: 1, End: 1}},
+			}
+		}
+		return evidence.Record{
+			Handle:     handle,
+			Kind:       kind,
+			SourceTool: kind,
+			Shape:      evidence.ShapeOpaque,
+			Body:       []string{fmt.Sprintf("output for %s", handle)},
+		}
+	}
+
+	rng := rand.New(rand.NewPCG(20261206, 0x13))
+	kinds := []string{"read", "command", "page", "recall"}
+
+	for trial := range 64 {
+		t.Run(fmt.Sprintf("generated_%02d", trial), func(t *testing.T) {
+			t.Parallel()
+
+			withCompactionGap := trial%2 == 1
+			var (
+				history        []api.Message
+				coordRecords   []evidence.Record
+				expectedCallID = map[string]string{}
+				allHandles     []string
+				seqByKind      = map[string]int{}
+				callSeq        = 0
+				ts             = int64(1000)
+			)
+
+			nextRecord := func() evidence.Record {
+				kind := kinds[rng.IntN(len(kinds))]
+				seqByKind[kind]++
+				seq := seqByKind[kind]
+				rec := makeRecord(kind, seq, fmt.Sprintf("pkg/t%d/f_%d.go", trial, seq))
+				coordRecords = append(coordRecords, rec)
+				allHandles = append(allHandles, rec.Handle)
+				return rec
+			}
+
+			// Optional compacted-away records: present in the session ledger,
+			// absent from history. Also include an assistant message whose text
+			// mentions the handle and a fake call id to verify nothing is inferred
+			// from prose.
+			if withCompactionGap {
+				nCompacted := 1 + rng.IntN(3)
+				var compactedHandles []string
+				for range nCompacted {
+					rec := nextRecord()
+					compactedHandles = append(compactedHandles, rec.Handle)
+				}
+				ts += 10
+				history = append(history, api.Message{
+					ID:        "compaction-summary",
+					Role:      api.MessageRoleAssistant,
+					Content:   fmt.Sprintf("Earlier call_fake_compacted minted %s.", strings.Join(compactedHandles, ", ")),
+					CreatedAt: time.Unix(ts, 0).UTC(),
+				})
+			}
+
+			nTurns := 1 + rng.IntN(3)
+			for turn := range nTurns {
+				ts += 10
+				history = append(history, api.Message{
+					ID:        fmt.Sprintf("u-%d", turn),
+					Role:      api.MessageRoleUser,
+					Content:   fmt.Sprintf("turn %d", turn),
+					CreatedAt: time.Unix(ts, 0).UTC(),
+				})
+
+				nToolResults := 2 + rng.IntN(6)
+				for j := range nToolResults {
+					callSeq++
+					callID := fmt.Sprintf("call_%02d_%02d", trial, callSeq)
+					// Interleave tool results minting 0, 1, and several handles.
+					var nHandles int
+					switch rng.IntN(3) {
+					case 0:
+						nHandles = 0
+					case 1:
+						nHandles = 1
+					default:
+						nHandles = 2 + rng.IntN(4)
+					}
+
+					var handles []string
+					for range nHandles {
+						rec := nextRecord()
+						handles = append(handles, rec.Handle)
+					}
+
+					// Occasionally omit ToolCallID to ensure empty call id stays empty.
+					toolRes := &api.ToolResult{
+						Tool:       "command",
+						ToolCallID: callID,
+						Outcome:    api.ToolResultOutcomeCompleted,
+					}
+					if rng.IntN(8) == 0 {
+						toolRes.ToolCallID = ""
+					}
+
+					history = append(history, api.Message{
+						ID:              fmt.Sprintf("t-%d-%d", turn, j),
+						Role:            api.MessageRoleTool,
+						EvidenceHandles: handles,
+						ToolResult:      toolRes,
+					})
+					if toolRes.ToolCallID != "" {
+						for _, h := range handles {
+							expectedCallID[h] = toolRes.ToolCallID
+						}
+					}
+				}
+			}
+
+			// Add a worker leg whose local handle names collide with the parent's
+			// ("read#1", "command#1") to verify leg-namespaced handles are never
+			// looked up in the session's handle-to-call map.
+			legRecords := []evidence.Record{
+				makeRecord("read", 1, fmt.Sprintf("worker/t%d/w.go", trial)),
+				makeRecord("command", 1, ""),
+			}
+			ledgers := map[string]evidence.Ledger{
+				"parent":  evidence.AssembleLedger(coordRecords),
+				"child-1": evidence.AssembleLedger(legRecords),
+			}
+			legs := []guidance.EvidenceLeg{{ChildSessionID: "child-1", LegID: "leg-a"}}
+			allHandles = append(allHandles, "leg-a:read#1", "leg-a:command#1")
+
+			ev, err := guidance.UnionCloseoutEvidence(
+				context.Background(),
+				staticCloseoutReader{ledgers: ledgers, legs: legs},
+				"parent",
+				history,
+			)
+			testutil.FailErr(t, "union closeout evidence", err)
+
+			// Build citations covering every handle (in-history, compacted-away,
+			// missing-call-id, leg-namespaced) plus an unknown handle.
+			var cited []guidance.CoordinatorCitedEvidence
+			for _, h := range allHandles {
+				cited = append(cited, guidance.CoordinatorCitedEvidence{Evidence: h})
+			}
+			cited = append(cited, guidance.CoordinatorCitedEvidence{Evidence: "command#9999"})
+
+			wire := guidance.ResolveCitedEvidenceForWire(evidence.CitationRoots{}, ev, cited)
+			if len(wire) != len(allHandles) {
+				t.Fatalf("resolved %d cited items, want %d", len(wire), len(allHandles))
+			}
+
+			assertWire := func(label string, items []api.CitationGroundingCitedEvidence) {
+				t.Helper()
+				for _, item := range items {
+					var want string
+					if !strings.Contains(item.Handle, ":") {
+						want = expectedCallID[item.Handle]
+					}
+					if item.ToolCallID != want {
+						t.Fatalf("%s: handle %q tool_call_id = %q, want %q", label, item.Handle, item.ToolCallID, want)
+					}
+				}
+			}
+
+			assertWire("ResolveCitedEvidenceForWire", wire)
+
+			report := guidance.CoordinatorCompletionReport{
+				Synthesis:     "Grounded summary.",
+				CitedEvidence: cited[:len(allHandles)],
+			}
+			eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{}, "implement_synthesis", report, ev)
+			grounding := guidance.BuildCloseoutCitationGrounding(evidence.CitationRoots{}, "implement_synthesis", report, ev, eval)
+			if grounding == nil {
+				t.Fatalf("expected non-nil grounding")
+			}
+			assertWire("BuildCloseoutCitationGrounding", grounding.CitedEvidence)
+
+			_, boundGrounding := ev.BindCurrentSample(
+				guidance.CoordinatorCompletionReport{Synthesis: "Host-attached summary."},
+				evidence.CitationRoots{},
+			)
+			if boundGrounding != nil {
+				assertWire("BindCurrentSample", boundGrounding.CitedEvidence)
+			}
+		})
+	}
+}

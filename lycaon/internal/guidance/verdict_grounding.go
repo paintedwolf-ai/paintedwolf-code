@@ -76,12 +76,13 @@ func EvaluateVerdictGrounding(
 		}
 		grounded = append(grounded, res)
 		wire = append(wire, api.CitationGroundingCitedEvidence{
-			Handle:   res.Handle,
-			Path:     res.Path,
-			Line:     res.Line,
-			Excerpt:  res.Excerpt,
-			Verdict:  WireCitationVerdict(res.Verdict),
-			Openable: evidence.IsOpenablePath(roots, res.Path),
+			Handle:     res.Handle,
+			Path:       res.Path,
+			Line:       res.Line,
+			Excerpt:    res.Excerpt,
+			Verdict:    WireCitationVerdict(res.Verdict),
+			Openable:   evidence.IsOpenablePath(roots, res.Path),
+			ToolCallID: ev.toolCallIDForHandle(res.Handle),
 		})
 	}
 	var groundedURLs []string
