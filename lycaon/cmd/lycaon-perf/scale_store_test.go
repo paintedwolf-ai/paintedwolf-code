@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -61,5 +62,32 @@ func TestReleasedCorpusTakesAnInventoryOfEverySize(t *testing.T) {
 	testutil.FailErr(t, "read shape", err)
 	if after.pages <= before.pages {
 		t.Fatalf("store pages %d did not grow from %d", after.pages, before.pages)
+	}
+}
+
+func TestRecordProjectHistoryPreservesEngineAppVersion(t *testing.T) {
+	configDir := t.TempDir()
+	storePath := filepath.Join(configDir, "store.db")
+	store := testdbfixture.OpenPath(t, storePath)
+	testdbseed.InsertProjectRootWithID(t, store, "proj-ver", "root-ver", filepath.Join(t.TempDir(), "proj"))
+	testdbseed.InsertSession(t, store, "sess-ver", "proj-ver", "build")
+	const releaseVersion = "1.1.0-test.1"
+	testutil.FailErr(t, "stamp release version", db.RecordAppVersionTransition(t.Context(), store, releaseVersion, "", false))
+	testutil.FailErr(t, "close seeded store", store.Shutdown(t.Context()))
+
+	testutil.FailErr(t, "record history", recordProjectHistory(t.Context(), configDir, "proj-ver", "sess-ver", 3))
+
+	raw, err := openFixtureStore(storePath)
+	testutil.FailErr(t, "reopen fixture store", err)
+	defer func() { _ = raw.Close() }()
+	got, found, err := db.ReadAppVersion(t.Context(), raw)
+	testutil.FailErr(t, "read app_version", err)
+	if !found || got != releaseVersion {
+		t.Fatalf("app_version = %q (found=%v), want %q", got, found, releaseVersion)
+	}
+	if prev, pending, err := db.ReadBootPreviousAppVersion(t.Context(), raw); err != nil {
+		t.Fatalf("read boot_previous_app_version: %v", err)
+	} else if pending {
+		t.Fatalf("boot_previous_app_version unexpectedly set to %q", prev)
 	}
 }
