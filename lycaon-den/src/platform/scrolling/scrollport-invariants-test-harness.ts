@@ -543,6 +543,15 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
   }
 }
 
+/**
+ * I2 applies to a single disclosure motion: direct input, reversal, growth transients,
+ * viewport resizes, or a concurrent open moving the press anchor the opposite way all
+ * introduce a second offset driver.
+ */
+function skipsI2(close: CloseMotionRecord): boolean {
+  return close.disruptions.size > 0;
+}
+
 function skipsI4(close: CloseMotionRecord): boolean {
   return close.disruptions.has("direct_input") || close.disruptions.has("reversed");
 }
@@ -564,7 +573,7 @@ export function summarizeCloseCoverage(results: readonly InvariantRunResult[]): 
   for (const result of results) {
     for (const close of result.closes) {
       generated += 1;
-      if (close.disruptions.size === 0) {
+      if (!skipsI2(close)) {
         i2Checked += 1;
       } else {
         i2Skipped += 1;
@@ -587,7 +596,7 @@ export function summarizeCloseCoverage(results: readonly InvariantRunResult[]): 
 export function findI2ViolationsForCloses(result: InvariantRunResult): string[] {
   const violations: string[] = [];
   for (const close of result.closes) {
-    if (close.disruptions.size > 0) continue;
+    if (skipsI2(close)) continue;
     let firstSign = 0;
     for (const write of close.writes) {
       if (Math.abs(write.delta) <= 1) continue;
