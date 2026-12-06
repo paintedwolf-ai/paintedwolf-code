@@ -7,6 +7,8 @@ import { createTranscriptViewportController } from "./transcript-viewport.tsx";
 import { persistTranscriptViewportSnapshot, transcriptViewportSnapshot } from "./transcript-viewport-state.ts";
 
 import { beginShellLayoutBusy, endShellLayoutBusy, flushShellLayoutSettleForTests, resetShellLayoutBusyForTests } from "../../shell/shell-layout-busy.ts";
+import { flushScrollportFrameForTests } from "../../platform/scrolling/scrollport-frame.ts";
+import { transcriptDisclosureKey } from "../transcript/presentation/transcript-disclosure-key.ts";
 
 import { installViewportFixtureCleanup, streamFixture, followingFixture, rowsWindow, runtime } from "./transcript-viewport-test-fixture.ts";
 installViewportFixtureCleanup();
@@ -348,5 +350,34 @@ describe("reading position", () => {
     c2.rowsChanged();
     expect(atTargetCommit).not.toHaveBeenCalled();
     expect(atTarget.stream.scrollTop).toBe(400);
+
+  it("defers viewport snapshot persistence during disclosure motion and coalesces to one write after settle", () => {
+    vi.useFakeTimers();
+    try {
+      const f = followingFixture("s-motion-save");
+      f.controller.attachVirtualWindow(rowsWindow(f.stream, () => true));
+      const stop = f.controller.bindRuntime(runtime("s-motion-save"));
+      const key = transcriptDisclosureKey.tool("t-motion");
+
+      const finish = f.controller.beginDisclosureMotion(key, "open");
+      f.controller.disclosures.setUserOpen(key, true);
+      f.scrollTo(900);
+
+      // Even past the idle debounce window, no snapshot write fires while disclosure motion is active.
+      vi.advanceTimersByTime(2_000);
+      expect(transcriptViewportSnapshot("s-motion-save")).toBeUndefined();
+
+      finish();
+      flushScrollportFrameForTests(f.stream);
+
+      vi.advanceTimersByTime(1_200);
+      expect(transcriptViewportSnapshot("s-motion-save")).toMatchObject({
+        openKeys: [key],
+        position: { rowKey: "r9", rowOffsetPx: 0 },
+      });
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

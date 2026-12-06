@@ -55,6 +55,10 @@ export function ActivityGroupCard(props: Props) {
     const root = cardEl();
     if (!root) return;
     const order = props.item.sectionOrder;
+    if (order.length <= 1) {
+      prevOffsets = new Map();
+      return;
+    }
     const nextOffsets = new Map<ActivityGroupSection, number>();
     for (const section of order) {
       const el = sectionEls.get(section);
@@ -62,7 +66,7 @@ export function ActivityGroupCard(props: Props) {
     }
 
     const scroller = viewport?.stream();
-    if (scroller && viewport && !viewport.following() && prevOffsets.size > 0 && order.length > 1) {
+    if (scroller && viewport && !viewport.following() && prevOffsets.size > 0) {
       const scrollerRect = scroller.getBoundingClientRect();
       const cardRect = root.getBoundingClientRect();
       const lineY = scrollerRect.top + scroller.clientTop;
@@ -94,7 +98,6 @@ export function ActivityGroupCard(props: Props) {
       root: cardEl(),
       order: props.item.sectionOrder,
       stream: viewport?.stream(),
-      following: viewport?.following(),
     }),
     ({ root, order }) => {
       if (!root) return;
@@ -104,13 +107,26 @@ export function ActivityGroupCard(props: Props) {
         const section = order.find((name) => element.dataset.activityGroupSection === name);
         if (section) sectionEls.set(section, element);
       }
-      root.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, reconcileSectionOffsets);
+      let disposed = false;
+      let reconcileQueued = false;
+      // Microtask coalescing batches bursts from disclosure events and ResizeObserver
+      // into one reconcile before paint in the same frame.
+      const scheduleReconcile = () => {
+        if (disposed || reconcileQueued) return;
+        reconcileQueued = true;
+        queueMicrotask(() => {
+          reconcileQueued = false;
+          if (!disposed) untrack(reconcileSectionOffsets, false);
+        });
+      };
+      root.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, scheduleReconcile);
       const cleanups = [...sectionEls.values()].map((element) =>
-        observeSharedContentBox(element, reconcileSectionOffsets),
+        observeSharedContentBox(element, scheduleReconcile),
       );
       untrack(reconcileSectionOffsets, false);
       return () => {
-        root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, reconcileSectionOffsets);
+        disposed = true;
+        root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, scheduleReconcile);
         for (const stop of cleanups) stop();
       };
     },
