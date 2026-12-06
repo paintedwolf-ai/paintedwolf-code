@@ -65,7 +65,7 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 	for _, edit := range child.FileEdits {
 		o.RecordFileEdit(edit)
 	}
-	o.FileEditsOmitted += child.FileEditsOmitted
+	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &child.omittedFileEdits, child.FileEditsOmitted)
 	if context := child.SourceContext; context != nil {
 		for _, target := range context.Locations {
 			o.recordSourceLocation(target)
@@ -115,6 +115,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	defer o.mu.Unlock()
 	taken.FileEdits, o.FileEdits = o.FileEdits, nil
 	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
+	taken.omittedFileEdits, o.omittedFileEdits = o.omittedFileEdits, api.OmittedFileEdits{}
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil

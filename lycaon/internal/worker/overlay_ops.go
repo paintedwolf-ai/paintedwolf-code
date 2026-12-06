@@ -221,9 +221,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, fmt.Errorf("promote plan incomplete after apply"))
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
-	if len(facts.files) > 0 {
-		out.OverlayPromotion = &api.OverlayPromotion{Files: facts.files}
-	}
+	out.OverlayPromotion = facts.overlayPromotion()
 	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
 	return out, nil
 }

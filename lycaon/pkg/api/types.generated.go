@@ -5347,6 +5347,8 @@ type OverlayMergeSharedPath struct {
 // OverlayPromotion Project file snapshots recorded by the host at the merge event.
 type OverlayPromotion struct {
 	Files []FileEditSnapshot `json:"files"`
+	// Further promoted text changes that files does not hold because the result reached its bound. Source history holds them.
+	FilesOmitted int `json:"files_omitted,omitempty"`
 }
 
 // PendingFeedback Live coordinator→human ask awaiting a response.

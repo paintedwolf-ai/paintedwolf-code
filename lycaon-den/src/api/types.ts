@@ -12761,6 +12761,8 @@ export interface components {
         /** @description Project file snapshots recorded by the host at the merge event. */
         OverlayPromotion: {
             files: components["schemas"]["FileEditSnapshot"][];
+            /** @description Further promoted text changes that files does not hold because the result reached its bound. Source history holds them. */
+            files_omitted?: number;
         };
         /**
          * @description Producer face: render (host-rasterized markup), capture (observed running surface), fetch (image retrieved from the web), user (prompt attachment), or workspace (a project image file read as is).
