@@ -841,6 +841,8 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout=b"2\n", stderr=b"")
             if cmd[1] == "getwindowname":
                 return SimpleNamespace(returncode=0, stdout=b"Painted Wolf Code\n", stderr=b"")
+            if cmd[1] in ("windowactivate", "windowfocus"):
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
             return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
 
         with (
