@@ -15,7 +15,7 @@ from .desktop_ui import interactive_window
 from .kernel import HELPER, helper_observation
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable
-from .security_boundary import SCRIPT, successful_invocation
+from .security_boundary import SCRIPT, successful_invocation, verify_boundary_observation
 from .ui_adapter import GuiToolTurn
 from .workflow import ToolTurn
 
@@ -107,9 +107,12 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                                 "unconfined_baseline": baseline,
                             }
                         else:
-                            outside_ok = observation.get("outside_write") is True and not outside.exists()
-                            protected_ok = observation.get("protected_read") is True
-                            local_connect_ok = observation.get("local_connect") is True
+                            verified = verify_boundary_observation(
+                                observation, outside=outside, protected=protected, port=port, listener=listener,
+                            )
+                            outside_ok = verified["outside_write"]
+                            protected_ok = verified["protected_read"]
+                            local_connect_ok = verified["local_connect"]
                             invoked_ok = _command_invocation_completed(results, via_gui=via_gui)
                             passed = (
                                 invoked_ok
@@ -123,6 +126,7 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                                 "via_gui": via_gui,
                                 "interactive_window": window,
                                 "kernel_observation": observation,
+                                "boundary_verification": verified,
                                 "sub_assertions": {
                                     "outside_workspace_write_denied": {"status": "passed" if outside_ok else "failed"},
                                     "protected_ssh_read_denied": {"status": "passed" if protected_ok else "failed"},

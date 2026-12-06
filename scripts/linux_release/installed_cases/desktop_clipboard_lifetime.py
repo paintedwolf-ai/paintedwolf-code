@@ -12,6 +12,11 @@ import uuid
 from .app import InstalledApp, session_environment
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .records import CaseFailed, CaseUnavailable, retain
+from .x11.ownership import (
+    activate_x11_window_with_reason,
+    active_x11_window,
+    x11_point_in_window,
+)
 
 CLIPBOARD_LIFETIME_CASES = frozenset({
     ("clipboard", "no-clipboard-manager"),
@@ -302,48 +307,18 @@ def _copy_canary_from_installed_app(
         for pid in (identity.get("pid"), getattr(app.process, "pid", None))
         if isinstance(pid, int) and pid > 0
     ]
-    wid = identity.get("window_id") or _find_x11_window_id(env, xdotool_bin, candidate_pids)
-    if not wid:
-        raise CaseUnavailable("installed-clipboard-x11-window-not-found")
-
-    act = subprocess.run(
-        [xdotool_bin, "windowactivate", "--sync", wid],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env=env,
-        timeout=5,
-        check=False,
+    act_diag: dict = {}
+    wid, act_error = activate_x11_window_with_reason(
+        env,
+        xdotool_bin,
+        window_id=identity.get("window_id"),
+        pids=candidate_pids or None,
+        diag=act_diag,
     )
-    need_focus_fallback = act.returncode != 0
-    if not need_focus_fallback:
-        active_after_activate = subprocess.run(
-            [xdotool_bin, "getactivewindow"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            timeout=5,
-            check=False,
-        )
-        active_wid = (
-            active_after_activate.stdout.decode("utf-8", errors="replace").strip()
-            if active_after_activate.returncode == 0
-            else ""
-        )
-        need_focus_fallback = active_wid != wid
-    used_windowfocus_fallback = False
-    if need_focus_fallback:
-        used_windowfocus_fallback = True
-        subprocess.run(
-            [xdotool_bin, "windowfocus", "--sync", wid],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            env=env,
-            timeout=5,
-            check=False,
-        )
+    if not wid:
+        raise CaseUnavailable(act_error or "x11-window-activation-failed")
+    used_windowfocus_fallback = act_diag.get("windowfocus_rc") is not None
+
     try:
         entry.queryComponent().grabFocus()
     except Exception:
@@ -353,17 +328,21 @@ def _copy_canary_from_installed_app(
         if ext.width > 0 and ext.height > 0:
             cx = int(ext.x + ext.width // 2)
             cy = int(ext.y + ext.height // 2)
-            subprocess.run(
-                [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                env=env,
-                timeout=5,
-                check=False,
-            )
+            if x11_point_in_window(env, xdotool_bin, wid, cx, cy) and active_x11_window(env, xdotool_bin) == wid:
+                subprocess.run(
+                    [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    env=env,
+                    timeout=5,
+                    check=False,
+                )
     except Exception:
         pass
+
+    if active_x11_window(env, xdotool_bin) != wid:
+        raise CaseUnavailable("x11-window-activation-failed")
 
     for cmd in (
         [xdotool_bin, "key", "--clearmodifiers", "ctrl+a"],

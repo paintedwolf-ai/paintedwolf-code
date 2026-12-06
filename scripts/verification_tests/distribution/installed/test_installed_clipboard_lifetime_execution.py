@@ -264,13 +264,17 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
             with self.assertRaises(CaseFailed):
                 dcl._read_clipboard({"DISPLAY": ":94"}, "/usr/bin/xclip")
 
-        # Test _copy_canary_from_installed_app end-to-end with mocked xdotool
+        # Test _copy_canary_from_installed_app end-to-end with mocked ownership activation and xdotool
         app = _FakeApp()
         ui = _FakeDesktopUI(app, [_FakeNode("Settings", 11), _FakeNode("Filter providers…", 14)])
-        with mock.patch.object(
-            dcl.subprocess,
-            "run",
-            return_value=SimpleNamespace(returncode=0, stdout=b"0x94\n", stderr=b""),
+        with (
+            mock.patch.object(dcl, "activate_x11_window_with_reason", return_value=("0x94", None)),
+            mock.patch.object(dcl, "active_x11_window", return_value="0x94"),
+            mock.patch.object(
+                dcl.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=0, stdout=b"0x94\n", stderr=b""),
+            ),
         ):
             info = dcl._copy_canary_from_installed_app(app, ui, {"DISPLAY": ":94"}, "/usr/bin/xdotool", "CANARY")
         self.assertEqual(info["entry_name"], "Filter providers…")
@@ -363,24 +367,26 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
             with self.assertRaisesRegex(CaseUnavailable, "installed-clipboard-control-not-found:editable-entry"):
                 dcl._find_or_open_editable_entry(empty_ui, timeout=1.0)
 
-        # Missing X11 window -> CaseUnavailable
+        # Missing/unowned X11 window -> CaseUnavailable
         entry_ui = _StatefulUI(app, [[_FakeNode("Endpoint URL", 14)]])
-        with mock.patch.object(dcl, "_find_x11_window_id", return_value=None):
-            with self.assertRaisesRegex(CaseUnavailable, "installed-clipboard-x11-window-not-found"):
+        with mock.patch.object(
+            dcl, "activate_x11_window_with_reason", return_value=(None, "x11-window-activation-failed")
+        ):
+            with self.assertRaisesRegex(CaseUnavailable, "x11-window-activation-failed"):
                 dcl._copy_canary_from_installed_app(app, entry_ui, {"DISPLAY": ":94"}, "/usr/bin/xdotool", "C")
 
-        # windowactivate failure -> windowfocus fallback, grabFocus error ignored, xdotool key failure -> CaseUnavailable
+        # Owned activation succeeds, grabFocus error ignored, xdotool key failure -> CaseUnavailable
         bad_focus_entry = _FakeNode("Endpoint URL", 14)
         bad_focus_entry.queryComponent = mock.Mock(side_effect=RuntimeError("no focus"))
         entry_ui2 = _StatefulUI(app, [[bad_focus_entry]])
-        responses = [
-            SimpleNamespace(returncode=1, stdout=b"", stderr=b"activate failed"),
-            SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
-            SimpleNamespace(returncode=1, stdout=b"", stderr=b"key failed"),
-        ]
         with (
-            mock.patch.object(dcl, "_find_x11_window_id", return_value="0x99"),
-            mock.patch.object(dcl.subprocess, "run", side_effect=responses),
+            mock.patch.object(dcl, "activate_x11_window_with_reason", return_value=("0x99", None)),
+            mock.patch.object(dcl, "active_x11_window", return_value="0x99"),
+            mock.patch.object(
+                dcl.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"key failed"),
+            ),
         ):
             with self.assertRaisesRegex(CaseUnavailable, "xdotool-clipboard-copy-failed"):
                 dcl._copy_canary_from_installed_app(app, entry_ui2, {"DISPLAY": ":94"}, "/usr/bin/xdotool", "C")

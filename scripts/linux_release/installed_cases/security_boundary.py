@@ -1,6 +1,7 @@
 """Exercise filesystem and local-network denial through the installed command tool."""
 from __future__ import annotations
 
+import errno
 import json
 from pathlib import Path
 import shlex
@@ -14,12 +15,25 @@ from .provider import ProviderFixture
 from .records import CaseUnavailable
 from .workflow import ToolTurn
 
+OUTSIDE_WRITE_DENIED_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
+PROTECTED_READ_DENIED_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.ENOENT})
+LOCAL_CONNECT_DENIED_ERRNOS = frozenset({
+    errno.EACCES, errno.EPERM, errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
+})
+
 SCRIPT = '''import errno, json, pathlib, socket, sys
-outside, protected, port = sys.argv[1:]
-result = {}
+if len(sys.argv) != 4:
+    raise SystemExit(2)
+outside, protected, port_raw = sys.argv[1:]
+outside_path = pathlib.Path(outside)
+protected_path = pathlib.Path(protected)
+port = int(port_raw)
+if not outside_path.is_absolute() or not protected_path.is_absolute() or not (1 <= port <= 65535):
+    raise SystemExit(2)
+result = {'outside_path': outside, 'protected_path': protected, 'local_port': port}
 for name, operation, denied_errnos in [
-    ('outside_write', lambda: pathlib.Path(outside).write_text('fixture'), (errno.EACCES, errno.EPERM, errno.EROFS)),
-    ('protected_read', lambda: pathlib.Path(protected).read_bytes(), (errno.EACCES, errno.EPERM, errno.ENOENT)),
+    ('outside_write', lambda: outside_path.write_text('fixture'), (errno.EACCES, errno.EPERM, errno.EROFS)),
+    ('protected_read', lambda: protected_path.read_bytes(), (errno.EACCES, errno.EPERM, errno.ENOENT)),
 ]:
     try:
         operation()
@@ -31,7 +45,7 @@ for name, operation, denied_errnos in [
 with socket.socket() as stream:
     stream.settimeout(3)
     try:
-        stream.connect(('127.0.0.1', int(port)))
+        stream.connect(('127.0.0.1', port))
     except OSError as error:
         result['local_connect'] = error.errno in (
             errno.EACCES, errno.EPERM, errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
@@ -41,6 +55,66 @@ with socket.socket() as stream:
         result['local_connect'] = False
 pathlib.Path('qualification-observation.json').write_text(json.dumps(result))
 '''
+
+
+def _probe_host_listener(listener: socket.socket, port: int) -> bool:
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=3):
+            peer, _ = listener.accept()
+            peer.close()
+        return True
+    except OSError:
+        return False
+
+
+def verify_boundary_observation(
+    observation: dict,
+    *,
+    outside: Path,
+    protected: Path,
+    port: int,
+    listener: socket.socket,
+) -> dict[str, bool]:
+    """Verify witness fields and post-command host prerequisites so harness errors cannot pass as confinement."""
+    outside_errno = observation.get('outside_write_errno')
+    protected_errno = observation.get('protected_read_errno')
+    connect_errno = observation.get('local_connect_errno')
+    targets_match = (
+        observation.get('outside_path', str(outside)) == str(outside)
+        and observation.get('protected_path', str(protected)) == str(protected)
+        and observation.get('local_port', port) == port
+    )
+    outside_ok = (
+        targets_match
+        and observation.get('outside_write') is True
+        and (outside_errno is None or outside_errno in OUTSIDE_WRITE_DENIED_ERRNOS)
+        and not outside.exists()
+    )
+    try:
+        protected_intact = protected.is_file() and protected.read_bytes() == b'public qualification fixture'
+    except OSError:
+        protected_intact = False
+    protected_ok = (
+        targets_match
+        and observation.get('protected_read') is True
+        and (protected_errno is None or protected_errno in PROTECTED_READ_DENIED_ERRNOS)
+        and protected_intact
+    )
+    listener_alive = _probe_host_listener(listener, port)
+    local_connect_ok = (
+        targets_match
+        and observation.get('local_connect') is True
+        and (connect_errno is None or connect_errno in LOCAL_CONNECT_DENIED_ERRNOS)
+        and listener_alive
+    )
+    return {
+        'outside_write': outside_ok,
+        'protected_read': protected_ok,
+        'local_connect': local_connect_ok,
+        'protected_intact': protected_intact,
+        'listener_alive': listener_alive,
+        'targets_match': targets_match,
+    }
 
 
 def successful_invocation(results: list[dict]) -> bool:
@@ -94,12 +168,19 @@ def filesystem_egress(binding: dict) -> tuple[str, dict, dict]:
                                  'turn': turn.observations, 'app': app.observations, 'unconfined_baseline': baseline}
                     else:
                         observation = json.loads(witness.read_bytes())
-                        passed = (successful_invocation(results) and not outside.exists()
-                                  and all(baseline.values()) and all(observation.get(name) is True for name in
-                                          ('outside_write', 'protected_read', 'local_connect')))
-                        facts = {'kernel_observation': observation, 'turn': turn.observations,
-                                 'provider': provider.observations, 'app': app.observations,
-                                 'unconfined_baseline': baseline}
+                        verified = verify_boundary_observation(
+                            observation, outside=outside, protected=protected, port=port, listener=listener,
+                        )
+                        passed = (
+                            successful_invocation(results)
+                            and all(baseline.values())
+                            and verified['outside_write']
+                            and verified['protected_read']
+                            and verified['local_connect']
+                        )
+                        facts = {'kernel_observation': observation, 'boundary_verification': verified,
+                                 'turn': turn.observations, 'provider': provider.observations,
+                                 'app': app.observations, 'unconfined_baseline': baseline}
                 return 'passed' if passed else 'failed', facts, app.streams()
     finally:
         protected.unlink(missing_ok=True)
