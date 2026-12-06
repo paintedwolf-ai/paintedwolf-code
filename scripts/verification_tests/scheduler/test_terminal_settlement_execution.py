@@ -280,6 +280,7 @@ class TerminalProcessTests(TerminalFixture):
         driver = (
             "import importlib.util, sys\n"
             "from pathlib import Path\n"
+            "from types import SimpleNamespace\n"
             "from unittest.mock import patch\n"
             "import verification_advisories, verification_execute\n"
             f"spec = importlib.util.spec_from_file_location('exec_mod', {str(SCRIPT)!r})\n"
@@ -287,7 +288,8 @@ class TerminalProcessTests(TerminalFixture):
             "spec.loader.exec_module(mod)\n"
             f"queue = mod.Queue(Path({str(self.queue.root)!r}), Path({str(self.queue.history)!r}))\n"
             f"stage_cmd = [sys.executable, '-c', {stage_script!r}]\n"
-            "with patch.object(verification_execute.subprocess, 'run'), \\\n"
+            "git_ok = SimpleNamespace(stdout='d' * 40 + '\\n', returncode=0)\n"
+            "with patch.object(verification_execute.subprocess, 'run', return_value=git_ok), \\\n"
             "        patch.object(verification_advisories, 'source_stamp', return_value={}), \\\n"
             "        patch.object(verification_execute, 'resolve_request', side_effect=lambda r: r['plan']['stages']), \\\n"
             "        patch.object(verification_execute, 'task_command', return_value=stage_cmd), \\\n"
