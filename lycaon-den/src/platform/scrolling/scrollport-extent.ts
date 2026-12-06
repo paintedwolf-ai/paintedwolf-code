@@ -25,7 +25,6 @@ export class ScrollportExtent {
   private measureDepth = 0;
   private extentReclaimRequest: object | undefined;
   private lastNaturalHeight = 0;
-  readonly reservedContractions = new Set<{ floor: number }>();
   private readonly extentHandlers = new Set<() => void>();
   private disposed = false;
   constructor(readonly host: HTMLElement, readonly viewport: HTMLElement, readonly content: HTMLElement, private readonly ports: ExtentPorts) {}
@@ -41,7 +40,6 @@ export class ScrollportExtent {
     return (
       this.ports.isTailPinned() ||
       this.ports.pressActive() ||
-      this.reservedContractions.size > 0 ||
       this.extentHoldAppliedPx > 0 ||
       this.ports.isDirectInputActive()
     );
@@ -57,7 +55,6 @@ export class ScrollportExtent {
 
   private retentionClaimLabel(extraCeiling: number): string {
     const claims: string[] = [];
-    if (this.reservedContractions.size > 0) claims.push("contraction");
     if (this.ports.pressActive()) claims.push("press");
     if (this.ports.isThumbGestureActive()) claims.push("thumb_drag");
     else if (this.ports.isDirectInputActive()) claims.push("direct_input");
@@ -172,11 +169,8 @@ export class ScrollportExtent {
       this.clearExtentHoldSpacer(caller);
       return;
     }
-    // A reserved contraction counts as landed, so its layout cannot clamp whenever it arrives.
-    const measuredNatural = this.contentHeight();
-    this.ports.observeNaturalHeight?.(measuredNatural);
-    let natural = measuredNatural;
-    for (const reservation of this.reservedContractions) natural = Math.min(natural, reservation.floor);
+    const natural = this.contentHeight();
+    this.ports.observeNaturalHeight?.(natural);
     const naturalMax = Math.max(
       0,
       natural - this.geometry("clientHeight"),
@@ -335,6 +329,5 @@ export class ScrollportExtent {
     this.extentHandlers.clear();
     this.cancelRetainedExtentReclaim();
     this.clearExtentHoldSpacer("dispose");
-    this.reservedContractions.clear();
   }
 }

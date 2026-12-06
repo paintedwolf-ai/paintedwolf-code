@@ -90,57 +90,25 @@ describe("ScrollportMotion press anchor", () => {
     target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
   }
 
-  it("keeps a collapsing card under the pointer at the tail", () => {
+  it("yields to the native clamp when a collapsing card closes at the tail", () => {
     const frames = stubAnimationFrames();
-    const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
-    const pinned = vi.fn(() => true);
-    fixture.motion.tail.setTailPin(pinned);
-    const { shell, press } = shellAt(fixture, () => 1500);
-
-    pointerClick(press);
-    const change = fixture.motion.declareHeightChange(shell);
-    fixture.setNaturalScrollHeight(1700, { notify: false });
-    frames.flush(1, 16);
-
-    expect(fixture.viewport.scrollTop).toBe(1325);
-    expect(extentHoldPx(fixture.viewport)).toBe(300);
-
-    change.end();
-    frames.flush(1, 32);
-    // The pin waits while the pointer rests over the held view.
-    fixture.motion.notifyLayoutMutated();
-    expect(fixture.viewport.scrollTop).toBe(1325);
-    unbindScrollportMotion(fixture.host);
-  });
-
-  // WebKit can land a collapse's contraction in the layout after every frame callback, so a
-  // repair from the next frame is one painted frame too late. Nothing may run between the layout
-  // and the paint here: the offset must already hold when the layout lands.
-  it.each([
-    ["in one step", [1700]],
-    ["frame by frame", [1950, 1850, 1760, 1710, 1700]],
-  ])("a pressed collapse at the tail never paints a clamped offset, landing %s", (_how, heights) => {
-    stubAnimationFrames();
     const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
     fixture.motion.tail.setTailPin(() => true);
     const { shell, press } = shellAt(fixture, () => 1500);
 
     pointerClick(press);
-    const change = fixture.motion.declareHeightChange(shell, { contraction: 300 });
-    for (const height of heights) {
-      fixture.setNaturalScrollHeight(height, { notify: false });
-      expect(fixture.viewport.scrollTop, `layout at ${height}`).toBe(1325);
+    const change = fixture.motion.declareHeightChange(shell);
+    for (const height of [1950, 1850, 1760, 1710, 1700]) {
+      fixture.setNaturalScrollHeight(height);
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(1, 16);
+      expect(fixture.viewport.scrollTop, `layout at ${height}`).toBe(height - 675);
+      expect(extentHoldPx(fixture.viewport), `hold at ${height}`).toBe(0);
     }
-    change.end();
-    expect(fixture.viewport.scrollTop).toBe(1325);
-    unbindScrollportMotion(fixture.host);
-  });
 
-  it("reserves nothing for a collapse the reader did not press", () => {
-    stubAnimationFrames();
-    const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
-    const { shell } = shellAt(fixture, () => 1500);
-    fixture.motion.declareHeightChange(shell, { contraction: 300 }).end();
+    change.end();
+    frames.flush(2, 32);
+    expect(fixture.viewport.scrollTop).toBe(1025);
     expect(extentHoldPx(fixture.viewport)).toBe(0);
     unbindScrollportMotion(fixture.host);
   });
@@ -183,23 +151,15 @@ describe("ScrollportMotion press anchor", () => {
     unbindScrollportMotion(fixture.host);
   });
 
-  it("returns the held range by gliding once the click sequence can no longer continue", async () => {
+  it("glides range held by an undeclared contraction back to the tail", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
     const nextFrame = () => vi.advanceTimersByTimeAsync(16);
     try {
-      const fixture = createScrollportFixture({ initialScrollTop: 1325 });
-      const { shell, press } = shellAt(fixture, () => 1500);
-      pointerClick(press);
-      const change = fixture.motion.declareHeightChange(shell);
-      fixture.setNaturalScrollHeight(1700, { notify: false });
-      await nextFrame();
-      change.end();
-      await nextFrame();
-      // A quick second press still finds the control where it was.
+      const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
+      fixture.setNaturalScrollHeight(1700);
       expect(fixture.viewport.scrollTop).toBe(1325);
+      expect(extentHoldPx(fixture.viewport)).toBe(300);
 
-      // Past the multi-click window.
-      await vi.advanceTimersByTimeAsync(520);
       const visited = new Set<number>();
       for (let frame = 0; frame < 60 && fixture.viewport.scrollTop > 1025; frame += 1) {
         await nextFrame();
@@ -215,18 +175,22 @@ describe("ScrollportMotion press anchor", () => {
 
   it("ends when the reader scrolls or the application navigates", () => {
     const frames = stubAnimationFrames();
-    const fixture = createScrollportFixture({ initialScrollTop: 1325 });
-    const pinned = vi.fn(() => true);
-    fixture.motion.tail.setTailPin(pinned);
-    const { shell, press } = shellAt(fixture, () => 1500);
+    const fixture = createScrollportFixture({ initialScrollTop: 400, initialScrollHeight: 2000 });
+    let siblingHeight = 200;
+    const { shell, press } = shellAt(fixture, () => 700 + siblingHeight);
     pointerClick(press);
-    fixture.motion.declareHeightChange(shell).end();
-    fixture.setNaturalScrollHeight(1700, { notify: false });
+    const change = fixture.motion.declareHeightChange(shell);
+    siblingHeight = 150;
     frames.flush(1, 16);
-    expect(fixture.viewport.scrollTop).toBe(1325);
+    expect(fixture.viewport.scrollTop).toBe(350);
 
     fixture.motion.commit(0, "jump");
     expect(fixture.viewport.scrollTop).toBe(0);
+    // Once ended by navigation, further sibling movement does not carry the offset.
+    siblingHeight = 50;
+    frames.flush(1, 32);
+    expect(fixture.viewport.scrollTop).toBe(0);
+    change.end();
     unbindScrollportMotion(fixture.host);
   });
 });

@@ -4,6 +4,7 @@ import {
   type ScrollportRevealOptions,
 } from "./scrollport-reveal.ts";
 import { prefersReducedMotion } from "../interaction/reduced-motion.ts";
+import { cancelScrollportFrame, scheduleScrollportFrame } from "./scrollport-frame.ts";
 import { observeScrollportOffset } from "./scrollport-offset.ts";
 import { ScrollportPressAnchor, type DeclaredHeightChange } from "./scrollport-press-anchor.ts";
 import {
@@ -38,6 +39,8 @@ class ScrollportMotion {
   private readonly stopOffsetObservation: () => void;
   private readonly pressAnchor: ScrollportPressAnchor;
   private readonly trace: ScrollportTrace;
+  private activeHeightChanges = 0;
+  private heightChangeSettling = false;
 
   constructor(host: HTMLElement, viewport: HTMLElement, content: HTMLElement) {
     this.host = host;
@@ -92,41 +95,53 @@ class ScrollportMotion {
     this.stopOffsetObservation = observeScrollportOffset(viewport, this.noteObservedOffset);
     this.pressAnchor = new ScrollportPressAnchor(host, viewport, {
       carry: (delta) => this.carryAnchoredContent(delta),
-      holdsRange: () => this.viewport.scrollTop > this.extent.tailOffsetY() + SCROLL_EPSILON_PX,
       released: () => this.extent.scheduleRetainedExtentReclaim(),
     });
   }
 
-  declareHeightChange(shell: HTMLElement, opts?: { contraction?: number }): DeclaredHeightChange {
+  private isDeclaredHeightChangeActive(): boolean {
+    return this.activeHeightChanges > 0 || this.heightChangeSettling;
+  }
+
+  private readonly finishHeightChangeSettle = (): void => {
+    this.heightChangeSettling = false;
+  };
+
+  declareHeightChange(shell: HTMLElement): DeclaredHeightChange {
     this.trace.beginDisclosure(this.pressAnchor.active || this.tail.glidingToTail);
-    const change = this.pressAnchor.declare(shell);
-    const contraction = opts?.contraction ?? 0;
-    let reservation: { floor: number } | undefined;
-    if (this.pressAnchor.active && contraction > SCROLL_EPSILON_PX && this.extent.canRetainExtent()) {
-      reservation = { floor: 0 };
-      this.extent.measureGeometry(() => {
-        reservation!.floor = Math.max(0, this.extent.contentHeight() - contraction);
-        this.extent.reservedContractions.add(reservation!);
-        this.extent.publishRetainedExtent(0, "declareHeightChange");
-      });
-    }
+    this.activeHeightChanges += 1;
+    this.heightChangeSettling = false;
+    cancelScrollportFrame(this.viewport, this.finishHeightChangeSettle);
+    const change = this.tail.isTailPinned()
+      ? undefined
+      : this.pressAnchor.declare(shell);
     let ended = false;
     return {
       end: () => {
         if (ended) return;
         ended = true;
-        const reserved = reservation ? this.extent.reservedContractions.delete(reservation) : false;
-        change.end();
+        this.activeHeightChanges = Math.max(0, this.activeHeightChanges - 1);
+        change?.end();
         this.trace.endDisclosure(this.pressAnchor.active || this.tail.glidingToTail);
-        // The held offset keeps whatever range it still needs; the rest settles.
-        if (reserved) this.extent.scheduleRetainedExtentReclaim();
+        if (this.activeHeightChanges === 0 && !this.disposed) {
+          this.heightChangeSettling = true;
+          scheduleScrollportFrame(this.viewport, "measure", this.finishHeightChangeSettle);
+        }
       },
     };
   }
 
   private carryAnchoredContent(delta: number): void {
     this.extent.measureGeometry(() => {
-      this.commitShift(delta, this.viewport.scrollTop, "content_shift");
+      const current = this.viewport.scrollTop;
+      const tail = this.extent.tailOffsetY();
+      // A close never holds range past the painted tail; yield so native clamp carries the offset.
+      if (current + delta > tail + SCROLL_EPSILON_PX) {
+        this.pressAnchor.end();
+        this.lastObservedOffsetY = current;
+        return;
+      }
+      this.commitShift(delta, current, "content_shift");
       this.lastObservedOffsetY = this.viewport.scrollTop;
     });
   }
@@ -144,6 +159,10 @@ class ScrollportMotion {
 
   private restoreClampedOffset(previous: number): void {
     if (!this.extent.canRetainExtent()) return;
+    if (this.isDeclaredHeightChangeActive() && !this.input.isDirectInputActive()) {
+      this.pressAnchor.end();
+      return;
+    }
     if (!this.pressAnchor.active && (this.tail.isTailPinned() || this.tail.tailRangeReleased)) return;
     // Thumb dragging sets an absolute offset.
     if (this.input.isThumbGestureActive()) return;
@@ -419,6 +438,9 @@ class ScrollportMotion {
     this.tail.dispose();
     this.commitHandlers.clear();
     this.stopOffsetObservation();
+    this.activeHeightChanges = 0;
+    this.heightChangeSettling = false;
+    cancelScrollportFrame(this.viewport, this.finishHeightChangeSettle);
     this.pressAnchor.dispose();
     this.extent.dispose();
     this.trace.dispose();
