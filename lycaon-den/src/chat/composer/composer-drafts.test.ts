@@ -99,4 +99,17 @@ describe("composer-drafts", () => {
     clearComposerDraft("sess-a");
     expect(hasComposerDraft("sess-a")).toBe(false);
   });
+
+  it("propagates storage failures from flushComposerDraftsToDisk without unhandled rejections", async () => {
+    setComposerDraft("sess-a", "unsaved");
+    const spy = vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
+      throw new Error("quota exceeded");
+    });
+    try {
+      await expect(flushComposerDraftsToDisk()).rejects.toThrow("quota exceeded");
+    } finally {
+      spy.mockRestore();
+      resetAppStateSnapshotForTests({ ...EMPTY_APP_STATE_V1 });
+    }
+  });
 });

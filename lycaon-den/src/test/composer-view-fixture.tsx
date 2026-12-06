@@ -2,9 +2,12 @@ import { stubClient } from "./client-fixture.ts";
 import { flush } from "solid-js";
 import type { ComponentProps } from "@solidjs/web";
 import { afterEach, beforeEach, expect, vi } from "vitest";
-import { fireEvent, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import { Composer as ComposerView } from "../components/chatview/Composer.tsx";
-import { resetComposerDraftsForTests } from "../chat/composer/composer-drafts.ts";
+import {
+  flushComposerDraftsToDisk,
+  resetComposerDraftsForTests,
+} from "../chat/composer/composer-drafts.ts";
 import { resetComposerAttachmentsForTests } from "../chat/composer/composer-attachment-store.ts";
 import { resetPromptRecallForTests } from "../chat/composer/prompt-recall.ts";
 import { resetComposerDocumentStoreForTests } from "../chat/composer/composer-document-store.ts";
@@ -71,8 +74,20 @@ beforeEach(() => {
   resetDispatcherForTests();
 });
 
-afterEach(() => {
+export async function teardownComposerViewFixture(): Promise<void> {
+  cleanup();
+  resetComposerDocumentStoreForTests();
+  await flushComposerDraftsToDisk();
+  resetComposerDraftsForTests();
+  resetComposerAttachmentsForTests();
+  resetComposerAttachmentSinkForTests();
+  resetPromptRecallForTests();
+  resetAppStateSnapshotForTests();
   resetDispatcherForTests();
+}
+
+afterEach(async () => {
+  await teardownComposerViewFixture();
 });
 
 export function pressComposerKey(
