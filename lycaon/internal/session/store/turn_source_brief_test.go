@@ -1,7 +1,9 @@
 package store
 
 import (
+	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -113,4 +115,63 @@ func TestTurnSourceBriefMintFailureRecordsNothing(t *testing.T) {
 		t.Fatalf("briefs = %v handles = %v, want neither", briefs, evidence.HandlesSorted(ledger))
 	}
 
+}
+
+func TestMintWatchMatchReceiptTx(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	st.SetDataDir(t.TempDir())
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	// Happy path: mint watch_match#1 (explicit project) and watch_match#2 (resolved project) in one tx.
+	tx, err := st.DB().BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin tx", err)
+	defer func() { _ = tx.Rollback() }()
+
+	delivered1 := `watch-1 [process_done/failed]: {"exit_code":130}`
+	delivered2 := `watch-2 [file_change/changed]: {"path":"main.go"}`
+	h1, err := st.Evidence.MintWatchMatchReceiptTx(ctx, tx, sess.ID, sess.ProjectID, delivered1)
+	testutil.FailErr(t, "mint watch_match#1", err)
+	h2, err := st.Evidence.MintWatchMatchReceiptTx(ctx, tx, sess.ID, "", delivered2)
+	testutil.FailErr(t, "mint watch_match#2", err)
+	if h1 != "watch_match#1" || h2 != "watch_match#2" {
+		t.Fatalf("minted handles = (%q, %q), want (watch_match#1, watch_match#2)", h1, h2)
+	}
+	testutil.FailErr(t, "commit tx", tx.Commit())
+
+	ledger, err := st.Evidence.LoadLedger(ctx, sess.ID)
+	testutil.FailErr(t, "load ledger", err)
+	for handle, want := range map[string]string{h1: delivered1, h2: delivered2} {
+		rec, ok := evidence.ResolveHandle(ledger, handle)
+		if !ok {
+			t.Fatalf("%s missing from ledger %v", handle, evidence.HandlesSorted(ledger))
+		}
+		if rec.Kind != evidence.KindWatchMatch || rec.Shape != evidence.ShapeStructuredEvent || rec.Fidelity != evidence.FidelityStructured || rec.Path != "" {
+			t.Fatalf("%s metadata mismatch: %+v", handle, rec)
+		}
+		if !reflect.DeepEqual(rec.Body, []string{want}) {
+			t.Fatalf("%s body = %v, want [%s]", handle, rec.Body, want)
+		}
+	}
+
+	// Validation and error branches.
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := st.Evidence.MintWatchMatchReceiptTx(canceled, nil, sess.ID, sess.ProjectID, delivered1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled ctx err = %v, want context.Canceled", err)
+	}
+	if _, err := st.Evidence.MintWatchMatchReceiptTx(ctx, nil, sess.ID, sess.ProjectID, delivered1); err == nil {
+		t.Fatal("expected error for nil tx")
+	}
+
+	errTx, err := st.DB().BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin err tx", err)
+	defer func() { _ = errTx.Rollback() }()
+	if _, err := st.Evidence.MintWatchMatchReceiptTx(ctx, errTx, "  ", sess.ProjectID, delivered1); err == nil {
+		t.Fatal("expected error for empty sessionID")
+	}
+	if _, err := st.Evidence.MintWatchMatchReceiptTx(ctx, errTx, "missing-session", "", delivered1); err == nil {
+		t.Fatal("expected error resolving project for unknown session")
+	}
 }
