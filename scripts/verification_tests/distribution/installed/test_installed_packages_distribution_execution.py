@@ -162,7 +162,7 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
             def fake_install(family, install_root, uri, cert, catalog, version, package_path=None):
                 if "wrong-key" in str(catalog):
                     raise subprocess.CalledProcessError(100, ["apt-get"], stderr=b"NO_PUBKEY: GPG signature error")
-                if package_path is not None and b"tampered" in package_path.read_bytes():
+                if package_path is not None and package_path.read_bytes() != f"deb-{version}".encode():
                     raise subprocess.CalledProcessError(100, ["apt-get"], stderr=b"Hash Sum mismatch")
                 val = install_root / "usr/share" / package_distribution.PACKAGE / "value"
                 val.parent.mkdir(parents=True, exist_ok=True)
@@ -208,6 +208,31 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
             package_distribution.UNAVAILABLE_REFUSAL_TOKENS,
             "unavailable source refresh",
         )
+        self.assertTrue(matched["matched_refusal"])
+        size_refusal = package_distribution._require_pkgmgr_refusal(
+            lambda: (_ for _ in ()).throw(
+                subprocess.CalledProcessError(
+                    100,
+                    ["apt-get"],
+                    stderr=b"E: Failed to fetch https://127.0.0.1:38151/pkg.deb  File has unexpected size (1120 != 1112)",
+                ),
+            ),
+            package_distribution.TAMPER_REFUSAL_TOKENS,
+            "tampered package-manager install",
+        )
+        self.assertTrue(size_refusal["matched_refusal"])
+        with self.assertRaises(package_distribution.CaseFailed):
+            package_distribution._require_pkgmgr_refusal(
+                lambda: (_ for _ in ()).throw(
+                    subprocess.CalledProcessError(
+                        100,
+                        ["apt-get"],
+                        stderr=b"E: Failed to fetch https://127.0.0.1:38151/pkg.deb  Connection refused",
+                    ),
+                ),
+                package_distribution.TAMPER_REFUSAL_TOKENS,
+                "tampered package-manager install",
+            )
         self.assertTrue(matched["matched_refusal"])
 
     def test_pacman_client_hold_builds_matching_repo_config_and_keyring(self):
@@ -456,6 +481,135 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
             self.assertEqual(len(seen_hold_confs), 1)
             self.assertIn(f"excludepkgs={package_distribution.PACKAGE}", seen_hold_confs[0])
 
+    def test_deb_hold_restores_source_uri_clears_cached_lists_and_enforces_hold(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            pkg_deb = root / "selected.deb"
+            pkg_deb.write_bytes(b"package")
+            pub_key = root / "rehearsal-public.asc"
+            pub_key.write_text("public-key", encoding="utf-8")
+
+            @contextmanager
+            def fake_serve(work: Path):
+                (work / "origin").mkdir(exist_ok=True)
+                yield "https://127.0.0.1:44443", work / "tls.crt"
+
+            def fake_ephemeral(directory: Path) -> Path:
+                directory.mkdir(parents=True, exist_ok=True)
+                catalog = directory / "trust.json"
+                catalog.write_text(json.dumps({"signing_generation": 1, "generations": [{"generation": 1}]}))
+                return catalog
+
+            def fake_build(family, work, version):
+                work.mkdir(parents=True, exist_ok=True)
+                p = work / f"paintedwolf-repository-fixture_{version}-1_amd64.deb"
+                p.write_bytes(f"deb-{version}".encode())
+                return p, "amd64", version + "-1"
+
+            def fake_assemble(family, source, arch, version, native_version, destination, catalog, channel="preview"):
+                destination.mkdir(parents=True, exist_ok=True)
+                (destination / source.name).write_bytes(source.read_bytes())
+                return {"family": family, "channel": channel, "version": version, "packages": [{"file": source.name}]}
+
+            def fake_publish(family, receipt, destination, store, origin, catalog, previous, operation="publish"):
+                if previous == "0" * 64:
+                    raise ValueError("stale activation")
+                return {"generation": receipt["version"]}
+
+            def make_fake_install(state: dict):
+                def fake_install(family, install_root, uri, cert, catalog, version, package_path=None):
+                    state["hold_root"] = install_root
+                    sources = install_root / "etc/apt/sources.list.d/fixture.sources"
+                    sources.parent.mkdir(parents=True, exist_ok=True)
+                    sources.write_text(f"Types: deb\nURIs: {uri}/\n", encoding="utf-8")
+                    if "127.0.0.1:1" in str(uri):
+                        raise subprocess.CalledProcessError(100, ["apt-get"], stderr=b"Failed to fetch")
+                    lists_dir = install_root / "var/lib/apt/lists"
+                    (lists_dir / "partial").mkdir(parents=True, exist_ok=True)
+                    if version == "0.0.1":
+                        (lists_dir / "127.0.0.1_InRelease").write_text("stale-0.0.1-index\n", encoding="utf-8")
+                    val = install_root / "usr/share" / package_distribution.PACKAGE / "value"
+                    val.parent.mkdir(parents=True, exist_ok=True)
+                    val.write_text(version + "\n", encoding="utf-8")
+                return fake_install
+
+            # Positive control: deb hold restores live source URI, clears cached list files
+            # (preserving subdirectories), runs apt-get update with Error-Mode=any & Retries=0,
+            # holds 0.0.1 across upgrade, then unholds and upgrades to 0.0.2.
+            pos_state: dict = {"cmds": [], "inputs": [], "sources_at_update": None,
+                               "stale_exists_at_update": None, "partial_exists_at_update": None}
+
+            def fake_deb_run(cmd, **kwargs):
+                pos_state["cmds"].append(cmd)
+                pos_state["inputs"].append(kwargs.get("input"))
+                if "apt-get" in cmd and "update" in cmd:
+                    hold_root = pos_state["hold_root"]
+                    pos_state["sources_at_update"] = (
+                        hold_root / "etc/apt/sources.list.d/fixture.sources"
+                    ).read_text(encoding="utf-8")
+                    pos_state["stale_exists_at_update"] = (
+                        hold_root / "var/lib/apt/lists/127.0.0.1_InRelease"
+                    ).exists()
+                    pos_state["partial_exists_at_update"] = (
+                        hold_root / "var/lib/apt/lists/partial"
+                    ).is_dir()
+                return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+            with patch.object(package_distribution, "require_owned_guest"), \
+                    patch.object(package_distribution, "_require_tools"), \
+                    patch.object(package_distribution, "serve", side_effect=fake_serve), \
+                    patch.object(package_distribution, "ephemeral", side_effect=fake_ephemeral), \
+                    patch.object(package_distribution, "selection", return_value=({"fingerprint": "B" * 40}, pub_key)), \
+                    patch.object(package_distribution, "_build_fixture", side_effect=fake_build), \
+                    patch.object(package_distribution, "_assemble", side_effect=fake_assemble), \
+                    patch.object(package_distribution, "_publish", side_effect=fake_publish), \
+                    patch.object(package_distribution, "_install", side_effect=make_fake_install(pos_state)), \
+                    patch.object(package_distribution, "restore_owner"), \
+                    patch.object(package_distribution.subprocess, "run", side_effect=fake_deb_run):
+                res_deb = packages.execute(
+                    self._binding(pkg_deb, family="deb"),
+                    "updates", "holds-stale-and-unavailable-source", root / "ev-deb",
+                )
+            self.assertEqual(res_deb["status"], "passed")
+            self.assertIsNotNone(pos_state["sources_at_update"])
+            self.assertIn("URIs: https://127.0.0.1:44443/channels/deb/preview/", pos_state["sources_at_update"])
+            self.assertIn(f"Signed-By: {pub_key}", pos_state["sources_at_update"])
+            self.assertNotIn("127.0.0.1:1/unavailable", pos_state["sources_at_update"])
+            self.assertFalse(pos_state["stale_exists_at_update"])
+            self.assertTrue(pos_state["partial_exists_at_update"])
+            self.assertEqual(pos_state["inputs"][0], f"{package_distribution.PACKAGE} hold\n")
+            self.assertEqual(pos_state["inputs"][-1], f"{package_distribution.PACKAGE} install\n")
+            update_cmd = next(c for c in pos_state["cmds"] if "apt-get" in c and "update" in c)
+            self.assertIn("Acquire::Retries=0", update_cmd)
+            self.assertIn("APT::Update::Error-Mode=any", update_cmd)
+
+            # Negative control: if apt-get upgrade advances payload to 0.0.2 despite dpkg hold,
+            # the case MUST fail.
+            neg_state: dict = {}
+
+            def fake_deb_broken_hold(cmd, **kwargs):
+                if "apt-get" in cmd and "upgrade" in cmd:
+                    val = neg_state["hold_root"] / "usr/share" / package_distribution.PACKAGE / "value"
+                    val.write_text("0.0.2\n", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+            with patch.object(package_distribution, "require_owned_guest"), \
+                    patch.object(package_distribution, "_require_tools"), \
+                    patch.object(package_distribution, "serve", side_effect=fake_serve), \
+                    patch.object(package_distribution, "ephemeral", side_effect=fake_ephemeral), \
+                    patch.object(package_distribution, "selection", return_value=({"fingerprint": "B" * 40}, pub_key)), \
+                    patch.object(package_distribution, "_build_fixture", side_effect=fake_build), \
+                    patch.object(package_distribution, "_assemble", side_effect=fake_assemble), \
+                    patch.object(package_distribution, "_publish", side_effect=fake_publish), \
+                    patch.object(package_distribution, "_install", side_effect=make_fake_install(neg_state)), \
+                    patch.object(package_distribution, "restore_owner"), \
+                    patch.object(package_distribution.subprocess, "run", side_effect=fake_deb_broken_hold):
+                res_deb_fail = packages.execute(
+                    self._binding(pkg_deb, family="deb"),
+                    "updates", "holds-stale-and-unavailable-source", root / "ev-deb-fail",
+                )
+            self.assertEqual(res_deb_fail["status"], "failed")
+
     def test_negative_control_admitting_tampered_package_fails_case(self):
         """If the package manager accepts a wrong key or tampered package, the case MUST fail."""
         with self.assertRaises(package_distribution.CaseFailed):
@@ -565,6 +719,9 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
             val = root / "usr/share/paintedwolf-repository-fixture/value"
             val.parent.mkdir(parents=True, exist_ok=True)
             val.write_text("0.0.1\n", encoding="utf-8")
+            stale_list = root / "var/lib/apt/lists/127.0.0.1_InRelease"
+            stale_list.parent.mkdir(parents=True, exist_ok=True)
+            stale_list.write_text("stale-0.0.1-index\n", encoding="utf-8")
             with (
                 patch.object(repository_installation, "selection", return_value=({"fingerprint": "0" * 40}, pub)),
                 patch.object(repository_installation, "restore_owner"),
@@ -583,6 +740,7 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
                     "paintedwolf-repository-fixture",
                     "0.0.1",
                 )
+            self.assertFalse(stale_list.exists())
         update_cmd = seen_cmds[0]
         self.assertIn("APT::Update::Error-Mode=any", update_cmd)
         self.assertIn("Acquire::Retries=0", update_cmd)

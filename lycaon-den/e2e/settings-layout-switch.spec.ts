@@ -60,14 +60,27 @@ webE2e("keeps Layout open when leaving Settings restores a split editor", async 
   await page.getByTestId("files-tree-file").filter({ hasText: "example.md" }).click();
   await expect(page.locator(".cm-content:visible")).toBeVisible();
   await page.getByTestId("layout-dock-btn").click();
-  // The view chooser lays its tiles out two-up.
-  const [inlineBox, splitBox] = [
-    await page.getByTestId("layout-tile-inline").boundingBox(),
-    await page.getByTestId("layout-tile-split").boundingBox(),
-  ];
-  expect(Math.abs(inlineBox!.y - splitBox!.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(inlineBox!.width - splitBox!.width)).toBeLessThanOrEqual(1);
-  expect(splitBox!.x).toBeGreaterThan(inlineBox!.x);
+  await expect(page.getByTestId("layout-tray")).toBeVisible();
+  await expect(page.getByTestId("layout-tile-inline")).toBeVisible();
+  await expect(page.getByTestId("layout-tile-split")).toBeVisible();
+  // The view chooser lays its tiles out two-up. Measure both rects in the same
+  // browser frame so the bottom-anchored fold transition cannot shift y between
+  // two sequential CDP boundingBox() calls.
+  const { inlineBox, splitBox } = await page.evaluate(() => {
+    const inline = document.querySelector('[data-testid="layout-tile-inline"]')?.getBoundingClientRect();
+    const split = document.querySelector('[data-testid="layout-tile-split"]')?.getBoundingClientRect();
+    if (!inline || !split) {
+      throw new Error("layout tiles missing");
+    }
+    return {
+      inlineBox: { x: inline.x, y: inline.y, width: inline.width, height: inline.height },
+      splitBox: { x: split.x, y: split.y, width: split.width, height: split.height },
+    };
+  });
+  expect(inlineBox.width).toBeGreaterThan(0);
+  expect(Math.abs(inlineBox.y - splitBox.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(inlineBox.width - splitBox.width)).toBeLessThanOrEqual(1);
+  expect(splitBox.x).toBeGreaterThan(inlineBox.x);
   await page.getByTestId("layout-tile-split").click();
   await expect(page.locator(".cm-content:visible")).toBeVisible();
   await switchSettingsAndLayout(page);

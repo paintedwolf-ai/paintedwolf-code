@@ -170,7 +170,6 @@ def _focus_first_visible_menu_item(ui: DesktopUI, deadline: float) -> bool:
         int(ui.api.ROLE_MENU_ITEM),
         int(ui.api.ROLE_CHECK_MENU_ITEM),
         int(ui.api.ROLE_RADIO_MENU_ITEM),
-        int(ui.api.ROLE_LIST_ITEM),
     }
     for _, window in ui.windows(deadline):
         for node in ui.descendants(window, deadline):
@@ -181,6 +180,64 @@ def _focus_first_visible_menu_item(ui: DesktopUI, deadline: float) -> bool:
                         return True
                 except Exception:
                     return False
+    return False
+
+
+def _active_x11_window_id(env: dict[str, str], xdotool_bin: str) -> str | None:
+    result = subprocess.run(
+        [xdotool_bin, "getactivewindow"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=env,
+        timeout=5,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    wid = result.stdout.decode("utf-8", errors="replace").strip()
+    return wid or None
+
+
+def _is_session_locked(env: dict[str, str], session: dict) -> bool:
+    """Return True when systemd-logind or GNOME ScreenSaver reports a locked session."""
+    session_id = str(session.get("id") or "").strip()
+    loginctl_bin = shutil.which("loginctl")
+    if session_id and loginctl_bin:
+        res = subprocess.run(
+            [loginctl_bin, "show-session", session_id, "-p", "LockedHint", "--value"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.decode("utf-8", errors="replace").strip().lower() == "yes":
+            return True
+    gdbus_bin = shutil.which("gdbus")
+    if gdbus_bin:
+        res = subprocess.run(
+            [
+                gdbus_bin,
+                "call",
+                "--session",
+                "--dest",
+                "org.gnome.ScreenSaver",
+                "--object-path",
+                "/org/gnome/ScreenSaver",
+                "--method",
+                "org.gnome.ScreenSaver.GetActive",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode == 0 and "true" in res.stdout.decode("utf-8", errors="replace").lower():
+            return True
     return False
 
 
@@ -306,6 +363,11 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                 observations["menu_dismissed_by_escape"] = dismissed
                 if not dismissed:
                     observations["after_dismiss_menu_items"] = after_items[:20]
+                    observations["active_window_id_after_escape"] = _active_x11_window_id(env, xdotool_bin)
+                    session_locked = _is_session_locked(env, app.observations.get("session", {}))
+                    observations["session_locked"] = session_locked
+                    if session_locked:
+                        raise CaseUnavailable("desktop-session-locked-blocks-x11-keyboard-delivery")
                     raise CaseFailed("installed app menu did not dismiss after Escape shortcut")
 
             post_health = app.request("GET", "/health")

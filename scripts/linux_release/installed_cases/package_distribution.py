@@ -67,7 +67,8 @@ SIGNATURE_REFUSAL_TOKENS = (
 )
 TAMPER_REFUSAL_TOKENS = (
     "hash sum mismatch", "checksum", "digest", "corrupted", "invalid", "signature",
-    "bad signature", "does not match", "size mismatch", "failed to verify",
+    "bad signature", "does not match", "size mismatch", "file has unexpected size",
+    "unexpected size", "failed to verify",
 )
 UNAVAILABLE_REFUSAL_TOKENS = (
     "failed to fetch", "could not connect", "connection refused", "cannot download",
@@ -108,7 +109,7 @@ def _require_pkgmgr_refusal(action, expected_tokens: tuple[str, ...], label: str
         if not any(token in lower for token in expected_tokens):
             raise CaseFailed(
                 f"package manager failed during {label} without an expected refusal diagnostic "
-                f"(exit={error.returncode}): {text.strip()[:240]}",
+                f"(exit={error.returncode}): {text.strip()[:600]}",
             ) from error
         return {"exit_code": error.returncode, "matched_refusal": True}
     raise CaseFailed(f"package manager unexpectedly admitted {label}")
@@ -320,7 +321,9 @@ def _case_signature_and_tamper_refusal(family: str, work: Path) -> dict:
         if not served_pkg.is_file():
             raise CaseFailed(f"served package path missing before tamper test: {served_pkg}")
         served_original = served_pkg.read_bytes()
-        served_pkg.write_bytes(served_original + b"tampered")
+        # Flip the final byte in-place (preserving length) so package managers perform
+        # full cryptographic digest verification rather than short-circuiting on size.
+        served_pkg.write_bytes(served_original[:-1] + bytes([served_original[-1] ^ 0xFF]))
         try:
             tampered_pkgmgr = _require_pkgmgr_refusal(
                 lambda: _install(family, work / "tampered-root", uri, certificate, catalog, "0.0.1", served_pkg),
@@ -545,11 +548,25 @@ def _case_holds_stale_and_unavailable_source(family: str, work: Path) -> dict:
         )
         _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
         if family == "deb":
+            _, public = selection(catalog, True)
+            sources_dir = root / "etc/apt/sources.list.d"
+            sources_dir.mkdir(parents=True, exist_ok=True)
+            (sources_dir / "fixture.sources").write_text(
+                f"Types: deb\nURIs: {uri}/\nSuites: preview\nComponents: main\nSigned-By: {public}\n",
+                encoding="utf-8",
+            )
+            lists_dir = root / "var/lib/apt/lists"
+            if lists_dir.is_dir():
+                for entry in lists_dir.iterdir():
+                    if entry.is_file():
+                        entry.unlink()
             try:
                 subprocess.run(["sudo", "-n", "dpkg", "--admindir=" + str(root / "var/lib/dpkg"), "--set-selections"],
                                input=f"{PACKAGE} hold\n", text=True, check=True)
                 subprocess.run(["sudo", "-n", "env", "APT_CONFIG=" + str(root / "apt.conf"),
-                                "apt-get", "--assume-yes", "update"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                "apt-get", "--assume-yes", "-o", "Acquire::Retries=0",
+                                "-o", "APT::Update::Error-Mode=any", "update"],
+                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 subprocess.run(["sudo", "-n", "env", "APT_CONFIG=" + str(root / "apt.conf"),
                                 "apt-get", "--assume-yes", "upgrade"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             finally:

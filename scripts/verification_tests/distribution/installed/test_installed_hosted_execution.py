@@ -155,7 +155,7 @@ class HostedDesktopTests(unittest.TestCase):
         catalog = runpy.run_path(str(source))
         destinations = [Path(value[0]) for value in catalog['OPTIONAL_FRAGMENTS'].values()
                         if 'deb' in value[2] and value[0].startswith('/usr/share/')]
-        destinations += [Path('/usr/share/lintian/overrides'), Path('/usr/share/applications')]
+        destinations += [Path('/usr/share/doc'), Path('/usr/share/lintian/overrides'), Path('/usr/share/applications')]
         declared = {hosted.SHARED_PARENT, *hosted.DESKTOP_PARENTS}
         for destination in destinations:
             for ancestor in (destination, *destination.parents):

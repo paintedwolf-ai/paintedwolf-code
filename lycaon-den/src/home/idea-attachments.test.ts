@@ -10,10 +10,17 @@ import {
 } from "./idea-attachments.ts";
 import { DROP_REJECT_MISSING } from "../platform/files/file-drop.ts";
 import { setPreflightReport } from "../platform/persistence/preflight-report.ts";
+import { resetPreflightStore } from "../platform/persistence/preflight-store.ts";
+import { stubClient } from "../test/client-fixture.ts";
 import { rejectMessageForCode } from "../chat/composer/composer-attachments.ts";
 import { resetHomeLaunchesForTest } from "../test/home-launch-fixture.ts";
 import { memoryHomeOutbox } from "./launch/home-outbox-memory.ts";
 
+const backend = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("../platform/connection/app-connection.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../platform/connection/app-connection.ts")>()),
+  getLycaonClient: () => backend.client,
+}));
 vi.mock("../platform/files/read-path-bytes.ts", () => ({
   importPathKind: vi.fn(),
   readPathBytes: vi.fn(),
@@ -67,6 +74,8 @@ beforeEach(() => {
 
 afterEach(() => {
   setPreflightReport(undefined);
+  resetPreflightStore();
+  backend.client = null;
 });
 
 /** The single chip a one-item drop must produce; fails loud if intake drops it. */
@@ -148,7 +157,16 @@ describe("intakeHomeIdeaDrop — web files", () => {
     }
   });
 
-  it("refuses every drop until host readiness loads", async () => {
+  it("waits for readiness that has not arrived before judging a file", async () => {
+    setPreflightReport(undefined);
+    backend.client = stubClient({
+      getPreflight: async () => ({ overall: "ok", probes: [], attachment_capabilities: TEST_CAPS }),
+    });
+    const item = await intakeOne([fileItem(webFile("a.txt", 8))], []);
+    expect(item).toMatchObject({ kind: "web-file", name: "a.txt" });
+  });
+
+  it("refuses a drop when readiness cannot load", async () => {
     setPreflightReport(undefined);
     const item = await intakeOne([fileItem(webFile("a.txt", 8))], []);
     expect(item.kind).toBe("reject");

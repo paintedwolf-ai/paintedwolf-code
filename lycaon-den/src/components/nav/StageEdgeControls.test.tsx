@@ -128,6 +128,20 @@ describe("stage title bar edge controls", () => {
     expect(edge("right")).toBeNull();
   });
 
+  it("keeps the focused context toggle when pane facts refresh", () => {
+    const withContext = (onHide: () => void): StageEdgePanes => ({ ...panes(), context: { side: "right", onHide } });
+    const [current, setCurrent] = createSignal(withContext(vi.fn()));
+    render(() => <ShellHeaderTitlebar edges={current()} />);
+    const toggle = screen.getByTestId("context-collapse-btn");
+    toggle.focus();
+    const onHide = vi.fn();
+    flush(() => setCurrent(withContext(onHide)));
+    expect(screen.getByTestId("context-collapse-btn")).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
+    fireEvent.click(toggle);
+    expect(onHide).toHaveBeenCalledOnce();
+  });
+
   it("routes each control to its own pane", () => {
     const hidden = panes({ conversation: { collapsed: true } });
     render(() => <ShellHeaderTitlebar edges={hidden} />);

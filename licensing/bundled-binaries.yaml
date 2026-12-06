@@ -28,13 +28,13 @@ binaries:
   # manifest sees it. Git Credential Manager is pruned by
   # scripts/gitengine-fetch.sh and does not ship.
   - name: git
-    version: "2.53.0"
+    version: "2.56.1"
     license: GPL-2.0
     source_url: https://github.com/git/git
     license_text_file: texts/GPL-2.0.txt
 
   - name: git-lfs
-    version: "3.7.1"
+    version: "3.8.1"
     license: MIT
     source_url: https://github.com/git-lfs/git-lfs
     license_text_file: texts/MIT-git-lfs.txt
@@ -43,9 +43,9 @@ binaries:
   # licenses/ directory, with every component's texts and notices, ships in the
   # staged tree; this archive is the complete corresponding source.
   - name: paintedwolf-git (Linux Git toolchain)
-    version: "2.53.0+paintedwolf.1"
+    version: "2.56.1+paintedwolf.1"
     license: GPL-2.0
-    source_url: https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v2.53.0+paintedwolf.1/paintedwolf-git-2.53.0+paintedwolf.1-source.tar.gz
+    source_url: https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v2.56.1+paintedwolf.1/paintedwolf-git-2.56.1+paintedwolf.1-source.tar.gz
     license_text_file: texts/GPL-2.0.txt
 
   # Linux text recognition engine staged into engine-root/ocr by

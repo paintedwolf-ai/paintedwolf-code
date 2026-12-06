@@ -1,9 +1,19 @@
 import { render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { focusRegion, isFocusRegionMounted } from "../../shortcuts/focus-region.ts";
 import { createAppStore } from "../../store/app-state.ts";
-import { ShellStageColumn } from "./ShellColumns.tsx";
+import { chatSessionKey, launchSurfaceKey } from "../../ui/resident-surfaces.ts";
+import { ShellChatColumn, ShellStageColumn } from "./ShellColumns.tsx";
+import type { HomeLaunchController } from "./home-launch-controller.ts";
+
+const launchSeam = vi.hoisted(() => ({ props: null as null | { launchId: string; controller: unknown; onOpenProviders: () => void } }));
+vi.mock("../home/LaunchConversation.tsx", () => ({
+  LaunchConversation: (p: NonNullable<typeof launchSeam.props>) => {
+    launchSeam.props = p;
+    return <section aria-label="New chat" />;
+  },
+}));
 
 it("forwards context entry to the mounted stage and releases the region when the column unmounts", () => {
   const [occupied, setOccupied] = createSignal(true);
@@ -14,7 +24,7 @@ it("forwards context entry to the mounted stage and releases the region when the
       stageId="files"
       stack={{
         keys: () => [], presence: () => "idle", pending: () => null,
-        displayed: () => null, generation: () => 0, markReady: idle, withdraw: idle,
+        displayed: () => null, prepared: () => false, generation: () => 0, markReady: idle, withdraw: idle,
       }}
       back={null}
       edges={{
@@ -56,4 +66,59 @@ it("forwards context entry to the mounted stage and releases the region when the
 
   view.unmount();
   expect(focusRegion("context")).toBe(false);
+});
+
+it("renders a foreground launch as a resident conversation surface", () => {
+  const idle = () => undefined;
+  const key = launchSurfaceKey("launch-1");
+  const homeLaunch = {} as HomeLaunchController;
+  const onOpenProviders = vi.fn();
+  render(() => (
+    <ShellChatColumn
+      stack={{
+        keys: () => [key], presence: () => "active", pending: () => null,
+        displayed: () => key, prepared: () => true, generation: () => 0, markReady: idle, withdraw: idle,
+      }}
+      sourceBack={null}
+      stageOpening={false}
+      preparation={() => ({ pending: () => [] }) as never}
+      homeLaunch={homeLaunch}
+      onOpenProviders={onOpenProviders}
+    >
+      {() => null}
+    </ShellChatColumn>
+  ));
+  const surface = document.querySelector(`[data-resident-key="${key}"]`);
+  expect(surface?.querySelector('section[aria-label="New chat"]')).not.toBeNull();
+  expect(launchSeam.props?.launchId).toBe("launch-1");
+  expect(launchSeam.props?.controller).toBe(homeLaunch);
+  launchSeam.props?.onOpenProviders();
+  expect(onOpenProviders).toHaveBeenCalledOnce();
+});
+
+it("passes chatPayloadAvailable through to a resident chat surface", () => {
+  const idle = () => undefined;
+  const key = chatSessionKey("p1", "s1");
+  const chatPayloadAvailable = vi.fn(() => false);
+  const onReady = vi.fn();
+  render(() => (
+    <ShellChatColumn
+      stack={{
+        keys: () => [key], presence: () => "pending", pending: () => key,
+        displayed: () => null, prepared: () => false, generation: () => 0, markReady: onReady, withdraw: idle,
+      }}
+      sourceBack={null}
+      stageOpening={false}
+      preparation={() => ({ register: () => idle, pending: () => [] }) as never}
+      chatPayloadAvailable={chatPayloadAvailable}
+      homeLaunch={{} as HomeLaunchController}
+      onOpenProviders={idle}
+    >
+      {() => <div data-testid="chat-body" />}
+    </ShellChatColumn>
+  ));
+  expect(chatPayloadAvailable).toHaveBeenCalledWith({ projectId: "p1", sessionId: "s1" });
+  const surface = document.querySelector(`[data-resident-key="${key}"]`);
+  expect(surface?.getAttribute("data-presentation")).toBe("preparing");
+  expect(onReady).not.toHaveBeenCalled();
 });

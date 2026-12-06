@@ -7,6 +7,8 @@ export type ResidentStack = {
   presence: (key: string) => ResidentPresence;
   pending: () => string | null;
   displayed: () => string | null;
+  /** The surface has painted its current generation, shown or not. */
+  prepared: (key: string) => boolean;
   generation: (key: string) => number;
   markReady: (key: string, generation?: number) => void;
   /** An idle surface whose presentation went stale prepares again before it returns. */
@@ -117,7 +119,11 @@ export function useResidentStack(
     const key = shown();
     return key && isPrepared(key) ? key : null;
   };
-  return { keys, presence, pending, displayed, generation, markReady, withdraw };
+  const preparedNow = (key: string) => {
+    void preparationRevision();
+    return isPrepared(key);
+  };
+  return { keys, presence, pending, displayed, prepared: preparedNow, generation, markReady, withdraw };
 }
 
 export const SURFACE_SETTINGS = "settings";
@@ -172,9 +178,8 @@ export function parseStageSurfaceKey(key: string): { projectId: string | null; s
 export function retainStageSurface(
   key: string,
   projectId: string | null,
-  foregroundLaunchKey: string | null = null,
 ): boolean {
-  if (key === SURFACE_SETTINGS || key === SURFACE_HOME || key === foregroundLaunchKey) return true;
+  if (key === SURFACE_SETTINGS || key === SURFACE_HOME) return true;
   if (key.startsWith("stage:app:")) return projectId == null;
   if (!projectId) return false;
   return (

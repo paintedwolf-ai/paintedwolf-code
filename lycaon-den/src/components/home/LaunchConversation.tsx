@@ -34,7 +34,9 @@ function chipProblem(chip: LaunchChip): string | undefined {
  * lives here.
  */
 export function LaunchConversation(props: Props) {
-  const record = () => homeLaunches.record(props.launchId);
+  // The last record stays painted after the driver forgets a handed-off launch.
+  const record = createMemo<ReturnType<typeof homeLaunches.record>>((previous) =>
+    homeLaunches.record(props.launchId) ?? previous);
   const runtime = () => homeLaunches.runtime(props.launchId);
   const [editing, setEditing] = createSignal(false);
   const [draft, publishDraft] = createSignal("");

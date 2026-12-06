@@ -201,45 +201,75 @@ def _run_atspi_text_attributes(binding: dict) -> tuple[dict, dict[str, bytes]]:
     return observations, app.streams()
 
 
-def _measure_at_scale(binding: dict) -> tuple[dict, dict, dict[str, bytes]]:
-    app = InstalledApp(binding)
-    try:
-        with app:
-            witness = interactive_window(app)
-            with DesktopUI(app) as ui:
-                metrics = _collect_surface_metrics(ui)
-    finally:
-        app.stop()
-    return witness, metrics, app.streams()
+_PORTAL_FLOAT_PATTERN = re.compile(r"([0-9]+(?:\.[0-9]+)?)")
+_SCALE_PROPAGATION_TIMEOUT_S = 5.0
+_SCALE_SETTLE_TIMEOUT_S = 3.0
 
 
-def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]:
-    session = graphical_session()
-    original_scale = _gsettings_get(session, "org.gnome.desktop.interface", "text-scaling-factor")
+def _parse_scale_value(raw: str | None) -> float | None:
+    if not isinstance(raw, str):
+        return None
+    match = _PORTAL_FLOAT_PATTERN.search(raw)
+    if not match:
+        return None
     try:
-        _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.0")
-        default_witness, default_metrics, _ = _measure_at_scale(binding)
-        _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.5")
-        large_witness, large_metrics, streams = _measure_at_scale(binding)
-    finally:
+        return float(match.group(1))
+    except ValueError:
+        return None
+
+
+def _wait_for_text_scale_propagation(
+    session: dict,
+    expected: float,
+    *,
+    timeout: float = _SCALE_PROPAGATION_TIMEOUT_S,
+) -> dict:
+    """Confirm gsettings and org.freedesktop.portal.Settings reflect the target text-scaling-factor."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    last_gsettings: str | None = None
+    last_portal: str | None = None
+    portal_available = True
+    while True:
         try:
-            _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", original_scale)
+            last_gsettings = _gsettings_get(session, "org.gnome.desktop.interface", "text-scaling-factor")
         except CaseUnavailable:
-            pass
+            last_gsettings = None
+        gsettings_val = _parse_scale_value(last_gsettings)
+        gsettings_ok = gsettings_val is not None and abs(gsettings_val - expected) < 1e-3
 
+        portal_ok = False
+        if portal_available:
+            try:
+                last_portal = _portal_read(session, "org.gnome.desktop.interface", "text-scaling-factor")
+            except CaseUnavailable:
+                portal_available = False
+                last_portal = None
+            else:
+                portal_val = _parse_scale_value(last_portal)
+                portal_ok = portal_val is not None and abs(portal_val - expected) < 1e-3
+
+        if gsettings_ok and (portal_ok or not portal_available):
+            return {
+                "expected": expected,
+                "gsettings": last_gsettings,
+                "portal_read": last_portal,
+                "portal_available": portal_available,
+                "portal_matched": portal_ok,
+            }
+        if time.monotonic() >= deadline:
+            return {
+                "expected": expected,
+                "gsettings": last_gsettings,
+                "portal_read": last_portal,
+                "portal_available": portal_available,
+                "portal_matched": portal_ok,
+            }
+        time.sleep(0.1)
+
+
+def _scaling_growth(default_metrics: dict, large_metrics: dict) -> tuple[bool, bool]:
     default_controls = default_metrics["controls"]
     large_controls = large_metrics["controls"]
-    if not default_controls or not large_controls:
-        raise CaseFailed("large-text-no-measurable-controls")
-
-    out_of_bounds = [
-        name for name, ext in large_controls.items() if not ext.get("in_bounds", False)
-    ]
-    if out_of_bounds:
-        failure = CaseFailed("large-text-control-overflowed-window-bounds")
-        failure.observations = {"out_of_bounds_controls": out_of_bounds, "large_controls": large_controls}
-        raise failure
-
     default_by_text = {s["text"]: s for s in default_metrics["text_samples"]}
     text_grew = any(
         (parse_pt_size(s["default_attributes"].get("size")) or 0.0)
@@ -253,9 +283,77 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
         for name in large_controls
         if name in default_controls
     )
+    return text_grew, control_grew
+
+
+def _measure_at_scale(
+    binding: dict,
+    *,
+    baseline_metrics: dict | None = None,
+    settle_timeout: float = _SCALE_SETTLE_TIMEOUT_S,
+) -> tuple[dict, dict, dict[str, bytes]]:
+    app = InstalledApp(binding)
+    try:
+        with app:
+            witness = interactive_window(app)
+            with DesktopUI(app) as ui:
+                metrics = _collect_surface_metrics(ui)
+                if baseline_metrics is not None and settle_timeout > 0:
+                    deadline = time.monotonic() + settle_timeout
+                    while not any(_scaling_growth(baseline_metrics, metrics)) and time.monotonic() < deadline:
+                        time.sleep(0.2)
+                        metrics = _collect_surface_metrics(ui)
+    finally:
+        app.stop()
+    return witness, metrics, app.streams()
+
+
+def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]:
+    session = graphical_session()
+    original_scale = _gsettings_get(session, "org.gnome.desktop.interface", "text-scaling-factor")
+    try:
+        _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.0")
+        default_scale_probe = _wait_for_text_scale_propagation(session, 1.0)
+        default_witness, default_metrics, _ = _measure_at_scale(binding)
+        _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.5")
+        large_scale_probe = _wait_for_text_scale_propagation(session, 1.5)
+        large_witness, large_metrics, streams = _measure_at_scale(
+            binding,
+            baseline_metrics=default_metrics,
+        )
+    finally:
+        try:
+            _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", original_scale)
+        except CaseUnavailable:
+            pass
+
+    default_controls = default_metrics["controls"]
+    large_controls = large_metrics["controls"]
+    if not default_controls or not large_controls:
+        failure = CaseFailed("large-text-no-measurable-controls")
+        failure.streams = streams
+        raise failure
+
+    out_of_bounds = [
+        name for name, ext in large_controls.items() if not ext.get("in_bounds", False)
+    ]
+    if out_of_bounds:
+        failure = CaseFailed("large-text-control-overflowed-window-bounds")
+        failure.observations = {
+            "out_of_bounds_controls": out_of_bounds,
+            "large_controls": large_controls,
+            "default_scale_probe": default_scale_probe,
+            "large_scale_probe": large_scale_probe,
+        }
+        failure.streams = streams
+        raise failure
+
+    text_grew, control_grew = _scaling_growth(default_metrics, large_metrics)
     if not text_grew and not control_grew:
         failure = CaseFailed("large-text-scaling-had-no-measurable-effect")
         failure.observations = {
+            "default_scale_probe": default_scale_probe,
+            "large_scale_probe": large_scale_probe,
             "default_controls": default_controls,
             "large_controls": large_controls,
             "default_text_sizes": {
@@ -267,11 +365,14 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
                 for s in large_metrics["text_samples"][:4]
             },
         }
+        failure.streams = streams
         raise failure
 
     observations = {
         "default_witness": default_witness,
         "large_witness": large_witness,
+        "default_scale_probe": default_scale_probe,
+        "large_scale_probe": large_scale_probe,
         "default_controls": default_controls,
         "large_controls": large_controls,
         "text_scaled": text_grew,
@@ -608,6 +709,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             "reason": str(error),
             "failure_observations": getattr(error, "observations", {}),
         }
+        streams = getattr(error, "streams", None)
         status = "unverified"
     except (CaseFailed, OSError, ValueError, TypeError) as error:
         observations = {
@@ -615,5 +717,6 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             "reason": str(error),
             "failure_observations": getattr(error, "observations", {}),
         }
+        streams = getattr(error, "streams", None)
         status = "failed"
     return retain(binding, capability, case, root, status, observations, streams)

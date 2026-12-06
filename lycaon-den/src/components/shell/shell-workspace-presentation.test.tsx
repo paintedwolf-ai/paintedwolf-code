@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { flush, Show } from "solid-js";
+import { createRoot, flush, Show } from "solid-js";
 import { expect, it, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
 import { createProjectSessionsStore } from "../../store/project-sessions-store.ts";
@@ -94,4 +94,92 @@ it("holds the allocated split until the next workspace's preparation and paint h
   await waitFor(() => expect(screen.getByTestId("published-chat-list").textContent).toBe(second));
   expect(screen.getByTestId("shell-workspace-veil").getAttribute("aria-hidden")).toBe("true");
   expect(screen.getByTestId("resident-chat")).toBe(chat);
+});
+
+it("veils a project unless its own foreground launch already painted it", async () => {
+  const appStore = createAppStore();
+  const shell = createShellStore("connected");
+  const projects = createProjectsStore(() => null, { onProjectEvent: () => () => undefined });
+  const recents = createRecentsStore();
+  const client = stubClient({ listProjectSessions: async () => ({ sessions: [], total: 0 }) });
+  const projectSessions = createProjectSessionsStore(() => client, { onSessionEvent: () => () => undefined });
+  const { workspaceVeilKey, dispose } = createRoot((dispose) => {
+    const { stageScope } = createWorkspaceIdentity({ appStore, shell, projects });
+    const presentation = createShellWorkspacePresentation({
+      appStore, shell, projects, recents, projectSessions, stageScope, nav: () => "projects",
+    });
+    return { workspaceVeilKey: presentation.workspaceVeilKey, dispose };
+  });
+  shell.beginStageSwitch({ projectId: "p", kind: "cross-project" });
+  expect(workspaceVeilKey()).toBe("project:p");
+
+  shell.openLaunch("l");
+  shell.bindLaunch("l", { projectId: "p", sessionId: "s" });
+  shell.beginStageSwitch({ projectId: "p", kind: "cross-project" });
+  expect(workspaceVeilKey()).toBeNull();
+
+  shell.closeLaunch("l");
+  expect(workspaceVeilKey()).toBe("project:p");
+  dispose();
+});
+
+it("holds a bound launch chat until its admitted user message arrives or the session errors", () => {
+  const appStore = createAppStore();
+  const shell = createShellStore("connected");
+  const projects = createProjectsStore(() => null, { onProjectEvent: () => () => undefined });
+  const recents = createRecentsStore();
+  const client = stubClient({ listProjectSessions: async () => ({ sessions: [], total: 0 }) });
+  const projectSessions = createProjectSessionsStore(() => client, { onSessionEvent: () => () => undefined });
+  const { chatPayloadAvailable, dispose } = createRoot((dispose) => {
+    const { stageScope } = createWorkspaceIdentity({ appStore, shell, projects });
+    const presentation = createShellWorkspacePresentation({
+      appStore, shell, projects, recents, projectSessions, stageScope, nav: () => "projects",
+    });
+    return { chatPayloadAvailable: presentation.chatPayloadAvailable, dispose };
+  });
+
+  const bound = { projectId: "p", sessionId: "s" };
+  const other = { projectId: "p", sessionId: "other" };
+  expect(chatPayloadAvailable(bound)).toBe(true);
+
+  shell.openLaunch("l");
+  shell.bindLaunch("l", bound);
+  expect(chatPayloadAvailable(other)).toBe(true);
+  expect(chatPayloadAvailable(bound)).toBe(false);
+
+  // An idle bootstrap with only the internal system boundary keeps the launch on screen.
+  appStore.actions.beginSessionResumeSwitch("lock-1");
+  appStore.actions.setCurrentSession({ id: "s", project_id: "p", status: "idle" } as never);
+  appStore.actions.installTranscriptBaseline(
+    "s",
+    [{ id: "sys-1", role: "system", content: "", seq: 1, ord: 1, status: "complete", created_at: "2026-12-06T00:00:00Z" } as never],
+    1,
+  );
+  expect(chatPayloadAvailable(bound)).toBe(false);
+
+  appStore.actions.completeChatSessionHydration();
+  expect(chatPayloadAvailable(bound)).toBe(false);
+
+  // Conclusive session failure exits the wait so normal error recovery is reachable.
+  appStore.actions.setCurrentSession({ id: "s", project_id: "p", status: "error" } as never);
+  expect(chatPayloadAvailable(bound)).toBe(true);
+
+  // Back to idle without a user row: still waiting until the user row arrives over SSE.
+  appStore.actions.setCurrentSession({ id: "s", project_id: "p", status: "idle" } as never);
+  expect(chatPayloadAvailable(bound)).toBe(false);
+
+  appStore.actions.upsertMessage({
+    id: "usr-1", role: "user", content: "Build a tic tac game", seq: 2, ord: 2, status: "complete", created_at: "2026-12-06T00:00:01Z",
+  } as never);
+  expect(chatPayloadAvailable(bound)).toBe(true);
+
+  // Explicit navigation clears the launch binding immediately.
+  const next = { projectId: "p", sessionId: "s2" };
+  shell.openLaunch("l2");
+  shell.bindLaunch("l2", next);
+  expect(chatPayloadAvailable(next)).toBe(false);
+  shell.clearToHome();
+  expect(chatPayloadAvailable(next)).toBe(true);
+
+  dispose();
 });

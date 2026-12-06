@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import socket
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -58,9 +59,16 @@ class _FakeApp:
 
 
 class _FakeBus:
-    def __init__(self, *, events: list[dict] | None = None, bus_address: str = "unix:path=/tmp/fake-notif-bus"):
+    def __init__(
+        self,
+        *,
+        events: list[dict] | None = None,
+        bus_address: str = "unix:path=/tmp/fake-notif-bus",
+        at_spi_bus_address: str | None = "unix:path=/run/user/1002/at-spi/bus_0",
+    ):
         self._events = list(events or [])
         self.bus_address = bus_address
+        self.at_spi_bus_address = at_spi_bus_address
         self.dropped = False
         self.emitted = False
 
@@ -123,6 +131,11 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
 
         with (
             mock.patch.object(ne.shutil, "which", return_value="/usr/bin/dbus-daemon"),
+            mock.patch.object(
+                ne,
+                "_discover_real_session_and_atspi_buses",
+                return_value=("unix:path=/run/user/1002/bus", "unix:path=/run/user/1002/at-spi/bus_0"),
+            ),
             mock.patch.object(ne.subprocess, "Popen", side_effect=fake_popen),
             mock.patch.object(ne.time, "sleep", return_value=None),
         ):
@@ -136,6 +149,8 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
                 with active.trace_path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps({"event": "emitted_activation_and_action"}) + "\n")
                 active.emit_activation_and_action()
+                with active.trace_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps({"event": "notifications_service_dropped"}) + "\n")
                 active.drop_service()
             self.assertTrue(all(p.terminated for p in procs))
             self.assertFalse(tmpdir.exists())
@@ -162,6 +177,11 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
 
         with (
             mock.patch.object(ne.shutil, "which", return_value="/usr/bin/dbus-daemon"),
+            mock.patch.object(
+                ne,
+                "_discover_real_session_and_atspi_buses",
+                return_value=("unix:path=/run/user/1002/bus", "unix:path=/run/user/1002/at-spi/bus_0"),
+            ),
             mock.patch.object(ne.tempfile, "mkdtemp", side_effect=track_mkdtemp),
             mock.patch.object(ne.subprocess, "Popen", side_effect=failing_service_popen),
             mock.patch.object(ne.time, "sleep", return_value=None),
@@ -171,6 +191,57 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
                     pass
         self.assertTrue(procs[-2].terminated)
         self.assertFalse(leaked_dirs[-1].exists())
+
+    def test_drop_service_falls_back_to_stop_on_timeout_and_early_exit(self):
+        class _FakeProc:
+            def __init__(self, poll_results):
+                self._poll_results = list(poll_results)
+                self.terminated = False
+
+            def poll(self):
+                if len(self._poll_results) > 1:
+                    return self._poll_results.pop(0)
+                return self._poll_results[0]
+
+            def terminate(self):
+                self.terminated = True
+
+            def wait(self, timeout=None):
+                return 0
+
+            def kill(self):
+                self.terminated = True
+
+        with tempfile.TemporaryDirectory(prefix="pw-drop-service-") as tmp:
+            root = Path(tmp)
+
+            # 1. Service stays alive without emitting notifications_service_dropped -> sleeps and falls back to stop
+            bus_timeout = ne._IsolatedNotificationsBus(capabilities=["body"])
+            bus_timeout.cmd_path = root / "cmd_timeout"
+            bus_timeout.trace_path = root / "trace_timeout.jsonl"
+            bus_timeout.trace_path.write_text("", encoding="utf-8")
+            proc_timeout = _FakeProc([None])
+            bus_timeout._service = proc_timeout
+            with mock.patch.object(ne.time, "sleep", return_value=None) as sleep_mock:
+                bus_timeout.drop_service()
+            self.assertEqual(bus_timeout.cmd_path.read_text(encoding="utf-8"), "drop_notifications")
+            self.assertEqual(sleep_mock.call_count, 40)
+            self.assertTrue(proc_timeout.terminated)
+            self.assertIsNone(bus_timeout._service)
+
+            # 2. Service exits mid-wait before emitting event -> breaks early and falls back to stop
+            bus_exit = ne._IsolatedNotificationsBus(capabilities=["body"])
+            bus_exit.cmd_path = root / "cmd_exit"
+            bus_exit.trace_path = root / "trace_exit.jsonl"
+            bus_exit.trace_path.write_text("", encoding="utf-8")
+            proc_exit = _FakeProc([None, 1])
+            bus_exit._service = proc_exit
+            with mock.patch.object(ne.time, "sleep", return_value=None) as sleep_mock:
+                bus_exit.drop_service()
+            self.assertEqual(bus_exit.cmd_path.read_text(encoding="utf-8"), "drop_notifications")
+            self.assertEqual(sleep_mock.call_count, 0)
+            self.assertTrue(proc_exit.terminated)
+            self.assertIsNone(bus_exit._service)
 
 
 class ExtendedNotificationExecutionTests(unittest.TestCase):
@@ -187,7 +258,11 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 mock.patch.object(ne.time, "sleep", return_value=None),
             ):
                 res = desktop.execute(BINDING, "notifications", case, root)
-            app_cls.assert_called_once_with(BINDING, dbus_session_bus_address=bus.bus_address)
+            app_cls.assert_called_once_with(
+                BINDING,
+                dbus_session_bus_address=bus.bus_address,
+                at_spi_bus_address=bus.at_spi_bus_address,
+            )
             doc = json.loads((root / "notifications" / case / "execution.json").read_text())
             return {**res, "observations": doc["observations"]}
 
@@ -299,8 +374,12 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                     super().__init__("captured")
                     self.env = env
 
-            def run_launch(bus_addr: str):
-                inst = app_mod.InstalledApp(binding, dbus_session_bus_address=bus_addr)
+            def run_launch(bus_addr: str, atspi_addr: str | None = None):
+                inst = app_mod.InstalledApp(
+                    binding,
+                    dbus_session_bus_address=bus_addr,
+                    at_spi_bus_address=atspi_addr,
+                )
                 with (
                     mock.patch.object(app_mod, "require_owned_guest", return_value=None),
                     mock.patch.object(app_mod, "graphical_session", return_value={"display": ":99"}),
@@ -333,11 +412,82 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             with self.assertRaisesRegex(CaseUnavailable, "isolated session bus socket is unavailable"):
                 run_launch(f"unix:path={not_a_sock}")
 
-            # 4. Valid user-owned Unix domain socket -> injects DBUS_SESSION_BUS_ADDRESS into env
+            # 4. Valid user-owned Unix domain socket -> injects DBUS_SESSION_BUS_ADDRESS and AT_SPI_BUS_ADDRESS
             sock_path = root / "bus.sock"
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
                 srv.bind(str(sock_path))
                 expected_addr = f"unix:path={sock_path}"
+                expected_atspi = "unix:path=/run/user/1002/at-spi/bus_0"
                 with self.assertRaises(_StopAtPopen) as captured:
-                    run_launch(expected_addr)
+                    run_launch(expected_addr, expected_atspi)
+                # 5. Invalid AT-SPI bus address -> ValueError
+                with self.assertRaisesRegex(ValueError, "unix:"):
+                    run_launch(expected_addr, "tcp:host=127.0.0.1,port=1234")
             self.assertEqual(captured.exception.env["DBUS_SESSION_BUS_ADDRESS"], expected_addr)
+            self.assertEqual(captured.exception.env["AT_SPI_BUS_ADDRESS"], expected_atspi)
+
+    def test_discover_real_session_and_atspi_buses_via_busctl(self):
+        fake_res = SimpleNamespace(
+            returncode=0,
+            stdout=b'{"type":"s","data":["unix:path=/run/user/1002/at-spi/bus_0"]}\n',
+        )
+        with (
+            mock.patch.dict(ne.os.environ, {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}, clear=True),
+            mock.patch.object(ne.shutil, "which", return_value="/usr/bin/busctl"),
+            mock.patch.object(ne.subprocess, "run", return_value=fake_res),
+        ):
+            real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+        self.assertEqual(real_sess, "unix:path=/run/user/1002/bus")
+        self.assertEqual(atspi, "unix:path=/run/user/1002/at-spi/bus_0")
+
+    def test_discover_real_session_and_atspi_buses_runtime_socket_and_env_override(self):
+        with tempfile.TemporaryDirectory(prefix="pw-runtime-bus-") as tmp:
+            sock_path = Path(tmp) / "bus"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
+                srv.bind(str(sock_path))
+                expected_atspi = "unix:path=/run/user/1002/at-spi/bus_0"
+                with (
+                    mock.patch.dict(ne.os.environ, {"AT_SPI_BUS_ADDRESS": expected_atspi}, clear=True),
+                    mock.patch.object(ne, "Path", return_value=sock_path),
+                    mock.patch.object(ne.subprocess, "run") as run_mock,
+                ):
+                    real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+                self.assertEqual(real_sess, f"unix:path={sock_path}")
+                self.assertEqual(atspi, expected_atspi)
+                run_mock.assert_not_called()
+
+            # Missing runtime socket (OSError) and no AT_SPI_BUS_ADDRESS -> (None, None)
+            missing_sock = Path(tmp) / "missing-bus"
+            with (
+                mock.patch.dict(ne.os.environ, {}, clear=True),
+                mock.patch.object(ne, "Path", return_value=missing_sock),
+                mock.patch.object(ne.subprocess, "run") as run_mock,
+            ):
+                real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+            self.assertIsNone(real_sess)
+            self.assertIsNone(atspi)
+            run_mock.assert_not_called()
+
+    def test_discover_real_session_and_atspi_buses_busctl_failure_returns_none(self):
+        session_addr = "unix:path=/run/user/1002/bus"
+
+        # Timeout / subprocess failure -> returns (real_session, None)
+        with (
+            mock.patch.dict(ne.os.environ, {"DBUS_SESSION_BUS_ADDRESS": session_addr}, clear=True),
+            mock.patch.object(ne.shutil, "which", return_value="/usr/bin/busctl"),
+            mock.patch.object(ne.subprocess, "run", side_effect=subprocess.TimeoutExpired("busctl", 5)),
+        ):
+            real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+        self.assertEqual(real_sess, session_addr)
+        self.assertIsNone(atspi)
+
+        # Malformed JSON stdout -> ValueError caught -> returns (real_session, None)
+        bad_json = SimpleNamespace(returncode=0, stdout=b"not-json")
+        with (
+            mock.patch.dict(ne.os.environ, {"DBUS_SESSION_BUS_ADDRESS": session_addr}, clear=True),
+            mock.patch.object(ne.shutil, "which", return_value="/usr/bin/busctl"),
+            mock.patch.object(ne.subprocess, "run", return_value=bad_json),
+        ):
+            real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+        self.assertEqual(real_sess, session_addr)
+        self.assertIsNone(atspi)

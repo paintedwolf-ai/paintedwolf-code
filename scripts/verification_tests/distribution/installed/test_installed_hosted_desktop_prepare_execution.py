@@ -85,7 +85,11 @@ class Host:
             revision = self.cloned if str(self.controller) in arguments else self.revision
             return (revision + '\n').encode()
         if arguments[0] == 'runuser':
+            if 'gdbus' in arguments and 'org.gnome.ScreenSaver.GetActive' in arguments:
+                return b'(false,)\n'
             return json.dumps(self.session).encode()
+        if arguments[:2] == ['loginctl', 'show-session']:
+            return b'no\n'
         return b''
 
     def __enter__(self):
@@ -138,16 +142,26 @@ class PrepareTests(unittest.TestCase):
     def test_the_disposable_account_desktop_session_and_record_come_from_the_selected_controller(self):
         with Host() as host:
             result = host.prepare()
-            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'systemctl', 'runuser'])
+            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
             self.assertEqual(host.calls[1][0], ['apt-get', 'update'])
             self.assertEqual(host.calls[2][0][:4], ['apt-get', 'install', '-y', '--no-install-recommends'])
             self.assertEqual(host.calls[3][0], ['useradd', '--create-home', '--shell', '/bin/bash', USER])
             self.assertTrue(host.calls[4][1].startswith((USER + ':').encode()))
             self.assertEqual(host.calls[5][0][-2:], [str(host.checkout), str(host.controller)])
             self.assertEqual(host.calls[7][0], ['chown', '-R', '1001:1001', str(host.controller)])
-            self.assertEqual(host.calls[8][0], ['systemctl', 'restart', 'gdm3'])
-            self.assertEqual(host.calls[9][0][:3], ['runuser', '-u', USER])
-            self.assertEqual(host.calls[9][2], host.home)
+            self.assertEqual(host.calls[8][0], ['glib-compile-schemas', '/usr/share/glib-2.0/schemas'])
+            self.assertEqual(host.calls[9][0], ['systemctl', 'restart', 'gdm3'])
+            self.assertEqual(host.calls[10][0][:3], ['runuser', '-u', USER])
+            self.assertEqual(host.calls[10][2], host.home)
+            gsettings_calls = [args[-3:] for args, _, _ in host.calls[11:15]]
+            self.assertEqual(gsettings_calls, [
+                ['org.gnome.desktop.session', 'idle-delay', 'uint32 0'],
+                ['org.gnome.desktop.screensaver', 'lock-enabled', 'false'],
+                ['org.gnome.desktop.screensaver', 'idle-activation-enabled', 'false'],
+                ['org.gnome.desktop.lockdown', 'disable-lock-screen', 'true'],
+            ])
+            self.assertIn('org.gnome.ScreenSaver.SetActive', host.calls[15][0])
+            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[16][0])
             self.assertTrue((host.home / '.ssh').is_dir())
             self.assertEqual(stat.S_IMODE((host.home / '.ssh').stat().st_mode), 0o700)
             self.assertTrue((host.home / '.Xauthority').is_symlink())
@@ -173,6 +187,16 @@ class PrepareTests(unittest.TestCase):
             self.assertIs(result['application_qualified'], False)
             self.assertEqual(host.mocks[9].call_count, 2)
             host.mocks[10].assert_called_once_with(host.home / '.Xauthority', 1001, 1001)
+
+    def test_prepare_unlocks_session_when_session_id_is_present(self):
+        with Host(session={**SESSION, 'id': '2'}) as host:
+            result = host.prepare()
+            self.assertIn(['loginctl', 'unlock-session', '2'], [args for args, _, _ in host.calls])
+            self.assertEqual(result['session_lock_state'], {
+                'session_id': '2',
+                'locked_hint': 'no',
+                'screensaver_active': '(false,)',
+            })
 
     def test_an_explicit_controller_commit_must_match_the_checkout(self):
         with Host(revision='b' * 40, cloned='b' * 40) as host:
@@ -207,7 +231,7 @@ class PrepareTests(unittest.TestCase):
         with Host(session={'Type': 'wayland', 'Active': 'yes'}) as host, self.assertRaises(OSError):
             host.prepare()
         self.assertEqual(host.commands().count('runuser'), 2)
-        self.assertEqual(host.fresh[-1][0], str(host.home / '.dmrc'))
+        self.assertEqual(host.fresh[-1][0], '/usr/share/glib-2.0/schemas/99-paintedwolf-qualification.gschema.override')
 
     def test_a_shared_display_authority_is_refused(self):
         with Host(authority_mode=0o644) as host, self.assertRaises(ValueError):

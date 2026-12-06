@@ -447,7 +447,7 @@ func TestProgramEntryBisectRunDispatchesItsCheck(t *testing.T) {
 		State  string `json:"state"`
 	}
 	testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(out), &outcome))
-	if outcome.State != "completed" || !strings.Contains(outcome.Stdout, culprit+" is the first bad commit\n") || !strings.Contains(outcome.Stdout, "running 'git' 'grep' '-q' 'good' '--' 'state'\n") {
+	if outcome.State != "completed" || !strings.Contains(outcome.Stdout, culprit+" is the first 'bad' commit\n") || !strings.Contains(outcome.Stdout, "running 'git' 'grep' '-q' 'good' '--' 'state'\n") {
 		t.Fatalf("program outcome %s", out)
 	}
 	if executions := f.executions(t); executions["git bisect start"] != "completed;" || executions["git bisect run"] != "completed;" || !strings.HasPrefix(executions["git grep"], "completed;") {
