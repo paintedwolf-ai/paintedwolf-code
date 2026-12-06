@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 const (
@@ -461,5 +462,70 @@ func TestBoundReportFilesModified_ExactOmittedAndCeiling(t *testing.T) {
 	keptHuge, omittedHuge := workercompletion.BoundReportFilesModified([]string{huge}, 0)
 	if len(keptHuge) != 0 || omittedHuge != 1 {
 		t.Fatalf("huge path: kept=%v omitted=%d, want empty and 1", keptHuge, omittedHuge)
+	}
+}
+
+func TestSummarizePartialChangedPaths_PreservesTotalAndI3(t *testing.T) {
+	// 1 shown + 2 omitted -> Files=3, Groups=[pkg:1], GroupsOmitted=1, GroupsOmittedFiles=2.
+	s := workercompletion.SummarizePartialChangedPaths([]string{"pkg/a.go"}, 2)
+	assertSummaryInvariants(t, s, map[string]struct{}{"pkg/a.go": {}})
+	if s.Files != 3 || len(s.Groups) != 1 || s.Groups[0].Files != 1 || s.GroupsOmitted != 1 || s.GroupsOmittedFiles != 2 || s.Omitted != 2 {
+		t.Fatalf("partial(1, 2) = %+v", s)
+	}
+
+	// All paths omitted (0 shown + 5 omitted) -> non-empty, exact totals.
+	allOmitted := workercompletion.SummarizePartialChangedPaths(nil, 5)
+	if allOmitted.Empty() {
+		t.Fatal("all-omitted summary must not be empty")
+	}
+	assertSummaryInvariants(t, allOmitted, nil)
+	if allOmitted.Files != 5 || len(allOmitted.Groups) != 0 || allOmitted.GroupsOmitted != 1 || allOmitted.GroupsOmittedFiles != 5 || allOmitted.Omitted != 5 {
+		t.Fatalf("partial(0, 5) = %+v", allOmitted)
+	}
+
+	// Near-ceiling payload with large omitted count stays <= MaxChangedPathSummaryBytes.
+	nearCeiling := make([]string, 24)
+	inputSet := make(map[string]struct{}, 24)
+	for i := range nearCeiling {
+		p := fmt.Sprintf("dir/%s_%02d.go", strings.Repeat("a", 190), i)
+		nearCeiling[i] = p
+		inputSet[p] = struct{}{}
+	}
+	big := workercompletion.SummarizePartialChangedPaths(nearCeiling, 100000)
+	assertSummaryInvariants(t, big, inputSet)
+	if big.Files != 100024 {
+		t.Fatalf("Files = %d, want 100024", big.Files)
+	}
+}
+
+func TestSummarizeChangedEntries_ScopeMatchingAgreesWithPathglobCovers(t *testing.T) {
+	patterns := []string{"Sources", "Tests/**", "Package.swift", "internal/*/api.go"}
+	paths := []string{
+		"Sources/App/Main.swift",
+		"Tests/Unit/FooTests.swift",
+		"Package.swift",
+		"internal/auth/api.go",
+		"internal/auth/sub/api.go",
+		".build/debug/app.o",
+	}
+	entries := make([]workercompletion.ChangedEntry, len(paths))
+	wantInScope := 0
+	for i, p := range paths {
+		entries[i] = workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile}
+		for _, pat := range patterns {
+			if pathglob.Covers(pat, p) {
+				wantInScope++
+				break
+			}
+		}
+	}
+	s := workercompletion.SummarizeChangedEntries(entries, patterns)
+	assertSummaryInvariants(t, s, nil)
+	gotInScope := 0
+	for _, g := range s.Groups {
+		gotInScope += g.InScope
+	}
+	if gotInScope != wantInScope {
+		t.Fatalf("in-scope count = %d, pathglob.Covers count = %d (summary=%+v)", gotInScope, wantInScope, s)
 	}
 }

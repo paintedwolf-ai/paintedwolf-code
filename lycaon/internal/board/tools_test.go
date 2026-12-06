@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/packboard"
@@ -281,5 +282,186 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 	// Verify overall pack_board JSON stays tiny compared to 3,574 raw paths (~180 KB).
 	if len(raw) > 16384 {
 		t.Fatalf("pack_board output = %d bytes, expected bounded output <= 16384", len(raw))
+	}
+}
+
+func TestPackBoardToolLegacyFallbackAccountingAndAllOmitted(t *testing.T) {
+	nearCeiling := make([]string, 24)
+	for i := range nearCeiling {
+		nearCeiling[i] = fmt.Sprintf("pkg/%s_%02d.go", strings.Repeat("x", 190), i)
+	}
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
+		Builder: &SnapshotBuilder{
+			Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
+			Repo:    repotest.NewProvider(t),
+			NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
+				return []api.BoardWorker{
+					{
+						Name: "partial", AgentType: "implementer", State: api.WorkerStateDelivered,
+						LatestJobID: "job-partial", ChangedPaths: []string{"pkg/a.go"}, ChangedOmitted: 2,
+					},
+					{
+						Name: "all-omitted", AgentType: "implementer", State: api.WorkerStateDelivered,
+						LatestJobID: "job-all-omitted", ChangedPaths: nil, ChangedOmitted: 5,
+					},
+					{
+						Name: "near-ceiling", AgentType: "implementer", State: api.WorkerStateDelivered,
+						LatestJobID: "job-ceiling", ChangedPaths: nearCeiling, ChangedOmitted: 50000,
+					},
+				}, nil
+			},
+		},
+		// Intentionally nil ChangedSummary to exercise the legacy fallback path.
+	}))
+
+	dir := t.TempDir()
+	raw, err := reg.Run(t.Context(), "pack_board", map[string]any{"detail_level": "compact"}, tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-fallback"},
+	})
+	testutil.FailErr(t, "pack_board run", err)
+
+	var decoded struct {
+		Workers []struct {
+			Name    string                               `json:"name"`
+			Changed *workercompletion.ChangedPathSummary `json:"changed"`
+		} `json:"workers"`
+	}
+	testutil.FailErr(t, "decode pack_board", json.Unmarshal([]byte(raw), &decoded))
+	if len(decoded.Workers) != 3 {
+		t.Fatalf("workers = %d, want 3", len(decoded.Workers))
+	}
+
+	byName := map[string]*workercompletion.ChangedPathSummary{}
+	for _, w := range decoded.Workers {
+		byName[w.Name] = w.Changed
+	}
+
+	// Partial: 1 shown + 2 omitted => Files=3, Groups=[pkg:1], GroupsOmitted=1, GroupsOmittedFiles=2, Omitted=2.
+	p := byName["partial"]
+	if p == nil || p.Files != 3 || len(p.Groups) != 1 || p.Groups[0].Files != 1 || p.GroupsOmitted != 1 || p.GroupsOmittedFiles != 2 || p.Omitted != 2 {
+		t.Fatalf("partial changed = %+v", p)
+	}
+	// All omitted: must NOT be nil, Files=5, GroupsOmitted=1, GroupsOmittedFiles=5, Omitted=5.
+	a := byName["all-omitted"]
+	if a == nil || a.Files != 5 || len(a.Groups) != 0 || a.GroupsOmitted != 1 || a.GroupsOmittedFiles != 5 || a.Omitted != 5 {
+		t.Fatalf("all-omitted changed = %+v", a)
+	}
+	// Near-ceiling: encoded summary <= 4096 bytes and exact I3 totals.
+	c := byName["near-ceiling"]
+	if c == nil || c.Files != 50024 {
+		t.Fatalf("near-ceiling changed = %+v", c)
+	}
+	cRaw, err := json.Marshal(c)
+	testutil.FailErr(t, "marshal near-ceiling summary", err)
+	if len(cRaw) > workercompletion.MaxChangedPathSummaryBytes {
+		t.Fatalf("near-ceiling summary = %d bytes, exceeds %d", len(cRaw), workercompletion.MaxChangedPathSummaryBytes)
+	}
+	groupSum := 0
+	for _, g := range c.Groups {
+		groupSum += g.Files
+	}
+	if groupSum+c.GroupsOmittedFiles != c.Files || len(c.Sample)+c.Omitted != c.Files+c.Directories {
+		t.Fatalf("I3 violation on near-ceiling fallback: %+v", c)
+	}
+}
+
+func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
+	longPaths := make([]string, 200)
+	sharedRows := make([]api.OverlayMergeSharedPath, 200)
+	for i := range longPaths {
+		p := fmt.Sprintf("long/%s/file_%03d.go", strings.Repeat("s", 160), i)
+		longPaths[i] = p
+		sharedRows[i] = api.OverlayMergeSharedPath{Path: p, OverlayIDs: []string{"r-old", "r-other"}}
+	}
+	newerSummary := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{
+		{Path: "newer_round/file.go", Kind: workercompletion.ChangedEntryKindFile},
+	}, nil)
+
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
+		Builder: &SnapshotBuilder{
+			Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
+			Repo:    repotest.NewProvider(t),
+			NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
+				return []api.BoardWorker{{
+					Name: "builder", AgentType: "implementer", State: api.WorkerStateDelivered,
+					LatestJobID: "job-newer", ResultHandle: "r-newer", ResultDisposition: api.WorkerResultOpen,
+				}}, nil
+			},
+		},
+		PromotePaths: func(_ string) []api.WorkerPromoteJobPathStatus {
+			return []api.WorkerPromoteJobPathStatus{{JobID: "job-old", Path: longPaths[0], Status: "clean"}}
+		},
+		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
+			return &api.OverlayMergePlan{
+				PendingCount:    1,
+				PromoteSequence: []string{"r-old"},
+				SharedPaths:     sharedRows,
+				Entries: []api.OverlayMergePlanEntry{{
+					OverlayID:     "r-old",
+					Worker:        "builder", // same worker name as newer round, different overlay handle!
+					AgentType:     "implementer",
+					ChangedPaths:  longPaths,
+					CleanPaths:    longPaths,
+					ConflictPaths: longPaths,
+				}},
+			}
+		},
+		ChangedSummary: func(jobID string) (*workercompletion.ChangedPathSummary, bool) {
+			if jobID == "job-newer" {
+				return newerSummary.Clone(), true
+			}
+			return nil, false
+		},
+	}))
+
+	dir := t.TempDir()
+	raw, err := reg.Run(t.Context(), "pack_board", map[string]any{"detail_level": "compact"}, tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-plan"},
+	})
+	testutil.FailErr(t, "pack_board run", err)
+
+	var decoded struct {
+		PromotePaths any `json:"promote_paths"`
+		Plan         struct {
+			SharedPaths        []api.OverlayMergeSharedPath `json:"shared_paths"`
+			SharedPathsOmitted int                          `json:"shared_paths_omitted"`
+			Entries            []struct {
+				OverlayID            string                               `json:"overlay_id"`
+				Changed              *workercompletion.ChangedPathSummary `json:"changed"`
+				CleanPaths           []string                             `json:"clean_paths"`
+				CleanPathsOmitted    int                                  `json:"clean_paths_omitted"`
+				ConflictPaths        []string                             `json:"conflict_paths"`
+				ConflictPathsOmitted int                                  `json:"conflict_paths_omitted"`
+			} `json:"entries"`
+		} `json:"overlay_merge_plan"`
+	}
+	testutil.FailErr(t, "decode pack_board", json.Unmarshal([]byte(raw), &decoded))
+	if decoded.PromotePaths != nil {
+		t.Fatalf("pack_board leaked promote_paths: %v", decoded.PromotePaths)
+	}
+	if len(decoded.Plan.SharedPaths)+decoded.Plan.SharedPathsOmitted != 200 || len(decoded.Plan.SharedPaths) > workercompletion.MaxChangedPathSample {
+		t.Fatalf("shared paths not bounded properly: len=%d omitted=%d", len(decoded.Plan.SharedPaths), decoded.Plan.SharedPathsOmitted)
+	}
+	if len(decoded.Plan.Entries) != 1 {
+		t.Fatalf("entries = %d, want 1", len(decoded.Plan.Entries))
+	}
+	e := decoded.Plan.Entries[0]
+	// Must NOT attach newer round's summary ("newer_round/file.go") to older overlay "r-old"!
+	if e.Changed == nil || e.Changed.Files != 200 {
+		t.Fatalf("older overlay got wrong summary (possibly attached newer round by worker name): %+v", e.Changed)
+	}
+	if len(e.CleanPaths)+e.CleanPathsOmitted != 200 || len(e.CleanPaths) > workercompletion.MaxChangedPathSample {
+		t.Fatalf("clean_paths not bounded: len=%d omitted=%d", len(e.CleanPaths), e.CleanPathsOmitted)
+	}
+	if len(e.ConflictPaths)+e.ConflictPathsOmitted != 200 || len(e.ConflictPaths) > workercompletion.MaxChangedPathSample {
+		t.Fatalf("conflict_paths not bounded: len=%d omitted=%d", len(e.ConflictPaths), e.ConflictPathsOmitted)
+	}
+	// Verify overall pack_board JSON stays strictly bounded despite 200*4 long paths (~140 KB raw).
+	if len(raw) > 24576 {
+		t.Fatalf("pack_board output = %d bytes, expected bounded output <= 24576", len(raw))
 	}
 }
