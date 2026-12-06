@@ -77,3 +77,9 @@ func (e *UnsupportedCapabilityError) Error() string {
 func HostPlatform() (string, string) {
 	return runtime.GOOS, runtime.GOARCH
 }
+
+// SupportsSignedBundleBinding reports whether target platform goos uses
+// Developer ID signed enclosing-bundle artifact binding for the native engine.
+func SupportsSignedBundleBinding(goos string) bool {
+	return goos == "darwin"
+}
