@@ -1,30 +1,276 @@
 package toolexecution
 
 import (
+	"context"
+	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestTerminalScratchOperandExpansion(t *testing.T) {
+func TestRetiredScratchOperandsRefuseBeforeEffectInAllThreeTools(t *testing.T) {
 	root, scratch := t.TempDir(), t.TempDir()
+	marker := filepath.Join(root, "ran.marker")
+
+	retiredCases := []struct {
+		command  string
+		wantWord string
+		wantSucc string
+	}{
+		{"cat @scratch/notes.txt", "@scratch/notes.txt", `"$scratch"/notes.txt`},
+		{"mkdir -p @scratch/x", "@scratch/x", `"$scratch"/x`},
+		{"ls @Scratch", "@Scratch", `"$scratch"`},
+		{"node @scratch/test-app.mjs", "@scratch/test-app.mjs", `"$scratch"/test-app.mjs`},
+		{"echo hi > @scratch/out.txt", "@scratch/out.txt", `"$scratch"/out.txt`},
+		{"touch " + marker + " && cat @scratch/notes.txt", "@scratch/notes.txt", `"$scratch"/notes.txt`},
+		{"if true; then touch " + marker + " && echo hi > @scratch/out.txt; fi", "@scratch/out.txt", `"$scratch"/out.txt`},
+	}
+
+	plainCases := []string{
+		`cat "@scratch/notes.txt"`,
+		`cat '@scratch/notes.txt'`,
+		`mkdir -p "@scratch/x"`,
+		`ls "@Scratch"`,
+		`node "@scratch/test-app.mjs"`,
+		`echo hi > "@scratch/out.txt"`,
+		`grep -e x@scratch/y z`,
+		`ls @scratchpad`,
+		`npm install @types/node`,
+	}
+
 	for _, tool := range []string{"command", "verify", "terminal_open"} {
-		tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"}, Host: tools.InvocationHost{SessionScratchDir: scratch}}
-		args := map[string]any{"command": "node @scratch/test-app.mjs", "observe": "screen"}
-		got, err := (&Boundary{}).expandCommandOperands(t.Context(), tool, "coordinator", args, &tc)
-		testutil.FailErr(t, "expand scratch operand", err)
-		plan, err := commandsurface.ParsePlan(got)
-		testutil.FailErr(t, "parse expanded command", err)
-		want := filepath.Join(scratch, "test-app.mjs")
-		if len(plan.Stages) != 1 || len(plan.Stages[0].Args) != 1 || plan.Stages[0].Args[0] != want {
-			t.Fatalf("%s expanded stages = %+v, want %q", tool, plan.Stages, want)
+		for _, tcCase := range retiredCases {
+			entered := false
+			reg := tools.NewDefaultRegistry()
+			testutil.FailErr(t, "register "+tool, reg.Register(tool, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+				entered = true
+				_ = os.WriteFile(marker, []byte("ran"), 0o600)
+				return "ok", nil
+			}))
+			exec := NewExecutor(nil, reg, "coordinator")
+			tctx := tools.ToolContext{
+				Invocation: tools.Invocation{Contract: catalogContract(t, tool)},
+				Identity:   tools.InvocationIdentity{SessionID: "s1", ToolCallID: "c1", ProjectID: "p1", Agent: "coordinator"},
+				Source:     tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Label: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
+				Host:       tools.InvocationHost{SessionScratchDir: scratch},
+			}
+			args := map[string]any{"command": tcCase.command, "observe": "screen"}
+			_, err := exec.Invoke(t.Context(), tool, args, tctx)
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil || reject.Code != commandsurface.RetiredScratchOperandCode {
+				t.Fatalf("%s %q: err = %v, want %s", tool, tcCase.command, err, commandsurface.RetiredScratchOperandCode)
+			}
+			if reject.Data["retired_word"] != tcCase.wantWord || reject.Data["successor_word"] != tcCase.wantSucc {
+				t.Fatalf("%s %q: reject.Data = %+v, want retired_word=%q successor_word=%q", tool, tcCase.command, reject.Data, tcCase.wantWord, tcCase.wantSucc)
+			}
+			if entered {
+				t.Fatalf("%s %q: handler ran despite pre-effect refusal", tool, tcCase.command)
+			}
+			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+				t.Fatalf("%s %q: marker was created despite pre-effect refusal", tool, tcCase.command)
+			}
+			if args["command"] != tcCase.command {
+				t.Fatalf("%s %q: requested command source mutated to %q", tool, tcCase.command, args["command"])
+			}
 		}
-		if tc.Effects.RequestedArgs["command"] != args["command"] || got["observe"] != "screen" {
-			t.Fatalf("%s lost request display or terminal options", tool)
+
+		for _, line := range plainCases {
+			tctx := tools.ToolContext{
+				Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Label: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
+				Host:   tools.InvocationHost{SessionScratchDir: scratch},
+			}
+			args := map[string]any{"command": line, "observe": "screen"}
+			got, err := (&Boundary{}).expandCommandOperands(t.Context(), tool, "coordinator", args, &tctx)
+			testutil.FailErr(t, tool+" plain "+line, err)
+			if got["command"] != line || got["observe"] != "screen" {
+				t.Fatalf("%s %q: got = %+v, want unchanged command and options", tool, line, got)
+			}
 		}
+	}
+}
+
+func TestRetiredScratchOperandRefusesInProgramEntryAndNativeOperation(t *testing.T) {
+	root := t.TempDir()
+	scratch := t.TempDir()
+	marker := filepath.Join(root, "ran.marker")
+	reg := tools.NewDefaultRegistry()
+	contract, _ := toolcontract.Lookup("command")
+	testutil.FailErr(t, "register command", reg.RegisterDefinition(tools.Definition{
+		Meta:     tools.ToolMeta{Name: "command", ArgsSchema: map[string]any{"type": "object"}},
+		Contract: contract,
+		Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			_ = os.WriteFile(marker, []byte("ran"), 0o600)
+			return "ran", nil
+		},
+	}))
+	exec := NewExecutor(nil, reg, "coordinator")
+	exec.programEntries = map[string]func(map[string]any) bool{"command": nil}
+
+	for _, tcCase := range []struct {
+		command   string
+		wantWord  string
+		wantFixTo string
+	}{
+		{command: `cat -n @scratch/report.txt`, wantWord: `@scratch/report.txt`, wantFixTo: `"$scratch"/report.txt`},
+		{command: `ls -la @scratch/`, wantWord: `@scratch/`, wantFixTo: `"$scratch"/`},
+		{command: `head -c 600 @scratch/body.json`, wantWord: `@scratch/body.json`, wantFixTo: `"$scratch"/body.json`},
+		{command: `touch ` + marker + ` && cat -n @scratch/report.txt`, wantWord: `@scratch/report.txt`, wantFixTo: `"$scratch"/report.txt`},
+	} {
+		tctx := tools.ToolContext{
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "root", Label: "root", Variable: "root", Path: root, IsPrimary: true}},
+				ActiveRootID: "root",
+			},
+			Host: tools.InvocationHost{SessionScratchDir: scratch},
+		}
+		args := map[string]any{"command": tcCase.command}
+		// 1. Live program-entry path (used by command/verify in the real sidecar).
+		_, err := exec.Invoke(t.Context(), "command", args, tctx)
+		if err == nil {
+			t.Fatalf("Invoke(%q): expected COMMAND_SCRATCH_OPERAND_RETIRED", tcCase.command)
+		}
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != commandsurface.RetiredScratchOperandCode {
+			t.Fatalf("Invoke(%q): err=%v, want %q", tcCase.command, err, commandsurface.RetiredScratchOperandCode)
+		}
+		if reject.Data["retired_word"] != tcCase.wantWord || reject.Data["successor_word"] != tcCase.wantFixTo {
+			t.Fatalf("Invoke(%q): data=%+v, want %q -> %q", tcCase.command, reject.Data, tcCase.wantWord, tcCase.wantFixTo)
+		}
+		if _, statErr := os.Stat(marker); statErr == nil {
+			t.Fatalf("Invoke(%q): marker created despite pre-effect refusal", tcCase.command)
+		}
+		// 2. Non-entry pre-invoke boundary path with NativeOperation set.
+		tctx.Invocation.NativeOperation = &toolcontract.BoundOperation{}
+		_, _, _, err = exec.applyPreInvokeBoundary(t.Context(), "command", "coordinator", args, tctx)
+		if err == nil {
+			t.Fatalf("applyPreInvokeBoundary(%q): expected COMMAND_SCRATCH_OPERAND_RETIRED", tcCase.command)
+		}
+		reject = nil
+		if !errors.As(err, &reject) || reject.Code != commandsurface.RetiredScratchOperandCode {
+			t.Fatalf("applyPreInvokeBoundary(%q): err=%v, want %q", tcCase.command, err, commandsurface.RetiredScratchOperandCode)
+		}
+	}
+}
+
+func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T) {
+	dir1 := t.TempDir()
+	dir2 := t.TempDir()
+	scratchDir := t.TempDir()
+	outputDir := t.TempDir()
+	marker := filepath.Join(dir2, "marker.txt")
+
+	app1 := projectroot.RootRef{ID: "r1", Label: "my.app", Variable: "my_app", Path: dir1, IsPrimary: true}
+	app2 := projectroot.RootRef{ID: "r2", Label: "my-app", Variable: "my_app_2", Path: dir2}
+
+	var history projectroot.History
+	const projectID = "proj-fp02-exec"
+	history.Record(projectID, []projectroot.RootRef{app1, app2}, []projectroot.RootRef{app2})
+
+	app2Primary := app2
+	app2Primary.IsPrimary = true
+
+	makeTC := func() tools.ToolContext {
+		return tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: projectID, SessionID: "sess-1"},
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{app2Primary},
+				ActiveRootID: app2Primary.ID,
+				RootHistory:  history.View(projectID),
+			},
+			Host: tools.InvocationHost{
+				SessionScratchDir: scratchDir,
+				SessionOutputDir:  outputDir,
+			},
+		}
+	}
+
+	b := &Boundary{}
+	for _, toolName := range []string{"command", "verify", "terminal_open"} {
+		t.Run(toolName+"/compound", func(t *testing.T) {
+			tc := makeTC()
+			cmdStr := "touch " + marker + ` && cat "$my_app/config.json"`
+			orig := map[string]any{"command": cmdStr}
+			handlerRan := false
+			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
+			if err == nil {
+				handlerRan = true
+				t.Fatalf("%s compound retired-variable command was not refused", toolName)
+			}
+			var rej *toolrejection.ToolReject
+			if !errors.As(err, &rej) || rej.Code != tools.RootNotAttachedCode {
+				t.Fatalf("%s err = %v; want ToolReject %s", toolName, err, tools.RootNotAttachedCode)
+			}
+			if inCmd, _ := rej.Data["address_in_command"].(bool); !inCmd {
+				t.Fatalf("%s address_in_command = %v; want true", toolName, rej.Data["address_in_command"])
+			}
+			vars, _ := rej.Data["attached_folder_variables"].([]string)
+			if !slices.Contains(vars, "$my_app_2 (session folder)") || !slices.Contains(vars, "$scratch") || !slices.Contains(vars, "$output") {
+				t.Fatalf("%s attached_folder_variables = %v", toolName, vars)
+			}
+			if slices.Contains(vars, "$my_app") {
+				t.Fatalf("%s attached_folder_variables must not include retired $my_app: %v", toolName, vars)
+			}
+			if orig["command"] != cmdStr {
+				t.Fatalf("%s requested command mutated: %q", toolName, orig["command"])
+			}
+			if handlerRan {
+				t.Fatal("handler must not run")
+			}
+			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+				t.Fatalf("%s marker file was created before refusal!", toolName)
+			}
+		})
+
+		t.Run(toolName+"/pipeline_stages", func(t *testing.T) {
+			tc := makeTC()
+			orig := map[string]any{
+				"pipeline": []any{"touch " + marker, `cat "$my_app/config.json"`},
+			}
+			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
+			var rej *toolrejection.ToolReject
+			if !errors.As(err, &rej) || rej.Code != tools.RootNotAttachedCode {
+				t.Fatalf("%s pipeline err = %v; want ToolReject %s", toolName, err, tools.RootNotAttachedCode)
+			}
+			if inCmd, _ := rej.Data["address_in_command"].(bool); !inCmd {
+				t.Fatalf("%s pipeline address_in_command = %v; want true", toolName, rej.Data["address_in_command"])
+			}
+			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+				t.Fatalf("%s pipeline marker file was created before refusal!", toolName)
+			}
+		})
+
+		t.Run(toolName+"/compound_unset_still_refuses_before_marker", func(t *testing.T) {
+			tc := makeTC()
+			cmdStr := "touch " + marker + ` && unset my_app && echo "$my_app"`
+			orig := map[string]any{"command": cmdStr}
+			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
+			var rej *toolrejection.ToolReject
+			if !errors.As(err, &rej) || rej.Code != tools.RootNotAttachedCode {
+				t.Fatalf("%s unset+expand err = %v; want ToolReject %s", toolName, err, tools.RootNotAttachedCode)
+			}
+			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+				t.Fatalf("%s marker file was created before refusal!", toolName)
+			}
+		})
+
+		t.Run(toolName+"/active_neighbor_allowed", func(t *testing.T) {
+			tc := makeTC()
+			orig := map[string]any{"command": `cat "$my_app_2/config.json"`}
+			got, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
+			if err != nil {
+				t.Fatalf("%s active neighbor $my_app_2 was refused: %v", toolName, err)
+			}
+			if got["command"] != `cat "$my_app_2/config.json"` {
+				t.Fatalf("%s command = %q", toolName, got["command"])
+			}
+		})
 	}
 }

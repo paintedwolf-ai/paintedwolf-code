@@ -1,12 +1,12 @@
 tags: [edit, filesystem]
-description: "@scratch/<path> addresses private working files. Replace an exact text span in an existing file. Batch independent edits to distinct files. Establish an edit base in an earlier response with a native file read in command or a complete exact summarize source window. Partial summaries and grep do not qualify. Same-response observations cannot anchor edits: EDITOR_DOCUMENT_READ_REQUIRED. Omit displayed line labels; preserve source indentation. old_string must be unique unless replace_all. Parse-breaking splices: MUTATION_BROKE_PARSE."
+description: "$scratch/<path> addresses private working files. Replace an exact text span in an existing file. Batch independent edits to distinct files. Establish an edit base in an earlier response with a native file read in command or a complete exact summarize source window. Partial summaries and grep do not qualify. Same-response observations cannot anchor edits: EDITOR_DOCUMENT_READ_REQUIRED. Omit displayed line labels; preserve source indentation. old_string must be unique unless replace_all. Parse-breaking splices: MUTATION_BROKE_PARSE."
 schema:
   type: object
   properties:
     path:
       type: string
       minLength: 1
-      description: File path relative to the session folder, `@label/path` for any attached folder, `@scratch/path` for session scratch, or absolute
+      description: File path relative to the session folder, `$name/path` for any attached folder, `$scratch/path` for session scratch, or absolute
     old_string:
       type: string
       minLength: 1

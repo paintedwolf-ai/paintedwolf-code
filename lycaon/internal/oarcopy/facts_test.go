@@ -160,3 +160,21 @@ func TestFactsFromDataPublishesTheToolProfile(t *testing.T) {
 		t.Fatal("published the retired paintedwolf.profile")
 	}
 }
+
+func TestFactsFromDataPublishesSecretRequestPosition(t *testing.T) {
+	positions := []string{"url", "header_name", "header", "json_key", "form_name", "body"}
+	for _, position := range positions {
+		t.Run(position, func(t *testing.T) {
+			facts := FactsFromData(map[string]any{"secret_request_position": position})
+			if facts["paintedwolf.secret_request_position"] != position {
+				t.Fatalf("published position = %v, want %s", facts["paintedwolf.secret_request_position"], position)
+			}
+			for _, candidate := range positions {
+				value, exists := facts["paintedwolf.secret_request_"+candidate]
+				if exists != (candidate == position) || (exists && value != true) {
+					t.Errorf("position %s flag = %v, present %t", candidate, value, exists)
+				}
+			}
+		})
+	}
+}

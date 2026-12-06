@@ -31,6 +31,8 @@ func (s *stubReceiptSink) PersistExecution(_ context.Context, _ ExecutionRecord)
 	s.executions++
 	return nil
 }
+func (s *stubReceiptSink) PersistHTTP(context.Context, LedgerHTTP) error { return nil }
+
 func (s *stubReceiptSink) PersistAdmission(_ context.Context, _ LedgerAdmission) error {
 	s.admissions++
 	return nil

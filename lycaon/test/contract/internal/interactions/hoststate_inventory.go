@@ -96,30 +96,46 @@ type HostStateInventoryReport struct {
 // stateObservation is what one state's production Reader delivers for the
 // inputs the inventory tracks.
 type stateObservation struct {
-	SessionMode           string
-	ReviewsConfinedWrites bool
-	HasGit                bool
-	HasAnyGitRoot         bool
-	MultiRoot             bool
-	RootCount             int
-	WebSearch             bool
-	Vision                bool
-	ExternalHidden        bool
-	Activated             []string
-	Remaining             []string
+	SessionMode              string
+	ReviewsConfinedWrites    bool
+	HasGit                   bool
+	HasAnyGitRoot            bool
+	MultiRoot                bool
+	RootCount                int
+	WebSearch                bool
+	Vision                   bool
+	ExternalHidden           bool
+	MCPAttached              bool
+	MCPReadOnly              bool
+	PythonResolvesSecrets    bool
+	SecretProcessEnvAdmitted bool
+	CanNameSecretVariable    bool
+	Activated                []string
+	Remaining                []string
 }
 
 func observe(loaded map[string]bool, auth hoststate.TurnAuthority) stateObservation {
 	facts := auth.Reader.Facts()
 	flag := func(name string) bool { v, _ := facts[name].(bool); return v }
 	obs := stateObservation{
-		ReviewsConfinedWrites: flag("reviews_confined_writes"),
-		HasGit:                flag("has_git"),
-		HasAnyGitRoot:         flag("has_any_git_root"),
-		MultiRoot:             flag("multi_root"),
-		WebSearch:             flag("web_search_enabled"),
-		ExternalHidden:        flag("command_external_hidden"),
-		Remaining:             auth.Reader.Requestable(),
+		ReviewsConfinedWrites:    flag("reviews_confined_writes"),
+		HasGit:                   flag("has_git"),
+		HasAnyGitRoot:            flag("has_any_git_root"),
+		MultiRoot:                flag("multi_root"),
+		WebSearch:                flag("web_search_enabled"),
+		ExternalHidden:           flag("command_external_hidden"),
+		PythonResolvesSecrets:    flag("python_resolves_secrets"),
+		SecretProcessEnvAdmitted: flag("secret_process_env_admitted"),
+		CanNameSecretVariable:    flag("can_name_secret_variable"),
+		Remaining:                auth.Reader.Requestable(),
+	}
+	for _, meta := range auth.Metas {
+		if meta.IsMCP() {
+			obs.MCPAttached = true
+			if meta.ReadOnlyHint {
+				obs.MCPReadOnly = true
+			}
+		}
 	}
 	obs.SessionMode, _ = facts["session_mode"].(string)
 	obs.RootCount, _ = facts["root_count"].(int)

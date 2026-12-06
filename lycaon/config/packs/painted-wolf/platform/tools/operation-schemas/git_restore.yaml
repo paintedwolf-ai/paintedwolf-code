@@ -7,7 +7,7 @@ schema:
       type: array
       items:
         type: string
-      description: "Paths relative to the session folder, `@label/path` for any attached folder, or absolute (max 20)."
+      description: "Paths relative to the session folder, `$name/path` for any attached folder, or absolute (max 20)."
     source:
       type: string
       description: "Optional source tree — a git revision such as HEAD or a commit, not a filesystem path. Defaults to the index for worktree-only restore and HEAD when staged is true."

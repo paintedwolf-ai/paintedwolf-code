@@ -167,7 +167,7 @@ func (e *Engine) request(ctx context.Context, r resolved) (Snapshot, error) {
 	if request.Manual {
 		snap.Regenerate = Started
 	}
-	if started.Joined && !e.scheduler.Has(jobKey(request)) {
+	if started.Joined && !e.scheduler.Has(jobKey(request, attempt)) {
 		// No run holds the attempt, so it can never settle: end it and start anew.
 		e.fail(ctx, r, attempt, Failure{Code: CodeInterrupted})
 		again, err := e.resolve(ctx, request)
@@ -179,7 +179,7 @@ func (e *Engine) request(ctx context.Context, r resolved) (Snapshot, error) {
 	if started.Joined {
 		// A manual request promotes queued work it joins.
 		if request.Manual {
-			e.scheduler.Promote(jobKey(request))
+			e.scheduler.Promote(jobKey(request, attempt))
 		}
 		return snap, nil
 	}
@@ -187,7 +187,7 @@ func (e *Engine) request(ctx context.Context, r resolved) (Snapshot, error) {
 	run := r
 	run.results = maps.Clone(r.results)
 	job := Job{
-		Key: jobKey(request), Project: request.ProjectID,
+		Key: jobKey(request, attempt), Project: request.ProjectID,
 		Manual: request.Manual, Policy: request.Policy,
 		Run: func(ctx context.Context) { e.generate(ctx, run, attempt, stored) },
 		Expired: func(ctx context.Context) {
@@ -242,8 +242,11 @@ var errSuperseded = errors.New("briefing attempt was superseded")
 // engineJobPrefix marks the engine's jobs on a scheduler shared with others.
 const engineJobPrefix = "briefing\x00"
 
-func jobKey(request Request) string {
-	return engineJobPrefix + request.ProjectID + "\x00" + request.ProfileID + "\x00" + request.TargetKey
+// jobKey scopes each scheduler entry to its specific attempt so a follow-up
+// request admitted right after CompleteAttempt/PublishSnapshot cannot falsely
+// join the previous run before Scheduler.finish removes it.
+func jobKey(request Request, attempt string) string {
+	return engineJobPrefix + request.ProjectID + "\x00" + request.ProfileID + "\x00" + request.TargetKey + "\x00" + attempt
 }
 
 // JobProfile names the profile an engine job serves, or empty for any other job.

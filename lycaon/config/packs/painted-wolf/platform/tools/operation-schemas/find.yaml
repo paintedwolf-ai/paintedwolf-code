@@ -1,10 +1,10 @@
-description: "Paths accept @scratch/<path> for this chat or worker’s private working files. Bounded recursive directory walk — canonical for ** name_glob. Default type=any returns files and directories together. Wide unscoped walk at path=\".\" (2000+ paths) returns view digest (selected=0) with distribution + FIND_OVERFLOW_NARROW — pass name_glob when you can name a filename pattern. A concrete path (not \".\") or name_glob returns literal results[] (same as list_dir targeted). Explicit max_results or offset also forces a literal page."
+description: "Paths accept $scratch/<path> for this chat or worker’s private working files. Bounded recursive directory walk — canonical for ** name_glob. Default type=any returns files and directories together. Wide unscoped walk at path=\".\" (2000+ paths) returns view digest (selected=0) with distribution + FIND_OVERFLOW_NARROW — pass name_glob when you can name a filename pattern. A concrete path (not \".\") or name_glob returns literal results[] (same as list_dir targeted). Explicit max_results or offset also forces a literal page."
 schema:
   type: object
   properties:
     path:
       type: string
-      description: "`.` or empty walks every attached folder; a bare path is relative to the session folder; `@label/path` addresses one attached folder; absolute paths are accepted — no flags or scope text inside this string (default \".\"). name_glob, type, max_depth, max_results, and offset are sibling JSON keys. Subpaths (not \".\") return literal pages on overflow. Host enforces attached roots — do not refuse an absolute path in prose without calling the tool."
+      description: "`.` or empty walks every attached folder; a bare path is relative to the session folder; `$name/path` addresses one attached folder; absolute paths are accepted — no flags or scope text inside this string (default \".\"). name_glob, type, max_depth, max_results, and offset are sibling JSON keys. Subpaths (not \".\") return literal pages on overflow. Host enforces attached roots — do not refuse an absolute path in prose without calling the tool."
     name_glob:
       type: string
       description: "Optional glob filter. Supports *, ?, character classes, ** directories, and brace alternatives (e.g. **/*.{go,ts}). Patterns without / or ** match basenames; path patterns match walk-root-relative paths. Invalid patterns are rejected."

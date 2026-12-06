@@ -177,6 +177,7 @@ func seedScopedActivity(t *testing.T, store *portablepython.FileReceiptStore, ex
 			ParentOperationID: "call-1",
 			Record: pythondocuments.PublicationRecord{
 				ExecutionID: id, OperationID: "publish", Operation: "create",
+				CommittedRevision: &pythondocuments.DocumentRevision{DiskSHA256: "rev-" + id},
 			},
 			Attribution: pythonevidence.WriteAttribution{
 				HostPublicationID: "publication-1", AttributionKind: pythonevidence.AttributionPythonWorkspacePublication,

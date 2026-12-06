@@ -2,7 +2,6 @@ package observability
 
 import (
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/runeclamp"
 	"log/slog"
 	"strings"
 	"sync"
@@ -10,7 +9,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,6 +44,8 @@ type llmCaptureEntry struct {
 	Time              time.Time                    `json:"ts"`
 	ProviderID        string                       `json:"provider_id"`
 	Model             string                       `json:"model"`
+	RouteProvider     string                       `json:"route_provider,omitempty"`
+	GenerationID      string                       `json:"generation_id,omitempty"`
 	Call              string                       `json:"call"`
 	SessionID         string                       `json:"session_id,omitempty"`
 	AgentType         string                       `json:"agent_type,omitempty"`
@@ -93,8 +96,11 @@ type LLMToolCapture struct {
 
 // LLMCompletionToolCall summarizes one tool call in a provider response.
 type LLMCompletionToolCall struct {
-	Name      string `json:"name"`
-	ArgsBytes int    `json:"args_bytes"`
+	Name                  string `json:"name"`
+	ArgsBytes             int    `json:"args_bytes"`
+	RawArgsBytes          *int   `json:"raw_args_bytes,omitempty"`
+	ArgsParseOutcome      string `json:"args_parse_outcome,omitempty"`
+	RequiredFieldsPresent *bool  `json:"required_fields_present,omitempty"`
 }
 
 // LLMCompletionCapture mirrors the visible completion shape for debug diagnosis.
@@ -167,6 +173,8 @@ type LLMRequestDebug struct {
 	// WorkflowRevision identifies the coordinator workflow snapshot.
 	WorkflowRevision int64
 	CommandGuidance  *LLMCommandGuidanceCapture
+	RouteProvider    string
+	GenerationID     string
 }
 
 // LogLLMRequest records an outbound provider call and its terminal error.
@@ -183,6 +191,8 @@ func LogLLMRequest(providerID, model, call string, messages []api.Message, toolM
 		Time:              time.Now().UTC(),
 		ProviderID:        providerID,
 		Model:             model,
+		RouteProvider:     boundedRouteMetadata(debug.RouteProvider),
+		GenerationID:      boundedRouteMetadata(debug.GenerationID),
 		Call:              call,
 		SessionID:         strings.TrimSpace(debug.SessionID),
 		AgentType:         strings.TrimSpace(debug.AgentType),
@@ -293,8 +303,19 @@ func recordSessionManifest(entry llmCaptureEntry, messages []api.Message) {
 	})
 }
 
-// SummarizeLLMCompletion builds a debug snapshot from visible completion output.
-func SummarizeLLMCompletion(content string, toolCalls []api.ToolCall) *LLMCompletionCapture {
+const maxRouteMetadataRunes = 128
+
+func boundedRouteMetadata(raw string) string {
+	clean := RedactCaptureText(strings.TrimSpace(raw))
+	if clean == "" {
+		return ""
+	}
+	return runeclamp.Clamp(clean, maxRouteMetadataRunes)
+}
+
+// SummarizeLLMCompletionForTools builds a debug snapshot and records bounded
+// tool-call argument diagnostics only when needed for diagnosis.
+func SummarizeLLMCompletionForTools(content string, toolCalls []api.ToolCall, toolMetas []LLMToolCapture, toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic) *LLMCompletionCapture {
 	if content == "" && len(toolCalls) == 0 {
 		return nil
 	}
@@ -303,6 +324,7 @@ func SummarizeLLMCompletion(content string, toolCalls []api.ToolCall) *LLMComple
 		// Truncation can hide part of a secret from the redactor.
 		ContentPreview: TruncateDebugContent(RedactCaptureText(content), 2048),
 	}
+	requiredByTool := requiredFieldsByTool(toolMetas)
 	visibleBytes := len(content)
 	for _, tc := range toolCalls {
 		name := strings.TrimSpace(tc.Name)
@@ -316,13 +338,100 @@ func SummarizeLLMCompletion(content string, toolCalls []api.ToolCall) *LLMComple
 		if name == "" && argsBytes == 0 {
 			continue
 		}
-		summary.ToolCalls = append(summary.ToolCalls, LLMCompletionToolCall{
+		captured := LLMCompletionToolCall{
 			Name:      name,
 			ArgsBytes: argsBytes,
-		})
+		}
+		var diag toolcontract.ToolCallArgsDiagnostic
+		var hasDiag bool
+		if len(toolArgsDiags) > 0 && tc.ID != "" {
+			diag, hasDiag = toolArgsDiags[tc.ID]
+		}
+		applyToolCallDiagnostic(&captured, tc, requiredByTool[name], diag, hasDiag)
+		summary.ToolCalls = append(summary.ToolCalls, captured)
 	}
 	summary.EstimatedVisibleTokens = tokenest.FromUnitCount(visibleBytes, tokenest.DefaultDivisor)
 	return summary
+}
+
+func requiredFieldsByTool(toolMetas []LLMToolCapture) map[string][]string {
+	if len(toolMetas) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(toolMetas))
+	for _, meta := range toolMetas {
+		name := strings.TrimSpace(meta.Name)
+		if name == "" || len(meta.ArgsSchema) == 0 {
+			continue
+		}
+		rawReq, ok := meta.ArgsSchema["required"]
+		if !ok {
+			continue
+		}
+		var fields []string
+		switch req := rawReq.(type) {
+		case []string:
+			for _, f := range req {
+				if f = strings.TrimSpace(f); f != "" {
+					fields = append(fields, f)
+				}
+			}
+		case []any:
+			for _, item := range req {
+				if f, ok := item.(string); ok {
+					if f = strings.TrimSpace(f); f != "" {
+						fields = append(fields, f)
+					}
+				}
+			}
+		}
+		if len(fields) > 0 {
+			out[name] = fields
+		}
+	}
+	return out
+}
+
+func applyToolCallDiagnostic(out *LLMCompletionToolCall, tc api.ToolCall, required []string, diag toolcontract.ToolCallArgsDiagnostic, hasDiag bool) {
+	if out == nil {
+		return
+	}
+	missingRequired := false
+	if len(required) > 0 {
+		for _, field := range required {
+			if tc.Args == nil {
+				missingRequired = true
+				break
+			}
+			if _, ok := tc.Args[field]; !ok {
+				missingRequired = true
+				break
+			}
+		}
+	}
+	unusualParse := hasDiag && diag.ParseOutcome != "" && diag.ParseOutcome != "object"
+	if unusualParse && diag.ParseOutcome == "empty_object" && len(required) == 0 && !tc.ArgsMalformed && !tc.ArgsTruncated {
+		unusualParse = false
+	}
+	if !tc.ArgsMalformed && !tc.ArgsTruncated && !unusualParse && !missingRequired {
+		return
+	}
+	if hasDiag {
+		rawBytes := diag.RawBytes
+		out.RawArgsBytes = &rawBytes
+		out.ArgsParseOutcome = diag.ParseOutcome
+	} else if tc.ArgsTruncated {
+		if n := tc.TruncatedArgsBytes(); n > 0 {
+			out.RawArgsBytes = &n
+		}
+		out.ArgsParseOutcome = "truncated"
+	} else if tc.ArgsMalformed {
+		out.ArgsParseOutcome = "malformed"
+	}
+	if len(required) > 0 {
+		present := !missingRequired
+		out.RequiredFieldsPresent = &present
+	}
 }
 
 func hiddenTokenEstimate(completionTokens, estimatedVisible int) int {

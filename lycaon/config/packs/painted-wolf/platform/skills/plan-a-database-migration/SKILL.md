@@ -15,7 +15,7 @@ Use this workflow to write schema changes that cannot strand a deploy or eat dat
 4. Write lock-safe DDL for live databases. On Postgres, set a short `lock_timeout` so a blocked `ALTER` fails fast instead of queueing every query behind it, and build indexes with `CREATE INDEX CONCURRENTLY` (noting it cannot run inside a transaction). Know which changes rewrite the table and say so in the plan.
 5. Never edit a migration that has been applied anywhere. Checksum mismatches mean history was rewritten under a tool that remembers; the fix is a new migration, and repair commands run only with the user's explicit sign-off.
 6. Treat down migrations as untested code and data loss as unrecoverable — roll forward as the recovery path. Destructive resets and clean commands that drop whole schemas are never part of a routine migration.
-7. Rehearse against a throwaway database first — a disposable instance (see run-a-throwaway-service) with production-shaped schema and sample data, whose password comes from `secret_generate` (chat scope) and is revoked afterward — and capture the migration output as the evidence. Only then hand the real run to the user with the plan, the locks it takes, and its blast radius stated.
+7. Rehearse against a throwaway database first — a disposable instance (see run-a-throwaway-service) with production-shaped schema and sample data, whose password comes from `secret_generate` (chat scope{% if can_name_secret_variable %}, setting `variable`{% endif %}) and is revoked afterward — and capture the migration output as the evidence. Only then hand the real run to the user with the plan, the locks it takes, and its blast radius stated.
 
 ## Boundaries
 

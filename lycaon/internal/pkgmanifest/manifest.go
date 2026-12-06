@@ -25,8 +25,11 @@ const FormatVersion = 2
 // DefaultPath is where the package installs the manifest.
 const DefaultPath = "/opt/painted-wolf-code/manifest.json"
 
-// maxManifestBytes bounds a read of a root-owned file that is normally a few KiB.
-const maxManifestBytes = 4 << 20
+// MaxManifestBytes bounds a read of the root-owned package manifest. The sealed
+// payload inventory includes the bundled Portable Python stdlib/site-packages
+// image (~6 MiB pretty-printed), so 16 MiB provides headroom while preserving a
+// strict upper bound across producer and installer contracts.
+const MaxManifestBytes = 16 << 20
 
 // Manifest records what the package installed.
 type Manifest struct {
@@ -87,12 +90,12 @@ func Read(reader io.Reader) (*Manifest, error) {
 	if reader == nil {
 		return nil, errors.New("native manifest: missing reader")
 	}
-	raw, err := io.ReadAll(io.LimitReader(reader, maxManifestBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(reader, MaxManifestBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("native manifest: read: %w", err)
 	}
-	if len(raw) > maxManifestBytes {
-		return nil, fmt.Errorf("native manifest: document exceeds %d bytes", maxManifestBytes)
+	if len(raw) > MaxManifestBytes {
+		return nil, fmt.Errorf("native manifest: document exceeds %d bytes", MaxManifestBytes)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()

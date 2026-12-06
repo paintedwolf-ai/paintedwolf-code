@@ -2,10 +2,9 @@ package tools
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
-
-	"strings"
 )
 
 func SocketArgPath(tc ToolContext, raw string) string {
@@ -14,6 +13,38 @@ func SocketArgPath(tc ToolContext, raw string) string {
 		return abs
 	}
 	return raw
+}
+
+// ApprovalFolderVariablePath resolves a path field that explicitly accepts a
+// leading $name or $name/sub folder variable: the four cwd fields (command,
+// python, verify, terminal_open) and the python tool's script field. Generic
+// structured paths and literal filenames must call ApprovalFilePath instead.
+func ApprovalFolderVariablePath(tc ToolContext, path string) (string, error) {
+	if expanded, matched, err := projectroot.ExpandVariableAddress(tc.Source.Roots, path); matched {
+		if err != nil {
+			return "", err
+		}
+		path = expanded
+	}
+	return ApprovalFilePath(tc, path)
+}
+
+// CallerRootDir returns the caller's resolved directory for one attached or
+// draft root (including a worker's isolated branch directory), sharing the
+// exact same per-caller resolution as ApprovalFilePath and cwd.
+func CallerRootDir(tc ToolContext, root projectroot.RootRef) (string, error) {
+	if root.Outside || strings.TrimSpace(root.Path) == "" {
+		return "", projectroot.ErrUnknownRootLabel
+	}
+	target := root.Path
+	if root.Label != "" {
+		target = "@" + root.Label
+	}
+	abs, err := ApprovalFilePath(tc, target)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(abs), nil
 }
 
 func ApprovalFilePath(tc ToolContext, path string) (string, error) {

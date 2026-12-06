@@ -17,5 +17,5 @@ instead: Preserve earlier results and retry the output read
 x-paintedwolf-scenarios:
   - id: unavailable
     vars:
-      path: '@output/program.stdout'
+      path: '$output/program.stdout'
       tool: read

@@ -26,4 +26,4 @@ x-paintedwolf-scenarios:
       maximum: 1024
       command_exit_recorded: true
       command_exit_status: 0
-      saved_output_paths: ["@output/program.stderr"]
+      saved_output_paths: ["$output/program.stderr"]

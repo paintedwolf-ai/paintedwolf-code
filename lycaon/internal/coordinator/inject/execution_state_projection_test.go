@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -480,5 +481,51 @@ func TestRejectedProgramKeepsReceiptInvocationFact(t *testing.T) {
 		if row.Invoked != invoked || row.Status != string(api.InvocationStatusRejected) || row.Code != "COMMAND_OPTION_UNSUPPORTED" {
 			t.Fatalf("execution reminder changed the invocation fact: %+v", row)
 		}
+	}
+}
+
+func TestPythonRetryWithDifferentPurposeClearsEarlierFailure(t *testing.T) {
+	argsA := map[string]any{"code": "print(1)", "purpose": "First attempt"}
+	argsB := map[string]any{"code": "print(1)", "purpose": "Retry with reworded purpose"}
+	digestA, err := invocation.ToolArgsDigest("python", argsA)
+	if err != nil {
+		t.Fatalf("ToolArgsDigest(A): %v", err)
+	}
+	digestB, err := invocation.ToolArgsDigest("python", argsB)
+	if err != nil {
+		t.Fatalf("ToolArgsDigest(B): %v", err)
+	}
+	if digestA != digestB {
+		t.Fatalf("python digests diverged on purpose: %s != %s", digestA, digestB)
+	}
+
+	failed := receiptMessage(receiptSpec{
+		batch:  "b1",
+		call:   "py-fail",
+		tool:   "python",
+		digest: digestA,
+		status: api.InvocationStatusRejected,
+		code:   "PROGRESS_MISSING",
+		args:   argsA,
+	})
+	before := projectExecutionState([]api.Message{failed}, "")
+	if !sameCalls(before.Operations, "py-fail") {
+		t.Fatalf("expected live failure reminder before retry, got %+v", before)
+	}
+
+	succeeded := receiptMessage(receiptSpec{
+		batch:  "b2",
+		call:   "py-retry",
+		tool:   "python",
+		digest: digestB,
+		status: api.InvocationStatusCompleted,
+		args:   argsB,
+	})
+	after := projectExecutionState([]api.Message{failed, succeeded}, "")
+	if len(after.Operations) != 0 || after.Recovery {
+		t.Fatalf("expected successful retry under different purpose to clear earlier failure, got %+v", after)
+	}
+	if state, ok := retiredState(after, "py-fail"); !ok || state != reminderResolved {
+		t.Fatalf("expected py-fail retired as resolved, got (%v, %v)", state, ok)
 	}
 }

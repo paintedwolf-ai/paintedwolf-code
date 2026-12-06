@@ -45,9 +45,9 @@ func TaskSummaryForDistribution(normalizedName string) string {
 	case "markdown-it-py":
 		return "parse CommonMark Markdown with token line maps"
 	case "requests":
-		return "make host-mediated synchronous HTTPS requests"
+		return "send synchronous HTTP requests through the host under the native curl rules"
 	case "pypdf":
-		return "extract text, inspect metadata and merge PDFs"
+		return "extract text, inspect metadata, merge PDFs and verify written PDFs"
 	case "json5":
 		return "parse JSON5 configs with comments and trailing commas"
 	case "tzdata":
@@ -65,7 +65,9 @@ func TaskSummaryForDistribution(normalizedName string) string {
 	case "python-pptx":
 		return "read and write a slide deck (.pptx)"
 	case "fpdf2":
-		return "lay out a PDF report with Unicode text"
+		return "lay out simple PDF reports with Unicode text"
+	case "reportlab":
+		return "author coordinate PDFs (Canvas) and flowing multi-page reports (Platypus) with Unicode fonts"
 	case "pygments":
 		return "tokenize source code across languages"
 	case "charset-normalizer":
@@ -142,8 +144,29 @@ func OnDemandExamples() []CapabilityExample {
 			ID:           "fpdf2",
 			Title:        "Lay out a Unicode PDF report with bundled DejaVuSans font",
 			Distribution: "fpdf2",
-			TaskPhrases:  []string{"lay out a PDF report", "generate PDF", "fpdf2", "fpdf"},
+			TaskPhrases:  []string{"lay out a PDF report", "make a PDF report", "make a report in PDF", "generate PDF", "fpdf2", "fpdf"},
 			Snippet:      "from fpdf import FPDF\npdf = FPDF()\npdf.add_font('DejaVu', '', '/packages/fonts/DejaVuSans.ttf')\npdf.add_font('DejaVu', 'B', '/packages/fonts/DejaVuSans-Bold.ttf')\npdf.add_page()\npdf.set_font('DejaVu', 'B', 14)\npdf.cell(0, 10, 'Quarterly Report — Zurich & Tokyo', new_x='LMARGIN', new_y='NEXT')\npdf.output('report.pdf')",
+		},
+		{
+			ID:           "pypdf-inspect-pdf",
+			Title:        "Inspect PDF page count, text and link URIs read-only with pypdf",
+			Distribution: "pypdf",
+			TaskPhrases:  []string{"inspect PDF links", "verify PDF report", "extract PDF text", "check PDF pages", "pypdf"},
+			Snippet:      "from pypdf import PdfReader\nreader = PdfReader('report.pdf')\npage_count = len(reader.pages)\ntexts = [p.extract_text() or '' for p in reader.pages]\nlinks = []\nfor idx, p in enumerate(reader.pages, 1):\n    for ref in p.get('/Annots') or []:\n        obj = ref.get_object()\n        act = obj.get('/A')\n        uri = act.get_object().get('/URI') if act is not None else None\n        if obj.get('/Subtype') == '/Link' and uri:\n            links.append((idx, str(uri)))",
+		},
+		{
+			ID:           "pypdf-merge-pdf",
+			Title:        "Merge PDF files in order with pypdf",
+			Distribution: "pypdf",
+			TaskPhrases:  []string{"merge PDF", "combine PDFs", "rearrange PDF pages", "pypdf"},
+			Snippet:      "from pypdf import PdfWriter\nwriter = PdfWriter()\nfor src in ('part1.pdf', 'part2.pdf'):\n    writer.append(src)\nwith open('merged.pdf', 'wb') as out:\n    writer.write(out)",
+		},
+		{
+			ID:           "reportlab",
+			Title:        "Author a flowing Unicode PDF report with ReportLab Platypus (Canvas for coordinates)",
+			Distribution: "reportlab",
+			TaskPhrases:  []string{"reportlab", "platypus", "reportlab canvas", "flowing PDF report", "repeatRows", "generate PDF", "lay out a PDF report"},
+			Snippet:      "from xml.sax.saxutils import escape\nfrom reportlab.lib import colors\nfrom reportlab.lib.pagesizes import letter\nfrom reportlab.lib.styles import ParagraphStyle\nfrom reportlab.pdfbase import pdfmetrics\nfrom reportlab.pdfbase.ttfonts import TTFont\nfrom reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Table, TableStyle\n\npdfmetrics.registerFont(TTFont('DejaVu', '/packages/fonts/DejaVuSans.ttf'))\nstyle = ParagraphStyle('Body', fontName='DejaVu', fontSize=10, leading=13)\ndoc = SimpleDocTemplate('report.pdf', pagesize=letter)\nrows = [['Region', 'Notes'], [Paragraph(escape('Zurich & Tokyo — Q4 <final>'), style), '14.2%']]\ntbl = Table(rows, colWidths=[340, 120], repeatRows=1)\ntbl.setStyle(TableStyle([('FONTNAME', (0, 0), (-1, -1), 'DejaVu'), ('GRID', (0, 0), (-1, -1), 0.5, colors.grey)]))\ndoc.build([Paragraph(escape('Quarterly Summary — Zurich & Tokyo'), style), Image('chart.png', width=180, height=90), tbl])\n# Use reportlab.pdfgen.canvas.Canvas for fixed-coordinate drawing and pypdf.PdfReader to verify written pages.",
 		},
 		{
 			ID:           "pygments",
@@ -180,6 +203,8 @@ func OnDemandExamples() []CapabilityExample {
 	}
 	return append(base, py12OnDemandExamples()...)
 }
+
+const managedRequestExample = "The environment holds the reference. Pass it to requests:\n```python\nimport os, requests\nrequests.get(url, auth=(\"admin\", os.environ[\"NAME\"]))\n```\n"
 
 // RenderPackageExamples renders concise on-demand usage examples filtered to
 // capabilities actually installed in manifest. When query is non-empty, only
@@ -233,5 +258,34 @@ func exampleMatchesQuery(ex CapabilityExample, q string) bool {
 			return true
 		}
 	}
+	queryTokens := strings.Fields(q)
+	if len(queryTokens) < 2 {
+		return false
+	}
+	if tokensMatchWholeText(queryTokens, ex.Title) {
+		return true
+	}
+	for _, phrase := range ex.TaskPhrases {
+		if tokensMatchWholeText(queryTokens, phrase) {
+			return true
+		}
+	}
 	return false
+}
+
+func tokensMatchWholeText(queryTokens []string, candidate string) bool {
+	fields := strings.Fields(strings.ToLower(candidate))
+	tokenSet := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		tokenSet[field] = struct{}{}
+		if trimmed := strings.Trim(field, ".,;:!?()[]{}\"'"); trimmed != field {
+			tokenSet[trimmed] = struct{}{}
+		}
+	}
+	for _, qt := range queryTokens {
+		if _, ok := tokenSet[qt]; !ok {
+			return false
+		}
+	}
+	return true
 }

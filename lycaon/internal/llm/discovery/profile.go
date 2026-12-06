@@ -25,6 +25,9 @@ type Profile struct {
 	ListPath string
 	// Query is the raw query string without a leading ?.
 	Query string
+	// AuthProbePath is an optional authenticated GET path appended to base_url
+	// during explicit connectivity tests (e.g. "/key" for OpenRouter).
+	AuthProbePath string
 	// ResponseShape selects the list JSON parser.
 	ResponseShape ResponseShape
 	// IncludeWireTypes keeps rows whose wire "type" field matches (case-insensitive).
@@ -144,6 +147,7 @@ func OpenRouterProfile() Profile {
 	return Profile{
 		ListPath:              "/models",
 		Query:                 "output_modalities=text",
+		AuthProbePath:         "/key",
 		ResponseShape:         DiscoveryShapeOpenRouter,
 		RequireOutputModality: "text",
 		PricingScale:          DiscoveryPricingPerToken,

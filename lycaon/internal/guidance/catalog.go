@@ -42,7 +42,7 @@ func RenderCommandOutputOmitted(ctx context.Context, reach toolreach.Request, om
 		"total_bytes":        totalBytes,
 		"omitted_size":       omittedSize,
 		"output_path":        outputPath,
-		"quoted_output_path": toolreach.QuoteProgram([]string{outputPath}),
+		"quoted_output_path": toolreach.QuotePath(outputPath, nil),
 		"next_line":          nextLine,
 		"end_line":           endLine,
 	}

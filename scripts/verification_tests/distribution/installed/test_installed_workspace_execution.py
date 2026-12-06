@@ -76,13 +76,41 @@ class InstalledWorkspaceTests(unittest.TestCase):
             self.assertTrue(result['saved_file']['expected_content'])
             self.assertTrue(result['normal_optional_setup_skip'])
             self.assertEqual(ui.click.call_args_list[0].args, ('Skip',))
-            ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Open a folder…')
+            ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Settings')
             self.assertEqual(ui.fill.call_args_list[0].args, (2, 'Contents of ' + path.name, workspace.EDITOR_TEXT))
             self.assertEqual(ui.fill.call_args_list[1].args, (2, 'Find', 'qualification needle'))
             self.assertIn('applied-edit-review-interaction', result['remaining_requirements'])
             cli.assert_called_once_with({}, 'pw', ['open', str(path.parent)], timeout=30)
             self.assertEqual([call.args[0] for call in ui.click.call_args_list[:3]], ['Skip', 'Files', path.name])
             self.assertEqual(streams['project-open-stdout'], b'opened')
+
+    def test_first_run_onboarding_gate_dismissed_via_normal_atspi_buttons(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'fixture.txt'
+            path.write_text(workspace.BEFORE)
+            ui = MagicMock()
+            ui.__enter__.return_value = ui
+            ui.api.ROLE_TEXT, ui.api.ROLE_ENTRY = 1, 2
+            clicked = []
+
+            def click(label):
+                if label in {'Skip', 'Continue without configuring a model'}:
+                    raise workspace.CaseUnavailable('not shown')
+                clicked.append(label)
+
+            ui.click.side_effect = click
+            keyboard = Mock(side_effect=lambda *args: (path.write_text(workspace.EDITOR_TEXT), {'focused_entry': True})[1])
+            with patch.object(workspace, 'DesktopUI', return_value=ui), \
+                    patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(workspace, 'fixed_editor_keyboard', keyboard), \
+                    patch.object(workspace, 'run', return_value={'exit_code': 0, 'timed_out': False,
+                        'output_limit': False, 'stdout': b'opened', 'stderr': b''}):
+                result, _ = workspace.edit_and_find(SimpleNamespace(binding={}), path)
+            self.assertTrue(result['normal_optional_setup_skip'])
+            self.assertEqual(result['normal_onboarding_actions'],
+                             ['Continue without a local model', 'Continue', 'Get started'])
+            self.assertEqual(clicked[:5], ['Continue without a local model', 'Continue', 'Get started', 'Files', path.name])
+            ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Settings')
 
     def test_saved_bytes_remain_observed_when_later_search_is_unavailable(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -229,3 +257,36 @@ class InstalledWorkspaceTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in ui.click.call_args_list], ['Skip'])
             self.assertLessEqual(len(refusal.exception.streams['project-open-stdout']), 512 << 10)
             self.assertEqual(refusal.exception.observations['project_open']['exit_code'], code)
+
+    def test_post_onboarding_shell_accepts_settings_without_open_a_folder(self):
+        ui = MagicMock()
+        ui.__enter__.return_value = ui
+        ui.api.ROLE_PUSH_BUTTON = 11
+
+        def click_gate(label: str):
+            if label in {'Continue', 'Get started', 'Files', 'qualification-雪.txt', 'Find in file'}:
+                return None
+            raise workspace.CaseUnavailable(f'missing:{label}')
+
+        def find_shell(role: int, label: str):
+            if label == 'Settings':
+                return MagicMock()
+            raise workspace.CaseUnavailable(f'missing:{label}')
+
+        ui.click.side_effect = click_gate
+        ui.find.side_effect = find_shell
+        with patch.object(workspace, 'DesktopUI', return_value=ui), \
+                patch.object(workspace, 'interactive_window', return_value={}), \
+                patch.object(workspace, 'run', return_value={'exit_code': 0, 'timed_out': False,
+                    'output_limit': False, 'stdout': b'', 'stderr': b''}), \
+                patch.object(workspace, 'fixed_editor_keyboard', return_value={'normal_keyboard_replace_and_save': True}), \
+                patch.object(workspace, 'observed_file', return_value={'expected_content': True, 'bytes': 57}):
+            obs, _ = workspace.edit_and_find(SimpleNamespace(binding={}), Path('/owned/qualification-雪.txt'))
+        self.assertEqual(obs['normal_onboarding_actions'], ['Continue', 'Get started'])
+        self.assertEqual(obs['normal_post_onboarding_shell'], 'Settings')
+
+        ui_empty = MagicMock()
+        ui_empty.api.ROLE_PUSH_BUTTON = 11
+        ui_empty.find.side_effect = workspace.CaseUnavailable('no-shell')
+        with self.assertRaises(workspace.CaseUnavailable):
+            workspace.wait_for_post_onboarding_shell(ui_empty)

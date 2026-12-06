@@ -21,6 +21,7 @@ import { loadWorkerTranscriptPage, watchWorkerTranscriptLoadMore } from "../../c
 import type { TranscriptPageEdge } from "../../chat/transcript/layout/transcript-window.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { scrollportMotionContaining } from "../../platform/scrolling/scrollport-motion.ts";
+import { DEN_SCROLLPORT_VIEWPORT_CLASS } from "../../platform/scrolling/scrollport-frame-dom.ts";
 import { scheduleScrollportFrame } from "../../platform/scrolling/scrollport-frame.ts";
 import { observeSharedContentBox } from "../../layout/shared-resize-observer.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -92,7 +93,9 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
   const showsLiveEnd = () => !resident()?.hasTailGap;
   const [requestPagingCheck, setRequestPagingCheck] = createSignal<() => void>();
   createEffect(() => ({ body: activityBody(), pane: paneRoot() }), ({ body, pane }) => {
-    const viewport = pane ? scrollportMotionContaining(pane)?.viewport : undefined;
+    const viewport = pane
+      ? (scrollportMotionContaining(pane)?.viewport ?? pane.closest<HTMLElement>(`.${DEN_SCROLLPORT_VIEWPORT_CLASS}`) ?? undefined)
+      : undefined;
     if (!body || !pane || !viewport) return;
     const watcher = watchWorkerTranscriptLoadMore({
       viewport,

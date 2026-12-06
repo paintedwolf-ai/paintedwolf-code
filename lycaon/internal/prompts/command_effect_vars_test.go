@@ -2,6 +2,7 @@ package prompts_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -348,5 +349,99 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 	if !strings.Contains(multiGitCmd, "in Git folders") {
 		t.Fatalf("multi-root Git command-surface.md missing multi-root qualification:\n%s", multiGitCmd)
+	}
+}
+
+func TestPythonManagedSecretReaderMatrix(t *testing.T) {
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
+	for _, profileID := range []string{prompts.CoordinatorProfileID, "worker"} {
+		for _, offered := range []bool{false, true} {
+			for _, resolver := range []bool{false, true} {
+				for _, network := range []bool{false, true} {
+					for _, secretField := range []bool{false, true} {
+						t.Run(fmt.Sprintf("%s/offered=%t/resolver=%t/network=%t/secret_field=%t", profileID, offered, resolver, network, secretField), func(t *testing.T) {
+							names := []string{"recall", "ask_user"}
+							responseTypes := []any{"text"}
+							if secretField {
+								responseTypes = append(responseTypes, "secret")
+							}
+							schemas := map[string]map[string]any{"ask_user": {"type": "object", "properties": map[string]any{
+								"response_type": map[string]any{"type": "string", "enum": responseTypes},
+								"secret":        map[string]any{"type": "object"},
+							}}}
+							if offered {
+								names = append(names, "python")
+							}
+							effects := effectSet(t, toolcontract.CommandMutation, toolcontract.CommandReadOnly)
+							if network {
+								effects |= effectSet(t, toolcontract.CommandNetworkEgress)
+							}
+							profile := sandbox.ToolProfile{ID: profileID, Tools: toolSetMap(names), CommandEffects: effects}
+							host := prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, PythonSession: toolcontract.PythonSession{HasProject: true}, PythonServices: toolcontract.PythonServices{Runtime: true, Resolver: resolver}, RootCount: 1}
+							reader, err := prompts.NewReader(host, prompts.TurnProjection{
+								ProfileID: profileID, Offered: names, ProjectedSchemas: schemas, Plan: toolsurface.Compile(names, nil),
+							})
+							testutil.FailErr(t, "create reader", err)
+							facts := reader.Facts()
+							want := offered && resolver && network
+							if facts["python_resolves_secrets"] != want {
+								t.Fatal("reader capability differs from request authority")
+							}
+							unit, err := engine.Render(t.Context(), "units/python-managed-requests", facts)
+							testutil.FailErr(t, "render managed-secret unit", err)
+							if strings.Contains(unit, `os.environ["NAME"]`) != want {
+								t.Fatal("managed-secret sentence differs from request authority")
+							}
+							if strings.Contains(unit, "Never write a credential into code") != want ||
+								strings.Contains(unit, "response_type: secret") != (want && secretField) ||
+								strings.Contains(unit, "report that it is missing") != (want && !secretField) {
+								t.Fatal("credential guidance does not match the accepted secret field")
+							}
+							t.Logf("rendered unit (%d bytes): %s", len(unit), unit)
+						})
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestPythonSecretCapabilityRequiresEachAuthority(t *testing.T) {
+	for _, missing := range []string{"none", "offer", "runtime", "resolver", "project", "ask", "mutation", "network", "read-scope", "read-only", "worker-without-branch", "write-worker"} {
+		t.Run(missing, func(t *testing.T) {
+			names := []string{"recall"}
+			if missing != "offer" {
+				names = append(names, "python")
+			}
+			classes := []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly}
+			if missing != "mutation" {
+				classes = append(classes, toolcontract.CommandMutation)
+			}
+			if missing != "network" {
+				classes = append(classes, toolcontract.CommandNetworkEgress)
+			}
+			source := toolcontract.PythonSource{
+				ReadOnly: missing == "read-scope" || missing == "read-only",
+				Worker:   missing == "read-scope" || missing == "worker-without-branch" || missing == "write-worker",
+				OnBranch: missing == "read-scope" || missing == "write-worker",
+			}
+			profile := sandbox.ToolProfile{ID: "implement", Tools: toolSetMap(names), CommandEffects: effectSet(t, classes...)}
+			host := prompts.HostFacts{
+				PythonSession:  toolcontract.PythonSession{HasProject: missing != "project", AskMode: missing == "ask", Source: source},
+				PythonServices: toolcontract.PythonServices{Runtime: missing != "runtime", Resolver: missing != "resolver"},
+				Profiles:       []sandbox.ToolProfile{profile},
+			}
+			if missing == "ask" {
+				host.SessionMode = "ask"
+			}
+			reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: "implement", Offered: names, Plan: toolsurface.Compile(names, nil)})
+			testutil.FailErr(t, "create reader", err)
+			want := missing == "none" || missing == "write-worker"
+			unit, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}).Render(t.Context(), "units/python-managed-requests", reader.Facts())
+			testutil.FailErr(t, "render Python request guidance", err)
+			if strings.Contains(unit, `os.environ["NAME"]`) != want || reader.Facts()["python_resolves_secrets"] != want {
+				t.Fatal("Python request capability differs from the available authority")
+			}
+		})
 	}
 }

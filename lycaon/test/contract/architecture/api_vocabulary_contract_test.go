@@ -71,6 +71,10 @@ func TestCreateSessionRequiresPostureField(t *testing.T) {
 	if sessions := listProjectSessions(t, baseURL, proj.ID); len(sessions) != 1 || sessions[0].ID != sess.ID {
 		t.Fatalf("sessions after admission = %+v, want only %s", sessions, sess.ID)
 	}
+	prepared := contractfixture.WaitSessionPrepared(t, baseURL, sess)
+	if prepared.Status != wire.SessionStatusIdle {
+		t.Fatalf("session %s prepared with status %q, want %q", sess.ID, prepared.Status, wire.SessionStatusIdle)
+	}
 }
 
 func listProjectSessions(t *testing.T, baseURL, projectID string) []wire.SessionSummary {

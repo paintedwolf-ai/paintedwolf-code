@@ -167,9 +167,15 @@ func (r *registryCatalog) listMetaForEntry(
 	if q := r.providerUsageQuota(ctx, entry); q != nil {
 		meta.UsageQuota = q
 	}
-	if observation, ok := snapshot.observations[entry.ID]; ok && !observation.AcceptedAt.IsZero() {
-		verified := observation.AcceptedAt
-		meta.CredentialVerifiedAt = &verified
+	if observation, ok := snapshot.observations[entry.ID]; ok {
+		if !observation.AcceptedAt.IsZero() {
+			verified := observation.AcceptedAt
+			meta.CredentialVerifiedAt = &verified
+		}
+		if observation.LastTest != nil {
+			cp := *observation.LastTest
+			meta.LastConnectionTest = &cp
+		}
 	}
 	return meta, merged.Models
 }

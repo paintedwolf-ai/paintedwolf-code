@@ -56,7 +56,7 @@ func TestCurlReferencesReachOnlyRequestPlacements(t *testing.T) {
 			testutil.FailErr(t, "prepare", err)
 			args := prepared.Review.Arguments()
 			// A partial token refuses as well as a complete one.
-			use := secretcap.ReferenceUseOutsideSlots(args, h.owners.SecretSlots())
+			_, use := secretcap.FirstReferencePathOutsideSlots(args, h.owners.SecretSlots())
 			outside := use.Complete || use.Malformed
 			inside := secretcap.ReferenceUseInSlots(args, h.owners.SecretSlots()).Complete
 			if c.sink && (outside || !inside) {

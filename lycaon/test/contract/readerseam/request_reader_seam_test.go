@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -104,6 +105,7 @@ func TestCoordinatorRequestReaderMatchesOracle(t *testing.T) {
 
 	state := hoststate.CoordinatorState{
 		ID:                    "seam/coordinator",
+		PythonHost:            hoststate.PythonHost{ProjectID: reloaded.ProjectID, Services: obs.PythonServices},
 		SessionMode:           reloaded.Mode,
 		Posture:               reloaded.Posture,
 		RootCount:             1,
@@ -203,7 +205,7 @@ func TestWorkerRequestReaderMatchesOracle(t *testing.T) {
 	}
 	child, err := h.Store.Sessions.Get(h.OwnerCtx(t, ctx), req.Debug.SessionID)
 	contractcheck.FailErr(t, "load worker session", err)
-	obs, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, child)
+	obs, err := h.Sessions.Manager.ReaderFacts.Observe(workercontext.WithJob(ctx, claimed.ID), child)
 	contractcheck.FailErr(t, "observe worker host facts", err)
 	host, err := readerfacts.Derive(obs)
 	contractcheck.FailErr(t, "derive worker host facts", err)
@@ -214,6 +216,7 @@ func TestWorkerRequestReaderMatchesOracle(t *testing.T) {
 	}
 	state := hoststate.WorkerState{
 		ID:                    "seam/worker",
+		PythonHost:            hoststate.PythonHost{ProjectID: child.ProjectID, Services: obs.PythonServices, Source: obs.PythonSource},
 		AgentID:               orchestration.ProfileImplementer,
 		ToolProfile:           req.Debug.ProfileID,
 		Posture:               child.Posture,

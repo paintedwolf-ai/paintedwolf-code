@@ -132,8 +132,8 @@ func buildOARAuthorityCells(
 ) ([]oarproducers.AuthCell, error) {
 	var out []oarproducers.AuthCell
 	seen := map[string]bool{}
-	addCell := func(c oarproducers.AuthCell) {
-		key := fmt.Sprintf("%s|%s|%s|%s|%s", c.Auth.Digest, c.Role, c.SurfaceID, c.Mode, c.Posture)
+	addCell := func(c oarproducers.AuthCell, extraKey string) {
+		key := fmt.Sprintf("%s|%s|%s|%s|%s|%s", c.Auth.Digest, c.Role, c.SurfaceID, c.Mode, c.Posture, extraKey)
 		if seen[key] {
 			return
 		}
@@ -169,31 +169,27 @@ func buildOARAuthorityCells(
 						OverlayID: st.PackOverlayID,
 						Auth:      auth,
 						Reach:     auth.Reach,
-					})
+					}, coordCellClassKey(st))
 					break
 				}
 			}
 		}
 	}
 
-	// Include posture and pack-overlay states. Reserve a stock Ask floor
-	// witness even if the ordinary sample fills before reaching the Ask seeds.
-	sawAskCommand := false
+	// Uncapped coordinator sweep: cover every reachable posture, mode,
+	// pack overlay, root count (0/1/2), approval posture, MCP attachment,
+	// temp state, web-search toggle, and command-external-hidden toggle,
+	// deduplicated by semantic class so every distinct axis value reaches OAR.
+	seenCoordClass := map[string]bool{}
 	for _, st := range coordStates {
-		if st.Excluded || st.RootCount != 1 {
+		if st.Excluded {
 			continue
 		}
-		askCommand := st.SessionMode == api.SessionModeAsk && st.PackOverlayID == "stock" &&
-			st.Loading == hoststate.LoadingFloorOnly && st.Plan.Immediate("command")
-		if len(out) >= 44 && (!askCommand || sawAskCommand) {
+		cls := coordOARSelectionKey(st)
+		if seenCoordClass[cls] {
 			continue
 		}
-		keep := askCommand ||
-			(st.WebSearch && !st.CommandExternalHidden && st.TempState == hoststate.TempScratchOnly && st.ApprovalPosture == gate.PostureBalanced) ||
-			st.PackOverlayID != "stock"
-		if !keep {
-			continue
-		}
+		seenCoordClass[cls] = true
 		auth, fErr := hoststate.FreezeTurnAuthority(ctx, st)
 		if fErr != nil {
 			return nil, fErr
@@ -209,24 +205,22 @@ func buildOARAuthorityCells(
 			OverlayID: st.PackOverlayID,
 			Auth:      auth,
 			Reach:     auth.Reach,
-		})
-		sawAskCommand = sawAskCommand || askCommand
-		if len(out) >= 44 && sawAskCommand {
-			break
-		}
+		}, coordCellClassKey(st))
 	}
 
-	// Include catalog-discovered worker states across distinct worker profiles and postures.
-	seenWorkerProf := map[string]int{}
+	// Uncapped worker sweep: preserve BranchView, RootCount (0/1/2),
+	// non-default environment/approval toggles, and Ask-parent upgrades
+	// across catalog-discovered worker profiles and postures.
+	seenWorkerClass := map[string]bool{}
 	for _, ws := range workerStates {
-		if ws.Excluded || ws.RootCount != 1 {
+		if ws.Excluded {
 			continue
 		}
-		pk := ws.ToolProfile + ":" + string(ws.Posture) + ":" + string(ws.Loading) + ":" + string(ws.ParentSessionMode)
-		if seenWorkerProf[pk] >= 1 {
+		wk := workerOARSelectionKey(ws)
+		if seenWorkerClass[wk] {
 			continue
 		}
-		seenWorkerProf[pk]++
+		seenWorkerClass[wk] = true
 		auth, fErr := hoststate.FreezeWorkerAuthority(ctx, ws)
 		if fErr != nil {
 			return nil, fErr
@@ -241,11 +235,49 @@ func buildOARAuthorityCells(
 			OverlayID: ws.Overlay.ID,
 			Auth:      auth,
 			Reach:     auth.Reach,
-		})
+		}, workerCellClassKey(ws))
 	}
 
 	out = append(out, buildOARBoundaryCells(s, out)...)
 	return out, nil
+}
+
+func coordCellClassKey(st hoststate.CoordinatorState) string {
+	return fmt.Sprintf("roots=%d|app=%s|mcp=%s|temp=%s|web=%t|extH=%t",
+		st.RootCount, st.ApprovalPosture, st.MCPState, st.TempState, st.WebSearch, st.CommandExternalHidden)
+}
+
+func coordOARSelectionKey(st hoststate.CoordinatorState) string {
+	isDefaultEnv := st.WebSearch && !st.CommandExternalHidden &&
+		st.TempState == hoststate.TempScratchOnly &&
+		st.ApprovalPosture == gate.PostureBalanced &&
+		st.MCPState == hoststate.MCPNone
+	if st.RootCount != 1 || !isDefaultEnv {
+		return fmt.Sprintf("axis:%s:%d:%s:%s:%s:%t:%t:%s",
+			st.SessionMode, st.RootCount, st.ApprovalPosture, st.MCPState, st.TempState,
+			st.WebSearch, st.CommandExternalHidden, st.Loading)
+	}
+	return fmt.Sprintf("base:%s:%s:%s:%s:%s",
+		st.PackOverlayID, st.TurnProfile.SurfaceID, st.SessionMode, st.Posture, st.Loading)
+}
+
+func workerCellClassKey(ws hoststate.WorkerState) string {
+	return fmt.Sprintf("roots=%d|bv=%s|app=%s|temp=%s|web=%t|extH=%t|up=%t",
+		ws.RootCount, ws.BranchView, ws.ApprovalPosture, ws.TempState, ws.WebSearch, ws.CommandExternalHidden, ws.ParentUpgradedAskToAgent)
+}
+
+func workerOARSelectionKey(ws hoststate.WorkerState) string {
+	isDefaultEnv := ws.WebSearch && !ws.CommandExternalHidden &&
+		ws.TempState == hoststate.TempNone &&
+		ws.ApprovalPosture == gate.PostureBalanced &&
+		!ws.ParentUpgradedAskToAgent
+	if !isDefaultEnv || ws.RootCount != 1 {
+		return fmt.Sprintf("axis:%s:%s:%d:%s:%s:%t:%t:%t",
+			ws.ToolProfile, ws.BranchView, ws.RootCount, ws.ApprovalPosture, ws.TempState,
+			ws.WebSearch, ws.CommandExternalHidden, ws.ParentUpgradedAskToAgent)
+	}
+	return fmt.Sprintf("base:%s:%s:%s:%s:%s:%s",
+		ws.Overlay.ID, ws.ToolProfile, ws.Posture, ws.Loading, ws.ParentSessionMode, ws.BranchView)
 }
 
 func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarproducers.AuthCell {

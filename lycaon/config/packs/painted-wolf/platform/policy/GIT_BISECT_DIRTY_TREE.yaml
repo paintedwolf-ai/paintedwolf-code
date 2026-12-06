@@ -3,7 +3,7 @@ id: GIT_BISECT_DIRTY_TREE
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.scratch_available]
 when: paintedwolf.rejection_code == "GIT_BISECT_DIRTY_TREE"
 effect: block
 x-paintedwolf-category: recoverable
@@ -12,11 +12,18 @@ message: Git bisect needs a clean working tree
 what: git bisect start needs a working tree without tracked changes.
 cause: 'Tracked changes are present{% if paintedwolf.path %}, starting with {{ paintedwolf.path }}{% endif %}.'
 why: Each bisect step checks out another commit, which would mix those changes into every test.
-fix: Run the bisect in a separate worktree, for example `git worktree add @scratch/bisect HEAD`, then `cd @scratch/bisect` and start the bisect there.
+fix: '{% if paintedwolf.scratch_available %}Run the bisect in a separate worktree, for example `git worktree add "$scratch/bisect" HEAD`, then `cd "$scratch/bisect"` and start the bisect there.{% else %}Run the bisect in a separate clean worktree and start the bisect there.{% endif %}'
 instead: Leave the current changes in place; commit or stash them only if that is part of the task.
 x-paintedwolf-scenarios:
-  - id: dirty
+  - id: dirty_with_scratch
     vars:
       tool: command
       profile: coordinator
       path: src/main.go
+      scratch_available: true
+  - id: dirty_without_scratch
+    vars:
+      tool: command
+      profile: coordinator
+      path: src/main.go
+      scratch_available: false
