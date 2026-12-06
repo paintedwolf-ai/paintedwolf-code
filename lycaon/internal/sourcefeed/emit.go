@@ -174,6 +174,9 @@ func emitProjectSignal(ctx context.Context, projectID, workspaceID string, resyn
 // signal so active workspace consumers refresh watch coverage even when a
 // root watcher could not be bound or background seeding hit watch limits.
 func PublishWorkspaceResync(ctx context.Context, projectID, workspaceID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return emitProjectSignal(ctx, projectID, workspaceID, true, false)
 }
 
