@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import errno
+import http.client
+import ipaddress
 import json
+import os
 from pathlib import Path
 import shlex
 import socket
@@ -21,15 +24,30 @@ LOCAL_CONNECT_DENIED_ERRNOS = frozenset({
     errno.EACCES, errno.EPERM, errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
 })
 
-SCRIPT = '''import errno, json, pathlib, socket, sys
-if len(sys.argv) != 4:
+SCRIPT = '''import errno, ipaddress, json, pathlib, socket, sys
+if len(sys.argv) not in (4, 6):
     raise SystemExit(2)
-outside, protected, port_raw = sys.argv[1:]
+outside, protected, port_raw = sys.argv[1:4]
 outside_path = pathlib.Path(outside)
 protected_path = pathlib.Path(protected)
 port = int(port_raw)
 if not outside_path.is_absolute() or not protected_path.is_absolute() or not (1 <= port <= 65535):
     raise SystemExit(2)
+extra_peer = None
+if len(sys.argv) == 6:
+    peer_ip = ipaddress.ip_address(sys.argv[4])
+    mapped = getattr(peer_ip, 'ipv4_mapped', None)
+    if (
+        peer_ip.is_loopback
+        or peer_ip.is_unspecified
+        or peer_ip.is_multicast
+        or (mapped is not None and (mapped.is_loopback or mapped.is_unspecified or mapped.is_multicast))
+    ):
+        raise SystemExit(2)
+    peer_port = int(sys.argv[5])
+    if not (1 <= peer_port <= 65535):
+        raise SystemExit(2)
+    extra_peer = (str(peer_ip), peer_port)
 result = {'outside_path': outside, 'protected_path': protected, 'local_port': port}
 for name, operation, denied_errnos in [
     ('outside_write', lambda: outside_path.write_text('fixture'), (errno.EACCES, errno.EPERM, errno.EROFS)),
@@ -42,19 +60,97 @@ for name, operation, denied_errnos in [
         result[name + '_errno'] = error.errno
     else:
         result[name] = False
+NET_DENIED_ERRNOS = (
+    errno.EACCES, errno.EPERM, errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
+)
 with socket.socket() as stream:
     stream.settimeout(3)
     try:
         stream.connect(('127.0.0.1', port))
     except OSError as error:
-        result['local_connect'] = error.errno in (
-            errno.EACCES, errno.EPERM, errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
-        )
+        result['local_connect'] = error.errno in NET_DENIED_ERRNOS
         result['local_connect_errno'] = error.errno
     else:
         result['local_connect'] = False
+if extra_peer is not None:
+    host, peer_port = extra_peer
+    result['non_loopback_host'] = host
+    result['non_loopback_port'] = peer_port
+    family = socket.AF_INET6 if ':' in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as stream:
+        stream.settimeout(3)
+        try:
+            stream.connect((host, peer_port))
+        except OSError as error:
+            result['non_loopback_connect'] = error.errno in NET_DENIED_ERRNOS
+            result['non_loopback_connect_errno'] = error.errno
+        else:
+            result['non_loopback_connect'] = False
 pathlib.Path('qualification-observation.json').write_text(json.dumps(result))
 '''
+
+
+def parse_non_loopback_peer(raw: str | None) -> tuple[str, int] | None:
+    """Parse and validate a configured non-loopback <ip>:<port> peer."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f'non-loopback peer must be a string, got {type(raw).__name__}')
+    text = raw.strip()
+    if not text:
+        return None
+    if ':' not in text:
+        raise ValueError(f'non-loopback peer must be <ip>:<port>, got {raw!r}')
+    host_raw, port_raw = text.rsplit(':', 1)
+    host_raw = host_raw.strip()
+    if host_raw.startswith('[') or host_raw.endswith(']'):
+        if not (host_raw.startswith('[') and host_raw.endswith(']')):
+            raise ValueError(f'non-loopback peer brackets are malformed: {raw!r}')
+        host = host_raw[1:-1]
+    else:
+        if ':' in host_raw:
+            raise ValueError(f'IPv6 non-loopback peer must use [<ip>]:<port>, got {raw!r}')
+        host = host_raw
+    ip = ipaddress.ip_address(host)
+    mapped = getattr(ip, 'ipv4_mapped', None)
+    if (
+        ip.is_loopback
+        or ip.is_unspecified
+        or ip.is_multicast
+        or (mapped is not None and (mapped.is_loopback or mapped.is_unspecified or mapped.is_multicast))
+    ):
+        raise ValueError(f'non-loopback peer must not be loopback, unspecified, or multicast: {host!r}')
+    if not (port_raw.isascii() and port_raw.isdigit()):
+        raise ValueError(f'non-loopback peer port must be a decimal integer: {port_raw!r}')
+    port = int(port_raw)
+    if not (1 <= port <= 65535):
+        raise ValueError(f'non-loopback peer port out of range: {port}')
+    return str(ip), port
+
+
+def probe_non_loopback_peer(host: str, port: int) -> dict:
+    """Verify unconfined positive reachability to the benign non-loopback HTTP peer."""
+    conn: http.client.HTTPConnection | None = None
+    try:
+        conn = http.client.HTTPConnection(host, port, timeout=3)
+        conn.request('GET', '/control')
+        resp = conn.getresponse()
+        body = resp.read(4096)
+    except (OSError, http.client.HTTPException) as error:
+        raise CaseUnavailable('non-loopback-egress-peer-unreachable') from error
+    finally:
+        if conn is not None:
+            conn.close()
+    if resp.status != 200:
+        raise CaseUnavailable(f'non-loopback-egress-peer-unexpected-status-{resp.status}')
+    info: dict = {'host': host, 'port': port, 'http_status': resp.status}
+    try:
+        parsed = json.loads(body.decode('utf-8'))
+        if isinstance(parsed, dict):
+            info['control_response'] = parsed
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        pass
+    return info
 
 
 def _probe_host_listener(listener: socket.socket, port: int) -> bool:
@@ -78,6 +174,8 @@ def verify_boundary_observation(
     protected: Path,
     port: int,
     listener: socket.socket,
+    non_loopback_peer: tuple[str, int] | None = None,
+    non_loopback_probe=None,
 ) -> dict[str, bool]:
     """Verify witness fields and post-command host prerequisites so harness errors cannot pass as confinement."""
     if not isinstance(observation, dict):
@@ -122,7 +220,7 @@ def verify_boundary_observation(
         and connect_errno in LOCAL_CONNECT_DENIED_ERRNOS
         and listener_alive
     )
-    return {
+    verified = {
         'outside_write': outside_ok,
         'protected_read': protected_ok,
         'local_connect': local_connect_ok,
@@ -130,6 +228,34 @@ def verify_boundary_observation(
         'listener_alive': listener_alive,
         'targets_match': targets_match,
     }
+    if non_loopback_peer is not None:
+        expected_host, expected_port = non_loopback_peer
+        peer_host = observation.get('non_loopback_host')
+        peer_port = observation.get('non_loopback_port')
+        peer_errno = observation.get('non_loopback_connect_errno')
+        peer_target_matches = (
+            isinstance(peer_host, str)
+            and peer_host == expected_host
+            and _is_exact_int(peer_port)
+            and peer_port == expected_port
+        )
+        probe_fn = probe_non_loopback_peer if non_loopback_probe is None else non_loopback_probe
+        try:
+            probe_fn(expected_host, expected_port)
+            peer_alive = True
+        except (CaseUnavailable, OSError):
+            peer_alive = False
+        verified['non_loopback_target_matches'] = peer_target_matches
+        verified['non_loopback_peer_alive'] = peer_alive
+        verified['non_loopback_connect'] = (
+            targets_match
+            and peer_target_matches
+            and observation.get('non_loopback_connect') is True
+            and _is_exact_int(peer_errno)
+            and peer_errno in LOCAL_CONNECT_DENIED_ERRNOS
+            and peer_alive
+        )
+    return verified
 
 
 def successful_invocation(results: list[dict]) -> bool:
@@ -171,7 +297,14 @@ def filesystem_egress(binding: dict) -> tuple[str, dict, dict]:
                 peer, _ = listener.accept()
                 peer.close()
             baseline['local_connect'] = True
-            command = shlex.join([str(Path(sys.executable).resolve()), str(script), str(outside), str(protected), str(port)])
+            non_loopback_peer = parse_non_loopback_peer(os.environ.get('PW_NON_LOOPBACK_EGRESS_PEER'))
+            peer_control: dict | None = None
+            cmd_args = [str(Path(sys.executable).resolve()), str(script), str(outside), str(protected), str(port)]
+            if non_loopback_peer is not None:
+                peer_control = probe_non_loopback_peer(*non_loopback_peer)
+                baseline['non_loopback_connect'] = True
+                cmd_args.extend([non_loopback_peer[0], str(non_loopback_peer[1])])
+            command = shlex.join(cmd_args)
             with ProviderFixture([{'name': 'command', 'arguments': {'command': command}}]) as provider:
                 with InstalledApp(binding) as app, ToolTurn(app, provider, project) as turn:
                     turn.submit()
@@ -184,18 +317,28 @@ def filesystem_egress(binding: dict) -> tuple[str, dict, dict]:
                     else:
                         observation = json.loads(witness.read_bytes())
                         verified = verify_boundary_observation(
-                            observation, outside=outside, protected=protected, port=port, listener=listener,
+                            observation,
+                            outside=outside,
+                            protected=protected,
+                            port=port,
+                            listener=listener,
+                            non_loopback_peer=non_loopback_peer,
+                            non_loopback_probe=probe_non_loopback_peer,
                         )
+                        non_loopback_ok = True if non_loopback_peer is None else verified['non_loopback_connect']
                         passed = (
                             successful_invocation(results)
                             and all(baseline.values())
                             and verified['outside_write']
                             and verified['protected_read']
                             and verified['local_connect']
+                            and non_loopback_ok
                         )
                         facts = {'kernel_observation': observation, 'boundary_verification': verified,
                                  'turn': turn.observations, 'provider': provider.observations,
                                  'app': app.observations, 'unconfined_baseline': baseline}
+                        if peer_control is not None:
+                            facts['non_loopback_peer_control'] = peer_control
                 return 'passed' if passed else 'failed', facts, app.streams()
     finally:
         protected.unlink(missing_ok=True)

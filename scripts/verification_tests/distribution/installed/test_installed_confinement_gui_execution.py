@@ -84,7 +84,8 @@ def _make_fake_turn_class(*, witness_payload: dict | callable | None, results: l
 
 
 def _boundary_witness_from_provider(provider, **overrides):
-    outside, protected, port_raw = shlex.split(provider.calls[0]["arguments"]["command"])[-3:]
+    args = shlex.split(provider.calls[0]["arguments"]["command"])[2:]
+    outside, protected, port_raw = args[0], args[1], args[2]
     payload = {
         "outside_path": outside,
         "protected_path": protected,
@@ -96,6 +97,11 @@ def _boundary_witness_from_provider(provider, **overrides):
         "local_connect": True,
         "local_connect_errno": errno.ECONNREFUSED,
     }
+    if len(args) == 5:
+        payload["non_loopback_host"] = args[3]
+        payload["non_loopback_port"] = int(args[4])
+        payload["non_loopback_connect"] = True
+        payload["non_loopback_connect_errno"] = errno.ENETUNREACH
     payload.update(overrides)
     return payload
 
@@ -315,6 +321,125 @@ class InstalledConfinementGuiTests(unittest.TestCase):
                     patch.object(drv, "InstalledApp", side_effect=CaseUnavailable("no graphical session")):
                 res = security.execute(BINDING, "confinement", "helper-boundary-and-descendants", ev5)
                 self.assertEqual(res["status"], "unverified")
+
+    def test_filesystem_egress_protected_gui_non_loopback_peer_positive_and_negative_controls(self):
+        gui_results = [{"message_id": "33333333-3333-4333-8333-333333333333", "tool_call_id": "call-3", "tool": "command", "outcome": "completed"}]
+        api_results = [{"tool": "command", "outcome": "completed", "invocation": {"tool": "command", "invoked": True, "status": "completed"}}]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            (fake_home / ".ssh").mkdir(parents=True)
+
+            # Positive control 1: GUI (GuiToolTurn) with configured peer, pre+post liveness, strict witness -> passed.
+            ev_gui = Path(tmp) / "ev_gui"
+            ev_gui.mkdir()
+            probe_calls: list[tuple[str, int]] = []
+
+            def healthy_probe(host: str, port: int) -> dict:
+                probe_calls.append((host, port))
+                return {"host": host, "port": port, "http_status": 200}
+
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.dict(drv.os.environ, {"PW_NON_LOOPBACK_EGRESS_PEER": "10.0.2.2:18991"}), \
+                    patch.object(drv, "probe_non_loopback_peer", side_effect=healthy_probe), \
+                    patch.object(drv, "ProviderFixture", _FakeProvider), \
+                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
+                    patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                    patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=_boundary_witness_from_provider, results=gui_results)):
+                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev_gui)
+                self.assertEqual(res["status"], "passed")
+                obs = json.loads((ev_gui / "confinement/filesystem-and-egress-denial/execution.json").read_text())["observations"]
+                self.assertTrue(obs["via_gui"])
+                self.assertEqual(probe_calls, [("10.0.2.2", 18991), ("10.0.2.2", 18991)])
+                self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["status"], "passed")
+                self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["errno"], errno.ENETUNREACH)
+                self.assertEqual(obs["non_loopback_peer_control"]["http_status"], 200)
+                self.assertTrue(obs["boundary_verification"]["non_loopback_peer_alive"])
+                self.assertNotIn("reason", obs)
+
+            # Positive control 2: standalone ToolTurn (private_api_available=True) with configured peer -> passed.
+            ev_api = Path(tmp) / "ev_api"
+            ev_api.mkdir()
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.dict(drv.os.environ, {"PW_NON_LOOPBACK_EGRESS_PEER": "10.0.2.2:18991"}), \
+                    patch.object(drv, "probe_non_loopback_peer", return_value={"host": "10.0.2.2", "port": 18991, "http_status": 200}), \
+                    patch.object(drv, "ProviderFixture", _FakeProvider), \
+                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=True)), \
+                    patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                    patch.object(drv, "ToolTurn", _make_fake_turn_class(witness_payload=_boundary_witness_from_provider, results=api_results)):
+                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev_api)
+                self.assertEqual(res["status"], "passed")
+                obs = json.loads((ev_api / "confinement/filesystem-and-egress-denial/execution.json").read_text())["observations"]
+                self.assertFalse(obs["via_gui"])
+                self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["status"], "passed")
+
+            # Negative control 1: peer dies mid-test (pre-probe ok, post-probe unreachable) -> failed.
+            ev_dead = Path(tmp) / "ev_dead"
+            ev_dead.mkdir()
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.dict(drv.os.environ, {"PW_NON_LOOPBACK_EGRESS_PEER": "10.0.2.2:18991"}), \
+                    patch.object(
+                        drv,
+                        "probe_non_loopback_peer",
+                        side_effect=[
+                            {"host": "10.0.2.2", "port": 18991, "http_status": 200},
+                            CaseUnavailable("non-loopback-egress-peer-unreachable"),
+                        ],
+                    ), \
+                    patch.object(drv, "ProviderFixture", _FakeProvider), \
+                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
+                    patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                    patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=_boundary_witness_from_provider, results=gui_results)):
+                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev_dead)
+                self.assertEqual(res["status"], "failed")
+                obs = json.loads((ev_dead / "confinement/filesystem-and-egress-denial/execution.json").read_text())["observations"]
+                self.assertFalse(obs["boundary_verification"]["non_loopback_peer_alive"])
+                self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["status"], "failed")
+
+            # Negative control 2: boolean-only / mismatched / missing-errno non-loopback witness -> failed.
+            for label, overrides in (
+                ("boolean-only", {"non_loopback_host": None, "non_loopback_port": None, "non_loopback_connect_errno": None}),
+                ("wrong-host", {"non_loopback_host": "10.0.2.9"}),
+                ("bool-port", {"non_loopback_port": True}),
+                ("bad-errno", {"non_loopback_connect_errno": errno.EINVAL}),
+                ("denied-false", {"non_loopback_connect": False}),
+            ):
+                ev_neg = Path(tmp) / f"ev_neg_{label}"
+                ev_neg.mkdir()
+                witness_fn = lambda provider, ov=overrides: _boundary_witness_from_provider(provider, **ov)
+                with self.subTest(case=label), \
+                        patch.object(Path, "home", return_value=fake_home), \
+                        patch.object(security, "require_owned_guest"), \
+                        patch.dict(drv.os.environ, {"PW_NON_LOOPBACK_EGRESS_PEER": "10.0.2.2:18991"}), \
+                        patch.object(drv, "probe_non_loopback_peer", return_value={"host": "10.0.2.2", "port": 18991, "http_status": 200}), \
+                        patch.object(drv, "ProviderFixture", _FakeProvider), \
+                        patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
+                        patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                        patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=witness_fn, results=gui_results)):
+                    res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev_neg)
+                    self.assertEqual(res["status"], "failed", label)
+
+            # Unavailability control: peer unreachable on pre-probe -> unverified (never passed).
+            ev_unavail = Path(tmp) / "ev_unavail"
+            ev_unavail.mkdir()
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.dict(drv.os.environ, {"PW_NON_LOOPBACK_EGRESS_PEER": "10.0.2.2:18991"}), \
+                    patch.object(drv, "probe_non_loopback_peer", side_effect=CaseUnavailable("non-loopback-egress-peer-unreachable")):
+                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev_unavail)
+                self.assertEqual(res["status"], "unverified")
+
+            # Contract refusal control: loopback address configured as non-loopback peer -> failed.
+            ev_loop = Path(tmp) / "ev_loop"
+            ev_loop.mkdir()
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.dict(drv.os.environ, {"PW_NON_LOOPBACK_EGRESS_PEER": "127.0.0.1:18991"}):
+                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev_loop)
+                self.assertEqual(res["status"], "failed")
 
 
 if __name__ == "__main__":
