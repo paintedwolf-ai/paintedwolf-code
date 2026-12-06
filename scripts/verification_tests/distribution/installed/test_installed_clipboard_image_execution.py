@@ -248,7 +248,7 @@ class InstalledImageClipboardTests(unittest.TestCase):
             def kill(self):
                 self.killed = True
 
-        # Success path
+        # Success path + BrokenPipeError with rc=0 succeeding cleanly
         with mock.patch.object(
             img_clip.subprocess,
             "Popen",
@@ -256,11 +256,18 @@ class InstalledImageClipboardTests(unittest.TestCase):
         ):
             img_clip.set_x11_clipboard_bytes(b"abc", "image/png", {"DISPLAY": ":99"}, "/usr/bin/xclip")
 
-        # BrokenPipeError + nonzero exit -> CaseUnavailable
         with mock.patch.object(
             img_clip.subprocess,
             "Popen",
-            side_effect=lambda *_a, **kw: _FakeProc(rc=1, broken_pipe=True, stderr_file=kw["stderr"]),
+            side_effect=lambda *_a, **kw: _FakeProc(rc=0, broken_pipe=True, stderr_file=kw["stderr"]),
+        ):
+            img_clip.set_x11_clipboard_bytes(b"abc", "image/png", {"DISPLAY": ":99"}, "/usr/bin/xclip")
+
+        # Nonzero exit -> CaseUnavailable
+        with mock.patch.object(
+            img_clip.subprocess,
+            "Popen",
+            side_effect=lambda *_a, **kw: _FakeProc(rc=1, stderr_file=kw["stderr"]),
         ):
             with self.assertRaises(CaseUnavailable) as ctx:
                 img_clip.set_x11_clipboard_bytes(b"abc", "image/png", {"DISPLAY": ":99"}, "/usr/bin/xclip")
@@ -297,18 +304,29 @@ class InstalledImageClipboardTests(unittest.TestCase):
             self.assertEqual(img_clip.read_x11_clipboard_targets({}, "/usr/bin/xclip"), [])
 
     def test_scan_and_poll_cover_text_snippets_visibility_reject_and_inventory_errors(self):
+        self.assertEqual(
+            img_clip._node_text_snippet(_FakeNode("", role=28, text_iface=_FakeText("Image could not be read"))),
+            "Image could not be read",
+        )
+        self.assertEqual(
+            img_clip._node_text_snippet(_FakeNode("", role=28, text_error=RuntimeError("boom"))),
+            "",
+        )
+        self.assertEqual(img_clip._node_text_snippet(_FakeNode("plain", role=28)), "")
+
         nodes = [
             _FakeNode("Remove Pasted image.png", role=43, visible=False),
             _FakeNode("", role=28),
             _FakeNode("", role=28, text_iface=_FakeText("Image could not be read")),
             _FakeNode("", role=28, text_iface=_FakeText("Image could not be read")),
+            _FakeNode("", role=28, text_iface=_FakeText("File is too large to paste")),
             _FakeNode("", role=28, text_iface=_FakeText("")),
             _FakeNode("", role=28, text_error=RuntimeError("boom")),
         ]
         ui = _FakeDesktopUI(lambda: nodes)
         scan = img_clip.scan_image_attachment_controls(ui, 10.0)
         self.assertIsNone(scan["remove_button"])
-        self.assertEqual(scan["reject_texts"], ["Image could not be read"])
+        self.assertEqual(scan["reject_texts"], ["Image could not be read", "File is too large to paste"])
 
         # _poll_image_attachment propagates CaseUnavailable
         with (
@@ -318,6 +336,27 @@ class InstalledImageClipboardTests(unittest.TestCase):
             with self.assertRaises(CaseUnavailable) as ctx:
                 img_clip._poll_image_attachment(ui, want_present=True, timeout=1.0)
         self.assertEqual(str(ctx.exception), "gone")
+
+        # _poll_image_attachment retries transient error and succeeds on subsequent scan
+        clean_scan = {
+            "remove_button": None,
+            "clear_button": None,
+            "image_label_present": False,
+            "attach_count_label": None,
+            "reject_texts": [],
+        }
+        with (
+            mock.patch.object(
+                img_clip,
+                "scan_image_attachment_controls",
+                side_effect=[RuntimeError("transient"), clean_scan],
+            ),
+            mock.patch.object(img_clip, "retry_inventory", return_value=True),
+            mock.patch.object(img_clip.time, "monotonic", side_effect=[0.0, 0.1, 0.2, 0.3]),
+            mock.patch.object(img_clip.time, "sleep", return_value=None),
+        ):
+            res = img_clip._poll_image_attachment(ui, want_present=False, timeout=1.0)
+        self.assertIsNone(res["remove_button"])
 
         # _poll_image_attachment retries transient error then exits at deadline
         with (
