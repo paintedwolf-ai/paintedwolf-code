@@ -11,6 +11,9 @@
      "events": [
       {
        "introduced": "4.0.0"
+      },
+      {
+       "fixed": "4.16.3"
       }
      ],
      "type": "SEMVER"
@@ -57,7 +60,7 @@
  },
  "details": "Rate Limiter Bypass via Spoofed X-Forwarded-For Header in Default Configuration in github.com/labstack/echo",
  "id": "GO-2026-6872",
- "modified": "2026-11-05T22:54:32Z",
+ "modified": "2026-11-24T15:56:00Z",
  "published": "2026-11-05T22:54:32Z",
  "references": [
   {
@@ -67,6 +70,14 @@
   {
    "type": "FIX",
    "url": "https://github.com/labstack/echo/commit/22e4b71109ef072ef011a489066ec662ca9565b2"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/labstack/echo/commit/ebbb855f5827b76fb206e267dd91d020000baf66"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/labstack/echo/releases/tag/v4.16.3"
   },
   {
    "type": "WEB",

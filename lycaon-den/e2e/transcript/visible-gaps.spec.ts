@@ -95,7 +95,7 @@ for (const scale of [1, 53 / 17]) {
     }
     for (const chip of [diff.locator("button").first(), grounded.locator("button").first(), delta.locator("button").first()]) {
       await chip.scrollIntoViewIfNeeded();
-      expect(await chip.evaluate((button) => {
+      await expect.poll(() => chip.evaluate((button) => {
         const rect = button.getBoundingClientRect();
         return [rect.top + 0.5, rect.bottom - 0.5].every((y) =>
           button.contains(document.elementFromPoint(rect.left + rect.width / 2, y)));

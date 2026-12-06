@@ -8,6 +8,10 @@ import {
   settledChatSessionId,
   transcriptMessages,
 } from "./helpers.ts";
+import {
+  assertWheelObservationSettled,
+  observeWheelSettlement,
+} from "./fixtures/transcript-scroll-invariants.ts";
 
 
 const SCROLLER = ".den-chat-stream";
@@ -37,43 +41,15 @@ async function wheelTranscript(page: Page, deltaY: number) {
     const host = scroller(page);
     const box = await host.boundingBox();
     if (!box) throw new Error("chat scroller is missing");
-    const observation = await host.evaluateHandle((element) => {
-      let frame = 0;
-      let previous = "";
-      let stable = 0;
-      const cleanup = () => {
-        cancelAnimationFrame(frame);
-        element.removeEventListener("wheel", start, true);
-      };
-      let start = () => {};
-      const settled = new Promise<void>((resolve) => {
-        start = () => {
-          const sample = () => {
-            const rows = element.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]");
-            const first = rows.item(0);
-            const last = rows.item(rows.length - 1);
-            const signature = [element.scrollTop, element.scrollHeight,
-              first?.dataset.msgId, first?.getBoundingClientRect().top,
-              last?.dataset.msgId, last?.getBoundingClientRect().bottom].join(":");
-            stable = signature === previous ? stable + 1 : 0;
-            previous = signature;
-            if (stable >= 3) {
-              cleanup();
-              resolve();
-            } else {
-              frame = requestAnimationFrame(sample);
-            }
-          };
-          frame = requestAnimationFrame(sample);
-        };
-        element.addEventListener("wheel", start, { capture: true, once: true });
-      });
-      return { settled, cleanup };
-    });
+    const observation = await host.evaluateHandle(observeWheelSettlement);
     try {
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.wheel(0, deltaY);
-      await observation.evaluate(async (state) => state.settled);
+      const outcome = await observation.evaluate(async (state) => {
+        state.startFallback();
+        return state.settled;
+      });
+      assertWheelObservationSettled(deltaY, outcome);
     } finally {
       await observation.evaluate((state) => state.cleanup());
       await observation.dispose();

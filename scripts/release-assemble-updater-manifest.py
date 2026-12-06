@@ -41,9 +41,11 @@ def main() -> int:
         binding = release_binding(load_registry(), version)
         platforms: dict[str, dict[str, str]] = {}
         landed: set[str] = set()
-        for path in sorted(args.fragments.glob("*.json")):
+        for path in sorted(args.fragments.glob("fragment-*.json")):
+            if path.is_symlink():
+                fail(f"{path.name} must not be a symlink")
             fragment = json.loads(path.read_text(encoding="utf-8"))
-            if set(fragment) != {"platform", "signature", "updater_artifact", "update_keys"}:
+            if not isinstance(fragment, dict) or set(fragment) != {"platform", "signature", "updater_artifact", "update_keys"}:
                 fail(f"{path.name} has an unsupported fragment shape")
             if fragment["update_keys"] != binding:
                 fail(f"{path.name} signing and embedded key generations disagree")

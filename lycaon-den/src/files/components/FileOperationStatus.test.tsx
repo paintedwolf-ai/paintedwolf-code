@@ -78,17 +78,35 @@ it("keeps canceled operations available for retry until dismissed", async () => 
 });
 
 it("reports each completion the events deliver, never one the list already held", async () => {
+  const now = Date.now();
   const older: SourceOperationStatus = { ...pending, operation_id: "older", operation: "undoProjectSourceHistory" };
   const newer: SourceOperationStatus = { ...pending, operation_id: "newer", operation: "redoProjectSourceHistory" };
-  const done: SourceOperationStatus = { ...pending, operation_id: "done", state: "completed", complete: true, cancelable: false, completed_at: new Date().toISOString() };
+  const done: SourceOperationStatus = { ...pending, operation_id: "done", state: "completed", complete: true, cancelable: false, completed_at: new Date(now - 2_000).toISOString() };
   const listSourceOperations = vi.fn(async () => ({ operations: [newer, older, done] }));
   const onComplete = vi.fn();
   render(() => <FileOperationStatus projectId="project" client={stubClient({ listSourceOperations })} onRetry={async () => {}} onComplete={onComplete} />);
   await screen.findByTestId("file-operations");
   // A completion the list already held is not a transition.
   expect(onComplete).not.toHaveBeenCalled();
-  const completed: SourceOperationStatus[] = [newer, older].map((entry) => ({ ...entry, state: "completed", complete: true, cancelable: false, completed_at: new Date().toISOString() }));
+  const completed: SourceOperationStatus[] = [
+    { ...newer, state: "completed", complete: true, cancelable: false, completed_at: new Date(now).toISOString() },
+    { ...older, state: "completed", complete: true, cancelable: false, completed_at: new Date(now - 1_000).toISOString() },
+  ];
   for (const entry of completed) event(entry);
+  await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(2));
+  expect(onComplete.mock.calls.map(([entry]) => (entry as SourceOperationStatus).operation_id)).toEqual(["newer", "older"]);
+});
+
+it("breaks same-millisecond completion ties deterministically by operation_id", async () => {
+  const sameTimestamp = new Date(Date.now()).toISOString();
+  const older: SourceOperationStatus = { ...pending, operation_id: "older", operation: "undoProjectSourceHistory" };
+  const newer: SourceOperationStatus = { ...pending, operation_id: "newer", operation: "redoProjectSourceHistory" };
+  const listSourceOperations = vi.fn(async () => ({ operations: [older, newer] }));
+  const onComplete = vi.fn();
+  render(() => <FileOperationStatus projectId="project" client={stubClient({ listSourceOperations })} onRetry={async () => {}} onComplete={onComplete} />);
+  await screen.findByTestId("file-operations");
+  event({ ...older, state: "completed", complete: true, cancelable: false, completed_at: sameTimestamp });
+  event({ ...newer, state: "completed", complete: true, cancelable: false, completed_at: sameTimestamp });
   await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(2));
   expect(onComplete.mock.calls.map(([entry]) => (entry as SourceOperationStatus).operation_id)).toEqual(["newer", "older"]);
 });

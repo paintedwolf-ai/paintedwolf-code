@@ -25,79 +25,10 @@ func (q *Queries) AdoptSourceDirectoryAsRoot(ctx context.Context, arg AdoptSourc
 	return err
 }
 
-const deleteEmptySourceOperation = `-- name: DeleteEmptySourceOperation :exec
-DELETE FROM source_operations
-WHERE id = ?1
-  AND NOT EXISTS (SELECT 1 FROM source_effects e WHERE e.operation_id = source_operations.id)
-  AND NOT EXISTS (SELECT 1 FROM source_versions v WHERE v.operation_id = source_operations.id)
-`
-
-func (q *Queries) DeleteEmptySourceOperation(ctx context.Context, operationID string) error {
-	_, err := q.db.ExecContext(ctx, deleteEmptySourceOperation, operationID)
-	return err
-}
-
-const deleteReleasedOutsideFile = `-- name: DeleteReleasedOutsideFile :exec
-DELETE FROM source_files WHERE id = ?1 AND project_id = ?2
-`
-
-type DeleteReleasedOutsideFileParams struct {
-	FileID    string `json:"file_id"`
-	ProjectID string `json:"project_id"`
-}
-
-func (q *Queries) DeleteReleasedOutsideFile(ctx context.Context, arg DeleteReleasedOutsideFileParams) error {
-	_, err := q.db.ExecContext(ctx, deleteReleasedOutsideFile, arg.FileID, arg.ProjectID)
-	return err
-}
-
-const listReleasedOutsideFiles = `-- name: ListReleasedOutsideFiles :many
-SELECT f.id
-FROM source_files f
-WHERE f.project_id = ?1
-  AND EXISTS (
-    SELECT 1 FROM source_head_entries h JOIN project_roots r ON r.id = h.root_id
-    WHERE h.file_id = f.id AND r.kind = 'outside'
-  )
-  AND NOT EXISTS (SELECT 1 FROM source_chat_files c WHERE c.file_id = f.id)
-  AND NOT EXISTS (SELECT 1 FROM editor_documents d WHERE d.file_id = f.id)
-  AND NOT EXISTS (
-    SELECT 1 FROM source_versions mine JOIN source_versions other
-        ON other.derived_from_version_id = mine.id OR other.parent_version_id = mine.id
-    WHERE mine.file_id = f.id AND other.file_id != f.id
-  )
-ORDER BY f.id
-`
-
-// ListReleasedOutsideFiles names the outside files of a project that nothing
-// holds: no chat references them, no editor document is open on them, and no
-// version of another file derives from them.
-func (q *Queries) ListReleasedOutsideFiles(ctx context.Context, projectID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listReleasedOutsideFiles, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSourceChatFiles = `-- name: ListSourceChatFiles :many
 SELECT c.session_id, c.file_id, c.changed, c.read, c.opened, c.first_ts, c.last_ts
 FROM source_chat_files c
+JOIN sessions s ON s.id = c.session_id
 WHERE c.session_id = ?1
 ORDER BY c.first_ts, c.file_id
 `
@@ -123,35 +54,6 @@ func (q *Queries) ListSourceChatFiles(ctx context.Context, sessionID string) ([]
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSourceFileOperationIDs = `-- name: ListSourceFileOperationIDs :many
-SELECT e.operation_id FROM source_effects e WHERE e.file_id = ?1
-UNION
-SELECT v.operation_id FROM source_versions v WHERE v.file_id = ?1 AND v.operation_id IS NOT NULL
-`
-
-func (q *Queries) ListSourceFileOperationIDs(ctx context.Context, fileID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listSourceFileOperationIDs, fileID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var operation_id string
-		if err := rows.Scan(&operation_id); err != nil {
-			return nil, err
-		}
-		items = append(items, operation_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

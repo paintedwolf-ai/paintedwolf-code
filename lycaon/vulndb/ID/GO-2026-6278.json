@@ -55,7 +55,13 @@
        "introduced": "0"
       },
       {
-       "fixed": "1.5.3"
+       "fixed": "1.5.1"
+      },
+      {
+       "introduced": "1.5.3"
+      },
+      {
+       "fixed": "1.5.4-0.20240701034025-d67f41855da4"
       }
      ],
      "type": "SEMVER"
@@ -67,12 +73,12 @@
   "GHSA-w67g-5rqw-f597"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-6278"
  },
  "details": "Gorilla WebSocket Uses Cryptographically Weak PRNG for WebSocket Mask Key in github.com/gorilla/websocket",
  "id": "GO-2026-6278",
- "modified": "2026-08-25T15:00:08Z",
+ "modified": "2026-11-23T20:03:32Z",
  "published": "2026-08-25T15:00:08Z",
  "references": [
   {

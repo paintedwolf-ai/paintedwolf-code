@@ -279,7 +279,7 @@ func deleteChat(t *testing.T, service *Service, chatSessionID string) {
 	tx, err := service.repository.handle.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin chat deletion", err)
 	defer func() { _ = tx.Rollback() }()
-	_, err = db.DeleteSessionTree(t.Context(), tx, chatSessionID)
+	_, _, err = db.DeleteSessionTreeOnly(t.Context(), tx, chatSessionID)
 	testutil.FailErr(t, "delete chat", err)
 	testutil.FailErr(t, "commit chat deletion", tx.Commit())
 }
