@@ -259,7 +259,7 @@ fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
         }
         den.eval(&format!("__scrollThread.log('resting-pointer click at {x:.0} {y:.0} hit={hit} hover={hovered}'), 0"));
         den.send_click(at, Duration::from_millis(60));
-        den.spin(Duration::from_millis(120));
+        let journal = check_in_sync(den, &format!("close under a resting pointer pad={pad}"), failures);
         let still_open = den
             .eval("JSON.stringify(__scrollThread.sectionPoint()?.open)")
             .unwrap_or_default();
@@ -268,7 +268,6 @@ fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
                 "close under a resting pointer pad={pad}: real click at ({x:.0},{y:.0}) did not close section (hover={hovered})"
             ));
         }
-        let journal = check_in_sync(den, &format!("close under a resting pointer pad={pad}"), failures);
         println!(
             "  resting-pointer journal pad={pad}:\n    {}",
             journal.replace('\n', "\n    ")
