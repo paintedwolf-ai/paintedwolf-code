@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
+import signal
 import statistics
 import subprocess
 import time
@@ -663,36 +664,50 @@ class Executor:
         write_json(self.directory / "stages.json", self.stages)
 
     def run(self):
-        subprocess.run(["git", "update-ref", "refs/verification/batches/" + self.directory.name, self.source], check=True)
-        # The stamp is taken in the checkout, not the snapshot, so later edits there are observable.
-        from verification_advisories import source_stamp
-        write_json(self.directory / "source.json", {"source_commit": self.source, "source_tree": self.tree,
-                   "source_stamp": source_stamp(self.plan["batch"]["source"])})
-        with self.queue.locked():
-            path = self.queue.root / (self.plan["batch"]["ticket"] + ".lease")
-            with path.open("r+") as lease:
-                entry = json.load(lease)
-                entry["phase"] = "execution"
-                write_lease(lease, entry)
+        terminated = False
+        previous_sigterm = None
+        if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
+            def handle_sigterm(signum, _frame):
+                nonlocal terminated
+                if not terminated:
+                    terminated = True
+                    self.stopping.set()
+                    raise SystemExit(128 + signum)
+            previous_sigterm = signal.signal(signal.SIGTERM, handle_sigterm)
         try:
-            for request in self.requests:
-                try:
-                    request["plan"]["stages"] = resolve_request(request)
-                except (OSError, ValueError) as error:
-                    self.receipt(request, "unverified", 2, f"Cannot resolve the request on the captured source: {error}")
-            write_json(self.directory / "resolved-plan.json", self.requests)
-            self.run_stages()
+            subprocess.run(["git", "update-ref", "refs/verification/batches/" + self.directory.name, self.source], check=True)
+            # The stamp is taken in the checkout, not the snapshot, so later edits there are observable.
+            from verification_advisories import source_stamp
+            write_json(self.directory / "source.json", {"source_commit": self.source, "source_tree": self.tree,
+                       "source_stamp": source_stamp(self.plan["batch"]["source"])})
+            with self.queue.locked():
+                path = self.queue.root / (self.plan["batch"]["ticket"] + ".lease")
+                with path.open("r+") as lease:
+                    entry = json.load(lease)
+                    entry["phase"] = "execution"
+                    write_lease(lease, entry)
+            try:
+                for request in self.requests:
+                    try:
+                        request["plan"]["stages"] = resolve_request(request)
+                    except (OSError, ValueError) as error:
+                        self.receipt(request, "unverified", 2, f"Cannot resolve the request on the captured source: {error}")
+                write_json(self.directory / "resolved-plan.json", self.requests)
+                self.run_stages()
+            finally:
+                for request in self.requests:
+                    if request["ticket"] not in self.finished:
+                        self.receipt(request, "unverified", 2, "Batch execution interrupted")
+            write_json(self.directory / "summary.json", {"requests": len(self.requests), "executions": len(self.stages),
+                       "requested_stages": sum(len(r["plan"]["stages"]) for r in self.requests),
+                       "source_commit": self.source, "source_tree": self.tree,
+                       "started_at": self.started, "finished_at": time.time()})
+            code = 0 if all(read_json(self.directory / (r["ticket"] + ".json"))["exit_code"] == 0 for r in self.requests) else 1
+            self.completion.finish(code)
+            return code
         finally:
-            for request in self.requests:
-                if request["ticket"] not in self.finished:
-                    self.receipt(request, "unverified", 2, "Batch execution interrupted")
-        write_json(self.directory / "summary.json", {"requests": len(self.requests), "executions": len(self.stages),
-                   "requested_stages": sum(len(r["plan"]["stages"]) for r in self.requests),
-                   "source_commit": self.source, "source_tree": self.tree,
-                   "started_at": self.started, "finished_at": time.time()})
-        code = 0 if all(read_json(self.directory / (r["ticket"] + ".json"))["exit_code"] == 0 for r in self.requests) else 1
-        self.completion.finish(code)
-        return code
+            if previous_sigterm is not None:
+                signal.signal(signal.SIGTERM, previous_sigterm)
 
     def next_stages(self, ready, pending):
         """Stages to start now, longest first. A batch keeps at most one reservation waiting, so one large
@@ -772,4 +787,6 @@ class Executor:
         finally:
             self.stopping.set()
             pool.shutdown(wait=True)
+            for job in list(pending.values()):
+                job["reservation"].__exit__(None, None, None)
             trimmer.shutdown(wait=True)

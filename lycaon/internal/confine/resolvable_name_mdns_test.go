@@ -4,6 +4,7 @@ package confine_test
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -51,7 +52,9 @@ func registerResolvableName(t *testing.T) string {
 	var out []byte
 	var resolveErr error
 	testutil.WaitFor(t, "registered name "+name+" resolves to "+resolvableNameAddr, func() bool {
-		out, resolveErr = exec.Command(resolveProbe[0], append(resolveProbe[1:], name)...).CombinedOutput()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		out, resolveErr = exec.CommandContext(ctx, resolveProbe[0], append(resolveProbe[1:], name)...).CombinedOutput()
 		return resolveErr == nil && strings.TrimSpace(string(out)) == resolvableNameAddr
 	})
 	return name

@@ -254,6 +254,91 @@ class TerminalProcessTests(TerminalFixture):
         with self.queue.locked():
             self.assertNotIn(cap.entry["ticket"], [r["ticket"] for r in reservations(self.queue, execution.lock_file)])
 
+    def test_sigterm_stops_active_stage_and_releases_reservation(self):
+        batch = self.capability("lease")
+        req = self.capability("lease")
+        req_ticket = req.entry["ticket"]
+        directory = self.root / "sigterm-batch"
+        directory.mkdir()
+        stage = {"kind": "task", "name": "fixture:sigterm", "options": [], "flags": [], "packages": []}
+        plan = {
+            "batch": {"ticket": batch.entry["ticket"], "workers": 1, "members": [req_ticket], "source": str(self.root)},
+            "requests": [{"ticket": req_ticket, "order": 1, "names": ["fixture:sigterm"],
+                          "plan": {"stages": [stage]}}],
+        }
+        (directory / "plan.json").write_text(json.dumps(plan))
+        ready = self.root / "stage-ready"
+        stage_script = (
+            "import os, time\n"
+            "from pathlib import Path\n"
+            f"tmp = Path({str(ready)!r} + '.tmp')\n"
+            "tmp.write_text(str(os.getpid()))\n"
+            f"tmp.replace({str(ready)!r})\n"
+            "while True:\n"
+            "    time.sleep(0.05)\n"
+        )
+        driver = (
+            "import importlib.util, sys\n"
+            "from pathlib import Path\n"
+            "from unittest.mock import patch\n"
+            "import verification_advisories, verification_execute\n"
+            f"spec = importlib.util.spec_from_file_location('exec_mod', {str(SCRIPT)!r})\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(mod)\n"
+            f"queue = mod.Queue(Path({str(self.queue.root)!r}), Path({str(self.queue.history)!r}))\n"
+            f"stage_cmd = [sys.executable, '-c', {stage_script!r}]\n"
+            "with patch.object(verification_execute.subprocess, 'run'), \\\n"
+            "        patch.object(verification_advisories, 'source_stamp', return_value={}), \\\n"
+            "        patch.object(verification_execute, 'resolve_request', side_effect=lambda r: r['plan']['stages']), \\\n"
+            "        patch.object(verification_execute, 'task_command', return_value=stage_cmd), \\\n"
+            "        patch.object(verification_execute, 'profile', return_value={'locks': ['fixture'], 'workers': 1}):\n"
+            f"    sys.exit(verification_execute.Executor(queue, Path({str(directory)!r})).run())\n"
+        )
+        env = {
+            **os.environ,
+            "PYTHONPATH": str(SCRIPT.parent),
+            "PW_SOURCE_SNAPSHOT_COMMIT": "c" * 40,
+            "PW_SOURCE_SNAPSHOT_TREE": "d" * 40,
+            "PW_TEST_EXECUTION_FD": str(batch.file.fileno()),
+        }
+        proc = subprocess.Popen(
+            [sys.executable, "-c", driver],
+            env=env,
+            pass_fds=(batch.file.fileno(),),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            for _ in range(1000):
+                if ready.exists():
+                    break
+                if proc.poll() is not None:
+                    self.fail(f"executor exited early ({proc.returncode}): {proc.stdout.read()}")
+                threading.Event().wait(0.01)
+            self.assertTrue(ready.exists(), "stage process never became ready")
+            stage_pid = int(ready.read_text().strip())
+            os.kill(stage_pid, 0)
+            with self.queue.locked():
+                self.assertTrue(reservations(self.queue, execution.lock_file), "stage did not hold a reservation")
+            proc.send_signal(signal.SIGTERM)
+            code = proc.wait()
+            output = proc.stdout.read()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+        self.assertEqual(code, 128 + signal.SIGTERM, output)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(stage_pid, 0)
+        with self.queue.locked():
+            self.assertEqual(reservations(self.queue, execution.lock_file), [], "SIGTERM leaked stage reservation")
+        receipt = json.loads((directory / f"{req_ticket}.json").read_text())
+        self.assertEqual(receipt["status"], "unverified")
+        self.assertEqual(receipt["exit_code"], 2)
+        self.assertIn("interrupted", receipt["reason"].lower())
+
 
 class HolderIdentityTests(unittest.TestCase):
     def test_recycled_pid_never_receives_a_signal(self):
