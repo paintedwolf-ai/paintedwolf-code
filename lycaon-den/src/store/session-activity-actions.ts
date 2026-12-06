@@ -23,7 +23,11 @@ export function mutateSessionActivity(
   sessionId: string,
   apply: (entry: SessionActivity) => void,
 ): void {
-  const entry: SessionActivity = { ...draft.sessionActivity[sessionId] };
+  let entry = draft.sessionActivity[sessionId];
+  if (!entry) {
+    entry = {};
+    draft.sessionActivity[sessionId] = entry;
+  }
   apply(entry);
   if (
     !entry.llmTurn &&
@@ -32,9 +36,7 @@ export function mutateSessionActivity(
     Object.keys(entry.activities ?? {}).length === 0
   ) {
     delete draft.sessionActivity[sessionId];
-    return;
   }
-  draft.sessionActivity[sessionId] = entry;
 }
 
 export function createSessionActivityActions(state: AppState, setState: StoreSetter<AppState>): Pick<AppStoreActions,
@@ -165,7 +167,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
         } else if (event.status === "ok") {
           mutateSessionActivity(draft, sessionId, (entry) => {
             if (entry.llmTurn) {
-              entry.llmTurn = { ...entry.llmTurn, status: "done" };
+              entry.llmTurn.status = "done";
             }
           });
           // The latest prompt updates foreground context occupancy.
@@ -182,7 +184,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
           }
           mutateSessionActivity(draft, sessionId, (entry) => {
             if (entry.llmTurn) {
-              entry.llmTurn = { ...entry.llmTurn, status: "error" };
+              entry.llmTurn.status = "error";
             }
           });
         }
@@ -195,14 +197,15 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
       if (!sessionId || !activityId) return;
       setState((draft) => {
         mutateSessionActivity(draft, sessionId, (entry) => {
-          const activities = { ...(entry.activities ?? {}) };
           if (event.status === "active") {
-            activities[activityId] = event;
-          } else {
-            delete activities[activityId];
+            entry.activities ??= {};
+            entry.activities[activityId] = event;
+          } else if (entry.activities) {
+            delete entry.activities[activityId];
+            if (Object.keys(entry.activities).length === 0) {
+              entry.activities = undefined;
+            }
           }
-          entry.activities =
-            Object.keys(activities).length > 0 ? activities : undefined;
         });
       });
     },

@@ -229,6 +229,42 @@ describe("following the latest message", () => {
     expect(rect().top).toBe(initialHeaderTop);
   });
 
+  it("keeps the header in place on open at the tail and resumes following when the reader reaches the new tail", () => {
+    const f = followingFixture("s-open-tail-reach", { content: 2_000, scrollTop: 1_700 });
+    const stop = f.controller.bindRuntime(runtime("s-open-tail-reach"));
+    const commitSpy = vi.spyOn(f.motion, "commit");
+    expect(f.controller.following()).toBe(true);
+
+    const finishOpen = f.controller.beginDisclosureMotion(transcriptDisclosureKey.tool("card-1"), "open");
+    f.resize(2_500);
+    finishOpen();
+    flushScrollportFrameForTests(f.stream);
+
+    // Header stays at the old tail; following pauses until the reader reaches the new tail.
+    expect(f.stream.scrollTop).toBe(1_700);
+    expect(f.controller.following()).toBe(false);
+    expect(commitSpy).not.toHaveBeenCalled();
+
+    // Reader scrolls down to the new tail (2_200), including a final 1px step.
+    f.stream.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+    f.scrollTo(2_119);
+    expect(f.controller.following()).toBe(false);
+    f.scrollTo(2_120);
+    expect(f.controller.following()).toBe(true);
+
+    // Downward wheel at the new tail does not issue a spurious repin_tail commit.
+    f.scrollTo(2_200);
+    commitSpy.mockClear();
+    f.stream.dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true, cancelable: true }));
+    expect(f.controller.following()).toBe(true);
+    expect(commitSpy).not.toHaveBeenCalled();
+
+    // Subsequent content growth keeps following the live tail.
+    f.resize(2_700);
+    expect(f.stream.scrollTop).toBe(2_400);
+    stop();
+  });
+
   // An accordion closes the open row and opens the pressed one in one motion, in either call order.
   it.each([
     ["close then open", ["close", "open"]],

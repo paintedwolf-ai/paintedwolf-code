@@ -23,7 +23,7 @@ export function KeyedIndex<T>(props: {
     <For each={entries()} keyed={(entry) => entry.slot} fallback={props.fallback}>
       {(entry, index) => {
         const item = createMemo(() => entry().item);
-        return props.children(item, index);
+        return <>{props.children(item, index)}</>;
       }}
     </For>
   );
