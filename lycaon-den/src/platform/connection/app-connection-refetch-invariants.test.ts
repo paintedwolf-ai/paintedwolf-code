@@ -57,11 +57,10 @@ function makeBootstrap(session: Session, progressRevision: number): SessionBoots
     checkpoints: [],
     event_cursor: `cursor-${progressRevision}`,
     transcript: {
-      total: 0,
-      has_more: false,
       messages: [],
       turn_clocks: {},
       turn_loads: {},
+      watermark: 0,
     },
   };
 }
