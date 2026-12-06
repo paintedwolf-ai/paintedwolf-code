@@ -106,6 +106,12 @@ func ExcerptMatchesHandle(ev Ledger, handle, path string, line int, excerpt stri
 	return ok
 }
 
+// IsLegNamespacedHandle reports whether handle carries a worker-leg prefix
+// applied by NamespaceLedger.
+func IsLegNamespacedHandle(handle string) bool {
+	return strings.Contains(strings.TrimSpace(handle), ":")
+}
+
 // NamespaceLedger prefixes every handle with legID for synthesis union merges.
 func NamespaceLedger(ev Ledger, legID string) Ledger {
 	legID = strings.TrimSpace(legID)

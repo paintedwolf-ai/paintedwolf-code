@@ -167,11 +167,14 @@ func handleToolCallMap(history []api.Message) map[string]string {
 		}
 		for _, handle := range msg.EvidenceHandles {
 			handle = strings.TrimSpace(handle)
-			if handle == "" || strings.Contains(handle, ":") {
+			if handle == "" || evidence.IsLegNamespacedHandle(handle) {
 				continue
 			}
 			if out == nil {
 				out = make(map[string]string)
+			}
+			if _, seen := out[handle]; seen {
+				continue
 			}
 			out[handle] = callID
 		}
@@ -181,7 +184,7 @@ func handleToolCallMap(history []api.Message) map[string]string {
 
 func (ev CloseoutEvidence) toolCallIDForHandle(handle string) string {
 	handle = strings.TrimSpace(handle)
-	if handle == "" || strings.Contains(handle, ":") {
+	if handle == "" || evidence.IsLegNamespacedHandle(handle) {
 		return ""
 	}
 	return ev.handleToolCalls[handle]
