@@ -123,16 +123,45 @@ describe("refreshWorkflowState", () => {
     });
     let finish!: (run: WorkflowRun) => void;
     const active = new Promise<WorkflowRun>((resolve) => { finish = resolve; });
+    const plan = { id: "plan", version: "1.0.0", name: "Plan", trigger: "/plan" } as WorkflowSummary;
     const hydrating = applySessionTranscriptSnapshot(store, stubClient({
       getActiveWorkflowRun: () => active,
       listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
-      listWorkflows: async () => [],
+      listWorkflows: async () => [plan],
     }), "s1", "/project", { messages: [], watermark: 1, turn_clocks: {}, turn_loads: {} }, []);
     store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
     finish(oldRun);
     await hydrating;
     expect(store.state.activeWorkflowRun).toMatchObject({ revision: 2, status: "paused" });
+    expect(store.state.workflowCatalog).toEqual([plan]);
     expect(store.state.transcriptWatermark).toBe(1);
+  });
+
+  it("keeps a newer streamed run while still committing fresh catalog on refreshWorkflowState", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({
+      mode: "agent" as const,
+      started: true,
+      root_session_id: "s1",
+      id: "s1", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t",
+    });
+    const oldRun: WorkflowRun = { ...terminalRun, status: "running" };
+    store.actions.setWorkflowState("s1", store.state.sessionViewEpoch, {
+      activeWorkflowRun: oldRun, workflowRuns: [oldRun], workflowCatalog: [], blueprints: [],
+    });
+    const plan = { id: "plan", version: "1.0.0", name: "Plan", trigger: "/plan" } as WorkflowSummary;
+    let finish!: (run: WorkflowRun) => void;
+    const active = new Promise<WorkflowRun>((resolve) => { finish = resolve; });
+    const refreshing = refreshWorkflowState(store, stubClient({
+      getActiveWorkflowRun: () => active,
+      listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
+      listWorkflows: async () => [plan],
+    }), "s1", "/project", []);
+    store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
+    finish(oldRun);
+    await refreshing;
+    expect(store.state.activeWorkflowRun).toMatchObject({ revision: 2, status: "paused" });
+    expect(store.state.workflowCatalog).toEqual([plan]);
   });
 
   it("keeps a newer streamed run when an earlier refresh completes", async () => {

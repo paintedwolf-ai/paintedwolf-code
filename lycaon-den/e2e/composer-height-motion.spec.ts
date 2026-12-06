@@ -200,12 +200,16 @@ webE2e.describe("composer height motion", () => {
 
   webE2e("Needs Agent leaves the workflow launcher height unchanged", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 960 });
+    const workflowsReady = page.waitForResponse(
+      (response) => response.request().method() === "GET" && response.url().includes("/v1/workflows") && response.status() === 200,
+    );
     await bootstrapChatSession(page);
+    await workflowsReady;
     const stage = liveChatStage(page);
     const launcher = stage.getByTestId("session-workflow-launcher");
     const plan = launcher.getByTestId("session-launcher-tile-plan");
-    await expect(launcher).toBeVisible({ timeout: 30_000 });
-    await expect(plan).toBeEnabled({ timeout: 30_000 });
+    await expect(launcher).toBeVisible();
+    await expect(plan).toBeEnabled();
     const height = () => launcher.evaluate((element) => element.getBoundingClientRect().height);
     const agentHeight = await height();
 
