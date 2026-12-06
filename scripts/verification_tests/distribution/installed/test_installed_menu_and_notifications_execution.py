@@ -241,6 +241,8 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
 
         def fake_run(cmd, **kwargs):
             calls.append(cmd)
+            if cmd[1] == "-c":
+                return SimpleNamespace(returncode=0, stdout=b"200\n", stderr=b"")
             if cmd[1] == "search":
                 return SimpleNamespace(returncode=0, stdout=b"0x777\n", stderr=b"")
             if cmd[1] == "windowactivate":
@@ -492,17 +494,20 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
         def fake_run(cmd, **_kwargs):
             cmds.append(cmd)
             if cmd[1] == "windowactivate":
-                # Simulate GNOME Shell returning 0 without moving _NET_ACTIVE_WINDOW.
+                # Simulate GNOME Shell returning 0 without moving _NET_ACTIVE_WINDOW or input focus.
                 return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
             if cmd[1] == "windowfocus":
                 state["focused"] = True
                 return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
-            if cmd[1] == "getactivewindow":
+            if cmd[1] in {"getactivewindow", "getwindowfocus"}:
                 wid = b"25165839\n" if state["focused"] else b"999\n"
                 return SimpleNamespace(returncode=0, stdout=wid, stderr=b"")
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-        with mock.patch.object(dmn.subprocess, "run", side_effect=fake_run):
+        with (
+            mock.patch.object(dmn._x11_ownership, "dismiss_gnome_shell_overview") as overview_mock,
+            mock.patch.object(dmn.subprocess, "run", side_effect=fake_run),
+        ):
             wid = dmn._send_window_key(
                 {"DISPLAY": ":0"},
                 "/usr/bin/xdotool",
@@ -511,6 +516,175 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
                 activate=True,
             )
         self.assertEqual(wid, "25165839")
+        overview_mock.assert_called_once()
         actions = [c[1] for c in cmds]
         self.assertIn("windowfocus", actions)
-        self.assertEqual(actions[-2:], ["windowfocus", "key"])
+        self.assertEqual(actions[-3:], ["windowfocus", "getwindowfocus", "key"])
+
+    def test_send_window_key_fails_closed_on_focus_failure_or_foreign_focus_or_stale_active(self):
+        # 1a. Non-zero windowfocus --sync MUST NOT dispatch key
+        cmds_rc: list[list[str]] = []
+
+        def focus_rc_fail(cmd, **_kwargs):
+            cmds_rc.append(cmd)
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"25165839\n", stderr=b"")
+            if cmd[1] == "windowfocus":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"focus denied")
+            raise AssertionError(f"unexpected command after windowfocus failure: {cmd}")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=focus_rc_fail):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dmn._send_window_key(
+                    {"DISPLAY": ":0"}, "/usr/bin/xdotool", "Escape", window_id="25165839", activate=False
+                )
+        self.assertIn("installed-app-x11-window-focus-failed", str(ctx.exception))
+        self.assertNotIn("key", [c[1] for c in cmds_rc])
+
+        # 1b. Exception from windowfocus --sync MUST NOT dispatch key
+        cmds_exc: list[list[str]] = []
+
+        def focus_exc_fail(cmd, **_kwargs):
+            cmds_exc.append(cmd)
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"25165839\n", stderr=b"")
+            if cmd[1] == "windowfocus":
+                raise dmn.subprocess.TimeoutExpired(cmd=cmd, timeout=5)
+            raise AssertionError(f"unexpected command after windowfocus exception: {cmd}")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=focus_exc_fail):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dmn._send_window_key(
+                    {"DISPLAY": ":0"}, "/usr/bin/xdotool", "Escape", window_id="25165839", activate=False
+                )
+        self.assertIn("installed-app-x11-window-focus-failed", str(ctx.exception))
+        self.assertNotIn("key", [c[1] for c in cmds_exc])
+
+        # 2. Foreign getwindowfocus (even after getactivewindow matches and windowfocus exits 0) -> NO key
+        cmds_foreign_focus: list[list[str]] = []
+
+        def foreign_focus_run(cmd, **_kwargs):
+            cmds_foreign_focus.append(cmd)
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"25165839\n", stderr=b"")
+            if cmd[1] == "windowfocus":
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "getwindowfocus":
+                return SimpleNamespace(returncode=0, stdout=b"999999\n", stderr=b"")
+            raise AssertionError(f"unexpected command when getwindowfocus is foreign: {cmd}")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=foreign_focus_run):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dmn._send_window_key(
+                    {"DISPLAY": ":0"}, "/usr/bin/xdotool", "Escape", window_id="25165839", activate=False
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-focused")
+        self.assertNotIn("key", [c[1] for c in cmds_foreign_focus])
+
+        # 2b. getwindowfocus raising OSError -> NO key
+        def focus_query_exc(cmd, **_kwargs):
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"25165839\n", stderr=b"")
+            if cmd[1] == "windowfocus":
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "getwindowfocus":
+                raise OSError("x11 lost")
+            raise AssertionError(f"unexpected command when getwindowfocus raises: {cmd}")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=focus_query_exc):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dmn._send_window_key(
+                    {"DISPLAY": ":0"}, "/usr/bin/xdotool", "Escape", window_id="25165839", activate=False
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-focused")
+
+        # 3. Stale active: _NET_ACTIVE_WINDOW foreign while getwindowfocus is owned -> NO key
+        cmds_stale: list[list[str]] = []
+
+        def stale_active_run(cmd, **_kwargs):
+            cmds_stale.append(cmd)
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"999999\n", stderr=b"")
+            if cmd[1] == "getwindowfocus":
+                return SimpleNamespace(returncode=0, stdout=b"25165839\n", stderr=b"")
+            raise AssertionError(f"unexpected command on stale foreign _NET_ACTIVE_WINDOW: {cmd}")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=stale_active_run):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dmn._send_window_key(
+                    {"DISPLAY": ":0"}, "/usr/bin/xdotool", "Escape", window_id="25165839", activate=False
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+        self.assertNotIn("key", [c[1] for c in cmds_stale])
+
+        # 4. Ownership proof via XRes: foreign host PID and xres-unavailable both fail closed before input
+        with (
+            mock.patch.object(dmn, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dmn, "_x11_window_local_client_pid", return_value=9999),
+            mock.patch.object(dmn.subprocess, "run") as run_mock,
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dmn._send_window_key(
+                    {"DISPLAY": ":0"},
+                    "/usr/bin/xdotool",
+                    "Escape",
+                    window_id="25165839",
+                    pids=[4242],
+                    activate=False,
+                )
+            self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-owned")
+            run_mock.assert_not_called()
+
+        with (
+            mock.patch.object(dmn, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dmn, "_x11_window_local_client_pid", return_value=None),
+            mock.patch.object(dmn.subprocess, "run") as run_mock,
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dmn._activate_x11_window(
+                    {"DISPLAY": ":0"}, "/usr/bin/xdotool", window_id="25165839", pids=[4242]
+                )
+            self.assertEqual(str(ctx.exception), "installed-app-x11-xres-unavailable")
+            run_mock.assert_not_called()
+
+        # 5. Activation fallback failure: windowactivate raises/fails AND windowfocus fails -> NO key
+        cmds_fallback: list[list[str]] = []
+
+        def fallback_fail_run(cmd, **_kwargs):
+            cmds_fallback.append(cmd)
+            if cmd[1] == "windowactivate":
+                raise OSError("activate crashed")
+            if cmd[1] in {"getactivewindow", "getwindowfocus"}:
+                return SimpleNamespace(returncode=0, stdout=b"999999\n", stderr=b"")
+            if cmd[1] == "windowfocus":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"focus failed")
+            raise AssertionError(f"unexpected command after activation+focus failure: {cmd}")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=fallback_fail_run):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dmn._send_window_key(
+                    {"DISPLAY": ":0"}, "/usr/bin/xdotool", "Escape", window_id="25165839", activate=True
+                )
+        self.assertIn("installed-app-x11-window-activation-failed", str(ctx.exception))
+        self.assertNotIn("key", [c[1] for c in cmds_fallback])
+
+        # 5b. windowactivate exits 0 without moving focus AND fallback windowfocus fails -> NO key
+        cmds_zero_fallback: list[list[str]] = []
+
+        def zero_act_fallback_fail(cmd, **_kwargs):
+            cmds_zero_fallback.append(cmd)
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] in {"getactivewindow", "getwindowfocus"}:
+                return SimpleNamespace(returncode=0, stdout=b"999999\n", stderr=b"")
+            if cmd[1] == "windowfocus":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"focus denied")
+            raise AssertionError(f"unexpected command after fallback focus failure: {cmd}")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=zero_act_fallback_fail):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dmn._send_window_key(
+                    {"DISPLAY": ":0"}, "/usr/bin/xdotool", "Escape", window_id="25165839", activate=True
+                )
+        self.assertIn("installed-app-x11-window-focus-failed", str(ctx.exception))
+        self.assertNotIn("key", [c[1] for c in cmds_zero_fallback])
