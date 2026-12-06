@@ -26,6 +26,9 @@ export type SurfaceReveal = {
   reset: () => void;
 };
 
+/** Bounded fallback when a compositor or headless display stalls rAF VSync. */
+const AFTER_PAINT_FALLBACK_MS = 250;
+
 export function afterPaint(run: () => void): () => void {
   // Hidden windows may throttle animation frames.
   if (
@@ -41,11 +44,31 @@ export function afterPaint(run: () => void): () => void {
   }
   let outer = 0;
   let inner = 0;
-  // Two frames separate preparation from publication.
+  let settled = false;
+  let fallback: ReturnType<typeof setTimeout> | undefined;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    if (fallback !== undefined) {
+      clearTimeout(fallback);
+      fallback = undefined;
+    }
+    cancelAnimationFrame(outer);
+    cancelAnimationFrame(inner);
+    run();
+  };
+  // Two frames separate preparation from publication; a bounded timer guarantees
+  // surfaces still reveal when a compositor or headless display stalls rAF VSync.
+  fallback = setTimeout(finish, AFTER_PAINT_FALLBACK_MS);
   outer = requestAnimationFrame(() => {
-    inner = requestAnimationFrame(run);
+    inner = requestAnimationFrame(finish);
   });
   return () => {
+    settled = true;
+    if (fallback !== undefined) {
+      clearTimeout(fallback);
+      fallback = undefined;
+    }
     cancelAnimationFrame(outer);
     cancelAnimationFrame(inner);
   };
