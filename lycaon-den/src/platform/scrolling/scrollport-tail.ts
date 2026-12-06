@@ -1,7 +1,8 @@
 import { cancelScrollportFrame, scheduleScrollportFrame } from "./scrollport-frame.ts";
 import { SCROLL_EPSILON_PX, TAIL_BOUND_CONFIRM_FRAMES, devicePixelTolerance, type ScrollportCommitSource, type ScrollportTailPolicy } from "./scrollport-motion-types.ts";
-
+import type { ExtentLease, ExtentLeaseOwner } from "./scrollport-extent.ts";
 import type { ScrollportRevealOptions } from "./scrollport-reveal.ts";
+
 type TailPorts = {
   invalidateGeometry(): void;
   measureGeometry<T>(run: () => T): T;
@@ -15,6 +16,11 @@ type TailPorts = {
   pressActive(): boolean;
   commit(offset: number, source: ScrollportCommitSource): void;
   revealOffset(offset: number, options?: ScrollportRevealOptions): Promise<boolean>;
+  acquireExtentLease(
+    owner: ExtentLeaseOwner,
+    floorOffset: number,
+    opts?: { caller?: string; publish?: boolean },
+  ): ExtentLease;
 };
 
 const MAX_INTERRUPTED_GLIDE_RETRIES = 2;
@@ -24,6 +30,8 @@ export class ScrollportTail {
   private tailBoundTimer: ReturnType<typeof setTimeout> | undefined;
   private deferredTailBoundAttempts = 0;
   private interruptedGlideRetries = 0;
+  private overrunClearFrames = 0;
+  private contractionLease: ExtentLease | undefined;
   tailRangeReleased = false;
   glidingToTail = false;
   private tailPin: (() => boolean) | null = null;
@@ -61,8 +69,52 @@ export class ScrollportTail {
     return (
       this.tailOffsetResolver !== undefined ||
       this.ports.extentHeld() > 0 ||
+      this.contractionLease !== undefined ||
       this.ports.isDirectInputActive()
     );
+  }
+
+  holdUndeclaredContraction(floorOffset: number, caller = "undeclared_contraction:acquire"): void {
+    if (this.disposed) return;
+    if (!this.contractionLease) {
+      this.contractionLease = this.ports.acquireExtentLease("undeclared_contraction", floorOffset, { caller });
+    } else {
+      this.contractionLease.raise(floorOffset, caller);
+    }
+  }
+
+  releaseContractionLease(caller = "undeclared_contraction:release"): void {
+    const lease = this.contractionLease;
+    if (!lease) return;
+    this.contractionLease = undefined;
+    this.overrunClearFrames = 0;
+    lease.release(caller);
+  }
+
+  /** Acquires or lowers an undeclared-contraction lease when layout finds the offset past the tail. */
+  noteLayoutContraction(undeclared: boolean): void {
+    if (
+      this.disposed ||
+      !undeclared ||
+      this.ports.isDirectInputActive() ||
+      this.isTailPinned() ||
+      this.tailRangeReleased ||
+      this.glidingToTail
+    ) {
+      return;
+    }
+    const offset = this.viewport.scrollTop;
+    if (this.contractionLease) {
+      this.contractionLease.lower(offset, "undeclared_contraction:lower");
+      return;
+    }
+    if (offset <= SCROLL_EPSILON_PX) return;
+    const tail = this.ports.tailOffsetY();
+    if (offset > tail + SCROLL_EPSILON_PX) {
+      this.contractionLease = this.ports.acquireExtentLease("undeclared_contraction", offset, {
+        caller: "undeclared_contraction:acquire",
+      });
+    }
   }
 
   reconcilePinnedTail(): void {
@@ -84,6 +136,7 @@ export class ScrollportTail {
 
   releaseTailRange(): void {
     this.tailRangeReleased = true;
+    this.releaseContractionLease("releaseTailRange");
     this.reconcileTailBound();
   }
 
@@ -122,8 +175,17 @@ export class ScrollportTail {
     const overrun = this.ports.measureGeometry(() => this.tailOverrunTail());
     if (overrun === null) {
       this.interruptedGlideRetries = 0;
+      if (this.contractionLease) {
+        this.overrunClearFrames += 1;
+        if (this.overrunClearFrames > 3) {
+          this.releaseContractionLease("confirmTailBound:cleared");
+        } else {
+          this.awaitTailBoundConfirmation(pending.attempts, pending.sampled);
+        }
+      }
       return;
     }
+    this.overrunClearFrames = 0;
     if (Math.abs(overrun - pending.sampled) > SCROLL_EPSILON_PX && pending.attempts > 1) {
       // Changing geometry needs another confirmation; this sample is the next baseline.
       this.awaitTailBoundConfirmation(pending.attempts - 1, overrun);
@@ -134,15 +196,31 @@ export class ScrollportTail {
       this.interruptedGlideRetries = 0;
       this.tailRangeReleased = true;
       this.ports.commit(overrun, "tail_bound");
+      this.releaseContractionLease("confirmTailBound");
       this.ports.measureGeometry(() => {
-        this.ports.resizeRetainedExtent("confirmTailBound");
         this.reconcilePinnedTail();
       });
       return;
     }
     // Range this scrollport held closes smoothly under the reader.
     this.glidingToTail = true;
-    void this.ports.revealOffset(overrun, { motion: "settle" }).then(
+    const startOffset = this.viewport.scrollTop;
+    if (!this.contractionLease) {
+      this.contractionLease = this.ports.acquireExtentLease("undeclared_contraction", startOffset, {
+        caller: "confirmTailBound:glide",
+      });
+    }
+    void this.ports.revealOffset(overrun, {
+      motion: "settle",
+      coordinates: {
+        read: () => this.viewport.scrollTop,
+        publish: (offset: number) => {
+          const liveTail = this.ports.tailOffsetY();
+          this.ports.commit(Math.max(liveTail, offset), "reveal");
+          this.contractionLease?.lower(this.viewport.scrollTop, "undeclared_contraction:glide");
+        },
+      },
+    }).then(
       (arrived) => this.finishTailGlide(arrived),
       () => this.finishTailGlide(false),
     );
@@ -163,10 +241,17 @@ export class ScrollportTail {
     }
     this.interruptedGlideRetries = 0;
     this.tailRangeReleased = true;
+    this.releaseContractionLease("finishTailGlide");
     this.ports.measureGeometry(() => {
-      this.ports.resizeRetainedExtent("finishTailGlide");
       this.reconcilePinnedTail();
+      const tail = this.ports.tailOffsetY();
+      if (this.viewport.scrollTop > tail + SCROLL_EPSILON_PX) {
+        this.ports.commit(tail, "tail_bound");
+      }
     });
+    if (this.ports.extentHeld() > 0) {
+      this.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
+    }
   }
 
   private deferTailBoundReconcile(attempts: number): void {
@@ -207,7 +292,6 @@ export class ScrollportTail {
   }
 
   private tailOverrunTail(): number | null {
-    // A press anchor holds the overrun, and its settle glide is already returning it.
     if (this.disposed || this.ports.isDirectInputActive() || this.ports.pressActive() || this.glidingToTail) return null;
     const tail = this.ports.tailOffsetY();
     if (this.viewport.scrollTop <= tail + SCROLL_EPSILON_PX) return null;
@@ -217,6 +301,7 @@ export class ScrollportTail {
   dispose(): void {
     this.disposed = true;
     this.tailPin = null;
+    this.releaseContractionLease("dispose");
     this.cancelTailBoundReconcile();
   }
 }

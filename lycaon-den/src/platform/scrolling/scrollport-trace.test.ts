@@ -169,15 +169,10 @@ describe("I5 trace completeness", () => {
     // 2. Relative content shift.
     fixture.motion.shiftContent(-50, 1400);
 
-    // 3. Disclosure contraction creates and clears a spacer (extent-hold).
-    const shell = document.createElement("div");
-    const inner = fixture.viewport.firstElementChild!;
-    inner.insertBefore(shell, inner.firstChild);
-    vi.spyOn(shell, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 400, 300));
-    shell.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    const change = fixture.motion.declareHeightChange(shell, { contraction: 200 });
+    // 3. Layout compensation past the tail creates a spacer (extent-hold), then repin clears it.
+    fixture.motion.commit(1500, "layout_compensation");
     expect(fixture.viewport.querySelector(`[${SCROLLPORT_EXTENT_HOLD_ATTR}]`)).not.toBeNull();
-    change.end();
+    fixture.motion.commit(1400, "repin_tail");
 
     // 4. Native clamp restoration (layout_compensation).
     fixture.motion.commit(1400, "jump");
@@ -263,18 +258,15 @@ describe("ScrollportTrace records", () => {
     });
     fixture.host.dataset.testid = "chat-stream";
     document.body.appendChild(fixture.host);
-    const shell = document.createElement("div");
-    fixture.viewport.firstElementChild!.insertBefore(shell, fixture.viewport.firstElementChild!.firstChild);
-    vi.spyOn(shell, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 400, 300));
-    shell.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    const first = fixture.motion.declareHeightChange(shell, { contraction: 150 });
-    first.end();
+    // Undeclared contraction under direct input creates a spacer; dispose clears it.
+    fixture.motion.input.noteNativeInput("wheel");
+    fixture.setNaturalScrollHeight(1850);
+    fixture.motion.dispose();
     expect(level1.ofEvent("extent-hold")).toHaveLength(0);
     fixture.host.remove();
 
     // Now switch to level 2 and verify creation and clear both record extent-hold.
     const level2 = captureScrollDebug("2");
-    fixture.motion.dispose();
     const fixture2 = createScrollportFixture({
       clientHeight: 600,
       initialScrollHeight: 2000,
@@ -282,12 +274,8 @@ describe("ScrollportTrace records", () => {
     });
     fixture2.host.dataset.testid = "chat-stream";
     document.body.appendChild(fixture2.host);
-    const shell2 = document.createElement("div");
-    fixture2.viewport.firstElementChild!.insertBefore(shell2, fixture2.viewport.firstElementChild!.firstChild);
-    vi.spyOn(shell2, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 400, 300));
-    shell2.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    const second = fixture2.motion.declareHeightChange(shell2, { contraction: 150 });
-    second.end();
+    fixture2.motion.input.noteNativeInput("wheel");
+    fixture2.setNaturalScrollHeight(1850);
     fixture2.motion.dispose();
     fixture2.host.remove();
 
@@ -298,18 +286,18 @@ describe("ScrollportTrace records", () => {
       from: "0",
       to: "150",
       contribution: "150",
-      natural: "2000",
+      natural: "1850",
       clientHeight: "600",
-      offset: "1400",
-      caller: "declareHeightChange",
+      offset: "1250",
+      caller: "write:layout_compensation",
     });
-    expect(holds[0]?.fields.holders).toContain("contraction");
+    expect(holds[0]?.fields.holders).toContain("direct_input");
     expect(holds.at(-1)?.fields).toMatchObject({
       host: "chat-stream",
       from: "150",
       to: "0",
       contribution: "0",
-      caller: "scheduleRetainedExtentReclaim",
+      caller: "dispose",
     });
   });
 
@@ -331,14 +319,14 @@ describe("ScrollportTrace records", () => {
     expect(trace.ofEvent("offset-reversal")).toHaveLength(0);
 
     // Monotonic moves inside a disclosure motion do not record offset-reversal.
-    const monotonic = fixture.motion.declareHeightChange(shell);
+    const monotonic = fixture.motion.declareHeightChange(shell, "close");
     fixture.motion.commit(900, "content_shift");
     fixture.motion.commit(860, "tail_bound");
     monotonic.end();
     expect(trace.ofEvent("offset-reversal")).toHaveLength(0);
 
     // Reversing direction inside one disclosure motion records both sources.
-    const reversing = fixture.motion.declareHeightChange(shell);
+    const reversing = fixture.motion.declareHeightChange(shell, "close");
     fixture.motion.commit(800, "content_shift");
     fixture.motion.commit(869, "layout_compensation");
     reversing.end();

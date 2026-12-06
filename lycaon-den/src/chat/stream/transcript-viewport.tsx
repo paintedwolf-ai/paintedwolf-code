@@ -16,7 +16,6 @@ import {
   type Accessor,
   type ParentProps,
 } from "solid-js";
-import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
 import { denScrollDebugLog } from "./den-scroll-debug.ts";
 import {
   isShellLayoutUnstable,
@@ -487,9 +486,6 @@ export function createTranscriptViewportController(opts: {
     beginDisclosureMotion: (key, direction) => {
       const target = stream;
       if (!target) return () => {};
-      if (direction === "close") {
-        scrollportMotionForViewport(target)?.tail.releaseTailRange();
-      }
       if (saveTimer !== undefined) {
         clearTimeout(saveTimer);
         saveTimer = undefined;
@@ -555,12 +551,7 @@ export function createTranscriptViewportController(opts: {
             userScrolledAway: motion.userScrolledAway,
           });
           if (motion.wasFollowing && !motion.userScrolledAway) {
-            const tail = streamTailOffset(target);
-            if (motion.direction === "close") {
-              followLatest();
-              commitStreamTail(target, "repin_tail");
-              reconcileStreamLayout(target);
-            } else if (tail - target.scrollTop <= 1) {
+            if (motion.direction === "close" || streamTailOffset(target) - target.scrollTop <= 1) {
               followLatest();
             }
           }
