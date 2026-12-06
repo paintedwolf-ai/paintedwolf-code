@@ -92,8 +92,17 @@ class ScrollportMotion {
   }
 
   declareHeightChange(shell: HTMLElement, opts?: { contraction?: number }): DeclaredHeightChange {
-    const change = this.pressAnchor.declare(shell);
     const contraction = opts?.contraction ?? 0;
+    // Prototype: a close that would end past the tail takes no press anchor and holds no range.
+    if ((globalThis as { __closeYieldsAtTail?: boolean }).__closeYieldsAtTail === true && contraction > SCROLL_EPSILON_PX) {
+      const pastTail = this.extent.measureGeometry(() =>
+        this.viewport.scrollTop > Math.max(0, this.extent.contentHeight() - contraction - this.extent.geometry("clientHeight")) + SCROLL_EPSILON_PX);
+      if (pastTail) {
+        this.pressAnchor.end();
+        return { end: () => {} };
+      }
+    }
+    const change = this.pressAnchor.declare(shell);
     if (!this.pressAnchor.active || contraction <= SCROLL_EPSILON_PX || !this.extent.canRetainExtent()) return change;
     const reservation = { floor: 0 };
     this.extent.measureGeometry(() => {
@@ -233,6 +242,9 @@ class ScrollportMotion {
       const nextY =
         axis === "x" ? beforeY : Math.max(0, Math.min(maxY, wanted));
 
+      (globalThis as { __scrollProbe?: (entry: string) => void }).__scrollProbe?.(
+        `commit host=${this.host.dataset.testid ?? this.host.className.split(" ")[0]} source=${source} from=${beforeY} to=${nextY} max=${maxY} client=${this.extent.geometry("clientHeight")} connected=${this.viewport.isConnected}`,
+      );
       if (isStreamScrollTraceVerbose()) {
         denScrollDebugLog("scroll", "commit", {
           source,

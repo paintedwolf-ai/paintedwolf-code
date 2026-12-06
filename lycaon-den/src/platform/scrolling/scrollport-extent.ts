@@ -170,6 +170,9 @@ export class ScrollportExtent {
     // Range past the tail is only ever an offset the reader occupies, or one a pending write targets.
     const occupied = Math.max(this.viewport.scrollTop, extraCeiling);
     let wanted = Math.max(0, Math.ceil(occupied - naturalMax));
+    (globalThis as { __scrollProbe?: (entry: string) => void }).__scrollProbe?.(
+      `publish host=${this.hostLabel()} wanted=${wanted} natural=${natural} content=${this.contentHeight()} client=${this.geometry("clientHeight")} top=${this.viewport.scrollTop} ceiling=${extraCeiling} contribution=${this.extentHoldContributionPx} applied=${this.extentHoldAppliedPx} owners reserved=${this.reservedContractions.size} input=${this.ports.isDirectInputActive()} press=${this.ports.pressActive()} pinned=${this.ports.isTailPinned()}`,
+    );
     // Held range does not shrink during direct input to prevent paint and hit-test offset divergence.
     if (this.ports.isDirectInputActive()) wanted = Math.max(wanted, Math.round(this.extentHoldContributionPx));
     if (wanted <= 0) {

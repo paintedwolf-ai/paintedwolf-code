@@ -73,7 +73,7 @@ window.__scrollThread = {
       const t0 = performance.now();
       const log = (entry) => {
         this.entries.push(`${Math.round(performance.now() - t0)}ms ${entry}`);
-        if (this.entries.length > 400) this.entries.splice(0, this.entries.length - 400);
+        if (this.entries.length > 6000) this.entries.splice(0, this.entries.length - 6000);
       };
       this.log = log;
       v.addEventListener("scroll", () => log(`scroll top=${v.scrollTop} height=${v.scrollHeight}`), { passive: true, capture: true });
@@ -86,6 +86,42 @@ window.__scrollThread = {
       });
       const by = v.scrollBy.bind(v);
       v.scrollBy = (...args) => { log(`write by=${JSON.stringify(args)}`); return by(...args); };
+      // Probe: product hooks report here, and each frame or spacer write records what changed.
+      window.__scrollProbe = (entry) => log(entry);
+      const rowHeights = new Map();
+      let lastSignature = "";
+      const snapshot = (why, always) => {
+        const hold = v.querySelector("[data-scrollport-extent-hold]");
+        const box = v.getBoundingClientRect().height;
+        const changed = [];
+        const seen = new Set();
+        for (const row of v.querySelectorAll(".transcript-viewport-row, .den-transcript-virtual-runway")) {
+          const key = row.dataset.msgId ?? row.dataset.timeRow ?? row.dataset.transcriptTail ?? `runway-${row.dataset.transcriptRunway}`;
+          seen.add(key);
+          const h = Math.round(row.getBoundingClientRect().height * 10) / 10;
+          const before = rowHeights.get(key);
+          if (before === undefined) changed.push(`+${key.slice(0, 13)}=${h}`);
+          else if (Math.abs(h - before) >= 1) changed.push(`${key.slice(0, 13)} ${before}>${h}`);
+          rowHeights.set(key, h);
+        }
+        for (const key of [...rowHeights.keys()]) {
+          if (seen.has(key)) continue;
+          changed.push(`-${key.slice(0, 13)}=${rowHeights.get(key)}`);
+          rowHeights.delete(key);
+        }
+        const signature = `top=${top.get.call(v)} height=${v.scrollHeight} client=${v.clientHeight} box=${box} hold=${hold ? hold.style.height : "none"}`;
+        if (!always && signature === lastSignature && changed.length === 0) return;
+        lastSignature = signature;
+        log(`${why} ${signature} rows[${changed.join(", ")}]`);
+      };
+      new MutationObserver((records) => {
+        const touched = records.some((record) =>
+          (record.target instanceof Element && record.target.hasAttribute("data-scrollport-extent-hold")) ||
+          [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element && node.hasAttribute("data-scrollport-extent-hold")));
+        if (touched) snapshot("hold-write", true);
+      }).observe(v, { subtree: true, childList: true, attributes: true, attributeFilter: ["style"] });
+      const frame = () => { snapshot("frame", false); requestAnimationFrame(frame); };
+      requestAnimationFrame(frame);
     }
     return this.entries.splice(0).join("\n");
   },
@@ -209,6 +245,26 @@ window.__scrollThread = {
     v.addEventListener("scroll", above, { passive: true });
     this.above = above;
     return true;
+  },
+
+  /** Probe: presses the header of the newest activity section when it is in the wanted state. */
+  pressSection(wantOpen) {
+    const v = this.stream();
+    const vr = v.getBoundingClientRect();
+    const shell = [...v.querySelectorAll(".den-activity-span")].at(-1);
+    const el = shell?.querySelector(":scope > .den-transcript-disclosure-header");
+    if (!shell || !el) return "no section";
+    const open = el.getAttribute("aria-expanded") === "true";
+    if (open !== wantOpen) return `already ${open ? "open" : "closed"}`;
+    const r = el.getBoundingClientRect();
+    const init = { bubbles: true, cancelable: true, detail: 1, clientX: r.left + 40, clientY: r.top + r.height / 2, view: window };
+    this.log?.(`press section open=${open} headerTop=${Math.round(r.top - vr.top)} inView=${r.top > vr.top && r.bottom < vr.bottom} shell=${Math.round(shell.getBoundingClientRect().height)} entries=${shell.dataset.count} yields=${window.__closeYieldsAtTail === true}`);
+    el.dispatchEvent(new PointerEvent("pointerdown", { ...init, pointerType: "mouse" }));
+    el.dispatchEvent(new MouseEvent("mousedown", init));
+    el.dispatchEvent(new PointerEvent("pointerup", { ...init, pointerType: "mouse" }));
+    el.dispatchEvent(new MouseEvent("mouseup", init));
+    el.dispatchEvent(new MouseEvent("click", init));
+    return `${open ? "close" : "open"} ${el.textContent.trim().replace(/\s+/g, " ").slice(0, 40)}`;
   },
 
   /** A pointer-shaped press on the newest visible disclosure; returns its label. */

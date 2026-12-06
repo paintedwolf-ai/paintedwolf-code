@@ -27,7 +27,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let status = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["probe"] => probe::run(),
-        ["scroll-invariants", url] => scroll_invariants::run(url),
+        ["scroll-invariants", url] => scroll_invariants::run(url, false),
+        ["scroll-invariants", url, "yield"] => scroll_invariants::run(url, true),
+        ["close-bounce-probe", url] => scroll_invariants::probe_close(url),
         ["command-receipt-smoke", url] => command_receipt_smoke::run(url),
         ["wheel-glide"] => wheel_glide::run(),
         ["wea-native-probe", url, screenshot_path] => wea_native_probe::run(url, screenshot_path),

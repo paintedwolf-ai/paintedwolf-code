@@ -62,7 +62,9 @@ struct ScrollingNode {
     position_y: f64,
 }
 
-pub fn run(url: &str) -> i32 {
+/// Probe: opens and closes the newest activity section at and near the tail, first as shipped and
+/// then with the close yielding at the tail, and prints the whole journal for each press.
+pub fn probe_close(url: &str) -> i32 {
     let mtm = MainThreadMarker::new().expect("main thread");
     let den = Driver::open(mtm, WINDOW, Some(RETURNING_PERSON));
     den.load_url(url);
@@ -70,6 +72,46 @@ pub fn run(url: &str) -> i32 {
         println!("FAIL: harness chat did not load: {error}");
         return 1;
     }
+    den.eval("__scrollThread.journal(), 0");
+    let dump = |label: &str| {
+        let journal = den.eval("__scrollThread.journal()").unwrap_or_default();
+        println!("=== {label}\n    {}", journal.replace('\n', "\n    "));
+    };
+    for yields in [false, true] {
+        den.eval(&format!("window.__closeYieldsAtTail = {yields}, 0"));
+        for (case, up_notches) in [("at the tail", 0usize), ("one notch up", 1), ("three notches up", 3)] {
+            for round in 0..3 {
+                flick(&den, FLICK_NOTCHES, -1);
+                den.spin(SETTLE);
+                dump(&format!("yields={yields} {case} {round}: settled before open"));
+                let pressed = den.eval("__scrollThread.pressSection(false)").unwrap_or_default();
+                den.spin(SETTLE);
+                dump(&format!("yields={yields} {case} {round}: {pressed}"));
+                flick(&den, FLICK_NOTCHES, -1);
+                den.spin(SETTLE);
+                if up_notches > 0 {
+                    flick(&den, up_notches, 1);
+                    den.spin(SETTLE);
+                }
+                dump(&format!("yields={yields} {case} {round}: positioned before close"));
+                let pressed = den.eval("__scrollThread.pressSection(true)").unwrap_or_default();
+                den.spin(Duration::from_millis(2600));
+                dump(&format!("yields={yields} {case} {round}: {pressed}"));
+            }
+        }
+    }
+    0
+}
+
+pub fn run(url: &str, yields: bool) -> i32 {
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let den = Driver::open(mtm, WINDOW, Some(RETURNING_PERSON));
+    den.load_url(url);
+    if let Err(error) = boot(&den) {
+        println!("FAIL: harness chat did not load: {error}");
+        return 1;
+    }
+    den.eval(&format!("window.__closeYieldsAtTail = {yields}, 0"));
     // The probe found a scrolling thread on this host, so the chat must have a tree.
     if den.scrolling_tree().trim().is_empty() {
         println!("FAIL: WebKit built no scrolling tree for the chat, though the probe found a scrolling thread");
@@ -235,6 +277,25 @@ fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) {
         "{label}: scrolling thread at {:.0} of {:.0}, main thread at {:.0} of {:.0}",
         node.position_y, node.content_height, g.top, g.height
     );
+    // Probe: who asked for range past the tail since the previous check.
+    let mut owners = std::collections::BTreeMap::<String, usize>::new();
+    for line in journal.lines() {
+        let Some(at) = line.find("publish host=") else { continue };
+        let entry = &line[at..];
+        if entry.contains(" wanted=0 ") {
+            continue;
+        }
+        let host = entry.split_whitespace().next().unwrap_or_default();
+        let who = entry.split(" owners ").nth(1).unwrap_or_default();
+        *owners.entry(format!("{host} {who}")).or_default() += 1;
+    }
+    for (who, count) in &owners {
+        println!("  range held x{count}: {who}");
+    }
+    let odd = journal.lines().filter(|line| line.contains("client=0 ") && line.contains("commit host=")).collect::<Vec<_>>();
+    for line in odd.iter().take(3) {
+        println!("  zero-geometry commit: {line}");
+    }
     if (node.position_y - g.top).abs() > 1.0 {
         failures.push(format!(
             "{label}: painted at offset {:.0} but hit testing at {:.0}; clicks land {:.0}px from the pointer",
