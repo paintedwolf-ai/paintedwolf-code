@@ -1,9 +1,9 @@
 import { vi } from "vitest";
-import { mockScrollerMotion } from "../../test/scroll-mock.ts";
-import { bindScrollportMotion, unbindScrollportMotion } from "./scrollport-motion.ts";
-import type { DeclaredHeightChange } from "./scrollport-press-anchor.ts";
-import type { ScrollportCommitSource } from "./scrollport-motion-types.ts";
-import { extentHoldPx, stubAnimationFrames } from "./scrollport-motion-test-harness.ts";
+import { mockScrollerMotion } from "../../../test/scroll-mock.ts";
+import { bindScrollportMotion, unbindScrollportMotion } from "../scrollport-motion.ts";
+import type { DeclaredHeightChange } from "../scrollport-press-anchor.ts";
+import type { ScrollportCommitSource } from "../scrollport-motion-types.ts";
+import { extentHoldPx, stubAnimationFrames } from "../scrollport-motion-test-harness.ts";
 
 export type StartPosition = "tail" | "near-tail" | "mid-history";
 
