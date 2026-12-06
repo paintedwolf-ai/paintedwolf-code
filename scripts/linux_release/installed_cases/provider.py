@@ -57,16 +57,18 @@ class ProviderFixture:
                      if isinstance(row, dict) and row.get('type') == 'function'
                      and isinstance(row.get('function'), dict)
                      and isinstance(row['function'].get('name'), str)}
-        def _is_visual_projection(row: dict) -> bool:
-            content = row.get('content')
+        def _is_trailing_visual_projection(idx: int) -> bool:
+            if idx != len(messages) - 1 or idx < 1 or messages[idx - 1]['role'] != 'tool':
+                return False
+            content = messages[idx].get('content')
             return (
-                row.get('role') == 'user'
+                messages[idx]['role'] == 'user'
                 and isinstance(content, list)
                 and any(isinstance(part, dict) and part.get('type') == 'image_url' for part in content)
             )
 
         last_user = max(
-            (i for i, row in enumerate(messages) if row['role'] == 'user' and not _is_visual_projection(row)),
+            (i for i, row in enumerate(messages) if row['role'] == 'user' and not _is_trailing_visual_projection(i)),
             default=-1,
         )
         turn_messages = messages[last_user + 1:]

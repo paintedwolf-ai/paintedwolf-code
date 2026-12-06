@@ -32,10 +32,40 @@ class InstalledProviderTests(unittest.TestCase):
         visual_req = self.request(True)
         visual_req['messages'].append({
             'role': 'user',
-            'content': [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}],
+            'content': [
+                {'type': 'text', 'text': 'Tool image from qualification-0'},
+                {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}},
+            ],
         })
         self.assertEqual(fixture.completion(visual_req)['choices'][0]['finish_reason'], 'stop')
         self.assertIs(fixture.observations[-1]['completed'], True)
+        # Subsequent independent user messages (text or multimodal image_url) must NEVER borrow
+        # completion from the earlier turn.
+        for follow_up in [
+            [
+                {'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}]},
+                {'role': 'assistant', 'content': 'Fixture complete.'},
+                {'role': 'user', 'content': 'independent second turn'},
+            ],
+            [
+                {'role': 'assistant', 'content': 'Fixture complete.'},
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': 'independent multimodal turn'},
+                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,BBBB'}},
+                ]},
+            ],
+            [
+                {'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}]},
+                {'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,CCCC'}}]},
+            ],
+            [
+                {'role': 'user', 'content': 'plain text user message after tool'},
+            ],
+        ]:
+            next_req = self.request(True)
+            next_req['messages'].extend(follow_up)
+            self.assertEqual(fixture.completion(next_req)['choices'][0]['finish_reason'], 'tool_calls')
+            self.assertIs(fixture.observations[-1]['completed'], False)
         self.assertNotIn('private', json.dumps(fixture.observations))
         request = self.request()
         request['messages'][0]['content'] = 'tool result qualification-0'
