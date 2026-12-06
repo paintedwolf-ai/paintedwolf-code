@@ -1,0 +1,70 @@
+{
+ "affected": [
+  {
+   "ecosystem_specific": {
+    "imports": [
+     {
+      "path": "github.com/kubeshark/kubeshark/cmd",
+      "symbols": [
+       "Execute",
+       "mcpServer.callStartKubeshark"
+      ]
+     }
+    ]
+   },
+   "package": {
+    "ecosystem": "Go",
+    "name": "github.com/kubeshark/kubeshark"
+   },
+   "ranges": [
+    {
+     "events": [
+      {
+       "introduced": "0.0.2-0.20260206182249-0bbbb473ea3f"
+      },
+      {
+       "fixed": "0.0.2-0.20260812200004-a76a1920dc75"
+      }
+     ],
+     "type": "SEMVER"
+    }
+   ]
+  }
+ ],
+ "aliases": [
+  "CVE-2026-129236",
+  "GHSA-8vf2-hxg5-crqh"
+ ],
+ "database_specific": {
+  "review_status": "UNREVIEWED",
+  "url": "https://pkg.go.dev/vuln/GO-2026-6985"
+ },
+ "details": "Kubeshark: MCP `start_kubeshark` argument injection via `pod_regex` \u2192 image redirect \u2192 cluster takeover in github.com/kubeshark/kubeshark",
+ "id": "GO-2026-6985",
+ "modified": "2026-11-23T20:04:38Z",
+ "published": "2026-11-23T20:04:38Z",
+ "references": [
+  {
+   "type": "ADVISORY",
+   "url": "https://github.com/kubeshark/kubeshark/security/advisories/GHSA-8vf2-hxg5-crqh"
+  },
+  {
+   "type": "ADVISORY",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-129236"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/kubeshark/kubeshark/commit/a76a1920dc7587be700a17f1592f58a9512ad214"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/kubeshark/kubeshark/pull/1957"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/kubeshark/kubeshark/releases/tag/v53.4.0"
+  }
+ ],
+ "schema_version": "1.3.1",
+ "summary": "Kubeshark: MCP `start_kubeshark` argument injection via `pod_regex` \u2192 image redirect \u2192 cluster takeover in github.com/kubeshark/kubeshark"
+}

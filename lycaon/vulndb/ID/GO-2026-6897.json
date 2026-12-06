@@ -4,57 +4,6 @@
    "ecosystem_specific": {},
    "package": {
     "ecosystem": "Go",
-    "name": "github.com/imgproxy/imgproxy"
-   },
-   "ranges": [
-    {
-     "events": [
-      {
-       "introduced": "0"
-      }
-     ],
-     "type": "SEMVER"
-    }
-   ]
-  },
-  {
-   "ecosystem_specific": {},
-   "package": {
-    "ecosystem": "Go",
-    "name": "github.com/imgproxy/imgproxy/v2"
-   },
-   "ranges": [
-    {
-     "events": [
-      {
-       "introduced": "0"
-      }
-     ],
-     "type": "SEMVER"
-    }
-   ]
-  },
-  {
-   "ecosystem_specific": {},
-   "package": {
-    "ecosystem": "Go",
-    "name": "github.com/imgproxy/imgproxy/v3"
-   },
-   "ranges": [
-    {
-     "events": [
-      {
-       "introduced": "0"
-      }
-     ],
-     "type": "SEMVER"
-    }
-   ]
-  },
-  {
-   "ecosystem_specific": {},
-   "package": {
-    "ecosystem": "Go",
     "name": "github.com/imgproxy/imgproxy/v4"
    },
    "ranges": [
@@ -76,12 +25,12 @@
   "GHSA-hff9-5pqw-6w9f"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-6897"
  },
- "details": "imgproxy has integer overflow in imgproxy ICO loader that causes denial of service and may permit remote code execution in github.com/imgproxy/imgproxy",
+ "details": "Integer overflow in ICO loader in github.com/imgproxy/imgproxy/v4",
  "id": "GO-2026-6897",
- "modified": "2026-11-05T22:54:57Z",
+ "modified": "2026-12-04T21:12:34Z",
  "published": "2026-11-05T22:54:57Z",
  "references": [
   {
@@ -98,5 +47,5 @@
   }
  ],
  "schema_version": "1.3.1",
- "summary": "imgproxy has integer overflow in imgproxy ICO loader that causes denial of service and may permit remote code execution in github.com/imgproxy/imgproxy"
+ "summary": "Integer overflow in ICO loader in github.com/imgproxy/imgproxy/v4"
 }
