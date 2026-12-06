@@ -224,7 +224,7 @@ export function createChatWorkflowState(
           }
         },
       },
-    ).catch(() => undefined);
+    );
   };
 
   return {
