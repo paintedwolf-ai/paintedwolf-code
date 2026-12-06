@@ -107,20 +107,17 @@ def validate(document: dict, engine: dict, namespaces: dict, uid: int) -> list[d
 def _expected_browser_image(binding: dict, selected_generation_id: str | None = None) -> list[int]:
     image = probe_path(binding, 'browser-observer')
     expected = binding['images'][str(image)]
-    if not selected_generation_id:
+    if selected_generation_id is None:
         return [expected['device'], expected['inode'], expected['bytes']]
     if not isinstance(selected_generation_id, str) or re.fullmatch(r'[0-9a-f]{64}', selected_generation_id) is None:
         raise ValueError('browser observer received malformed selected_generation_id')
     install_root = Path(binding['install_root'])
-    gen_dir = install_root / 'generations' / selected_generation_id
-    gen_image = gen_dir / RESOURCE_ROLES['browser-observer']
-    if gen_image.is_symlink():
-        resolved_gen = gen_dir.resolve(strict=True)
-        resolved = gen_image.resolve(strict=True)
-        if not resolved.is_relative_to(resolved_gen):
-            raise ValueError('selected generation browser observer symlink escapes generation root')
-        gen_image = resolved
-    candidate = file_identity(gen_image)
+    expected_gen = install_root.resolve(strict=True) / 'generations' / selected_generation_id
+    gen_image = install_root / 'generations' / selected_generation_id / RESOURCE_ROLES['browser-observer']
+    resolved = gen_image.resolve(strict=True)
+    if not resolved.is_relative_to(expected_gen):
+        raise ValueError('selected generation browser observer escapes generation root')
+    candidate = file_identity(resolved)
     candidate.pop('header', None)
     if (candidate['sha256'] != expected['sha256']
             or candidate['bytes'] != expected['bytes']
@@ -138,5 +135,6 @@ def observe(binding: dict, engine: dict, *, selected_generation_id: str | None =
         capture_output=True, timeout=20, check=False, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
     if result.returncode or len(result.stdout) > 256 << 10 or process_identity(engine['pid']) != engine:
         raise ValueError('browser observer could not bind live sealed descendants to its engine')
-    probe_path(binding, 'browser-observer')
+    if _expected_browser_image(binding, selected_generation_id=selected_generation_id) != expected_image:
+        raise ValueError('browser observer image changed during observation')
     return json.loads(result.stdout)
