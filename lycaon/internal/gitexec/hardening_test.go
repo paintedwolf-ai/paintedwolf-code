@@ -490,6 +490,9 @@ func (r *recordingHostConfig) HelperFor(_ context.Context, remoteURL string) str
 }
 
 func (r *recordingHostConfig) SSHCommand(context.Context) string { return "" }
+func (r *recordingHostConfig) SigningConfig(context.Context) HostSigningConfig {
+	return HostSigningConfig{}
+}
 
 func TestHostConfigReadsOnlyTheUsersGlobalFile(t *testing.T) {
 	useBundledGit(t)

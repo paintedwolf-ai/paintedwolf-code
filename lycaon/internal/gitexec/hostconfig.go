@@ -43,6 +43,48 @@ func (hostConfigResolver) SSHCommand(ctx context.Context) string {
 	return firstNonEmptyLine(out)
 }
 
+func (hostConfigResolver) SigningConfig(ctx context.Context) HostSigningConfig {
+	out, ok := hostConfigQuery(ctx, "signing-config", func(cfgPath string) []string {
+		return hostConfigQueryArgv(cfgPath, "--no-includes", "--get-regexp", "--null",
+			`^(user\.signingkey|gpg\.format|gpg\.program|gpg\.openpgp\.program|gpg\.ssh\.program|gpg\.x509\.program|gpg\.ssh\.defaultkeycommand)$`)
+	})
+	if !ok {
+		return HostSigningConfig{}
+	}
+	return parseHostSigningConfig(out)
+}
+
+func parseHostSigningConfig(out []byte) HostSigningConfig {
+	var cfg HostSigningConfig
+	for _, entry := range strings.Split(string(out), "\x00") {
+		if entry == "" {
+			continue
+		}
+		key, val, ok := strings.Cut(entry, "\n")
+		if !ok {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "gpg.format":
+			cfg.Format = val
+		case "user.signingkey":
+			cfg.SigningKey = val
+		case "gpg.program":
+			cfg.Program = val
+		case "gpg.openpgp.program":
+			cfg.OpenPGPProgram = val
+		case "gpg.ssh.program":
+			cfg.SSHProgram = val
+		case "gpg.x509.program":
+			cfg.X509Program = val
+		case "gpg.ssh.defaultkeycommand":
+			cfg.SSHDefaultKeyCommand = val
+		}
+	}
+	return cfg
+}
+
 // hostConfigQueryArgv scopes reads to one named file.
 func hostConfigQueryArgv(cfgPath string, args ...string) []string {
 	return append([]string{"config", "--file", cfgPath}, args...)
