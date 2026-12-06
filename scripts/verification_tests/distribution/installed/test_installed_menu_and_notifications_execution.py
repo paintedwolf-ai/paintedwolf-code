@@ -245,6 +245,8 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout=b"0x777\n", stderr=b"")
             if cmd[1] == "windowactivate":
                 return SimpleNamespace(returncode=1, stdout=b"", stderr=b"no wm")
+            if cmd[1] in {"getactivewindow", "getwindowfocus"}:
+                return SimpleNamespace(returncode=0, stdout=b"0x777\n", stderr=b"")
             return SimpleNamespace(returncode=0, stdout=b"(true,)\n", stderr=b"")
 
         with (
@@ -362,3 +364,123 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
         self.assertEqual(doc["observations"]["baseline_menu_items_count"], 0)
         self.assertEqual(doc["observations"]["opened_menu_items"], ["File"])
         self.assertEqual(order, ["activate", "focus", "key:Escape:activate=False"])
+
+    def test_x11_pointer_click_and_escape_require_owned_active_window_and_x11_session(self):
+        # 1. Wayland session with stale DISPLAY MUST NOT authorize X11 input
+        self.assertFalse(dmn._is_x11_session({"Type": "wayland"}, {"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland"}))
+        self.assertFalse(dmn._is_x11_session({}, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}))
+        self.assertTrue(dmn._is_x11_session({"Type": "x11"}, {"DISPLAY": ":99", "XDG_SESSION_TYPE": "x11"}))
+
+        with mock.patch.object(dmn.subprocess, "run") as run_mock:
+            self.assertFalse(
+                dmn._click_x11_point(
+                    {"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland"},
+                    "/usr/bin/xdotool",
+                    (120, 80),
+                    window_id="0x555",
+                    session={"Type": "wayland"},
+                )
+            )
+            self.assertFalse(
+                dmn._click_x11_point(
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xdotool",
+                    (120, 80),
+                    window_id=None,
+                    session={"Type": "x11"},
+                )
+            )
+            run_mock.assert_not_called()
+
+        # 2. Active window mismatch -> _click_x11_point refuses without mousemove, _send_window_key refuses Escape
+        def wrong_active_run(cmd, **kwargs):
+            if cmd[1] in {"getactivewindow", "getwindowfocus"}:
+                return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
+            raise AssertionError(f"unexpected xdotool command when wrong window active: {cmd}")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=wrong_active_run):
+            self.assertFalse(
+                dmn._click_x11_point(
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xdotool",
+                    (120, 80),
+                    window_id="0x555",
+                    session={"Type": "x11"},
+                )
+            )
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dmn._send_window_key(
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xdotool",
+                    "Escape",
+                    window_id="0x555",
+                    activate=False,
+                )
+            self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
+        # 3. Point outside owned window geometry -> refuses without mousemove
+        geo_out = b"WINDOW=1365\nX=100\nY=50\nWIDTH=800\nHEIGHT=600\n"
+
+        def outside_geo_run(cmd, **kwargs):
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x555\n", stderr=b"")
+            if cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=geo_out, stderr=b"")
+            raise AssertionError(f"unexpected xdotool command for out-of-bounds click: {cmd}")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=outside_geo_run):
+            self.assertFalse(
+                dmn._click_x11_point(
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xdotool",
+                    (20, 20),
+                    window_id="0x555",
+                    session={"Type": "x11"},
+                )
+            )
+
+        # 4. Point inside owned active X11 window -> clicks via mousemove without --sync
+        clicked_cmds: list[list[str]] = []
+
+        def inside_geo_run(cmd, **kwargs):
+            clicked_cmds.append(cmd)
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"1365\n", stderr=b"")
+            if cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=geo_out, stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(dmn.subprocess, "run", side_effect=inside_geo_run):
+            self.assertTrue(
+                dmn._click_x11_point(
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xdotool",
+                    (150, 100),
+                    window_id="0x555",
+                    session={"Type": "x11"},
+                )
+            )
+        self.assertEqual(clicked_cmds[-1], ["/usr/bin/xdotool", "mousemove", "150", "100", "click", "1"])
+
+    def test_app_menu_wayland_session_with_stale_display_returns_unverified(self):
+        app = _FakeApp()
+        app.observations["session"] = {"Type": "wayland", "xdg_runtime_dir": "/run/user/1000"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                mock.patch.dict(dmn.os.environ, {"DISPLAY": ":0"}, clear=False),
+                mock.patch.object(dmn.shutil, "which", return_value="/usr/bin/xdotool"),
+                mock.patch.object(dmn, "InstalledApp", return_value=app),
+                mock.patch.object(dmn, "interactive_window", return_value={"window": "ok"}),
+                mock.patch.object(
+                    dmn,
+                    "session_environment",
+                    return_value={"XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0"},
+                ),
+                mock.patch.object(dmn.subprocess, "run") as run_mock,
+            ):
+                res = dmn.execute_app_menu_and_shortcuts(BINDING, root)
+                doc = json.loads((root / "input" / "app-menu-and-shortcuts" / "execution.json").read_text())
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(doc["observations"]["reason"], "x11-session-required-for-xdotool-input")
+        run_mock.assert_not_called()
