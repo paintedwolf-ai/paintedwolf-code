@@ -274,20 +274,19 @@ func TestWorkerCloseoutKickOmittedWithoutSecurityOverlay(t *testing.T) {
 	if len(bundle.overlay.WorkerAgents) == 0 {
 		t.Fatal("without-security overlay has no worker agents")
 	}
-	st, err := hoststate.ResolveWorkerSeed(env.domains, hoststate.WorkerSeed{
+	st, err := hoststate.ResolveWorkerSeed(t.Context(), env.domains, hoststate.WorkerSeed{
 		OverlayIndex:      ovIdx,
 		AgentID:           bundle.overlay.WorkerAgents[0].ID,
-		ParentSessionMode: api.SessionModeNormal,
-		Posture:           api.SessionPostureDefault,
+		ParentSessionMode: env.domains.Modes[0],
+		Posture:           env.domains.Postures[0],
 		RootCount:         1,
-		HasGit:            true,
 	})
 	if err != nil || st.Excluded {
 		t.Fatalf("ResolveWorkerSeed failed: st=%+v err=%v", st, err)
 	}
-	auth, err := hoststate.FreezeWorkerTurnAuthority(t.Context(), st)
+	auth, err := hoststate.FreezeWorkerAuthority(t.Context(), st)
 	if err != nil {
-		t.Fatalf("FreezeWorkerTurnAuthority: %v", err)
+		t.Fatalf("FreezeWorkerAuthority: %v", err)
 	}
 	rep, err := runWorkerKickTwoTurnFuzzCheck(
 		t.Context(), env, bundle, st, st, auth, auth, 0,
