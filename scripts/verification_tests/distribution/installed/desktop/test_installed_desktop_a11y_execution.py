@@ -145,6 +145,11 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             return dict(session)
 
         self._patches = [
+            patch.object(
+                a11y,
+                "require_owned_guest",
+                return_value={"format_version": 1, "desktop": "gnome", "package": "/opt/painted-wolf-code"},
+            ),
             patch.object(ui, "process_identity", return_value=IDENTITY),
             patch.object(ui, "accessibility_bus", return_value=nullcontext()),
             patch.object(a11y, "InstalledApp", side_effect=FakeApp),
@@ -859,6 +864,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             session = {"id": "3", "Type": "x11", "Desktop": "GNOME", "User": "1002", "DISPLAY": ":0"}
             calls: list[list[str]] = []
             gsettings_attempts = 0
+            recovery: dict = {}
 
             def fake_run(argv, **_kwargs):
                 nonlocal gsettings_attempts
@@ -876,14 +882,29 @@ class InstalledDesktopA11yTests(unittest.TestCase):
                     return subprocess.CompletedProcess(argv, 0, "", "")
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
-            with patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+            with patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
                  patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
                  patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
                  patch.object(a11y.subprocess, "run", side_effect=fake_run):
-                stderr = a11y._gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.5")
+                stderr = a11y._gsettings_set(
+                    session,
+                    "org.gnome.desktop.interface",
+                    "text-scaling-factor",
+                    "1.5",
+                    binding=BINDING,
+                    recovery_out=recovery,
+                )
 
             self.assertEqual(stderr, "")
             self.assertEqual(gsettings_attempts, 2)
+            self.assertTrue(recovery["attempted"])
+            self.assertTrue(recovery["recovered"])
+            self.assertEqual(recovery["stale_path"], "/home/runner/.config/dconf/user")
+            self.assertEqual(recovery["dbus_update_rc"], 0)
+            self.assertEqual(recovery["systemctl_set_env_rc"], 0)
+            self.assertEqual(recovery["systemctl_restart_dconf_rc"], 0)
+            self.assertEqual(recovery["retry_returncode"], 0)
             self.assertTrue((real_home / ".config" / "dconf").is_dir())
             self.assertIn(
                 [
@@ -933,14 +954,23 @@ class InstalledDesktopA11yTests(unittest.TestCase):
                     return subprocess.CompletedProcess(argv, 1, "", "Failed to connect to bus")
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
-            with patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+            with patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
                  patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
                  patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
                  patch.object(a11y.subprocess, "run", side_effect=fake_run):
-                result = a11y._dconf_write(session, "/org/gnome/desktop/interface/text-scaling-factor", "1.5")
+                result = a11y._dconf_write(
+                    session,
+                    "/org/gnome/desktop/interface/text-scaling-factor",
+                    "1.5",
+                    binding=BINDING,
+                )
 
             self.assertEqual(result["returncode"], 0)
             self.assertTrue(result["dconf_env_recovered"])
+            self.assertTrue(result["dconf_env_recovery"]["recovered"])
+            self.assertEqual(result["dconf_env_recovery"]["systemctl_restart_dconf_rc"], 1)
+            self.assertEqual(result["dconf_env_recovery"]["pkill_dconf_rc"], 0)
             self.assertEqual(dconf_attempts, 2)
             self.assertIn(
                 [
@@ -951,3 +981,266 @@ class InstalledDesktopA11yTests(unittest.TestCase):
                 calls,
             )
             self.assertIn(["/usr/bin/pkill", "-u", "1002", "-x", "dconf-service"], calls)
+
+    def test_dconf_recovery_refused_outside_disposable_rehearsal_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ordinary_home = Path(tmp) / "alice"
+            ordinary_home.mkdir(parents=True, exist_ok=True)
+            session = {"id": "3", "Type": "x11", "Desktop": "GNOME", "User": "1002", "DISPLAY": ":0"}
+            calls: list[list[str]] = []
+
+            def fake_run(argv, **_kwargs):
+                calls.append(list(argv))
+                return subprocess.CompletedProcess(
+                    argv,
+                    1,
+                    "",
+                    'error: Cannot open dconf database: Failed to open file "/home/runner/.config/dconf/user": Permission denied',
+                )
+
+            # Ordinary graphical session (no owned disposable guest marker): execute() fails closed before any command.
+            with patch.object(
+                a11y,
+                "require_owned_guest",
+                side_effect=FileNotFoundError("/etc/paintedwolf-qualification.json"),
+            ), patch.object(a11y.subprocess, "run", side_effect=fake_run):
+                result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", Path(tmp) / "out")
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(calls, [])
+
+            # Direct _gsettings_set in ordinary session refuses activation-env mutation and dconf-service signaling.
+            with patch.object(
+                a11y,
+                "require_owned_guest",
+                side_effect=FileNotFoundError("/etc/paintedwolf-qualification.json"),
+            ), patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(ordinary_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=fake_run):
+                with self.assertRaises(FileNotFoundError):
+                    a11y._gsettings_set(
+                        session,
+                        "org.gnome.desktop.interface",
+                        "text-scaling-factor",
+                        "1.5",
+                        binding=BINDING,
+                    )
+            self.assertEqual(calls, [["gsettings", "set", "org.gnome.desktop.interface", "text-scaling-factor", "1.5"]])
+            self.assertFalse((ordinary_home / ".config" / "dconf").exists())
+
+            # Missing binding refuses recovery in _dconf_write.
+            calls.clear()
+            with patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(ordinary_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=fake_run):
+                with self.assertRaises(ValueError):
+                    a11y._dconf_write(session, "/org/gnome/desktop/interface/text-scaling-factor", "1.5")
+            self.assertEqual(calls, [["dconf", "write", "/org/gnome/desktop/interface/text-scaling-factor", "1.5"]])
+
+            # Mismatched session UID (process UID != session User) refuses activation-env mutation and pkill.
+            calls.clear()
+            with patch.object(a11y.os, "getuid", return_value=1000), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(ordinary_home))), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=fake_run):
+                with self.assertRaises(ValueError):
+                    a11y._ensure_dconf_session_environment(session, binding=BINDING, restart_service=True)
+            self.assertEqual(calls, [])
+
+    def test_already_valid_settings_and_genuine_permission_refusals_do_not_trigger_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real_home = Path(tmp) / "paintedwolf-test"
+            real_home.mkdir(parents=True, exist_ok=True)
+            session = {"id": "3", "Type": "x11", "Desktop": "GNOME", "User": "1002", "DISPLAY": ":0"}
+            calls: list[list[str]] = []
+
+            # 1. Already-valid clean writes never invoke activation-env updates or service restart.
+            def clean_run(argv, **_kwargs):
+                calls.append(list(argv))
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            recovery: dict = {}
+            with patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=clean_run):
+                stderr = a11y._gsettings_set(
+                    session,
+                    "org.gnome.desktop.interface",
+                    "text-scaling-factor",
+                    "1.0",
+                    binding=BINDING,
+                    recovery_out=recovery,
+                )
+                dconf_res = a11y._dconf_write(
+                    session,
+                    "/org/gnome/desktop/interface/text-scaling-factor",
+                    "1.0",
+                    binding=BINDING,
+                )
+            self.assertEqual(stderr, "")
+            self.assertEqual(recovery, {})
+            self.assertFalse(dconf_res["dconf_env_recovered"])
+            self.assertNotIn("dconf_env_recovery", dconf_res)
+            self.assertEqual(len(calls), 2)
+
+            # 2. Genuine permission refusal on the session account's OWN dconf database does NOT trigger recovery.
+            calls.clear()
+            own_db_path = real_home / ".config" / "dconf" / "user"
+
+            def own_permission_refusal_run(argv, **_kwargs):
+                calls.append(list(argv))
+                if argv[0] == "gsettings":
+                    return subprocess.CompletedProcess(
+                        argv,
+                        0,
+                        "",
+                        f'dconf-WARNING **: failed to commit changes to dconf: '
+                        f'Cannot open dconf database: Failed to open file "{own_db_path}": Permission denied',
+                    )
+                return subprocess.CompletedProcess(
+                    argv,
+                    1,
+                    "",
+                    f'error: Cannot open dconf database: Failed to open file "{own_db_path}": Permission denied',
+                )
+
+            recovery = {}
+            with patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=own_permission_refusal_run):
+                a11y._gsettings_set(
+                    session,
+                    "org.gnome.desktop.interface",
+                    "text-scaling-factor",
+                    "1.5",
+                    binding=BINDING,
+                    recovery_out=recovery,
+                )
+                dconf_res = a11y._dconf_write(
+                    session,
+                    "/org/gnome/desktop/interface/text-scaling-factor",
+                    "1.5",
+                    binding=BINDING,
+                )
+            self.assertEqual(recovery, {})
+            self.assertEqual(dconf_res["returncode"], 1)
+            self.assertFalse(dconf_res["dconf_env_recovered"])
+            self.assertNotIn("dconf_env_recovery", dconf_res)
+            self.assertEqual(len(calls), 2)
+
+            # 3. Generic permission refusal without a foreign path does NOT trigger recovery.
+            calls.clear()
+
+            def generic_refusal_run(argv, **_kwargs):
+                calls.append(list(argv))
+                return subprocess.CompletedProcess(argv, 1, "", "error: Cannot open dconf database: Permission denied")
+
+            with patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=generic_refusal_run):
+                dconf_res = a11y._dconf_write(
+                    session,
+                    "/org/gnome/desktop/interface/text-scaling-factor",
+                    "1.5",
+                    binding=BINDING,
+                )
+            self.assertEqual(dconf_res["returncode"], 1)
+            self.assertFalse(dconf_res["dconf_env_recovered"])
+            self.assertEqual(len(calls), 1)
+
+    def test_stale_activation_recovery_captures_actual_outcomes_and_preserves_scale_restore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real_home = Path(tmp) / "paintedwolf-test"
+            real_home.mkdir(parents=True, exist_ok=True)
+            session = {"id": "3", "Type": "x11", "Desktop": "GNOME", "User": "1002", "DISPLAY": ":0"}
+
+            # 1. Failed retry after recovery reports dconf_env_recovered=False and captures actual outcome.
+            def persistent_failure_run(argv, **_kwargs):
+                if argv[0] == "dconf" and argv[1] == "write":
+                    return subprocess.CompletedProcess(
+                        argv,
+                        1,
+                        "",
+                        'error: Cannot open dconf database: Failed to open file "/home/runner/.config/dconf/user": Permission denied',
+                    )
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=persistent_failure_run):
+                failed_res = a11y._dconf_write(
+                    session,
+                    "/org/gnome/desktop/interface/text-scaling-factor",
+                    "1.5",
+                    binding=BINDING,
+                )
+            self.assertEqual(failed_res["returncode"], 1)
+            self.assertFalse(failed_res["dconf_env_recovered"])
+            self.assertTrue(failed_res["dconf_env_recovery"]["attempted"])
+            self.assertFalse(failed_res["dconf_env_recovery"]["recovered"])
+            self.assertEqual(failed_res["dconf_env_recovery"]["retry_returncode"], 1)
+
+            # 2. End-to-end disposable session: stale activation on first write recovers, passes, and restores typed 1.25 scale.
+            default_api = _make_api([
+                FakeNode(API.ROLE_HEADING, "Chats", text="Chats", attrs={"size": "8pt"}, extents=(99, 325, 33, 17)),
+                FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(91, 272, 250, 34)),
+            ])
+            large_api = _make_api([
+                FakeNode(API.ROLE_HEADING, "Chats", text="Chats", attrs={"size": "12pt"}, extents=(99, 347, 45, 24)),
+                FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(91, 291, 250, 42)),
+            ])
+            state = {"scale": "1.25", "stale": True}
+
+            def disposable_stale_run(argv, **_kwargs):
+                if argv[:2] == ["gsettings", "get"]:
+                    return subprocess.CompletedProcess(argv, 0, f"{state['scale']}\n", "")
+                if argv[:2] == ["gsettings", "set"]:
+                    if state["stale"]:
+                        return subprocess.CompletedProcess(
+                            argv,
+                            0,
+                            "",
+                            '(process:30600): dconf-WARNING **: failed to commit changes to dconf: '
+                            'Cannot open dconf database: Failed to open file "/home/runner/.config/dconf/user": Permission denied',
+                        )
+                    state["scale"] = argv[-1]
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                if argv and argv[0].endswith("systemctl") and "restart" in argv:
+                    state["stale"] = False
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                if argv and argv[0] == "gdbus":
+                    return subprocess.CompletedProcess(argv, 0, f"(<<{state['scale']}>>,)\n", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            out_root = Path(tmp) / "out-disposable"
+            with patch.object(a11y, "graphical_session", return_value=session), \
+                 patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=disposable_stale_run), \
+                 patch.object(a11y, "_SCALE_SETTLE_TIMEOUT_S", 0.0), \
+                 patch.object(ui, "load_api", side_effect=[default_api, large_api]):
+                result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", out_root)
+
+            self.assertEqual(result["status"], "passed")
+            self.assertEqual(state["scale"], "1.25")
+            obs = _read_execution(out_root, "overflow-and-large-text")["observations"]
+            self.assertTrue(obs["default_scale_probe"]["dconf_env_recovery"]["recovered"])
+            self.assertEqual(
+                obs["default_scale_probe"]["dconf_env_recovery"]["stale_path"],
+                "/home/runner/.config/dconf/user",
+            )
+            self.assertEqual(obs["restore_scale_probe"]["expected"], 1.25)
+            self.assertTrue(obs["restore_scale_probe"]["gsettings_matched"])
