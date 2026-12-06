@@ -59,6 +59,9 @@ idle-activation-enabled=false
 
 [org.gnome.desktop.lockdown]
 disable-lock-screen=true
+
+[org.gnome.shell]
+welcome-dialog-last-shown-version='9999999999'
 '''
 
 
@@ -241,6 +244,14 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
              '--dest', 'org.gnome.ScreenSaver',
              '--object-path', '/org/gnome/ScreenSaver',
              '--method', 'org.gnome.ScreenSaver.SetActive', 'false'], timeout=15, cwd=home)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        run([*user_session_env, 'gdbus', 'call', '--session',
+             '--dest', 'org.gnome.Shell',
+             '--object-path', '/org/gnome/Shell',
+             '--method', 'org.freedesktop.DBus.Properties.Set',
+             'org.gnome.Shell', 'OverviewActive', '<false>'], timeout=15, cwd=home)
     except (OSError, subprocess.SubprocessError):
         pass
     session_id = session.get('id')

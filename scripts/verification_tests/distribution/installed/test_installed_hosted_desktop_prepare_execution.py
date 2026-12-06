@@ -142,7 +142,7 @@ class PrepareTests(unittest.TestCase):
     def test_the_disposable_account_desktop_session_and_record_come_from_the_selected_controller(self):
         with Host() as host:
             result = host.prepare()
-            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
+            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
             self.assertEqual(host.calls[1][0], ['apt-get', 'update'])
             self.assertEqual(host.calls[2][0][:4], ['apt-get', 'install', '-y', '--no-install-recommends'])
             self.assertEqual(host.calls[3][0], ['useradd', '--create-home', '--shell', '/bin/bash', USER])
@@ -161,7 +161,10 @@ class PrepareTests(unittest.TestCase):
                 ['org.gnome.desktop.lockdown', 'disable-lock-screen', 'true'],
             ])
             self.assertIn('org.gnome.ScreenSaver.SetActive', host.calls[15][0])
-            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[16][0])
+            self.assertIn('org.gnome.Shell', host.calls[16][0])
+            self.assertIn('OverviewActive', host.calls[16][0])
+            self.assertIn('<false>', host.calls[16][0])
+            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[17][0])
             self.assertTrue((host.home / '.ssh').is_dir())
             self.assertEqual(stat.S_IMODE((host.home / '.ssh').stat().st_mode), 0o700)
             self.assertTrue((host.home / '.Xauthority').is_symlink())
