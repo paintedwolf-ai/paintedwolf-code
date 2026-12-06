@@ -261,11 +261,13 @@ func TestEmbeddedPinDecodesPerPlatformOverridesAndInheritedVersions(t *testing.T
 	var p pinFile
 	testutil.FailErr(t, "strictly decode embedded gitengine pin.yaml", config.DecodeYAML(data, &p))
 
-	// Inherited top-level versions (darwin-arm64 and windows-amd64)
+	// All four shipped platforms inherit top-level versions (2.56.1 / 3.8.1).
 	for _, tc := range []struct {
 		goos, goarch string
 	}{
 		{goos: "darwin", goarch: "arm64"},
+		{goos: "linux", goarch: "amd64"},
+		{goos: "linux", goarch: "arm64"},
 		{goos: "windows", goarch: "amd64"},
 	} {
 		gitV, lfsV, reported, err := resolvePlatformVersions(p, tc.goos, tc.goarch)
@@ -278,7 +280,7 @@ func TestEmbeddedPinDecodesPerPlatformOverridesAndInheritedVersions(t *testing.T
 		}
 	}
 
-	// Explicit per-platform overrides (synthetic + embedded linux platforms)
+	// Explicit per-platform overrides (synthetic)
 	synthetic := pinFile{
 		GitVersion: "2.56.1",
 		LFSVersion: "3.8.1",

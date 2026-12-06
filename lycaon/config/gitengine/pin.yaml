@@ -10,21 +10,16 @@ platforms:
     sha256: "a882ec6882416b57d212a22bac845ae27944f96cf73453a864f6a12c17863a79"
   # Linux uses the portable paintedwolf-git build: curl, OpenSSL and zlib are
   # linked statically and no CA bundle ships (gitexec selects the host's).
-  # Bridge overrides keep Linux on v2.53.0+paintedwolf.1 until paintedwolf-git#3 publishes v2.56.1+paintedwolf.1.
   linux-amd64:
-    git_version: "2.53.0"
-    lfs_version: "3.7.1"
     url: "https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v{git_version}+{build}/paintedwolf-git-{git_version}+{build}-linux-amd64.tar.gz"
     build: "paintedwolf.1"
-    reported_version: "2.53.0"
-    sha256: "58ce0d7b5bbbf869f9047442ddd6d76d279ee35eb95fe1e658c956f645cf05b3"
+    reported_version: "2.56.1"
+    sha256: "3f697fcd7a5cc288ddaef8cf40c085a0e597b47add5418b4610c0b80eeb0c522"
   linux-arm64:
-    git_version: "2.53.0"
-    lfs_version: "3.7.1"
     url: "https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v{git_version}+{build}/paintedwolf-git-{git_version}+{build}-linux-arm64.tar.gz"
     build: "paintedwolf.1"
-    reported_version: "2.53.0"
-    sha256: "c6afbebef764cee6f429ebf8902d465de40f12a7bcb40b95c6081a1f7221b6d6"
+    reported_version: "2.56.1"
+    sha256: "ac29e31fbe2370a26bb0c56832b8b7cf847b3db8a933f12fa78937fd848a94ca"
   windows-amd64:
     url: "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v{git_version}-{build}-windows-x64.tar.gz"
     build: "238326e"
