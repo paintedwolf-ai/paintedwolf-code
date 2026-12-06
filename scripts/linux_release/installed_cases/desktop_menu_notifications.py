@@ -163,6 +163,31 @@ def _find_app_menu_control(ui: DesktopUI, timeout: float = 10.0):
     raise CaseUnavailable("installed-app-menu-control-not-found")
 
 
+def _control_center(ui: DesktopUI, node) -> tuple[int, int] | None:
+    coords = getattr(ui.api, "DESKTOP_COORDS", 0)
+    try:
+        ext = node.queryComponent().getExtents(coords)
+    except Exception:
+        return None
+    if getattr(ext, "width", 0) <= 0 or getattr(ext, "height", 0) <= 0:
+        return None
+    return int(ext.x) + max(int(ext.width) // 2, 1), int(ext.y) + max(int(ext.height) // 2, 1)
+
+
+def _click_x11_point(env: dict[str, str], xdotool_bin: str, point: tuple[int, int]) -> bool:
+    cx, cy = point
+    result = subprocess.run(
+        [xdotool_bin, "mousemove", "--sync", str(cx), str(cy), "click", "1"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=5,
+        check=False,
+    )
+    return result.returncode == 0
+
+
 def _visible_menu_items(ui: DesktopUI, deadline: float) -> list[str]:
     menu_roles = {
         int(ui.api.ROLE_MENU_ITEM),
@@ -333,18 +358,37 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                 baseline_items = _visible_menu_items(ui, time.monotonic() + 3.0)
                 observations["baseline_menu_items_count"] = len(baseline_items)
 
-                action = menu_control.queryAction()
-                if action.nActions <= 0 or action.doAction(0) is not True:
-                    raise CaseFailed("installed app menu control refused AT-SPI doAction(0)")
+                # Click the App menu button via X11 pointer when extents are available so
+                # Mutter/WebKitGTK receives real X11 keyboard focus for the subsequent Escape.
+                menu_point = _control_center(ui, menu_control)
+                opened_via_x11_click = False
+                if menu_point is not None:
+                    opened_via_x11_click = _click_x11_point(env, xdotool_bin, menu_point)
+                observations["menu_opened_via_x11_click"] = opened_via_x11_click
+                if not opened_via_x11_click:
+                    action = menu_control.queryAction()
+                    if action.nActions <= 0 or action.doAction(0) is not True:
+                        raise CaseFailed("installed app menu control refused AT-SPI doAction(0)")
 
                 opened_items: list[str] = []
-                deadline = time.monotonic() + 5.0
+                deadline = time.monotonic() + (2.0 if opened_via_x11_click else 5.0)
                 while time.monotonic() < deadline:
                     current_items = _visible_menu_items(ui, time.monotonic() + 2.0)
                     if len(current_items) > len(baseline_items):
                         opened_items = current_items
                         break
                     time.sleep(0.1)
+                if not opened_items and opened_via_x11_click:
+                    action = menu_control.queryAction()
+                    if action.nActions <= 0 or action.doAction(0) is not True:
+                        raise CaseFailed("installed app menu control refused AT-SPI doAction(0)")
+                    deadline = time.monotonic() + 5.0
+                    while time.monotonic() < deadline:
+                        current_items = _visible_menu_items(ui, time.monotonic() + 2.0)
+                        if len(current_items) > len(baseline_items):
+                            opened_items = current_items
+                            break
+                        time.sleep(0.1)
                 observations["opened_menu_items"] = opened_items[:20]
                 if not opened_items:
                     raise CaseFailed("installed app menu did not open visible menu items via AT-SPI")
