@@ -800,6 +800,26 @@ class PrimarySelectionDriverTests(unittest.TestCase):
             wid = dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
         self.assertEqual(int(wid, 0), 0x300)
 
+        def fake_pidns(cmd, **_kwargs):
+            if cmd[1] == "search" and "--pid" in cmd:
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+            if cmd[1] == "search" and "--class" in cmd:
+                return SimpleNamespace(returncode=0, stdout=b"0x400\n", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x401\n", stderr=b"")
+            if cmd[1] == "getwindowpid":
+                return SimpleNamespace(returncode=0, stdout=b"2\n", stderr=b"")
+            if cmd[1] == "getwindowclassname" or "WM_CLASS" in cmd:
+                return SimpleNamespace(returncode=0, stdout=b'WM_CLASS(STRING) = "painted-wolf-code", "Painted Wolf Code"\n', stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps.subprocess, "run", side_effect=fake_pidns),
+        ):
+            wid = dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
+        self.assertEqual(int(wid, 0), 0x401)
+
         def fake_foreign_pid(cmd, **_kwargs):
             if cmd[1] == "search":
                 return SimpleNamespace(returncode=0, stdout=b"0x100\n", stderr=b"")

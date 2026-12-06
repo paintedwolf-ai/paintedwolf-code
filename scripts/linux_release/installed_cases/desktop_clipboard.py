@@ -105,6 +105,9 @@ def _descendant_pids(root_pids: list[int], proc_root: Path = Path("/proc")) -> l
     return ordered
 
 
+_APP_X11_CLASS_TOKENS = ("painted-wolf-code", "paintedwolf-code", "painted wolf code")
+
+
 def _find_x11_window_ids(
     env: dict[str, str], xdotool_bin: str, pids: list[int]
 ) -> list[str]:
@@ -127,6 +130,24 @@ def _find_x11_window_ids(
                 if wid and wid_int is not None and wid_int not in seen:
                     seen.add(wid_int)
                     found.append(wid)
+    if not found:
+        for flag, pattern in (("--class", "painted-wolf-code"), ("--name", "Painted Wolf Code")):
+            result = subprocess.run(
+                [xdotool_bin, "search", "--onlyvisible", flag, pattern],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=env,
+                timeout=5,
+                check=False,
+            )
+            if result.returncode == 0:
+                for line in result.stdout.decode("utf-8", errors="replace").splitlines():
+                    wid = line.strip()
+                    wid_int = _normalize_x11_window_id(wid)
+                    if wid and wid_int is not None and wid_int not in seen:
+                        seen.add(wid_int)
+                        found.append(wid)
     return found
 
 
@@ -214,6 +235,29 @@ def _x11_window_pid(env: dict[str, str], xdotool_bin: str, wid: int) -> int | No
     return pid if pid > 0 else None
 
 
+def _x11_window_matches_app_class(env: dict[str, str], xdotool_bin: str, wid: int) -> bool:
+    queries: list[list[str]] = [[xdotool_bin, "getwindowclassname", str(wid)]]
+    xprop_bin = shutil.which("xprop")
+    if xprop_bin:
+        queries.insert(0, [xprop_bin, "-id", str(wid), "WM_CLASS"])
+    for cmd in queries:
+        res = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode != 0:
+            continue
+        text = res.stdout.decode("utf-8", errors="replace").lower()
+        if any(token in text for token in _APP_X11_CLASS_TOKENS):
+            return True
+    return False
+
+
 def _match_owned_active_x11_window(
     env: dict[str, str],
     xdotool_bin: str,
@@ -242,6 +286,8 @@ def _match_owned_active_x11_window(
         if owned_pids:
             pid = _x11_window_pid(env, xdotool_bin, wid)
             if pid is not None and pid in owned_pids:
+                return wid
+            if _x11_window_matches_app_class(env, xdotool_bin, wid):
                 return wid
         # Authoritative active/focused X11 window is foreign or unapproved:
         # never fall through to getwindowfocus after getactivewindow reported a window.
