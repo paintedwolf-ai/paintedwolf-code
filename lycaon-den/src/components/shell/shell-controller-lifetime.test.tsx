@@ -44,6 +44,9 @@ describe("shell controller ownership", () => {
     expect(appStore.state.currentSession?.id).toBe("session");
     seams.seen.mockClear();
     appStore.actions.installTranscriptBaseline("session", [{ id: "m2", ord: 2, seq: 2, role: "user", origin: "user", authority: "user", trust_tier: "trusted", content: "hi", created_at: "t" }], 2, { hasMoreBefore: true });
+    await Promise.resolve();
+    expect(seams.seen).not.toHaveBeenCalled();
+    appStore.actions.setCurrentSession({ id: "session", project_id: "project", status: "busy", seen_at: "2026-10-11T10:00:00Z" } as never);
     await waitFor(() => expect(seams.seen).toHaveBeenCalledTimes(1));
     seams.seen.mockClear();
     appStore.actions.loadTranscriptPage({ edge: "older", beforeMessageId: "m2" }, { messages: [{ id: "m1", ord: 1, seq: 1, role: "user", origin: "user", authority: "user", trust_tier: "trusted", content: "older", created_at: "t" }], watermark: 2, turn_clocks: {}, turn_loads: {} });
