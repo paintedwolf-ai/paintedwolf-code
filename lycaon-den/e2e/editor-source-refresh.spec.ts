@@ -11,33 +11,42 @@ function programResult(content: string): { status: number; stdout: string; stder
 }
 
 // An open editor document can briefly hold the per-path lock while syncing an update;
-// retry only the host's retryable source_path_busy refusal.
+// retry only the host's retryable source_path_busy refusal with the same operation_id
+// (prepareExecution resets sourceMutationFailed rows for idempotent retry) and fail
+// immediately on any other error.
 async function writeSourceWithBusyRetry(
   request: APIRequestContext,
   url: string,
   headers: Record<string, string>,
   payload: { root_id: string; path: string; content: string; base_sha256: string },
 ): Promise<string> {
-  let nextSha = "";
-  await expect.poll(async () => {
+  const operationId = crypto.randomUUID();
+  const deadline = Date.now() + 15_000;
+  let lastBusyBody = "";
+  for (let attempt = 0; ; attempt++) {
     const result = await request.put(url, {
       headers,
-      data: { operation_id: crypto.randomUUID(), ...payload, encoding: "utf-8" },
+      data: { operation_id: operationId, ...payload, encoding: "utf-8" },
     });
     if (result.ok()) {
-      nextSha = (await result.json()).sha256 as string;
-      return "written";
+      return (await result.json()).sha256 as string;
     }
     const raw = await result.text();
+    let refusal: { code?: string; retryable?: boolean } | null = null;
     try {
-      const refusal = JSON.parse(raw) as { code?: string; retryable?: boolean };
-      if (refusal.code === "source_path_busy" && refusal.retryable) return "busy";
+      refusal = JSON.parse(raw) as { code?: string; retryable?: boolean };
     } catch {
-      // Non-JSON error body; surface verbatim below.
+      refusal = null;
     }
-    return raw;
-  }, { timeout: 15_000 }).toBe("written");
-  return nextSha;
+    if (refusal?.code !== "source_path_busy" || refusal.retryable !== true) {
+      throw new Error(`source write failed (${result.status()}): ${raw}`);
+    }
+    lastBusyBody = raw;
+    if (Date.now() >= deadline) {
+      throw new Error(`source write remained source_path_busy after ${attempt + 1} attempts: ${lastBusyBody}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(250, 50 * (attempt + 1))));
+  }
 }
 
 modelIndependentWebE2e("source writes refresh clean editors and preserve unsaved typing", async ({ page, request }) => {
