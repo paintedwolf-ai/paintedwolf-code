@@ -19,7 +19,7 @@ schema:
           action:
             type: string
             enum: [keep_both, keep_theirs, keep_ours, drop]
-            description: keep_both=union · keep_theirs=worker · keep_ours=primary · drop=skip
+            description: keep_both=union · keep_theirs=worker · keep_ours=primary · drop=leave the project's path as it is
           content:
             type: string
             description: Optional — your own merged file (overrides action)
@@ -45,7 +45,7 @@ schema:
       type: array
       items:
         type: string
-      description: Paths or folders to not land; a folder path drops its whole subtree
+      description: Paths or folders to leave as they are in the project; a folder covers everything below it. A dropped path is reported as `dropped` and nothing is created or removed for it.
     detail:
       type: string
       enum: [hunks, full]

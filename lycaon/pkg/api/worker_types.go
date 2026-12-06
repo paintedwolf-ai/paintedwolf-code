@@ -166,6 +166,7 @@ const (
 	WorkerPromotePathOutcomeClean    WorkerPromotePathOutcome = "clean"
 	WorkerPromotePathOutcomeConflict WorkerPromotePathOutcome = "conflict"
 	WorkerPromotePathOutcomeApplied  WorkerPromotePathOutcome = "applied"
+	WorkerPromotePathOutcomeDropped  WorkerPromotePathOutcome = "dropped"
 )
 
 // Worker overlay promote conflict reason codes (promote_overlay JSON).

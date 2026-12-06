@@ -204,7 +204,7 @@ func fillMergeResult(out *api.WorkerMergeResult, assessment PromoteAssessment, o
 	for _, c := range assessment.Conflicts {
 		out.Conflicts = append(out.Conflicts, projectConflictForOutput(c, opts.Detail))
 	}
-	out.PathStatus = buildPathStatus(assessment, out.Applied)
+	out.PathStatus = buildPathStatus(assessment, out.Applied, opts.Dropped)
 	out.ReadyResolutions = buildReadyResolutions(assessment)
 	out.OverlapJobIDs = allOverlapJobIDs(assessment)
 	if len(assessment.Conflicts) > 0 {
