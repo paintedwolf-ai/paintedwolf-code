@@ -322,18 +322,18 @@ func sampleObjectForVar(name string, index int) map[string]any {
 		ids := []string{"fanout_planned", "worker_cycle_ready"}
 		return map[string]any{"id": ids[index%len(ids)], "description": "Complete obligation " + suffix}
 	case "worker_result":
-		dispositions := []string{"pending", "landed", "rejected", "shelved", "none"}
-		disp := dispositions[index%len(dispositions)]
-		ack := index >= len(dispositions)
+		pair := workerResultDispositionStates[index%len(workerResultDispositionStates)]
 		obj := map[string]any{
 			"id":            "worker_result-" + suffix,
 			"worker":        "impl-" + suffix,
 			"leg_status":    "complete",
 			"result_handle": "res-" + suffix,
-			"disposition":   disp,
-			"acknowledged":  ack,
+			"disposition":   pair.disposition,
+			"acknowledged":  pair.acknowledged,
 		}
-		if disp != "none" {
+		// Today's coordinator-worker-task-finished template reads worker_result.changed
+		// as a path list; BR01 replaces it with the bounded changed summary object.
+		if pair.disposition != "none" {
 			obj["changed"] = []string{"src/file" + suffix + ".go"}
 		}
 		return obj
@@ -342,11 +342,30 @@ func sampleObjectForVar(name string, index int) map[string]any {
 	}
 }
 
+type workerResultDispositionState struct {
+	disposition  string
+	acknowledged bool
+}
+
+// workerResultDispositionStates enumerates every supported (disposition, acknowledged)
+// combination: pending is open/unacknowledged, and each settled disposition
+// (landed, rejected, shelved, none) is swept both unacknowledged and acknowledged.
+var workerResultDispositionStates = []workerResultDispositionState{
+	{disposition: "pending", acknowledged: false},
+	{disposition: "landed", acknowledged: false},
+	{disposition: "rejected", acknowledged: false},
+	{disposition: "shelved", acknowledged: false},
+	{disposition: "none", acknowledged: false},
+	{disposition: "landed", acknowledged: true},
+	{disposition: "rejected", acknowledged: true},
+	{disposition: "shelved", acknowledged: true},
+	{disposition: "none", acknowledged: true},
+}
+
 func workerResultSampleObjects() []any {
-	// Sweep nil, all five disposition values unacknowledged, and an acknowledged settled result.
-	out := make([]any, 0, 7)
+	out := make([]any, 0, 1+len(workerResultDispositionStates))
 	out = append(out, nil)
-	for i := range 6 {
+	for i := range workerResultDispositionStates {
 		out = append(out, sampleObjectForVar("worker_result", i))
 	}
 	return out
