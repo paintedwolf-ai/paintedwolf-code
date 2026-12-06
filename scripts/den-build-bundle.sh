@@ -186,6 +186,38 @@ if [[ "${HOST_KIND}" == "darwin" ]]; then
       --entitlements "${BROWSER_ENTITLEMENTS}" \
       -s "${SIGNING_IDENTITY}" "${BROWSER_BIN}"
   fi
+  PORTABLE_PYTHON_ROOT="${ENGINE_ROOT}/portable-python"
+  if [[ -d "${PORTABLE_PYTHON_ROOT}" && "${SIGNING_IDENTITY}" != "-" ]]; then
+    echo "den:bundle — Developer ID signing portable-python native engine" >&2
+    PORTABLE_PYTHON_SIGNED=0
+    while IFS= read -r f; do
+      codesign --force --timestamp --options runtime \
+        -s "${SIGNING_IDENTITY}" "${f}"
+      PORTABLE_PYTHON_SIGNED=$(( PORTABLE_PYTHON_SIGNED + 1 ))
+    done < <(macho_files "${PORTABLE_PYTHON_ROOT}")
+    if (( PORTABLE_PYTHON_SIGNED == 0 )); then
+      echo "error: no Mach-O binaries found under ${PORTABLE_PYTHON_ROOT} — the portable" >&2
+      echo "       python native engine (libpw_cpython_wasi.dylib) is missing from the bundle." >&2
+      exit 1
+    fi
+    echo "den:bundle — signed ${PORTABLE_PYTHON_SIGNED} portable-python Mach-O binaries" >&2
+  fi
+  # Fail closed before Tauri notarization if any Mach-O under engine-root is
+  # unsigned, ad-hoc signed, or missing a secure timestamp on a release build.
+  while IFS= read -r f; do
+    if ! codesign --verify --strict "${f}" >/dev/null 2>&1; then
+      echo "error: Mach-O binary under engine-root failed codesign --verify --strict: ${f}" >&2
+      exit 1
+    fi
+    if [[ "${SIGNING_IDENTITY}" != "-" ]]; then
+      cs_info="$(codesign -dvv "${f}" 2>&1 || true)"
+      if printf '%s\n' "${cs_info}" | grep -q '^Signature=adhoc$' \
+        || ! printf '%s\n' "${cs_info}" | grep -q '^Timestamp='; then
+        echo "error: Mach-O binary under engine-root lacks Developer ID signature + secure timestamp: ${f}" >&2
+        exit 1
+      fi
+    fi
+  done < <(macho_files "${ENGINE_ROOT}")
 fi
 
 chmod +x "${SIDECAR_BIN}"
