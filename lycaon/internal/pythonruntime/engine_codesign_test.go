@@ -87,18 +87,47 @@ func TestVerifySignedDarwinEngineBindingExactPreLoadAndFailClosedControls(t *tes
 		return []byte(strings.Join(lines, "\n") + "\n")
 	}
 
+	var verifiedDevIDTargets []string
 	okRunner := func(args ...string) ([]byte, error) {
 		if args[0] == "--verify" {
+			for i := 0; i < len(args)-1; i++ {
+				if args[i] == "-R" && args[i+1] == "="+developerIDApplicationRequirement {
+					verifiedDevIDTargets = append(verifiedDevIDTargets, args[len(args)-1])
+				}
+			}
 			return nil, nil
 		}
 		return devIDOutput(args[len(args)-1], "TEAM123456", "Dec 6, 2026 at 4:20:00 AM"), nil
 	}
 	codesignCommandRunner = okRunner
 
-	// 1. Positive supported signed release case -> PASS.
+	// 1. Positive supported signed release case -> PASS and enforce Developer ID Application
+	//    requirement on app bundle, host executable, and engine dylib.
 	if err := verifySignedDarwinEngineFile(libPath, art); err != nil {
 		t.Fatalf("expected valid bound Developer ID dylib inside signed .app to pass, got %v", err)
 	}
+	if len(verifiedDevIDTargets) != 3 {
+		t.Fatalf("expected Developer ID Application requirement check on all 3 targets (app, host, dylib), got %d: %v", len(verifiedDevIDTargets), verifiedDevIDTargets)
+	}
+
+	// 1b. Non-Developer-ID signing class (e.g. Apple Development certificate with valid
+	//     TeamIdentifier and Timestamp that passes plain --verify --strict) MUST fail
+	//     the Apple Developer ID Application code requirement (-R).
+	codesignCommandRunner = func(args ...string) ([]byte, error) {
+		if args[0] == "--verify" {
+			for i := 0; i < len(args)-1; i++ {
+				if args[i] == "-R" && strings.HasSuffix(args[len(args)-1], "libpw_cpython_wasi.dylib") {
+					return []byte("test-requirement: code failed to satisfy specified code requirement(s)"), errors.New("exit status 3")
+				}
+			}
+			return nil, nil
+		}
+		return okRunner(args...)
+	}
+	if err := verifySignedDarwinEngineFile(libPath, art); err == nil || !strings.Contains(err.Error(), "Developer ID Application code requirement") {
+		t.Fatalf("expected non-Developer-ID certificate class to fail requirement check, got %v", err)
+	}
+	codesignCommandRunner = okRunner
 
 	// 2. Mandatory Decision 131 negative control: a DIFFERENT signed build from
 	//    the EXACT SAME publisher/TeamIdentifier swapped into libpw_cpython_wasi.dylib
