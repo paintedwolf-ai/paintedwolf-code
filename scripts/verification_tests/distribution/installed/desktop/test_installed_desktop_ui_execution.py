@@ -179,10 +179,23 @@ class DesktopUIOwnershipTests(unittest.TestCase):
         entry = Node(API.ROLE_ENTRY, 'Message')
         entry.editable.setTextContents.side_effect = RuntimeError('do not retain fixture content')
         api, _ = surface([entry])
-        with ui.DesktopUI(self.app, api) as actor:
+        with ui.DesktopUI(self.app, api) as actor, patch.object(ui.subprocess, 'run') as run_mock:
             with self.assertRaises(CaseUnavailable) as error:
                 actor.fill(API.ROLE_ENTRY, 'Message', 'private fixture content')
+        run_mock.assert_not_called()
         self.assertNotIn('fixture', str(error.exception))
+        self.assertNotIn('fixture', repr(error.exception.observations))
+
+        refused = Node(API.ROLE_ENTRY, 'Message')
+        refused.editable.setTextContents.return_value = False
+        api_refused, _ = surface([refused])
+        with ui.DesktopUI(self.app, api_refused) as actor, patch.object(ui.subprocess, 'run') as run_mock:
+            with self.assertRaises(CaseUnavailable) as refusal:
+                actor.fill(API.ROLE_ENTRY, 'Message', 'private fixture content')
+        run_mock.assert_not_called()
+        self.assertEqual(refusal.exception.observations['desktop_mutation']['phase'], 'set-fixed-content-refused')
+        self.assertNotIn('fixture', str(refusal.exception))
+        self.assertNotIn('fixture', repr(refusal.exception.observations))
 
     def test_accessibility_tree_actions_have_one_shared_wall_clock_bound(self):
         api, window = surface([Node(API.ROLE_PUSH_BUTTON, 'Send')])

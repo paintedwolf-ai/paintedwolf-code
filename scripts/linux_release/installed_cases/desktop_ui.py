@@ -145,7 +145,7 @@ class DesktopUI:
             ):
                 yield node
 
-    def find(self, role: int, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
+    def _find_owned(self, role: int, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
         if not isinstance(name, str) or not 0 < len(name) <= 256:
             raise ValueError('desktop action requires an exact bounded control name')
         matches, observed_roles, deadline = [], set(), time.monotonic() + 15
@@ -191,7 +191,7 @@ class DesktopUI:
                 identity, node = matches[0]
                 if process_identity(identity['pid']) != identity or not owned_process(identity['pid'], self.app):
                     raise ValueError('installed control owner changed before its normal action')
-                return node
+                return identity, node
             time.sleep(0.05)
         code = self.app.process.poll()
         if code is not None:
@@ -206,6 +206,10 @@ class DesktopUI:
         error.observations = {'desktop_control': control_obs}
         raise error
 
+    def find(self, role: int, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
+        _, node = self._find_owned(role, name, require_showing=require_showing, dialog_name=dialog_name)
+        return node
+
     def click(self, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
         node = self.find(self.api.ROLE_PUSH_BUTTON, name, require_showing=require_showing, dialog_name=dialog_name)
         try:
@@ -215,16 +219,96 @@ class DesktopUI:
         except Exception:
             raise CaseUnavailable('normal-native-button-action-unavailable') from None
 
-    def _fill_via_keyboard_fallback(self, node, value: str) -> str | None:
+    def _entry_has_focus(
+        self,
+        role: int,
+        name: str,
+        identity: dict,
+        *,
+        require_showing: bool,
+        dialog_name: str,
+        deadline: float,
+    ) -> bool:
+        state_focused = getattr(self.api, 'STATE_FOCUSED', None)
+        if state_focused is None or self.app.process.poll() is not None:
+            return False
+        try:
+            if process_identity(identity['pid']) != identity or not owned_process(identity['pid'], self.app):
+                return False
+            matches = []
+            for win_identity, window in self.windows(deadline):
+                if win_identity != identity:
+                    continue
+                for root in self._dialog_roots(window, dialog_name, deadline):
+                    for candidate in self.descendants(root, deadline):
+                        if (
+                            candidate.getRole() == role
+                            and candidate.name == name
+                            and self.visible(candidate, require_showing=require_showing)
+                        ):
+                            matches.append(candidate)
+            if len(matches) != 1:
+                return False
+            if not matches[0].getState().contains(state_focused):
+                return False
+            return process_identity(identity['pid']) == identity and owned_process(identity['pid'], self.app)
+        except Exception:
+            return False
+
+    def _wait_for_entry_focus(
+        self,
+        role: int,
+        name: str,
+        identity: dict,
+        *,
+        require_showing: bool,
+        dialog_name: str,
+        timeout: float = 0.5,
+    ) -> bool:
+        deadline = time.monotonic() + timeout
+        scan_deadline = deadline + 2.0
+        while True:
+            if self._entry_has_focus(
+                role,
+                name,
+                identity,
+                require_showing=require_showing,
+                dialog_name=dialog_name,
+                deadline=scan_deadline,
+            ):
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+
+    def _fill_via_keyboard_fallback(
+        self,
+        node,
+        value: str,
+        *,
+        role: int,
+        name: str,
+        identity: dict,
+        require_showing: bool,
+        dialog_name: str,
+    ) -> str | None:
+        if getattr(self.api, 'STATE_FOCUSED', None) is None:
+            return 'focus-state-unavailable'
         xdotool_bin = shutil.which('xdotool')
         if not xdotool_bin:
             return 'xdotool-unavailable'
-        focused = False
         try:
             comp = node.queryComponent()
-            focused = bool(comp.grabFocus())
         except Exception:
             comp = None
+        if comp is not None:
+            try:
+                comp.grabFocus()
+            except Exception:
+                pass
+        focused = self._wait_for_entry_focus(
+            role, name, identity, require_showing=require_showing, dialog_name=dialog_name,
+        )
         env = dict(os.environ)
         session = getattr(self.app, 'observations', {}).get('session', {})
         if isinstance(session, dict) and 'id' in session and 'Type' in session:
@@ -241,72 +325,129 @@ class DesktopUI:
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                         env=env, timeout=5, check=False,
                     )
-                    focused = click_res.returncode == 0
+                    if click_res.returncode == 0:
+                        focused = self._wait_for_entry_focus(
+                            role, name, identity, require_showing=require_showing, dialog_name=dialog_name,
+                        )
             except Exception:
                 pass
         if not focused:
-            return 'focus-failed'
+            return 'focus-not-confirmed'
         commands = [
-            [xdotool_bin, 'key', '--clearmodifiers', 'ctrl+a'],
-            [xdotool_bin, 'key', '--clearmodifiers', 'BackSpace'],
+            ('key', [xdotool_bin, 'key', '--clearmodifiers', 'ctrl+a']),
+            ('key', [xdotool_bin, 'key', '--clearmodifiers', 'BackSpace']),
         ]
         if value:
-            commands.append([xdotool_bin, 'type', '--clearmodifiers', '--delay', '5', '--', value])
-        for cmd in commands:
-            res = subprocess.run(
-                cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                env=env, timeout=10, check=False,
-            )
+            commands.append(('type', [xdotool_bin, 'type', '--clearmodifiers', '--delay', '5', '--', value]))
+        for op, cmd in commands:
+            if not self._entry_has_focus(
+                role,
+                name,
+                identity,
+                require_showing=require_showing,
+                dialog_name=dialog_name,
+                deadline=time.monotonic() + 2.0,
+            ):
+                return f'focus-lost-before-{op}'
+            try:
+                res = subprocess.run(
+                    cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    env=env, timeout=10, check=False,
+                )
+            except subprocess.TimeoutExpired:
+                return f'xdotool-{op}-timeout'
+            except Exception:
+                return f'xdotool-{op}-error'
             if res.returncode != 0:
-                return f'xdotool-{cmd[1]}-rc-{res.returncode}'
+                return f'xdotool-{op}-rc-{res.returncode}'
         return None
 
-    def fill(self, role: int, name: str, value: str, *, require_showing: bool = True, dialog_name: str | None = None):
-        node = self.find(role, name, require_showing=require_showing, dialog_name=dialog_name)
+    def fill(
+        self,
+        role: int,
+        name: str,
+        value: str,
+        *,
+        require_showing: bool = True,
+        dialog_name: str | None = None,
+        allow_keyboard_fallback: bool = False,
+    ):
+        if type(allow_keyboard_fallback) is not bool:
+            raise ValueError('desktop fill keyboard fallback flag must be explicit')
+        if allow_keyboard_fallback and (dialog_name is None or role != self.api.ROLE_ENTRY):
+            raise ValueError('keyboard fallback requires an explicit dialog-scoped entry fixture')
+        identity, node = self._find_owned(role, name, require_showing=require_showing, dialog_name=dialog_name)
         if not isinstance(value, str) or len(value.encode()) > 65536:
             raise ValueError('normal native editable input exceeds its fixture bound')
         phase = 'editable-interface'
         primary_error: Exception | None = None
+        unsupported_interface = False
         try:
             editable = node.queryEditableText()
+        except NotImplementedError as error:
+            primary_error = error
+            unsupported_interface = True
+        except Exception as error:
+            primary_error = error
+        else:
             phase = 'set-fixed-content'
             try:
                 if editable.setTextContents(value) is True:
                     return
                 phase = 'set-fixed-content-refused'
                 primary_error = ValueError('normal native editable input refused its content')
+            except NotImplementedError as set_err:
+                primary_error = set_err
+                # Fallback 1: AT-SPI deleteText + insertText when setTextContents is unsupported.
+                # Require a trustworthy text length (int >= 0) so fill always replaces rather than
+                # inserting into unreadable existing content.
+                phase = 'read-text-length'
+                try:
+                    text_iface = node.queryText()
+                    raw_len = getattr(text_iface, 'characterCount', None)
+                    if type(raw_len) is not int or raw_len < 0:
+                        primary_error = ValueError('normal native editable text length is unreadable')
+                    else:
+                        phase = 'insert-fixed-content'
+                        if raw_len > 0 and editable.deleteText(0, raw_len) is not True:
+                            phase = 'delete-fixed-content-refused'
+                            primary_error = ValueError('normal native editable input refused clearing its content')
+                        elif editable.insertText(0, value, len(value)) is True:
+                            return
+                        else:
+                            phase = 'insert-fixed-content-refused'
+                            primary_error = ValueError('normal native editable input refused inserting its content')
+                except NotImplementedError as ins_err:
+                    primary_error = ins_err
+                    unsupported_interface = True
+                except Exception as ins_err:
+                    primary_error = ins_err
             except Exception as set_err:
                 primary_error = set_err
-            # Fallback 1: AT-SPI deleteText + insertText for WebKitGTK entries where setTextContents is unsupported.
-            phase = 'insert-fixed-content'
-            try:
-                current_len = 0
-                try:
-                    current_len = int(node.queryText().characterCount)
-                except Exception:
-                    current_len = 0
-                if current_len > 0:
-                    editable.deleteText(0, current_len)
-                if editable.insertText(0, value, len(value)) is True:
-                    return
-            except Exception as ins_err:
-                primary_error = ins_err
-        except Exception as error:
-            primary_error = error
-        # Fallback 2: focus + xdotool select-all/replace for WebKitGTK ROLE_ENTRY lacking EditableText.
-        fallback_error = self._fill_via_keyboard_fallback(node, value)
-        if fallback_error is None:
-            return
+        fallback_error: str | None = None
+        if unsupported_interface and allow_keyboard_fallback and dialog_name is not None:
+            fallback_error = self._fill_via_keyboard_fallback(
+                node,
+                value,
+                role=role,
+                name=name,
+                identity=identity,
+                require_showing=require_showing,
+                dialog_name=dialog_name,
+            )
+            if fallback_error is None:
+                return
         refusal = CaseUnavailable('normal-native-editable-action-unavailable')
         mutation_obs = {
             'phase': phase,
             'exception_type': type(primary_error).__name__ if primary_error is not None else 'Unknown',
-            'fallback_error': fallback_error,
             'role': int(role),
             'name': name,
         }
         if dialog_name is not None:
             mutation_obs['dialog_name'] = dialog_name
+        if fallback_error is not None:
+            mutation_obs['fallback_error'] = fallback_error
         refusal.observations = {'desktop_mutation': mutation_obs}
         raise refusal from None
 
