@@ -194,7 +194,7 @@ export class ScrollportExtent {
     // Range grows as max(0, B + h - clientHeight), so one write that adds range solves h exactly;
     // one that adds none sits in fill slack and retries a viewport taller.
     const clientHeight = this.geometry("clientHeight");
-    const claim = this.retentionClaimLabel(extraCeiling);
+    const claim = isStreamScrollTraceVerbose() ? this.retentionClaimLabel(extraCeiling) : "";
     let offsetPx = this.extentHoldAppliedPx > 0
       ? this.extentHoldAppliedPx - this.extentHoldContributionPx
       : 0;
@@ -266,29 +266,27 @@ export class ScrollportExtent {
 
   private clearExtentHoldSpacer(caller = "clearExtentHoldSpacer", extraCeiling = 0): void {
     if (!this.extentHoldEl && this.extentHoldAppliedPx === 0) return;
-    const previousHeight = this.extentHoldAppliedPx;
-    const natural = Math.max(0, this.viewport.scrollHeight - this.extentHoldContributionPx);
-    const clientHeight = this.viewport.clientHeight;
-    const offset = this.viewport.scrollTop;
-    const holders = this.retentionClaimLabel(extraCeiling);
+    const trace = isStreamScrollTraceVerbose()
+      ? {
+          host: this.hostLabel(),
+          from: Math.round(this.extentHoldAppliedPx),
+          to: 0,
+          contribution: 0,
+          natural: Math.round(Math.max(0, this.viewport.scrollHeight - this.extentHoldContributionPx)),
+          clientHeight: this.viewport.clientHeight,
+          offset: Math.round(this.viewport.scrollTop),
+          holders: this.retentionClaimLabel(extraCeiling),
+          caller,
+        }
+      : null;
     this.host.removeEventListener("wheel", this.refuseInputPastTail);
     this.extentHoldEl?.remove();
     this.extentHoldEl = null;
     this.extentHoldAppliedPx = 0;
     this.extentHoldContributionPx = 0;
     this.invalidateGeometry();
-    if (isStreamScrollTraceVerbose()) {
-      denScrollDebugLog("scroll", "extent-hold", {
-        host: this.hostLabel(),
-        from: Math.round(previousHeight),
-        to: 0,
-        contribution: 0,
-        natural: Math.round(natural),
-        clientHeight,
-        offset: Math.round(offset),
-        holders,
-        caller,
-      });
+    if (trace) {
+      denScrollDebugLog("scroll", "extent-hold", trace);
     }
     this.notifyExtentChanged();
   }

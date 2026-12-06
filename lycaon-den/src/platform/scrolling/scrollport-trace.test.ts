@@ -536,4 +536,159 @@ describe("ScrollportTrace records", () => {
       frames: "1",
     });
   });
+
+  it("skips virtualSize lookups and emits no trace logs when tracing is off, without changing reseat behavior", () => {
+    vi.useFakeTimers();
+    const frames = stubAnimationFrames();
+    resetStreamScrollDebugForTests();
+    localStorage.setItem("den:scroll-debug", "0");
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 2000,
+      initialScrollTop: 1400,
+    });
+    fixture.host.dataset.testid = "chat-stream";
+    document.body.appendChild(fixture.host);
+    const stopInput = bindScrollportNativeInput(fixture.motion);
+
+    const virtualSize = vi.fn(() => 100);
+    const row = document.createElement("div");
+    fixture.viewport.firstElementChild!.appendChild(row);
+    const measurements = createTranscriptRowMeasurements({
+      viewport: () => fixture.viewport,
+      identity: () => ({ key: "row-off", index: 0 }),
+      generation: () => 0,
+      read: () => 120,
+      virtualSize,
+      publish: () => {},
+    });
+    measurements.measure([row]);
+    measurements.forget(row);
+    expect(virtualSize).not.toHaveBeenCalled();
+
+    // Reseat still toggles scrollTop and lands back at nativeMaxOffsetY without logging.
+    const writes: number[] = [];
+    let currentTop = fixture.viewport.scrollTop;
+    Object.defineProperty(fixture.viewport, "scrollTop", {
+      configurable: true,
+      get: () => currentTop,
+      set: (value: number) => {
+        currentTop = Number(value);
+        writes.push(currentTop);
+      },
+    });
+    fixture.viewport.dispatchEvent(wheel({ deltaY: 12 }));
+    vi.advanceTimersByTime(200);
+    fixture.host.dispatchEvent(new Event("pointermove"));
+    frames.flush(2, 16);
+
+    expect(writes.length).toBeGreaterThanOrEqual(4);
+    expect(currentTop).toBe(1400);
+    expect(infoSpy).not.toHaveBeenCalled();
+
+    measurements.dispose();
+    stopInput();
+    unbindScrollportMotion(fixture.host);
+    fixture.host.remove();
+  });
+
+  it("records leave and enter when a mounted row element is recycled for a new key, and stops ticking when settled", () => {
+    const frames = stubAnimationFrames();
+    const trace = captureScrollDebug("1");
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 2000,
+      initialScrollTop: 1000,
+    });
+    fixture.host.dataset.testid = "chat-stream";
+
+    let currentKey = "row-a";
+    let currentHeight = 100;
+    const rowEl = document.createElement("div");
+    fixture.viewport.firstElementChild!.appendChild(rowEl);
+    const measurements = createTranscriptRowMeasurements({
+      viewport: () => fixture.viewport,
+      identity: (el) => (el === rowEl ? { key: currentKey, index: 1 } : null),
+      generation: () => 0,
+      read: () => currentHeight,
+      virtualSize: (key) => (key === "row-a" ? 100 : 169),
+      publish: () => {},
+    });
+
+    measurements.measure([rowEl]);
+    fixture.motion.notifyLayoutMutated();
+    // Flush once to settle the baseline; no further rAF should be scheduled while idle.
+    const rafCallsBeforeIdleFlush = vi.mocked(requestAnimationFrame).mock.calls.length;
+    frames.flush(1, 16);
+    expect(vi.mocked(requestAnimationFrame).mock.calls.length).toBe(rafCallsBeforeIdleFlush);
+
+    // Recycle the same DOM element to row-b during a one-frame excursion.
+    currentKey = "row-b";
+    currentHeight = 169;
+    measurements.measure([rowEl]);
+    fixture.setNaturalScrollHeight(2069, { notify: false });
+    fixture.motion.notifyLayoutMutated();
+
+    frames.flush(1, 16);
+    fixture.setNaturalScrollHeight(2000, { notify: false });
+    fixture.motion.notifyLayoutMutated();
+
+    const transients = trace.ofEvent("natural-height-transient");
+    expect(transients).toHaveLength(1);
+    expect(transients[0]?.fields.rows).toContain("-row-a(virtual=100,mounted=100)");
+    expect(transients[0]?.fields.rows).toContain("+row-b(virtual=169,mounted=169)");
+
+    // After returning to baseline, one frame flush clears pending work and stops rAF.
+    const rafCallsAfterReturn = vi.mocked(requestAnimationFrame).mock.calls.length;
+    frames.flush(1, 16);
+    expect(vi.mocked(requestAnimationFrame).mock.calls.length).toBe(rafCallsAfterReturn);
+    measurements.dispose();
+  });
+
+  it("formats hovered element labels across testid, role, plain tag, and empty :hover in transient logs", () => {
+    const frames = stubAnimationFrames();
+    const trace = captureScrollDebug("1");
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 2000,
+      initialScrollTop: 1000,
+    });
+    fixture.host.dataset.testid = "chat-stream";
+
+    const withTestId = document.createElement("div");
+    withTestId.setAttribute("data-testid", "composer");
+    const withRole = document.createElement("section");
+    withRole.setAttribute("role", "region");
+    const plain = document.createElement("span");
+
+    let current: Element[] = [];
+    const origQueryAll = document.querySelectorAll.bind(document);
+    vi.spyOn(document, "querySelectorAll").mockImplementation((selector: string) => {
+      if (selector === ":hover") return current as unknown as NodeListOf<Element>;
+      return origQueryAll(selector);
+    });
+
+    const cases: Array<{ hovered: Element[]; expected: string }> = [
+      { hovered: [], expected: "none" },
+      { hovered: [withTestId], expected: "div[data-testid=composer]" },
+      { hovered: [withRole], expected: "section[role=region]" },
+      { hovered: [plain], expected: "span" },
+    ];
+
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+
+    for (const { hovered, expected } of cases) {
+      current = hovered;
+      fixture.setNaturalScrollHeight(1931, { notify: false });
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(1, 16);
+      fixture.setNaturalScrollHeight(2000, { notify: false });
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(1, 16);
+      expect(trace.ofEvent("natural-height-transient").at(-1)?.fields.hovered).toBe(expected);
+    }
+  });
 });

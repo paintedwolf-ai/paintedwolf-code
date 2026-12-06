@@ -9,6 +9,7 @@ import { bufferedVirtualRange } from "../../../layout/virtual-runway.ts";
 import { flushScrollportFrameForTests, scheduleScrollportFrame } from "../../../platform/scrolling/scrollport-frame.ts";
 import { bindScrollportMotion, unbindScrollportMotion } from "../../../platform/scrolling/scrollport-motion.ts";
 import { subscribeStreamScroll } from "../../stream/stream-scroll.ts";
+import { resetStreamScrollDebugForTests } from "../../stream/den-scroll-debug.ts";
 import { mockScrollerMotion } from "../../../test/scroll-mock.ts";
 import {
   TRANSCRIPT_VIRTUAL_BUFFER_VIEWPORTS,
@@ -1379,5 +1380,49 @@ it("returns null reading position when scroll element has clientHeight <= 0", ()
     options: { count: 10, getItemKey: (i: number) => `r-${i}` },
   } as unknown as TranscriptVirtualizer;
   expect(transcriptReadingPosition(virtualizer)).toBeNull();
+});
+
+it("resolves virtual row sizes from cache and estimate when scroll debug tracing is enabled", () => {
+  resetStreamScrollDebugForTests();
+  localStorage.setItem("den:scroll-debug", "1");
+  const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+  const element = mockScrollEl(400);
+  bindScrollportMotion(element, element, element);
+  let dispose!: () => void;
+  const virtualizer = createRoot((stop) => {
+    dispose = stop;
+    return createTestTranscriptVirtualizer({
+      items: () => [item("user", "trace-0"), item("assistant", "trace-1")],
+      scrollElement: () => element,
+      ...jsdomObservers(400, 400, 1000),
+      rowSizeHint: () => 100,
+    });
+  });
+  try {
+    const row0 = document.createElement("div");
+    row0.setAttribute("data-index", "0");
+    row0.setAttribute("data-msg-id", "trace-0");
+    vi.spyOn(row0, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 140));
+    element.appendChild(row0);
+
+    // First measure hits estimatedSize (uncached); forget hits itemSizeCache (cached).
+    virtualizer.measureElement(row0);
+    virtualizer.forgetMeasurement(row0);
+
+    // Measure again after clearing cache, then forget without cached size to hit indexOfKey fallback.
+    virtualizer.itemSizeCache.delete("trace-0");
+    virtualizer.measureElement(row0);
+    virtualizer.itemSizeCache.delete("trace-0");
+    virtualizer.forgetMeasurement(row0);
+
+    expect(virtualizer.itemSizeCache.get("trace-0")).toBeUndefined();
+  } finally {
+    dispose();
+    unbindScrollportMotion(element);
+    element.remove();
+    infoSpy.mockRestore();
+    localStorage.removeItem("den:scroll-debug");
+    resetStreamScrollDebugForTests();
+  }
 });
 

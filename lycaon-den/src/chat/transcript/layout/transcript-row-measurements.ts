@@ -1,3 +1,4 @@
+import { isStreamScrollDebugEnabled } from "../../../chat/stream/den-scroll-debug.ts";
 import { cancelScrollportFrame, scheduleScrollportFrame } from "../../../platform/scrolling/scrollport-frame.ts";
 import { recordScrollportRowChange } from "../../../platform/scrolling/scrollport-trace.ts";
 
@@ -30,7 +31,7 @@ export function createTranscriptRowMeasurements(opts: {
     observer?.unobserve(element);
     bindings.delete(element);
     dirty.delete(element);
-    if (binding) {
+    if (binding && isStreamScrollDebugEnabled()) {
       recordScrollportRowChange(opts.viewport(), {
         kind: "leave",
         key: binding.key,
@@ -53,12 +54,13 @@ export function createTranscriptRowMeasurements(opts: {
   const measure = (elements: Iterable<Element>, entries?: Map<Element, ResizeObserverEntry>) => {
     if (disposed) return;
     const sizes: RowSize[] = [];
-    const viewport = opts.viewport();
+    const tracing = isStreamScrollDebugEnabled();
+    const viewport = tracing ? opts.viewport() : null;
     for (const element of elements) {
       const identity = opts.identity(element);
       if (!identity) { forget(element); continue; }
       const existing = bindings.get(element);
-      if (existing && existing.key !== identity.key) {
+      if (tracing && existing && existing.key !== identity.key) {
         recordScrollportRowChange(viewport, {
           kind: "leave",
           key: existing.key,
@@ -67,27 +69,29 @@ export function createTranscriptRowMeasurements(opts: {
         });
       }
       const previousSize = existing?.key === identity.key ? existing.size : undefined;
-      const virtualHeight = previousSize === undefined
+      const virtualHeight = tracing && previousSize === undefined
         ? opts.virtualSize?.(identity.key, identity.index)
         : undefined;
       const size = opts.read(element, entries?.get(element));
       const validSize = Number.isFinite(size) && size > 0;
       if (validSize) {
         sizes.push({ index: identity.index, size });
-        if (previousSize === undefined) {
-          recordScrollportRowChange(viewport, {
-            kind: "enter",
-            key: identity.key,
-            virtualHeight,
-            mountedHeight: size,
-          });
-        } else if (Math.abs(size - previousSize) >= 1) {
-          recordScrollportRowChange(viewport, {
-            kind: "resize",
-            key: identity.key,
-            from: previousSize,
-            to: size,
-          });
+        if (tracing) {
+          if (previousSize === undefined) {
+            recordScrollportRowChange(viewport, {
+              kind: "enter",
+              key: identity.key,
+              virtualHeight,
+              mountedHeight: size,
+            });
+          } else if (Math.abs(size - previousSize) >= 1) {
+            recordScrollportRowChange(viewport, {
+              kind: "resize",
+              key: identity.key,
+              from: previousSize,
+              to: size,
+            });
+          }
         }
       }
       register(element, validSize ? size : previousSize);

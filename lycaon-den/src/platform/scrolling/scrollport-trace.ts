@@ -263,9 +263,6 @@ export class ScrollportTrace {
     while (this.samples.length > 1 && this.samples[1]!.frame < cutoff) {
       this.samples.shift();
     }
-    if (this.samples.length === 1 && this.samples[0]!.frame < cutoff - 1) {
-      this.samples = [this.samples[0]!];
-    }
   }
 
   private scheduleFrameTick(): void {
@@ -280,7 +277,7 @@ export class ScrollportTrace {
     this.frameCounter += 1;
     this.recentRowChanges = [];
     this.pruneSamples(this.frameCounter);
-    if (this.samples.length > 0) {
+    if (this.samples.length > 1) {
       this.scheduleFrameTick();
     }
   };
