@@ -178,22 +178,89 @@ def _gsettings_get(session: dict, schema: str, key: str) -> str:
     return res.stdout.strip()
 
 
+_DCONF_DB_ERROR_MARKERS = (
+    "cannot open dconf database",
+    "failed to commit changes to dconf",
+)
+
+
+def _dconf_error_in(text: str | None) -> bool:
+    lower = (text or "").lower()
+    return any(marker in lower for marker in _DCONF_DB_ERROR_MARKERS)
+
+
+def _ensure_dconf_session_environment(session: dict, *, restart_service: bool = False) -> dict:
+    """Propagate the session user's real HOME/XDG_CONFIG_HOME to D-Bus/systemd and optionally restart dconf-service."""
+    home = _account_home(session)
+    xdg_config = home / ".config"
+    try:
+        (xdg_config / "dconf").mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+
+    actions: dict[str, object] = {
+        "home": str(home),
+        "xdg_config_home": str(xdg_config),
+    }
+    kv = [f"HOME={home}", f"XDG_CONFIG_HOME={xdg_config}"]
+
+    dbus_update = shutil.which("dbus-update-activation-environment")
+    if dbus_update is not None:
+        res = _run_session_command(session, [dbus_update, "--systemd", *kv])
+        if res.returncode != 0:
+            res = _run_session_command(session, [dbus_update, *kv])
+        actions["dbus_update_rc"] = res.returncode
+
+    systemctl = shutil.which("systemctl")
+    if systemctl is not None:
+        res = _run_session_command(session, [systemctl, "--user", "set-environment", *kv])
+        actions["systemctl_set_env_rc"] = res.returncode
+
+    if restart_service:
+        restarted = False
+        if systemctl is not None:
+            res = _run_session_command(session, [systemctl, "--user", "restart", "dconf.service"])
+            actions["systemctl_restart_dconf_rc"] = res.returncode
+            restarted = res.returncode == 0
+        if not restarted:
+            pkill = shutil.which("pkill")
+            if pkill is not None:
+                uid_raw = session.get("User")
+                uid = str(uid_raw) if isinstance(uid_raw, (int, str)) and str(uid_raw).isdigit() else str(os.getuid())
+                res = _run_session_command(session, [pkill, "-u", uid, "-x", "dconf-service"])
+                actions["pkill_dconf_rc"] = res.returncode
+    return actions
+
+
 def _gsettings_set(session: dict, schema: str, key: str, value: str) -> str:
     res = _run_session_command(session, ["gsettings", "set", schema, key, value])
+    stderr = (res.stderr or "").strip()
+    if _dconf_error_in(stderr):
+        _ensure_dconf_session_environment(session, restart_service=True)
+        res = _run_session_command(session, ["gsettings", "set", schema, key, value])
+        stderr = (res.stderr or "").strip()
     if res.returncode != 0:
         raise CaseUnavailable(f"gsettings-write-unavailable:{schema}/{key}")
-    return (res.stderr or "").strip()
+    return stderr
 
 
 def _dconf_write(session: dict, path: str, value: str) -> dict:
     if shutil.which("dconf") is None:
         return {"attempted": False, "available": False}
     res = _run_session_command(session, ["dconf", "write", path, value])
+    stderr = (res.stderr or "").strip()
+    recovered = False
+    if res.returncode != 0 and _dconf_error_in(stderr):
+        _ensure_dconf_session_environment(session, restart_service=True)
+        res = _run_session_command(session, ["dconf", "write", path, value])
+        stderr = (res.stderr or "").strip()
+        recovered = True
     return {
         "attempted": True,
         "available": True,
         "returncode": res.returncode,
-        "stderr": (res.stderr or "").strip(),
+        "stderr": stderr,
+        "dconf_env_recovered": recovered,
     }
 
 
