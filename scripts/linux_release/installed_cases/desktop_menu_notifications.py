@@ -177,7 +177,7 @@ def _control_center(ui: DesktopUI, node) -> tuple[int, int] | None:
 def _click_x11_point(env: dict[str, str], xdotool_bin: str, point: tuple[int, int]) -> bool:
     cx, cy = point
     result = subprocess.run(
-        [xdotool_bin, "mousemove", "--sync", str(cx), str(cy), "click", "1"],
+        [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
