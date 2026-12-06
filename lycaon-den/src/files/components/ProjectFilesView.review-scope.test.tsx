@@ -150,11 +150,15 @@ describe("Review files use the current editor", () => {
     const { unmount } = renderView(client, { sessionId: "s1" });
     if (!enterBeforeMount) await enter();
     await waitFor(() => expect(projectFilesState(PROJECT).activeKey).toBe("walk:git:commit"));
+    await waitFor(() => expect(screen.getByTestId("project-files-stage-boundary").dataset.boot).toBe("ready"));
     await waitFor(() => expect(screen.getByTestId("step-bar").dataset.boot).toBe("ready"));
     await waitFor(() => expect(screen.getByTestId("walk-page").closest("[data-resident]")?.getAttribute("data-resident")).toBe("active"));
+    expect(screen.getByTestId("project-files-stage-boundary").dataset.presentation).toBe("published");
     expect(screen.getByTestId("walk-page").closest("[inert]")).toBeNull();
     await enter();
+    await waitFor(() => expect(screen.getByTestId("project-files-stage-boundary").dataset.boot).toBe("ready"));
     await waitFor(() => expect(screen.getByTestId("step-bar").dataset.boot).toBe("ready"));
+    expect(screen.getByTestId("project-files-stage-boundary").dataset.presentation).toBe("published");
     expect(screen.getByTestId("walk-page").closest("[inert]")).toBeNull();
     unmount();
 
