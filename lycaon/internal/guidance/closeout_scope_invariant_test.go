@@ -3,7 +3,9 @@ package guidance_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -103,6 +105,74 @@ func TestCloseoutReferencesScopeInvariant(t *testing.T) {
 		}
 	}
 
+	assertHostAttached := func(
+		t *testing.T,
+		label string,
+		g *api.CitationGrounding,
+		report guidance.CoordinatorCompletionReport,
+		currentHandles map[string]bool,
+		recordByHandle map[string]evidence.Record,
+	) {
+		t.Helper()
+		if len(currentHandles) == 0 {
+			return
+		}
+		if g == nil {
+			t.Fatalf("%s: expected grounding for %d current-turn handle(s)", label, len(currentHandles))
+		}
+		if g.EvidenceRecordCount != len(currentHandles) {
+			t.Fatalf("%s: evidence_record_count = %d, want %d", label, g.EvidenceRecordCount, len(currentHandles))
+		}
+		// Every current-turn handle fits under maxWireEvidenceRecords (24) in these trials.
+		recordsByHandle := make(map[string]api.CitationGroundingEvidenceRecord, len(g.EvidenceRecords))
+		for _, rec := range g.EvidenceRecords {
+			recordsByHandle[rec.Handle] = rec
+		}
+		for h := range currentHandles {
+			wantRec := recordByHandle[h]
+			gotRec, ok := recordsByHandle[h]
+			if !ok {
+				t.Fatalf("%s: current-turn handle %q missing from evidence_records (%+v)", label, h, g.EvidenceRecords)
+			}
+			if gotRec.Path != wantRec.Path {
+				t.Fatalf("%s: evidence_records[%q].Path = %q, want %q", label, h, gotRec.Path, wantRec.Path)
+			}
+		}
+		// BindObservedSample attaches up to ObservedSampleCap (12) distinct observed paths.
+		citedByPath := make(map[string]api.CitationGroundingCitedEvidence, len(g.CitedEvidence))
+		for _, ref := range g.CitedEvidence {
+			citedByPath[ref.Path] = ref
+		}
+		reportPaths := make(map[string]bool, len(report.CitedEvidence))
+		for _, ref := range report.CitedEvidence {
+			reportPaths[ref.Path] = true
+		}
+		fileReadCount := 0
+		for h := range currentHandles {
+			wantRec := recordByHandle[h]
+			if wantRec.Path == "" {
+				continue
+			}
+			fileReadCount++
+			if fileReadCount > guidance.ObservedSampleCap {
+				continue
+			}
+			gotRef, ok := citedByPath[wantRec.Path]
+			if !ok {
+				t.Fatalf("%s: current-turn read %q (%q) missing from grounding cited_evidence (%+v)", label, h, wantRec.Path, g.CitedEvidence)
+			}
+			if gotRef.Handle != h {
+				t.Fatalf("%s: cited_evidence[%q].Handle = %q, want %q", label, wantRec.Path, gotRef.Handle, h)
+			}
+			if !reportPaths[wantRec.Path] {
+				t.Fatalf("%s: current-turn read path %q missing from report cited_evidence (%+v)", label, wantRec.Path, report.CitedEvidence)
+			}
+		}
+		if fileReadCount > 0 && len(g.EvidenceRecords) == 0 {
+			t.Fatalf("%s: expected non-empty evidence_records when current turn has %d file read(s)", label, fileReadCount)
+		}
+	}
+
 	// First instance: earlier lockfile read before the current user turn must
 	// never be attached or sampled unless explicitly cited.
 	t.Run("earlier_lockfile_excluded_unless_cited", func(t *testing.T) {
@@ -124,24 +194,27 @@ func TestCloseoutReferencesScopeInvariant(t *testing.T) {
 		curOnlyHandles := map[string]bool{"read#2": true}
 		curOnlyPaths := map[string]bool{"logic.go": true}
 		emptyURLs := map[string]bool{}
+		curRecords := map[string]evidence.Record{"read#2": curRec}
 
 		attachedReport, attachedGrounding := ev.BindCurrentSample(
 			guidance.CoordinatorCompletionReport{Synthesis: "Walkthrough summary."},
 			evidence.CitationRoots{},
 		)
 		assertScoped(t, "bind_current_sample", attachedGrounding, attachedReport, curOnlyHandles, curOnlyPaths, emptyURLs)
+		assertHostAttached(t, "bind_current_sample", attachedGrounding, attachedReport, curOnlyHandles, curRecords)
 
 		draft := guidance.ParseCloseoutDraft("Walkthrough in [read#99:1].", guidance.DraftParseOptions(evidence.CitationRoots{}, ev.Ledger))
 		retainedReport, retainedGrounding := guidance.AssembleRetainedCloseout(
 			evidence.CitationRoots{}, "implement_synthesis", ev, draft, nil, guidance.SynthHandleNotInLegsCode, 1,
 		)
 		assertScoped(t, "retained_fallback", retainedGrounding, retainedReport, curOnlyHandles, curOnlyPaths, emptyURLs)
+		assertHostAttached(t, "retained_fallback", retainedGrounding, retainedReport, curOnlyHandles, curRecords)
 	})
 
-	rng := rand.New(rand.NewPCG(20261206, 0x15))
 	for trial := range 48 {
 		t.Run(fmt.Sprintf("generated_%02d", trial), func(t *testing.T) {
 			t.Parallel()
+			rng := rand.New(rand.NewPCG(20261206, uint64(0x15+trial)))
 			priorTurns := 1 + rng.IntN(3)
 			var history []api.Message
 			var coordRecords []evidence.Record
@@ -258,13 +331,15 @@ func TestCloseoutReferencesScopeInvariant(t *testing.T) {
 				return handles, paths, urls
 			}
 
-			// 1. Host-attached sample (no reply citations): strictly current turn.
+			// 1. Host-attached sample (no reply citations): strictly current turn,
+			// and every current-turn observation under the cap is present.
 			curHandles, curPaths, curURLs := allowedFor(nil)
 			boundReport, boundGrounding := ev.BindCurrentSample(
 				guidance.CoordinatorCompletionReport{Synthesis: "Host-attached summary."},
 				evidence.CitationRoots{},
 			)
 			assertScoped(t, "BindCurrentSample", boundGrounding, boundReport, curHandles, curPaths, curURLs)
+			assertHostAttached(t, "BindCurrentSample", boundGrounding, boundReport, currentHandles, recordByHandle)
 
 			// 2. Explicit citations (mix of optional prior + current handles).
 			var cited []guidance.CoordinatorCitedEvidence
@@ -278,7 +353,7 @@ func TestCloseoutReferencesScopeInvariant(t *testing.T) {
 					}
 				}
 			}
-			for h := range currentHandles {
+			for _, h := range slices.Sorted(maps.Keys(currentHandles)) {
 				if rng.IntN(3) == 0 {
 					rec := recordByHandle[h]
 					if rec.Path != "" {
@@ -302,6 +377,7 @@ func TestCloseoutReferencesScopeInvariant(t *testing.T) {
 				evidence.CitationRoots{}, "implement_synthesis", ev, draft, nil, guidance.SynthHandleNotInLegsCode, 1,
 			)
 			assertScoped(t, "AssembleRetainedCloseout", retGrounding, retReport, curHandles, curPaths, curURLs)
+			assertHostAttached(t, "AssembleRetainedCloseout", retGrounding, retReport, currentHandles, recordByHandle)
 		})
 	}
 }
