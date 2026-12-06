@@ -184,6 +184,7 @@ class ClipboardDriverTests(unittest.TestCase):
         atspi_exposes_text: bool = True,
         xclip_path: str | None = "/usr/bin/xclip",
         xdotool_path: str | None = "/usr/bin/xdotool",
+        image_paste_side_effect=None,
     ) -> dict:
         clipboard_buf = {"text": ""}
         pasted_buf = {"text": ""}
@@ -213,6 +214,10 @@ class ClipboardDriverTests(unittest.TestCase):
         ) -> str | None:
             if focus_callback is not None:
                 focus_callback()
+            if geometry_callback is not None:
+                geometry_callback()
+            if focus_state_callback is not None:
+                focus_state_callback()
             if receive_paste:
                 pasted_buf["text"] = clipboard_buf["text"]
             return window_id
@@ -248,13 +253,17 @@ class ClipboardDriverTests(unittest.TestCase):
                 mock.patch.object(
                     desktop_clipboard,
                     "verify_image_clipboard_paste",
-                    return_value={
-                        "baseline_image_chip_present": False,
-                        "negative_control_corrupt_png_rejected": True,
-                        "clipboard_png_readback_matched": True,
-                        "image_chip_observed": True,
-                        "chip_removed_after_click": True,
-                    },
+                    side_effect=image_paste_side_effect
+                    or (
+                        lambda _ui, _env, _xclip, send_paste: {
+                            "baseline_image_chip_present": False,
+                            "negative_control_corrupt_png_rejected": True,
+                            "clipboard_png_readback_matched": True,
+                            "image_paste_target_window_id": send_paste(),
+                            "image_chip_observed": True,
+                            "chip_removed_after_click": True,
+                        }
+                    ),
                 ),
                 mock.patch.object(desktop_clipboard, "_x11_window_local_client_pid", return_value=4242),
                 mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_subproc_run),
@@ -278,6 +287,23 @@ class ClipboardDriverTests(unittest.TestCase):
         self.assertIs(obs["composer_focused"], True)
         self.assertEqual(obs["composer"]["pid"], 4242)
         self.assertTrue(app.stopped)
+
+    def test_image_paste_case_failed_marks_image_sub_assertion_failed(self):
+        app = _FakeApp()
+        composer = _FakeComposerNode()
+        result = self._run_clipboard(
+            app=app,
+            composer=composer,
+            receive_paste=True,
+            image_paste_side_effect=CaseFailed(
+                "installed app composer did not attach pasted X11 CLIPBOARD PNG"
+            ),
+        )
+        self.assertEqual(result["status"], "failed")
+        obs = result["observations"]
+        self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertEqual(obs["sub_assertions"]["image_clipboard_paste"], "failed")
+        self.assertEqual(obs["error_type"], "CaseFailed")
 
     def test_broken_app_missing_pasted_marker_in_composer_fails_closed(self):
         app = _FakeApp()

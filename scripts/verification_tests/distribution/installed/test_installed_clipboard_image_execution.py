@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import struct
+import subprocess
 import types
 import unittest
 from unittest import mock
@@ -12,12 +14,15 @@ from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
 class _FakeAction:
-    def __init__(self, on_invoke=None, ok: bool = True):
-        self.nActions = 1
+    def __init__(self, on_invoke=None, ok: bool = True, *, n_actions: int = 1, raise_err=None):
+        self.nActions = n_actions
         self._on_invoke = on_invoke
         self._ok = ok
+        self._raise_err = raise_err
 
     def doAction(self, index: int) -> bool:
+        if self._raise_err is not None:
+            raise self._raise_err
         if index != 0:
             return False
         if self._on_invoke is not None:
@@ -25,19 +30,46 @@ class _FakeAction:
         return self._ok
 
 
+class _FakeText:
+    def __init__(self, text: str):
+        self._text = text
+        self.characterCount = len(text)
+
+    def getText(self, start: int, end: int) -> str:
+        return self._text[start:end]
+
+
 class _FakeNode:
-    def __init__(self, name: str, role: int = 43, *, action=None):
+    def __init__(
+        self,
+        name: str,
+        role: int = 43,
+        *,
+        action=None,
+        visible: bool = True,
+        text_iface=None,
+        text_error=None,
+        action_error=None,
+    ):
         self.name = name
         self._role = role
         self._action = action
+        self.visible = visible
+        self._text_iface = text_iface
+        self._text_error = text_error
+        self._action_error = action_error
 
     def getRole(self) -> int:
         return self._role
 
     def queryText(self):
-        return None
+        if self._text_error is not None:
+            raise self._text_error
+        return self._text_iface
 
     def queryAction(self):
+        if self._action_error is not None:
+            raise self._action_error
         return self._action
 
 
@@ -53,8 +85,8 @@ class _FakeDesktopUI:
     def descendants(self, _window, _deadline: float):
         return list(self._nodes_provider())
 
-    def visible(self, _node) -> bool:
-        return True
+    def visible(self, node) -> bool:
+        return bool(getattr(node, "visible", True))
 
 
 class InstalledImageClipboardTests(unittest.TestCase):
@@ -181,6 +213,238 @@ class InstalledImageClipboardTests(unittest.TestCase):
                     ui, {"DISPLAY": ":99"}, "/usr/bin/xclip", lambda: "0x123"
                 )
         self.assertEqual(str(ctx.exception), "xclip-image-clipboard-readback-mismatch")
+
+    def test_build_deterministic_png_rejects_non_positive_dimensions(self):
+        with self.assertRaises(ValueError):
+            img_clip.build_deterministic_png(0, 16)
+        with self.assertRaises(ValueError):
+            img_clip.build_deterministic_png(16, -1)
+
+    def test_xclip_binary_helpers_cover_success_broken_pipe_timeout_and_nonzero(self):
+        class _FakeProc:
+            def __init__(self, *, rc=0, broken_pipe=False, timeout=False, stderr_file=None):
+                self._rc = rc
+                self._timeout = timeout
+                self.killed = False
+                self._stderr_file = stderr_file
+                self.stdin = self._make_stdin(broken_pipe)
+
+            @staticmethod
+            def _make_stdin(broken_pipe: bool):
+                buf = io.BytesIO()
+                if broken_pipe:
+                    def _boom(_data):
+                        raise BrokenPipeError("broken")
+                    buf.write = _boom  # type: ignore[method-assign]
+                return buf
+
+            def wait(self, timeout=None):
+                if self._timeout and timeout is not None:
+                    raise subprocess.TimeoutExpired(["xclip"], timeout)
+                if self._stderr_file is not None and self._rc != 0:
+                    self._stderr_file.write(b"xclip error")
+                return self._rc
+
+            def kill(self):
+                self.killed = True
+
+        # Success path
+        with mock.patch.object(
+            img_clip.subprocess,
+            "Popen",
+            side_effect=lambda *_a, **kw: _FakeProc(rc=0, stderr_file=kw["stderr"]),
+        ):
+            img_clip.set_x11_clipboard_bytes(b"abc", "image/png", {"DISPLAY": ":99"}, "/usr/bin/xclip")
+
+        # BrokenPipeError + nonzero exit -> CaseUnavailable
+        with mock.patch.object(
+            img_clip.subprocess,
+            "Popen",
+            side_effect=lambda *_a, **kw: _FakeProc(rc=1, broken_pipe=True, stderr_file=kw["stderr"]),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                img_clip.set_x11_clipboard_bytes(b"abc", "image/png", {"DISPLAY": ":99"}, "/usr/bin/xclip")
+        self.assertIn("xclip-image-clipboard-write-failed", str(ctx.exception))
+
+        # TimeoutExpired -> kill + CaseUnavailable
+        created: list[_FakeProc] = []
+
+        def _make_timeout(*_a, **kw):
+            proc = _FakeProc(rc=0, timeout=True, stderr_file=kw["stderr"])
+            created.append(proc)
+            return proc
+
+        with mock.patch.object(img_clip.subprocess, "Popen", side_effect=_make_timeout):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                img_clip.set_x11_clipboard_bytes(b"abc", "image/png", {"DISPLAY": ":99"}, "/usr/bin/xclip")
+        self.assertEqual(str(ctx.exception), "xclip-image-clipboard-write-timed-out")
+        self.assertTrue(created[0].killed)
+
+        # read_x11_clipboard_bytes & read_x11_clipboard_targets
+        with mock.patch.object(
+            img_clip.subprocess,
+            "run",
+            side_effect=[
+                types.SimpleNamespace(returncode=0, stdout=b"\x89PNG"),
+                types.SimpleNamespace(returncode=1, stdout=b"err"),
+                types.SimpleNamespace(returncode=0, stdout=b"TARGETS\n\n image/png \n"),
+                types.SimpleNamespace(returncode=1, stdout=b""),
+            ],
+        ):
+            self.assertEqual(img_clip.read_x11_clipboard_bytes("image/png", {}, "/usr/bin/xclip"), b"\x89PNG")
+            self.assertEqual(img_clip.read_x11_clipboard_bytes("image/png", {}, "/usr/bin/xclip"), b"")
+            self.assertEqual(img_clip.read_x11_clipboard_targets({}, "/usr/bin/xclip"), ["TARGETS", "image/png"])
+            self.assertEqual(img_clip.read_x11_clipboard_targets({}, "/usr/bin/xclip"), [])
+
+    def test_scan_and_poll_cover_text_snippets_visibility_reject_and_inventory_errors(self):
+        nodes = [
+            _FakeNode("Remove Pasted image.png", role=43, visible=False),
+            _FakeNode("", role=28),
+            _FakeNode("", role=28, text_iface=_FakeText("Image could not be read")),
+            _FakeNode("", role=28, text_iface=_FakeText("Image could not be read")),
+            _FakeNode("", role=28, text_iface=_FakeText("")),
+            _FakeNode("", role=28, text_error=RuntimeError("boom")),
+        ]
+        ui = _FakeDesktopUI(lambda: nodes)
+        scan = img_clip.scan_image_attachment_controls(ui, 10.0)
+        self.assertIsNone(scan["remove_button"])
+        self.assertEqual(scan["reject_texts"], ["Image could not be read"])
+
+        # _poll_image_attachment propagates CaseUnavailable
+        with (
+            mock.patch.object(img_clip, "scan_image_attachment_controls", side_effect=CaseUnavailable("gone")),
+            mock.patch.object(img_clip.time, "monotonic", side_effect=[0.0, 0.0]),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                img_clip._poll_image_attachment(ui, want_present=True, timeout=1.0)
+        self.assertEqual(str(ctx.exception), "gone")
+
+        # _poll_image_attachment retries transient error then exits at deadline
+        with (
+            mock.patch.object(img_clip, "scan_image_attachment_controls", side_effect=RuntimeError("transient")),
+            mock.patch.object(img_clip, "retry_inventory", return_value=True),
+            mock.patch.object(img_clip.time, "monotonic", side_effect=[0.0, 0.2, 1.5]),
+            mock.patch.object(img_clip.time, "sleep", return_value=None),
+        ):
+            res = img_clip._poll_image_attachment(ui, want_present=True, timeout=1.0)
+        self.assertIsNone(res["remove_button"])
+
+        # _poll_image_attachment raises CaseUnavailable when retry_inventory is False
+        with (
+            mock.patch.object(img_clip, "scan_image_attachment_controls", side_effect=RuntimeError("fatal")),
+            mock.patch.object(img_clip, "retry_inventory", return_value=False),
+            mock.patch.object(img_clip.time, "monotonic", side_effect=[0.0, 0.1]),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                img_clip._poll_image_attachment(ui, want_present=True, timeout=1.0)
+        self.assertEqual(str(ctx.exception), "installed-app-image-attachment-inventory-unavailable")
+
+    def test_verify_image_clipboard_paste_fail_closed_edge_paths(self):
+        png = img_clip.build_deterministic_png(16, 16)
+
+        # 1. Baseline chip already present
+        ui_baseline = _FakeDesktopUI(lambda: [_FakeNode("Remove Pasted image.png", role=43)])
+        with (
+            mock.patch.object(img_clip.time, "monotonic", side_effect=[float(i) for i in range(10)]),
+            mock.patch.object(img_clip.time, "sleep", return_value=None),
+        ):
+            with self.assertRaises(CaseFailed) as ctx:
+                img_clip.verify_image_clipboard_paste(ui_baseline, {}, "/usr/bin/xclip", lambda: "0x1")
+        self.assertIn("before image paste", str(ctx.exception))
+
+        # 2. TARGETS missing image/png fails with readback mismatch
+        ui_empty = _FakeDesktopUI(lambda: [])
+        with (
+            mock.patch.object(img_clip, "set_x11_clipboard_bytes"),
+            mock.patch.object(img_clip, "read_x11_clipboard_bytes", return_value=png),
+            mock.patch.object(img_clip, "read_x11_clipboard_targets", return_value=["TARGETS", "text/plain"]),
+            mock.patch.object(img_clip.time, "monotonic", side_effect=[float(i) for i in range(20)]),
+            mock.patch.object(img_clip.time, "sleep", return_value=None),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                img_clip.verify_image_clipboard_paste(ui_empty, {}, "/usr/bin/xclip", lambda: "0x1")
+        self.assertEqual(str(ctx.exception), "xclip-image-clipboard-readback-mismatch")
+
+        # 3. Positive paste triggers reject text
+        stage = {"step": 0}
+
+        def _paste_step():
+            stage["step"] += 1
+            return "0x1"
+
+        ui_reject = _FakeDesktopUI(
+            lambda: [_FakeNode("Image is too large to paste", role=28)] if stage["step"] >= 2 else []
+        )
+        with (
+            mock.patch.object(img_clip, "set_x11_clipboard_bytes"),
+            mock.patch.object(img_clip, "read_x11_clipboard_bytes", return_value=png),
+            mock.patch.object(img_clip, "read_x11_clipboard_targets", return_value=["image/png"]),
+            mock.patch.object(img_clip.time, "monotonic", side_effect=[float(i) * 10.0 for i in range(30)]),
+            mock.patch.object(img_clip.time, "sleep", return_value=None),
+        ):
+            with self.assertRaises(CaseFailed) as ctx:
+                img_clip.verify_image_clipboard_paste(ui_reject, {}, "/usr/bin/xclip", _paste_step)
+        self.assertIn("rejected valid pasted", str(ctx.exception))
+
+        # 4. Remove button doAction raises
+        stage["step"] = 0
+        ui_action_err = _FakeDesktopUI(
+            lambda: [
+                _FakeNode(
+                    "Remove Pasted image.png",
+                    role=43,
+                    action=_FakeAction(raise_err=RuntimeError("atspi-err")),
+                )
+            ]
+            if stage["step"] >= 2
+            else []
+        )
+        with (
+            mock.patch.object(img_clip, "set_x11_clipboard_bytes"),
+            mock.patch.object(img_clip, "read_x11_clipboard_bytes", return_value=png),
+            mock.patch.object(img_clip, "read_x11_clipboard_targets", return_value=["image/png"]),
+            mock.patch.object(img_clip.time, "monotonic", side_effect=[float(i) * 10.0 for i in range(30)]),
+            mock.patch.object(img_clip.time, "sleep", return_value=None),
+        ):
+            with self.assertRaises(CaseFailed) as ctx:
+                img_clip.verify_image_clipboard_paste(ui_action_err, {}, "/usr/bin/xclip", _paste_step)
+        self.assertIn("AT-SPI doAction failed", str(ctx.exception))
+
+        # 5. Remove button rejects activation (doAction returns False)
+        stage["step"] = 0
+        ui_action_false = _FakeDesktopUI(
+            lambda: [_FakeNode("Remove Pasted image.png", role=43, action=_FakeAction(ok=False))]
+            if stage["step"] >= 2
+            else []
+        )
+        with (
+            mock.patch.object(img_clip, "set_x11_clipboard_bytes"),
+            mock.patch.object(img_clip, "read_x11_clipboard_bytes", return_value=png),
+            mock.patch.object(img_clip, "read_x11_clipboard_targets", return_value=["image/png"]),
+            mock.patch.object(img_clip.time, "monotonic", side_effect=[float(i) * 10.0 for i in range(30)]),
+            mock.patch.object(img_clip.time, "sleep", return_value=None),
+        ):
+            with self.assertRaises(CaseFailed) as ctx:
+                img_clip.verify_image_clipboard_paste(ui_action_false, {}, "/usr/bin/xclip", _paste_step)
+        self.assertIn("did not accept AT-SPI activation", str(ctx.exception))
+
+        # 6. Chip does not clear after Remove click
+        stage["step"] = 0
+        ui_sticky = _FakeDesktopUI(
+            lambda: [_FakeNode("Remove Pasted image.png", role=43, action=_FakeAction(ok=True))]
+            if stage["step"] >= 2
+            else []
+        )
+        with (
+            mock.patch.object(img_clip, "set_x11_clipboard_bytes"),
+            mock.patch.object(img_clip, "read_x11_clipboard_bytes", return_value=png),
+            mock.patch.object(img_clip, "read_x11_clipboard_targets", return_value=["image/png"]),
+            mock.patch.object(img_clip.time, "monotonic", side_effect=[float(i) * 10.0 for i in range(40)]),
+            mock.patch.object(img_clip.time, "sleep", return_value=None),
+        ):
+            with self.assertRaises(CaseFailed) as ctx:
+                img_clip.verify_image_clipboard_paste(ui_sticky, {}, "/usr/bin/xclip", _paste_step)
+        self.assertIn("did not clear after Remove click", str(ctx.exception))
 
 
 if __name__ == "__main__":

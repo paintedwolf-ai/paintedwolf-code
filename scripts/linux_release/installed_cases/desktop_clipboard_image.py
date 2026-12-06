@@ -257,7 +257,8 @@ def verify_image_clipboard_paste(
     readback = read_x11_clipboard_bytes("image/png", env, xclip_bin)
     obs["clipboard_targets"] = targets
     obs["clipboard_png_readback_matched"] = (
-        len(readback) == len(png_bytes)
+        "image/png" in targets
+        and len(readback) == len(png_bytes)
         and hashlib.sha256(readback).hexdigest() == png_sha256
     )
     if not obs["clipboard_png_readback_matched"]:

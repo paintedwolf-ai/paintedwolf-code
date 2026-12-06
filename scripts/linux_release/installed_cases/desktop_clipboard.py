@@ -673,7 +673,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
     - Fails closed (CaseFailed) if the running app's composer does not receive the
       pasted text marker.
     - Separates text_clipboard_paste from image_clipboard_paste in sub_assertions
-      and returns 'unverified' (never 'passed') until image-clipboard paste is also
+      and returns 'passed' only after both text and image clipboard pastes are
       genuinely observed in the installed app.
     """
     xclip_bin = shutil.which("xclip")
