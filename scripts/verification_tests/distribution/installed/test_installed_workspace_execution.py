@@ -200,6 +200,33 @@ class InstalledWorkspaceTests(unittest.TestCase):
         replacement.queryComponent.assert_not_called()
         original.queryComponent.return_value.grabFocus.assert_called_once_with()
 
+    def test_entry_focus_accepts_shell_identity_frame_under_pw_launch(self):
+        launch_id = {'pid': 100, 'parent_pid': 1, 'start_time_ticks': 10}
+        shell_id = {'pid': 200, 'parent_pid': 150, 'start_time_ticks': 20}
+        entry_id = {'pid': 300, 'parent_pid': 200, 'start_time_ticks': 30}
+        ui, entry, frame = MagicMock(), MagicMock(), MagicMock()
+        ui.api.ROLE_FRAME, ui.api.ROLE_DIALOG = 23, 16
+        ui.find.return_value = entry
+        entry.get_process_id.return_value = 300
+        entry.queryComponent.return_value.grabFocus.return_value = True
+        entry.getState.return_value.contains.return_value = True
+        entry.get_parent.return_value = frame
+        frame.get_process_id.return_value = 200
+        frame.getRole.return_value = 23
+        frame.getState.return_value.contains.return_value = True
+        app = SimpleNamespace(
+            observations={'launch_identity': launch_id, 'shell_identity': shell_id},
+            require_running=lambda: None,
+        )
+        by_pid = {100: launch_id, 200: shell_id, 300: entry_id}
+        with patch.object(focus_owner, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                patch.object(focus_owner, 'owned_process', return_value=True):
+            selected = focus_owner.EntryFocus(app, ui, 'Contents of fixture')
+            obs = selected.observe()
+        self.assertEqual(obs['frame'], shell_id)
+        self.assertEqual(obs['launch'], shell_id)
+        self.assertEqual(obs['entry'], entry_id)
+
     def test_accepted_keyboard_dispatch_without_saved_bytes_never_passes(self):
         ui = MagicMock()
         ui.__enter__.return_value = ui
