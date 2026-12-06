@@ -37,8 +37,10 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
 	if len(p.Roots) == 0 {
+		s.clearProjectWatchCoverage(p.ID)
 		return sourcefeed.StopProjectWatch(ctx, p.ID)
 	}
+	s.retainProjectWatchCoverageRoots(p.ID, p.Roots)
 	if s.suspendedWatches[p.ID] > 0 {
 		return nil
 	}
@@ -56,6 +58,12 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 	return nil
 }
 
+// StopProjectWatch stops the project's source watch and clears its tracked coverage state.
+func (s *Watch) StopProjectWatch(ctx context.Context, projectID string) error {
+	s.clearProjectWatchCoverage(projectID)
+	return sourcefeed.StopProjectWatch(ctx, projectID)
+}
+
 // SuspendProjectWatch closes binding admission and drains callbacks until resume.
 func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func(), error) {
 	s.watchBindingMu.Lock()
@@ -64,6 +72,7 @@ func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func
 	}
 	s.suspendedWatches[projectID]++
 	s.watchBindingMu.Unlock()
+	s.clearProjectWatchCoverage(projectID)
 	resume := sync.OnceFunc(func() {
 		s.watchBindingMu.Lock()
 		defer s.watchBindingMu.Unlock()
