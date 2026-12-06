@@ -48,7 +48,7 @@ PROCESSES_GUI_CASES = frozenset({
     ("processes", "host-execution-lifetime"),
 })
 
-_CANCEL_BUTTON_LABELS = ("Stop", "Cancel", "Stop generating", "Cancel turn")
+_CANCEL_BUTTON_LABELS = ("Stop response", "Stop", "Cancel", "Stop generating", "Cancel turn")
 _HOST_APPROVE_LABELS = ("Approve", "Allow once", "Run on host", "Allow")
 
 
@@ -205,9 +205,6 @@ def _run_lifetime_phase(
             mode = "detached" if (not host_execution or sigkill_engine) else "primary"
             command = f"{shlex.quote(sys.executable)} {shlex.quote(str(script_path))} {mode}"
             arguments: dict = {"command": command}
-            if sigkill_engine:
-                arguments["background"] = True
-                arguments["wait_ms"] = 1
             if host_execution:
                 arguments["capability_request"] = {"host_execution": True}
             provider = ProviderFixture([{"name": "command", "arguments": arguments}])
@@ -320,7 +317,7 @@ def host_execution_lifetime_gui(binding: dict) -> tuple[str, dict, dict]:
 
 
 def background_cancel_gui(binding: dict) -> tuple[str, dict, dict]:
-    """Drive processes/background-cancel with background=True via AT-SPI Stop/Cancel and verify termination."""
+    """Drive processes/background-cancel via AT-SPI Stop response and verify termination."""
     observations: dict = {"via": "protected_gui_atspi", "sub_assertions": {}}
     owned_for_cleanup: list[dict] = []
     app = InstalledApp(binding)
@@ -333,7 +330,7 @@ def background_cancel_gui(binding: dict) -> tuple[str, dict, dict]:
             provider = ProviderFixture([
                 {
                     "name": "command",
-                    "arguments": {"command": command, "background": True, "wait_ms": 1},
+                    "arguments": {"command": command},
                 }
             ])
             release_file = workspace / "qualification-release"

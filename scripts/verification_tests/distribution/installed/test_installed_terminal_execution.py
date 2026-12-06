@@ -101,3 +101,48 @@ class InstalledTerminalTests(unittest.TestCase):
                      [dict(row, outcome='rejected')], [dict(row, tool_call_id='foreign')]]:
             with self.assertRaises(ValueError):
                 terminal.transcript_results(rows)
+
+    def test_completion_accepts_host_normalized_ids_and_framed_tool_output(self):
+        provider = terminal.TerminalProvider('/fixed/fixture')
+        tools = [{'type': 'function', 'function': {'name': name}} for name in terminal.TOOLS]
+        messages: list[dict] = [{'role': 'user', 'content': 'run terminal fixture'}]
+
+        def framed(payload: str, idx: int) -> str:
+            return (
+                f'Data from tool:\n[terminal_session#{idx}]\n{payload}\n\n'
+                'Data from host (tool_feedback):\n{"invocation":{"status":"completed"}}'
+            )
+
+        phases = [
+            ('call_norm_open', 'terminal_open', framed(result(running=True), 1)),
+            ('call_norm_send', 'terminal_send', framed(result(running=False), 2)),
+            (
+                'call_norm_read',
+                'terminal_read',
+                framed(result(running=False, exit_code=0, truncated=False, evicted_bytes=0), 3),
+            ),
+            ('call_norm_close', 'terminal_close', framed(result(closed=True, exit_code=0), 4)),
+        ]
+        for norm_id, expected_tool, content in phases:
+            resp = provider.completion({'model': terminal.MODEL, 'messages': messages, 'tools': tools})
+            choice = resp['choices'][0]
+            self.assertEqual(choice['finish_reason'], 'tool_calls')
+            call = choice['message']['tool_calls'][0]
+            self.assertEqual(call['function']['name'], expected_tool)
+            messages.append({
+                'role': 'assistant',
+                'content': '',
+                'tool_calls': [{'id': norm_id, 'type': 'function', 'function': call['function']}],
+            })
+            messages.append({'role': 'tool', 'tool_call_id': norm_id, 'content': content})
+
+        final = provider.completion({'model': terminal.MODEL, 'messages': messages, 'tools': tools})
+        self.assertEqual(final['choices'][0]['finish_reason'], 'stop')
+
+        # Negative controls: foreign ID and prose-only framed content must fail closed.
+        bad_msgs = copy.deepcopy(messages[:2])
+        bad_msgs.append({'role': 'tool', 'tool_call_id': 'call_unemitted', 'content': framed(result(running=True), 1)})
+        with self.assertRaises(ValueError):
+            provider.completion({'model': terminal.MODEL, 'messages': bad_msgs, 'tools': tools})
+        with self.assertRaises(ValueError):
+            terminal.document('Data from tool:\n[terminal_session#1]\nnot json prose\n\nData from host:\n{}')
