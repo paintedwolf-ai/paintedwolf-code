@@ -562,6 +562,21 @@ export async function waitForProjectButton(page: Page, name: string) {
   ).toBeVisible({ timeout: 60_000 });
 }
 
+async function clickUnlessFocused(target: Locator, stopIfFocused?: Locator): Promise<boolean> {
+  if (!stopIfFocused) {
+    await target.click();
+    return true;
+  }
+  if (await stopIfFocused.isVisible().catch(() => false)) return false;
+  try {
+    await target.click({ timeout: 5_000 });
+    return true;
+  } catch (error) {
+    if (await stopIfFocused.isVisible().catch(() => false)) return false;
+    throw error;
+  }
+}
+
 /** Open a project from the home grid by clicking its card. */
 export async function activateProject(page: Page, projectId: string) {
   const targetNav = page.locator(`[data-testid="focused-project-nav"][data-project-id="${projectId}"]`);
@@ -589,15 +604,14 @@ export async function activateProject(page: Page, projectId: string) {
     return;
   }
   if (await card.isVisible()) {
-    await card.getByRole("button").first().click();
+    await clickUnlessFocused(card.getByRole("button").first(), targetNav);
   } else {
     const row = await findProjectListRowOrFocused(page, projectId, targetNav);
     if (row) {
-      await row.locator(".project-list-row__name").click();
+      await clickUnlessFocused(row.locator(".project-list-row__name"), targetNav);
     }
   }
-  const nav = page.getByTestId("focused-project-nav");
-  await expect(nav).toBeVisible({ timeout: 30_000 });
+  await expect(targetNav).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("shell")).toHaveAttribute(
     "data-contributions-ready",
     "true",
@@ -613,28 +627,32 @@ async function findProjectListRowOrFocused(
   const homeNav = page.getByTestId("home-nav");
   if (!(await homeNav.isVisible().catch(() => false))) {
     if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
-    await page.getByTestId("nav-brand").click();
+    if (!(await clickUnlessFocused(page.getByTestId("nav-brand"), stopIfFocused))) return null;
   }
   await expect(stopIfFocused ? homeNav.or(stopIfFocused).first() : homeNav).toBeVisible({ timeout: 60_000 });
   if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
   const all = page.getByTestId("home-nav-all");
-  await all.click();
+  if (!(await clickUnlessFocused(all, stopIfFocused))) return null;
+  if (!stopIfFocused) {
+    await expect(all).toHaveAttribute("aria-current", "page", { timeout: 10_000 });
+  }
   if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
   await expect(stopIfFocused ? page.getByTestId("home-list").or(stopIfFocused).first() : page.getByTestId("home-list"))
     .toBeVisible({ timeout: 60_000 });
   if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
   const row = page.getByTestId(`project-list-row-${projectId}`);
   const previous = page.getByTestId("home-list-pager-prev");
-  while ((await previous.isVisible().catch(() => false)) && !(await previous.isDisabled())) {
-    await previous.click();
+  while ((await previous.isVisible().catch(() => false)) && !(await previous.isDisabled().catch(() => true))) {
+    if (!(await clickUnlessFocused(previous, stopIfFocused))) return null;
   }
   for (;;) {
     if (await row.isVisible().catch(() => false)) return row;
     if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
     const next = page.getByTestId("home-list-pager-next");
-    if (!(await next.isVisible().catch(() => false)) || (await next.isDisabled())) break;
-    await next.click();
+    if (!(await next.isVisible().catch(() => false)) || (await next.isDisabled().catch(() => true))) break;
+    if (!(await clickUnlessFocused(next, stopIfFocused))) return null;
   }
+  if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
   throw new Error(`project ${projectId} was not present in the All Projects table`);
 }
 
