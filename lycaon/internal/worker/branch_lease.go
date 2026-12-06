@@ -51,6 +51,7 @@ func (b *BranchService) EvictBranch(ctx context.Context, branchRoot string) erro
 	if evictor, ok := ws.(interface {
 		EvictWorkerBranch(context.Context, string) error
 	}); ok {
+		session.ClearWorkspaceCheckpointMarkForRoot(branchRoot)
 		return evictor.EvictWorkerBranch(ctx, branchRoot)
 	}
 	return fmt.Errorf("worker workspace eviction unavailable")
@@ -84,6 +85,7 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 		return &BranchLease{Root: root, release: release}, nil
 	}
 	if rebuilder, ok := ws.(CheckpointBranchRebuilder); ok {
+		session.ClearWorkspaceCheckpointMark(task)
 		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID)
 		if err != nil {
 			release()
@@ -97,6 +99,7 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 		release()
 		return nil, fmt.Errorf("%w: %s branch tree is missing and its overlay was never sealed", ErrWorkerBranchUnavailable, task.ID)
 	}
+	session.ClearWorkspaceCheckpointMark(task)
 	_, err = ws.RebuildWorkerWorkspace(ctx, root, func(ctx context.Context, layout workspace.SandboxLayout, branchRoot string) error {
 		report, err := workspacebaseline.Materialize(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath), layout.Roots, branchRoot, currentStandIn(layout.Roots))
 		if err != nil {
@@ -306,6 +309,7 @@ func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask)
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
+	session.ClearWorkspaceCheckpointMark(task)
 	return s.Workspace.DestroyWorkerWorkspace(cleanupCtx, &workspace.Binding{
 		ID:   task.ID,
 		Root: task.WorkspaceRoot,
