@@ -1581,9 +1581,8 @@ type CitationGrounding struct {
 	CitedEvidence         []CitationGroundingCitedEvidence  `json:"cited_evidence,omitempty"`
 	EvidenceRecords       []CitationGroundingEvidenceRecord `json:"evidence_records,omitempty"`
 	// How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger.
-	EvidenceRecordCount int                    `json:"evidence_record_count,omitempty"`
-	Verification        *CitationVerification  `json:"verification,omitempty"`
-	InspectionBasis     *SourceInspectionBasis `json:"inspection_basis,omitempty"`
+	EvidenceRecordCount int                   `json:"evidence_record_count,omitempty"`
+	Verification        *CitationVerification `json:"verification,omitempty"`
 }
 
 // CitationGroundingCheck
@@ -8325,14 +8324,6 @@ type SourceIndexSummary struct {
 	RetryAfterMs int                      `json:"retry_after_ms,omitempty"`
 	FileCount    int                      `json:"file_count"`
 	Roots        []SourceIndexRootSummary `json:"roots"`
-}
-
-// SourceInspectionBasis Source observations delivered since this user request and earlier observations explicitly cited by this report. An empty basis records a sourced conversation with no new or reused source. Older reports may omit this field.
-type SourceInspectionBasis struct {
-	Inspected []CitationGroundingEvidenceRecord `json:"inspected,omitempty"`
-	Reused    []CitationGroundingEvidenceRecord `json:"reused,omitempty"`
-	// Additional source locations beyond the retained sample.
-	Omitted int `json:"omitted,omitempty"`
 }
 
 // SourceInventoryState Project-scoped background source inventory lifecycle. Session creation never waits for this state.

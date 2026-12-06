@@ -62,10 +62,8 @@ func EvaluateCoordinatorCloseoutGrounding(
 				Resolved:               resolved,
 			}, nil
 		}
-		grounding := guidance.EvidenceOptionalGrounding(report)
-		ev.StampInspection(grounding)
 		return CloseoutGroundingVerdict{
-			Grounding:              grounding,
+			Grounding:              guidance.EvidenceOptionalGrounding(report),
 			UnavailableBodyHandles: unavailable,
 			HintData:               guidance.CloseoutRepairHintData(roots, draft, resolved, ev, nil),
 			Resolved:               resolved,

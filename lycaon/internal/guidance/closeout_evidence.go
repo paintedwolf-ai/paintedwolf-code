@@ -118,3 +118,30 @@ func UnionLegEvidence(ctx context.Context, reader EvidenceLedgerReader, legs []E
 	}
 	return out, nil
 }
+
+// Unscoped worker-leg ledgers contain only their supplied legs. Once a
+// coordinator intent is known, earlier observations require a resolved citation.
+func (ev CloseoutEvidence) ledgerForReport(cited map[string]bool) evidence.Ledger {
+	if ev.currentHandles == nil {
+		return ev.Ledger
+	}
+	var rows []evidence.Record
+	unavailable := map[string]struct{}{}
+	for _, handle := range evidence.HandlesSorted(ev.Ledger) {
+		if !ev.currentHandles[handle] && !cited[handle] {
+			continue
+		}
+		rows = append(rows, ev.Handles[handle])
+		if ev.BodyUnavailable(handle) {
+			unavailable[handle] = struct{}{}
+		}
+	}
+	return evidence.AssembleLedgerWithUnavailable(rows, unavailable)
+}
+
+func (ev CloseoutEvidence) BindCurrentSample(report CoordinatorCompletionReport, roots evidence.CitationRoots) (CoordinatorCompletionReport, *api.CitationGrounding) {
+	fresh := ev.ledgerForReport(nil)
+	report = BindObservedSample(report, fresh, roots)
+	grounding := BuildObservedAutobindGrounding(roots, fresh, report)
+	return report, grounding
+}
