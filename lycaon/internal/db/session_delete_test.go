@@ -39,7 +39,7 @@ func TestDeleteSessionTreeClosesSessionReferences(t *testing.T) {
 
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin tx", err)
-	removed, err := DeleteSessionTree(ctx, tx, "coordinator")
+	removed, _, err := DeleteSessionTreeOnly(ctx, tx, "coordinator")
 	testutil.FailErr(t, "DeleteSessionTree", err)
 	testutil.FailErr(t, "commit", tx.Commit())
 	if len(removed) != 2 {
@@ -90,7 +90,7 @@ func TestDeleteSessionTreeSweepsWorkflowRunMessages(t *testing.T) {
 
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin tx", err)
-	_, err = DeleteSessionTree(ctx, tx, "sess-runs")
+	_, _, err = DeleteSessionTreeOnly(ctx, tx, "sess-runs")
 	testutil.FailErr(t, "DeleteSessionTree", err)
 	testutil.FailErr(t, "commit", tx.Commit())
 
@@ -127,7 +127,7 @@ func TestDeleteSessionTreeRemovesWorkflowBoundWorkers(t *testing.T) {
 
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin tx", err)
-	_, err = DeleteSessionTree(ctx, tx, "sess-wf")
+	_, _, err = DeleteSessionTreeOnly(ctx, tx, "sess-wf")
 	testutil.FailErr(t, "DeleteSessionTree", err)
 	testutil.FailErr(t, "commit", tx.Commit())
 
@@ -180,7 +180,7 @@ func TestDeleteSessionTreeReportsMissingRoot(t *testing.T) {
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin tx", err)
 	defer func() { _ = tx.Rollback() }()
-	removed, err := DeleteSessionTree(ctx, tx, "does-not-exist")
+	removed, _, err := DeleteSessionTreeOnly(ctx, tx, "does-not-exist")
 	testutil.FailErr(t, "DeleteSessionTree", err)
 	if len(removed) != 0 {
 		t.Fatalf("removed = %v, want none", removed)

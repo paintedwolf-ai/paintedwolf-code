@@ -20,26 +20,6 @@ const (
 	outsideFileReleaseBatch = 256
 )
 
-// DeleteSessionTree removes a session tree, its rows without foreign-key
-// cascades, its detached source_chat_files, and any outside files left
-// unreferenced inside the caller's transaction.
-func DeleteSessionTree(ctx context.Context, tx *sql.Tx, rootID string) ([]string, error) {
-	ids, projectID, err := DeleteSessionTreeOnly(ctx, tx, rootID)
-	if err != nil || len(ids) == 0 {
-		return ids, err
-	}
-	if err := deleteSessionChatFilesBatched(ctx, tx, ids); err != nil {
-		return nil, err
-	}
-	if err := ReleaseOutsideFiles(ctx, New(tx), projectID); err != nil {
-		return nil, fmt.Errorf("release outside files: %w", err)
-	}
-	if err := clearSessionDeleteReclamations(ctx, tx, ids); err != nil {
-		return nil, err
-	}
-	return ids, nil
-}
-
 // DeleteSessionTreeOnly atomically removes a session tree and records any
 // detached source_chat_files in session_delete_reclamations inside tx so the
 // logical delete and its outbox events commit in one bounded transaction while
