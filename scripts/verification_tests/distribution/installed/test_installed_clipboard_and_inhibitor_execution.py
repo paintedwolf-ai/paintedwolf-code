@@ -343,7 +343,7 @@ class ClipboardDriverTests(unittest.TestCase):
                 "getwindowfocus",
                 "grabFocus",
                 "getwindowgeometry --shell 0x123",
-                "mousemove --sync 320 240 click 1",
+                "mousemove 320 240 click 1",
                 "getactivewindow",
                 "getwindowfocus",
                 "key --clearmodifiers ctrl+v",
@@ -632,7 +632,7 @@ class ClipboardDriverTests(unittest.TestCase):
         self.assertEqual(obs["observation_channel"], "app_copy_readback")
         self.assertEqual(obs["composer_center"], {"x": 300, "y": 230})
         self.assertIn(
-            ["/usr/bin/xdotool", "mousemove", "--sync", "300", "230", "click", "1"],
+            ["/usr/bin/xdotool", "mousemove", "300", "230", "click", "1"],
             xdotool_cmds,
         )
 
@@ -829,7 +829,7 @@ class ClipboardDriverTests(unittest.TestCase):
                     click_point=(300, 230),
                 )
         self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
-        self.assertIn("mousemove --sync 300 230 click 1", paste_events)
+        self.assertIn("mousemove 300 230 click 1", paste_events)
         self.assertFalse(any(ev.startswith("key ") for ev in paste_events))
 
         # 2) Initial activation + click + ctrl+a succeed in readback, then active window changes before ctrl+c.
@@ -874,7 +874,7 @@ class ClipboardDriverTests(unittest.TestCase):
                     window_id="0x42",
                 )
         self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
-        self.assertIn("mousemove --sync 300 230 click 1", readback_events)
+        self.assertIn("mousemove 300 230 click 1", readback_events)
         self.assertIn("key --clearmodifiers ctrl+a", readback_events)
         self.assertNotIn("key --clearmodifiers ctrl+c", readback_events)
 
