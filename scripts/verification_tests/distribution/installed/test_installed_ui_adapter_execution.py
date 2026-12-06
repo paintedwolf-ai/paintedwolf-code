@@ -491,3 +491,109 @@ class InstalledUiAdapterTests(unittest.TestCase):
         with patch.object(ui_adapter.time, 'sleep'):
             nav_full = ui_adapter.open_ai_providers_settings(make_ui(full_nodes), timeout=5.0)
         self.assertEqual(nav_full, ['Settings', 'AI providers'])
+
+    def test_desktop_ui_require_showing_false_matches_scrolled_visible_provider_kind(self):
+        from linux_release.installed_cases import desktop_ui
+
+        class FakeState:
+            def __init__(self, flags):
+                self._flags = set(flags)
+
+            def contains(self, flag):
+                return flag in self._flags
+
+        class FakeAction:
+            nActions = 1
+
+            def __init__(self):
+                self.clicks = 0
+
+            def doAction(self, index):
+                self.clicks += 1
+                return index == 0
+
+        class FakeNode:
+            def __init__(self, role, name, flags, children=None):
+                self._role = role
+                self.name = name
+                self._state = FakeState(flags)
+                self._children = list(children or [])
+                self.childCount = len(self._children)
+                self._action = FakeAction()
+
+            def getRole(self):
+                return self._role
+
+            def getState(self):
+                return self._state
+
+            def __getitem__(self, idx):
+                return self._children[idx]
+
+            def queryAction(self):
+                return self._action
+
+        api = SimpleNamespace(
+            ROLE_FRAME=23,
+            ROLE_DIALOG=16,
+            ROLE_PUSH_BUTTON=43,
+            STATE_DEFUNCT=1,
+            STATE_SHOWING=2,
+            STATE_VISIBLE=3,
+            STATE_SENSITIVE=4,
+            STATE_ENABLED=5,
+        )
+        scrolled_btn = FakeNode(43, 'OpenAI-compatible', {3, 4, 5})
+        hidden_btn = FakeNode(43, 'Hidden', {4, 5})
+        defunct_btn = FakeNode(43, 'Defunct', {1, 3, 4, 5})
+        disabled_btn = FakeNode(43, 'Disabled', {3, 4})
+        window = FakeNode(23, 'Painted Wolf Code', {2, 3, 4, 5}, [scrolled_btn, hidden_btn, defunct_btn, disabled_btn])
+
+        app = SimpleNamespace(
+            process=SimpleNamespace(poll=lambda: None),
+            observations={'session': {}},
+        )
+        ui = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
+        ui.app = app
+        ui.api = api
+        identity = {'pid': 42, 'start_time_ticks': 100}
+        ui.windows = lambda deadline=None: [(identity, window)]
+
+        self.assertFalse(ui.visible(scrolled_btn))
+        self.assertTrue(ui.visible(scrolled_btn, require_showing=False))
+        self.assertFalse(ui.visible(hidden_btn, require_showing=False))
+        self.assertFalse(ui.visible(defunct_btn, require_showing=False))
+        self.assertFalse(ui.visible(disabled_btn, require_showing=False))
+
+        with patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True):
+            ui.click('OpenAI-compatible', require_showing=False)
+        self.assertEqual(scrolled_btn._action.clicks, 1)
+
+    def test_add_keyless_provider_via_ui_passes_require_showing_false_for_desktop_ui(self):
+        from linux_release.installed_cases import desktop_ui
+
+        clicks = []
+        ui_inst = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
+        ui_inst.__enter__ = lambda: ui_inst
+        ui_inst.__exit__ = lambda *args: False
+        ui_inst.api = SimpleNamespace(ROLE_ENTRY=79)
+        ui_inst.click = lambda name, **kwargs: clicks.append((name, kwargs))
+        ui_inst.fill = lambda role, name, value: None
+
+        app = MagicMock()
+        fixture = SimpleNamespace(base_url='http://127.0.0.1:4444/v1')
+        witness = {'provider_id': 'p-scrolled', 'witness_source': 'profile_observer'}
+
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_inst), \
+                patch.object(ui_adapter, 'dismiss_first_run_gate', return_value=[]), \
+                patch.object(ui_adapter, 'open_ai_providers_settings', return_value=['Settings']), \
+                patch.object(ui_adapter, 'provider_for_endpoint', return_value=witness):
+            _, got, _ = ui_adapter.add_keyless_provider_via_ui(app, fixture)
+
+        self.assertEqual(got, witness)
+        self.assertEqual(clicks, [
+            ('Add AI provider', {}),
+            ('OpenAI-compatible', {'require_showing': False}),
+            ('Add AI provider', {}),
+        ])

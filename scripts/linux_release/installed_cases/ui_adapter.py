@@ -203,7 +203,10 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
                     'visible_buttons': sorted(buttons)[:40],
                 }
             raise
-        ui.click('OpenAI-compatible')
+        if isinstance(ui, DesktopUI):
+            ui.click('OpenAI-compatible', require_showing=False)
+        else:
+            ui.click('OpenAI-compatible')
         _fill_first(ui, PROVIDER_NAME_FIELDS, label)
         _fill_first(ui, PROVIDER_URL_FIELDS, fixture.base_url)
         ui.click('Add AI provider')

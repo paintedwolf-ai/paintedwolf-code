@@ -76,9 +76,17 @@ class DesktopUI:
     def __exit__(self, kind, value, traceback):
         return self.environment.__exit__(kind, value, traceback)
 
-    def visible(self, node) -> bool:
+    def visible(self, node, *, require_showing: bool = True) -> bool:
         state = node.getState()
-        return (not state.contains(self.api.STATE_DEFUNCT) and state.contains(self.api.STATE_SHOWING)
+        visibility = (
+            state.contains(self.api.STATE_SHOWING)
+            if require_showing
+            else (
+                state.contains(self.api.STATE_SHOWING)
+                or (hasattr(self.api, 'STATE_VISIBLE') and state.contains(self.api.STATE_VISIBLE))
+            )
+        )
+        return (not state.contains(self.api.STATE_DEFUNCT) and visibility
                 and state.contains(self.api.STATE_SENSITIVE) and state.contains(self.api.STATE_ENABLED))
 
     def windows(self, deadline=None):
@@ -125,7 +133,7 @@ class DesktopUI:
             yield node
             pending.extend((node[index], depth + 1) for index in range(count))
 
-    def find(self, role: int, name: str):
+    def find(self, role: int, name: str, *, require_showing: bool = True):
         if not isinstance(name, str) or not 0 < len(name) <= 256:
             raise ValueError('desktop action requires an exact bounded control name')
         matches, observed_roles, deadline = [], set(), time.monotonic() + 15
@@ -135,7 +143,7 @@ class DesktopUI:
                 for identity, window in self.windows(deadline):
                     for node in self.descendants(window, deadline):
                         node_role = node.getRole()
-                        if self.visible(node) and node.name == name:
+                        if self.visible(node, require_showing=require_showing) and node.name == name:
                             observed_roles.add(int(node_role))
                             if node_role == role:
                                 matches.append((identity, node))
@@ -172,8 +180,8 @@ class DesktopUI:
             'observed_roles': sorted(observed_roles)}}
         raise error
 
-    def click(self, name: str):
-        node = self.find(self.api.ROLE_PUSH_BUTTON, name)
+    def click(self, name: str, *, require_showing: bool = True):
+        node = self.find(self.api.ROLE_PUSH_BUTTON, name, require_showing=require_showing)
         try:
             action = node.queryAction()
             if action.nActions != 1 or action.doAction(0) is not True:
