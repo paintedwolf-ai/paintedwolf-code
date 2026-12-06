@@ -14,7 +14,7 @@ import {
 } from "../../chat/stream/den-scroll-debug.ts";
 
 import { ScrollportInput } from "./scrollport-input.ts";
-import { ScrollportExtent } from "./scrollport-extent.ts";
+import { ScrollportExtent, type ExtentLease } from "./scrollport-extent.ts";
 import { ScrollportTail } from "./scrollport-tail.ts";
 import { ScrollportTrace } from "./scrollport-trace.ts";
 import { SCROLL_EPSILON_PX, TAIL_BOUND_CONFIRM_FRAMES, type CommitHandler, type ScrollportCommitSource, type ScrollportTailPolicy } from "./scrollport-motion-types.ts";
@@ -41,6 +41,8 @@ class ScrollportMotion {
   private readonly trace: ScrollportTrace;
   private activeCloseChanges = 0;
   private closeChangeSettling = false;
+  private pendingCorrectionLease: ExtentLease | undefined;
+  private pendingCorrectionFloor = 0;
 
   constructor(host: HTMLElement, viewport: HTMLElement, content: HTMLElement) {
     this.host = host;
@@ -49,12 +51,9 @@ class ScrollportMotion {
     this.trace = new ScrollportTrace(host, viewport);
     this.extent = new ScrollportExtent(host, viewport, content, {
       isDirectInputActive: () => this.input.isDirectInputActive(),
-      isThumbGestureActive: () => this.input.isThumbGestureActive(),
       isTailPinned: () => this.tail.isTailPinned(),
-      pressActive: () => this.pressAnchor.active,
       lastObservedOffset: () => this.lastObservedOffsetY,
       resolveTail: (natural) => this.tail.tailOffsetResolver?.(natural),
-      scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
       claimsInput: (event) => claimedInputEvents.get(event) === this,
       observeNaturalHeight: (natural) => this.trace.observeNaturalHeight(natural),
     });
@@ -62,28 +61,33 @@ class ScrollportMotion {
       invalidateGeometry: () => this.extent.invalidateGeometry(),
       measureGeometry: (run) => this.extent.measureGeometry(run),
       tailOffsetY: () => this.extent.tailOffsetY(),
-      resizeRetainedExtent: (caller) => this.extent.resizeRetainedExtent(caller),
       extentHeld: () => this.extent.extentHoldAppliedPx,
       isDirectInputActive: () => this.input.isDirectInputActive(),
       isThumbGestureActive: () => this.input.isThumbGestureActive(),
       nativeStreamLive: () => this.input.nativeStreamLive(),
       inputDeadline: () => this.input.inputDeadline(),
       pressActive: () => this.pressAnchor.active,
-      commit: (offset, source) => this.commit(offset, source),
+      commit: (offset, source, opts) => this.commit(offset, source, opts),
       revealOffset: (offset, options) => this.revealOffset(offset, options),
+      acquireExtentLease: (owner, floorOffset, opts) => this.extent.acquire(owner, floorOffset, opts),
     });
     this.input = new ScrollportInput(host, viewport, {
       invalidateGeometry: () => this.extent.invalidateGeometry(),
       measureGeometry: (run) => this.extent.measureGeometry(run),
       nativeMaxOffsetY: () => this.extent.nativeMaxOffsetY(),
       reconcilePinnedTail: () => this.tail.reconcilePinnedTail(),
-      resizeRetainedExtent: (caller) => this.extent.resizeRetainedExtent(caller),
-      scheduleRetainedExtentReclaim: () => this.extent.scheduleRetainedExtentReclaim(),
+      scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
+      handOffHeldRange: (offset, caller) => this.tail.holdUndeclaredContraction(offset, caller),
+      acquireExtentLease: (owner, floorOffset, opts) => this.extent.acquire(owner, floorOffset, opts),
+      extentHeld: () => this.extent.extentHoldAppliedPx,
       resetApplicationClaim: () => {
+        this.lastObservedOffsetY = this.viewport.scrollTop;
         this.pressAnchor.end();
         this.trace.resetDisclosure();
         this.contentShiftRemainder = 0;
         this.tail.tailRangeReleased = false;
+        this.releasePendingCorrection("direct_input");
+        this.tail.releaseContractionLease("direct_input");
         this.cancelReveal();
       },
     });
@@ -95,7 +99,7 @@ class ScrollportMotion {
     this.stopOffsetObservation = observeScrollportOffset(viewport, this.noteObservedOffset);
     this.pressAnchor = new ScrollportPressAnchor(host, viewport, {
       carry: (delta) => this.carryAnchoredContent(delta),
-      released: () => this.extent.scheduleRetainedExtentReclaim(),
+      released: () => this.tail.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES),
     });
   }
 
@@ -108,6 +112,10 @@ class ScrollportMotion {
   };
 
   declareHeightChange(shell: HTMLElement, direction: "open" | "close"): DeclaredHeightChange {
+    this.input.reconcileLease();
+    if (this.extent.extentHoldAppliedPx === 0) {
+      this.tail.releaseContractionLease("declareHeightChange");
+    }
     this.trace.beginDisclosure(this.pressAnchor.active || this.tail.glidingToTail);
     const closing = direction === "close";
     if (closing) {
@@ -182,10 +190,58 @@ class ScrollportMotion {
       ) {
         return;
       }
+      if (!this.input.isDirectInputActive() && !this.pendingCorrectionLease) {
+        this.tail.holdUndeclaredContraction(previous, "restoreClampedOffset");
+      }
       this.commit(previous, "layout_compensation");
       this.tail.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
     });
   }
+
+  private syncPendingCorrection(wanted: number, caller: string): void {
+    const floor = Math.max(0, wanted);
+    if (this.pendingCorrectionLease) {
+      if (floor > this.pendingCorrectionFloor) {
+        this.pendingCorrectionFloor = floor;
+        this.pendingCorrectionLease.raise(floor, caller);
+      } else if (floor < this.pendingCorrectionFloor) {
+        this.pendingCorrectionFloor = floor;
+        this.pendingCorrectionLease.lower(floor, caller);
+      } else if (floor > this.extent.nativeMaxOffsetY()) {
+        this.extent.publishRetainedExtent(caller);
+      }
+      return;
+    }
+    if (floor > this.extent.nativeMaxOffsetY()) {
+      this.pendingCorrectionFloor = floor;
+      this.pendingCorrectionLease = this.extent.acquire("pending_correction", floor, { caller });
+    }
+  }
+
+  private releasePendingCorrection(caller: string): void {
+    cancelScrollportFrame(this.viewport, this.reconcilePendingCorrection);
+    const lease = this.pendingCorrectionLease;
+    if (!lease) return;
+    this.pendingCorrectionLease = undefined;
+    this.pendingCorrectionFloor = 0;
+    lease.release(caller);
+  }
+
+  private schedulePendingCorrectionReconcile(): void {
+    if (this.disposed) return;
+    scheduleScrollportFrame(this.viewport, "measure", this.reconcilePendingCorrection);
+  }
+
+  private readonly reconcilePendingCorrection = (): void => {
+    if (this.disposed || !this.pendingCorrectionLease) return;
+    this.extent.measureGeometry(() => {
+      if (this.pendingCorrectionFloor <= this.extent.tailOffsetY() + SCROLL_EPSILON_PX) {
+        this.releasePendingCorrection("pending_correction:covered");
+        return;
+      }
+      this.tail.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
+    });
+  };
 
   commit(
     nextOffset: number,
@@ -238,10 +294,6 @@ class ScrollportMotion {
       return this.viewport.scrollTop;
     }
     return this.extent.measureGeometry(() => {
-      if (source === "thumb_drag" && opts?.measuredMaxOffset === undefined) {
-        this.extent.publishRetainedExtent(0, "write:thumb_drag");
-      }
-
       // A relative write moves one axis and lands wherever the scroller already was.
       const relative = "delta" in request;
       const axis = relative ? "y" : opts?.axis ?? "y";
@@ -251,7 +303,7 @@ class ScrollportMotion {
       const holdsTarget =
         source === "layout_compensation" || source === "content_shift";
       if (holdsTarget && axis !== "x") {
-        this.extent.publishLayoutCompensationRange(wanted, `write:${source}`);
+        this.syncPendingCorrection(wanted, `write:${source}`);
       }
       const measuredMax = opts?.measuredMaxOffset;
       const maxX = axis === "y"
@@ -290,6 +342,12 @@ class ScrollportMotion {
         if (source !== "content_shift" && source !== "layout_compensation") this.contentShiftRemainder = 0;
         if (source === "tail_bound") this.tail.tailRangeReleased = true;
         else if (source !== "layout_compensation") this.tail.tailRangeReleased = false;
+        if (!holdsTarget) {
+          this.releasePendingCorrection(`write:${source}`);
+          if (source === "repin_tail" || source === "jump" || source === "tail_bound") {
+            this.tail.releaseContractionLease(`write:${source}`);
+          }
+        }
       }
       if (relative ? request.delta === 0 : beforeX === nextX && beforeY === nextY) return beforeY;
 
@@ -312,10 +370,21 @@ class ScrollportMotion {
       if (axis !== "x") {
         this.lastObservedOffsetY = landedY;
         this.trace.noteCommit(source, beforeY, landedY, this.pressAnchor.active || this.tail.glidingToTail);
-      }
-      // Recompute retained extent after every offset change.
-      if (this.extent.extentHoldAppliedPx > 0) {
-        this.extent.measureGeometry(() => this.extent.publishRetainedExtent(0, `write:${source}`));
+        if (source === "thumb_drag") {
+          this.input.noteThumbOffset(landedY);
+        }
+        if (holdsTarget && this.pendingCorrectionLease) {
+          if (
+            this.extent.hasActiveLease("direct_input") ||
+            this.extent.hasActiveLease("undeclared_contraction") ||
+            landedY <= this.extent.tailOffsetY() + SCROLL_EPSILON_PX
+          ) {
+            this.releasePendingCorrection(`write:${source}:landed`);
+          } else {
+            // Ensure a correction past the tail either releases once runway catches up or settles to the tail.
+            this.schedulePendingCorrectionReconcile();
+          }
+        }
       }
       const position = { top: landedY, left: this.viewport.scrollLeft };
       for (const [handler, subscription] of [...this.commitHandlers]) {
@@ -406,7 +475,6 @@ class ScrollportMotion {
         delta: Math.round(deltaY),
         applied: Math.round(applied),
       });
-      this.extent.scheduleRetainedExtentReclaim();
       return applied;
     });
   }
@@ -446,6 +514,7 @@ class ScrollportMotion {
     this.activeCloseChanges = 0;
     this.closeChangeSettling = false;
     cancelScrollportFrame(this.viewport, this.finishCloseChangeSettle);
+    this.releasePendingCorrection("dispose");
     this.pressAnchor.dispose();
     this.extent.dispose();
     this.trace.dispose();
@@ -471,6 +540,12 @@ class ScrollportMotion {
     this.cancelLayoutReconcile();
     this.extent.invalidateGeometry();
     this.extent.measureGeometry(() => {
+      this.input.reconcileLease();
+      this.tail.noteLayoutContraction(
+        !this.isDeclaredCloseActive() &&
+          !this.pressAnchor.active &&
+          !this.pendingCorrectionLease,
+      );
       this.extent.refreshRetainedExtent("notifyLayoutMutated");
       if (isStreamScrollDebugEnabled()) {
         this.trace.observeNaturalHeight(this.extent.contentHeight());

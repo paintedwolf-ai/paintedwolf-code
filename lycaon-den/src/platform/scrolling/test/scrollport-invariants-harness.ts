@@ -55,6 +55,12 @@ export type CloseCoverageSummary = {
   reasons: Record<CloseDisruptionReason, number>;
 };
 
+export type I7ExclusionReason =
+  | "press_during_transient_above"
+  | "press_ended_before_transient"
+  | "unpinned_negative_clamp"
+  | "wheel_clamped_during_transient";
+
 export type InvariantRunResult = {
   seed: number;
   start: StartPosition;
@@ -62,6 +68,9 @@ export type InvariantRunResult = {
   actions: SequenceActionKind[];
   writes: ApplicationWrite[];
   closes: CloseMotionRecord[];
+  i3Violations: string[];
+  i7Exclusions: Set<I7ExclusionReason>;
+  leaseObservations: number;
   finalOffset: number;
   finalTail: number;
   finalExtentHold: number;
@@ -106,6 +115,17 @@ export function createRng(seed: number): () => number {
   };
 }
 
+export type InjectedTransient = {
+  /** Frame number at which to inject the height transient. */
+  frame: number;
+  /** Row index to perturb (0..11). */
+  rowIndex: number;
+  /** Signed height delta in px. */
+  delta: number;
+  /** Number of frames (1..3) the transient persists before returning to 0. */
+  durationFrames: number;
+};
+
 export interface RunOptions {
   seed: number;
   start: StartPosition;
@@ -113,6 +133,8 @@ export interface RunOptions {
   steps?: number;
   /** Restrict actions (defaults to all 8 action kinds from systemic-invariants.md). */
   allowedActions?: readonly SequenceActionKind[];
+  /** Optional deterministic height transient injected without perturbing the action PRNG. */
+  injectedTransient?: InjectedTransient;
 }
 
 const ALL_ACTIONS: readonly SequenceActionKind[] = [
@@ -240,10 +262,45 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
 
   const writes: ApplicationWrite[] = [];
   const closes: CloseMotionRecord[] = [];
+  const i3Violations: string[] = [];
+  const i7Exclusions = new Set<I7ExclusionReason>();
+  let leaseObservations = 0;
   let activeCloses: CloseMotionRecord[] = [];
   let pendingPostSettleClose: CloseMotionRecord | null = null;
   let lastCloseFrame = -Infinity;
   let lastOffsetBeforeCommit = scrollTopValue;
+  let injectedApplied = false;
+  let injectedFramesLeft = 0;
+  let injectedRow: RowModel | undefined;
+  let injectedDelta = 0;
+  let carriedDuringTransient = false;
+  let activePressedRow: RowModel | undefined;
+  let heldRangeFloor = 0;
+
+  const checkI3 = (phase: string) => {
+    const held = extentHoldPx(viewport);
+    const reachableMax = Math.max(0, viewport.scrollHeight - clientHeight);
+    if (held > 0) {
+      if (heldRangeFloor === 0) {
+        heldRangeFloor = reachableMax;
+      } else if (motion.tail.glidingToTail) {
+        heldRangeFloor = Math.min(heldRangeFloor, reachableMax);
+      }
+    } else if (!motion.input.isDirectInputActive() && !motion.tail.glidingToTail) {
+      heldRangeFloor = 0;
+      return;
+    }
+    if (heldRangeFloor <= 0) return;
+    const naturalMax = Math.max(0, naturalHeight() - clientHeight);
+    if (heldRangeFloor <= naturalMax + 1) return;
+    leaseObservations += 1;
+    if (reachableMax < heldRangeFloor - 1) {
+      i3Violations.push(
+        `seed=${opts.seed} start=${opts.start} reduced=${opts.reducedMotion} f=${frame} (${phase}): ` +
+          `reachable range ${reachableMax} shrank below held floor ${heldRangeFloor}`,
+      );
+    }
+  };
 
   motion.subscribeCommits((source, pos) => {
     if (NON_APPLICATION_SOURCES.has(source)) {
@@ -257,6 +314,12 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     if (Math.abs(delta) <= 0.5) return;
     const record: ApplicationWrite = { frame, source, from, to, delta };
     writes.push(record);
+    if (source === "tail_bound" || source === "repin_tail" || source === "jump") {
+      heldRangeFloor = 0;
+    }
+    if (source === "content_shift" && injectedFramesLeft > 0) {
+      carriedDuringTransient = true;
+    }
     for (const c of activeCloses) c.writes.push(record);
     if (pendingPostSettleClose) pendingPostSettleClose.postSettleWrites.push(record);
   });
@@ -264,6 +327,9 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
   const applyNativeClamp = () => {
     const max = Math.max(0, naturalHeight() + extentHoldPx(viewport) - clientHeight);
     if (scrollTopValue > max) {
+      if (injectedFramesLeft > 0 && injectedDelta < 0 && !following && extentHoldPx(viewport) === 0 && !motion.input.isDirectInputActive()) {
+        i7Exclusions.add("unpinned_negative_clamp");
+      }
       scrollTopValue = max;
       lastOffsetBeforeCommit = max;
       viewport.dispatchEvent(new Event("scroll"));
@@ -293,6 +359,13 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       following = false;
       markActiveClosesDisrupted("concurrent_open");
     }
+    if (injectedRow && injectedFramesLeft > 0 && injectedRow.index < row.index) {
+      i7Exclusions.add("press_during_transient_above");
+    }
+    if (carriedDuringTransient && injectedFramesLeft > 0) {
+      i7Exclusions.add("press_ended_before_transient");
+    }
+    activePressedRow = row;
     pointerClick(row.press);
     const targetHeight = direction === "open" ? row.expandedHeight : row.collapsedHeight;
     const change = motion.declareHeightChange(row.shell, direction);
@@ -368,6 +441,26 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       }
     }
 
+    if (injectedFramesLeft > 0) {
+      injectedFramesLeft -= 1;
+      if (injectedFramesLeft === 0 && injectedRow) {
+        injectedRow.transientDelta -= injectedDelta;
+        injectedRow = undefined;
+        injectedDelta = 0;
+        carriedDuringTransient = false;
+        layoutChanged = true;
+      }
+    }
+    if (opts.injectedTransient && !injectedApplied && frame === opts.injectedTransient.frame) {
+      injectedApplied = true;
+      const target = rows[opts.injectedTransient.rowIndex % rows.length]!;
+      injectedRow = target;
+      injectedDelta = opts.injectedTransient.delta;
+      target.transientDelta += injectedDelta;
+      injectedFramesLeft = opts.injectedTransient.durationFrames;
+      layoutChanged = true;
+    }
+
     const finishedCloses: CloseMotionRecord[] = [];
     for (const row of rows) {
       const anim = row.animating;
@@ -386,15 +479,20 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     if (layoutChanged) {
       applyNativeClamp();
       motion.notifyLayoutMutated();
+      checkI3("layout");
     }
 
     frames.flush(8, performance.now());
     vi.advanceTimersByTime(16);
     frames.flush(4, performance.now());
+    checkI3("frame");
 
     for (const row of rows) {
       const anim = row.animating;
       if (anim && anim.framesLeft <= 0) {
+        if (injectedRow && injectedFramesLeft > 0 && injectedRow.index < row.index) {
+          i7Exclusions.add("press_ended_before_transient");
+        }
         anim.change.end();
         if (anim.closeRecord) {
           anim.closeRecord.endFrame = frame;
@@ -407,6 +505,14 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         }
         row.animating = undefined;
       }
+    }
+    if (
+      injectedRow &&
+      injectedFramesLeft > 0 &&
+      carriedDuringTransient &&
+      !activePressedRow?.animating
+    ) {
+      i7Exclusions.add("press_ended_before_transient");
     }
 
     // Verify I4 quiet-settle window on a finished close when nothing else is active.
@@ -460,8 +566,14 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         markActiveClosesDisrupted("direct_input");
         const delta = Math.round((next() - 0.5) * 140);
         const max = Math.max(0, viewport.scrollHeight - clientHeight);
+        if (injectedFramesLeft > 0 && scrollTopValue + delta > max) {
+          i7Exclusions.add("wheel_clamped_during_transient");
+        }
         if (delta < 0) following = false;
         scrollTopValue = Math.max(0, Math.min(max, scrollTopValue + delta));
+        if (heldRangeFloor > 0 && scrollTopValue < heldRangeFloor) {
+          heldRangeFloor = scrollTopValue;
+        }
         lastOffsetBeforeCommit = scrollTopValue;
         motion.input.noteNativeInput("wheel");
         viewport.dispatchEvent(new Event("scroll"));
@@ -497,6 +609,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       // Periodically let direct input settle between bursts so closes run both under input and quiet.
       if (rows.every((r) => !r.animating && r.transientFramesLeft === 0) && next() < 0.45) {
         vi.advanceTimersByTime(650);
+        heldRangeFloor = 0;
         for (let settle = 0; settle < 40 && (extentHoldPx(viewport) > 0 || motion.tail.glidingToTail); settle += 1) {
           frame += 1;
           frames.flush(4, performance.now());
@@ -514,11 +627,13 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       await Promise.resolve();
     }
     vi.advanceTimersByTime(700);
+    heldRangeFloor = 0;
     for (let settle = 0; settle < 200; settle += 1) {
       frame += 1;
       vi.advanceTimersByTime(16);
       frames.flush(1, performance.now());
       await Promise.resolve();
+      checkI3("settle");
       if (extentHoldPx(viewport) === 0 && !motion.tail.glidingToTail && settle >= 8) break;
     }
 
@@ -529,6 +644,9 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       actions: actionsTaken,
       writes,
       closes,
+      i3Violations,
+      i7Exclusions,
+      leaseObservations,
       finalOffset: viewport.scrollTop,
       finalTail: motion.extent.tailOffsetY(),
       finalExtentHold: extentHoldPx(viewport),
