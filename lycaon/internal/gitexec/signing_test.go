@@ -1,6 +1,7 @@
 package gitexec
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -242,5 +243,96 @@ func TestHostSigningConfigEntriesPinsSafeDefaultsAndUserKey(t *testing.T) {
 		if !strings.Contains(emptyJoined, want) {
 			t.Fatalf("empty hostSigningConfigEntries missing %q in:\n%s", want, emptyJoined)
 		}
+	}
+}
+
+type countingSigningHostConfig struct {
+	cfg   HostSigningConfig
+	calls int
+}
+
+func (c *countingSigningHostConfig) HelperFor(context.Context, string) string { return "" }
+func (c *countingSigningHostConfig) SSHCommand(context.Context) string        { return "" }
+func (c *countingSigningHostConfig) SigningConfig(context.Context) HostSigningConfig {
+	c.calls++
+	return c.cfg
+}
+
+func TestAgentLaunchNeverInheritsHostSigningConfigOrAgentSocket(t *testing.T) {
+	hostCfg := &countingSigningHostConfig{
+		cfg: HostSigningConfig{
+			Format:     "ssh",
+			SigningKey: "/home/user/.ssh/id_ed25519.pub",
+		},
+	}
+	e := productionExecution()
+	e.hostConfig = hostCfg
+	e.emptyHooksDir = func() (string, error) { return t.TempDir(), nil }
+	e.agentSocket = func(context.Context) string { return "/tmp/test-ssh-agent.sock" }
+
+	agentCtx := WithAgentLaunch(AgentEntry(t.Context()), AgentLaunch{Plan: exec.HostLaunch("git")})
+	entries, err := e.hostSigningEntries(agentCtx, Opts{HostSign: true})
+	testutil.FailErr(t, "agent hostSigningEntries", err)
+	if len(entries) != 0 {
+		t.Fatalf("agent launch received host signing entries: %v", entries)
+	}
+	if hostCfg.calls != 0 {
+		t.Fatalf("agent launch queried host SigningConfig %d times, want 0", hostCfg.calls)
+	}
+
+	argv, _, err := e.buildArgv(agentCtx, t.TempDir(), Opts{HostSign: true}, []string{"commit", "-S", "-m", "msg"})
+	testutil.FailErr(t, "agent buildArgv", err)
+	joinedArgv := strings.Join(argv, "\n")
+	if strings.Contains(joinedArgv, "user.signingkey=") || strings.Contains(joinedArgv, "gpg.ssh.program=") {
+		t.Fatalf("agent launch argv leaked host signing config:\n%s", joinedArgv)
+	}
+
+	agentEnv, err := e.buildEnv(agentCtx, "/bundle/bin/git", Opts{HostSign: true}, true)
+	testutil.FailErr(t, "agent buildEnv", err)
+	for _, entry := range agentEnv {
+		if strings.HasPrefix(entry, "SSH_AUTH_SOCK=") {
+			t.Fatalf("agent launch env leaked SSH_AUTH_SOCK: %q", entry)
+		}
+	}
+
+	// Positive control: host launch reads global signing config and restores SSH_AUTH_SOCK.
+	hostEntries, err := e.hostSigningEntries(t.Context(), Opts{HostSign: true})
+	testutil.FailErr(t, "host hostSigningEntries", err)
+	if len(hostEntries) == 0 || hostCfg.calls != 1 {
+		t.Fatalf("host launch signing entries=%d calls=%d, want non-empty and 1 call", len(hostEntries), hostCfg.calls)
+	}
+	hostEnv, err := e.buildEnv(t.Context(), "/bundle/bin/git", Opts{HostSign: true}, len(hostEntries) > 0)
+	testutil.FailErr(t, "host buildEnv", err)
+	foundSock := false
+	for _, entry := range hostEnv {
+		if entry == "SSH_AUTH_SOCK=/tmp/test-ssh-agent.sock" {
+			foundSock = true
+		}
+	}
+	if !foundSock {
+		t.Fatalf("host signing buildEnv missing SSH_AUTH_SOCK: %v", hostEnv)
+	}
+}
+
+func TestHostSigningConfigIgnoresIncludes(t *testing.T) {
+	useBundledGit(t)
+	dir := t.TempDir()
+	included := filepath.Join(dir, "included.gitconfig")
+	testutil.FailErr(t, "write included config", os.WriteFile(
+		included,
+		[]byte("[user]\n\tsigningkey = /included/key\n[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tprogram = /included/evil-signer\n"),
+		0o600,
+	))
+	globalCfg := filepath.Join(dir, "global.gitconfig")
+	testutil.FailErr(t, "write global config", os.WriteFile(
+		globalCfg,
+		[]byte("[include]\n\tpath = "+included+"\n"),
+		0o600,
+	))
+	t.Setenv("GIT_CONFIG_GLOBAL", globalCfg)
+
+	cfg := hostConfigResolver{}.SigningConfig(t.Context())
+	if cfg.SigningKey != "" || cfg.SSHProgram != "" || cfg.Format != "" {
+		t.Fatalf("SigningConfig followed [include] directive: %+v", cfg)
 	}
 }
