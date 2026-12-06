@@ -115,7 +115,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	defer o.mu.Unlock()
 	taken.FileEdits, o.FileEdits = o.FileEdits, nil
 	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
-	taken.omittedFileEdits, o.omittedFileEdits = o.omittedFileEdits, api.OmittedFileEdits{}
+	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
