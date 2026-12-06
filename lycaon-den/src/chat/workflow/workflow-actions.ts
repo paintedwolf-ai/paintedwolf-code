@@ -68,7 +68,7 @@ export type RefreshWorkflowOptions = {
   blueprints?: boolean;
 };
 
-export type WorkflowStateSnapshot = {
+type WorkflowStateSnapshot = {
   activeWorkflowRun: WorkflowRun | undefined;
   workflowRuns: WorkflowRun[];
   workflowCatalog: WorkflowSummary[];
@@ -173,25 +173,6 @@ export async function fetchWorkflowStateResult(
     catalogLoaded,
     catalogRead,
   };
-}
-
-export async function fetchWorkflowState(
-  appStore: AppStore,
-  client: LycaonClient,
-  sessionId: string,
-  projectDir: string,
-  projects: readonly Project[],
-  opts?: RefreshWorkflowOptions,
-): Promise<WorkflowStateSnapshot> {
-  const { snapshot } = await fetchWorkflowStateResult(
-    appStore,
-    client,
-    sessionId,
-    projectDir,
-    projects,
-    opts,
-  );
-  return snapshot;
 }
 
 const workflowRefreshes = new WeakMap<AppStore, object>();
