@@ -38,7 +38,7 @@ import { connectionSessionEvents } from "./connection-session-events.ts";
 
 type EventPorts = {
   host: Pick<ConnectionHost, "connection" | "client" | "generation" | "assertCurrent" | "getClient">;
-  invalidation: Pick<ConnectionInvalidation, "bind" | "cancel" | "settingsEvent" | "invalidate">;
+  invalidation: Pick<ConnectionInvalidation, "bind" | "cancel" | "settingsEvent" | "invalidate" | "scheduleProgress">;
   reconcile: Pick<ReturnType<typeof createConnectionReconcile>, "reconcileActiveShellProject" | "handleSessionGone" | "reconnect">;
   projects(): ProjectsStore | null;
   recents(): RecentsStore | null;
@@ -233,7 +233,11 @@ export function createConnectionEvents(ports: EventPorts) {
         });
       },
       ...connectionSourceEvents,
-      ...connectionSessionEvents(appStore, ports.host.getClient),
+      ...connectionSessionEvents(
+        appStore,
+        ports.host.getClient,
+        (sessionId) => ports.invalidation.scheduleProgress(appStore, sessionId),
+      ),
     }, {
       appStore,
       storeActions: appStore.actions,
