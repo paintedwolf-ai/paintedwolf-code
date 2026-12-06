@@ -335,7 +335,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(ui_adapter.time, 'sleep'):
             with ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj'), vision=True) as turn:
                 turn.submit()
-                found = turn.wait(timeout=5.0)
+                found = turn.wait()
             self.assertEqual(found[0]['outcome'], 'completed')
             self.assertEqual(turn.observations['session_id'], 'sess-1')
             rm_mock.assert_called_once_with(app, 'Installed UI 1')
@@ -365,7 +365,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
         with patch.object(ui_adapter, 'invocations', return_value=[]), \
                 patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 91.0]):
             with self.assertRaises(CaseUnavailable):
-                turn_err.wait(timeout=1.0)
+                turn_err.wait()
 
     def test_profile_observer_accepts_sealed_generation_engine_image_and_refuses_tampered(self):
         import hashlib
