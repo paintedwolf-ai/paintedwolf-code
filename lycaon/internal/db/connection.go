@@ -93,7 +93,9 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 	}
 
 	if !created {
-		_ = tightenStoreFileModes(dbPath, false)
+		if err := tightenStoreFileModes(dbPath, true); err != nil {
+			return nil, ClassifyStoreFailure(err)
+		}
 		if err := upgradeExisting(ctx, dbPath, hooks, false); err != nil {
 			return nil, ClassifyStoreFailure(err)
 		}
@@ -226,38 +228,6 @@ func ClassifyStoreFailure(err error) error {
 		return storeIncompatible(RecoveryReasonStorageUnavailable, 0, err.Error())
 	}
 	return err
-}
-
-// preparePrivateStoreFiles ensures the database file exists with private 0600
-// permissions before SQLite opens it or enables WAL mode, so SQLite derives
-// private permissions for its -wal and -shm sidecars even under a permissive
-// ambient umask (such as 0022). Any pre-existing sidecars are tightened too.
-func preparePrivateStoreFiles(dbPath string) error {
-	f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, defaultDBFileMode) // #nosec G304,G703 -- local SQLite store path
-	if err != nil {
-		return fmt.Errorf("prepare database file: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("close prepared database file: %w", err)
-	}
-	return tightenStoreFileModes(dbPath, true)
-}
-
-func tightenStoreFileModes(dbPath string, strict bool) error {
-	if err := os.Chmod(dbPath, defaultDBFileMode); err != nil { // #nosec G703 -- local SQLite store path
-		if strict {
-			return fmt.Errorf("chmod database: %w", err)
-		}
-	}
-	for _, suffix := range storeSidecarSuffixes {
-		sidecar := dbPath + suffix
-		if err := os.Chmod(sidecar, defaultDBFileMode); err != nil && !os.IsNotExist(err) { // #nosec G703 -- local SQLite sidecar path
-			if strict {
-				return fmt.Errorf("chmod database sidecar %s: %w", suffix, err)
-			}
-		}
-	}
-	return nil
 }
 
 // Immediate transactions acquire the write lock before reads.
