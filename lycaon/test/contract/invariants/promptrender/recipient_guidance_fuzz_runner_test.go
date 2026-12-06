@@ -1425,10 +1425,20 @@ func runWorkerKickTwoTurnFuzzCheck(
 	kicks := []anchor.ID{anchor.WorkerCloseout, anchor.WorkerCancelCloseout}
 	id := kicks[itemSel%len(kicks)]
 	rep.SelectedContribution = "kick:worker:" + string(id)
+	// anchor.RenderInformWithReader reads process-global bundled bindings; skip
+	// rendering when the overlay catalog excludes the pack that owns this kick's
+	// guidance template (e.g. without-security omits guidance/worker-closeout.md).
+	kickStem := strings.ReplaceAll(strings.ReplaceAll(string(id), ".", "-"), "_", "-")
+	kickUnitID := extpacks.UnitIDFor("", "guidance/"+kickStem+".md")
 
 	renderOne := func(st hoststate.WorkerState, auth hoststate.TurnAuthority, cache *hoststate.RenderCache) (string, error) {
 		if st.ParentSessionMode == api.SessionModeAsk && st.MutationCapable {
 			return "", nil
+		}
+		if kickUnitID != "" {
+			if _, _, ok := bundle.overlay.Catalog.UnitContent(kickUnitID); !ok {
+				return "", nil
+			}
 		}
 		key := hoststate.RenderCacheKey("fuzz-wkick:"+string(id)+":"+st.ID, bundle.overlay.Catalog.Revision, nil, map[string]any{
 			"auth": auth.Digest,
