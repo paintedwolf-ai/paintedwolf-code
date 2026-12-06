@@ -2,9 +2,14 @@ package worker
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 func TestValidatePromoteSyntaxRejectsBrokenNewSource(t *testing.T) {
@@ -162,6 +167,197 @@ func TestPromotionCancellationReportsFailureAndSnapshot(t *testing.T) {
 	}
 	if _, ok := data["parse_error"]; ok {
 		t.Fatalf("cancellation misreported as syntax error: %+v", data)
+	}
+	if _, ok := data["unhealthy_count"]; ok {
+		t.Fatalf("canceled scan must not emit partial unhealthy_count: %+v", data)
+	}
+	if _, ok := data["unhealthy_in_scope_count"]; ok {
+		t.Fatalf("canceled scan must not emit partial unhealthy_in_scope_count: %+v", data)
+	}
+}
+
+func TestValidatePromoteSyntaxHostFailureAndInterruptOverrideEarlierSyntaxError(t *testing.T) {
+	cfg, err := guidance.LoadHintConfigStock()
+	if err != nil {
+		t.Fatalf("LoadHintConfigStock: %v", err)
+	}
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	fmttr := guidance.NewStaticRejectFormatter(cfg)
+
+	brokenGo := []byte("package p\nfunc (\n")
+	cleanGo := []byte("package p\n\nfunc ok() {}\n")
+
+	t.Run("syntax_error_then_host_timeout", func(t *testing.T) {
+		plans := []promoteMutation{
+			{path: "src/broken.go", targetExists: true, target: brokenGo},
+			{path: "src/slow.go", targetExists: true, target: cleanGo},
+			{path: "build/unexamined.go", targetExists: true, target: brokenGo},
+		}
+		eval := func(ctx context.Context, filename string, src []byte) syntaxhealth.Change {
+			if filename == "src/slow.go" {
+				return syntaxhealth.Change{
+					Transition: syntaxhealth.TransitionParseIncomplete,
+					After: syntaxhealth.Report{
+						Language: "go",
+						Status:   syntaxhealth.StatusIncomplete,
+						Failure: &tsparse.Failure{
+							Reason:      "timeout",
+							Language:    "go",
+							TimeoutMS:   30000,
+							ElapsedMS:   30000,
+							SourceBytes: len(src),
+							Detail:      "go parsing stopped after 30000 ms",
+						},
+					},
+				}
+			}
+			return syntaxhealth.EvaluateFinal(ctx, filename, src)
+		}
+
+		issue := validatePromoteSyntaxWith(context.Background(), plans, []string{"src"}, eval)
+		if issue == nil {
+			t.Fatal("expected rejection, got nil")
+		}
+		data := issue.rejectData("job-mixed-timeout")
+		if data["path"] != "src/slow.go" {
+			t.Fatalf("path = %v, want src/slow.go (host timeout must not be masked by earlier syntax error)", data["path"])
+		}
+		if data["parse_syntax_error"] != false || data["parse_timed_out"] != true || data["parse_reason"] != "timeout" {
+			t.Fatalf("expected timeout failure facts, got %+v", data)
+		}
+		if _, ok := data["unhealthy_count"]; ok {
+			t.Fatalf("interrupted scan must not emit partial unhealthy_count: %+v", data)
+		}
+		if _, ok := data["unhealthy_in_scope_count"]; ok {
+			t.Fatalf("interrupted scan must not emit partial unhealthy_in_scope_count: %+v", data)
+		}
+		rendered := toolrejection.FormatDecisionReject(OverlayPromoteSyntaxUnhealthyCode, data, fmttr).Error()
+		if strings.Contains(rendered, "file(s) did not parse") {
+			t.Fatalf("timeout rejection rendered partial syntax-count advice:\n%s", rendered)
+		}
+		if !strings.Contains(rendered, "validation_timeout_ms") {
+			t.Fatalf("timeout rejection lost timeout remediation:\n%s", rendered)
+		}
+	})
+
+	t.Run("syntax_error_then_host_parser_failure", func(t *testing.T) {
+		plans := []promoteMutation{
+			{path: "src/broken.go", targetExists: true, target: brokenGo},
+			{path: "src/panic.go", targetExists: true, target: cleanGo},
+			{path: "src/remaining.go", targetExists: true, target: brokenGo},
+		}
+		eval := func(ctx context.Context, filename string, src []byte) syntaxhealth.Change {
+			if filename == "src/panic.go" {
+				return syntaxhealth.Change{
+					Transition: syntaxhealth.TransitionParseFailed,
+					After: syntaxhealth.Report{
+						Language: "go",
+						Status:   syntaxhealth.StatusFailed,
+						Failure: &tsparse.Failure{
+							Reason:      "panic",
+							Language:    "go",
+							SourceBytes: len(src),
+							Detail:      "parser panic: boom",
+						},
+					},
+				}
+			}
+			return syntaxhealth.EvaluateFinal(ctx, filename, src)
+		}
+
+		issue := validatePromoteSyntaxWith(context.Background(), plans, []string{"src"}, eval)
+		if issue == nil {
+			t.Fatal("expected rejection, got nil")
+		}
+		data := issue.rejectData("job-mixed-panic")
+		if data["path"] != "src/panic.go" {
+			t.Fatalf("path = %v, want src/panic.go", data["path"])
+		}
+		if data["parse_syntax_error"] != false || data["parse_reason"] != "panic" {
+			t.Fatalf("expected parser failure facts, got %+v", data)
+		}
+		if _, ok := data["unhealthy_count"]; ok {
+			t.Fatalf("failed scan must not emit partial unhealthy_count: %+v", data)
+		}
+		rendered := toolrejection.FormatDecisionReject(OverlayPromoteSyntaxUnhealthyCode, data, fmttr).Error()
+		if strings.Contains(rendered, "file(s) did not parse") {
+			t.Fatalf("parser failure rejection rendered partial syntax-count advice:\n%s", rendered)
+		}
+		if !strings.Contains(rendered, "Host parser failure") {
+			t.Fatalf("parser failure rejection lost host-failure cause:\n%s", rendered)
+		}
+	})
+
+	t.Run("syntax_error_then_mid_scan_cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		plans := []promoteMutation{
+			{path: "src/broken.go", targetExists: true, target: brokenGo},
+			{path: "build/next.go", targetExists: true, target: brokenGo},
+			{path: "build/unexamined.go", targetExists: true, target: brokenGo},
+		}
+		examined := 0
+		eval := func(ctx context.Context, filename string, src []byte) syntaxhealth.Change {
+			examined++
+			change := syntaxhealth.EvaluateFinal(ctx, filename, src)
+			if filename == "src/broken.go" {
+				cancel()
+			}
+			return change
+		}
+
+		issue := validatePromoteSyntaxWith(ctx, plans, []string{"src"}, eval)
+		if issue == nil {
+			t.Fatal("expected rejection, got nil")
+		}
+		if examined != 2 {
+			t.Fatalf("examined = %d, want 2 (stop on cancellation without spinning remaining plans)", examined)
+		}
+		data := issue.rejectData("job-mixed-cancel")
+		if data["path"] != "build/next.go" {
+			t.Fatalf("path = %v, want build/next.go", data["path"])
+		}
+		if data["parse_syntax_error"] != false || data["parse_canceled"] != true || data["parse_reason"] != "canceled" {
+			t.Fatalf("expected cancellation failure facts, got %+v", data)
+		}
+		if _, ok := data["unhealthy_count"]; ok {
+			t.Fatalf("canceled scan must not emit partial unhealthy_count: %+v", data)
+		}
+		rendered := toolrejection.FormatDecisionReject(OverlayPromoteSyntaxUnhealthyCode, data, fmttr).Error()
+		if strings.Contains(rendered, "file(s) did not parse") {
+			t.Fatalf("canceled rejection rendered partial syntax-count advice:\n%s", rendered)
+		}
+		if !strings.Contains(rendered, "cancellation") {
+			t.Fatalf("canceled rejection lost cancellation guidance:\n%s", rendered)
+		}
+	})
+}
+
+func TestPathInSuggestedScopeMatchesDirectoryAndGlobPatterns(t *testing.T) {
+	cases := []struct {
+		name       string
+		scopePaths []string
+		path       string
+		want       bool
+	}{
+		{name: "dir_bare", scopePaths: []string{"src"}, path: "src/a.go", want: true},
+		{name: "dir_trailing_slash", scopePaths: []string{"src/"}, path: "src/sub/a.go", want: true},
+		{name: "dir_dot_slash", scopePaths: []string{"./src/"}, path: "src/a.go", want: true},
+		{name: "dir_prefix_boundary", scopePaths: []string{"src/foo"}, path: "src/foobar/a.go", want: false},
+		{name: "exact_file", scopePaths: []string{"src/a.go"}, path: "src/a.go", want: true},
+		{name: "glob_star_same_dir", scopePaths: []string{"src/*.go"}, path: "src/a.go", want: true},
+		{name: "glob_star_nested_miss", scopePaths: []string{"src/*.go"}, path: "src/sub/a.go", want: false},
+		{name: "glob_doublestar_nested", scopePaths: []string{"src/**"}, path: "src/sub/deep/a.go", want: true},
+		{name: "glob_doublestar_middle_zero", scopePaths: []string{"src/**/test/*.go"}, path: "src/test/a.go", want: true},
+		{name: "glob_doublestar_middle_many", scopePaths: []string{"src/**/test/*.go"}, path: "src/a/b/test/a.go", want: true},
+		{name: "empty_scope", scopePaths: nil, path: "src/a.go", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pathInSuggestedScope(tc.path, tc.scopePaths); got != tc.want {
+				t.Fatalf("pathInSuggestedScope(%q, %v) = %v, want %v", tc.path, tc.scopePaths, got, tc.want)
+			}
+		})
 	}
 }
 

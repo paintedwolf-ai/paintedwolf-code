@@ -77,5 +77,3 @@ x-paintedwolf-scenarios:
       parse_phase: merged
       parse_failure: swift parsing stopped after 30000 ms
       parse_config: config/packs/painted-wolf/platform/host/source-parsing.yaml
-      unhealthy_count: 1
-      unhealthy_in_scope_count: 1

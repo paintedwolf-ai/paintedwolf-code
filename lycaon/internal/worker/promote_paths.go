@@ -197,14 +197,29 @@ type promoteSyntaxIssue struct {
 }
 
 func validatePromoteSyntax(ctx context.Context, plans []promoteMutation, scopePaths []string) *promoteSyntaxIssue {
+	return validatePromoteSyntaxWith(ctx, plans, scopePaths, syntaxhealth.EvaluateFinal)
+}
+
+func validatePromoteSyntaxWith(
+	ctx context.Context,
+	plans []promoteMutation,
+	scopePaths []string,
+	eval func(context.Context, string, []byte) syntaxhealth.Change,
+) *promoteSyntaxIssue {
 	var issue *promoteSyntaxIssue
 	for _, plan := range plans {
 		if !plan.targetExists {
 			continue
 		}
-		change := syntaxhealth.EvaluateFinal(ctx, plan.path, plan.target)
+		change := eval(ctx, plan.path, plan.target)
 		if change.Transition == syntaxhealth.TransitionAllowed {
 			continue
+		}
+		// Any host parser failure, timeout, or cancellation prevents an
+		// exhaustive syntax assessment; fail closed to that failure instead of
+		// presenting partial syntax counts.
+		if change.Transition != syntaxhealth.TransitionFinalBroken || change.After.Failure != nil {
+			return &promoteSyntaxIssue{path: plan.path, change: change}
 		}
 		if issue == nil {
 			issue = &promoteSyntaxIssue{path: plan.path, change: change}
@@ -212,9 +227,6 @@ func validatePromoteSyntax(ctx context.Context, plans []promoteMutation, scopePa
 		issue.unhealthyCount++
 		if pathInSuggestedScope(plan.path, scopePaths) {
 			issue.unhealthyInScopeCount++
-		}
-		if ctx.Err() != nil {
-			break
 		}
 	}
 	return issue
@@ -233,8 +245,10 @@ func (issue *promoteSyntaxIssue) rejectData(jobID string) map[string]any {
 	data := issue.change.FeedbackFacts("merged")
 	data["job_id"] = jobID
 	data["path"] = issue.path
-	data["unhealthy_count"] = issue.unhealthyCount
-	data["unhealthy_in_scope_count"] = issue.unhealthyInScopeCount
+	if issue.unhealthyCount > 0 {
+		data["unhealthy_count"] = issue.unhealthyCount
+		data["unhealthy_in_scope_count"] = issue.unhealthyInScopeCount
+	}
 	return data
 }
 
