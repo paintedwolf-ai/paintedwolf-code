@@ -1,9 +1,12 @@
 package db
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -198,5 +201,139 @@ func TestDeleteSessionOutsideFilesRollbackAndMaintenanceRecovery(t *testing.T) {
 	if filesAfter != 1 || delRefsAfter != 0 || liveRefsAfter != 1 || pendingAfter != 0 {
 		t.Fatalf("after maintenance: files=%d delRefs=%d liveRefs=%d pending=%d, want 1/0/1/0",
 			filesAfter, delRefsAfter, liveRefsAfter, pendingAfter)
+	}
+}
+
+func TestMaintenancePassBoundsAndFairProgressWithPendingDeletedSession(t *testing.T) {
+	store := openTestDB(t)
+	ctx := t.Context()
+	const (
+		projectID     = "proj-maint-fair"
+		sessID        = "sess-maint-fair"
+		stepLimit     = 16_384
+		agedJournalN  = DefaultRetentionBatchSize + 100
+		totalFiles    = 2*sessionChatFilesBatch + 300
+		agedTimestamp = "2020-01-01T00:00:00Z"
+	)
+	testdbseed.InsertProject(t, store, projectID)
+	outsideRootID, err := New(store).GetProjectOutsideRootID(ctx, projectID)
+	testutil.FailErr(t, "get outside root", err)
+	testdbseed.InsertSession(t, store, sessID, projectID)
+	seedOutsideSessionFiles(t, store, projectID, outsideRootID, sessID, totalFiles, "mf")
+
+	// Seed concurrent other maintenance work (aged settled project_removals).
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin journal seed tx", err)
+	for i := range agedJournalN {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO project_removals (operation_id, project_id, request_json, result_json, settled, created_at)
+			VALUES (?, ?, '{}', '{}', 1, ?)`, fmt.Sprintf("rm-%05d", i), projectID, agedTimestamp)
+		testutil.FailErr(t, "insert aged project_removal", err)
+	}
+	testutil.FailErr(t, "commit journal seed tx", tx.Commit())
+
+	// Commit atomic logical delete without running post-commit physical reclamation.
+	tx, err = store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin logical delete tx", err)
+	_, _, err = DeleteSessionTreeOnly(ctx, tx, sessID)
+	testutil.FailErr(t, "delete session tree only", err)
+	testutil.FailErr(t, "commit logical delete tx", tx.Commit())
+
+	cfg := DefaultRetention()
+	cfg.Enabled = true
+	cfg.IncrementalVacuumMinFreelistPages = 1
+
+	var (
+		passes             int
+		maxPassStatements  int64
+		maxPassRowsChanged int64
+		maxPeakStmtRows    int64
+		maxPeakTxRows      int64
+		maxPeakReturned    int64
+	)
+	for pass := 1; pass <= 30; pass++ {
+		var tally WorkTally
+		rep, err := RunMaintenancePass(WithWorkTally(ctx, &tally), store, cfg, true)
+		testutil.FailErr(t, "run maintenance pass", err)
+		w := tally.Work()
+		passes = pass
+		maxPassStatements = max(maxPassStatements, w.Statements)
+		maxPassRowsChanged = max(maxPassRowsChanged, w.RowsChanged)
+		maxPeakStmtRows = max(maxPeakStmtRows, w.PeakStatementRowsChanged)
+		maxPeakTxRows = max(maxPeakTxRows, w.PeakTransactionRowsChanged)
+		maxPeakReturned = max(maxPeakReturned, w.PeakStatementRowsReturned)
+
+		if w.PeakStatementRowsChanged > stepLimit || w.PeakTransactionRowsChanged > stepLimit ||
+			w.PeakStatementRowsReturned > stepLimit || w.RowsChanged > stepLimit {
+			t.Fatalf("pass %d exceeded %d budget: stmts=%d total_changed=%d peak_stmt=%d peak_tx=%d peak_ret=%d",
+				pass, stepLimit, w.Statements, w.RowsChanged, w.PeakStatementRowsChanged, w.PeakTransactionRowsChanged, w.PeakStatementRowsReturned)
+		}
+
+		if pass == 1 {
+			// Fair progress: aged project_removals MUST advance on Pass 1 alongside
+			// strictly one bounded deleted-session reclamation batch.
+			if got := rep.OperationJournals["project_removals"]; got != DefaultRetentionBatchSize {
+				t.Fatalf("pass 1 project_removals purged = %d, want %d", got, DefaultRetentionBatchSize)
+			}
+			if rep.DeletedSessionReclamations != sessionChatFilesBatch {
+				t.Fatalf("pass 1 deleted session reclamations = %d, want %d", rep.DeletedSessionReclamations, sessionChatFilesBatch)
+			}
+			var pending int
+			testutil.FailErr(t, "count pending after pass 1", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations`).Scan(&pending))
+			if pending != 1 {
+				t.Fatalf("pass 1 drained entire deleted session instead of bounding work: pending=%d", pending)
+			}
+			t.Logf("pass 1 (journal+chat_files): stmts=%d total_changed=%d peak_stmt=%d peak_tx=%d peak_ret=%d journal=%d reclaim=%d",
+				w.Statements, w.RowsChanged, w.PeakStatementRowsChanged, w.PeakTransactionRowsChanged, w.PeakStatementRowsReturned,
+				rep.OperationJournals["project_removals"], rep.DeletedSessionReclamations)
+		}
+		if pass == 4 {
+			t.Logf("pass 4 (outside_files cascade): stmts=%d total_changed=%d peak_stmt=%d peak_tx=%d peak_ret=%d reclaim=%d",
+				w.Statements, w.RowsChanged, w.PeakStatementRowsChanged, w.PeakTransactionRowsChanged, w.PeakStatementRowsReturned,
+				rep.DeletedSessionReclamations)
+		}
+		if rep.TotalDeleted() == 0 && !rep.IncrementalVacuumed {
+			break
+		}
+	}
+	t.Logf("maintenance summary (%d passes): max_stmts=%d max_total_changed=%d max_peak_stmt=%d max_peak_tx=%d max_peak_ret=%d",
+		passes, maxPassStatements, maxPassRowsChanged, maxPeakStmtRows, maxPeakTxRows, maxPeakReturned)
+
+	var remainingFiles, remainingJournals, pending int
+	testutil.FailErr(t, "count files", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE project_id = ?`, projectID).Scan(&remainingFiles))
+	testutil.FailErr(t, "count journals", store.QueryRowContext(ctx, `SELECT count(*) FROM project_removals WHERE project_id = ?`, projectID).Scan(&remainingJournals))
+	testutil.FailErr(t, "count pending", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations`).Scan(&pending))
+	if remainingFiles != 0 || remainingJournals != 0 || pending != 0 {
+		t.Fatalf("after drain: files=%d journals=%d pending=%d, want 0/0/0", remainingFiles, remainingJournals, pending)
+	}
+}
+
+func TestFolderVariablesRegistryRefusesSessionDeleteReclamationsStore(t *testing.T) {
+	store := openTestDB(t)
+	ctx := t.Context()
+
+	var released []migrations.Baseline
+	testutil.FailErr(t, "decode released baselines", json.Unmarshal(releasedBaselinesJSON, &released))
+	resultPaths := migrations.ToolResultPaths()
+	steps := []migrations.Step{
+		migrations.SourceNamespace(), migrations.PresenceAuthenticators(resultPaths.From), resultPaths,
+		migrations.Revision5(migrations.ComposedRecoveryFormatSource()),
+	}
+	baseRegistry, err := migrations.New(migrations.ComposedRecoveryFormatSource(), released, steps)
+	testutil.FailErr(t, "build base registry", err)
+
+	// 1.0.3-rc2 binary registry (terminated at WithFolderVariables).
+	rc2Target := migrations.Baseline{
+		Revision: 5,
+		Shape:    "6b0d35024bccede197c2eee6af08ac4a9addcda5b493769bc60f8501653e8691",
+	}
+	rc2Registry, err := baseRegistry.WithFolderVariables(rc2Target)
+	testutil.FailErr(t, "build 1.0.3-rc2 registry", err)
+
+	_, err = planUpgrade(ctx, store, rc2Registry)
+	var incompatible *StoreIncompatibleError
+	if !errors.As(err, &incompatible) || incompatible.Reason != RecoveryReasonSchemaMismatch {
+		t.Fatalf("1.0.3-rc2 registry opening session-delete-reclamations store = %v, want StoreIncompatibleError(%s)",
+			err, RecoveryReasonSchemaMismatch)
 	}
 }
