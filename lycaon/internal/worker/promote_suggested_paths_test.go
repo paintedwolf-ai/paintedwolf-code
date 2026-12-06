@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -104,5 +105,85 @@ func TestPromoteOverlayFolderDrop(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "pkg", "dep", "x.go")); !os.IsNotExist(err) {
 		t.Fatalf("dropped subtree must not land: err=%v", err)
+	}
+}
+
+func TestPromoteOverlaySyntaxRefusalCountsAndDropClearsRefusal(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(dir, "src"), 0o755))
+	testutil.FailErr(t, "primary ok.go", os.WriteFile(filepath.Join(dir, "src", "ok.go"), []byte("package src\n"), 0o644))
+
+	branch := filepath.Join(dir, settingsoverlay.DirName(), "overlays", "job-syntax-drop")
+	testutil.FailErr(t, "mkdir branch src", os.MkdirAll(filepath.Join(branch, "src"), 0o755))
+	testutil.FailErr(t, "mkdir branch gen", os.MkdirAll(filepath.Join(branch, "gen"), 0o755))
+	testutil.FailErr(t, "branch ok.go", os.WriteFile(filepath.Join(branch, "src", "ok.go"), []byte("package src\n\nfunc Ok() {}\n"), 0o644))
+	testutil.FailErr(t, "branch broken in scope", os.WriteFile(filepath.Join(branch, "src", "broken.go"), []byte("package src\nfunc (\n"), 0o644))
+	testutil.FailErr(t, "branch broken gen a", os.WriteFile(filepath.Join(branch, "gen", "a.go"), []byte("package gen\nfunc (\n"), 0o644))
+	testutil.FailErr(t, "branch broken gen b", os.WriteFile(filepath.Join(branch, "gen", "b.py"), []byte("def broken(:\n    pass\n"), 0o644))
+
+	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src"}}
+	task := &api.WorkerTask{
+		ID:                    "job-syntax-drop",
+		ParentSessionID:       "parent-1",
+		ProjectID:             testdbseed.DefaultProjectID,
+		WorkspacePath:         dir,
+		WorkspaceRoot:         branch,
+		MergeStatus:           api.WorkerMergeStatusPending,
+		AgentType:             "implementer",
+		Scope:                 &scope,
+		WorkspaceBaselinePath: workspaceBaselinePath(t, dir),
+		Status:                api.WorkerStatusComplete,
+	}
+	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
+
+	svc := &worker.MergeService{
+		Queue:    &mergeQueueStub{task: task},
+		Branches: &mergeQueueStub{task: task},
+		Store:    &mergeStoreStub{},
+		Reject:   mergeRejectFmt(t),
+	}
+
+	// Without dropping unhealthy paths, promotion is refused with full unhealthy and in-scope counts.
+	_, err := svc.PromoteOverlay(ctx, "parent-1", "job-syntax-drop", api.PromoteOverlayInput{})
+	if err == nil {
+		t.Fatal("expected syntax refusal, got nil")
+	}
+	rej := toolrejection.AsToolReject(err)
+	if rej == nil {
+		t.Fatalf("expected *toolrejection.ToolReject, got %T: %v", err, err)
+	}
+	if rej.Code != worker.OverlayPromoteSyntaxUnhealthyCode {
+		t.Fatalf("reject code = %q, want %q", rej.Code, worker.OverlayPromoteSyntaxUnhealthyCode)
+	}
+	if rej.Data["unhealthy_count"] != 3 {
+		t.Fatalf("unhealthy_count = %v, want 3 (data=%+v)", rej.Data["unhealthy_count"], rej.Data)
+	}
+	if rej.Data["unhealthy_in_scope_count"] != 1 {
+		t.Fatalf("unhealthy_in_scope_count = %v, want 1 (data=%+v)", rej.Data["unhealthy_in_scope_count"], rej.Data)
+	}
+
+	// Dropping every unhealthy path (file drop + folder drop) is not refused for syntax.
+	out, err := svc.PromoteOverlay(ctx, "parent-1", "job-syntax-drop", api.PromoteOverlayInput{
+		Resolutions: []api.WorkerPromoteResolution{
+			{Path: "src/broken.go", Action: api.WorkerPromoteResolutionActionDrop},
+			{Path: "gen/", Action: api.WorkerPromoteResolutionActionDrop},
+		},
+	})
+	testutil.FailErr(t, "PromoteOverlay with drops", err)
+	if out.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("status = %q, want merged", out.Status)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "src", "ok.go")); err != nil || string(got) != "package src\n\nfunc Ok() {}\n" {
+		t.Fatalf("clean file did not land: %q err=%v", got, err)
+	}
+	for _, dropped := range []string{
+		filepath.Join(dir, "src", "broken.go"),
+		filepath.Join(dir, "gen", "a.go"),
+		filepath.Join(dir, "gen", "b.py"),
+	} {
+		if _, err := os.Stat(dropped); !os.IsNotExist(err) {
+			t.Fatalf("dropped unhealthy path %s landed: err=%v", dropped, err)
+		}
 	}
 }

@@ -305,6 +305,8 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"word", oarcore.TypeString, FactTierHost, ""},
 	{"conflict_count", oarcore.TypeString, FactTierHost, ""},
 	{"conflict_paths", oarcore.TypeListString, FactTierHost, ""},
+	{"unhealthy_count", oarcore.TypeInt, FactTierHost, ""},
+	{"unhealthy_in_scope_count", oarcore.TypeInt, FactTierHost, ""},
 	{"content_type", oarcore.TypeString, FactTierHost, ""},
 	{"count", oarcore.TypeString, FactTierHost, ""},
 	{"cwd", oarcore.TypeString, FactTierHost, ""},
