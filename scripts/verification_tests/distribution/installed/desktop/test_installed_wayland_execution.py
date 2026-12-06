@@ -566,3 +566,118 @@ class PureWaylandDriverTests(unittest.TestCase):
             found = session.focus_and_get_composer()
         self.assertIs(found, composer_node)
         self.assertEqual(clicked, ["Files and chat", "Continue"])
+
+    def test_pure_wayland_session_exports_and_restores_dbus_session_bus_address(self):
+        import os
+
+        for initial_dbus in (None, "unix:path=/tmp/outer-session-bus"):
+            with tempfile.TemporaryDirectory() as tmp:
+                fake_launcher = Path(tmp) / "pw-launch"
+                fake_launcher.write_text("#!/bin/sh\n")
+                binding = {**BINDING, "launcher": {"path": str(fake_launcher)}}
+                session = desktop_wayland.PureWaylandSession(binding, need_vk_combo=False)
+
+                def fake_popen(cmd, **kwargs):
+                    if cmd[0] == "dbus-daemon":
+                        (session.tmpdir / "run" / "bus").write_text("")
+                    elif cmd[0] == "sway":
+                        (session.tmpdir / "run" / "sway-ipc.1.sock").write_text("")
+                        (session.tmpdir / "run" / "wayland-1").write_text("")
+                    return SimpleNamespace(pid=1234, terminate=lambda: None, kill=lambda: None, wait=lambda timeout=2: 0)
+
+                env_patch = {} if initial_dbus is None else {"DBUS_SESSION_BUS_ADDRESS": initial_dbus}
+                with mock.patch.dict(os.environ, env_patch, clear=False):
+                    if initial_dbus is None:
+                        os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
+                    with (
+                        mock.patch.object(desktop_wayland.shutil, "which", return_value="/usr/bin/tool"),
+                        mock.patch.object(desktop_wayland.subprocess, "Popen", side_effect=fake_popen),
+                        mock.patch.object(
+                            desktop_wayland.subprocess,
+                            "run",
+                            return_value=SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+                        ),
+                        mock.patch.object(desktop_wayland.time, "sleep", return_value=None),
+                    ):
+                        with session:
+                            self.assertEqual(
+                                os.environ.get("DBUS_SESSION_BUS_ADDRESS"),
+                                session.env["DBUS_SESSION_BUS_ADDRESS"],
+                            )
+                    self.assertEqual(os.environ.get("DBUS_SESSION_BUS_ADDRESS"), initial_dbus)
+
+    def test_focus_and_get_composer_matches_hyphenated_app_and_navigates_settings_to_provider_form(self):
+        session = desktop_wayland.PureWaylandSession(BINDING)
+        clicked: list[str] = []
+
+        class _State:
+            def __init__(self, editable=False):
+                self._editable = editable
+
+            def contains(self, s):
+                return s in (1, 2) or (self._editable and s == 3)
+
+        class _Node:
+            def __init__(self, name, role, editable=False, children=None):
+                self.name = name
+                self._role = role
+                self._state = _State(editable)
+                self._children = list(children or [])
+                self.childCount = len(self._children)
+
+            def getChildAtIndex(self, i):
+                return self._children[i]
+
+            def getRole(self):
+                return self._role
+
+            def getState(self):
+                return self._state
+
+            def queryAction(self):
+                node = self
+
+                class _Act:
+                    nActions = 1
+
+                    def doAction(self, idx):
+                        clicked.append(node.name)
+                        return True
+
+                return _Act()
+
+            def queryComponent(self):
+                return SimpleNamespace(grabFocus=lambda: True)
+
+        entry_node = _Node("Provider name", 10, editable=True)
+
+        def get_desktop(_idx):
+            if not clicked:
+                app = _Node("painted-wolf-code", 0, children=[_Node("Settings", 1)])
+            elif clicked == ["Settings"]:
+                app = _Node("painted-wolf-code", 0, children=[_Node("Settings", 1), _Node("Add AI provider", 1)])
+            else:
+                app = _Node("painted-wolf-code", 0, children=[entry_node])
+            return _Node("desktop", 0, children=[app])
+
+        fake_pyatspi = SimpleNamespace(
+            ROLE_ENTRY=10,
+            ROLE_TEXT=11,
+            ROLE_DOCUMENT_TEXT=12,
+            ROLE_PARAGRAPH=13,
+            ROLE_PUSH_BUTTON=1,
+            ROLE_PAGE_TAB=37,
+            ROLE_LIST_ITEM=33,
+            STATE_SHOWING=1,
+            STATE_SENSITIVE=2,
+            STATE_EDITABLE=3,
+            Registry=SimpleNamespace(getDesktop=get_desktop),
+        )
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi}),
+            mock.patch.object(session, "swaymsg_cmd", return_value={"rc": 0}),
+            mock.patch.object(desktop_wayland.time, "sleep", return_value=None),
+        ):
+            found = session.focus_and_get_composer()
+        self.assertIs(found, entry_node)
+        self.assertEqual(clicked, ["Settings", "Add AI provider"])
