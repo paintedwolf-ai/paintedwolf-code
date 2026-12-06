@@ -92,8 +92,8 @@ func TestUpdaterManifestAssemblerRequiresPublicBuildsAndExcludesCandidatePlatfor
 	}
 	// Merged platform-release-* directories also include non-fragment Linux inventory and pacman candidate JSON files.
 	for name, payload := range map[string]string{
-		"candidate-packages.json":                                `{"schema_version":1,"packages":[]}` + "\n",
-		"painted-wolf-code_v1.0.0-rc.1_linux-x86_64.pacman-candidate.json": `{"schema_version":1,"platform":"linux-x86_64"}` + "\n",
+		"candidate-packages.json": `{"schema_version":1,"packages":[]}` + "\n",
+		"painted-wolf-code_v1.0.0-rc.1_linux-x86_64.pacman-candidate.json":  `{"schema_version":1,"platform":"linux-x86_64"}` + "\n",
 		"painted-wolf-code_v1.0.0-rc.1_linux-aarch64.pacman-candidate.json": `{"schema_version":1,"platform":"linux-aarch64"}` + "\n",
 	} {
 		contractcheck.FailErr(t, "write non-fragment metadata "+name, os.WriteFile(filepath.Join(fragments, name), []byte(payload), 0o644))
