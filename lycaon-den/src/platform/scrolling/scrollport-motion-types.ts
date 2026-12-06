@@ -38,7 +38,11 @@ export type ScrollportCommitSource =
   | "tab_inset"
   | "jump"
   /** Clamps an unclaimed offset to the painted content end. */
-  | "tail_bound";
+  | "tail_bound"
+  /** Re-seats WebKit's scrolling thread after native input settles at the range end. */
+  | "range_end_reseat"
+  /** Re-seats WebKit's scrolling thread on the first pointer move after native input settles. */
+  | "pointer_reseat";
 
 export type ScrollportCommitPosition = { top: number; left: number };
 export type CommitHandler = (source: ScrollportCommitSource, position: ScrollportCommitPosition) => void;
