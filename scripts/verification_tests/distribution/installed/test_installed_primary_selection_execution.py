@@ -435,3 +435,84 @@ class PrimarySelectionDriverTests(unittest.TestCase):
         self.assertEqual(attempts["count"], 3)
         self.assertEqual(len(clicks), 2)
         self.assertGreaterEqual(clicks[1] - clicks[0], 1.0)
+    def test_primary_selection_handles_not_implemented_on_query_text_and_component(self):
+        class _NoTextNode:
+            name = "Describe your idea"
+
+            def getRole(self):
+                return 79
+
+            def queryText(self):
+                raise NotImplementedError()
+
+            def queryComponent(self):
+                return SimpleNamespace(
+                    grabFocus=lambda: True,
+                    getExtents=lambda _coord: SimpleNamespace(x=100, y=200, width=400, height=60),
+                )
+
+        class _NoComponentNode:
+            name = "Describe your idea"
+
+            def getRole(self):
+                return 79
+
+            def queryText(self):
+                raise NotImplementedError()
+
+            def queryComponent(self):
+                raise NotImplementedError()
+
+        no_text = _NoTextNode()
+        self.assertEqual(dps._read_atspi_text(no_text), "")
+
+        app = _FakeApp()
+        fake_ui = mock.MagicMock()
+        fake_ui.__enter__.return_value = fake_ui
+        fake_ui.api = SimpleNamespace(DESKTOP_COORDS=0)
+        selections: dict[str, str] = {}
+
+        def fake_set(sel, val, _env, _xclip):
+            selections[sel] = val
+
+        def fake_read(sel, _env, _xclip):
+            return selections.get(sel, "")
+
+        def fake_readback(_node, _env, _xclip, _xdotool, primary_marker, _clip_marker):
+            return primary_marker, True
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(dps.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(dps, "InstalledApp", return_value=app),
+            mock.patch.object(dps, "interactive_window", return_value={"visible": True}),
+            mock.patch.object(dps, "DesktopUI", return_value=fake_ui),
+            mock.patch.object(dps, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(dps, "_find_installed_composer", return_value=({"pid": 4242, "window_id": "0x42"}, no_text)),
+            mock.patch.object(dps, "_set_x11_selection", side_effect=fake_set),
+            mock.patch.object(dps, "_read_x11_selection", side_effect=fake_read),
+            mock.patch.object(dps, "_middle_click_point", return_value="0x42"),
+            mock.patch.object(dps, "_readback_primary_via_app_copy", side_effect=fake_readback),
+            mock.patch.object(dps.time, "monotonic", side_effect=[0.0, 0.5, 3.0]),
+            mock.patch.object(dps.time, "sleep", return_value=None),
+        ):
+            res = dps.execute_primary_selection(BINDING, Path(tmp))
+
+        self.assertEqual(res["status"], "passed")
+        self.assertEqual(res["observations"]["observation_channel"], "app_copy_readback")
+
+        no_comp = _NoComponentNode()
+        self.assertIsNone(dps._focus_composer(no_comp))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(dps.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(dps, "InstalledApp", return_value=_FakeApp()),
+            mock.patch.object(dps, "interactive_window", return_value={"visible": True}),
+            mock.patch.object(dps, "DesktopUI", return_value=fake_ui),
+            mock.patch.object(dps, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(dps, "_find_installed_composer", return_value=({"pid": 4242, "window_id": "0x42"}, no_comp)),
+        ):
+            res2 = dps.execute_primary_selection(BINDING, Path(tmp))
+
+        self.assertEqual(res2["status"], "unverified")
+        self.assertEqual(res2["observations"]["reason"], "installed-app-composer-component-unavailable")
