@@ -686,12 +686,14 @@ class InstalledUiAdapterTests(unittest.TestCase):
             'require_showing': False,
             'dialog_name': 'Add an AI provider',
             'allow_keyboard_fallback': True,
+            'prefer_keyboard': True,
         })
         self.assertEqual(fills[1][2], 'http://127.0.0.1:4444/v1')
         self.assertEqual(fills[1][3], {
             'require_showing': False,
             'dialog_name': 'Add an AI provider',
             'allow_keyboard_fallback': True,
+            'prefer_keyboard': True,
         })
 
     def test_desktop_ui_fill_handles_webkitgtk_editable_fallbacks_and_scrolled_entries(self):
@@ -1325,3 +1327,114 @@ class InstalledUiAdapterTests(unittest.TestCase):
                     )
             wayland_run.assert_not_called()
             self.assertEqual(wayland_ctx.exception.observations['desktop_mutation']['fallback_error'], 'x11-session-required')
+
+    def test_desktop_ui_fill_prefer_keyboard_bypasses_set_text_contents_and_handles_multi_window_search(self):
+        from linux_release.installed_cases import desktop_ui
+
+        class _StateSet:
+            def __init__(self, states):
+                self._states = set(states)
+            def contains(self, state):
+                return state in self._states
+
+        class _Node:
+            def __init__(self, role, name, states, *, editable=None, text=None, component=None, children=()):
+                self._role = role
+                self.name = name
+                self._states = _StateSet(states)
+                self._editable = editable
+                self._text = text
+                self._component = component
+                self._children = list(children)
+                self.childCount = len(self._children)
+            def __getitem__(self, idx):
+                return self._children[idx]
+            def getRole(self):
+                return self._role
+            def getState(self):
+                return self._states
+            def queryEditableText(self):
+                return self._editable
+            def queryText(self):
+                return self._text
+            def queryComponent(self):
+                return self._component
+
+        api = SimpleNamespace(
+            STATE_DEFUNCT=1, STATE_SHOWING=2, STATE_VISIBLE=3, STATE_SENSITIVE=4, STATE_ENABLED=5, STATE_FOCUSED=6,
+            ROLE_ENTRY=79, ROLE_DIALOG=16, DESKTOP_COORDS=0,
+        )
+        ui = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
+        ui.api = api
+        ui.app = SimpleNamespace(
+            process=SimpleNamespace(poll=lambda: None, pid=1234),
+            observations={'session': {'id': '3', 'Type': 'x11', 'Display': ':0'}},
+        )
+        identity = {'pid': 1234, 'start_time_ticks': 99}
+
+        # Guard: prefer_keyboard requires dialog_name and ROLE_ENTRY.
+        with self.assertRaises(ValueError):
+            ui.fill(79, 'Endpoint URL', 'http://127.0.0.1:8080/v1', prefer_keyboard=True)
+
+        # Even when AT-SPI setTextContents WOULD return True, prefer_keyboard=True skips it
+        # and uses verified X11 keyboard typing (also trying multiple visible window IDs).
+        set_contents = MagicMock(return_value=True)
+        get_text = MagicMock(return_value='http://127.0.0.1:9999/v1')
+        entry = _Node(
+            79, 'Endpoint URL', {3, 4, 5},
+            editable=SimpleNamespace(setTextContents=set_contents),
+            text=SimpleNamespace(characterCount=24, getText=get_text),
+        )
+        entry._component = SimpleNamespace(
+            grabFocus=MagicMock(side_effect=lambda: entry._states._states.add(6) or True),
+        )
+        dlg = _Node(16, 'Add an AI provider', {2, 3, 4, 5}, children=[entry])
+        win = _Node(0, 'Main', {2, 3, 4, 5}, children=[dlg])
+
+        cmds = []
+        active_wid = {'val': '99999'}
+
+        def _multi_win_run(cmd, **kw):
+            cmds.append(cmd)
+            if cmd[1] == 'search':
+                # First WID is an unactivatable helper window; second is the real GTK frame.
+                return SimpleNamespace(returncode=0, stdout=b'11111\n23068687\n', stderr=b'')
+            if cmd[1] == 'windowactivate':
+                if cmd[-1] == '23068687':
+                    active_wid['val'] = '23068687'
+                return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+            if cmd[1] == 'getactivewindow':
+                return SimpleNamespace(returncode=0, stdout=(active_wid['val'] + '\n').encode(), stderr=b'')
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
+        with patch.object(ui, 'windows', return_value=[(identity, win)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':0', 'XDG_SESSION_TYPE': 'x11'}), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=_multi_win_run):
+            ui.fill(
+                79, 'Endpoint URL', 'http://127.0.0.1:9999/v1',
+                require_showing=False, dialog_name='Add an AI provider',
+                allow_keyboard_fallback=True, prefer_keyboard=True,
+            )
+        set_contents.assert_not_called()
+        get_text.assert_called_once()
+        self.assertIn(['/usr/bin/xdotool', 'windowactivate', '--sync', '23068687'], cmds)
+        self.assertIn(['/usr/bin/xdotool', 'type', '--clearmodifiers', '--delay', '5', '--', 'http://127.0.0.1:9999/v1'], cmds)
+
+        # When prefer_keyboard=True fails, raises CaseUnavailable with phase=keyboard-input (never falls back to setTextContents).
+        with patch.object(ui, 'windows', return_value=[(identity, win)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.shutil, 'which', return_value=None):
+            with self.assertRaises(CaseUnavailable) as fail_ctx:
+                ui.fill(
+                    79, 'Endpoint URL', 'http://127.0.0.1:9999/v1',
+                    require_showing=False, dialog_name='Add an AI provider',
+                    allow_keyboard_fallback=True, prefer_keyboard=True,
+                )
+        set_contents.assert_not_called()
+        self.assertEqual(fail_ctx.exception.observations['desktop_mutation']['phase'], 'keyboard-input')
+        self.assertEqual(fail_ctx.exception.observations['desktop_mutation']['fallback_error'], 'xdotool-unavailable')

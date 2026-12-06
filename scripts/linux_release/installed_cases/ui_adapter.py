@@ -77,6 +77,7 @@ def _fill_first(
     require_showing: bool = True,
     dialog_name: str | None = None,
     allow_keyboard_fallback: bool = False,
+    prefer_keyboard: bool = False,
 ) -> str:
     attempts: list[dict] = []
     fill_kwargs: dict = {}
@@ -86,6 +87,8 @@ def _fill_first(
         fill_kwargs['dialog_name'] = dialog_name
     if allow_keyboard_fallback:
         fill_kwargs['allow_keyboard_fallback'] = True
+    if prefer_keyboard:
+        fill_kwargs['prefer_keyboard'] = True
     for name in labels:
         try:
             if fill_kwargs:
@@ -241,6 +244,7 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
             require_showing=False,
             dialog_name='Add an AI provider',
             allow_keyboard_fallback=True,
+            prefer_keyboard=True,
         )
         _fill_first(
             ui,
@@ -249,6 +253,7 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
             require_showing=False,
             dialog_name='Add an AI provider',
             allow_keyboard_fallback=True,
+            prefer_keyboard=True,
         )
         ui.click('Add AI provider', require_showing=False, dialog_name='Add an AI provider')
     deadline = time.monotonic() + 30
