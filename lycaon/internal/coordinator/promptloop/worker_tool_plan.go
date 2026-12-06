@@ -434,7 +434,12 @@ func (l *promptContext) resolveTurnProfile(
 	history []api.Message,
 	frame inject.CoordinatorTurnFrame,
 ) surface.TurnProfile {
-	implState := l.implementSessionState(ctx, sess)
+	var implState surface.ImplementSessionState
+	if frame.SessionState != nil {
+		implState = *frame.SessionState
+	} else {
+		implState = l.implementSessionState(ctx, sess)
+	}
 	return surface.ResolveTurnProfile(frame.RunContext, sess, history, implState)
 }
 

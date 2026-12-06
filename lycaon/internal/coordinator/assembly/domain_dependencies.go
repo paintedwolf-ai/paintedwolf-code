@@ -60,11 +60,14 @@ type turnContextDeps struct {
 
 type promptProjection interface {
 	commandJobsReader(context.Context, *api.Session, bool, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, map[string]any, error)
+	coordinatorProfile(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (surface.TurnProfile, surface.ImplementSessionState)
+	invalidateState()
 	loadExecutionModeState(string) surface.ExecutionModeState
 	loadedTools(*api.Session) map[string]bool
-	resolveCoordinatorProfile(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (surface.TurnProfile, surface.ImplementSessionState)
 	resolveTurnRoster(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) *inject.AgentRoster
 	sessionCatalogView(context.Context, *api.Session) *catalogview.View
+	sessionState(context.Context, *api.Session) surface.ImplementSessionState
+	stampCurrentState(*inject.CoordinatorTurnFrame)
 	taskOffered(*api.Session, string, int) bool
 	toolAddressable(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch, string) bool
 	turnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, error)

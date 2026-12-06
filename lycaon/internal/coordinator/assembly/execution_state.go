@@ -12,7 +12,7 @@ func (e *turnContextAssembler) appendExecutionState(ctx context.Context, sess *a
 	if !coordinator || e.deps.Injects == nil {
 		return out
 	}
-	_, state := e.surface.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+	state := e.surface.sessionState(ctx, sess)
 	window := history
 	if e.deps.ReadMessageWindow != nil {
 		var err error

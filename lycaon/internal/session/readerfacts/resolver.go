@@ -36,19 +36,19 @@ type Sources struct {
 
 // Resolver derives prompts.HostFacts for a live session.
 type Resolver struct {
-	src            Sources
-	PythonServices func() toolcontract.PythonServices
-	webSearch      func() bool
-	runContext     func(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error)
+	src             Sources
+	PythonServices  func() toolcontract.PythonServices
+	webSearch       func() bool
+	allowedAgentsFn func(ctx context.Context, sess *api.Session) ([]string, error)
 }
 
 // New returns a Resolver over src; Bind completes it.
 func New(src Sources) *Resolver { return &Resolver{src: src} }
 
 // Bind installs the web-search predicate the turn projection also applies and
-// the coordinator run context that declares the dispatch roster.
-func (r *Resolver) Bind(webSearch func() bool, runContext func(context.Context, string) (api.CoordinatorRunContext, error)) {
-	r.webSearch, r.runContext = webSearch, runContext
+// the source of the coordinator run's declared dispatch roster.
+func (r *Resolver) Bind(webSearch func() bool, allowedAgents func(context.Context, *api.Session) ([]string, error)) {
+	r.webSearch, r.allowedAgentsFn = webSearch, allowedAgents
 }
 
 // Observation is what the host observes about one session; Derive turns it
@@ -189,14 +189,14 @@ func (r *Resolver) allowedAgents(ctx context.Context, sess *api.Session) ([]stri
 	if sess.ID == "" {
 		return spawn.AmbientAllowedAgents(), nil
 	}
-	if r.runContext == nil {
-		return nil, errors.New("reader facts: coordinator run context unbound")
+	if r.allowedAgentsFn == nil {
+		return nil, errors.New("reader facts: allowed agents source unbound")
 	}
-	run, err := r.runContext(ctx, sess.ID)
+	agents, err := r.allowedAgentsFn(ctx, sess)
 	if err != nil {
-		return nil, fmt.Errorf("reader facts: run context: %w", err)
+		return nil, fmt.Errorf("reader facts: allowed agents: %w", err)
 	}
-	return run.AllowedAgents, nil
+	return agents, nil
 }
 
 // gitFacts reports whether the active root, or a worker's branch checkout,

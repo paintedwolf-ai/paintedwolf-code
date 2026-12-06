@@ -19,9 +19,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type readySynthesis struct{}
-
-func (readySynthesis) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
+func readySynthesisState() surface.ImplementSessionState {
 	return surface.ImplementSessionState{WrapupGatesLoaded: true, BatchReadyForSynthesis: true}
 }
 
@@ -39,7 +37,7 @@ func TestSynthesisAssemblyProjectsHistoricalChecksWithoutChecklist(t *testing.T)
 	previous := anchor.DefaultRegistry()
 	anchor.SetDefaultRegistry(registry)
 	t.Cleanup(func() { anchor.SetDefaultRegistry(previous) })
-	s := New(closeoutSession{}, closeoutSession{}, closeoutSession{}, nil, readySynthesis{}, nil)
+	s := New(closeoutSession{}, closeoutSession{}, closeoutSession{}, nil, nil)
 	s.SetPrompts(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: filepath.Join(testutil.CheckoutRoot(t), "lycaon")}))
 	for _, match := range []verification.SourceMatch{verification.SourceCurrent, verification.SourceChanged, verification.SourceUnknown} {
 		t.Run(string(match), func(t *testing.T) {
@@ -49,7 +47,7 @@ func TestSynthesisAssemblyProjectsHistoricalChecksWithoutChecklist(t *testing.T)
 					Command: "go test ./parser", Cwd: "module", Verdict: "passed", Match: match, PriorIntent: true,
 				}},
 			}})
-			got := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_investigate")
+			got := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_investigate", readySynthesisState())
 			for _, want := range []string{`"command":"go test ./parser"`, `"cwd":"module"`, `"recorded_verdict":"passed"`, `"source_match":"` + string(match) + `"`, `"prior_user_intent":true`, `"required_by_workflow":false`} {
 				if !strings.Contains(got, want) {
 					t.Fatalf("assembled OAR projection lacks %q: %s", want, got)
@@ -63,7 +61,7 @@ func TestSynthesisAssemblyProjectsHistoricalChecksWithoutChecklist(t *testing.T)
 		})
 	}
 	s.SetSourceVerification(observedSourceChecks{})
-	if got := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_investigate"); got != "" {
+	if got := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_investigate", readySynthesisState()); got != "" {
 		t.Fatalf("no recorded checks emitted standing guidance: %s", got)
 	}
 }
@@ -83,14 +81,14 @@ func (c forbiddenEmptyCuration) Curate(context.Context, evidence.Ledger, llm.Cur
 }
 
 func TestSynthesisAssemblyPreservesRetainedDigestWhenTranscriptIsEmpty(t *testing.T) {
-	s := New(closeoutSession{}, closeoutSession{}, closeoutSession{}, nil, readySynthesis{}, nil)
+	s := New(closeoutSession{}, closeoutSession{}, closeoutSession{}, nil, nil)
 	s.SetWorkflow(&WorkflowDomains{Policy: retainedScaffold{}})
 	s.SetSynthesisCurator(forbiddenEmptyCuration{t})
-	got := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_synthesis")
+	got := s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "parent"}, "implement_synthesis", readySynthesisState())
 	if got != "Retained grounded summary." {
 		t.Fatalf("fallback evidence=%q", got)
 	}
-	if got = s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, "implement_synthesis"); got != "" {
+	if got = s.SynthesisEvidenceForAssembly(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, "implement_synthesis", readySynthesisState()); got != "" {
 		t.Fatalf("coordinator digest leaked into worker: %q", got)
 	}
 }
