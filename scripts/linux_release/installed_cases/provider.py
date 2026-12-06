@@ -56,36 +56,55 @@ class ProviderFixture:
                      and isinstance(row['function'].get('name'), str)}
         last_user = max((i for i, row in enumerate(messages) if row['role'] == 'user'), default=-1)
         turn_messages = messages[last_user + 1:]
-        results = {row.get('tool_call_id') for row in turn_messages
-                   if row['role'] == 'tool' and isinstance(row.get('tool_call_id'), str)}
-        expected_ids = {f'qualification-{i}' for i in range(len(self.calls))}
         expected_names = [call['name'] for call in self.calls]
-        matched_ids: list[str] = []
-        if expected_ids.issubset(results):
-            matched_ids = sorted(expected_ids)
-        else:
-            # Match against actual host-normalized tool_call_ids emitted in the preceding
-            # assistant turn whose tool names match self.calls in exact order.
-            for row in turn_messages:
-                if row['role'] != 'assistant':
-                    continue
-                emitted = row.get('tool_calls')
-                if not isinstance(emitted, list) or len(emitted) != len(self.calls):
-                    continue
-                emitted_pairs = [
-                    (tc.get('id'), (tc.get('function') or {}).get('name'))
-                    for tc in emitted
-                    if isinstance(tc, dict)
-                ]
-                if (
-                    len(emitted_pairs) == len(self.calls)
-                    and [name for _, name in emitted_pairs] == expected_names
-                    and all(isinstance(tc_id, str) and bool(tc_id) for tc_id, _ in emitted_pairs)
-                ):
-                    candidate_ids = {tc_id for tc_id, _ in emitted_pairs}
-                    if len(candidate_ids) == len(self.calls) and candidate_ids.issubset(results):
-                        matched_ids = sorted(candidate_ids)
-                        break
+        candidate_matches: list[list[str]] = []
+        # Require one matching assistant emission whose tool names match self.calls in exact order,
+        # followed by corresponding role='tool' results strictly after that assistant message.
+        for idx, row in enumerate(turn_messages):
+            if row['role'] != 'assistant':
+                continue
+            emitted = row.get('tool_calls')
+            if not isinstance(emitted, list) or len(emitted) != len(self.calls):
+                continue
+            emitted_pairs: list[tuple[str, str]] = []
+            valid_emission = True
+            for tc in emitted:
+                if not isinstance(tc, dict) or tc.get('type') not in (None, 'function'):
+                    valid_emission = False
+                    break
+                tc_id = tc.get('id')
+                fn = tc.get('function')
+                if not isinstance(tc_id, str) or not tc_id or not isinstance(fn, dict):
+                    valid_emission = False
+                    break
+                fn_name = fn.get('name')
+                if not isinstance(fn_name, str) or not fn_name:
+                    valid_emission = False
+                    break
+                emitted_pairs.append((tc_id, fn_name))
+            if not valid_emission or [name for _, name in emitted_pairs] != expected_names:
+                continue
+            ordered_ids = [tc_id for tc_id, _ in emitted_pairs]
+            if len(set(ordered_ids)) != len(self.calls):
+                continue
+            after_results: list[str] = []
+            valid_results = True
+            for follow in turn_messages[idx + 1:]:
+                if follow['role'] != 'tool':
+                    break
+                follow_id = follow.get('tool_call_id')
+                if not isinstance(follow_id, str) or not follow_id:
+                    valid_results = False
+                    break
+                after_results.append(follow_id)
+            if (
+                valid_results
+                and len(after_results) == len(ordered_ids)
+                and len(set(after_results)) == len(ordered_ids)
+                and set(after_results) == set(ordered_ids)
+            ):
+                candidate_matches.append(ordered_ids)
+        matched_ids = candidate_matches[0] if len(candidate_matches) == 1 else []
         finished = bool(matched_ids)
         message = {'role': 'assistant', 'content': 'Fixture complete.' if finished else None}
         if not finished:

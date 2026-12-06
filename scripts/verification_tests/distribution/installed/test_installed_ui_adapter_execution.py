@@ -793,6 +793,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
                 patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=1234), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
                 patch.object(desktop_ui.subprocess, 'run', side_effect=_kb_run):
@@ -847,6 +848,8 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(ui, 'windows', return_value=[(identity_wid, win_click)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity_wid), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=1234), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
                 patch.object(desktop_ui.time, 'monotonic', side_effect=count(0.0, 0.2)), \
@@ -908,6 +911,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
                 patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=1234), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
                 patch.object(desktop_ui.time, 'monotonic', side_effect=count(0.0, 0.2)), \
@@ -978,6 +982,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
                 patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=1234), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
                 patch.object(desktop_ui.subprocess, 'run', side_effect=_timeout_on_type):
@@ -1114,6 +1119,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
                 patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=1234), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
                 patch.object(desktop_ui.subprocess, 'run', side_effect=_unreadable_kb_run):
@@ -1227,6 +1233,8 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(ui, 'windows', return_value=[(identity, win_wrong)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=1234), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui.subprocess, 'run', side_effect=_wrong_active_run):
             with self.assertRaises(CaseUnavailable) as wrong_ctx:
@@ -1262,6 +1270,8 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(ui, 'windows', return_value=[(identity, win_lost)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=1234), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui.subprocess, 'run', side_effect=_lost_after_first_key):
             with self.assertRaises(CaseUnavailable) as lost_ctx:
@@ -1301,6 +1311,8 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(ui, 'windows', return_value=[(identity, win_oob)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=1234), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui.time, 'monotonic', side_effect=count(0.0, 0.2)), \
                 patch.object(desktop_ui.time, 'sleep'), \
@@ -1417,6 +1429,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
                 patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=1234), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':0', 'XDG_SESSION_TYPE': 'x11'}), \
                 patch.object(desktop_ui.subprocess, 'run', side_effect=_multi_win_run):
@@ -1468,6 +1481,47 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertEqual(fixture.observations[-1]['matched_tool_call_ids'], ['call_b42f6b1b'])
         self.assertEqual(fixture.observations[-1]['matched_tool_names'], ['command'])
 
+        # Positive control: legacy 'qualification-0' ID completes when actual emitted tool call matches.
+        resp_legacy = fixture.completion({
+            'model': MODEL,
+            'tools': tools,
+            'messages': [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'assistant', 'tool_calls': [{'id': 'qualification-0', 'type': 'function', 'function': {'name': 'command', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'qualification-0', 'content': 'ok'},
+            ],
+        })
+        self.assertEqual(resp_legacy['choices'][0]['finish_reason'], 'stop')
+        self.assertTrue(fixture.observations[-1]['completed'])
+        self.assertEqual(fixture.observations[-1]['matched_tool_call_ids'], ['qualification-0'])
+        self.assertEqual(fixture.observations[-1]['matched_tool_names'], ['command'])
+
+        # Positive control: multi-tool pairing preserves emission order rather than sorting IDs.
+        multi = ProviderFixture([
+            {'name': 'command', 'arguments': {'command': '/usr/bin/true'}},
+            {'name': 'python', 'arguments': {'code': 'print(1)'}},
+        ])
+        multi_tools = [
+            {'type': 'function', 'function': {'name': 'command'}},
+            {'type': 'function', 'function': {'name': 'python'}},
+        ]
+        resp_multi = multi.completion({
+            'model': MODEL,
+            'tools': multi_tools,
+            'messages': [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': 'call_zzz', 'type': 'function', 'function': {'name': 'command', 'arguments': '{}'}},
+                    {'id': 'call_aaa', 'type': 'function', 'function': {'name': 'python', 'arguments': '{}'}},
+                ]},
+                {'role': 'tool', 'tool_call_id': 'call_aaa', 'content': 'ok2'},
+                {'role': 'tool', 'tool_call_id': 'call_zzz', 'content': 'ok1'},
+            ],
+        })
+        self.assertEqual(resp_multi['choices'][0]['finish_reason'], 'stop')
+        self.assertEqual(multi.observations[-1]['matched_tool_call_ids'], ['call_zzz', 'call_aaa'])
+        self.assertEqual(multi.observations[-1]['matched_tool_names'], ['command', 'python'])
+
         # Negative control 1: tool result has an unmatched tool_call_id -> must NOT complete.
         resp_bad_id = fixture.completion({
             'model': MODEL,
@@ -1496,6 +1550,113 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertFalse(fixture.observations[-1]['completed'])
         self.assertEqual(fixture.observations[-1]['matched_tool_call_ids'], [])
 
+        # Negative control 3: stray legacy qualification-0 result without matching assistant emission.
+        for bad_messages in (
+            [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'tool', 'tool_call_id': 'qualification-0', 'content': 'stray'},
+            ],
+            [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'assistant', 'tool_calls': []},
+                {'role': 'tool', 'tool_call_id': 'qualification-0', 'content': 'stray'},
+            ],
+            [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'assistant', 'tool_calls': [{'id': 'qualification-0', 'type': 'function', 'function': {'name': 'python', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'qualification-0', 'content': 'wrong-name'},
+            ],
+        ):
+            resp_stray = fixture.completion({'model': MODEL, 'tools': tools, 'messages': bad_messages})
+            self.assertEqual(resp_stray['choices'][0]['finish_reason'], 'tool_calls')
+            self.assertFalse(fixture.observations[-1]['completed'])
+
+        # Negative control 4: pre-emission tool result before matching assistant message -> must NOT complete.
+        resp_pre = fixture.completion({
+            'model': MODEL,
+            'tools': tools,
+            'messages': [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'tool', 'tool_call_id': 'call_pre', 'content': 'stale'},
+                {'role': 'assistant', 'tool_calls': [{'id': 'call_pre', 'type': 'function', 'function': {'name': 'command', 'arguments': '{}'}}]},
+            ],
+        })
+        self.assertEqual(resp_pre['choices'][0]['finish_reason'], 'tool_calls')
+        self.assertFalse(fixture.observations[-1]['completed'])
+
+        # Negative control 5: duplicate tool_call_ids in assistant emission -> must NOT complete.
+        resp_dup = multi.completion({
+            'model': MODEL,
+            'tools': multi_tools,
+            'messages': [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': 'call_dup', 'type': 'function', 'function': {'name': 'command', 'arguments': '{}'}},
+                    {'id': 'call_dup', 'type': 'function', 'function': {'name': 'python', 'arguments': '{}'}},
+                ]},
+                {'role': 'tool', 'tool_call_id': 'call_dup', 'content': 'ok'},
+            ],
+        })
+        self.assertEqual(resp_dup['choices'][0]['finish_reason'], 'tool_calls')
+        self.assertFalse(multi.observations[-1]['completed'])
+
+        # Negative control 6: malformed function objects -> must NOT crash or complete.
+        for bad_fn in (None, 'command', ['command'], 42, {'name': ''}, {'name': 123}):
+            resp_malformed = fixture.completion({
+                'model': MODEL,
+                'tools': tools,
+                'messages': [
+                    {'role': 'user', 'content': 'run'},
+                    {'role': 'assistant', 'tool_calls': [{'id': 'call_bad', 'type': 'function', 'function': bad_fn}]},
+                    {'role': 'tool', 'tool_call_id': 'call_bad', 'content': 'ok'},
+                ],
+            })
+            self.assertEqual(resp_malformed['choices'][0]['finish_reason'], 'tool_calls')
+            self.assertFalse(fixture.observations[-1]['completed'])
+
+        # Negative control 7: duplicate post-emission result for the same ID -> must NOT complete.
+        resp_dup_res = fixture.completion({
+            'model': MODEL,
+            'tools': tools,
+            'messages': [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'assistant', 'tool_calls': [{'id': 'call_once', 'type': 'function', 'function': {'name': 'command', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'call_once', 'content': 'ok1'},
+                {'role': 'tool', 'tool_call_id': 'call_once', 'content': 'ok2'},
+            ],
+        })
+        self.assertEqual(resp_dup_res['choices'][0]['finish_reason'], 'tool_calls')
+        self.assertFalse(fixture.observations[-1]['completed'])
+
+        # Negative control 8: extra/unrelated post-emission result in the block -> must NOT complete.
+        resp_extra = fixture.completion({
+            'model': MODEL,
+            'tools': tools,
+            'messages': [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'assistant', 'tool_calls': [{'id': 'call_one', 'type': 'function', 'function': {'name': 'command', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'call_one', 'content': 'ok'},
+                {'role': 'tool', 'tool_call_id': 'call_stray', 'content': 'unrelated'},
+            ],
+        })
+        self.assertEqual(resp_extra['choices'][0]['finish_reason'], 'tool_calls')
+        self.assertFalse(fixture.observations[-1]['completed'])
+
+        # Negative control 9: malformed tool result alongside valid ones -> must NOT complete.
+        for bad_tc_id in (None, '', 123):
+            resp_bad_res = fixture.completion({
+                'model': MODEL,
+                'tools': tools,
+                'messages': [
+                    {'role': 'user', 'content': 'run'},
+                    {'role': 'assistant', 'tool_calls': [{'id': 'call_valid', 'type': 'function', 'function': {'name': 'command', 'arguments': '{}'}}]},
+                    {'role': 'tool', 'tool_call_id': 'call_valid', 'content': 'ok'},
+                    {'role': 'tool', 'tool_call_id': bad_tc_id, 'content': 'malformed'},
+                ],
+            })
+            self.assertEqual(resp_bad_res['choices'][0]['finish_reason'], 'tool_calls')
+            self.assertFalse(fixture.observations[-1]['completed'])
+
     def test_entry_has_focus_survives_webkitgtk_accessible_name_mutation_after_backspace(self):
         from scripts.linux_release.installed_cases import desktop_ui
 
@@ -1504,7 +1665,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 self._role = role
                 self.name = name
                 self._children = list(children or [])
-                self._states = set(states or {2, 3, 4, 5})
+                self._states = set(states or {3, 4, 5, 6})
             def getRole(self):
                 return self._role
             def getState(self):
@@ -1530,111 +1691,381 @@ class InstalledUiAdapterTests(unittest.TestCase):
         )
         # Simulate WebKitGTK changing accessible name after BackSpace clears pre-filled value.
         entry.name = 'Endpoint URL https://\u2026'
-        with patch.object(ui, 'windows', return_value=[(identity, win)]), \
+        with patch.object(desktop_ui.time, 'monotonic', return_value=0.0), \
+                patch.object(ui, 'windows', return_value=[(identity, win)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True):
             self.assertTrue(
                 ui._entry_has_focus(
                     79, 'Endpoint URL http://localhost:4000/v1', identity,
                     require_showing=False, dialog_name='Add an AI provider',
-                    deadline=desktop_ui.time.monotonic() + 2.0, node=entry,
+                    deadline=10.0, node=entry,
                 )
             )
+            # Negative control 1: replaced node with the old name must refuse.
+            replacement = _BoxNode(79, 'Endpoint URL http://localhost:4000/v1', states={3, 4, 5, 6, 9})
+            dlg_replaced = _BoxNode(16, 'Add an AI provider', children=[replacement])
+            win_replaced = _BoxNode(0, 'Main', children=[dlg_replaced])
+            with patch.object(ui, 'windows', return_value=[(identity, win_replaced)]):
+                self.assertFalse(
+                    ui._entry_has_focus(
+                        79, 'Endpoint URL http://localhost:4000/v1', identity,
+                        require_showing=False, dialog_name='Add an AI provider',
+                        deadline=10.0, node=entry,
+                    )
+                )
+            # Negative control 2: moved cached node outside expected dialog must refuse.
+            other_dlg = _BoxNode(16, 'Other dialog', children=[entry])
+            empty_dlg = _BoxNode(16, 'Add an AI provider', children=[])
+            win_moved = _BoxNode(0, 'Main', children=[empty_dlg, other_dlg])
+            with patch.object(ui, 'windows', return_value=[(identity, win_moved)]):
+                self.assertFalse(
+                    ui._entry_has_focus(
+                        79, 'Endpoint URL http://localhost:4000/v1', identity,
+                        require_showing=False, dialog_name='Add an AI provider',
+                        deadline=10.0, node=entry,
+                    )
+                )
+            # Negative control 3: vanished dialog must refuse even when cached node still holds focus.
+            win_no_dlg = _BoxNode(0, 'Main', children=[])
+            with patch.object(ui, 'windows', return_value=[(identity, win_no_dlg)]):
+                self.assertFalse(
+                    ui._entry_has_focus(
+                        79, 'Endpoint URL http://localhost:4000/v1', identity,
+                        require_showing=False, dialog_name='Add an AI provider',
+                        deadline=10.0, node=entry,
+                    )
+                )
+            # Negative control 4: ambiguous name match in expected dialog must refuse.
+            entry.name = 'Endpoint URL http://localhost:4000/v1'
+            dup_entry = _BoxNode(79, 'Endpoint URL http://localhost:4000/v1', states={3, 4, 5, 6})
+            dlg_ambig = _BoxNode(16, 'Add an AI provider', children=[entry, dup_entry])
+            win_ambig = _BoxNode(0, 'Main', children=[dlg_ambig])
+            with patch.object(ui, 'windows', return_value=[(identity, win_ambig)]):
+                self.assertFalse(
+                    ui._entry_has_focus(
+                        79, 'Endpoint URL http://localhost:4000/v1', identity,
+                        require_showing=False, dialog_name='Add an AI provider',
+                        deadline=10.0, node=entry,
+                    )
+                )
+            # Negative control 5: focus lost on same node must refuse.
+            entry.name = 'Endpoint URL https://\u2026'
             entry._states.discard(9)
             self.assertFalse(
                 ui._entry_has_focus(
                     79, 'Endpoint URL http://localhost:4000/v1', identity,
                     require_showing=False, dialog_name='Add an AI provider',
-                    deadline=desktop_ui.time.monotonic() + 2.0, node=entry,
+                    deadline=10.0, node=entry,
                 )
             )
 
-    def test_x11_window_ownership_works_without_xprop_using_dev_paintedwolf_code_class(self):
+        # Descendants skips disappearing child IndexError but propagates native failures.
+        class _FlakyContainer:
+            def __init__(self, exc):
+                self._exc = exc
+                self.childCount = 1
+            def __getitem__(self, idx):
+                raise self._exc
+
+        with patch.object(desktop_ui.time, 'monotonic', return_value=0.0):
+            skipped = list(ui.descendants(_FlakyContainer(IndexError('child gone')), deadline=10.0))
+            self.assertEqual(len(skipped), 1)
+            with self.assertRaises(RuntimeError):
+                list(ui.descendants(_FlakyContainer(RuntimeError('atspi-native-failure')), deadline=10.0))
+
+    def test_desktop_ui_activate_x11_window_rejects_unverified_class_and_wrong_owner_same_label(self):
         from scripts.linux_release.installed_cases import desktop_ui
 
-        def _fake_xdo(cmd, **kw):
+        # 1. Class-discovered candidate with verified owned host PID activates exact target WID.
+        def fake_owned_discovered(cmd, **kw):
+            if cmd[1] == 'search' and '--pid' in cmd:
+                return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+            if cmd[1] == 'search' and '--class' in cmd:
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            if cmd[1] == 'getwindowpid':
+                return SimpleNamespace(returncode=0, stdout=b'45000\n', stderr=b'')
+            if cmd[1] == 'windowactivate':
+                return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+            if cmd[1] == 'getactivewindow':
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+
+        with patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[45000]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=45000), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=fake_owned_discovered):
+            wid = desktop_ui.DesktopUI._activate_x11_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', pids=[45000],
+            )
+        self.assertEqual(wid, '23068687')
+
+        # 2. PID-namespaced candidate: --pid empty, --class finds WID, getwindowpid returns inner PID 2,
+        #    XRes SO_PEERCRED host PID confirms owned PID 45000 -> activates exact target WID.
+        def fake_pidns_xres_owned(cmd, **kw):
+            if cmd[1] == 'search' and '--pid' in cmd:
+                return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+            if cmd[1] == 'search' and '--class' in cmd:
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            if cmd[1] == 'getwindowpid':
+                return SimpleNamespace(returncode=0, stdout=b'2\n', stderr=b'')
+            if cmd[1] == 'windowactivate':
+                return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+            if cmd[1] == 'getactivewindow':
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+
+        with patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[45000]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=45000), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=fake_pidns_xres_owned):
+            pidns_wid = desktop_ui.DesktopUI._activate_x11_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', pids=[45000],
+            )
+        self.assertEqual(pidns_wid, '23068687')
+
+        # 3. Wrong-owner same-label negative control: foreign PID (77777) or inner-namespace PID (2)
+        #    discovered via --class with foreign or unavailable XRes host PID MUST NOT be activated.
+        for bad_pid, xres_pid in ((b'77777\n', 77777), (b'2\n', 77777), (b'2\n', None)):
+            seen_cmds = []
+
+            def fake_unowned_same_label(cmd, **kw):
+                seen_cmds.append(cmd)
+                if cmd[1] == 'search' and '--pid' in cmd:
+                    return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+                if cmd[1] == 'search' and '--class' in cmd:
+                    return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+                if cmd[1] == 'getwindowpid':
+                    return SimpleNamespace(returncode=0, stdout=bad_pid, stderr=b'')
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+
+            with patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[45000]), \
+                    patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=xres_pid), \
+                    patch.object(desktop_ui.subprocess, 'run', side_effect=fake_unowned_same_label):
+                rejected = desktop_ui.DesktopUI._activate_x11_window(
+                    {'DISPLAY': ':0'}, '/usr/bin/xdotool', pids=[45000],
+                )
+            self.assertIsNone(rejected)
+            self.assertEqual([c for c in seen_cmds if c[1] in ('windowactivate', 'windowfocus')], [])
+
+        # 4. Spoofed _NET_WM_PID negative control: --pid search and getwindowpid report owned PID 45000,
+        #    while authoritative XRes reports foreign owner 77777 or unavailable (None) -> MUST refuse.
+        for xres_pid, expected_reason in ((77777, 'x11-window-activation-failed'), (None, 'x11-xres-unavailable')):
+            spoof_cmds = []
+
+            def fake_spoofed_pid_run(cmd, **kw):
+                spoof_cmds.append(cmd)
+                if cmd[1] == 'search' and '--pid' in cmd:
+                    return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+                if cmd[1] == 'getwindowpid':
+                    return SimpleNamespace(returncode=0, stdout=b'45000\n', stderr=b'')
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+
+            with patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[45000]), \
+                    patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=xres_pid), \
+                    patch.object(desktop_ui.subprocess, 'run', side_effect=fake_spoofed_pid_run):
+                wid_spoof, reason_spoof = desktop_ui.DesktopUI._activate_x11_window_with_reason(
+                    {'DISPLAY': ':0'}, '/usr/bin/xdotool', pids=[45000],
+                )
+            self.assertIsNone(wid_spoof)
+            self.assertEqual(reason_spoof, expected_reason)
+            self.assertEqual([c for c in spoof_cmds if c[1] in ('windowactivate', 'windowfocus')], [])
+
+        # 5. Foreign --pid hit masking valid namespaced window: BOTH windows present at once.
+        #    --pid returns foreign WID 99999 (XRes=77777), --class dev.paintedwolf.code finds
+        #    owned WID 23068687 (XRes=45000). Rejects 99999 and activates owned 23068687 without xprop.
+        both_cmds = []
+
+        def fake_both_present(cmd, **kw):
+            both_cmds.append(cmd)
+            if cmd[1] == 'search' and '--pid' in cmd:
+                return SimpleNamespace(returncode=0, stdout=b'99999\n', stderr=b'')
             if cmd[1:5] == ['search', '--onlyvisible', '--class', 'dev.paintedwolf.code']:
-                return SimpleNamespace(returncode=0, stdout=b'16777231\n', stderr=b'')
-            if cmd[1] == 'getwindowname':
-                return SimpleNamespace(returncode=0, stdout=b'Other Window\n', stderr=b'')
+                return SimpleNamespace(returncode=0, stdout=b'99999\n23068687\n', stderr=b'')
+            if cmd[1] == 'windowactivate' and cmd[-1] == '23068687':
+                return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+            if cmd[1] == 'getactivewindow':
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
             return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
 
         with patch.object(desktop_ui.shutil, 'which', return_value=None), \
-                patch.object(desktop_ui.subprocess, 'run', side_effect=_fake_xdo):
-            self.assertTrue(
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[45000]), \
+                patch.object(
+                    desktop_ui.DesktopUI,
+                    '_x11_window_local_client_pid',
+                    side_effect=lambda _env, wid: 45000 if wid == '23068687' else 77777,
+                ), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=fake_both_present):
+            wid_both = desktop_ui.DesktopUI._activate_x11_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', pids=[45000],
+            )
+        self.assertEqual(wid_both, '23068687')
+        self.assertNotIn(['/usr/bin/xdotool', 'windowactivate', '--sync', '99999'], both_cmds)
+
+        # Matching dev.paintedwolf.code class without owned XRes evidence MUST refuse.
+        with patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=77777):
+            self.assertFalse(
                 desktop_ui.DesktopUI._x11_window_is_owned_wid(
-                    {'DISPLAY': ':0'}, '/usr/bin/xdotool', '16777231', set(), set(),
+                    {'DISPLAY': ':0'}, '/usr/bin/xdotool', '23068687', set(), {45000},
                 )
             )
             self.assertFalse(
                 desktop_ui.DesktopUI._x11_window_is_owned_wid(
-                    {'DISPLAY': ':0'}, '/usr/bin/xdotool', '99999999', set(), set(),
+                    {'DISPLAY': ':0'}, '/usr/bin/xdotool', '23068687', set(), set(),
                 )
             )
 
-    def test_desktop_ui_activate_x11_window_handles_pid_namespace_and_rejects_foreign_class(self):
-        from linux_release.installed_cases import desktop_ui
+        # 6. Explicit window_id with owned PID evidence MUST still pass authoritative XRes.
+        explicit_cmds = []
 
-        # 1. PID-namespaced pw-launch window: host-PID search returns empty, --class finds WID,
-        #    getwindowpid returns inner-namespace PID 2 (not host PID 45000), WM_CLASS confirms ownership.
-        def fake_which(name: str):
-            return {'xdotool': '/usr/bin/xdotool', 'xprop': '/usr/bin/xprop'}.get(name)
+        def fake_explicit_foreign(cmd, **kw):
+            explicit_cmds.append(cmd)
+            return SimpleNamespace(returncode=0, stdout=b'99999\n', stderr=b'')
 
-        def fake_pidns_run(cmd, **kw):
-            if cmd[0] == '/usr/bin/xdotool':
-                if cmd[1] == 'search' and '--pid' in cmd:
-                    return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
-                if cmd[1] == 'search' and '--class' in cmd:
-                    return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
-                if cmd[1] == 'windowactivate':
-                    return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
-                if cmd[1] == 'getactivewindow':
-                    # Sibling/Mutter frame WID whose _NET_WM_PID is inner PID 2
-                    return SimpleNamespace(returncode=0, stdout=b'23068688\n', stderr=b'')
-                if cmd[1] == 'getwindowpid':
-                    return SimpleNamespace(returncode=0, stdout=b'2\n', stderr=b'')
-            if cmd[0] == '/usr/bin/xprop':
-                return SimpleNamespace(
-                    returncode=0,
-                    stdout=b'WM_CLASS(STRING) = "painted-wolf-code", "Painted Wolf Code"\n',
-                    stderr=b'',
-                )
+        with patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[45000]), \
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=77777), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=fake_explicit_foreign):
+            wid_exp = desktop_ui.DesktopUI._activate_x11_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', window_id='99999', pids=[45000],
+            )
+        self.assertIsNone(wid_exp)
+        self.assertEqual(explicit_cmds, [])
+
+        # 7. Exact pinned window check: activating owned target 23068687 when sibling 23068688
+        #    remains active MUST be rejected.
+        def fake_sibling_active(cmd, **kw):
+            if cmd[1] == 'search' and '--pid' in cmd:
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            if cmd[1] == 'windowactivate':
+                return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+            if cmd[1] == 'getactivewindow':
+                return SimpleNamespace(returncode=0, stdout=b'23068688\n', stderr=b'')
             return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
 
         with patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[45000]), \
-                patch.object(desktop_ui.shutil, 'which', side_effect=fake_which), \
-                patch.object(desktop_ui.subprocess, 'run', side_effect=fake_pidns_run):
-            wid = desktop_ui.DesktopUI._activate_x11_window(
+                patch.object(desktop_ui.DesktopUI, '_x11_window_local_client_pid', return_value=45000), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=fake_sibling_active):
+            sibling_rejected = desktop_ui.DesktopUI._activate_x11_window(
                 {'DISPLAY': ':0'}, '/usr/bin/xdotool', pids=[45000],
             )
-        self.assertEqual(wid, '23068688')
+        self.assertIsNone(sibling_rejected)
 
-        # 2. Foreign active window negative control: getactivewindow returns a foreign terminal WID
-        #    with foreign WM_CLASS -> MUST be rejected (returns None).
-        def fake_foreign_run(cmd, **kw):
-            if cmd[0] == '/usr/bin/xdotool':
-                if cmd[1] == 'search' and '--pid' in cmd:
-                    return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
-                if cmd[1] == 'search' and '--class' in cmd:
-                    return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
-                if cmd[1] == 'windowactivate':
-                    return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
-                if cmd[1] == 'getactivewindow':
-                    return SimpleNamespace(returncode=0, stdout=b'99999999\n', stderr=b'')
-                if cmd[1] == 'getwindowpid':
-                    return SimpleNamespace(returncode=0, stdout=b'77777\n', stderr=b'')
-            if cmd[0] == '/usr/bin/xprop':
-                return SimpleNamespace(
-                    returncode=0,
-                    stdout=b'WM_CLASS(STRING) = "gnome-terminal-server", "Gnome-terminal"\n',
-                    stderr=b'',
+    def test_provider_for_endpoint_litellm_requires_verified_credential_and_keyed_metadata(self):
+        from contextlib import nullcontext
+        with tempfile.TemporaryDirectory() as tmp:
+            prof = Path(tmp)
+            app = MagicMock()
+            yaml_path = prof / 'providers.local.yaml'
+            # Missing credential: requires_api_key=true without observed auth must NOT report credential_present=True.
+            yaml_path.write_text(
+                'providers:\n'
+                '  - id: litellm-1\n'
+                '    label: Installed UI litellm\n'
+                '    kind: litellm-proxy\n'
+                '    base_url: http://127.0.0.1:4555/v1\n'
+                '    requires_api_key: true\n',
+                encoding='utf-8',
+            )
+            yaml_path.chmod(0o600)
+            with patch.object(profile_observer, 'profile', side_effect=lambda _a: nullcontext(prof)):
+                unverified = profile_observer.provider_for_endpoint(
+                    app, 'Installed UI litellm', 'http://127.0.0.1:4555/v1',
+                    expected_kind='litellm-proxy',
                 )
-            return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+                self.assertEqual(unverified['requires_api_key'], True)
+                self.assertEqual(unverified['credential_present'], False)
 
-        with patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[45000]), \
-                patch.object(desktop_ui.shutil, 'which', side_effect=fake_which), \
-                patch.object(desktop_ui.subprocess, 'run', side_effect=fake_foreign_run):
-            foreign_wid = desktop_ui.DesktopUI._activate_x11_window(
-                {'DISPLAY': ':0'}, '/usr/bin/xdotool', pids=[45000],
-            )
-        self.assertIsNone(foreign_wid)
+                verified = profile_observer.provider_for_endpoint(
+                    app, 'Installed UI litellm', 'http://127.0.0.1:4555/v1',
+                    expected_kind='litellm-proxy', credential_observed=True,
+                )
+                self.assertEqual(verified['requires_api_key'], True)
+                self.assertEqual(verified['credential_present'], True)
+
+                # Negative control: requires_api_key=false or omitted without observed auth must be refused.
+                for bad_yaml in (
+                    'providers:\n  - id: litellm-1\n    label: Installed UI litellm\n'
+                    '    kind: litellm-proxy\n    base_url: http://127.0.0.1:4555/v1\n'
+                    '    requires_api_key: false\n',
+                    'providers:\n  - id: litellm-1\n    label: Installed UI litellm\n'
+                    '    kind: litellm-proxy\n    base_url: http://127.0.0.1:4555/v1\n',
+                ):
+                    yaml_path.write_text(bad_yaml, encoding='utf-8')
+                    with self.assertRaises(ValueError):
+                        profile_observer.provider_for_endpoint(
+                            app, 'Installed UI litellm', 'http://127.0.0.1:4555/v1',
+                            expected_kind='litellm-proxy',
+                        )
+
+        # add_litellm_provider_via_ui refuses when fixture never observed authenticated discovery,
+        # and never leaks GUI_API_KEY into errors.
+        from scripts.linux_release.installed_cases.provider import GUI_API_KEY
+
+        fake_ui = MagicMock()
+        fake_ui.__enter__.return_value = fake_ui
+        fake_ui.api = SimpleNamespace(ROLE_ENTRY=79, ROLE_PASSWORD_TEXT=80)
+        fixture = SimpleNamespace(base_url='http://127.0.0.1:4555/v1', gui_purpose=False, discovery_observations=[])
+        with patch.object(ui_adapter, 'DesktopUI', return_value=fake_ui), \
+                patch.object(ui_adapter, 'dismiss_first_run_gate', return_value=[]), \
+                patch.object(ui_adapter, 'open_ai_providers_settings', return_value=[]), \
+                patch.object(ui_adapter, 'provider_for_endpoint') as obs_mock, \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 0.5, 31.0]), \
+                patch.object(ui_adapter.time, 'sleep'):
+            with self.assertRaises(ValueError) as err_ctx:
+                ui_adapter.add_litellm_provider_via_ui(MagicMock(), fixture)
+        obs_mock.assert_not_called()
+        self.assertNotIn(GUI_API_KEY, str(err_ctx.exception))
+
+        # Positive control: add_litellm_provider_via_ui polls until authenticated discovery
+        # and persisted keyed witness both succeed.
+        witness_ok = {
+            'provider_id': 'litellm-1', 'kind': 'litellm-proxy',
+            'configured': True, 'requires_api_key': True, 'credential_present': True,
+        }
+        fixture_ok = SimpleNamespace(
+            base_url='http://127.0.0.1:4555/v1', gui_purpose=False,
+            discovery_observations=[{'kind': 'litellm-proxy', 'fixture_credential_observed': True}],
+        )
+        with patch.object(ui_adapter, 'DesktopUI', return_value=fake_ui), \
+                patch.object(ui_adapter, 'dismiss_first_run_gate', return_value=['Skip']), \
+                patch.object(ui_adapter, 'open_ai_providers_settings', return_value=['AI providers']), \
+                patch.object(ui_adapter, 'provider_for_endpoint', side_effect=[None, witness_ok]), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 0.5, 1.0]), \
+                patch.object(ui_adapter.time, 'sleep'):
+            label, witness, nav = ui_adapter.add_litellm_provider_via_ui(MagicMock(), fixture_ok)
+        self.assertTrue(label.startswith('Installed UI '))
+        self.assertEqual(witness, witness_ok)
+        self.assertEqual(nav, ['Skip', 'AI providers'])
+
+    def test_select_discovered_model_via_ui_clicks_breadcrumb_with_real_desktop_ui(self):
+        from contextlib import nullcontext
+
+        sidebar_btn = MagicMock()
+        sidebar_btn.getRole.return_value = 42
+        sidebar_btn.name = 'AI providers'
+        breadcrumb_btn = MagicMock()
+        breadcrumb_btn.getRole.return_value = 42
+        breadcrumb_btn.name = 'AI providers'
+        flaky_node = MagicMock()
+        flaky_node.getRole.side_effect = RuntimeError('transient node gone')
+        combo = MagicMock()
+        combo.queryAction.return_value.doAction.return_value = True
+        option = MagicMock()
+        option.queryAction.return_value.doAction.return_value = True
+
+        real_ui = ui_adapter.DesktopUI.__new__(ui_adapter.DesktopUI)
+        real_ui.environment = nullcontext()
+        real_ui.api = SimpleNamespace(ROLE_PUSH_BUTTON=42, ROLE_COMBO_BOX=11, ROLE_TOGGLE_BUTTON=57)
+        real_ui.windows = lambda _d: [({'pid': 1234}, 'win')]
+        real_ui.descendants = lambda _w, _d: [sidebar_btn, flaky_node, breadcrumb_btn]
+        real_ui.visible = lambda _n, require_showing=True: True
+        real_ui.find = MagicMock(side_effect=[combo, option])
+        real_ui.click = MagicMock()
+
+        policy = {'provider_id': 'p1', 'model': 'installed-qualification'}
+        with patch.object(ui_adapter.DesktopUI, '__new__', return_value=real_ui), \
+                patch.object(ui_adapter.DesktopUI, '__init__', return_value=None), \
+                patch.object(ui_adapter, 'default_model_policy', return_value=policy), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 0.5, 1.0]):
+            res = ui_adapter.select_discovered_model_via_ui(MagicMock(), 'Installed UI', 'installed-qualification', 'p1')
+        self.assertTrue(res['default_selection_observed'])
+        sidebar_btn.queryAction.assert_not_called()
+        breadcrumb_btn.queryAction.return_value.doAction.assert_called_once_with(0)
