@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
@@ -468,6 +469,111 @@ func TestDropIsHonestNamedExamples(t *testing.T) {
 			t.Fatalf("root entries changed: before=%v after=%v", before["."].Entries, after["."].Entries)
 		}
 	})
+
+	t.Run("ancestor kind replacement preserves dropped descendant", func(t *testing.T) {
+		h := newDropTestHarness(t, func(src string) {
+			writeFile(t, src, "d/keep", "original keep\n", 0o640)
+			writeFile(t, src, "other.txt", "v1\n", 0o644)
+		}, func(branch string) {
+			testutil.FailErr(t, "rm dir d", os.RemoveAll(filepath.Join(branch, "d")))
+			writeFile(t, branch, "d", "regular file replacing dir\n", 0o644)
+			writeFile(t, branch, "other.txt", "v2\n", 0o644)
+		})
+		before := snapshotTree(t, h.source)
+		out := h.promoteWithDrops(t, "d/keep")
+		after := snapshotTree(t, h.source)
+
+		applied, dropped := assertReceiptInvariants(t, out)
+		if !dropped["d"] || applied["d"] {
+			t.Fatalf("replaced ancestor dir d must be dropped to preserve d/keep: applied=%v dropped=%v", applied, dropped)
+		}
+		if !applied["other.txt"] {
+			t.Fatalf("other.txt should be applied: %+v", out.PathStatus)
+		}
+		assertPathSnapshotEqual(t, "d", before["d"], after["d"])
+		assertPathSnapshotEqual(t, "d/keep", before["d/keep"], after["d/keep"])
+		if string(after["other.txt"].Bytes) != "v2\n" {
+			t.Fatalf("other.txt = %q, want v2", after["other.txt"].Bytes)
+		}
+	})
+
+	t.Run("overlapping folder and child drops deduplicate deterministically", func(t *testing.T) {
+		runOrder := func(drops ...string) api.WorkerMergeResult {
+			h := newDropTestHarness(t, func(src string) {
+				writeFile(t, src, "a/b.txt", "orig-b\n", 0o644)
+				writeFile(t, src, "keep.txt", "v1\n", 0o644)
+			}, func(branch string) {
+				writeFile(t, branch, "a/b.txt", "new-b\n", 0o644)
+				writeFile(t, branch, "a/c.txt", "new-c\n", 0o644)
+				writeFile(t, branch, "keep.txt", "v2\n", 0o644)
+			})
+			before := snapshotTree(t, h.source)
+			out := h.promoteWithDrops(t, drops...)
+			after := snapshotTree(t, h.source)
+			assertReceiptInvariants(t, out)
+			assertPathSnapshotEqual(t, "a/b.txt", before["a/b.txt"], after["a/b.txt"])
+			if after["a/c.txt"].Exists {
+				t.Fatalf("a/c.txt should remain absent")
+			}
+			return out
+		}
+		out1 := runOrder("a", "a/b.txt")
+		out2 := runOrder("a/b.txt", "a")
+		out3 := runOrder("a/", "a", "a/b.txt")
+		if !reflect.DeepEqual(out1.PathStatus, out2.PathStatus) || !reflect.DeepEqual(out1.PathStatus, out3.PathStatus) {
+			t.Fatalf("overlapping drops produced non-deterministic path_status:\n1=%+v\n2=%+v\n3=%+v", out1.PathStatus, out2.PathStatus, out3.PathStatus)
+		}
+		if !reflect.DeepEqual(out1.Applied, out2.Applied) || !reflect.DeepEqual(out1.Applied, out3.Applied) {
+			t.Fatalf("overlapping drops produced non-deterministic applied:\n1=%v\n2=%v\n3=%v", out1.Applied, out2.Applied, out3.Applied)
+		}
+	})
+}
+
+func TestDropScalingWideTreeSingleLeafDrop(t *testing.T) {
+	// 1,000 directories and 3,500 files: single leaf drop must stay linear/near-linear (non-quadratic).
+	allowed := make(map[string]struct{}, 4501)
+	dirKinds := make(map[string]promoteDirEntryKind, 1001)
+	allowed[".build"] = struct{}{}
+	dirKinds[".build"] = promoteDirPresent
+	for d := 0; d < 1000; d++ {
+		dir := fmt.Sprintf(".build/d%04d", d)
+		allowed[dir] = struct{}{}
+		dirKinds[dir] = promoteDirPresent
+		for f := 0; f < 3; f++ {
+			allowed[fmt.Sprintf("%s/f%d.o", dir, f)] = struct{}{}
+		}
+	}
+	for f := 0; f < 500; f++ {
+		allowed[fmt.Sprintf("src/file%04d.go", f)] = struct{}{}
+	}
+	raw := []api.WorkerPromoteResolution{
+		{Path: ".build/d0000/f0.o", Action: api.WorkerPromoteResolutionActionDrop},
+		{Path: ".build/d0000/f1.o", Action: api.WorkerPromoteResolutionActionDrop},
+		{Path: ".build/d0000/f2.o", Action: api.WorkerPromoteResolutionActionDrop},
+		{Path: ".build/d0000/f0.o", Action: api.WorkerPromoteResolutionActionDrop}, // duplicate
+	}
+	start := time.Now()
+	expanded := expandResolutionDropFolders(raw, allowed)
+	if len(expanded) != 3 {
+		t.Fatalf("expected 3 deduplicated expanded drops, got %d", len(expanded))
+	}
+	closed := closeDroppedDirectoriesWithKinds(dirKinds, raw, expanded, allowed)
+	// .build/d0000 had all 3 children dropped so it must be implicitly dropped; .build still has 999 live subdirs.
+	foundDir := false
+	for _, r := range closed {
+		if r.Path == ".build/d0000" && r.Action == api.WorkerPromoteResolutionActionDrop {
+			foundDir = true
+		}
+		if r.Path == ".build" {
+			t.Fatalf(".build must NOT be dropped when 999 sibling subdirs remain")
+		}
+	}
+	if !foundDir {
+		t.Fatalf("expected .build/d0000 to be implicitly dropped")
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("wide tree drop took %v, expected < 500ms", elapsed)
+	}
 }
 
 func TestDropIsHonestI4Property(t *testing.T) {
