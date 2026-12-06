@@ -391,8 +391,8 @@ func VerifyEngineDir(m *BundledEngineManifest, engineDir, goos, goarch string, a
 		if goos != "darwin" {
 			return "", fmt.Errorf("verify staged native python engine library: %w", err)
 		}
-		if sigErr := verifySignedDarwinEngineFile(libPath); sigErr != nil {
-			return "", fmt.Errorf("verify staged native python engine library: %w (darwin codesign check: %v)", err, sigErr)
+		if sigErr := verifySignedDarwinEngineFile(libPath, art); sigErr != nil {
+			return "", fmt.Errorf("verify staged native python engine library: %w (darwin signed binding: %v)", err, sigErr)
 		}
 	}
 	manifestPath := filepath.Join(engineDir, "artifact-manifest.json")

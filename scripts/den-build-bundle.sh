@@ -189,6 +189,13 @@ if [[ "${HOST_KIND}" == "darwin" ]]; then
   PORTABLE_PYTHON_ROOT="${ENGINE_ROOT}/portable-python"
   if [[ -d "${PORTABLE_PYTHON_ROOT}" && "${SIGNING_IDENTITY}" != "-" ]]; then
     echo "den:bundle — Developer ID signing portable-python native engine" >&2
+    PORTABLE_PYTHON_LIB="${PORTABLE_PYTHON_ROOT}/engine/libpw_cpython_wasi.dylib"
+    if [[ ! -f "${PORTABLE_PYTHON_LIB}" ]]; then
+      echo "error: missing ${PORTABLE_PYTHON_LIB} under ${PORTABLE_PYTHON_ROOT}" >&2
+      exit 1
+    fi
+    PRODUCER_SHA256="$(shasum -a 256 "${PORTABLE_PYTHON_LIB}" | awk '{print $1}')"
+    PRODUCER_BYTES="$(stat -f %z "${PORTABLE_PYTHON_LIB}")"
     PORTABLE_PYTHON_SIGNED=0
     while IFS= read -r f; do
       codesign --force --timestamp --options runtime \
@@ -200,7 +207,25 @@ if [[ "${HOST_KIND}" == "darwin" ]]; then
       echo "       python native engine (libpw_cpython_wasi.dylib) is missing from the bundle." >&2
       exit 1
     fi
-    echo "den:bundle — signed ${PORTABLE_PYTHON_SIGNED} portable-python Mach-O binaries" >&2
+    SIGNED_SHA256="$(shasum -a 256 "${PORTABLE_PYTHON_LIB}" | awk '{print $1}')"
+    SIGNED_BYTES="$(stat -f %z "${PORTABLE_PYTHON_LIB}")"
+    # Record the exact post-sign digest tied to the verified producer pin before
+    # tauri bundle seals the .app CodeResources over both files.
+    python3 -c '
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+doc = {
+    "schema_version": 1,
+    "library_name": "libpw_cpython_wasi.dylib",
+    "producer_sha256": sys.argv[2],
+    "producer_size_bytes": int(sys.argv[3]),
+    "signed_sha256": sys.argv[4],
+    "signed_size_bytes": int(sys.argv[5]),
+}
+out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+' "${PORTABLE_PYTHON_ROOT}/engine/signed-engine-binding.json" \
+      "${PRODUCER_SHA256}" "${PRODUCER_BYTES}" "${SIGNED_SHA256}" "${SIGNED_BYTES}"
+    echo "den:bundle — signed ${PORTABLE_PYTHON_SIGNED} portable-python Mach-O binaries and recorded signed-engine-binding.json" >&2
   fi
   # Fail closed before Tauri notarization if any Mach-O under engine-root is
   # unsigned, ad-hoc signed, or missing a secure timestamp on a release build.
