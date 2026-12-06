@@ -93,12 +93,15 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 	}
 
 	if !created {
-		if err := tightenStoreFileModes(dbPath, true); err != nil {
-			return nil, ClassifyStoreFailure(err)
-		}
 		if err := upgradeExisting(ctx, dbPath, hooks, false); err != nil {
 			return nil, ClassifyStoreFailure(err)
 		}
+	}
+
+	// Prepare and tighten store files ONLY before any SQLite connection is open
+	// in this process, so fd open/close never drops POSIX fcntl advisory locks.
+	if err := preparePrivateStoreFiles(dbPath); err != nil {
+		return nil, ClassifyStoreFailure(err)
 	}
 
 	writer, err := openWriter(ctx, dbPath, opts)
@@ -143,13 +146,10 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 		return nil, ClassifyStoreFailure(fmt.Errorf("repair historical notice search: %w", err))
 	}
 
-	if created {
-		if err := tightenStoreFileModes(dbPath, true); err != nil {
-			_ = writer.Close()
-			return nil, ClassifyStoreFailure(err)
-		}
-	} else {
-		_ = tightenStoreFileModes(dbPath, false)
+	// Metadata-only (os.Lstat) check while writer is live; opens zero fds.
+	if err := verifyPrivateStoreFiles(dbPath); err != nil {
+		_ = writer.Close()
+		return nil, ClassifyStoreFailure(err)
 	}
 
 	reader, err := OpenReadOnly(ctx, dbPath)
@@ -232,9 +232,6 @@ func ClassifyStoreFailure(err error) error {
 
 // Immediate transactions acquire the write lock before reads.
 func openWriter(ctx context.Context, dbPath string, opts StoreOptions) (*sql.DB, error) {
-	if err := preparePrivateStoreFiles(dbPath); err != nil {
-		return nil, err
-	}
 	query := writerDSNQuery
 	if opts.FastTestSync {
 		query = "_txlock=immediate&_pragma=secure_delete(on)&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=synchronous(normal)&_pragma=temp_store(memory)&_pragma=cache_size(-2000)"

@@ -94,3 +94,43 @@ func tightenOpenedOwnedRegularFile(f *os.File, label string) error {
 	}
 	return nil
 }
+
+// verifyPrivateStoreFiles performs a metadata-only (os.Lstat) invariant check
+// while SQLite connections are live, opening and closing zero file descriptors
+// so POSIX fcntl advisory locks held by the process are never released.
+func verifyPrivateStoreFiles(dbPath string) error {
+	if err := verifyPrivateStorePath(dbPath, false); err != nil {
+		return err
+	}
+	for _, suffix := range storeSidecarSuffixes {
+		if err := verifyPrivateStorePath(dbPath+suffix, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyPrivateStorePath(path string, allowMissing bool) error {
+	label := filepath.Base(path)
+	info, err := os.Lstat(path) // #nosec G703 -- local SQLite store/sidecar path
+	if err != nil {
+		if allowMissing && os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("lstat store file %s: %w", label, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("refuse non-regular store file %s: %w", label, fs.ErrPermission)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(stat.Uid) != os.Geteuid() {
+		return fmt.Errorf("refuse unowned store file %s: %w", label, fs.ErrPermission)
+	}
+	if stat.Nlink != 1 {
+		return fmt.Errorf("refuse multiply linked store file %s: %w", label, fs.ErrPermission)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("store file %s has permissive mode %04o: %w", label, info.Mode().Perm(), fs.ErrPermission)
+	}
+	return nil
+}
