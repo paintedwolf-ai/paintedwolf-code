@@ -4,19 +4,28 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/search"
 )
 
-// ledgerHandleHits resolves exact handle: queries against evidence_records when
-// the observation was delivered outside a transcript tool-result row (for
-// example a watch_match receipt from a request block or wake turn) and carries
-// a preserved body blob.
+// ledgerHandleHits resolves exact handle: queries against evidence_records for
+// evidence kinds that the catalog declares no tool produces (so they have no
+// transcript tool-result row) and that carry a preserved body blob.
 func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp search.SearchInterpretation, limit int) ([]search.Hit, error) {
 	if len(interp.FTSTerms) > 0 || len(interp.Filters) == 0 {
 		return nil, nil
 	}
+	allowedKinds := evidence.ActiveBinding().NonToolKinds()
+	if len(allowedKinds) == 0 {
+		return nil, nil
+	}
+	allowedSet := make(map[string]struct{}, len(allowedKinds))
+	for _, k := range allowedKinds {
+		allowedSet[k] = struct{}{}
+	}
+
 	var handles []string
-	var kinds []string
+	var requestedKinds []string
 	for _, f := range interp.Filters {
 		if f.Negated {
 			return nil, nil
@@ -28,7 +37,7 @@ func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp sear
 			}
 		case "kind":
 			if v := strings.TrimSpace(f.Value); v != "" {
-				kinds = append(kinds, v)
+				requestedKinds = append(requestedKinds, v)
 			}
 		default:
 			return nil, nil
@@ -38,32 +47,32 @@ func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp sear
 		return nil, nil
 	}
 
+	kinds := allowedKinds
+	if len(requestedKinds) > 0 {
+		kinds = kinds[:0:0]
+		for _, k := range requestedKinds {
+			if _, ok := allowedSet[k]; ok {
+				kinds = append(kinds, k)
+			}
+		}
+		if len(kinds) == 0 {
+			return nil, nil
+		}
+	}
+
 	where := []string{"COALESCE(er.content_blob_sha256, '') != ''"}
 	var args []any
 	where = append(where, "er.handle IN ("+sqlPlaceholders(len(handles))+")")
 	for _, h := range handles {
 		args = append(args, h)
 	}
-	if len(kinds) > 0 {
-		where = append(where, "er.kind IN ("+sqlPlaceholders(len(kinds))+")")
-		for _, k := range kinds {
-			args = append(args, k)
-		}
+	where = append(where, "er.kind IN ("+sqlPlaceholders(len(kinds))+")")
+	for _, k := range kinds {
+		args = append(args, k)
 	}
-	if project := strings.TrimSpace(scope.ProjectID); project != "" {
-		where = append(where, "er.project_id = ?")
-		args = append(args, project)
-	}
-	if len(scope.Sessions) > 0 {
-		where = append(where, "er.session_id IN ("+sqlPlaceholders(len(scope.Sessions))+")")
-		for _, id := range scope.Sessions {
-			args = append(args, id)
-		}
-	}
-	if root := strings.TrimSpace(scope.RootSession); root != "" {
-		where = append(where, "(sess.id = ? OR sess.parent_session_id = ?)")
-		args = append(args, root, root)
-	}
+	scopeWhere, scopeArgs := scope.ScopeSQL("er.project_id", "er.session_id", "sess.root_session_id")
+	where = append(where, scopeWhere...)
+	args = append(args, scopeArgs...)
 	args = append(args, limit)
 
 	query := `SELECT er.session_id, er.handle, er.kind, COALESCE(er.path, ''), COALESCE(er.url, '')

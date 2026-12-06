@@ -93,7 +93,7 @@ func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, session
 	if strings.TrimSpace(text) == "" {
 		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}
 	}
-	ev, legsCite, err := guidance.MidTurnEvidence(ctx, l.Closeout.Deps.EvidenceLedger, sessionID, history)
+	ev, _, err := guidance.MidTurnEvidence(ctx, l.Closeout.Deps.EvidenceLedger, sessionID, history)
 	if err != nil {
 		slog.WarnContext(ctx, "mid-turn note evidence unavailable; text stays unpublished", "session_id", sessionID, "error", err)
 		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnWithhold, Code: guidance.MidTurnNoteEvidenceUnreadable}
@@ -104,7 +104,7 @@ func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, session
 		SurfaceID:         surfaceID,
 		Evidence:          ev,
 		Presentable:       guidance.SessionPresentableArtifactIDs(history),
-		CitationsRequired: (legsCite || guidance.IntentWindowHasCitableObservations(history)) && guidance.CloseoutLedgerHasCitableEvidence(ev),
+		CitationsRequired: guidance.IntentWindowHasObservations(history, ev) && guidance.CloseoutLedgerHasCitableEvidence(ev),
 		RecentHandles:     guidance.IntentWindowHandles(history, midTurnHandleSample),
 	})
 }

@@ -2,6 +2,7 @@ package watch_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math/rand"
@@ -87,11 +88,22 @@ func verifyLedgerWatchMatch(t *testing.T, repos *store.Repositories, sessionID, 
 	}
 }
 
+// expectedWatchBlock builds the full Watch observations block from the test's
+// own values so tests compare whole rendered text rather than searching substrings.
+func expectedWatchBlock(deliveryID string, matches []watch.RecordedMatch) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Watch observations (receipt %s):", deliveryID)
+	for _, m := range matches {
+		fmt.Fprintf(&b, "\n- [%s] %s [%s/%s]: %s", m.ReceiptHandle, m.Handle, m.SourceKind, m.Outcome, string(m.Evidence))
+	}
+	return b.String()
+}
+
 // TestWatchMatchReceiptInvariantI6 proves I6 across every delivery destination
 // and every watch source kind from the watch package's own enumerations.
 func TestWatchMatchReceiptInvariantI6(t *testing.T) {
-	destinations := watch.ModelDeliveryDestinations()
-	sourceKinds := watch.AllConditionKinds()
+	destinations := watch.ModelDeliveryDestinationsForTest()
+	sourceKinds := watch.AllConditionKindsForTest()
 	if len(destinations) == 0 || len(sourceKinds) == 0 {
 		t.Fatalf("expected non-empty watch enumerations: destinations=%v kinds=%v", destinations, sourceKinds)
 	}
@@ -138,9 +150,9 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 					}
 					m := batch.Matches[0]
 					block := watch.FormatCollectedBatch(batch)
-					wantLine := fmt.Sprintf("- [%s] %s", m.ReceiptHandle, watch.FormatDeliveredMatch(m))
-					if m.ReceiptHandle == "" || !strings.Contains(block, wantLine) {
-						t.Fatalf("request block missing tagged line %q:\n%s", wantLine, block)
+					wantBlock := expectedWatchBlock(batch.DeliveryID, batch.Matches)
+					if m.ReceiptHandle == "" || block != wantBlock {
+						t.Fatalf("request block mismatch:\n got:\n%s\nwant:\n%s", block, wantBlock)
 					}
 					verifyLedgerWatchMatch(t, repos, sessID, m.ReceiptHandle, m)
 
@@ -270,19 +282,20 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 					if len(handles) != 1 {
 						t.Fatalf("expected 1 committed wake handle, got %v", handles)
 					}
-					wantPrefix := fmt.Sprintf("- [%s] %s [%s/matched]:", handles[0], reg.Handle, sourceKind)
-					if !strings.Contains(dispatchedText, wantPrefix) {
-						t.Fatalf("ambient wake text missing %q:\n%s", wantPrefix, dispatchedText)
-					}
+					var deliveryID string
+					err = ws.Database().QueryRowContext(t.Context(),
+						`SELECT delivery_id FROM watch_deliveries WHERE session_id = ? AND destination_kind = 'ambient_wake' AND state = 'committed'`,
+						sessID).Scan(&deliveryID)
+					testutil.FailErr(t, "load wake delivery id", err)
 					ledger, err := repos.Evidence.LoadLedger(t.Context(), sessID)
 					testutil.FailErr(t, "load wake ledger", err)
 					rec, exists := ledger.Handles[handles[0]]
 					if !exists {
 						t.Fatalf("wake handle %q missing from ledger", handles[0])
 					}
-					wantLine := fmt.Sprintf("- [%s] %s", handles[0], strings.Join(rec.Body, "\n"))
-					if !strings.Contains(dispatchedText, wantLine) {
-						t.Fatalf("dispatched wake text did not match ledger body:\nwant line: %s\ngot:\n%s", wantLine, dispatchedText)
+					wantBlock := fmt.Sprintf("Watch observations (receipt %s):\n- [%s] %s", deliveryID, handles[0], strings.Join(rec.Body, "\n"))
+					if dispatchedText != wantBlock {
+						t.Fatalf("dispatched wake text mismatch:\n got:\n%s\nwant:\n%s", dispatchedText, wantBlock)
 					}
 				}
 			})
@@ -351,9 +364,9 @@ func TestWatchMatchReceiptInvariantI7(t *testing.T) {
 							t.Fatalf("seed %d step %d: match %s changed handle %q -> %q", seed, step, m.MatchID, prev, m.ReceiptHandle)
 						}
 						seenHandleByMatch[m.MatchID] = m.ReceiptHandle
-						if !strings.Contains(block, "["+m.ReceiptHandle+"]") {
-							t.Fatalf("seed %d step %d: block missing [%s]", seed, step, m.ReceiptHandle)
-						}
+					}
+					if wantBlock := expectedWatchBlock(batch.DeliveryID, batch.Matches); block != wantBlock {
+						t.Fatalf("seed %d step %d: block mismatch:\n got:\n%s\nwant:\n%s", seed, step, block, wantBlock)
 					}
 				}
 			case 1: // replay same request key
@@ -485,7 +498,40 @@ func TestWatchMatchReceiptRecallAfterBlockLeavesPrompt(t *testing.T) {
 		t.Fatalf("recall hit mismatch: handle=%q body=%v, want handle=%q body=%v",
 			res.Hits[0].Handle, res.Hits[0].Body, delivered.ReceiptHandle, wantBody)
 	}
-	_ = repos
+
+	// Out-of-scope session in the same project cannot recall another session's watch_match.
+	otherSessID := "sess-recall-other"
+	testdbseed.InsertSession(t, ws.Database(), otherSessID, testdbseed.DefaultProjectID)
+	otherRes, err := svc.Answer(t.Context(), recall.Request{
+		Query: "handle:" + delivered.ReceiptHandle,
+		Caller: recall.Caller{
+			SessionID: otherSessID,
+			ProjectID: testdbseed.DefaultProjectID,
+		},
+		Widen: recall.WidenDefault,
+	})
+	testutil.FailErr(t, "recall out-of-scope watch_match handle", err)
+	if otherRes.Resolution == recall.ResolutionMatched || len(otherRes.Hits) != 0 {
+		t.Fatalf("out-of-scope session recalled %s: resolution=%s hits=%+v", delivered.ReceiptHandle, otherRes.Resolution, otherRes.Hits)
+	}
+
+	// Tool-produced evidence kinds are not served through the non-tool ledger fallback.
+	testutil.FailErr(t, "seed unindexed tool record", repos.Evidence.UpsertEvidenceRecord(t.Context(), sessID, evidence.Record{
+		Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Fidelity: evidence.FidelityStructured,
+		Path: "a.go", Body: []string{"package main"},
+	}))
+	toolRes, err := svc.Answer(t.Context(), recall.Request{
+		Query: "handle:read#1",
+		Caller: recall.Caller{
+			SessionID: sessID,
+			ProjectID: testdbseed.DefaultProjectID,
+		},
+		Widen: recall.WidenDefault,
+	})
+	testutil.FailErr(t, "recall unindexed tool handle", err)
+	if toolRes.Resolution == recall.ResolutionMatched || len(toolRes.Hits) != 0 {
+		t.Fatalf("non-tool fallback unexpectedly served tool-produced read#1: %+v", toolRes)
+	}
 }
 
 // TestWatchMatchReceiptMintsInWorkerChildSession verifies that a worker's watch
@@ -691,77 +737,54 @@ func TestWatchMatchReceiptInvariantI8AndTracedCloseout(t *testing.T) {
 	}
 }
 
-// TestWatchMatchReceiptRenderExamples exercises and logs one rendered request block
-// and one rendered immediate wait result with [watch_match#...] tags.
-func TestWatchMatchReceiptRenderExamples(t *testing.T) {
-	ws, _, _, _ := newReceiptTestEnv(t)
-	sessID := "sess-renders"
+// TestWatchMatchReceiptMintEmptyHandleAndDamagedCommittedRows proves that an
+// empty handle from the mint callback fails the claim transaction, and that
+// CommittedWatchMatchHandles returns an error on damaged committed_at or payload_json.
+func TestWatchMatchReceiptMintEmptyHandleAndDamagedCommittedRows(t *testing.T) {
+	ws, _, clock, _ := newReceiptTestEnv(t)
+	sessID := "sess-errors"
 	testdbseed.InsertSession(t, ws.Database(), sessID, testdbseed.DefaultProjectID)
 	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
 
-	reg1, err := ws.Register(t.Context(), watch.RegisterRequest{
-		Owner:      owner,
-		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"srv-old"}}},
+	// 1. Empty handle from mint must fail ReserveCollectBatch.
+	ws.SetMatchReceiptMint(func(context.Context, *sql.Tx, string, string, string) (string, error) {
+		return "", nil
 	})
-	testutil.FailErr(t, "register watch 1", err)
-	_, _, err = ws.RecordMatch(t.Context(), reg1.WatchID, watch.MatchInput{
-		SourceKind:   "process_done",
-		OccurrenceID: "process_done:srv-old",
-		Outcome:      "failed",
-		Evidence:     map[string]any{"excerpt": "termination=stopped_by_agent exit_code=130"},
-	}, nil)
-	testutil.FailErr(t, "record match 1", err)
-	batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, "req-render-1")
-	testutil.FailErr(t, "reserve render batch", err)
-	if !ok {
-		t.Fatal("render batch not reserved")
-	}
-	reqBlock := watch.FormatCollectedBatch(batch)
-	if !strings.Contains(reqBlock, "- [watch_match#1] watch-1 [process_done/failed]:") {
-		t.Fatalf("unexpected rendered request block:\n%s", reqBlock)
-	}
-
-	reg2, err := ws.Register(t.Context(), watch.RegisterRequest{
+	reg, err := ws.Register(t.Context(), watch.RegisterRequest{
 		Owner:      owner,
-		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "server.go"}},
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "err.go"}},
 	})
-	testutil.FailErr(t, "register watch 2", err)
-	_, _, err = ws.RecordMatch(t.Context(), reg2.WatchID, watch.MatchInput{
+	testutil.FailErr(t, "register watch", err)
+	_, _, err = ws.RecordMatch(t.Context(), reg.WatchID, watch.MatchInput{
 		SourceKind:   "file_change",
-		OccurrenceID: "file_change:server.go:1",
+		OccurrenceID: "occ-empty-handle",
 		Outcome:      "changed",
-		Evidence:     map[string]any{"root": "repo", "path": "server.go"},
+		Evidence:     map[string]any{"path": "err.go"},
 	}, nil)
-	testutil.FailErr(t, "record match 2", err)
-
-	loop := loopwake.NewLoopEngine()
-	t.Cleanup(func() { loop.ForgetSession(context.Background(), sessID) })
-	toolReg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(toolReg, loop.Subscriptions, loopwake.WaitToolDeps{
-		Store:   &awaitstore.Store{DB: ws.Database()},
-		Watches: ws,
-		ProfileConditions: map[string]map[string]bool{
-			"implement": {"watch_match": true},
-		},
-		RuntimeContext: t.Context(),
-		WorkerKnown:    func(context.Context, string, string) bool { return true },
-	}))
-	invoker, _ := toolReg.Definition("wait")
-	outCap := &tools.ToolInvocationOut{}
-	waitResult, err := invoker.Handler(t.Context(), map[string]any{
-		"conditions": []any{map[string]any{"kind": "watch_match", "handles": []any{reg2.Handle}}},
-	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			SessionID: sessID, ProjectID: testdbseed.DefaultProjectID,
-			ToolCallID: "call-wait-render", Agent: "implement",
-		},
-		Effects: tools.InvocationEffects{Out: outCap},
-	})
-	testutil.FailErr(t, "invoke wait render", err)
-	if !strings.HasPrefix(waitResult, "[watch_match#2]\n") {
-		t.Fatalf("unexpected rendered wait result:\n%s", waitResult)
+	testutil.FailErr(t, "record match", err)
+	if _, _, err := watch.ReserveCollectBatch(t.Context(), ws, owner, "req-empty-handle"); err == nil {
+		t.Fatal("expected error when mint returns empty handle, got nil")
 	}
 
-	t.Logf("RENDERED_REQUEST_BLOCK:\n%s", reqBlock)
-	t.Logf("RENDERED_WAIT_RESULT:\n%s", waitResult)
+	// 2. Damaged committed_at in watch_deliveries must return an error.
+	_, err = ws.Database().ExecContext(t.Context(), `INSERT INTO watch_deliveries
+		(delivery_id, session_id, destination_kind, destination_id, match_ids_json, watch_ids_json, payload_json, state, created_at, committed_at)
+		VALUES ('del-bad-ts', ?, 'request', 'req-bad-ts', '[]', '[]', '{"matches":[]}', 'committed', '2026-12-06T17:00:00Z', 'not-a-timestamp')`,
+		sessID)
+	testutil.FailErr(t, "insert bad timestamp delivery", err)
+	if _, err := ws.CommittedWatchMatchHandles(t.Context(), sessID, clock.Now()); err == nil {
+		t.Fatal("expected error on unparseable committed_at, got nil")
+	}
+	_, err = ws.Database().ExecContext(t.Context(), `DELETE FROM watch_deliveries WHERE delivery_id = 'del-bad-ts'`)
+	testutil.FailErr(t, "cleanup bad timestamp delivery", err)
+
+	// 3. Malformed payload_json structure (matches is not an array) must return an error.
+	_, err = ws.Database().ExecContext(t.Context(), `INSERT INTO watch_deliveries
+		(delivery_id, session_id, destination_kind, destination_id, match_ids_json, watch_ids_json, payload_json, state, created_at, committed_at)
+		VALUES ('del-bad-payload', ?, 'request', 'req-bad-payload', '[]', '[]', '{"matches":"corrupt"}', 'committed', '2026-12-06T17:00:00Z', '2026-12-06T17:00:00Z')`,
+		sessID)
+	testutil.FailErr(t, "insert bad payload delivery", err)
+	if _, err := ws.CommittedWatchMatchHandles(t.Context(), sessID, time.Time{}); err == nil {
+		t.Fatal("expected error on damaged payload_json, got nil")
+	}
 }
