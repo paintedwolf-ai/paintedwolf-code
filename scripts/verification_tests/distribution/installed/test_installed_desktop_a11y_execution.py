@@ -172,10 +172,10 @@ class InstalledDesktopA11yTests(unittest.TestCase):
         self.assertIsNone(a11y.parse_pt_size(None))
 
     def test_session_command_env_overrides_inherited_runner_home(self):
-        captured: dict[str, str] = {}
+        captured_envs: list[dict[str, str]] = []
 
         def fake_run(argv, **kwargs):
-            captured.update(kwargs.get("env") or {})
+            captured_envs.append(dict(kwargs.get("env") or {}))
             return subprocess.CompletedProcess(argv, 0, "1.5\n", "")
 
         fake_pw = SimpleNamespace(pw_dir="/home/paintedwolf-test")
@@ -183,12 +183,37 @@ class InstalledDesktopA11yTests(unittest.TestCase):
         with patch.dict("os.environ", {"HOME": "/home/runner", "XDG_CONFIG_HOME": "/home/runner/.config"}), \
              patch.object(a11y, "session_environment", return_value={"HOME": "/home/runner", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
              patch.object(a11y.pwd, "getpwuid", return_value=fake_pw) as pw_mock, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/dconf"), \
              patch.object(a11y.subprocess, "run", side_effect=fake_run):
+            a11y._gsettings_get(session, "org.gnome.desktop.interface", "text-scaling-factor")
+            a11y._portal_read(session, "org.gnome.desktop.interface", "text-scaling-factor")
             a11y._gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.5")
+            a11y._dconf_write(session, "/org/gnome/desktop/interface/text-scaling-factor", "1.5")
 
-        pw_mock.assert_called_once_with(1002)
-        self.assertEqual(captured["HOME"], "/home/paintedwolf-test")
-        self.assertEqual(captured["XDG_CONFIG_HOME"], "/home/paintedwolf-test/.config")
+        self.assertEqual(pw_mock.call_count, 4)
+        for call in pw_mock.call_args_list:
+            self.assertEqual(call.args, (1002,))
+        self.assertEqual(len(captured_envs), 4)
+        for env in captured_envs:
+            self.assertEqual(env["HOME"], "/home/paintedwolf-test")
+            self.assertEqual(env["XDG_CONFIG_HOME"], "/home/paintedwolf-test/.config")
+
+        # Unresolvable passwd entry must fail closed and never silently inherit runner HOME.
+        with patch.dict("os.environ", {"HOME": "/home/runner"}), \
+             patch.object(a11y, "session_environment", return_value={"HOME": "/home/runner"}), \
+             patch.object(a11y.pwd, "getpwuid", side_effect=KeyError(99999)), \
+             patch.object(a11y.subprocess, "run") as run_mock:
+            with self.assertRaises(a11y.CaseUnavailable):
+                a11y._gsettings_get({"User": "99999"}, "org.gnome.desktop.interface", "text-scaling-factor")
+            run_mock.assert_not_called()
+
+        # Invalid/non-numeric session User must fail closed and never fall back to os.getuid() / runner HOME.
+        with patch.dict("os.environ", {"HOME": "/home/runner"}), \
+             patch.object(a11y, "session_environment", return_value={"HOME": "/home/runner"}), \
+             patch.object(a11y.subprocess, "run") as run_mock:
+            with self.assertRaises(a11y.CaseUnavailable):
+                a11y._gsettings_set({"User": "invalid-uid"}, "org.gnome.desktop.interface", "text-scaling-factor", "1.0")
+            run_mock.assert_not_called()
 
     def test_atspi_text_attributes_passes_and_fails_closed(self):
         rich_attrs = ["family-name:Inter", "size:8pt", "fg-color:28,27,26", "weight:500"]

@@ -123,16 +123,26 @@ def _collect_surface_metrics(ui: DesktopUI, *, max_text: int = 16, max_controls:
 
 
 def _account_home(session: dict) -> Path:
-    """Resolve the session user's passwd home, ignoring any inherited runner HOME."""
+    """Resolve the session user's passwd home, failing closed rather than inheriting runner HOME."""
     uid_raw = session.get("User")
-    try:
-        uid = int(uid_raw) if uid_raw is not None and str(uid_raw).isdigit() else os.getuid()
-    except (TypeError, ValueError):
+    if uid_raw is None:
         uid = os.getuid()
+    elif isinstance(uid_raw, bool):
+        raise CaseUnavailable(f"graphical-session-account-unresolvable:{uid_raw}")
+    elif isinstance(uid_raw, int) and uid_raw >= 0:
+        uid = uid_raw
+    elif isinstance(uid_raw, str) and uid_raw.isdigit():
+        uid = int(uid_raw)
+    else:
+        raise CaseUnavailable(f"graphical-session-account-unresolvable:{uid_raw}")
     try:
-        return Path(pwd.getpwuid(uid).pw_dir)
-    except KeyError:
-        return Path.home()
+        pw_dir = pwd.getpwuid(uid).pw_dir
+    except KeyError as exc:
+        raise CaseUnavailable(f"graphical-session-account-unresolvable:{uid}") from exc
+    home = Path(pw_dir)
+    if not pw_dir or not home.is_absolute():
+        raise CaseUnavailable(f"graphical-session-account-unresolvable:{uid}")
+    return home
 
 
 def _session_command_env(session: dict) -> dict[str, str]:
