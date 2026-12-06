@@ -121,10 +121,21 @@ func SyncTaskCheckpointToWorkspace(task *api.WorkerTask, roots []projectroot.Roo
 	if err != nil || !hasCP {
 		return err
 	}
-	if strings.TrimSpace(task.WorkspaceRoot) == "" {
+	workspaceRoot := strings.TrimSpace(task.WorkspaceRoot)
+	if workspaceRoot == "" {
 		return nil
 	}
-	if err := os.MkdirAll(task.WorkspaceRoot, 0o755); err != nil { //nolint:gosec // A worker tree's directories take the ordinary mode its source has.
+	unlock := lockWorkspaceMark(workspaceRoot)
+	defer unlock()
+	storeDir := store.RootDir()
+	if err := validateCheckpointBranchRoots(task, roots, manifest); err != nil {
+		return err
+	}
+	if workspaceAtCheckpointLocked(workspaceRoot, storeDir, manifest.CheckpointID, len(roots) > 1) {
+		return nil
+	}
+	clearWorkspaceCheckpointMarkLocked(storeDir, workspaceRoot)
+	if err := os.MkdirAll(workspaceRoot, 0o755); err != nil { //nolint:gosec // A worker tree's directories take the ordinary mode its source has.
 		return err
 	}
 	replaced := checkpointNonDirectoryEntries(manifest)
@@ -139,10 +150,11 @@ func SyncTaskCheckpointToWorkspace(task *api.WorkerTask, roots []projectroot.Roo
 		if err := os.MkdirAll(targetDir, 0o755); err != nil { //nolint:gosec // A worker tree's directories take the ordinary mode its source has.
 			return err
 		}
-		if err := applyManifestEntryToRoot(store, targetDir, entry); err != nil {
+		if err := applyManifestEntry(store, targetDir, entry); err != nil {
 			return err
 		}
 	}
+	_ = markWorkspaceAtCheckpointLocked(workspaceRoot, storeDir, manifest, roots)
 	return nil
 }
 
