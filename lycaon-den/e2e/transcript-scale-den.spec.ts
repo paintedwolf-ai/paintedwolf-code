@@ -18,6 +18,11 @@ import {
   webE2e,
 } from "./helpers.ts";
 import { settleFrames, settleTranscriptLayout } from "./fixtures/settle.ts";
+import {
+  forwardScrollReversal,
+  type TranscriptScrollSample,
+  type TranscriptScrollState,
+} from "./fixtures/transcript-scroll-invariants.ts";
 
 const SESSION_LEN = 500;
 const MAX_MOUNTED_TRANSCRIPT_ROWS = 80;
@@ -156,18 +161,6 @@ async function transcriptRowFlowStatus(page: Page): Promise<string> {
   });
 }
 
-type TranscriptScrollState = {
-  index: number | null;
-  scrollTop: number;
-  maxTop: number;
-};
-
-type TranscriptScrollSample = TranscriptScrollState & {
-  viewportHeight: number;
-  firstVisibleKey: string | null;
-  firstVisibleTop: number | null;
-};
-
 async function transcriptScrollSample(page: Page): Promise<TranscriptScrollSample> {
   return page.evaluate(() => {
     const viewport = document.querySelector<HTMLElement>(
@@ -262,27 +255,6 @@ async function stopTranscriptScrollTrace(
     delete traceWindow.__transcriptScrollTrace;
     return samples;
   });
-}
-
-function forwardScrollReversal(
-  samples: readonly TranscriptScrollSample[],
-): string | null {
-  for (let index = 1; index < samples.length; index += 1) {
-    const previous = samples[index - 1]!;
-    const current = samples[index]!;
-    // This fixed corpus keeps row order stable, including time rows and tool spans.
-    const before = previous.index;
-    const after = current.index;
-    // Virtual range compensation can decrease scrollTop while the reading row stays still,
-    // and sub-pixel row remeasurement at the bottom boundary can jitter firstVisibleTop by ~1.3px for one frame.
-    const reversed = before !== null && after !== null
-      ? after < before || (after === before && current.firstVisibleTop !== null && previous.firstVisibleTop !== null && current.firstVisibleTop > previous.firstVisibleTop + 2)
-      : current.scrollTop + 1 < previous.scrollTop;
-    if (reversed) {
-      return `sample=${index} scroll=${previous.scrollTop}->${current.scrollTop} max=${previous.maxTop}->${current.maxTop} row=${before}:${previous.firstVisibleKey}@${previous.firstVisibleTop}->${after}:${current.firstVisibleKey}@${current.firstVisibleTop}`;
-    }
-  }
-  return null;
 }
 
 /** Wheels to each end, failing if the first visible message runs against the wheel. */
