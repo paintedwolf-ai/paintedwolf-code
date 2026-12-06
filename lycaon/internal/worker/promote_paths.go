@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -96,15 +97,38 @@ func allowedPromotePathSet(task *api.WorkerTask, roots []projectroot.RootRef, al
 		return nil, nil
 	}
 	promote := PromoteRootsForTask(task, roots)
-	allowedFiles, err := expandOverlayPromoteFiles(promote, allowedRoots)
-	if err != nil {
-		return nil, err
-	}
-	allowed := make(map[string]struct{}, len(allowedFiles))
-	for _, p := range allowedFiles {
-		allowed[p] = struct{}{}
+	allowed := make(map[string]struct{}, len(allowedRoots))
+	for _, raw := range allowedRoots {
+		rel := normalizeAllowedPromotePath(promote, raw)
+		if rel != "" {
+			allowed[rel] = struct{}{}
+		}
 	}
 	return allowed, nil
+}
+
+func normalizeAllowedPromotePath(promote PromoteRoots, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if len(promote.Roots) <= 1 {
+		rel := filepath.ToSlash(filepath.Clean(raw))
+		rel = projectroot.BaselineDisplayPath(promote.Roots, promote.singleRootID(), rel)
+		if rel == "" || rel == "." || sandbox.HasParentTraversal(rel) {
+			return ""
+		}
+		return rel
+	}
+	root, scopeRel, ok := projectroot.ParseBaselinePath(promote.Roots, raw)
+	if !ok || scopeRel == "" || scopeRel == "." {
+		return ""
+	}
+	cleanSub := filepath.ToSlash(filepath.Clean(scopeRel))
+	if cleanSub == "" || cleanSub == "." || sandbox.HasParentTraversal(cleanSub) {
+		return ""
+	}
+	return projectroot.BaselineDisplayPath(promote.Roots, root.ID, cleanSub)
 }
 
 // validatePromotePaths keeps requested paths present in the overlay change set.

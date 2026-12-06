@@ -55,7 +55,7 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 		return api.WorkerMergeResult{}, err
 	}
 	work.targets = targets
-	if len(applied) == 0 {
+	if len(applied) == 0 && len(plans.dropped) == 0 {
 		changed, err := session.InspectOverlayChanges(ctx, work.task, work.roots, work.checkpointID)
 		if err != nil {
 			return api.WorkerMergeResult{}, err
@@ -73,8 +73,10 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 type promotePlans struct {
 	all    []promoteMutation
 	direct []promoteMutation
-	// resolved are the paths a resolution decided, which the checkpoint leaves to it.
+	// resolved are the paths a resolution decided (applied or dropped), which the checkpoint leaves to it.
 	resolved []string
+	// dropped are the paths resolved with drop; they are never applied.
+	dropped []string
 }
 
 func (s *MergeService) preparePromoteOverlayPlans(
@@ -86,7 +88,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	callerResolutions := expandResolutionDropFolders(in.Resolutions, allowed)
+	callerResolutions := closeDroppedDirectories(work, expandResolutionDropFolders(in.Resolutions, allowed), allowed)
 	assessment, err := s.assessPromoteOverlay(ctx, work, callerResolutions)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
@@ -165,11 +167,12 @@ func (s *MergeService) buildValidatedPromotePlans(
 	if issue := validatePromoteSyntax(ctx, plans); issue != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, OverlayPromoteSyntaxUnhealthyCode, issue.rejectData(work.overlayID))
 	}
-	out := promotePlans{all: plans, direct: plans, resolved: validated}
+	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
+	out := promotePlans{all: plans, direct: plans, resolved: validated, dropped: droppedValidated}
 	if assessment.checkpointID != "" {
 		out.direct = resolutionPlans
 	}
-	return out, unionPromotePaths(assessment.CleanPaths, validated), api.WorkerMergeResult{}, nil
+	return out, unionPromotePaths(assessment.CleanPaths, appliedValidated), api.WorkerMergeResult{}, nil
 }
 
 func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promoteWork, in api.PromoteOverlayInput, plans promotePlans, applied []string) (api.WorkerMergeResult, error) {
@@ -213,7 +216,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
 	out := api.WorkerMergeResult{JobID: work.overlayID, Mode: "merge", AgentType: work.task.AgentType, Paths: work.paths, Rebased: rebased}
-	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
+	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
@@ -288,29 +291,6 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		sessionID: sessionID, overlayID: overlayID,
 		task: task, roots: roots, checkpointID: checkpointID, review: review, paths: s.jobPromotePaths(ctx, task, checkpointID), lease: lease,
 	}, nil
-}
-
-// expandResolutionDropFolders expands folder drops into candidate file drops.
-func expandResolutionDropFolders(resolutions []api.WorkerPromoteResolution, allowed map[string]struct{}) []api.WorkerPromoteResolution {
-	var out []api.WorkerPromoteResolution
-	for _, res := range resolutions {
-		p := strings.TrimSpace(res.Path)
-		if res.Action != api.WorkerPromoteResolutionActionDrop || p == "" {
-			out = append(out, res)
-			continue
-		}
-		if _, isFile := allowed[p]; isFile {
-			out = append(out, res)
-			continue
-		}
-		prefix := strings.TrimSuffix(p, "/") + "/"
-		for f := range allowed {
-			if strings.HasPrefix(f, prefix) {
-				out = append(out, api.WorkerPromoteResolution{Path: f, Action: api.WorkerPromoteResolutionActionDrop})
-			}
-		}
-	}
-	return out
 }
 
 // finalizeEmptyPromote closes an overlay with no changes.

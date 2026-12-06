@@ -146,7 +146,7 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 		"job_id":            jobID,
 		"conflict_count":    len(assessment.Conflicts),
 		"paths":             conflictPaths,
-		"path_status":       buildPathStatus(assessment, nil),
+		"path_status":       buildPathStatus(assessment, nil, nil),
 		"ready_resolutions": promoteRecoveryChoices(assessment),
 	}
 	if overlap := overlayHandles(ctx, s.Names, allOverlapJobIDs(assessment)); len(overlap) > 0 {
@@ -172,6 +172,7 @@ type promoteFinishInput struct {
 	jobID         string
 	out           *api.WorkerMergeResult
 	resolved      []string
+	dropped       []string
 	landed        []string
 	detail        string
 	claim         *mergeApplyClaim
@@ -185,9 +186,9 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 	if err != nil {
 		return err
 	}
-	remaining := remainingPromoteWork(fullAssessment, in.resolved)
+	remaining := remainingPromoteWork(fullAssessment, unionPromotePaths(in.resolved, in.dropped))
 	in.out.Applied = append([]string(nil), in.resolved...)
-	fillMergeResult(in.out, remaining, promoteOutputOpts{Detail: in.detail})
+	fillMergeResult(in.out, remaining, promoteOutputOpts{Detail: in.detail, Dropped: in.dropped})
 	if mergeComplete(remaining) {
 		return s.commitCompletedPromotion(ctx, in)
 	}

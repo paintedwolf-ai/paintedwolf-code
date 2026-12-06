@@ -28209,11 +28209,12 @@ components:
       type: string
       description: |
         Per-path merge status within one overlay promote. Every declared path
-        ends in one of clean, applied, or conflict — no skipped category.
+        ends in one of clean, applied, conflict, or dropped.
       enum:
         - clean
         - conflict
         - applied
+        - dropped
     WorkerPromoteOrderKind:
       type: string
       description: |
