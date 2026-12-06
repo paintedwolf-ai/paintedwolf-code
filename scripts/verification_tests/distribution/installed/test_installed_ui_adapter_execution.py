@@ -661,8 +661,8 @@ class InstalledUiAdapterTests(unittest.TestCase):
             def click(self, name, **kwargs):
                 clicks.append((name, kwargs))
 
-            def fill(self, role, name, value):
-                fills.append((role, name, value))
+            def fill(self, role, name, value, **kwargs):
+                fills.append((role, name, value, kwargs))
                 return None
 
         app = MagicMock()
@@ -679,7 +679,142 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertEqual(clicks, [
             ('Add AI provider', {}),
             ('OpenAI-compatible', {'require_showing': False, 'dialog_name': 'Add an AI provider'}),
-            ('Add AI provider', {}),
+            ('Add AI provider', {'require_showing': False, 'dialog_name': 'Add an AI provider'}),
         ])
         self.assertEqual(len(fills), 2)
+        self.assertEqual(fills[0][3], {'require_showing': False, 'dialog_name': 'Add an AI provider'})
         self.assertEqual(fills[1][2], 'http://127.0.0.1:4444/v1')
+        self.assertEqual(fills[1][3], {'require_showing': False, 'dialog_name': 'Add an AI provider'})
+
+    def test_desktop_ui_fill_handles_webkitgtk_editable_fallbacks_and_scrolled_entries(self):
+        from linux_release.installed_cases import desktop_ui, security
+
+        class _StateSet:
+            def __init__(self, states):
+                self._states = set(states)
+            def contains(self, state):
+                return state in self._states
+
+        class _ScrolledEntry:
+            def __init__(self, role, name, states, *, editable=None, text=None, component=None, children=()):
+                self._role = role
+                self.name = name
+                self._states = _StateSet(states)
+                self._editable = editable
+                self._text = text
+                self._component = component
+                self._children = list(children)
+                self.childCount = len(self._children)
+            def __getitem__(self, idx):
+                return self._children[idx]
+            def getChildAtIndex(self, idx):
+                return self._children[idx]
+            def getRole(self):
+                return self._role
+            def getState(self):
+                return self._states
+            def queryEditableText(self):
+                if isinstance(self._editable, Exception):
+                    raise self._editable
+                return self._editable
+            def queryText(self):
+                return self._text
+            def queryComponent(self):
+                return self._component
+
+        api = SimpleNamespace(
+            STATE_DEFUNCT=1, STATE_SHOWING=2, STATE_VISIBLE=3, STATE_SENSITIVE=4, STATE_ENABLED=5,
+            ROLE_ENTRY=79, ROLE_DIALOG=16, DESKTOP_COORDS=0,
+        )
+        ui = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
+        ui.api = api
+        ui.app = SimpleNamespace(
+            process=SimpleNamespace(poll=lambda: None),
+            observations={'session': {'display': ':99'}},
+        )
+        identity = {'pid': 1234, 'start_time_ticks': 99}
+
+        # 1. Scrolled entry where setTextContents raises NotImplementedError -> deleteText + insertText succeeds.
+        ops = []
+        editable_ins = SimpleNamespace(
+            setTextContents=MagicMock(side_effect=NotImplementedError('no setTextContents')),
+            deleteText=lambda s, e: ops.append(('delete', s, e)) or True,
+            insertText=lambda pos, val, n: ops.append(('insert', pos, val, n)) or True,
+        )
+        entry_ins = _ScrolledEntry(
+            79, 'Endpoint URL', {3, 4, 5},  # STATE_VISIBLE only (scrolled)
+            editable=editable_ins, text=SimpleNamespace(characterCount=5),
+        )
+        dlg_ins = _ScrolledEntry(16, 'Add an AI provider', {2, 3, 4, 5}, children=[entry_ins])
+        win_ins = _ScrolledEntry(0, 'Main', {2, 3, 4, 5}, children=[dlg_ins])
+        with patch.object(ui, 'windows', return_value=[(identity, win_ins)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True):
+            ui.fill(79, 'Endpoint URL', 'http://127.0.0.1:8080/v1', require_showing=False, dialog_name='Add an AI provider')
+        self.assertEqual(ops, [('delete', 0, 5), ('insert', 0, 'http://127.0.0.1:8080/v1', 24)])
+
+        # 2. WebKitGTK ROLE_ENTRY where queryEditableText raises NotImplementedError -> grabFocus + xdotool succeeds.
+        cmds = []
+        comp_ok = SimpleNamespace(grabFocus=MagicMock(return_value=True))
+        entry_kb = _ScrolledEntry(79, 'Name (optional)', {3, 4, 5}, editable=NotImplementedError('no editable'), component=comp_ok)
+        dlg_kb = _ScrolledEntry(16, 'Add an AI provider', {2, 3, 4, 5}, children=[entry_kb])
+        win_kb = _ScrolledEntry(0, 'Main', {2, 3, 4, 5}, children=[dlg_kb])
+        with patch.object(ui, 'windows', return_value=[(identity, win_kb)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=lambda cmd, **kw: cmds.append(cmd) or SimpleNamespace(returncode=0)):
+            ui.fill(79, 'Name (optional)', 'My Provider', require_showing=False, dialog_name='Add an AI provider')
+        comp_ok.grabFocus.assert_called_once()
+        self.assertEqual(cmds, [
+            ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'ctrl+a'],
+            ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'BackSpace'],
+            ['/usr/bin/xdotool', 'type', '--clearmodifiers', '--delay', '5', '--', 'My Provider'],
+        ])
+
+        # 3. Coordinate click fallback when grabFocus() returns False + failure preserves observations.
+        comp_click = SimpleNamespace(
+            grabFocus=MagicMock(return_value=False),
+            getExtents=lambda coord: SimpleNamespace(x=100, y=200, width=80, height=20),
+        )
+        entry_click = _ScrolledEntry(79, 'Name (optional)', {3, 4, 5}, editable=NotImplementedError('no editable'), component=comp_click)
+        dlg_click = _ScrolledEntry(16, 'Add an AI provider', {2, 3, 4, 5}, children=[entry_click])
+        win_click = _ScrolledEntry(0, 'Main', {2, 3, 4, 5}, children=[dlg_click])
+        click_cmds = []
+        with patch.object(ui, 'windows', return_value=[(identity, win_click)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=lambda cmd, **kw: click_cmds.append(cmd) or SimpleNamespace(returncode=0)):
+            ui.fill(79, 'Name (optional)', 'Clicked', require_showing=False, dialog_name='Add an AI provider')
+        self.assertEqual(click_cmds[0], ['/usr/bin/xdotool', 'mousemove', '--sync', '140', '210', 'click', '1'])
+
+        with patch.object(ui, 'windows', return_value=[(identity, win_kb)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.shutil, 'which', return_value=None):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                ui.fill(79, 'Name (optional)', 'Fail', require_showing=False, dialog_name='Add an AI provider')
+        self.assertEqual(ctx.exception.observations['desktop_mutation']['fallback_error'], 'xdotool-unavailable')
+        self.assertEqual(ctx.exception.observations['desktop_mutation']['dialog_name'], 'Add an AI provider')
+
+        # 4. _fill_first and security.execute preserve diagnostic observations (never bare interaction-unavailable).
+        ui_miss = MagicMock()
+        ui_miss.api.ROLE_ENTRY = 79
+        inner_err = CaseUnavailable('normal-native-editable-action-unavailable')
+        inner_err.observations = {'desktop_mutation': {'phase': 'editable-interface', 'fallback_error': 'focus-failed'}}
+        ui_miss.fill.side_effect = inner_err
+        with self.assertRaises(CaseUnavailable) as fill_ctx:
+            ui_adapter._fill_first(ui_miss, ('Endpoint URL',), 'http://127.0.0.1:1/v1', require_showing=False, dialog_name='Add an AI provider')
+        self.assertEqual(fill_ctx.exception.observations['dialog_name'], 'Add an AI provider')
+        self.assertEqual(fill_ctx.exception.observations['entry_attempts'][0]['reason'], 'normal-native-editable-action-unavailable')
+
+        with patch.object(security, 'require_owned_guest'), \
+                patch.object(security, 'PROBES', {('browser', 'test-case'): Mock(side_effect=fill_ctx.exception)}), \
+                patch.object(security, 'retain', side_effect=lambda *args: args) as retained:
+            security.execute({}, 'browser', 'test-case', Path('/tmp'))
+        retained_obs = retained.call_args.args[5]
+        self.assertIn('installed UI entry unavailable', retained_obs['reason'])
+        self.assertEqual(retained_obs['entry_attempts'][0]['observations']['desktop_mutation']['fallback_error'], 'focus-failed')
