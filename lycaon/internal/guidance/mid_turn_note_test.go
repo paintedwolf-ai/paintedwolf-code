@@ -1,11 +1,14 @@
 package guidance_test
 
 import (
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,13 +41,163 @@ func TestProgressNotesKeepTheirReceiptHandle(t *testing.T) {
 	}
 }
 
-func TestPathlessNotePresentationKeepsGroundedHandlesInPlace(t *testing.T) {
+func TestPathlessNotePresentationRemovesHandlesAndKeepsFileLinks(t *testing.T) {
+	t.Parallel()
 	got := guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
 		Text:     "Results (reported by [command#4, task#1]) refer to [read#3:42].",
 		Evidence: midTurnLedger(), CitationsRequired: true,
 	})
-	if got.Content != "Results (reported by command#4, task#1) refer to [a.go:42](a.go#L42)." {
+	if got.Outcome != guidance.MidTurnPublish {
+		t.Fatalf("outcome = %v, want %v", got.Outcome, guidance.MidTurnPublish)
+	}
+	if got.Content != "Results (reported by) refer to [a.go:42](a.go#L42)." {
 		t.Fatalf("note = %q", got.Content)
+	}
+	if got.Grounding == nil {
+		t.Fatal("grounding = nil")
+	}
+	for _, handle := range []string{"command#4", "task#1", "read#3"} {
+		if !slices.ContainsFunc(got.Grounding.CitedEvidence, func(c api.CitationGroundingCitedEvidence) bool {
+			return c.Handle == handle
+		}) {
+			t.Errorf("cited evidence %+v missing %s", got.Grounding.CitedEvidence, handle)
+		}
+	}
+}
+
+func catalogPathlessKinds(t *testing.T) ([]string, map[string]string) {
+	t.Helper()
+	binding, err := evidence.LoadBinding()
+	testutil.FailErr(t, "load evidence binding", err)
+	shapes := binding.KindShapeMap()
+	var kinds []string
+	for kind, shape := range shapes {
+		if shape != evidence.ShapeFileRegion {
+			kinds = append(kinds, kind)
+		}
+	}
+	sort.Strings(kinds)
+	if len(kinds) == 0 {
+		t.Fatal("evidence-kinds.yaml declared no pathless kinds")
+	}
+	return kinds, shapes
+}
+
+func pathlessCatalogEvidence(kinds []string, shapes map[string]string) guidance.CloseoutEvidence {
+	records := make([]evidence.Record, 0, len(kinds)+3)
+	for _, kind := range kinds {
+		rec := evidence.Record{Handle: kind + "#1", Kind: kind, Shape: shapes[kind], Body: []string{"ok"}}
+		if shapes[kind] == evidence.ShapeURL {
+			rec.URL = "https://example.test/spec"
+		}
+		records = append(records, rec)
+	}
+	records = append(records,
+		evidence.Record{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 40, End: 50}}, Body: []string{"line"}},
+		evidence.Record{Handle: "list#2", Kind: "list", Shape: evidence.ShapeFileRegion, Survey: true, Path: "internal"},
+		evidence.Record{Handle: "task#2", Kind: "task", Shape: evidence.ShapeStructuredEvent, Body: []string{`{"job_id":"w2","status":"enqueued"}`}},
+	)
+	return guidance.CloseoutEvidence{Ledger: evidence.AssembleLedger(records)}
+}
+
+// I1: every pathless evidence kind in evidence-kinds.yaml is removed from note
+// prose while staying listed in grounding.
+func TestPathlessEvidenceKindsPresentAsPlainProse(t *testing.T) {
+	t.Parallel()
+	kinds, shapes := catalogPathlessKinds(t)
+	ev := pathlessCatalogEvidence(kinds, shapes)
+	pairs := [][2]string{
+		{"Tests ran", "Next check starts now."},
+		{"All API behavior verified", "Now a UI capture of the running app."},
+		{"Retrying the checkout through the UI", "Checking the first row."},
+	}
+	for _, kind := range kinds {
+		handle := kind + "#1"
+		for _, pair := range pairs {
+			before, after := pair[0], pair[1]
+			cases := []struct {
+				label string
+				text  string
+				want  string
+			}{
+				{"mid-sentence", before + " [" + handle + "] " + after, before + " " + after},
+				{"period and continuation", before + " [" + handle + "]. " + after, before + ". " + after},
+				{"trailing period", before + " [" + handle + "].", before + "."},
+				{"parentheses", before + " (from [" + handle + "]) " + after, before + " (from) " + after},
+				{"group with pathless", before + " [" + handle + ", task#2]. " + after, before + ". " + after},
+				{"group with file", before + " [" + handle + ", read#3:42]. " + after, before + " [a.go:42](a.go#L42). " + after},
+			}
+			for _, tc := range cases {
+				audit := guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
+					Text: tc.text, SurfaceID: "implement_routing", Evidence: ev, CitationsRequired: true,
+				})
+				if audit.Outcome != guidance.MidTurnPublish {
+					t.Fatalf("%s (%s): outcome = %v (code=%q), want %v", handle, tc.label, audit.Outcome, audit.Code, guidance.MidTurnPublish)
+				}
+				if audit.Content != tc.want {
+					t.Fatalf("%s (%s): content = %q, want %q", handle, tc.label, audit.Content, tc.want)
+				}
+				if audit.Grounding == nil || !slices.ContainsFunc(audit.Grounding.CitedEvidence, func(c api.CitationGroundingCitedEvidence) bool {
+					return c.Handle == handle
+				}) {
+					t.Fatalf("%s (%s): grounding %+v does not cite %s", handle, tc.label, audit.Grounding, handle)
+				}
+			}
+		}
+	}
+}
+
+// I2: for any draft and evidence, a mid-turn note publishes the exact same text
+// that PresentCloseoutMarkdown produces for a closeout.
+func TestMidTurnNoteMatchesCloseoutPresentation(t *testing.T) {
+	t.Parallel()
+	kinds, shapes := catalogPathlessKinds(t)
+	ev := pathlessCatalogEvidence(kinds, shapes)
+	presentable := []string{midTurnArtifact}
+	roots := evidence.CitationRoots{}
+
+	drafts := []string{
+		"The timeout is set in [read#3:42].",
+		"Results (reported by [command#1, task#2]) refer to [read#3:42].",
+		"Per [spec](https://example.test/spec) and [command#1].",
+		"Use `[command#1]` as syntax [read#3:42].",
+		"Fixed [command#1].\n[verify: targeted - checked]\n",
+		"Capture ready [page#1] [artifact:" + midTurnArtifact + "].",
+		"[task#1]",
+		"```\n[command#1]\n```\n\nFinished [command#1].",
+		"App and double-click starter written [command#1]. Now start the server and exercise it, then capture the UI.",
+		"The checkout flow works through the real UI — MIC-01 now shows \"OUT — Dana\" [page#1]. Let me reset the state to a clean slate and finish.",
+	}
+	for _, kind := range kinds {
+		h := kind + "#1"
+		drafts = append(drafts,
+			"Completed step ["+h+"].",
+			"Completed step ["+h+"] and verified [read#3:42].",
+			"Checked (via ["+h+", task#2]) before moving on.",
+		)
+	}
+
+	for _, text := range drafts {
+		audit := guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
+			Text: text, Roots: roots, SurfaceID: "implement_routing", Evidence: ev,
+			CitationsRequired: true, Presentable: presentable,
+		})
+		parsed := guidance.ParseCloseoutDraft(text, guidance.DraftParseOptions(roots, ev.Ledger))
+		resolved := guidance.ResolveDraftCitations(roots, "implement_routing", parsed, ev, presentable)
+		closeout := strings.TrimSpace(guidance.PresentCloseoutMarkdown(parsed, resolved))
+
+		if closeout == "" && len(parsed.ArtifactIDs) == 0 {
+			if audit.Outcome != guidance.MidTurnSilent || audit.Content != "" {
+				t.Fatalf("%q: outcome=%v content=%q, want silent empty", text, audit.Outcome, audit.Content)
+			}
+			continue
+		}
+		if audit.Outcome != guidance.MidTurnPublish {
+			t.Fatalf("%q: outcome=%v code=%q, want publish", text, audit.Outcome, audit.Code)
+		}
+		if audit.Content != closeout {
+			t.Fatalf("%q:\n  note:     %q\n  closeout: %q", text, audit.Content, closeout)
+		}
 	}
 }
 
@@ -72,7 +225,7 @@ func TestAuditMidTurnNote(t *testing.T) {
 		{name: "AC-MID-04 uncited after observations withholds", text: "Still looking.", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: guidance.MidTurnNoteUngroundedCode},
 		{name: "AC-MID-05 invalid citation withholds and charges", text: "See [read#99:1].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: guidance.MidTurnNoteHandleUngroundCode, friction: true},
 		{name: "AC-MID-05 uncovered range withholds", text: "See [read#3:42-99].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: guidance.MidTurnNoteHandleUngroundCode, friction: true},
-		{name: "AC-MID-06 dispatch receipt after reads, no length cap", text: "Dispatched the worker [task#1].\n\n" + long, ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "worker task#1.", traced: true},
+		{name: "AC-MID-06 dispatch receipt after reads, no length cap", text: "Dispatched the worker [task#1].\n\n" + long, ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "Dispatched the worker.", traced: true},
 		{name: "AC-MID-06 survey handle keeps existence semantics", text: "The package exists [list#2].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
 		{name: "AC-MID-06 command receipt", text: "Tests ran [command#4].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
 		{name: "AC-MID-12 unknown artifact withholds without friction", text: "Screenshot [read#3:42] [artifact:" + midTurnArtifact + "].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: guidance.MidTurnNoteArtifactCode},
