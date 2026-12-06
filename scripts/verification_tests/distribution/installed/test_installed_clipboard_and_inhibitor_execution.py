@@ -660,6 +660,17 @@ class ClipboardDriverTests(unittest.TestCase):
             mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set),
             mock.patch.object(desktop_clipboard, "_read_x11_clipboard", side_effect=fake_read),
             mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=fake_paste),
+            mock.patch.object(
+                desktop_clipboard,
+                "verify_image_clipboard_paste",
+                return_value={
+                    "baseline_image_chip_present": False,
+                    "negative_control_corrupt_png_rejected": True,
+                    "clipboard_png_readback_matched": True,
+                    "image_chip_observed": True,
+                    "chip_removed_after_click": True,
+                },
+            ),
             mock.patch.object(desktop_clipboard, "_x11_window_local_client_pid", return_value=4242),
             mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_subproc_run),
             mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
@@ -670,8 +681,9 @@ class ClipboardDriverTests(unittest.TestCase):
                 (Path(tmp) / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text()
             )["observations"]
 
-        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(res["status"], "passed")
         self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertEqual(obs["sub_assertions"]["image_clipboard_paste"], "passed")
         self.assertEqual(obs["observation_channel"], "app_copy_readback")
         self.assertEqual(obs["composer_center"], {"x": 300, "y": 230})
         self.assertIn(
