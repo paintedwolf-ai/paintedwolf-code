@@ -776,9 +776,12 @@ class InstalledUiAdapterTests(unittest.TestCase):
             cmds.append(cmd)
             if len(cmd) > 1 and cmd[1] == 'search':
                 return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            if len(cmd) > 1 and cmd[1] == 'getactivewindow':
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
             return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
 
-        with patch.object(ui, 'windows', return_value=[(identity, win_kb)]), \
+        with patch.dict(desktop_ui.os.environ, {'DISPLAY': ':99'}, clear=True), \
+                patch.object(ui, 'windows', return_value=[(identity, win_kb)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
                 patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
@@ -793,13 +796,19 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertEqual(cmds, [
             ['/usr/bin/xdotool', 'search', '--onlyvisible', '--pid', '1234'],
             ['/usr/bin/xdotool', 'windowactivate', '--sync', '23068687'],
+            ['/usr/bin/xdotool', 'getactivewindow'],
+            ['/usr/bin/xdotool', 'getactivewindow'],
             'grabFocus',
+            ['/usr/bin/xdotool', 'getactivewindow'],
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'ctrl+a'],
+            ['/usr/bin/xdotool', 'getactivewindow'],
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'BackSpace'],
+            ['/usr/bin/xdotool', 'getactivewindow'],
             ['/usr/bin/xdotool', 'type', '--clearmodifiers', '--delay', '5', '--', 'My Provider'],
         ])
 
-        # 3. Coordinate click fallback when grabFocus() does not confirm STATE_FOCUSED; click confirms STATE_FOCUSED.
+        # 3. Coordinate click fallback when grabFocus() does not confirm STATE_FOCUSED;
+        #    verifies owned X11 window is active and click point lies inside its geometry before clicking.
         entry_click = _ScrolledEntry(79, 'Name (optional)', {3, 4, 5}, editable=NotImplementedError('no editable'))
         comp_click = SimpleNamespace(
             grabFocus=MagicMock(return_value=False),
@@ -812,13 +821,22 @@ class InstalledUiAdapterTests(unittest.TestCase):
 
         def _click_run(cmd, **kw):
             click_cmds.append(cmd)
+            if len(cmd) > 1 and cmd[1] == 'getactivewindow':
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            if len(cmd) > 1 and cmd[1] == 'getwindowgeometry':
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=b'WINDOW=23068687\nX=50\nY=50\nWIDTH=400\nHEIGHT=400\nSCREEN=0\n',
+                    stderr=b'',
+                )
             if len(cmd) > 1 and cmd[1] == 'mousemove':
                 entry_click._states._states.add(6)
             return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
 
         from itertools import count
         identity_wid = {'pid': 1234, 'start_time_ticks': 99, 'window_id': '23068687'}
-        with patch.object(ui, 'windows', return_value=[(identity_wid, win_click)]), \
+        with patch.dict(desktop_ui.os.environ, {'DISPLAY': ':99'}, clear=True), \
+                patch.object(ui, 'windows', return_value=[(identity_wid, win_click)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity_wid), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
@@ -831,8 +849,9 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 require_showing=False, dialog_name='Add an AI provider', allow_keyboard_fallback=True,
             )
         self.assertEqual(click_cmds[0], ['/usr/bin/xdotool', 'windowactivate', '--sync', '23068687'])
-        self.assertEqual(click_cmds[1], ['/usr/bin/xdotool', 'mousemove', '140', '210', 'click', '1'])
-        self.assertEqual(click_cmds[2:], [
+        self.assertIn(['/usr/bin/xdotool', 'getwindowgeometry', '--shell', '23068687'], click_cmds)
+        self.assertIn(['/usr/bin/xdotool', 'mousemove', '140', '210', 'click', '1'], click_cmds)
+        self.assertEqual([c for c in click_cmds if c[1] in ('key', 'type')], [
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'ctrl+a'],
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'BackSpace'],
             ['/usr/bin/xdotool', 'type', '--clearmodifiers', '--delay', '5', '--', 'Clicked'],
@@ -850,8 +869,9 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertEqual(ctx.exception.observations['desktop_mutation']['fallback_error'], 'xdotool-unavailable')
         self.assertEqual(ctx.exception.observations['desktop_mutation']['dialog_name'], 'Add an AI provider')
 
-        # 4. Misplaced focus defensive control: click exits 0, but selected entry never holds STATE_FOCUSED ->
-        #    ZERO keystrokes sent, CaseUnavailable raised, and typed text is absent from error/observations.
+        # 4. Misplaced focus defensive control: owned X11 window is active and click exits 0,
+        #    but selected entry never holds STATE_FOCUSED -> ZERO keystrokes sent, CaseUnavailable raised,
+        #    and typed text is absent from error/observations.
         secret_value = 'SECRET_TYPED_SENTINEL_99123'
         other_focused = _ScrolledEntry(79, 'Other Entry', {2, 3, 4, 5, 6})
         entry_misplaced = _ScrolledEntry(79, 'Name (optional)', {3, 4, 5}, editable=NotImplementedError('no editable'))
@@ -862,23 +882,36 @@ class InstalledUiAdapterTests(unittest.TestCase):
         dlg_misplaced = _ScrolledEntry(16, 'Add an AI provider', {2, 3, 4, 5}, children=[other_focused, entry_misplaced])
         win_misplaced = _ScrolledEntry(0, 'Main', {2, 3, 4, 5}, children=[dlg_misplaced])
         misplaced_cmds = []
-        with patch.object(ui, 'windows', return_value=[(identity, win_misplaced)]), \
+
+        def _misplaced_run(cmd, **kw):
+            misplaced_cmds.append(cmd)
+            if len(cmd) > 1 and cmd[1] in ('search', 'getactivewindow'):
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            if len(cmd) > 1 and cmd[1] == 'getwindowgeometry':
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=b'WINDOW=23068687\nX=50\nY=50\nWIDTH=400\nHEIGHT=400\nSCREEN=0\n',
+                    stderr=b'',
+                )
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
+        with patch.dict(desktop_ui.os.environ, {'DISPLAY': ':99'}, clear=True), \
+                patch.object(ui, 'windows', return_value=[(identity, win_misplaced)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
                 patch.object(desktop_ui.time, 'monotonic', side_effect=count(0.0, 0.2)), \
                 patch.object(desktop_ui.time, 'sleep'), \
-                patch.object(desktop_ui.subprocess, 'run', side_effect=lambda cmd, **kw: misplaced_cmds.append(cmd) or SimpleNamespace(returncode=0)):
+                patch.object(desktop_ui.subprocess, 'run', side_effect=_misplaced_run):
             with self.assertRaises(CaseUnavailable) as misplaced_ctx:
                 ui.fill(
                     79, 'Name (optional)', secret_value,
                     require_showing=False, dialog_name='Add an AI provider', allow_keyboard_fallback=True,
                 )
-        self.assertEqual(misplaced_cmds, [
-            ['/usr/bin/xdotool', 'search', '--onlyvisible', '--pid', '1234'],
-            ['/usr/bin/xdotool', 'mousemove', '140', '210', 'click', '1'],
-        ])
+        self.assertEqual([c for c in misplaced_cmds if c[1] in ('key', 'type')], [])
+        self.assertIn(['/usr/bin/xdotool', 'mousemove', '140', '210', 'click', '1'], misplaced_cmds)
         self.assertEqual(misplaced_ctx.exception.observations['desktop_mutation']['fallback_error'], 'focus-not-confirmed')
         self.assertNotIn(secret_value, str(misplaced_ctx.exception))
         self.assertNotIn(secret_value, repr(misplaced_ctx.exception.observations))
@@ -926,13 +959,17 @@ class InstalledUiAdapterTests(unittest.TestCase):
             ui.fill(79, 'Name (optional)', secret_value, allow_keyboard_fallback=True)
 
         def _timeout_on_type(cmd, **kw):
+            if len(cmd) > 1 and cmd[1] in ('search', 'getactivewindow'):
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
             if len(cmd) > 1 and cmd[1] == 'type':
                 raise desktop_ui.subprocess.TimeoutExpired(cmd, 10)
-            return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
 
-        with patch.object(ui, 'windows', return_value=[(identity, win_kb)]), \
+        with patch.dict(desktop_ui.os.environ, {'DISPLAY': ':99'}, clear=True), \
+                patch.object(ui, 'windows', return_value=[(identity, win_kb)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
                 patch.object(desktop_ui.subprocess, 'run', side_effect=_timeout_on_type):
@@ -1057,20 +1094,28 @@ class InstalledUiAdapterTests(unittest.TestCase):
         # 3. Unsupported queryText on opted-in dialog entry -> uses verified keyboard path (ctrl+a/BackSpace/type)
         #    without ever calling insertText.
         kb_cmds = []
-        with patch.object(ui, 'windows', return_value=[(identity, win_unreadable)]), \
+
+        def _unreadable_kb_run(cmd, **kw):
+            kb_cmds.append(cmd)
+            if len(cmd) > 1 and cmd[1] in ('search', 'getactivewindow'):
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
+        with patch.dict(desktop_ui.os.environ, {'DISPLAY': ':99'}, clear=True), \
+                patch.object(ui, 'windows', return_value=[(identity, win_unreadable)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
-                patch.object(desktop_ui.subprocess, 'run', side_effect=lambda cmd, **kw: kb_cmds.append(cmd) or SimpleNamespace(returncode=0)):
+                patch.object(desktop_ui.subprocess, 'run', side_effect=_unreadable_kb_run):
             ui.fill(
                 79, 'Endpoint URL', 'http://127.0.0.1:8080/v1',
                 require_showing=False, dialog_name='Add an AI provider', allow_keyboard_fallback=True,
             )
         ed_unreadable.deleteText.assert_not_called()
         ed_unreadable.insertText.assert_not_called()
-        self.assertEqual(kb_cmds, [
-            ['/usr/bin/xdotool', 'search', '--onlyvisible', '--pid', '1234'],
+        self.assertEqual([c for c in kb_cmds if c[1] in ('key', 'type')], [
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'ctrl+a'],
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'BackSpace'],
             ['/usr/bin/xdotool', 'type', '--clearmodifiers', '--delay', '5', '--', 'http://127.0.0.1:8080/v1'],
@@ -1103,3 +1148,180 @@ class InstalledUiAdapterTests(unittest.TestCase):
             ed_bad.insertText.assert_not_called()
             bad_run.assert_not_called()
             self.assertEqual(bad_ctx.exception.observations['desktop_mutation']['phase'], 'read-text-length')
+
+    def test_desktop_ui_fill_x11_window_ownership_and_session_defensive_controls(self):
+        from itertools import count
+        from linux_release.installed_cases import desktop_ui
+
+        class _StateSet:
+            def __init__(self, states):
+                self._states = set(states)
+            def contains(self, state):
+                return state in self._states
+
+        class _Node:
+            def __init__(self, role, name, states, *, editable=None, component=None, children=()):
+                self._role = role
+                self.name = name
+                self._states = _StateSet(states)
+                self._editable = editable
+                self._component = component
+                self._children = list(children)
+                self.childCount = len(self._children)
+            def __getitem__(self, idx):
+                return self._children[idx]
+            def getRole(self):
+                return self._role
+            def getState(self):
+                return self._states
+            def queryEditableText(self):
+                if isinstance(self._editable, Exception):
+                    raise self._editable
+                return self._editable
+            def queryComponent(self):
+                return self._component
+
+        api = SimpleNamespace(
+            STATE_DEFUNCT=1, STATE_SHOWING=2, STATE_VISIBLE=3, STATE_SENSITIVE=4, STATE_ENABLED=5, STATE_FOCUSED=6,
+            ROLE_ENTRY=79, ROLE_DIALOG=16, DESKTOP_COORDS=0,
+        )
+        ui = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
+        ui.api = api
+        ui.app = SimpleNamespace(
+            process=SimpleNamespace(poll=lambda: None, pid=1234),
+            observations={'session': {'display': ':99'}},
+        )
+        identity = {'pid': 1234, 'start_time_ticks': 99, 'window_id': '23068687'}
+        secret = 'SECRET_X11_GUARD_SENTINEL_7741'
+
+        def _wrap(entry):
+            dlg = _Node(16, 'Add an AI provider', {2, 3, 4, 5}, children=[entry])
+            return _Node(0, 'Main', {2, 3, 4, 5}, children=[dlg])
+
+        # 1. Wrong active window after failed activation -> zero geometry click or keystrokes, CaseUnavailable.
+        entry_wrong = _Node(79, 'Name (optional)', {3, 4, 5}, editable=NotImplementedError('no editable'))
+        entry_wrong._component = SimpleNamespace(
+            grabFocus=MagicMock(return_value=False),
+            getExtents=lambda coord: SimpleNamespace(x=100, y=200, width=80, height=20),
+        )
+        win_wrong = _wrap(entry_wrong)
+        wrong_cmds = []
+
+        def _wrong_active_run(cmd, **kw):
+            wrong_cmds.append(cmd)
+            if len(cmd) > 1 and cmd[1] in ('windowactivate', 'windowfocus'):
+                return SimpleNamespace(returncode=1, stdout=b'', stderr=b'failed')
+            if len(cmd) > 1 and cmd[1] in ('getactivewindow', 'getwindowfocus'):
+                return SimpleNamespace(returncode=0, stdout=b'99999999\n', stderr=b'')
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
+        with patch.dict(desktop_ui.os.environ, {'DISPLAY': ':99'}, clear=True), \
+                patch.object(ui, 'windows', return_value=[(identity, win_wrong)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=_wrong_active_run):
+            with self.assertRaises(CaseUnavailable) as wrong_ctx:
+                ui.fill(
+                    79, 'Name (optional)', secret,
+                    require_showing=False, dialog_name='Add an AI provider', allow_keyboard_fallback=True,
+                )
+        self.assertEqual(wrong_ctx.exception.observations['desktop_mutation']['fallback_error'], 'x11-window-activation-failed')
+        self.assertEqual([c for c in wrong_cmds if c[1] in ('mousemove', 'key', 'type')], [])
+        entry_wrong._component.grabFocus.assert_not_called()
+        self.assertNotIn(secret, str(wrong_ctx.exception))
+        self.assertNotIn(secret, repr(wrong_ctx.exception.observations))
+
+        # 2. Lost X11 active window after the first key (ctrl+a) -> BackSpace and type are NEVER dispatched.
+        entry_lost = _Node(79, 'Name (optional)', {3, 4, 5}, editable=NotImplementedError('no editable'))
+        entry_lost._component = SimpleNamespace(
+            grabFocus=MagicMock(side_effect=lambda: entry_lost._states._states.add(6) or True),
+        )
+        win_lost = _wrap(entry_lost)
+        lost_cmds = []
+        state = {'first_key_sent': False}
+
+        def _lost_after_first_key(cmd, **kw):
+            lost_cmds.append(cmd)
+            if len(cmd) > 1 and cmd[1] == 'getactivewindow':
+                wid = b'88888888\n' if state['first_key_sent'] else b'23068687\n'
+                return SimpleNamespace(returncode=0, stdout=wid, stderr=b'')
+            if len(cmd) > 1 and cmd[1] == 'key' and cmd[-1] == 'ctrl+a':
+                state['first_key_sent'] = True
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
+        with patch.dict(desktop_ui.os.environ, {'DISPLAY': ':99'}, clear=True), \
+                patch.object(ui, 'windows', return_value=[(identity, win_lost)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=_lost_after_first_key):
+            with self.assertRaises(CaseUnavailable) as lost_ctx:
+                ui.fill(
+                    79, 'Name (optional)', secret,
+                    require_showing=False, dialog_name='Add an AI provider', allow_keyboard_fallback=True,
+                )
+        self.assertEqual(lost_ctx.exception.observations['desktop_mutation']['fallback_error'], 'x11-window-lost-before-key')
+        self.assertEqual([c for c in lost_cmds if c[1] in ('key', 'type')], [
+            ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'ctrl+a'],
+        ])
+        self.assertNotIn(secret, str(lost_ctx.exception))
+        self.assertNotIn(secret, repr(lost_ctx.exception.observations))
+
+        # 3. Click point outside owned X11 window bounds -> zero mousemove/click or keystrokes.
+        entry_oob = _Node(79, 'Name (optional)', {3, 4, 5}, editable=NotImplementedError('no editable'))
+        entry_oob._component = SimpleNamespace(
+            grabFocus=MagicMock(return_value=False),
+            getExtents=lambda coord: SimpleNamespace(x=500, y=600, width=80, height=20),
+        )
+        win_oob = _wrap(entry_oob)
+        oob_cmds = []
+
+        def _oob_run(cmd, **kw):
+            oob_cmds.append(cmd)
+            if len(cmd) > 1 and cmd[1] == 'getactivewindow':
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            if len(cmd) > 1 and cmd[1] == 'getwindowgeometry':
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=b'WINDOW=23068687\nX=0\nY=0\nWIDTH=300\nHEIGHT=300\nSCREEN=0\n',
+                    stderr=b'',
+                )
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
+        with patch.dict(desktop_ui.os.environ, {'DISPLAY': ':99'}, clear=True), \
+                patch.object(ui, 'windows', return_value=[(identity, win_oob)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(desktop_ui.time, 'monotonic', side_effect=count(0.0, 0.2)), \
+                patch.object(desktop_ui.time, 'sleep'), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=_oob_run):
+            with self.assertRaises(CaseUnavailable) as oob_ctx:
+                ui.fill(
+                    79, 'Name (optional)', secret,
+                    require_showing=False, dialog_name='Add an AI provider', allow_keyboard_fallback=True,
+                )
+        self.assertEqual(oob_ctx.exception.observations['desktop_mutation']['fallback_error'], 'focus-not-confirmed')
+        self.assertEqual([c for c in oob_cmds if c[1] in ('mousemove', 'key', 'type')], [])
+
+        # 4. Stale inherited DISPLAY on a Wayland session must NOT authorize X11 input.
+        for session_obs, env_vars in (
+            ({'id': '2', 'Type': 'wayland', 'Desktop': 'GNOME'}, {'DISPLAY': ':0'}),
+            ({}, {'DISPLAY': ':0', 'XDG_SESSION_TYPE': 'wayland'}),
+            ({}, {'DISPLAY': ':0', 'WAYLAND_DISPLAY': 'wayland-0'}),
+        ):
+            ui.app.observations = {'session': session_obs}
+            with patch.dict(desktop_ui.os.environ, env_vars, clear=True), \
+                    patch.object(ui, 'windows', return_value=[(identity, win_wrong)]), \
+                    patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                    patch.object(desktop_ui, 'owned_process', return_value=True), \
+                    patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                    patch.object(desktop_ui.subprocess, 'run') as wayland_run:
+                with self.assertRaises(CaseUnavailable) as wayland_ctx:
+                    ui.fill(
+                        79, 'Name (optional)', secret,
+                        require_showing=False, dialog_name='Add an AI provider', allow_keyboard_fallback=True,
+                    )
+            wayland_run.assert_not_called()
+            self.assertEqual(wayland_ctx.exception.observations['desktop_mutation']['fallback_error'], 'x11-session-required')
