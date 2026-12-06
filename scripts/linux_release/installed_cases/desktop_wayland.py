@@ -252,6 +252,8 @@ class PureWaylandSession:
         self._procs: list[subprocess.Popen] = []
         self._dbus_proc: subprocess.Popen | None = None
         self._sway_proc: subprocess.Popen | None = None
+        self._prev_dbus_address: str | None = None
+        self._dbus_exported = False
         self.vk_bin: Path | None = None
         self.us_xkb: Path | None = None
         self.app_stdout = b""
@@ -305,6 +307,11 @@ class PureWaylandSession:
             if dbus_sock.exists():
                 break
             time.sleep(0.1)
+        # Export isolated session bus address to the current process so in-process
+        # pyatspi/dbind connects to this session's AT-SPI bus rather than aborting.
+        self._prev_dbus_address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = self.env["DBUS_SESSION_BUS_ADDRESS"]
+        self._dbus_exported = True
 
         atspi_bin = Path("/usr/libexec/at-spi-bus-launcher")
         if atspi_bin.is_file():
@@ -404,6 +411,12 @@ class PureWaylandSession:
                 raise CaseUnavailable("wayland-virtual-keyboard-helper-build-unavailable")
 
     def __exit__(self, exc_type, exc, tb) -> bool:
+        if self._dbus_exported:
+            if self._prev_dbus_address is None:
+                os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
+            else:
+                os.environ["DBUS_SESSION_BUS_ADDRESS"] = self._prev_dbus_address
+            self._dbus_exported = False
         for proc in reversed(self._procs):
             try:
                 proc.terminate()
@@ -547,12 +560,15 @@ class PureWaylandSession:
 
         def pw_apps():
             desktop = pyatspi.Registry.getDesktop(0)
-            return [
-                desktop.getChildAtIndex(i)
-                for i in range(desktop.childCount)
-                if desktop.getChildAtIndex(i) is not None
-                and "paintedwolf" in (desktop.getChildAtIndex(i).name or "").lower()
-            ]
+            apps = []
+            for i in range(desktop.childCount):
+                child = desktop.getChildAtIndex(i)
+                if child is None:
+                    continue
+                norm = "".join(ch for ch in (child.name or "").lower() if ch.isalnum())
+                if "paintedwolf" in norm:
+                    apps.append(child)
+            return apps
 
         def iter_desc(node, limit=4000):
             stack, seen = [node], 0
@@ -582,11 +598,19 @@ class PureWaylandSession:
                         pass
             return None
 
-        # Dismiss first-launch onboarding if present
-        for _ in range(8):
+        # Dismiss first-launch onboarding or navigate from the welcome shell to a mounted
+        # editable entry (Settings -> AI providers -> Add AI provider, never toggle-closing Settings).
+        nav_roles = {
+            pyatspi.ROLE_PUSH_BUTTON,
+            getattr(pyatspi, "ROLE_PAGE_TAB", 37),
+            getattr(pyatspi, "ROLE_LIST_ITEM", 33),
+        }
+        settings_clicked = False
+        for _ in range(10):
             if find_once() is not None:
                 break
-            buttons = {}
+            onboarding_buttons = {}
+            welcome_nav = {}
             for app in pw_apps():
                 for n in iter_desc(app):
                     try:
@@ -596,17 +620,30 @@ class PureWaylandSession:
                         nm = (n.name or "").strip()
                         if not nm:
                             continue
-                        is_btn = n.getRole() == pyatspi.ROLE_PUSH_BUTTON
+                        role = n.getRole()
+                        is_btn = role == pyatspi.ROLE_PUSH_BUTTON
                         for lbl in _ONBOARDING_PRIORITY_LABELS:
                             if nm == lbl or nm.startswith(lbl):
-                                if lbl not in buttons or is_btn:
-                                    buttons[lbl] = n
+                                if lbl not in onboarding_buttons or is_btn:
+                                    onboarding_buttons[lbl] = n
                                 break
+                        if role in nav_roles and nm in ("Add AI provider", "AI providers", "Settings"):
+                            if nm not in welcome_nav or is_btn:
+                                welcome_nav[nm] = n
                     except Exception:
                         pass
-            chosen = next((buttons[lbl] for lbl in _ONBOARDING_PRIORITY_LABELS if lbl in buttons), None)
+            chosen = next((onboarding_buttons[lbl] for lbl in _ONBOARDING_PRIORITY_LABELS if lbl in onboarding_buttons), None)
             if chosen is None:
-                break
+                for lbl in ("Add AI provider", "AI providers"):
+                    if lbl in welcome_nav:
+                        chosen = welcome_nav[lbl]
+                        break
+            if chosen is None and not settings_clicked and "Settings" in welcome_nav:
+                chosen = welcome_nav["Settings"]
+                settings_clicked = True
+            if chosen is None:
+                time.sleep(0.5)
+                continue
             try:
                 action = chosen.queryAction()
                 if action.nActions > 0:
