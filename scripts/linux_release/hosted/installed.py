@@ -17,15 +17,18 @@ from ..campaign.artifact_bundle import Limits, retain_tree
 from ..campaign.guests import verify_execution_receipt
 from ..campaign.capacity import limits
 from ..campaign.environment import release
-from ..installed_evidence import artifacts
+from ..installed_evidence import artifacts, retained_file
 from ..campaign.execution import read
 from ..installed_results import admit
 from ..campaign.runtime import file_identity, stable
 from ..campaign.variants import requirements
-from ..support_matrix import CATALOG
+from ..support_matrix import CATALOG, expand
 
 ROOT = Path('/var/lib/paintedwolf-installed-rehearsal')
 INSTALL = Path('/opt/painted-wolf-code')
+LEAF_METADATA_FILES = frozenset({'binding.json', 'environment.json', 'environment-facts.json',
+                                 'driver-registry.json', 'variant.json'})
+LEAF_COMPLETE_FILES = LEAF_METADATA_FILES | {'campaign.json', 'execution.json'}
 
 
 def command(arguments: list[str], timeout=1200) -> str:
@@ -164,6 +167,109 @@ def freeze(selected: dict, checkout: Path, facts: dict) -> dict:
     return contract
 
 
+def _interrupted_binding_matches(leaf: Path, contract: dict, source_commit: str, artifact: dict) -> bool:
+    binding_path = leaf / 'binding.json'
+    if not binding_path.is_file():
+        return False
+    try:
+        binding = read(binding_path)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(binding, dict):
+        return False
+    bound_artifact = binding.get('artifact')
+    expected_nonce = contract.get('execution_nonce')
+    return (binding.get('source_commit') == source_commit
+            and isinstance(expected_nonce, str) and bool(expected_nonce)
+            and binding.get('execution_nonce') == expected_nonce
+            and isinstance(bound_artifact, dict)
+            and bound_artifact.get('id') == artifact['id']
+            and bound_artifact.get('identity') == artifact['identity'])
+
+
+def _preserved_case_status(evidence_dir: Path, source_commit: str, artifact: dict,
+                           capability: str, case: str, *, binding_valid: bool) -> str:
+    if ((evidence_dir / capability / f'{case}-product-failure' / 'execution.json').is_file()
+            or (evidence_dir / capability / case / 'driver-failure.json').is_file()):
+        return 'failed'
+    receipt = evidence_dir / capability / case / 'execution.json'
+    if not receipt.is_file():
+        return 'unverified'
+    try:
+        document = read(receipt)
+    except (OSError, ValueError):
+        return 'unverified'
+    case_artifact = document.get('artifact') if isinstance(document, dict) else None
+    if (isinstance(document, dict) and document.get('format_version') == 1
+            and document.get('source_commit') == source_commit
+            and isinstance(case_artifact, dict)
+            and case_artifact.get('id') == artifact['id']
+            and case_artifact.get('identity') == artifact['identity']
+            and document.get('capability') == capability and document.get('case') == case
+            and document.get('status') in {'passed', 'failed', 'unverified'}):
+        if document['status'] == 'passed' and not binding_valid:
+            return 'unverified'
+        return document['status']
+    return 'unverified'
+
+
+def _campaign_interrupted(campaign: dict, evidence_dir: Path) -> bool:
+    for row in campaign.get('results', []):
+        if not isinstance(row, dict):
+            continue
+        for case in row.get('cases', []):
+            if not isinstance(case, dict):
+                continue
+            for record in case.get('evidence', []):
+                try:
+                    retained_file(record, evidence_dir)
+                    candidate = (evidence_dir / record['path']).resolve(strict=True)
+                    document = read(candidate)
+                except (OSError, ValueError):
+                    continue
+                reason = document.get('reason') if isinstance(document, dict) else None
+                observations = document.get('observations') if isinstance(document, dict) else None
+                if reason is None and isinstance(observations, dict):
+                    reason = observations.get('reason')
+                if reason in {'campaign-interrupted', 'campaign-interrupted-before-case'}:
+                    return True
+    return False
+
+
+def _interrupted_admission(catalog: dict, final: dict, contract: dict, source_commit: str,
+                           leaf: Path) -> tuple[dict, dict[str, int]]:
+    evidence_dir = leaf / 'evidence'
+    artifact = artifacts(final, source_commit)[contract['artifact_id']]
+    binding_valid = _interrupted_binding_matches(leaf, contract, source_commit, artifact)
+    environment_id = contract['environment_id']
+    variant_id = contract['variant_id']
+    rows = [row for row in expand(catalog) if row['environment'] == environment_id
+            and row['installation'] == artifact['installation'] and row['architecture'] == artifact['architecture']]
+    rows = [row for row in rows if variant_id in {item['id'] for item in requirements(catalog, environment_id, row['capability'])}]
+    counts = {'passed': 0, 'failed': 0, 'unverified': 0}
+    admitted_rows = []
+    for row in rows:
+        case_outcomes = {}
+        errors = ['campaign interrupted before final campaign assembly']
+        if not binding_valid:
+            errors.append('interrupted leaf binding could not be verified against the fresh execution request')
+        for case in row['cases']:
+            status = _preserved_case_status(evidence_dir, source_commit, artifact, row['capability'], case,
+                                            binding_valid=binding_valid)
+            counts[status] += 1
+            case_outcomes[case] = status
+            if status != 'passed':
+                errors.append(f'case {case}: {status}')
+        row_status = 'failed' if 'failed' in case_outcomes.values() else 'unverified'
+        admitted_rows.append({**row, 'status': row_status, 'cases': case_outcomes, 'errors': errors})
+    admission_errors = ['campaign interrupted before final campaign assembly']
+    if not binding_valid:
+        admission_errors.append('interrupted leaf binding could not be verified against the fresh execution request')
+    admission = {'format_version': 1, 'source_commit': source_commit, 'accepted': False, 'interrupted': True,
+                 'errors': admission_errors, 'rows': admitted_rows}
+    return admission, counts
+
+
 def retain(selected: dict, checkout: Path, facts: dict, output: Path) -> dict:
     if selected.get('partial') is not False:
         raise ValueError('complete hosted campaign retention refuses partial diagnostic packages')
@@ -179,28 +285,38 @@ def retain(selected: dict, checkout: Path, facts: dict, output: Path) -> dict:
     bound = limits(catalog, final)
     capacity = Limits(**{key: bound[key] for key in ('max_files', 'max_bytes', 'max_file')})
     output.mkdir(mode=0o755)
-    retain_tree(ROOT / 'bootstrap', output / 'bootstrap', root_files={'bootstrap.json'}, root_dirs={'evidence'},
-                limits=Limits(max_files=64, max_bytes=64 << 20, max_file=32 << 20))
-    for name in ('bootstrap-supervision.json', 'bootstrap-invocation.json'):
-        shutil.copyfile(ROOT / name, output / name)
+    # Keep unrelated/private bootstrap material restricted under ROOT; retain only scrubbed case evidence in output.
     target = output / 'target'
     target.mkdir(mode=0o755)
-    retain_tree(Path(contract['output']), target / 'leaf',
-                root_files={'campaign.json', 'binding.json', 'environment.json', 'environment-facts.json',
-                            'driver-registry.json', 'variant.json', 'execution.json'},
-                root_dirs={'evidence'}, limits=capacity)
+    leaf = target / 'leaf'
+    retain_tree(Path(contract['output']), leaf, root_files=set(),
+                optional_root_files=LEAF_COMPLETE_FILES, root_dirs={'evidence'}, limits=capacity)
     shutil.copyfile(ROOT / 'execution-request.json', target / 'execution-request.json')
-    verify_execution_receipt(target, contract, selected['source_commit'], selected['controller_tree'])
-    campaign = read(target / 'leaf/campaign.json')
-    admission = admit(catalog, campaign, final, selected['source_commit'], target / 'leaf/evidence')
-    counts = {status: sum(case['status'] == status for row in campaign['results'] for case in row['cases'])
-              for status in ('passed', 'failed', 'unverified')}
+    campaign_path = leaf / 'campaign.json'
+    execution_path = leaf / 'execution.json'
+    if campaign_path.is_file() and execution_path.is_file():
+        missing = sorted(name for name in LEAF_COMPLETE_FILES if not (leaf / name).is_file())
+        if missing:
+            raise ValueError('complete hosted leaf is missing required metadata: ' + ', '.join(missing))
+        verify_execution_receipt(target, contract, selected['source_commit'], selected['controller_tree'])
+        campaign = read(campaign_path)
+        admission = admit(catalog, campaign, final, selected['source_commit'], leaf / 'evidence')
+        counts = {status: sum(case['status'] == status for row in campaign['results'] for case in row['cases'])
+                  for status in ('passed', 'failed', 'unverified')}
+        interrupted = _campaign_interrupted(campaign, leaf / 'evidence')
+        complete = not interrupted
+    else:
+        admission, counts = _interrupted_admission(catalog, final, contract, selected['source_commit'], leaf)
+        interrupted = True
+        complete = False
     report = {'format_version': 1, 'selection': selected, 'desktop': facts, 'case_counts': counts,
-              'complete_matrix_accepted': admission['accepted'], 'application_qualified': False,
-              'physical_gpu_qualified': False, 'publication_authority': False, 'qualification_authority': False}
+              'complete': complete, 'interrupted': interrupted,
+              'complete_matrix_accepted': False if interrupted else admission['accepted'],
+              'application_qualified': False, 'physical_gpu_qualified': False,
+              'publication_authority': False, 'qualification_authority': False}
     for name, value in [('rehearsal.json', report), ('admission.json', admission), ('final-artifacts.json', final)]:
         fresh(output / name, json.dumps(value, sort_keys=True, indent=2) + '\n', 0o444)
-    # Actions uploader runs as the original runner account; it receives read-only observations.
+    # Actions uploader runs as the original runner account; it receives read-only scrubbed observations.
     for path in output.rglob('*'):
         path.chmod(0o755 if path.is_dir() else 0o444)
     return report

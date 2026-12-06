@@ -95,20 +95,22 @@ def download(selected: dict, destination: Path, *, limits: Limits = DEFAULT_LIMI
 
 
 def retain_tree(source: Path, destination: Path, *, root_files: set[str], root_dirs: set[str],
-                limits: Limits = DEFAULT_LIMITS) -> None:
+                limits: Limits = DEFAULT_LIMITS, optional_root_files: set[str] | frozenset[str] = frozenset()) -> None:
     """Copy bounded regular files through pinned directory descriptors."""
     if not isinstance(limits, Limits):
         raise ValueError("campaign limits must come from the protected controller")
     if (source.is_symlink() or not source.is_dir() or destination.exists() or destination.is_symlink()
             or destination.resolve().is_relative_to(source.resolve())):
         raise ValueError("campaign production requires a fresh independent destination")
+    allowed_files = root_files | set(optional_root_files)
     count, total = 0, 0
     destination.mkdir(mode=0o700)
     try:
         for parent, directories, files, descriptor in os.fwalk(source, follow_symlinks=False):
             relative = Path(parent).relative_to(source)
             if relative == Path("."):
-                if set(files) != root_files or not set(directories) <= root_dirs:
+                present = set(files)
+                if not root_files <= present or not present <= allowed_files or not set(directories) <= root_dirs:
                     raise ValueError("campaign input root contains missing or unexpected entries")
             output = destination / relative
             output.mkdir(mode=0o700, exist_ok=True)
