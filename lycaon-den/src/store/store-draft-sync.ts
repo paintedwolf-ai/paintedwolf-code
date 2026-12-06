@@ -30,6 +30,7 @@ export function syncRecord<T>(target: Record<string, T>, next: Readonly<Record<s
 export function syncTranscriptWindow(
   target: AppState["transcript"],
   next: AppState["transcript"],
+  preserveRevision = false,
 ): void {
   if (target === next) return;
   if (target.hasMoreBefore !== next.hasMoreBefore) target.hasMoreBefore = next.hasMoreBefore;
@@ -43,8 +44,13 @@ export function syncTranscriptWindow(
   }
   syncRecord(target.pages, next.pages);
   syncArray(target.tail, next.tail);
-  // Readers that untrack window traversal subscribe to `transcript.revision`.
-  target.revision = Math.max(target.revision ?? 0, next.revision ?? 0) + 1;
+  if (preserveRevision) {
+    if (next.revision === undefined) delete target.revision;
+    else target.revision = next.revision;
+  } else {
+    // Readers that untrack window traversal subscribe to `transcript.revision`.
+    target.revision = Math.max(target.revision ?? 0, next.revision ?? 0) + 1;
+  }
 }
 
 /** Replaces materialized transcript messages and their tool-call index in place on a draft. */

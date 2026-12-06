@@ -892,7 +892,7 @@ export function createAppStore(
         } else {
           draft.queueDraft = queueDrafts.get(sessionId);
         }
-        syncTranscriptWindow(draft.transcript, transcript);
+        syncTranscriptWindow(draft.transcript, transcript, true);
         replaceTranscriptMessages(draft, messages);
         draft.transcriptSessionId = sessionId;
         draft.transcriptWatermark = snapshot.transcriptWatermark;

@@ -17,6 +17,13 @@ function updateSubmissions(
   });
 }
 
+const activityRevisions = new Map<string, number>();
+
+/** Monotonic revision of in-place `sessionActivity[sessionId]` mutations. */
+export function sessionActivityRevision(sessionId: string): number {
+  return activityRevisions.get(sessionId) ?? 0;
+}
+
 /** Upsert live session activity and remove empty entries. */
 export function mutateSessionActivity(
   draft: AppState,
@@ -29,6 +36,11 @@ export function mutateSessionActivity(
     draft.sessionActivity[sessionId] = entry;
   }
   apply(entry);
+  if (entry.llmTurn === undefined) delete entry.llmTurn;
+  if (entry.promptSubmissions === undefined) delete entry.promptSubmissions;
+  if (entry.stopping === undefined) delete entry.stopping;
+  if (entry.activities === undefined) delete entry.activities;
+  activityRevisions.set(sessionId, (activityRevisions.get(sessionId) ?? 0) + 1);
   if (
     !entry.llmTurn &&
     !entry.promptSubmissions?.length &&
@@ -36,9 +48,7 @@ export function mutateSessionActivity(
     Object.keys(entry.activities ?? {}).length === 0
   ) {
     delete draft.sessionActivity[sessionId];
-    return;
   }
-  entry.revision = (entry.revision ?? 0) + 1;
 }
 
 export function createSessionActivityActions(state: AppState, setState: StoreSetter<AppState>): Pick<AppStoreActions,

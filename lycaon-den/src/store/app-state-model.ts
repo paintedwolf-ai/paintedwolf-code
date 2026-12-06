@@ -70,8 +70,6 @@ export interface SessionActivity {
   stopping?: boolean;
   /** Host-observed work leases, keyed by activity id until their terminal edge. */
   activities?: Record<string, ActivityEvent>;
-  /** Monotonic counter incremented on every in-place mutation of this entry. */
-  revision?: number;
 }
 
 /** Latest coordinator context occupancy, from the most recent `ok` llm call. */
