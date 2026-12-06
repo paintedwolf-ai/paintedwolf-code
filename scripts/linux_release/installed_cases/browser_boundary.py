@@ -40,7 +40,8 @@ observed = []
 for pid in sorted(owned - {engine['pid']}):
     try:
         image = os.stat(f'/proc/{pid}/exe')
-        if [image.st_dev, image.st_ino, image.st_size] != expected['image']:
+        allowed = expected.get('images') or [expected['image']]
+        if [image.st_dev, image.st_ino, image.st_size] not in allowed:
             continue
         current = pid
         chain = []
@@ -53,7 +54,7 @@ for pid in sorted(owned - {engine['pid']}):
         status = dict(line.split(':', 1) for line in pathlib.Path(f'/proc/{pid}/status').read_text().splitlines() if ':' in line)
         namespaces = {name: os.stat(f'/proc/{pid}/ns/{name}').st_ino for name in ('user', 'mnt', 'pid', 'net')}
         final = os.stat(f'/proc/{pid}/exe')
-        if identity(pid) != rows[pid] or [final.st_dev, final.st_ino, final.st_size] != expected['image']:
+        if identity(pid) != rows[pid] or [final.st_dev, final.st_ino, final.st_size] not in allowed:
             raise SystemExit(76)
         observed.append({'identity': rows[pid], 'ancestors': chain, 'namespaces': namespaces,
                          'uids': [int(value) for value in status['Uid'].split()],
@@ -104,16 +105,19 @@ def validate(document: dict, engine: dict, namespaces: dict, uid: int) -> list[d
     return identities
 
 
-def _expected_browser_image(binding: dict, selected_generation_id: str | None = None) -> list[int]:
+def _expected_browser_images(binding: dict, selected_generation_id: str | None = None) -> list[list[int]]:
     image = probe_path(binding, 'browser-observer')
     expected = binding['images'][str(image)]
+    logical = [expected['device'], expected['inode'], expected['bytes']]
     if not selected_generation_id:
-        return [expected['device'], expected['inode'], expected['bytes']]
+        return [logical]
     if not isinstance(selected_generation_id, str) or re.fullmatch(r'[0-9a-f]{64}', selected_generation_id) is None:
         raise ValueError('browser observer received malformed selected_generation_id')
     install_root = Path(binding['install_root'])
     gen_dir = install_root / 'generations' / selected_generation_id
     gen_image = gen_dir / RESOURCE_ROLES['browser-observer']
+    if not gen_image.exists() and not gen_image.is_symlink():
+        return [logical]
     if gen_image.is_symlink():
         resolved_gen = gen_dir.resolve(strict=True)
         resolved = gen_image.resolve(strict=True)
@@ -126,17 +130,26 @@ def _expected_browser_image(binding: dict, selected_generation_id: str | None = 
             or candidate['bytes'] != expected['bytes']
             or candidate['mode'] != expected['mode']):
         raise ValueError('selected generation browser observer differs from the sealed candidate image')
-    return [candidate['device'], candidate['inode'], candidate['bytes']]
+    gen_ident = [candidate['device'], candidate['inode'], candidate['bytes']]
+    return [gen_ident, logical] if gen_ident != logical else [gen_ident]
 
 
 def observe(binding: dict, engine: dict, *, selected_generation_id: str | None = None) -> dict:
-    expected_image = _expected_browser_image(binding, selected_generation_id=selected_generation_id)
+    expected_images = _expected_browser_images(binding, selected_generation_id=selected_generation_id)
     if process_identity(engine['pid']) != engine:
         raise ValueError('browser observation lost its engine identity')
-    selected = {'engine': engine, 'image': expected_image}
+    selected: dict = {'engine': engine, 'image': expected_images[0]}
+    if len(expected_images) > 1:
+        selected['images'] = expected_images
     result = subprocess.run(['/usr/bin/sudo', '-n', '/usr/bin/python3', '-c', OBSERVER, json.dumps(selected)],
         capture_output=True, timeout=20, check=False, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
     if result.returncode or len(result.stdout) > 256 << 10 or process_identity(engine['pid']) != engine:
-        raise ValueError('browser observer could not bind live sealed descendants to its engine')
+        error = ValueError('browser observer could not bind live sealed descendants to its engine')
+        error.observations = {
+            'observer_phase': 'browser-process-observer',
+            'error_type': 'ValueError',
+            'observer_exit_code': int(result.returncode),
+        }
+        raise error
     probe_path(binding, 'browser-observer')
     return json.loads(result.stdout)

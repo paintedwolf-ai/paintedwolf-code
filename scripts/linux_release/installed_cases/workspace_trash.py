@@ -142,11 +142,16 @@ def _click_visible_node(
 def _right_click_node(env: dict[str, str], xdotool_bin: str, ui: DesktopUI, node) -> dict:
     coords = getattr(ui.api, "DESKTOP_COORDS", 0)
     try:
-        ext = node.queryComponent().getExtents(coords)
+        comp = node.queryComponent()
+        ext = comp.getExtents(coords)
     except Exception:
         raise CaseUnavailable("installed-trash-node-extents-unavailable") from None
     if getattr(ext, "width", 0) <= 0 or getattr(ext, "height", 0) <= 0:
         raise CaseUnavailable("installed-trash-node-extents-empty")
+    try:
+        comp.grabFocus()
+    except Exception:
+        pass
     cx = int(ext.x) + max(int(ext.width) // 2, 1)
     cy = int(ext.y) + max(int(ext.height) // 2, 1)
     try:
@@ -224,12 +229,24 @@ def _trigger_move_to_trash_via_gui(
         "name": target_name,
     }
     obs["context_click"] = _right_click_node(env, xdotool_bin, ui, file_node)
-    obs["context_menu_item"] = _click_visible_node(
-        ui,
-        exact_name="Move to trash",
-        roles={int(ui.api.ROLE_MENU_ITEM), int(ui.api.ROLE_PUSH_BUTTON)},
-        timeout=8.0,
-    )
+    menu_roles = {int(ui.api.ROLE_MENU_ITEM), int(ui.api.ROLE_PUSH_BUTTON)}
+    try:
+        obs["context_menu_item"] = _click_visible_node(
+            ui,
+            exact_name="Move to trash",
+            roles=menu_roles,
+            timeout=4.0,
+        )
+    except CaseUnavailable:
+        # Retry right-click once with fresh node extents if the first click landed during focus/layout settle.
+        _, fresh_node = _find_visible_node(ui, exact_name=target_name, roles=file_roles, timeout=5.0)
+        obs["context_click_retry"] = _right_click_node(env, xdotool_bin, ui, fresh_node)
+        obs["context_menu_item"] = _click_visible_node(
+            ui,
+            exact_name="Move to trash",
+            roles=menu_roles,
+            timeout=6.0,
+        )
     obs["confirm_dialog_button"] = _click_visible_node(
         ui,
         exact_name="Move to trash",
