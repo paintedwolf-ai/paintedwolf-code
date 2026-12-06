@@ -73,10 +73,9 @@ def _find_x11_window_id(env: dict[str, str], xdotool_bin: str, pids: list[int]) 
     return None
 
 
-def _send_window_key(
+def _activate_x11_window(
     env: dict[str, str],
     xdotool_bin: str,
-    keyspec: str,
     *,
     window_id: str | None = None,
     pids: list[int] | None = None,
@@ -104,6 +103,23 @@ def _send_window_key(
                 timeout=5,
                 check=False,
             )
+    return target_wid
+
+
+def _send_window_key(
+    env: dict[str, str],
+    xdotool_bin: str,
+    keyspec: str,
+    *,
+    window_id: str | None = None,
+    pids: list[int] | None = None,
+    activate: bool = True,
+) -> str | None:
+    target_wid = (
+        _activate_x11_window(env, xdotool_bin, window_id=window_id, pids=pids)
+        if activate
+        else (window_id or (_find_x11_window_id(env, xdotool_bin, pids) if pids else None))
+    )
     result = subprocess.run(
         [xdotool_bin, "key", "--clearmodifiers", keyspec],
         stdin=subprocess.DEVNULL,
@@ -152,7 +168,6 @@ def _visible_menu_items(ui: DesktopUI, deadline: float) -> list[str]:
         int(ui.api.ROLE_MENU_ITEM),
         int(ui.api.ROLE_CHECK_MENU_ITEM),
         int(ui.api.ROLE_RADIO_MENU_ITEM),
-        int(ui.api.ROLE_LIST_ITEM),
     }
     items: list[str] = []
     for _, window in ui.windows(deadline):
@@ -302,6 +317,19 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                     "role": int(menu_control.getRole()),
                     "name": (menu_control.name or "").strip(),
                 }
+                candidate_pids = [
+                    pid
+                    for pid in (identity.get("pid"), getattr(app.process, "pid", None))
+                    if isinstance(pid, int) and pid > 0
+                ]
+                # Activate the X11 window BEFORE opening/focusing the menu so Mutter
+                # focus-in does not clobber menu-item focus between grabFocus and Escape.
+                target_wid = _activate_x11_window(
+                    env,
+                    xdotool_bin,
+                    window_id=identity.get("window_id"),
+                    pids=candidate_pids,
+                )
                 baseline_items = _visible_menu_items(ui, time.monotonic() + 3.0)
                 observations["baseline_menu_items_count"] = len(baseline_items)
 
@@ -321,11 +349,6 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                 if not opened_items:
                     raise CaseFailed("installed app menu did not open visible menu items via AT-SPI")
 
-                candidate_pids = [
-                    pid
-                    for pid in (identity.get("pid"), getattr(app.process, "pid", None))
-                    if isinstance(pid, int) and pid > 0
-                ]
                 observations["menu_item_focused_via_atspi"] = _focus_first_visible_menu_item(
                     ui, time.monotonic() + 2.0
                 )
@@ -333,10 +356,12 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                     env,
                     xdotool_bin,
                     "Escape",
-                    window_id=identity.get("window_id"),
+                    window_id=target_wid,
                     pids=candidate_pids,
+                    activate=False,
                 )
                 escape_attempts = 1
+                time.sleep(0.2)
 
                 dismissed = False
                 after_items: list[str] = []
@@ -349,13 +374,20 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                         break
                     if escape_attempts < 2:
                         # Retry once in case the first X11 Escape only woke an idle screensaver.
+                        target_wid = _activate_x11_window(
+                            env,
+                            xdotool_bin,
+                            window_id=observations["dismiss_target_window_id"] or target_wid,
+                            pids=candidate_pids,
+                        )
                         _focus_first_visible_menu_item(ui, time.monotonic() + 1.0)
                         _send_window_key(
                             env,
                             xdotool_bin,
                             "Escape",
-                            window_id=observations["dismiss_target_window_id"] or identity.get("window_id"),
+                            window_id=target_wid,
                             pids=candidate_pids,
+                            activate=False,
                         )
                         escape_attempts += 1
                     time.sleep(0.1)
