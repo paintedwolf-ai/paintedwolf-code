@@ -90,14 +90,19 @@ func shouldFallbackSession(ctx context.Context, primary provider, err error) boo
 	switch reasonFor(primary, err).Code {
 	case ReasonNotServed, ReasonUnsupportedOperation, ReasonNoApplicationID:
 		return true
-	case ReasonPermissionDenied, ReasonCanceled:
+	case ReasonPermissionDenied, ReasonCanceled,
+		ReasonBusUnreachable, ReasonNoDescriptorPassing, ReasonOwnUserOverride, ReasonPlatform:
 		return false
+	case ReasonDisconnected:
+		switch callErrorName(err) {
+		case "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner":
+			return true
+		}
+		return false
+	case ReasonQueryFailed:
+		return procRootAttributionPattern.MatchString(err.Error())
 	}
-	switch callErrorName(err) {
-	case "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner":
-		return true
-	}
-	return procRootAttributionPattern.MatchString(err.Error())
+	return false
 }
 
 // sessionProviderChain tries primary (desktop portal) first and falls back to
