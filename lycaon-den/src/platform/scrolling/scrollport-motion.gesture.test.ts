@@ -205,8 +205,6 @@ describe("ScrollportMotion direct input past the tail", () => {
     fixture.motion.input.noteNativeInput("wheel");
     fixture.setNaturalScrollHeight(1700);
     fixture.motion.notifyLayoutMutated();
-    // Once the live stream goes quiet, the measure-phase correction restores the held offset.
-    vi.advanceTimersByTime(160);
     frames.flush(4, performance.now());
     expect(fixture.viewport.scrollTop).toBe(1325);
     expect(extentHoldPx(fixture.viewport)).toBeGreaterThan(0);
@@ -354,10 +352,9 @@ describe("ScrollportMotion direct input past the tail", () => {
     try {
       const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
       fixture.motion.input.noteNativeInput("wheel");
-      // Content contracts under the reader, and once the stream quiets the correction restores the held offset.
+      // Content contracts under the reader, and the clamp restores the held offset.
       fixture.setNaturalScrollHeight(1700);
       fixture.motion.notifyLayoutMutated();
-      vi.advanceTimersByTime(160);
       frames.flush(4, performance.now());
       expect(fixture.viewport.scrollTop).toBe(1325);
 
@@ -376,7 +373,7 @@ describe("ScrollportMotion direct input past the tail", () => {
 
 describe("ScrollportMotion under a live native stream", () => {
   /** A write while WebKit's scrolling thread applies a stream splits painting from hit testing. */
-  it("writes no offset until the stream goes quiet, whatever layout and claims do", () => {
+  it("writes no new offset until the stream goes quiet; a layout clamp is put back where the stream left it", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const frames = stubAnimationFrames();
     try {
@@ -390,6 +387,7 @@ describe("ScrollportMotion under a live native stream", () => {
         motion.tail.setTailPin(() => pinned);
 
         let top = viewport.scrollTop;
+        let threadOffset = top;
         let threadMoving = false;
         let lastInputAt = -Infinity;
         const violations: string[] = [];
@@ -398,8 +396,14 @@ describe("ScrollportMotion under a live native stream", () => {
           configurable: true,
           get: () => top,
           set: (value: number) => {
-            if (!threadMoving && performance.now() - lastInputAt < 150) {
-              violations.push(`run ${run} step ${step}: wrote ${Math.round(value)} over ${Math.round(top)}`);
+            if (
+              !threadMoving &&
+              performance.now() - lastInputAt < 150 &&
+              Math.abs(value - threadOffset) > 1
+            ) {
+              violations.push(
+                `run ${run} step ${step}: wrote ${Math.round(value)} over ${Math.round(top)} (threadOffset=${Math.round(threadOffset)})`,
+              );
             }
             top = value;
           },
@@ -409,6 +413,7 @@ describe("ScrollportMotion under a live native stream", () => {
           const max = Math.max(0, viewport.scrollHeight - 675);
           threadMoving = true;
           top = Math.max(0, Math.min(max, top + delta));
+          threadOffset = top;
           threadMoving = false;
           lastInputAt = performance.now();
           motion.input.noteNativeInput(random() < 0.8 ? "wheel" : "touch");

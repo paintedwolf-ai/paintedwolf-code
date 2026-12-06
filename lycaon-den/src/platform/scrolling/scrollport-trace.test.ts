@@ -4,6 +4,7 @@ import {
   resetStreamScrollDebugForTests,
 } from "../../chat/stream/den-scroll-debug.ts";
 import { createTranscriptRowMeasurements } from "../../chat/transcript/layout/transcript-row-measurements.ts";
+import { flushScrollportFrameForTests } from "./scrollport-frame.ts";
 import {
   bindScrollportMotion,
   bindScrollportNativeInput,
@@ -267,8 +268,6 @@ describe("ScrollportTrace records", () => {
 
     // Now switch to level 2 and verify creation and clear both record extent-hold.
     const level2 = captureScrollDebug("2");
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    const frames = stubAnimationFrames();
     const fixture2 = createScrollportFixture({
       clientHeight: 600,
       initialScrollHeight: 2000,
@@ -278,11 +277,9 @@ describe("ScrollportTrace records", () => {
     document.body.appendChild(fixture2.host);
     fixture2.motion.input.noteNativeInput("wheel");
     fixture2.setNaturalScrollHeight(1850);
-    vi.advanceTimersByTime(160);
-    frames.flush(4, performance.now());
+    flushScrollportFrameForTests(fixture2.viewport);
     fixture2.motion.dispose();
     fixture2.host.remove();
-    vi.useRealTimers();
 
     const holds = level2.ofEvent("extent-hold");
     expect(holds.length).toBeGreaterThanOrEqual(2);

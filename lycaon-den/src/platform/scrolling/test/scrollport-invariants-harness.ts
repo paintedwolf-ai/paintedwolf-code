@@ -46,7 +46,8 @@ export type CloseDisruptionReason =
   | "concurrent_open"
   | "reversed"
   | "growth_transient"
-  | "viewport_resize";
+  | "viewport_resize"
+  | "section_resize_above";
 
 export type CloseMotionRecord = {
   id: number;
@@ -767,7 +768,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         if (!following) {
           const candidates = rows.filter((r) => !r.animating && documentTopOf(r.index) < scrollTopValue);
           if (candidates.length > 0) {
-            markActiveClosesDisrupted("viewport_resize");
+            markActiveClosesDisrupted("section_resize_above");
             const target = candidates[Math.floor(next() * candidates.length)]!;
             const delta = (next() < 0.5 ? -1 : 1) * (20 + Math.floor(next() * 60));
             const nextHeight = Math.max(24, target.height + delta);
@@ -973,6 +974,7 @@ export function summarizeCloseCoverage(results: readonly InvariantRunResult[]): 
     reversed: 0,
     growth_transient: 0,
     viewport_resize: 0,
+    section_resize_above: 0,
   };
   let generated = 0;
   let i2Checked = 0;

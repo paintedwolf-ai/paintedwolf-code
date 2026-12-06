@@ -77,9 +77,6 @@ class ScrollportMotion {
       measureGeometry: (run) => this.extent.measureGeometry(run),
       nativeMaxOffsetY: () => this.extent.nativeMaxOffsetY(),
       reconcilePinnedTail: () => this.tail.reconcilePinnedTail(),
-      onNativeStreamSettled: () => {
-        if (this.clampDetected) this.scheduleLayoutCorrection();
-      },
       scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
       handOffHeldRange: (offset, caller) => this.tail.holdUndeclaredContraction(offset, caller),
       acquireExtentLease: (owner, floorOffset, opts) => this.extent.acquire(owner, floorOffset, opts),
@@ -144,6 +141,21 @@ class ScrollportMotion {
     scheduleScrollportFrame(this.viewport, "measure", this.runLayoutCorrection);
   }
 
+  private isNativelyClamped(
+    nativeOffset: number,
+    intendedOffset = this.intendedOffsetY,
+  ): boolean {
+    if (nativeOffset >= intendedOffset - SCROLL_EPSILON_PX) return false;
+    const publishedMax = Math.max(
+      0,
+      this.extent.geometry("scrollHeight") - this.extent.geometry("clientHeight"),
+    );
+    return (
+      intendedOffset > publishedMax + SCROLL_EPSILON_PX &&
+      Math.abs(nativeOffset - publishedMax) <= SCROLL_EPSILON_PX
+    );
+  }
+
   private readonly runLayoutCorrection = (): void => {
     if (this.disposed) return;
     this.extent.measureGeometry(() => {
@@ -152,14 +164,7 @@ class ScrollportMotion {
       const wasClamped = this.clampDetected;
       this.clampDetected = false;
 
-      const publishedMax = Math.max(
-        0,
-        this.extent.geometry("scrollHeight") - this.extent.geometry("clientHeight"),
-      );
-      const clampedNow =
-        nativeOffset < intended - SCROLL_EPSILON_PX &&
-        intended > publishedMax + SCROLL_EPSILON_PX &&
-        Math.abs(nativeOffset - publishedMax) <= SCROLL_EPSILON_PX;
+      const clampedNow = this.isNativelyClamped(nativeOffset, intended);
       const nativeClamped =
         (wasClamped && nativeOffset < intended - SCROLL_EPSILON_PX) || clampedNow;
 
@@ -192,11 +197,6 @@ class ScrollportMotion {
       }
 
       if (nativeClamped) {
-        if (this.input.nativeStreamLive()) {
-          // Never write scrollTop while WebKit's scrolling thread is live; restore once quiet.
-          this.clampDetected = true;
-          return;
-        }
         const coveredByLease =
           this.extent.hasActiveLease("direct_input") ||
           this.extent.hasActiveLease("pending_correction") ||
@@ -244,19 +244,7 @@ class ScrollportMotion {
 
   private noteObservedOffset = (offset: number): void => {
     this.lastObservedOffsetY = offset;
-    if (this.input.isThumbGestureActive() || offset >= this.intendedOffsetY - SCROLL_EPSILON_PX) {
-      this.intendedOffsetY = offset;
-      this.clampDetected = false;
-      return;
-    }
-    const publishedMax = Math.max(
-      0,
-      this.viewport.scrollHeight - this.viewport.clientHeight,
-    );
-    const clamped =
-      this.intendedOffsetY > publishedMax + SCROLL_EPSILON_PX &&
-      Math.abs(offset - publishedMax) <= SCROLL_EPSILON_PX;
-    if (!clamped) {
+    if (this.input.isThumbGestureActive() || !this.isNativelyClamped(offset)) {
       this.intendedOffsetY = offset;
       this.clampDetected = false;
       return;
@@ -620,20 +608,10 @@ class ScrollportMotion {
     this.extent.invalidateGeometry();
     this.extent.measureGeometry(() => {
       this.input.reconcileLease();
-      let clampedOnLayout = false;
-      if (this.viewport.scrollTop < this.intendedOffsetY - SCROLL_EPSILON_PX) {
-        const publishedMax = Math.max(
-          0,
-          this.extent.geometry("scrollHeight") - this.extent.geometry("clientHeight"),
-        );
-        if (
-          this.intendedOffsetY > publishedMax + SCROLL_EPSILON_PX &&
-          Math.abs(this.viewport.scrollTop - publishedMax) <= SCROLL_EPSILON_PX
-        ) {
-          clampedOnLayout = true;
-          this.clampDetected = true;
-          this.scheduleLayoutCorrection();
-        }
+      const clampedOnLayout = this.isNativelyClamped(this.viewport.scrollTop);
+      if (clampedOnLayout) {
+        this.clampDetected = true;
+        this.scheduleLayoutCorrection();
       }
       this.tail.noteLayoutContraction(
         !this.pressAnchor.active && !this.pendingCorrectionLease && !clampedOnLayout,

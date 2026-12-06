@@ -154,6 +154,7 @@ pub fn run(url: &str) -> i32 {
 
     close_under_resting_pointer(&den, &mut failures);
     glide_journals(&den, &mut failures);
+    clamp_restore_during_live_wheel_stream(&den, &mut failures);
 
     // A chat long enough that rows unmount far above and mount at their estimates on the way
     // back; flicks of several lines, a selection dragged as the last glide lands.
@@ -337,6 +338,110 @@ fn check_glide_journal(label: &str, journal: &str, failures: &mut Vec<String>) {
     if releases != 1 || resizes != 0 {
         failures.push(format!(
             "{label}: expected 1 release and 0 mid-glide resizes, got {releases} releases and {resizes} resizes"
+        ));
+    }
+}
+
+/// Contracts content at the end while a wheel stream holds range, then verifies a real click
+/// lands on the element under the pointer and the journal shows only the clamp restore during the stream.
+fn clamp_restore_during_live_wheel_stream(den: &Driver, failures: &mut Vec<String>) {
+    den.eval("__scrollThread.collapseInnerDisclosures(), 0");
+    den.spin(SETTLE);
+    den.eval("__scrollThread.setTailBlock(240), 0");
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+    den.eval("__scrollThread.journal(), 0");
+
+    // One upward notch unfollows and starts a live wheel stream with range held; contract under it.
+    flick(den, 1, 1);
+    den.eval("__scrollThread.setTailBlock(0), 0");
+
+    let journal = check_in_sync(den, "clamp restore during live wheel stream", failures);
+    println!(
+        "  clamp-restore live-stream journal:\n    {}",
+        journal.replace('\n', "\n    ")
+    );
+    check_live_stream_restore_journal("clamp restore during live wheel stream", &journal, failures);
+
+    // Click the newest activity section header and verify hit testing lands on it.
+    let point = den
+        .eval("JSON.stringify(__scrollThread.sectionPoint())")
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok());
+    if let Some(point) = point.filter(|p| p["inView"] == true) {
+        let x = point["x"].as_f64().unwrap_or(0.0);
+        let y = point["y"].as_f64().unwrap_or(0.0);
+        let open_before = point["open"].as_bool().unwrap_or(false);
+        let at = NSPoint::new(x, WINDOW.height - y);
+        den.send_move(at);
+        den.spin(Duration::from_millis(80));
+        let hovered = den.eval("__scrollThread.hovered()").unwrap_or_default();
+        if hovered.is_empty() || hovered == "none" {
+            failures.push(format!(
+                "clamp restore during live wheel stream: no hovered element before click at ({x:.0},{y:.0})"
+            ));
+        }
+        den.send_click(at, Duration::from_millis(60));
+        check_in_sync(den, "clamp restore during live wheel stream: post-click", failures);
+        let open_after = den
+            .eval("JSON.stringify(__scrollThread.sectionPoint()?.open)")
+            .unwrap_or_default();
+        let toggled = open_after.contains(if open_before { "false" } else { "true" });
+        if !toggled {
+            failures.push(format!(
+                "clamp restore during live wheel stream: click at ({x:.0},{y:.0}) did not toggle section (open_before={open_before}, open_after={open_after}, hover={hovered})"
+            ));
+        }
+    } else {
+        failures.push(
+            "clamp restore during live wheel stream: newest section header not in view for click check".into(),
+        );
+    }
+
+    // Restore tail following so subsequent scenarios start pinned to the newest row.
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+}
+
+fn journal_ms(line: &str) -> Option<u64> {
+    line.split_whitespace()
+        .next()
+        .and_then(|token| token.strip_suffix("ms"))
+        .and_then(|digits| digits.parse().ok())
+}
+
+fn check_live_stream_restore_journal(label: &str, journal: &str, failures: &mut Vec<String>) {
+    let last_wheel_ms = journal
+        .lines()
+        .filter(|line| line.contains(" wheel dy="))
+        .filter_map(journal_ms)
+        .max();
+    let Some(wheel_ms) = last_wheel_ms else {
+        failures.push(format!("{label}: expected wheel event in journal"));
+        return;
+    };
+    let mut restores = 0usize;
+    let mut other_writes = Vec::new();
+    for line in journal.lines() {
+        if !line.contains("[den:scroll] commit ") {
+            continue;
+        }
+        let Some(ts) = journal_ms(line) else { continue };
+        if ts > wheel_ms + 150 {
+            continue;
+        }
+        if line.contains(" source=layout_compensation ") {
+            restores += 1;
+        } else {
+            other_writes.push(line);
+        }
+    }
+    if restores == 0 {
+        failures.push(format!("{label}: expected layout_compensation restore in journal"));
+    }
+    if !other_writes.is_empty() {
+        failures.push(format!(
+            "{label}: unexpected commit during live wheel stream: {}",
+            other_writes.join("; ")
         ));
     }
 }
