@@ -278,44 +278,23 @@ window.__scrollThread = {
     return true;
   },
 
-  /** Finds the newest activity section shell and toggle, or a named section (`"middle"` | `"last"`) in the newest activity group. */
-  sectionTarget(which) {
-    const v = this.stream();
-    if (!v) return null;
-    if (!which) {
-      const shell = [...v.querySelectorAll(".den-activity-span")].at(-1);
-      const toggle = shell?.querySelector(":scope > .den-transcript-disclosure-header");
-      return shell && toggle ? { shell, toggle, section: "activities" } : null;
-    }
-    const group = [...v.querySelectorAll('[data-testid="activity-group-card"]')].at(-1);
-    const sections = [...(group?.querySelectorAll(":scope > [data-activity-group-section]") ?? [])];
-    const host = which === "middle" ? sections.at(-2) : sections.at(-1);
-    const shell = host?.querySelector("[data-transcript-disclosure]") ?? null;
-    const toggle = shell?.querySelector(
-      ":scope > .den-transcript-disclosure-header, :scope > .den-transcript-disclosure-toggle, .den-transcript-disclosure-toggle",
-    );
-    return shell && toggle
-      ? { shell, toggle, section: host?.dataset.activityGroupSection ?? which }
-      : null;
-  },
-
-  /** Collapses any open inner disclosures inside the target section so its header stays in view. */
-  collapseInnerDisclosures(which) {
-    const target = this.sectionTarget(which);
-    if (!target) return 0;
-    const inner = [...target.shell.querySelectorAll('[aria-expanded="true"]')]
-      .filter((el) => el !== target.toggle);
+  /** Collapses any open inner disclosures inside the newest activity section so its header stays in view. */
+  collapseInnerDisclosures() {
+    const shell = [...this.stream().querySelectorAll(".den-activity-span")].at(-1);
+    if (!shell) return 0;
+    const inner = [...shell.querySelectorAll('[aria-expanded="true"]')]
+      .filter((el) => el !== shell.querySelector(":scope > .den-transcript-disclosure-header"));
     for (const el of inner) el.click();
     return inner.length;
   },
 
-  /** The target section header's press point in viewport pixels, and whether it is open. */
-  sectionPoint(which) {
+  /** The newest activity section header's press point in viewport pixels, and whether it is open. */
+  sectionPoint() {
     const v = this.stream();
-    const target = this.sectionTarget(which);
-    if (!v || !target) return null;
     const vr = v.getBoundingClientRect();
-    const el = target.toggle;
+    const shell = [...v.querySelectorAll(".den-activity-span")].at(-1);
+    const el = shell?.querySelector(":scope > .den-transcript-disclosure-header");
+    if (!el) return null;
     const r = el.getBoundingClientRect();
     const x = r.left + 40;
     const y = r.top + r.height / 2;
@@ -328,93 +307,30 @@ window.__scrollThread = {
     return {
       x,
       y,
-      section: target.section,
       open: el.getAttribute("aria-expanded") === "true",
       inView: r.top >= vr.top + 4 && r.bottom <= vr.bottom - 4,
       hit: hitLabel,
     };
   },
 
-  /** Presses the header of the target section when it is in the wanted state. */
-  pressSection(wantOpen, which) {
+  /** Presses the header of the newest activity section when it is in the wanted state. */
+  pressSection(wantOpen) {
     const v = this.stream();
-    const target = this.sectionTarget(which);
-    if (!v || !target) return "no section";
     const vr = v.getBoundingClientRect();
-    const { shell, toggle: el, section } = target;
+    const shell = [...v.querySelectorAll(".den-activity-span")].at(-1);
+    const el = shell?.querySelector(":scope > .den-transcript-disclosure-header");
+    if (!shell || !el) return "no section";
     const open = el.getAttribute("aria-expanded") === "true";
     if (open !== wantOpen) return `already ${open ? "open" : "closed"}`;
     const r = el.getBoundingClientRect();
     const init = { bubbles: true, cancelable: true, detail: 1, clientX: r.left + 40, clientY: r.top + r.height / 2, view: window };
-    this.log?.(`press section=${section} open=${open} headerTop=${Math.round(r.top - vr.top)} inView=${r.top > vr.top && r.bottom < vr.bottom} shell=${Math.round(shell.getBoundingClientRect().height)} entries=${shell.dataset.count ?? shell.dataset.files ?? "?"}`);
+    this.log?.(`press section open=${open} headerTop=${Math.round(r.top - vr.top)} inView=${r.top > vr.top && r.bottom < vr.bottom} shell=${Math.round(shell.getBoundingClientRect().height)} entries=${shell.dataset.count}`);
     el.dispatchEvent(new PointerEvent("pointerdown", { ...init, pointerType: "mouse" }));
     el.dispatchEvent(new MouseEvent("mousedown", init));
     el.dispatchEvent(new PointerEvent("pointerup", { ...init, pointerType: "mouse" }));
     el.dispatchEvent(new MouseEvent("mouseup", init));
     el.dispatchEvent(new MouseEvent("click", init));
     return `${open ? "close" : "open"} ${el.textContent.trim().replace(/\s+/g, " ").slice(0, 40)}`;
-  },
-
-  /**
-   * Starts a live manual turn held open at the LLM gate whose activity group has three sections
-   * (approvals, files with 3 edits, activities with 6 tool calls).
-   */
-  async startLiveThreeSectionTurn() {
-    await __harness.llm.manual();
-    const sent = await __harness.sendPrompt("Update probe-1.txt, probe-2.txt, probe-3.txt and inspect them.");
-    if (sent?.ok !== true) throw new Error(`sendPrompt failed: ${JSON.stringify(sent)}`);
-    await __harness.llm.pending(30_000);
-    const held = await __harness.goto("checkpoint-held", { command: "git push origin main" });
-    if (held?.ok !== true) throw new Error(`checkpoint-held failed: ${JSON.stringify(held)}`);
-    // Load and call `update_progress` first so the host's work-tracking guard admits file writes.
-    await __harness.llm.respond({
-      toolCalls: [{ name: "request_tools", args: { need: "update_progress" } }],
-    });
-    await __harness.llm.pending(30_000);
-    await __harness.llm.respond({
-      toolCalls: [{
-        name: "update_progress",
-        args: { replace: [{ label: "Write three probe files" }, { label: "Inspect the probe files" }] },
-      }],
-    });
-    await __harness.llm.pending(30_000);
-    await __harness.llm.respond({
-      toolCalls: [
-        { name: "command", args: { command: "printf 'probe line 1\\nprobe line 2\\nprobe line 3\\n' > probe-1.txt" } },
-        { name: "command", args: { command: "printf 'probe line 1\\nprobe line 2\\nprobe line 3\\n' > probe-2.txt" } },
-        { name: "command", args: { command: "printf 'probe line 1\\nprobe line 2\\nprobe line 3\\n' > probe-3.txt" } },
-        { name: "command", args: { command: "cat probe-1.txt" } },
-        { name: "command", args: { command: "cat probe-2.txt" } },
-        { name: "command", args: { command: "cat probe-3.txt" } },
-      ],
-    });
-    // Park the turn on its follow-up LLM step so the transcript ends in a running turn.
-    await __harness.llm.pending(30_000);
-    for (let i = 0; i < 60; i++) {
-      const group = [...(this.stream()?.querySelectorAll('[data-testid="activity-group-card"]') ?? [])].at(-1);
-      const sections = [...(group?.querySelectorAll(":scope > [data-activity-group-section]") ?? [])]
-        .map((el) => el.dataset.activityGroupSection);
-      if (sections.length >= 3) {
-        return JSON.stringify({
-          sections,
-          running: Boolean(document.querySelector('[data-testid="thinking-indicator"]')),
-        });
-      }
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    const group = [...(this.stream()?.querySelectorAll('[data-testid="activity-group-card"]') ?? [])].at(-1);
-    const sections = [...(group?.querySelectorAll(":scope > [data-activity-group-section]") ?? [])]
-      .map((el) => el.dataset.activityGroupSection);
-    throw new Error(
-      `live turn activity group did not reach 3 sections (got ${JSON.stringify(sections)}; transcript=${JSON.stringify(__harness.transcript())})`,
-    );
-  },
-
-  /** Finishes the held manual turn so subsequent scenarios run on an idle session. */
-  async finishLiveTurn() {
-    await __harness.llm.respond({ text: "Probe complete." });
-    await __harness.waitForIdle(30_000);
-    return true;
   },
 
   /** A pointer-shaped press on the newest visible disclosure; returns its label. */

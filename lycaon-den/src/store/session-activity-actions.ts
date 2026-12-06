@@ -17,30 +17,14 @@ function updateSubmissions(
   });
 }
 
-const activityRevisions = new Map<string, number>();
-
-/** Monotonic revision of in-place `sessionActivity[sessionId]` mutations. */
-export function sessionActivityRevision(sessionId: string): number {
-  return activityRevisions.get(sessionId) ?? 0;
-}
-
 /** Upsert live session activity and remove empty entries. */
 export function mutateSessionActivity(
   draft: AppState,
   sessionId: string,
   apply: (entry: SessionActivity) => void,
 ): void {
-  let entry = draft.sessionActivity[sessionId];
-  if (!entry) {
-    entry = {};
-    draft.sessionActivity[sessionId] = entry;
-  }
+  const entry: SessionActivity = { ...draft.sessionActivity[sessionId] };
   apply(entry);
-  if (entry.llmTurn === undefined) delete entry.llmTurn;
-  if (entry.promptSubmissions === undefined) delete entry.promptSubmissions;
-  if (entry.stopping === undefined) delete entry.stopping;
-  if (entry.activities === undefined) delete entry.activities;
-  activityRevisions.set(sessionId, (activityRevisions.get(sessionId) ?? 0) + 1);
   if (
     !entry.llmTurn &&
     !entry.promptSubmissions?.length &&
@@ -48,7 +32,9 @@ export function mutateSessionActivity(
     Object.keys(entry.activities ?? {}).length === 0
   ) {
     delete draft.sessionActivity[sessionId];
+    return;
   }
+  draft.sessionActivity[sessionId] = entry;
 }
 
 export function createSessionActivityActions(state: AppState, setState: StoreSetter<AppState>): Pick<AppStoreActions,
@@ -179,7 +165,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
         } else if (event.status === "ok") {
           mutateSessionActivity(draft, sessionId, (entry) => {
             if (entry.llmTurn) {
-              entry.llmTurn.status = "done";
+              entry.llmTurn = { ...entry.llmTurn, status: "done" };
             }
           });
           // The latest prompt updates foreground context occupancy.
@@ -196,7 +182,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
           }
           mutateSessionActivity(draft, sessionId, (entry) => {
             if (entry.llmTurn) {
-              entry.llmTurn.status = "error";
+              entry.llmTurn = { ...entry.llmTurn, status: "error" };
             }
           });
         }
@@ -209,15 +195,14 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
       if (!sessionId || !activityId) return;
       setState((draft) => {
         mutateSessionActivity(draft, sessionId, (entry) => {
+          const activities = { ...(entry.activities ?? {}) };
           if (event.status === "active") {
-            entry.activities ??= {};
-            entry.activities[activityId] = event;
-          } else if (entry.activities) {
-            delete entry.activities[activityId];
-            if (Object.keys(entry.activities).length === 0) {
-              entry.activities = undefined;
-            }
+            activities[activityId] = event;
+          } else {
+            delete activities[activityId];
           }
+          entry.activities =
+            Object.keys(activities).length > 0 ? activities : undefined;
         });
       });
     },
