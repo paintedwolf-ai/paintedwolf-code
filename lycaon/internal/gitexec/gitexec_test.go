@@ -543,3 +543,11 @@ type stubHostConfig struct {
 func (s stubHostConfig) HelperFor(context.Context, string) string        { return s.helper }
 func (s stubHostConfig) SSHCommand(context.Context) string               { return s.ssh }
 func (s stubHostConfig) SigningConfig(context.Context) HostSigningConfig { return HostSigningConfig{} }
+
+func (e execution) buildArgv(ctx context.Context, cwd string, opts Opts, args []string) ([]string, networkFacts, error) {
+	hostSigning, err := e.hostSigningEntries(ctx, opts)
+	if err != nil {
+		return nil, networkFacts{}, err
+	}
+	return e.buildArgvWithSigning(ctx, cwd, opts, args, hostSigning)
+}
