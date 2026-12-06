@@ -22,14 +22,20 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import hashlib
+import json
 import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import time
 
 from .app import InstalledApp
-from .desktop_ui import interactive_window
+from .desktop_ui import DesktopUI, interactive_window
+from .process import run
+from .profile_observer import project_for_owned_root
 from .records import CaseFailed, CaseUnavailable, retain
+from .ui_adapter import dismiss_first_run_gate
 
 CAPABILITY = "recovery"
 CASE = "ext4-and-reflink-storage"
@@ -145,9 +151,116 @@ def _assert_capture_complete(app: InstalledApp, label: str) -> None:
         raise CaseFailed(f"{label}-capture-incomplete-or-output-limit")
 
 
+def _observe_opened_fixture_in_ui(app: InstalledApp, filename: str, *, timeout: float = 15.0) -> bool:
+    """Confirm the installed app Files view surfaced the opened fixture filename via AT-SPI."""
+    with DesktopUI(app) as ui:
+        try:
+            dismiss_first_run_gate(ui, timeout=min(timeout, 8.0))
+        except CaseUnavailable:
+            pass
+        try:
+            ui.click("Files")
+        except CaseUnavailable:
+            pass
+        deadline = time.monotonic() + timeout
+        while True:
+            scan_deadline = min(deadline, time.monotonic() + 3.0)
+            try:
+                for _app_node, window in ui.windows(scan_deadline):
+                    for node in ui.descendants(window, scan_deadline):
+                        try:
+                            name = str(getattr(node, "name", "") or "")
+                        except Exception:
+                            continue
+                        if filename in name and ui.visible(node):
+                            return True
+            except CaseUnavailable:
+                pass
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.25)
+
+
+def _verify_store_baseline_cli(binding: dict, store_path: Path) -> dict:
+    """Invoke the supported installed `pw diagnostics store-baseline` CLI."""
+    result = run(binding, "pw", ["diagnostics", "store-baseline", str(store_path)])
+    if result.get("exit_code") != 0 or result.get("timed_out") or result.get("output_limit"):
+        raise CaseFailed(f"pw-diagnostics-store-baseline-failed: exit_code={result.get('exit_code')}")
+    try:
+        payload = json.loads(result["stdout"].decode("utf-8", errors="replace"))
+    except (ValueError, KeyError, AttributeError) as exc:
+        raise CaseFailed(f"pw-diagnostics-store-baseline-invalid-json: {exc}") from exc
+    if not isinstance(payload, dict) or payload.get("compatible") is not True:
+        raise CaseFailed(f"pw-diagnostics-store-baseline-incompatible: {payload!r}")
+    return payload
+
+
 def _verify_app_volume_storage_io(binding: dict, volume_root: Path, label: str) -> dict:
-    """Hook for driving real installed-app workspace/reflink storage I/O on volume_root."""
-    raise CaseUnavailable("installed-app-volume-reflink-operation-not-wired")
+    """Drive real installed-app workspace open (`pw open`) + store-baseline verification on volume_root."""
+    fstype = _mount_fstype(volume_root)
+    if label == "reflink":
+        if fstype not in REFLINK_FSTYPES:
+            raise CaseFailed(f"reflink-io-volume-unsupported-fstype: {fstype}")
+        if not _probe_ficlone_supported(volume_root):
+            raise CaseFailed(f"reflink-io-volume-no-ficlone: {volume_root}")
+        ficlone_supported = True
+    else:
+        ficlone_supported = _probe_ficlone_supported(volume_root)
+
+    with tempfile.TemporaryDirectory(dir=volume_root, prefix=f"pw-storage-io-{label}-") as ws_tmp:
+        ws = Path(ws_tmp)
+        fixture = ws / f"storage-fixture-{label}.txt"
+        payload = f"painted-wolf-storage-io-{label}\n".encode("utf-8")
+        fixture.write_bytes(payload)
+        before_sha = hashlib.sha256(payload).hexdigest()
+
+        app = InstalledApp(binding)
+        try:
+            with app:
+                win = interactive_window(app)
+                health = app.request("GET", "/health")
+                if health.get("status") != 200:
+                    raise CaseFailed(f"{label}-io-unhealthy: /health={health.get('status')}")
+                opened = run(binding, "pw", ["open", str(ws)], timeout=30)
+                if opened.get("exit_code") != 0 or opened.get("timed_out") or opened.get("output_limit"):
+                    raise CaseFailed(f"{label}-io-pw-open-failed: exit_code={opened.get('exit_code')}")
+                project_record = None
+                proj_deadline = time.monotonic() + 10.0
+                while time.monotonic() < proj_deadline:
+                    project_record = project_for_owned_root(app, ws)
+                    if project_record is not None:
+                        break
+                    time.sleep(0.25)
+                if project_record is None:
+                    raise CaseFailed(f"{label}-io-project-not-recorded-in-store")
+                opened_observed = _observe_opened_fixture_in_ui(app, fixture.name)
+                if not opened_observed:
+                    raise CaseFailed(f"{label}-io-fixture-not-observed-in-installed-ui")
+        finally:
+            app.stop()
+        _assert_capture_complete(app, f"{label}-io")
+        after_sha = hashlib.sha256(fixture.read_bytes()).hexdigest()
+        if after_sha != before_sha:
+            raise CaseFailed(f"{label}-io-fixture-mutated-unexpectedly")
+        store_path = _store_db_path()
+        integrity = _check_store_db_integrity(store_path)
+        baseline = _verify_store_baseline_cli(binding, store_path)
+        rev = (health.get("body") or {}).get("store_revision")
+        if type(rev) is not int:
+            raise CaseFailed(f"{label}-io-store-revision-invalid: {rev!r}")
+        return {
+            "passed": True,
+            "label": label,
+            "volume_fstype": fstype,
+            "ficlone_supported": ficlone_supported,
+            "project_record": project_record,
+            "opened_fixture_observed": opened_observed,
+            "fixture_sha256_preserved": True,
+            "store_db_integrity": integrity,
+            "store_baseline": baseline,
+            "store_revision": rev,
+            "window": win,
+        }
 
 
 def _exercise_installed_app_restart_and_store(

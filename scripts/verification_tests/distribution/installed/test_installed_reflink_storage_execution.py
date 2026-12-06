@@ -221,7 +221,7 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
             doc = json.loads((evidence_root / "recovery/ext4-and-reflink-storage/execution.json").read_text())
             return result, doc
 
-    def test_honest_unverified_even_with_reflink_volume_until_app_storage_io_wired(self) -> None:
+    def test_honest_unverified_when_app_storage_io_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as reflink_tmp:
             apps = [
                 _FakeApp(store_revision=1),
@@ -229,12 +229,86 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
                 _FakeApp(store_revision=3),
                 _FakeApp(store_revision=4),
             ]
-            result, doc = self._run(apps, reflink_vol=Path(reflink_tmp))
+            result, doc = self._run(
+                apps,
+                reflink_vol=Path(reflink_tmp),
+                app_io_hook=CaseUnavailable("atspi-unavailable"),
+            )
         self.assertEqual(result["status"], "unverified")
         subs = doc["observations"]["sub_assertions"]
         self.assertEqual(subs["ext4_workspace_storage"], "passed")
         self.assertEqual(subs["reflink_volume_mount"], "passed")
         self.assertIn("unverified", subs["installed_app_volume_storage_io"])
+
+    def test_wired_app_volume_storage_io_passes_and_negative_controls_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as reflink_tmp:
+            apps = [
+                _FakeApp(store_revision=1),
+                _FakeApp(store_revision=2),
+                _FakeApp(store_revision=3),
+                _FakeApp(store_revision=4),
+                _FakeApp(store_revision=5),
+                _FakeApp(store_revision=6),
+            ]
+            baseline_ok = {
+                "exit_code": 0,
+                "timed_out": False,
+                "output_limit": False,
+                "stdout": json.dumps({"compatible": True, "schema_version": 5, "store_schema_version": 5}).encode(),
+                "stderr": b"",
+            }
+            pw_open_ok = {"exit_code": 0, "timed_out": False, "output_limit": False, "stdout": b"", "stderr": b""}
+
+            def fake_run(_binding, _bin, args, **_kw):
+                if args and args[0] == "open":
+                    return pw_open_ok
+                return baseline_ok
+
+            with (
+                mock.patch.object(drs, "_observe_opened_fixture_in_ui", return_value=True),
+                mock.patch.object(drs, "project_for_owned_root", return_value={"project_id": "p1", "root_id": "r1"}),
+                mock.patch.object(drs, "run", side_effect=fake_run),
+            ):
+                result, doc = self._run(apps, reflink_vol=Path(reflink_tmp))
+            self.assertEqual(result["status"], "passed")
+            self.assertEqual(
+                doc["observations"]["sub_assertions"],
+                {
+                    "ext4_workspace_storage": "passed",
+                    "reflink_volume_mount": "passed",
+                    "installed_app_volume_storage_io": "passed",
+                },
+            )
+
+            # Negative control: store-baseline CLI reports incompatible -> failed
+            apps_bad = [_FakeApp(store_revision=i) for i in range(1, 7)]
+            baseline_bad = {
+                **baseline_ok,
+                "stdout": json.dumps({"compatible": False, "schema_version": 5, "store_schema_version": 4}).encode(),
+            }
+
+            def fake_run_bad(_binding, _bin, args, **_kw):
+                if args and args[0] == "open":
+                    return pw_open_ok
+                return baseline_bad
+
+            with (
+                mock.patch.object(drs, "_observe_opened_fixture_in_ui", return_value=True),
+                mock.patch.object(drs, "project_for_owned_root", return_value={"project_id": "p1", "root_id": "r1"}),
+                mock.patch.object(drs, "run", side_effect=fake_run_bad),
+            ):
+                res_bad, _ = self._run(apps_bad, reflink_vol=Path(reflink_tmp))
+            self.assertEqual(res_bad["status"], "failed")
+
+            # Negative control: opened fixture never surfaced in installed UI -> failed
+            apps_unseen = [_FakeApp(store_revision=i) for i in range(1, 7)]
+            with (
+                mock.patch.object(drs, "_observe_opened_fixture_in_ui", return_value=False),
+                mock.patch.object(drs, "project_for_owned_root", return_value={"project_id": "p1", "root_id": "r1"}),
+                mock.patch.object(drs, "run", side_effect=fake_run),
+            ):
+                res_unseen, _ = self._run(apps_unseen, reflink_vol=Path(reflink_tmp))
+            self.assertEqual(res_unseen["status"], "failed")
 
     def test_full_pass_only_when_ext4_reflink_and_app_storage_io_all_pass(self) -> None:
         with tempfile.TemporaryDirectory() as reflink_tmp:
@@ -260,7 +334,11 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
         )
 
     def test_honest_unverified_when_reflink_or_desktop_unavailable(self) -> None:
-        result, doc = self._run([_FakeApp(store_revision=1), _FakeApp(store_revision=2)], reflink_vol=None)
+        result, doc = self._run(
+            [_FakeApp(store_revision=1), _FakeApp(store_revision=2)],
+            reflink_vol=None,
+            app_io_hook=lambda *a: {"passed": True},
+        )
         self.assertEqual(result["status"], "unverified")
         self.assertEqual(doc["observations"]["sub_assertions"]["ext4_workspace_storage"], "passed")
         self.assertIn("unverified", doc["observations"]["sub_assertions"]["reflink_volume_mount"])
