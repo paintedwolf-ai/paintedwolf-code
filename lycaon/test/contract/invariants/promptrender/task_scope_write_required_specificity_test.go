@@ -46,24 +46,24 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 			request:   toolreach.Offered([]string{"task", "instruct_worker"}),
 			wantCalls: []string{"task", "task", "instruct_worker"},
 			wantSub: []string{
-				"task(scope.mode: read",
-				"task(agent_type:",
-				"instruct_worker(agent_type:",
+				`task(scope.mode="read"`,
+				`task(agent_type="implementer", scope.mode="write"`,
+				`instruct_worker(agent_type="implementer"`,
 				"scope follows the agent",
 			},
-			forbidSub: []string{"tool_search"},
+			forbidSub: []string{toolreach.LoaderTool},
 		},
 		{
 			name: "task_active_instruct_worker_deferred",
 			request: toolreach.Freeze(
-				[]string{"task", "tool_search"},
+				[]string{"task", toolreach.LoaderTool},
 				toolsurface.Compile(nil, []string{"instruct_worker"}),
 			),
-			wantCalls: []string{"task", "task", "instruct_worker"},
+			wantCalls: []string{"task", "task", toolreach.LoaderTool, "instruct_worker"},
 			wantSub: []string{
-				"task(agent_type:",
-				"tool_search",
-				"instruct_worker(agent_type:",
+				`task(agent_type="implementer", scope.mode="write"`,
+				toolreach.LoaderTool,
+				`instruct_worker(agent_type="implementer"`,
 			},
 		},
 		{
@@ -71,8 +71,8 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 			request:   toolreach.Offered([]string{"task"}),
 			wantCalls: []string{"task", "task"},
 			wantSub: []string{
-				"task(scope.mode: read",
-				"task(agent_type:",
+				`task(scope.mode="read"`,
+				`task(agent_type="implementer", scope.mode="write"`,
 			},
 			forbidSub: []string{"instruct_worker"},
 		},
@@ -82,7 +82,7 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 			wantCalls: []string{"instruct_worker"},
 			wantSub: []string{
 				"Use a read-only profile for survey",
-				"instruct_worker(agent_type:",
+				`instruct_worker(agent_type="implementer"`,
 				"scope follows the agent",
 			},
 			forbidSub: []string{"`task("},
