@@ -136,17 +136,17 @@ async function trackPaintedTop(page: Page, summary: Locator): Promise<() => Prom
  * Records painted viewport geometry on every frame: a task queued from a frame callback
  * runs after that frame renders, so a clamp or spacer repaired later in the frame is not hidden.
  */
-async function trackPaintedClose(page: Page): Promise<() => Promise<Array<{ top: number; gap: number; holdCount: number }>>> {
+async function trackPaintedClose(page: Page): Promise<() => Promise<Array<{ top: number; gap: number | null; holdCount: number }>>> {
   await stream(page).evaluate((el) => {
     const w = window as unknown as {
-      __paintedClose: Array<{ top: number; gap: number; holdCount: number }>;
+      __paintedClose: Array<{ top: number; gap: number | null; holdCount: number }>;
       __stopPaintedClose: boolean;
     };
     w.__paintedClose = [];
     w.__stopPaintedClose = false;
     const sample = () => {
       const end = el.querySelector("[data-transcript-end]");
-      const gap = end ? Math.max(0, el.getBoundingClientRect().bottom - end.getBoundingClientRect().bottom) : 0;
+      const gap = end ? Math.max(0, el.getBoundingClientRect().bottom - end.getBoundingClientRect().bottom) : null;
       const holdCount = el.querySelectorAll("[data-scrollport-extent-hold]").length;
       w.__paintedClose.push({ top: el.scrollTop, gap, holdCount });
     };
@@ -158,7 +158,7 @@ async function trackPaintedClose(page: Page): Promise<() => Promise<Array<{ top:
   });
   return () => page.evaluate(() => {
     const w = window as unknown as {
-      __paintedClose: Array<{ top: number; gap: number; holdCount: number }>;
+      __paintedClose: Array<{ top: number; gap: number | null; holdCount: number }>;
       __stopPaintedClose: boolean;
     };
     w.__stopPaintedClose = true;
@@ -177,9 +177,11 @@ webE2e("a card collapsed at the tail follows the painted content end in-frame wi
   await expect(card).not.toHaveAttribute("data-animating", "true");
   const samples = await stopCloseTrace();
 
-  // No extent-hold spacer and no blank area beyond normal inset on any painted frame during close.
+  // Fail closed if any sampled frame missed the transcript end, held a spacer, or left blank area.
   expect(samples.length).toBeGreaterThan(0);
-  const heldFrames = samples.filter((s) => s.holdCount > 0 || s.gap > inset + 2);
+  const missingEndFrames = samples.filter((s) => s.gap === null || !Number.isFinite(s.gap));
+  expect(missingEndFrames, `frames missing transcript end ${JSON.stringify(missingEndFrames)}`).toEqual([]);
+  const heldFrames = samples.filter((s) => s.holdCount > 0 || (s.gap ?? Infinity) > inset + 2);
   expect(heldFrames, `held frames ${JSON.stringify(heldFrames)}`).toEqual([]);
   await expect(stream(page).locator(`[${SCROLLPORT_EXTENT_HOLD_ATTR}]`)).toHaveCount(0);
 
@@ -203,6 +205,7 @@ webE2e("a card collapsed at the tail follows the painted content end in-frame wi
   await expect(card).toHaveAttribute("data-expanded", "true");
   await expect(card).not.toHaveAttribute("data-animating", "true");
   const openTops = await stopOpenTrace();
+  expect(openTops.length).toBeGreaterThan(0);
   expect(Math.abs((await summary.boundingBox())!.y - openBox.y)).toBeLessThanOrEqual(1);
   const openMoved = openTops.filter((frameTop) => Math.abs(frameTop - openBox.y) > 1);
   expect(openMoved, `painted open header tops ${openTops.map(Math.round).join(", ")}`).toEqual([]);
