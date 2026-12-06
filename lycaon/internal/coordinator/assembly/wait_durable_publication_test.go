@@ -1,11 +1,13 @@
 package assembly
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -27,50 +29,185 @@ func sessionRows27To36Fixture() []api.Message {
 	}
 }
 
-// TestProviderMessagesFixtureCapture exercises BuildKnownPrefix and
-// BuildCompletionMessages on the session rows 27-36 fixture. When
-// BR08_CAPTURE_PATH is set, it writes deterministic JSON for before/after
-// byte-identity verification.
-func TestProviderMessagesFixtureCapture(t *testing.T) {
-	engine := prefixStabilityEngine(t)
+func closedUnansweredCarrierFixture() []api.Message {
+	return []api.Message{
+		{ID: "u-closed", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "inspect"},
+		{
+			ID:        "a-closed",
+			Role:      api.MessageRoleAssistant,
+			Content:   "Checking the build output now.",
+			ToolCalls: []api.ToolCall{{ID: "tc-unanswered", Name: "read"}},
+		},
+		{
+			ID:      api.MidTurnNoteID("a-closed"),
+			Role:    api.MessageRoleAssistant,
+			Kind:    api.MessageKindAgentNote,
+			Content: "Checking the build output now.",
+		},
+	}
+}
+
+func compactedAwayCarrierFixture() []api.Message {
+	return []api.Message{
+		{ID: "u-compacted", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "continue"},
+		{
+			ID:      api.MidTurnNoteID("a-compacted"),
+			Role:    api.MessageRoleAssistant,
+			Kind:    api.MessageKindAgentNote,
+			Content: "Earlier update whose carrier was compacted away.",
+		},
+		{
+			ID:        "a-live",
+			Role:      api.MessageRoleAssistant,
+			Content:   "Running the next step.",
+			ToolCalls: []api.ToolCall{{ID: "tc-live", Name: "command"}},
+		},
+		{
+			ID:      api.MidTurnNoteID("a-live"),
+			Role:    api.MessageRoleAssistant,
+			Kind:    api.MessageKindAgentNote,
+			Content: "Running the next step.",
+		},
+		{
+			ID:         "tr-live",
+			Role:       api.MessageRoleTool,
+			Content:    "ok",
+			ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "tc-live"},
+		},
+	}
+}
+
+type passthroughScanGuidance struct {
+	seen []api.Message
+}
+
+func (p *passthroughScanGuidance) PrependGuidance(_ context.Context, _ string, messages []api.Message) []api.Message {
+	p.seen = append([]api.Message(nil), messages...)
+	return append([]api.Message{{Role: api.MessageRoleSystem, Content: "scan guidance"}}, messages...)
+}
+
+// TestBuildCompletionMessagesNilPromptsWithScanGuidanceDropsDerivedNote covers
+// the Prompts==nil / ScanGuidance!=nil branch in BuildCompletionMessages so
+// loop history containing durable mid-turn notes never leaks derived notes
+// into PrependGuidance or provider output.
+func TestBuildCompletionMessagesNilPromptsWithScanGuidanceDropsDerivedNote(t *testing.T) {
+	scan := &passthroughScanGuidance{}
+	engine := &AssemblyEngine{}
+	engine.SetDeps(AssemblyDeps{ScanGuidance: scan})
 	sess := &api.Session{
-		ID:            "br08-fixture",
+		ID:            "br08-nil-prompts",
 		Posture:       api.SessionPostureBuild,
 		AgentType:     orchestration.ProfileCoordinator,
-		WorkspacePath: "/workspace/br08-fixture",
+		WorkspacePath: "/workspace/br08-nil-prompts",
 	}
 	history := sessionRows27To36Fixture()
-	frame, err := engine.deps().CoordinatorFrame.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
-	testutil.FailErr(t, "build frame", err)
 
-	known, err := engine.BuildKnownPrefix(t.Context(), sess, history, frame)
-	testutil.FailErr(t, "BuildKnownPrefix", err)
-
-	engine.BeginPromptTurn(sess.ID)
-	engine.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, history).SurfaceID)
-	full, err := engine.BuildCompletionMessages(t.Context(), sess, history, &frame)
-	testutil.FailErr(t, "BuildCompletionMessages", err)
-
-	if len(known) == 0 || len(full) < len(known) || !reflect.DeepEqual(known, full[:len(known)]) {
-		t.Fatalf("known prefix does not match completion prefix: known=%d full=%d", len(known), len(full))
-	}
+	got, err := engine.BuildCompletionMessages(t.Context(), sess, history, nil)
+	testutil.FailErr(t, "BuildCompletionMessages (Prompts==nil)", err)
 
 	derivedNoteID := api.MidTurnNoteID("a32")
-	for _, msg := range full {
+	for _, msg := range scan.seen {
 		if msg.ID == derivedNoteID {
-			t.Fatalf("derived mid-turn note %s leaked into provider messages", derivedNoteID)
+			t.Fatalf("ScanGuidance.PrependGuidance received derived note %s", derivedNoteID)
+		}
+	}
+	for _, msg := range got {
+		if msg.ID == derivedNoteID {
+			t.Fatalf("BuildCompletionMessages (Prompts==nil) leaked derived note %s", derivedNoteID)
+		}
+	}
+	if len(got) == 0 || !strings.Contains(got[0].Content, "scan guidance") {
+		t.Fatalf("expected scan guidance in system message, got %+v", got)
+	}
+}
+
+// TestProviderMessagesFixtureCapture exercises BuildKnownPrefix and
+// BuildCompletionMessages on:
+//   - session rows 27-36
+//   - a carrier whose unanswered tool calls are removed by CloseToolCallGroupsForPrompt
+//   - a compacted-away carrier whose orphaned note must survive
+//
+// When BR08_CAPTURE_PATH is set, it writes deterministic JSON for before/after
+// byte-identity verification against the base commit.
+func TestProviderMessagesFixtureCapture(t *testing.T) {
+	type fixtureCapture struct {
+		KnownPrefix        []api.Message `json:"known_prefix"`
+		CompletionMessages []api.Message `json:"completion_messages"`
+	}
+	fixtures := []struct {
+		name            string
+		history         []api.Message
+		mustDropNoteIDs []string
+		mustKeepNoteIDs []string
+	}{
+		{
+			name:            "session_rows_27_to_36",
+			history:         sessionRows27To36Fixture(),
+			mustDropNoteIDs: []string{api.MidTurnNoteID("a32")},
+		},
+		{
+			name:            "closed_unanswered_carrier",
+			history:         closedUnansweredCarrierFixture(),
+			mustDropNoteIDs: []string{api.MidTurnNoteID("a-closed")},
+		},
+		{
+			name:            "compacted_away_carrier",
+			history:         compactedAwayCarrierFixture(),
+			mustDropNoteIDs: []string{api.MidTurnNoteID("a-live")},
+			mustKeepNoteIDs: []string{api.MidTurnNoteID("a-compacted")},
+		},
+	}
+
+	captures := make(map[string]fixtureCapture, len(fixtures))
+	for _, fx := range fixtures {
+		engine := prefixStabilityEngine(t)
+		sess := &api.Session{
+			ID:            "br08-" + fx.name,
+			Posture:       api.SessionPostureBuild,
+			AgentType:     orchestration.ProfileCoordinator,
+			WorkspacePath: "/workspace/br08-fixture",
+		}
+		frame, err := engine.deps().CoordinatorFrame.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
+		testutil.FailErr(t, "build frame "+fx.name, err)
+
+		known, err := engine.BuildKnownPrefix(t.Context(), sess, fx.history, frame)
+		testutil.FailErr(t, "BuildKnownPrefix "+fx.name, err)
+
+		engine.BeginPromptTurn(sess.ID)
+		engine.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, fx.history).SurfaceID)
+		full, err := engine.BuildCompletionMessages(t.Context(), sess, fx.history, &frame)
+		testutil.FailErr(t, "BuildCompletionMessages "+fx.name, err)
+
+		if len(known) == 0 || len(full) < len(known) || !reflect.DeepEqual(known, full[:len(known)]) {
+			t.Fatalf("%s: known prefix does not match completion prefix: known=%d full=%d", fx.name, len(known), len(full))
+		}
+		for _, id := range fx.mustDropNoteIDs {
+			for _, msg := range full {
+				if msg.ID == id {
+					t.Fatalf("%s: derived mid-turn note %s leaked into provider messages", fx.name, id)
+				}
+			}
+		}
+		for _, id := range fx.mustKeepNoteIDs {
+			found := false
+			for _, msg := range full {
+				if msg.ID == id {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("%s: orphaned note %s was dropped from provider messages", fx.name, id)
+			}
+		}
+		captures[fx.name] = fixtureCapture{
+			KnownPrefix:        known,
+			CompletionMessages: full,
 		}
 	}
 
 	if path := os.Getenv("BR08_CAPTURE_PATH"); path != "" {
-		payload := struct {
-			KnownPrefix        []api.Message `json:"known_prefix"`
-			CompletionMessages []api.Message `json:"completion_messages"`
-		}{
-			KnownPrefix:        known,
-			CompletionMessages: full,
-		}
-		raw, err := json.MarshalIndent(payload, "", "  ")
+		raw, err := json.MarshalIndent(captures, "", "  ")
 		testutil.FailErr(t, "marshal provider capture", err)
 		testutil.FailErr(t, "write provider capture", os.WriteFile(path, append(raw, '\n'), 0o600))
 	}

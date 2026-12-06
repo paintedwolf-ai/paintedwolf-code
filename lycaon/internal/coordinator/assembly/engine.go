@@ -234,7 +234,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	messages := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(history))
 	if deps.Prompts == nil {
 		if deps.ScanGuidance != nil {
-			messages = deps.ScanGuidance.PrependGuidance(ctx, sess.ID, history)
+			messages = deps.ScanGuidance.PrependGuidance(ctx, sess.ID, messages)
 		}
 		return transcript.ProjectFor(contentAudience(sess, e.cache.LoadTurn(sess.ID).SurfaceID), llm.AppendHostSecretRedactionNotice(messages)), nil
 	}
