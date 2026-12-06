@@ -29,7 +29,6 @@ vi.mock("../windows/watch-window-exit.ts", () => ({ watchWindowExit }));
 const {
   reconcileActiveScope,
   reconcileRecentsWithStores,
-  refreshCodeScanCache,
   fetchHealth,
   noteStoreRevision,
   noteHealthResponse,
@@ -43,7 +42,6 @@ const {
 } = vi.hoisted(() => ({
   reconcileActiveScope: vi.fn(),
   reconcileRecentsWithStores: vi.fn(),
-  refreshCodeScanCache: vi.fn(),
   fetchHealth: vi.fn(),
   noteStoreRevision: vi.fn(),
   noteHealthResponse: vi.fn(() => null),
@@ -69,7 +67,6 @@ vi.mock("../persistence/preflight-store.ts", () => ({ refreshPreflight, resetPre
 vi.mock("../../chat/session/session-reconcile.ts", () => ({
   reconcileActiveScope,
   reconcileRecentsWithStores,
-  refreshCodeScanCache,
 }));
 
 vi.mock("./health.ts", () => ({
@@ -162,7 +159,6 @@ export function installConnectionFixtureCleanup() {
     watchWindowExit.mockClear();
     reconcileActiveScope.mockReset();
     reconcileRecentsWithStores.mockReset();
-    refreshCodeScanCache.mockReset();
     fetchHealth.mockReset();
     noteStoreRevision.mockReset();
     noteHealthResponse.mockReset();
@@ -209,7 +205,6 @@ export function installConnectionFixtureCleanup() {
         url: "http://test/events",
       };
     });
-    refreshCodeScanCache.mockResolvedValue(undefined);
     reconcileRecentsWithStores.mockResolvedValue([]);
     reconcileActiveScope.mockResolvedValue(undefined);
     const mod = fixtureModule = await import("./app-connection.ts");
@@ -254,4 +249,4 @@ export async function loadModuleWithNotices() {
 export function resetEngineStateHandler(): void { engineStateHandler = undefined; }
 export function emitEngineState(state: import("./engine-supervision.ts").EngineState): void { engineStateHandler?.(state); }
 
-export { watchWindowExit, reconcileActiveScope, reconcileRecentsWithStores, refreshCodeScanCache, fetchHealth, noteStoreRevision, noteHealthResponse, resetStoreRevisionTracking, discoverBackend, createLycaonClient, subscribeEvents, resetSessionEventRevisions, refreshPreflight, getHost, readSidecarInfo };
+export { watchWindowExit, reconcileActiveScope, reconcileRecentsWithStores, fetchHealth, noteStoreRevision, noteHealthResponse, resetStoreRevisionTracking, discoverBackend, createLycaonClient, subscribeEvents, resetSessionEventRevisions, refreshPreflight, getHost, readSidecarInfo };

@@ -1,5 +1,5 @@
 import { bindFixtureServices } from "./app-connection-test-fixture.ts";
-import { installConnectionFixtureCleanup, fetchHealth, noteHealthResponse, watchWindowExit, reconcileActiveScope, refreshCodeScanCache, noteStoreRevision, createLycaonClient, subscribeEvents, resetSessionEventRevisions, refreshPreflight, lastSubscribeOptions, lastSubscribeHandlers, subscribedProjectIds, closeMock, loadModule, testEntityRetire } from "./app-connection-test-fixture.ts";
+import { installConnectionFixtureCleanup, fetchHealth, noteHealthResponse, watchWindowExit, reconcileActiveScope, noteStoreRevision, createLycaonClient, subscribeEvents, resetSessionEventRevisions, refreshPreflight, lastSubscribeOptions, lastSubscribeHandlers, subscribedProjectIds, closeMock, loadModule, testEntityRetire } from "./app-connection-test-fixture.ts";
 
 import { describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
@@ -233,7 +233,8 @@ describe("app connection events", () => {
 
   it("does not probe scan cache on scan event invalidation", async () => {
     const appStore = createFixtureApp();
-    const client = { listProjects: vi.fn(async () => []) };
+    const getCodeScan = vi.fn();
+    const client = { listProjects: vi.fn(async () => []), getCodeScan };
     createLycaonClient.mockReturnValue(client);
 
     const mod = await loadModule();
@@ -261,7 +262,7 @@ describe("app connection events", () => {
     });
 
     await Promise.resolve();
-    expect(refreshCodeScanCache).not.toHaveBeenCalled();
+    expect(getCodeScan).not.toHaveBeenCalled();
   });
 
   it("onSessionGone hook removes recent and evicts shell foreground", async () => {
