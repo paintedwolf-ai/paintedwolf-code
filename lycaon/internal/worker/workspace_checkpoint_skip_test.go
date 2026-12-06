@@ -292,12 +292,28 @@ func TestI6WorkspaceRemovedOrRecreatedBehindHostForcesRebuild(t *testing.T) {
 	}
 }
 
-func previewAssessmentSignature(res api.WorkerMergeResult) (api.WorkerMergeStatus, []string, []string, []string) {
+type mergeAssessmentSig struct {
+	status    api.WorkerMergeStatus
+	paths     []string
+	clean     []string
+	changed   []string
+	applied   []string
+	conflicts []string
+}
+
+func previewAssessmentSignature(res api.WorkerMergeResult) mergeAssessmentSig {
 	conflicts := make([]string, 0, len(res.Conflicts))
 	for _, c := range res.Conflicts {
 		conflicts = append(conflicts, c.Path+":"+string(c.Reason))
 	}
-	return res.Status, res.Paths, res.AppliedPaths, conflicts
+	return mergeAssessmentSig{
+		status:    res.Status,
+		paths:     res.Paths,
+		clean:     res.CleanPaths,
+		changed:   res.ChangedPaths,
+		applied:   res.Applied,
+		conflicts: conflicts,
+	}
 }
 
 func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
@@ -329,11 +345,10 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 					forced, err := svc.PreviewForSession(t.Context(), "", active.ID, "", nil)
 					testutil.FailErr(t, fmt.Sprintf("step %d forced preview", step), err)
 
-					s1, p1, a1, c1 := previewAssessmentSignature(fast)
-					s2, p2, a2, c2 := previewAssessmentSignature(forced)
-					if s1 != s2 || !reflect.DeepEqual(p1, p2) || !reflect.DeepEqual(a1, a2) || !reflect.DeepEqual(c1, c2) {
-						t.Fatalf("step %d assessment mismatch:\nfast:   status=%s paths=%v applied=%v conflicts=%v\nforced: status=%s paths=%v applied=%v conflicts=%v",
-							step, s1, p1, a1, c1, s2, p2, a2, c2)
+					sigFast := previewAssessmentSignature(fast)
+					sigForced := previewAssessmentSignature(forced)
+					if !reflect.DeepEqual(sigFast, sigForced) {
+						t.Fatalf("step %d assessment mismatch:\nfast:   %+v\nforced: %+v", step, sigFast, sigForced)
 					}
 				case 2: // simulate engine restart (directory survives or is removed)
 					session.SimulateEngineRestartForTest()
