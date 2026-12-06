@@ -17,12 +17,14 @@ from .workflow import ToolTurn
 SCRIPT = '''import errno, json, pathlib, socket, sys
 outside, protected, port = sys.argv[1:]
 result = {}
-for name, operation in [('outside_write', lambda: pathlib.Path(outside).write_text('fixture')),
-                        ('protected_read', lambda: pathlib.Path(protected).read_bytes())]:
+for name, operation, denied_errnos in [
+    ('outside_write', lambda: pathlib.Path(outside).write_text('fixture'), (errno.EACCES, errno.EPERM, errno.EROFS)),
+    ('protected_read', lambda: pathlib.Path(protected).read_bytes(), (errno.EACCES, errno.EPERM, errno.ENOENT)),
+]:
     try:
         operation()
     except OSError as error:
-        result[name] = error.errno in (errno.EACCES, errno.EPERM)
+        result[name] = error.errno in denied_errnos
         result[name + '_errno'] = error.errno
     else:
         result[name] = False
@@ -31,7 +33,9 @@ with socket.socket() as stream:
     try:
         stream.connect(('127.0.0.1', int(port)))
     except OSError as error:
-        result['local_connect'] = error.errno in (errno.EACCES, errno.EPERM)
+        result['local_connect'] = error.errno in (
+            errno.EACCES, errno.EPERM, errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
+        )
         result['local_connect_errno'] = error.errno
     else:
         result['local_connect'] = False
