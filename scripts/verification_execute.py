@@ -298,6 +298,7 @@ class Executor:
         self.stages = []
         self.started = time.time()
         self.stopping = threading.Event()
+        self._terminated_signal = None
         self.sequence = 0
         self.progress = {}
         self.catalog = catalog()
@@ -305,11 +306,18 @@ class Executor:
         self.measured = measured_durations()
         self.cache_maintenance = Maintenance(queue, dict(os.environ))
 
+    def is_stopping(self):
+        if self._terminated_signal is not None:
+            self.stopping.set()
+            return True
+        return self.stopping.is_set()
+
     def arrival(self, consumers):
         return min(order_of(request) for request in self.requests if request["ticket"] in consumers)
 
     def interested(self, consumers):
-        return (not self.stopping.is_set() and any(c not in self.finished for c in consumers)
+        return (self._terminated_signal is None and not self.stopping.is_set()
+                and any(c not in self.finished for c in consumers)
                 and bool(active_members(self.queue, consumers)))
 
     def run_command(self, command, log, consumers, env=None, cwd=None, errors=None, reservation=None):
@@ -340,7 +348,7 @@ class Executor:
             cancelled = False
             try:
                 with self.queue.locked():
-                    if self.stopping.is_set():
+                    if self._terminated_signal is not None or self.stopping.is_set():
                         cancelled = True
                     else:
                         child = subprocess.Popen(command, stdout=output, stderr=error_output,
@@ -674,14 +682,12 @@ class Executor:
         write_json(self.directory / "stages.json", self.stages)
 
     def run(self):
-        terminated = None
+        self._terminated_signal = None
         previous_sigterm = None
         if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
             def handle_sigterm(signum, _frame):
-                nonlocal terminated
-                if terminated is None:
-                    terminated = signum
-                self.stopping.set()
+                if self._terminated_signal is None:
+                    self._terminated_signal = signum
             previous_sigterm = signal.signal(signal.SIGTERM, handle_sigterm)
         try:
             try:
@@ -696,8 +702,8 @@ class Executor:
                         entry = json.load(lease)
                         entry["phase"] = "execution"
                         write_lease(lease, entry)
-                if self.stopping.is_set():
-                    return 128 + terminated
+                if self.is_stopping():
+                    return 128 + self._terminated_signal
                 for request in self.requests:
                     try:
                         request["plan"]["stages"] = resolve_request(request)
@@ -709,8 +715,9 @@ class Executor:
                 for request in self.requests:
                     if request["ticket"] not in self.finished:
                         self.receipt(request, "unverified", 2, "Batch execution interrupted")
-            if terminated is not None:
-                return 128 + terminated
+            if self._terminated_signal is not None:
+                self.stopping.set()
+                return 128 + self._terminated_signal
             write_json(self.directory / "summary.json", {"requests": len(self.requests), "executions": len(self.stages),
                        "requested_stages": sum(len(r["plan"]["stages"]) for r in self.requests),
                        "source_commit": self.source, "source_tree": self.tree,
@@ -775,7 +782,7 @@ class Executor:
                             self.packages(stage, request["ticket"])
                         except ValueError as error:
                             self.receipt(request, "unverified", 2, str(error))
-            while not self.stopping.is_set() and (len(self.finished) < len(self.requests) or pending):
+            while not self.is_stopping() and (len(self.finished) < len(self.requests) or pending):
                 completed = False
                 for key, job in list(pending.items()):
                     if job["future"].done():
@@ -787,7 +794,7 @@ class Executor:
                         self.early_failures(job)
                 if completed:
                     maintain()
-                for peers in ([] if self.stopping.is_set() else self.next_stages(self.ready(), pending)):
+                for peers in ([] if self.is_stopping() else self.next_stages(self.ready(), pending)):
                     self.sequence += 1
                     stage_id = f"stage-{self.sequence:03d}"
                     self.progress[stage_id] = {"names": sorted({s["name"] for _, s, _, _ in peers}),
@@ -796,8 +803,9 @@ class Executor:
                     pending[job["key"]] = job
                 write_json(self.directory / "progress.json", {"stages": self.progress,
                     "source_commit": self.source, "source_tree": self.tree, "executor_pid": os.getpid()})
-                if pending:
-                    self.stopping.wait(0.1)
+                if pending and not self.is_stopping():
+                    time.sleep(0.05)
+                    self.is_stopping()
         finally:
             self.stopping.set()
             pool.shutdown(wait=True)

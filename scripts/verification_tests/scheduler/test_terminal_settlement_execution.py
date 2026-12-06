@@ -532,6 +532,120 @@ class TerminalProcessTests(TerminalFixture):
         with self.assertRaises(ProcessLookupError):
             os.kill(int(ready.read_text().strip()), 0)
 
+    def test_sigterm_handler_is_lock_free_while_stopping_condition_is_held(self):
+        batch = self.capability("lease")
+        req = self.capability("lease")
+        req_ticket = req.entry["ticket"]
+        directory = self.root / "lock-free-sigterm-batch"
+        directory.mkdir()
+        stage = {"kind": "task", "name": "fixture:lockfree", "arguments": ["fixture:lockfree"],
+                 "options": [], "flags": [], "packages": []}
+        plan = {
+            "batch": {"ticket": batch.entry["ticket"], "workers": 1, "members": [req_ticket], "source": str(self.root)},
+            "requests": [{"ticket": req_ticket, "order": 1, "source": str(self.root),
+                          "queued_at": 0.0, "compatibility": {},
+                          "plan": {"names": ["fixture:lockfree"], "stages": [stage]}}],
+        }
+        (directory / "plan.json").write_text(json.dumps(plan))
+        import verification_advisories
+        import verification_execute
+        real_run = subprocess.run
+        git_ok = subprocess.CompletedProcess(["git"], 0, stdout="d" * 40 + "\n")
+        fake_git = lambda cmd, *a, **kw: git_ok if cmd and cmd[0] == "git" else real_run(cmd, *a, **kw)
+        with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
+                        PW_TEST_EXECUTION_FD=str(batch.file.fileno())):
+            executor = Executor(self.queue, directory)
+            observed = {}
+
+            def invoke_handler_under_event_lock(_source):
+                handler = signal.getsignal(signal.SIGTERM)
+                with executor.stopping._cond:
+                    handler(signal.SIGTERM, None)
+                    observed["event_set_in_handler"] = executor.stopping.is_set()
+                    observed["signal_recorded"] = executor._terminated_signal
+                    observed["interested_while_locked"] = executor.interested([req_ticket])
+                observed["checkpoint_stopping"] = executor.is_stopping()
+                observed["event_set_after_checkpoint"] = executor.stopping.is_set()
+                return {}
+
+            with patch.object(subprocess, "run", side_effect=fake_git), \
+                    patch.object(verification_advisories, "source_stamp", side_effect=invoke_handler_under_event_lock), \
+                    patch.object(verification_execute, "resolve_request", side_effect=AssertionError("resolved after SIGTERM")):
+                code = executor.run()
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        self.assertFalse(observed["event_set_in_handler"], "SIGTERM handler acquired/set threading.Event")
+        self.assertEqual(observed["signal_recorded"], signal.SIGTERM)
+        self.assertFalse(observed["interested_while_locked"], "interested() did not observe lock-free signal state")
+        self.assertTrue(observed["checkpoint_stopping"])
+        self.assertTrue(observed["event_set_after_checkpoint"])
+        receipt = json.loads((directory / f"{req_ticket}.json").read_text())
+        self.assertEqual(receipt["status"], "unverified")
+        self.assertEqual(receipt["exit_code"], 2)
+
+    def test_supervisor_publishes_unverified_and_releases_lease_when_executor_returns_143(self):
+        req = self.capability("lease")
+        req_ticket = req.entry["ticket"]
+        directory = self.root / "sup-143-batch"
+        directory.mkdir()
+        batch_ticket = "fixture-sup-batch"
+        batch_path = self.queue.root / f"{batch_ticket}.lease"
+        batch_file = batch_path.open("x+")
+        execution.lock_file(batch_file)
+        batch_entry = {
+            "kind": "batch", "ticket": batch_ticket, "pid": os.getpid(), "name": "verification batch",
+            "phase": "capture", "lease_fd": 200, "source": str(self.root), "workers": 1,
+            "state": "running", "queued_at": 0.0, "started_at": 0.0, "batch_id": directory.name,
+            "members": [req_ticket], "directory": str(directory),
+        }
+        lifetime.Capability(batch_path, batch_file, batch_entry).write()
+        stage = {"kind": "task", "name": "fixture:sup143", "arguments": ["fixture:sup143"],
+                 "options": [], "flags": [], "packages": []}
+        plan = {
+            "batch": batch_entry,
+            "requests": [{"ticket": req_ticket, "order": 1, "source": str(self.root),
+                          "queued_at": 0.0, "compatibility": {},
+                          "plan": {"names": ["fixture:sup143"], "stages": [stage]}}],
+        }
+        (directory / "plan.json").write_text(json.dumps(plan))
+        driver = (
+            "import importlib.util, json, sys\n"
+            "from pathlib import Path\n"
+            "from unittest.mock import patch\n"
+            "import verification_batch\n"
+            f"spec = importlib.util.spec_from_file_location('exec_mod', {str(SCRIPT)!r})\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(mod)\n"
+            f"queue = mod.Queue(Path({str(self.queue.root)!r}), Path({str(self.queue.history)!r}))\n"
+            f"commit = 'c' * 40\n"
+            "real_popen = verification_batch.subprocess.Popen\n"
+            "def fake_popen(_cmd, **kw):\n"
+            "    return real_popen([sys.executable, '-c', 'import sys; sys.exit(143)'], **kw)\n"
+            "with patch.object(verification_batch, 'capture_source', return_value=(0, commit)), \\\n"
+            "        patch.object(verification_batch.subprocess, 'Popen', side_effect=fake_popen), \\\n"
+            "        patch.object(verification_batch, 'prune'):\n"
+            f"    sys.exit(verification_batch.supervise(queue, Path({str(directory)!r}), {batch_file.fileno()}))\n"
+        )
+        proc = subprocess.Popen(
+            [sys.executable, "-c", driver],
+            env={**os.environ, "PYTHONPATH": str(SCRIPT.parent)},
+            pass_fds=(batch_file.fileno(),),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        batch_file.close()
+        out, _ = proc.communicate()
+        self.assertEqual(proc.returncode, 2, out)
+        finished = json.loads((directory / "finished.json").read_text())
+        self.assertEqual(finished["status"], "unverified")
+        self.assertEqual(finished["exit_code"], 2)
+        receipt = json.loads((directory / f"{req_ticket}.json").read_text())
+        self.assertEqual(receipt["status"], "unverified")
+        self.assertEqual(receipt["exit_code"], 2)
+        with self.queue.locked():
+            self.assertNotIn(batch_ticket, [e["ticket"] for e in self.queue.entries()],
+                             "supervisor leaked batch lease after executor exited 143")
+
     def test_start_stage_failure_releases_reservation_before_submit(self):
         batch = self.capability("lease")
         req = self.capability("lease")
