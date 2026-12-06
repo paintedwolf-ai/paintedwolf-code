@@ -5,26 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 )
-
-// AllConditionKinds returns the sorted list of every watch source/condition kind.
-func AllConditionKinds() []string {
-	out := make([]string, 0, len(allWatchConditionKinds))
-	for k := range allWatchConditionKinds {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
-}
-
-// ModelDeliveryDestinations returns every watch delivery destination that shows
-// matches to a model (request blocks/immediate waits, parked leases, and ambient wakes).
-func ModelDeliveryDestinations() []DestinationKind {
-	return []DestinationKind{DestinationRequest, DestinationLease, DestinationAmbientWake}
-}
 
 // MatchReceiptMint mints one durable watch_match receipt inside the watch
 // claim transaction and returns its handle (for example "watch_match#1").
@@ -81,7 +64,7 @@ func mintMatchReceiptsTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID, p
 		}
 		handle = strings.TrimSpace(handle)
 		if handle == "" {
-			continue
+			return fmt.Errorf("watch match receipt mint returned empty handle for match %s", matches[i].MatchID)
 		}
 		matches[i].ReceiptHandle = handle
 		if _, err := tx.ExecContext(ctx,
@@ -104,7 +87,7 @@ func (s *Store) CommittedWatchMatchHandles(ctx context.Context, sessionID string
 	if sessionID == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT payload_json, COALESCE(committed_at, '')
+	rows, err := s.db.QueryContext(ctx, `SELECT delivery_id, payload_json, COALESCE(committed_at, '')
 		FROM watch_deliveries
 		WHERE session_id = ? AND state = 'committed' AND destination_kind != 'final_receipt'
 		ORDER BY committed_at ASC, delivery_id ASC`, sessionID)
@@ -116,13 +99,16 @@ func (s *Store) CommittedWatchMatchHandles(ctx context.Context, sessionID string
 	seen := map[string]struct{}{}
 	var handles []string
 	for rows.Next() {
-		var payloadJSON, committedAt string
-		if err := rows.Scan(&payloadJSON, &committedAt); err != nil {
+		var deliveryID, payloadJSON, committedAt string
+		if err := rows.Scan(&deliveryID, &payloadJSON, &committedAt); err != nil {
 			return nil, err
 		}
 		if !since.IsZero() {
 			ts, parseErr := time.Parse(time.RFC3339Nano, committedAt)
-			if parseErr != nil || ts.Before(since) {
+			if parseErr != nil {
+				return nil, fmt.Errorf("watch delivery %s committed_at %q: %w", deliveryID, committedAt, parseErr)
+			}
+			if ts.Before(since) {
 				continue
 			}
 		}
@@ -130,7 +116,7 @@ func (s *Store) CommittedWatchMatchHandles(ctx context.Context, sessionID string
 			Matches []RecordedMatch `json:"matches"`
 		}
 		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
-			continue
+			return nil, fmt.Errorf("watch delivery %s payload: %w", deliveryID, err)
 		}
 		for _, m := range payload.Matches {
 			h := strings.TrimSpace(m.ReceiptHandle)

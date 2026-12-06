@@ -110,6 +110,13 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 	return out, nil
 }
 
+// IntentWindowHasObservations reports whether the current intent window holds
+// any citable observation from tools, dispatched worker legs, or watch matches.
+// Both mid-turn notes and closeouts use this rule.
+func IntentWindowHasObservations(history []api.Message, ev CloseoutEvidence) bool {
+	return IntentWindowHasCitableObservations(history) || ev.LegObservations || ev.WatchObservations
+}
+
 // userIntentTime is when the current user intent arrived, or zero when the
 // history holds none and every leg of the session counts.
 func userIntentTime(history []api.Message) time.Time {
