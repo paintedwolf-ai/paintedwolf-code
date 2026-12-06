@@ -86,9 +86,10 @@ func TestDeletingTheLastChatReleasesOutsideHistory(t *testing.T) {
 	deleteChat := func(id string) {
 		tx, err := store.sqlDB.BeginTx(ctx, nil)
 		testutil.FailErr(t, "begin delete "+id, err)
-		_, err = db.DeleteSessionTree(ctx, tx, id)
+		_, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, id)
 		testutil.FailErr(t, "delete "+id, err)
 		testutil.FailErr(t, "commit delete "+id, tx.Commit())
+		testutil.FailErr(t, "reclaim "+id, db.ReclaimDeletedSessionsForProject(ctx, store.sqlDB, projectID))
 	}
 	deleteChat("first")
 	if _, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, outside, "etc/only-first.conf"); err == nil {
@@ -125,9 +126,10 @@ func TestAnOpenDocumentKeepsAnOutsideFile(t *testing.T) {
 	testutil.FailErr(t, "open a document on the outside file", err)
 	tx, err := store.sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin delete", err)
-	_, err = db.DeleteSessionTree(ctx, tx, "chat")
+	_, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, "chat")
 	testutil.FailErr(t, "delete chat", err)
 	testutil.FailErr(t, "commit delete", tx.Commit())
+	testutil.FailErr(t, "reclaim chat", db.ReclaimDeletedSessionsForProject(ctx, store.sqlDB, projectID))
 	if _, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, outside, "srv/app.env"); err != nil {
 		t.Fatalf("an open document lost its file history: %v", err)
 	}
