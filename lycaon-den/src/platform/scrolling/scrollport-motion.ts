@@ -57,6 +57,7 @@ class ScrollportMotion {
       lastObservedOffset: () => this.lastObservedOffsetY,
       resolveTail: (natural) => this.tail.tailOffsetResolver?.(natural),
       scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
+      reconcilePendingCorrection: () => this.reconcilePendingCorrection(),
       claimsInput: (event) => claimedInputEvents.get(event) === this,
       observeNaturalHeight: (natural) => this.trace.observeNaturalHeight(natural),
     });
@@ -230,6 +231,15 @@ class ScrollportMotion {
     lease.release(caller);
   }
 
+  private reconcilePendingCorrection(): void {
+    if (!this.pendingCorrectionLease) return;
+    this.extent.measureGeometry(() => {
+      if (this.pendingCorrectionFloor <= this.extent.tailOffsetY() + SCROLL_EPSILON_PX) {
+        this.releasePendingCorrection("pending_correction:covered");
+      }
+    });
+  }
+
   commit(
     nextOffset: number,
     source: ScrollportCommitSource,
@@ -360,14 +370,17 @@ class ScrollportMotion {
         if (source === "thumb_drag") {
           this.input.noteThumbOffset(landedY);
         }
-        if (
-          holdsTarget &&
-          this.pendingCorrectionLease &&
-          (this.extent.hasActiveLease("direct_input") ||
+        if (holdsTarget && this.pendingCorrectionLease) {
+          if (
+            this.extent.hasActiveLease("direct_input") ||
             this.extent.hasActiveLease("undeclared_contraction") ||
-            landedY <= this.extent.tailOffsetY() + SCROLL_EPSILON_PX)
-        ) {
-          this.releasePendingCorrection(`write:${source}:landed`);
+            landedY <= this.extent.tailOffsetY() + SCROLL_EPSILON_PX
+          ) {
+            this.releasePendingCorrection(`write:${source}:landed`);
+          } else {
+            // Ensure a correction past the tail either releases once runway catches up or settles to the tail.
+            this.extent.scheduleRetainedExtentReclaim();
+          }
         }
       }
       const position = { top: landedY, left: this.viewport.scrollLeft };

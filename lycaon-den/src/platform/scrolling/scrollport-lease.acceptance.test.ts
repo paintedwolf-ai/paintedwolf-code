@@ -238,6 +238,55 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       }
     });
 
+    it("pending_correction: direct commitShift/commit past the tail releases when layout catches up or settles to the tail if it never does", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const frames = stubAnimationFrames();
+
+      // Case A: runway grows to cover a layout_compensation shift -> lease releases cleanly on reclaim.
+      const covered = createScrollportFixture({
+        clientHeight: 600,
+        initialScrollHeight: 2000,
+        initialScrollTop: 1300,
+      });
+      document.body.append(covered.host);
+      covered.motion.commitShift(250, 1300, "layout_compensation");
+      expect(covered.viewport.scrollTop).toBe(1550);
+      expect(covered.motion.extent.activeLeaseOwners()).toEqual(["pending_correction"]);
+      expect(extentHoldPx(covered.viewport)).toBe(150);
+
+      covered.setNaturalScrollHeight(2200);
+      covered.motion.notifyLayoutMutated();
+      await Promise.resolve();
+      frames.flush(4, 16);
+      expect(covered.motion.extent.hasActiveLease()).toBe(false);
+      expect(extentHoldPx(covered.viewport)).toBe(0);
+      expect(covered.viewport.scrollTop).toBe(1550);
+      unbindScrollportMotion(covered.host);
+      covered.host.remove();
+
+      // Case B: runway never grows -> reclaim settles to the painted tail and releases the lease.
+      const stranded = createScrollportFixture({
+        clientHeight: 600,
+        initialScrollHeight: 2000,
+        initialScrollTop: 1300,
+      });
+      document.body.append(stranded.host);
+      stranded.motion.commit(1550, "layout_compensation");
+      expect(stranded.viewport.scrollTop).toBe(1550);
+      expect(stranded.motion.extent.activeLeaseOwners()).toEqual(["pending_correction"]);
+
+      await Promise.resolve();
+      for (let t = 1; t <= 40; t += 1) {
+        frames.flush(2, t * 16);
+        await Promise.resolve();
+      }
+      expect(stranded.viewport.scrollTop).toBe(1400);
+      expect(stranded.motion.extent.hasActiveLease()).toBe(false);
+      expect(extentHoldPx(stranded.viewport)).toBe(0);
+      unbindScrollportMotion(stranded.host);
+      stranded.host.remove();
+    });
+
     it("undeclared_contraction: transient at each frame of the hold and settle glide leaves final offset identical to baseline", async () => {
       async function runUndeclaredContraction(transient?: TransientSpec) {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
