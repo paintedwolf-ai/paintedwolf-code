@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import socket
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -62,14 +63,18 @@ class _FakeBus:
         self,
         *,
         events: list[dict] | None = None,
+        on_restore_events: list[dict] | None = None,
         bus_address: str = "unix:path=/tmp/fake-notif-bus",
         at_spi_bus_address: str | None = "unix:path=/run/user/1002/at-spi/bus_0",
     ):
         self._events = list(events or [])
+        self._on_restore_events = list(on_restore_events or [])
         self.bus_address = bus_address
         self.at_spi_bus_address = at_spi_bus_address
         self.dropped = False
+        self.restored = False
         self.emitted = False
+        self.emitted_id: int | None = None
 
     def __enter__(self):
         return self
@@ -83,8 +88,13 @@ class _FakeBus:
     def drop_service(self) -> None:
         self.dropped = True
 
-    def emit_activation_and_action(self) -> None:
+    def restore_service(self, *, inhibited: bool = False) -> None:
+        self.restored = True
+        self._events.extend(self._on_restore_events)
+
+    def emit_activation_and_action(self, notification_id: int = 1) -> None:
         self.emitted = True
+        self.emitted_id = notification_id
 
 
 class IsolatedNotificationsBusTests(unittest.TestCase):
@@ -145,12 +155,25 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
                 self.assertTrue(tmpdir.exists())
                 # Simulate signal completion trace before emit check
                 assert active.trace_path is not None
-                with active.trace_path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps({"event": "emitted_activation_and_action"}) + "\n")
-                active.emit_activation_and_action()
-                with active.trace_path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps({"event": "notifications_service_dropped"}) + "\n")
-                active.drop_service()
+                def _append_trace_on_cmd(orig_write):
+                    def wrapped(self_path, text, *args, **kwargs):
+                        res = orig_write(self_path, text, *args, **kwargs)
+                        if self_path == active.cmd_path:
+                            if text.startswith("emit_activation_and_action"):
+                                with active.trace_path.open("a", encoding="utf-8") as f:
+                                    f.write(json.dumps({"event": "emitted_activation_and_action"}) + "\n")
+                            elif text == "drop_notifications":
+                                with active.trace_path.open("a", encoding="utf-8") as f:
+                                    f.write(json.dumps({"event": "notifications_service_dropped"}) + "\n")
+                            elif text.startswith("restore_notifications"):
+                                with active.trace_path.open("a", encoding="utf-8") as f:
+                                    f.write(json.dumps({"event": "notifications_service_restored"}) + "\n")
+                        return res
+                    return wrapped
+                with mock.patch.object(Path, "write_text", _append_trace_on_cmd(Path.write_text)):
+                    active.emit_activation_and_action(notification_id=7)
+                    active.drop_service()
+                    active.restore_service(inhibited=False)
             self.assertTrue(all(p.terminated for p in procs))
             self.assertFalse(tmpdir.exists())
 
@@ -191,6 +214,57 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
         self.assertTrue(procs[-2].terminated)
         self.assertFalse(leaked_dirs[-1].exists())
 
+    def test_drop_service_falls_back_to_stop_on_timeout_and_early_exit(self):
+        class _FakeProc:
+            def __init__(self, poll_results):
+                self._poll_results = list(poll_results)
+                self.terminated = False
+
+            def poll(self):
+                if len(self._poll_results) > 1:
+                    return self._poll_results.pop(0)
+                return self._poll_results[0]
+
+            def terminate(self):
+                self.terminated = True
+
+            def wait(self, timeout=None):
+                return 0
+
+            def kill(self):
+                self.terminated = True
+
+        with tempfile.TemporaryDirectory(prefix="pw-drop-service-") as tmp:
+            root = Path(tmp)
+
+            # 1. Service stays alive without emitting notifications_service_dropped -> sleeps and falls back to stop
+            bus_timeout = ne._IsolatedNotificationsBus(capabilities=["body"])
+            bus_timeout.cmd_path = root / "cmd_timeout"
+            bus_timeout.trace_path = root / "trace_timeout.jsonl"
+            bus_timeout.trace_path.write_text("", encoding="utf-8")
+            proc_timeout = _FakeProc([None])
+            bus_timeout._service = proc_timeout
+            with mock.patch.object(ne.time, "sleep", return_value=None) as sleep_mock:
+                bus_timeout.drop_service()
+            self.assertEqual(bus_timeout.cmd_path.read_text(encoding="utf-8"), "drop_notifications")
+            self.assertEqual(sleep_mock.call_count, 40)
+            self.assertTrue(proc_timeout.terminated)
+            self.assertIsNone(bus_timeout._service)
+
+            # 2. Service exits mid-wait before emitting event -> breaks early and falls back to stop
+            bus_exit = ne._IsolatedNotificationsBus(capabilities=["body"])
+            bus_exit.cmd_path = root / "cmd_exit"
+            bus_exit.trace_path = root / "trace_exit.jsonl"
+            bus_exit.trace_path.write_text("", encoding="utf-8")
+            proc_exit = _FakeProc([None, 1])
+            bus_exit._service = proc_exit
+            with mock.patch.object(ne.time, "sleep", return_value=None) as sleep_mock:
+                bus_exit.drop_service()
+            self.assertEqual(bus_exit.cmd_path.read_text(encoding="utf-8"), "drop_notifications")
+            self.assertEqual(sleep_mock.call_count, 0)
+            self.assertTrue(proc_exit.terminated)
+            self.assertIsNone(bus_exit._service)
+
 
 class ExtendedNotificationExecutionTests(unittest.TestCase):
     def _exec(self, case: str, *, app: _FakeApp | None = None, bus: _FakeBus | None = None, window_ok: bool = True) -> dict:
@@ -203,6 +277,16 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 mock.patch.object(ne, "InstalledApp", return_value=app) as app_cls,
                 mock.patch.object(ne, "_IsolatedNotificationsBus", return_value=bus),
                 mock.patch.object(ne, "interactive_window", return_value=win),
+                mock.patch.object(
+                    ne,
+                    "_open_notifications_settings_and_trigger",
+                    return_value={"opened_settings": True, "opened_notifications_tab": True, "clicked_send_test": True},
+                ),
+                mock.patch.object(
+                    ne,
+                    "_wait_for_notify_count",
+                    side_effect=lambda b, minimum, timeout=5.0: [ev for ev in b.events() if ev.get("method") == "Notify"],
+                ),
                 mock.patch.object(ne.time, "sleep", return_value=None),
             ):
                 res = desktop.execute(BINDING, "notifications", case, root)
@@ -229,14 +313,14 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         bad_actions = self._exec("missing-actions", bus=_FakeBus(events=[{"method": "Notify", "actions": ["default", "Open"]}]))
         self.assertEqual(bad_actions["status"], "failed")
 
-    def test_inhibition_and_service_loss_honest_unverified_and_negative_controls(self):
+    def test_inhibition_and_service_loss_full_pass_honest_unverified_and_negative_controls(self):
         bus = _FakeBus()
         partial = self._exec("inhibition-and-service-loss", bus=bus)
         self.assertEqual(partial["status"], "unverified")
         self.assertTrue(bus.dropped)
         self.assertEqual(partial["observations"]["sub_assertions"]["installed_app_survives_service_loss"], "passed")
 
-        # Reading Inhibited alone MUST NOT falsely pass (Decisions 080/083/095)
+        # Reading Inhibited alone without Notify + recovery MUST NOT falsely pass (Decisions 080/083/095)
         still_unverified = self._exec(
             "inhibition-and-service-loss",
             bus=_FakeBus(events=[{"property": "Inhibited", "value": True}]),
@@ -247,12 +331,19 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             still_unverified["observations"]["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"],
         )
 
-        # Broken-app negative control: app emits Notify while Inhibited=True -> failed
-        leaked_notify = self._exec(
-            "inhibition-and-service-loss",
-            bus=_FakeBus(events=[{"method": "Notify", "id": 1, "actions": []}]),
+        # Full pass: Notify + Inhibited=True observed, survives drop, then Notify + Inhibited=False after restore
+        full_bus = _FakeBus(
+            events=[{"method": "Notify", "id": 1, "actions": []}, {"property": "Inhibited", "value": True}],
+            on_restore_events=[{"method": "Notify", "id": 2, "actions": []}, {"property": "Inhibited", "value": False}],
         )
-        self.assertEqual(leaked_notify["status"], "failed")
+        passed = self._exec("inhibition-and-service-loss", bus=full_bus)
+        self.assertEqual(passed["status"], "passed")
+        self.assertTrue(full_bus.dropped)
+        self.assertTrue(full_bus.restored)
+        self.assertEqual(
+            passed["observations"]["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"],
+            "passed",
+        )
 
         # Broken-app negative control: app crashes on D-Bus service disconnect -> failed
         crashed = self._exec("inhibition-and-service-loss", app=_FakeApp(crash_on_second_check=True))
@@ -261,6 +352,63 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         # Unhealthy engine after disconnect -> failed
         unhealthy = self._exec("inhibition-and-service-loss", app=_FakeApp(health_status=200, post_health=503))
         self.assertEqual(unhealthy["status"], "failed")
+
+    def test_atspi_settings_trigger_and_wait_helpers(self):
+        clicked: list[str] = []
+
+        class _Node:
+            def __init__(self, name: str):
+                self.name = name
+
+            def queryAction(self):
+                name = self.name
+
+                class _Act:
+                    nActions = 1
+
+                    def doAction(self, idx: int) -> bool:
+                        clicked.append(name)
+                        return True
+
+                return _Act()
+
+        class _FakeUI:
+            def __init__(self, app):
+                self.app = app
+                self._stage = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def visible(self, node) -> bool:
+                return True
+
+            def windows(self, deadline: float):
+                return [({"pid": 1}, "win")]
+
+            def descendants(self, window, deadline: float):
+                if "Notifications" in clicked:
+                    return [_Node("Send test notification")]
+                if "Settings" in clicked:
+                    return [_Node("Notifications")]
+                return [_Node("Settings")]
+
+        with (
+            mock.patch.object(ne, "DesktopUI", _FakeUI),
+            mock.patch.object(ne.time, "sleep", return_value=None),
+        ):
+            steps = ne._open_notifications_settings_and_trigger(_FakeApp())
+        self.assertEqual(
+            steps,
+            {"opened_settings": True, "opened_notifications_tab": True, "clicked_send_test": True},
+        )
+        self.assertEqual(clicked, ["Settings", "Notifications", "Send test notification"])
+
+        bus = _FakeBus(events=[{"method": "Notify", "id": 1}])
+        self.assertEqual(len(ne._wait_for_notify_count(bus, 1, timeout=0.1)), 1)
 
     def test_activation_token_and_chat_honest_unverified_and_negative_controls(self):
         bus = _FakeBus()
@@ -374,9 +522,7 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             self.assertEqual(captured.exception.env["AT_SPI_BUS_ADDRESS"], expected_atspi)
 
     def test_discover_real_session_and_atspi_buses_via_busctl(self):
-        import types
-
-        fake_res = types.SimpleNamespace(
+        fake_res = SimpleNamespace(
             returncode=0,
             stdout=b'{"type":"s","data":["unix:path=/run/user/1002/at-spi/bus_0"]}\n',
         )
@@ -388,3 +534,55 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             real_sess, atspi = ne._discover_real_session_and_atspi_buses()
         self.assertEqual(real_sess, "unix:path=/run/user/1002/bus")
         self.assertEqual(atspi, "unix:path=/run/user/1002/at-spi/bus_0")
+
+    def test_discover_real_session_and_atspi_buses_runtime_socket_and_env_override(self):
+        with tempfile.TemporaryDirectory(prefix="pw-runtime-bus-") as tmp:
+            sock_path = Path(tmp) / "bus"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
+                srv.bind(str(sock_path))
+                expected_atspi = "unix:path=/run/user/1002/at-spi/bus_0"
+                with (
+                    mock.patch.dict(ne.os.environ, {"AT_SPI_BUS_ADDRESS": expected_atspi}, clear=True),
+                    mock.patch.object(ne, "Path", return_value=sock_path),
+                    mock.patch.object(ne.subprocess, "run") as run_mock,
+                ):
+                    real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+                self.assertEqual(real_sess, f"unix:path={sock_path}")
+                self.assertEqual(atspi, expected_atspi)
+                run_mock.assert_not_called()
+
+            # Missing runtime socket (OSError) and no AT_SPI_BUS_ADDRESS -> (None, None)
+            missing_sock = Path(tmp) / "missing-bus"
+            with (
+                mock.patch.dict(ne.os.environ, {}, clear=True),
+                mock.patch.object(ne, "Path", return_value=missing_sock),
+                mock.patch.object(ne.subprocess, "run") as run_mock,
+            ):
+                real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+            self.assertIsNone(real_sess)
+            self.assertIsNone(atspi)
+            run_mock.assert_not_called()
+
+    def test_discover_real_session_and_atspi_buses_busctl_failure_returns_none(self):
+        session_addr = "unix:path=/run/user/1002/bus"
+
+        # Timeout / subprocess failure -> returns (real_session, None)
+        with (
+            mock.patch.dict(ne.os.environ, {"DBUS_SESSION_BUS_ADDRESS": session_addr}, clear=True),
+            mock.patch.object(ne.shutil, "which", return_value="/usr/bin/busctl"),
+            mock.patch.object(ne.subprocess, "run", side_effect=subprocess.TimeoutExpired("busctl", 5)),
+        ):
+            real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+        self.assertEqual(real_sess, session_addr)
+        self.assertIsNone(atspi)
+
+        # Malformed JSON stdout -> ValueError caught -> returns (real_session, None)
+        bad_json = SimpleNamespace(returncode=0, stdout=b"not-json")
+        with (
+            mock.patch.dict(ne.os.environ, {"DBUS_SESSION_BUS_ADDRESS": session_addr}, clear=True),
+            mock.patch.object(ne.shutil, "which", return_value="/usr/bin/busctl"),
+            mock.patch.object(ne.subprocess, "run", return_value=bad_json),
+        ):
+            real_sess, atspi = ne._discover_real_session_and_atspi_buses()
+        self.assertEqual(real_sess, session_addr)
+        self.assertIsNone(atspi)
