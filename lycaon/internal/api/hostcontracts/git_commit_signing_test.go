@@ -122,8 +122,8 @@ func TestHandleGitCommitExplicitSigningContract(t *testing.T) {
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("broken signed commit status = %d want=422 body=%s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "Git could not sign the commit.") {
-		t.Fatalf("expected signing failure message in body=%s", w.Body.String())
+	if !strings.Contains(w.Body.String(), `"code":"git_commit_failed"`) {
+		t.Fatalf("expected git_commit_failed code in body=%s", w.Body.String())
 	}
 	afterHead := strings.TrimSpace(gittest.Run(t, repoDir, "rev-parse", "HEAD"))
 	if afterHead != beforeHead {

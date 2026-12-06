@@ -61,6 +61,7 @@ func verifyHeadSignature(t *testing.T, repoDir, allowedSignersFile string) (stri
 	cmd := exec.Command(
 		bin,
 		"-c", "gpg.format=ssh",
+		"-c", "gpg.ssh.program=ssh-keygen",
 		"-c", "gpg.ssh.allowedSignersFile="+allowedSignersFile,
 		"verify-commit", "HEAD",
 	)
