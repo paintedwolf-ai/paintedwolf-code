@@ -1,6 +1,7 @@
 """Installed Linux desktop accessibility verification drivers (AT-SPI, scaling, Orca, reduced motion)."""
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 import pwd
@@ -12,6 +13,7 @@ import time
 
 from .app import InstalledApp, graphical_session, session_environment
 from .desktop_ui import DesktopUI, interactive_window
+from .products import require_owned_guest
 from .records import CaseFailed, CaseUnavailable, retain
 
 CASES = (
@@ -122,19 +124,23 @@ def _collect_surface_metrics(ui: DesktopUI, *, max_text: int = 16, max_controls:
     }
 
 
-def _account_home(session: dict) -> Path:
-    """Resolve the session user's passwd home, failing closed rather than inheriting runner HOME."""
+def _session_uid(session: dict) -> int:
+    """Resolve the session's numeric UID, failing closed on invalid values."""
     uid_raw = session.get("User")
     if uid_raw is None:
-        uid = os.getuid()
-    elif isinstance(uid_raw, bool):
+        return os.getuid()
+    if isinstance(uid_raw, bool):
         raise CaseUnavailable(f"graphical-session-account-unresolvable:{uid_raw}")
-    elif isinstance(uid_raw, int) and uid_raw >= 0:
-        uid = uid_raw
-    elif isinstance(uid_raw, str) and uid_raw.isdigit():
-        uid = int(uid_raw)
-    else:
-        raise CaseUnavailable(f"graphical-session-account-unresolvable:{uid_raw}")
+    if isinstance(uid_raw, int) and uid_raw >= 0:
+        return uid_raw
+    if isinstance(uid_raw, str) and uid_raw.isdigit():
+        return int(uid_raw)
+    raise CaseUnavailable(f"graphical-session-account-unresolvable:{uid_raw}")
+
+
+def _account_home(session: dict) -> Path:
+    """Resolve the session user's passwd home, failing closed rather than inheriting runner HOME."""
+    uid = _session_uid(session)
     try:
         pw_dir = pwd.getpwuid(uid).pw_dir
     except KeyError as exc:
@@ -143,6 +149,20 @@ def _account_home(session: dict) -> Path:
     if not pw_dir or not home.is_absolute():
         raise CaseUnavailable(f"graphical-session-account-unresolvable:{uid}")
     return home
+
+
+def _require_disposable_rehearsal_session(session: dict, binding: dict | None) -> tuple[int, Path]:
+    """Require an owned disposable rehearsal guest and the active nonroot session owner."""
+    if not isinstance(binding, dict):
+        raise ValueError("dconf session recovery requires an owned disposable guest binding")
+    require_owned_guest(binding)
+    uid = _session_uid(session)
+    current_uid = os.getuid()
+    if current_uid == 0 or uid == 0 or uid != current_uid:
+        raise ValueError(
+            f"dconf session recovery requires the active nonroot session owner (session_uid={uid}, process_uid={current_uid})"
+        )
+    return uid, _account_home(session)
 
 
 def _session_command_env(session: dict) -> dict[str, str]:
@@ -182,6 +202,10 @@ _DCONF_DB_ERROR_MARKERS = (
     "cannot open dconf database",
     "failed to commit changes to dconf",
 )
+_DCONF_ERROR_PATH_PATTERN = re.compile(
+    r"""(?:open|create)\s+(?:file|directory)\s+["'](/[^"']+)["']""",
+    re.IGNORECASE,
+)
 
 
 def _dconf_error_in(text: str | None) -> bool:
@@ -189,9 +213,36 @@ def _dconf_error_in(text: str | None) -> bool:
     return any(marker in lower for marker in _DCONF_DB_ERROR_MARKERS)
 
 
-def _ensure_dconf_session_environment(session: dict, *, restart_service: bool = False) -> dict:
-    """Propagate the session user's real HOME/XDG_CONFIG_HOME to D-Bus/systemd and optionally restart dconf-service."""
-    home = _account_home(session)
+def _stale_dconf_activation_path(text: str | None, home: Path) -> str | None:
+    """Return the foreign dconf path when stderr indicates a stale activation HOME, else None."""
+    if not _dconf_error_in(text):
+        return None
+    match = _DCONF_ERROR_PATH_PATTERN.search(text or "")
+    if not match:
+        return None
+    reported_raw = match.group(1)
+    reported = Path(reported_raw)
+    if not reported.is_absolute() or "dconf" not in reported.parts:
+        return None
+    try:
+        resolved_reported = reported.resolve(strict=False)
+        resolved_home = home.resolve(strict=False)
+    except OSError:
+        resolved_reported = reported
+        resolved_home = home
+    if resolved_reported == resolved_home or resolved_home in resolved_reported.parents:
+        return None
+    return reported_raw
+
+
+def _ensure_dconf_session_environment(
+    session: dict,
+    *,
+    binding: dict | None = None,
+    restart_service: bool = False,
+) -> dict:
+    """Propagate the disposable rehearsal account's HOME/XDG_CONFIG_HOME to D-Bus/systemd and optionally restart dconf-service."""
+    uid, home = _require_disposable_rehearsal_session(session, binding)
     xdg_config = home / ".config"
     try:
         (xdg_config / "dconf").mkdir(parents=True, exist_ok=True)
@@ -199,6 +250,7 @@ def _ensure_dconf_session_environment(session: dict, *, restart_service: bool = 
         pass
 
     actions: dict[str, object] = {
+        "uid": uid,
         "home": str(home),
         "xdg_config_home": str(xdg_config),
     }
@@ -225,43 +277,86 @@ def _ensure_dconf_session_environment(session: dict, *, restart_service: bool = 
         if not restarted:
             pkill = shutil.which("pkill")
             if pkill is not None:
-                uid_raw = session.get("User")
-                uid = str(uid_raw) if isinstance(uid_raw, (int, str)) and str(uid_raw).isdigit() else str(os.getuid())
-                res = _run_session_command(session, [pkill, "-u", uid, "-x", "dconf-service"])
+                res = _run_session_command(session, [pkill, "-u", str(uid), "-x", "dconf-service"])
                 actions["pkill_dconf_rc"] = res.returncode
     return actions
 
 
-def _gsettings_set(session: dict, schema: str, key: str, value: str) -> str:
+def _gsettings_set(
+    session: dict,
+    schema: str,
+    key: str,
+    value: str,
+    *,
+    binding: dict | None = None,
+    recovery_out: dict | None = None,
+) -> str:
     res = _run_session_command(session, ["gsettings", "set", schema, key, value])
     stderr = (res.stderr or "").strip()
+    recovery: dict | None = None
     if _dconf_error_in(stderr):
-        _ensure_dconf_session_environment(session, restart_service=True)
-        res = _run_session_command(session, ["gsettings", "set", schema, key, value])
-        stderr = (res.stderr or "").strip()
+        stale_path = _stale_dconf_activation_path(stderr, _account_home(session))
+        if stale_path is not None:
+            actions = _ensure_dconf_session_environment(session, binding=binding, restart_service=True)
+            res = _run_session_command(session, ["gsettings", "set", schema, key, value])
+            stderr = (res.stderr or "").strip()
+            recovered = res.returncode == 0 and not _dconf_error_in(stderr)
+            recovery = {
+                **actions,
+                "attempted": True,
+                "stale_path": stale_path,
+                "recovered": recovered,
+                "retry_returncode": res.returncode,
+                "retry_stderr": stderr,
+            }
+            if recovery_out is not None:
+                recovery_out.update(recovery)
     if res.returncode != 0:
-        raise CaseUnavailable(f"gsettings-write-unavailable:{schema}/{key}")
+        exc = CaseUnavailable(f"gsettings-write-unavailable:{schema}/{key}")
+        if recovery is not None:
+            exc.observations = {"dconf_env_recovery": recovery}
+        raise exc
     return stderr
 
 
-def _dconf_write(session: dict, path: str, value: str) -> dict:
+def _dconf_write(
+    session: dict,
+    path: str,
+    value: str,
+    *,
+    binding: dict | None = None,
+) -> dict:
     if shutil.which("dconf") is None:
         return {"attempted": False, "available": False}
     res = _run_session_command(session, ["dconf", "write", path, value])
     stderr = (res.stderr or "").strip()
     recovered = False
+    recovery: dict | None = None
     if res.returncode != 0 and _dconf_error_in(stderr):
-        _ensure_dconf_session_environment(session, restart_service=True)
-        res = _run_session_command(session, ["dconf", "write", path, value])
-        stderr = (res.stderr or "").strip()
-        recovered = True
-    return {
+        stale_path = _stale_dconf_activation_path(stderr, _account_home(session))
+        if stale_path is not None:
+            actions = _ensure_dconf_session_environment(session, binding=binding, restart_service=True)
+            res = _run_session_command(session, ["dconf", "write", path, value])
+            stderr = (res.stderr or "").strip()
+            recovered = res.returncode == 0 and not _dconf_error_in(stderr)
+            recovery = {
+                **actions,
+                "attempted": True,
+                "stale_path": stale_path,
+                "recovered": recovered,
+                "retry_returncode": res.returncode,
+                "retry_stderr": stderr,
+            }
+    result: dict[str, object] = {
         "attempted": True,
         "available": True,
         "returncode": res.returncode,
         "stderr": stderr,
         "dconf_env_recovered": recovered,
     }
+    if recovery is not None:
+        result["dconf_env_recovery"] = recovery
+    return result
 
 
 def _portal_read(session: dict, namespace: str, key: str) -> str:
@@ -390,40 +485,86 @@ def _scale_probe_matched(probe: dict) -> bool:
     return True
 
 
-def _set_and_verify_text_scale(session: dict, value: str, expected: float) -> dict:
-    gsettings_stderr = _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", value)
+def _set_and_verify_text_scale(
+    session: dict,
+    value: str,
+    expected: float,
+    *,
+    binding: dict | None = None,
+) -> dict:
+    recovery: dict = {}
+    gsettings_stderr = _gsettings_set(
+        session,
+        "org.gnome.desktop.interface",
+        "text-scaling-factor",
+        value,
+        binding=binding,
+        recovery_out=recovery,
+    )
     probe = _wait_for_text_scale_propagation(session, expected)
     probe["gsettings_set_stderr"] = gsettings_stderr
+    if recovery:
+        probe["dconf_env_recovery"] = recovery
     if not _scale_probe_matched(probe):
-        dconf_res = _dconf_write(session, "/org/gnome/desktop/interface/text-scaling-factor", value)
+        dconf_res = _dconf_write(
+            session,
+            "/org/gnome/desktop/interface/text-scaling-factor",
+            value,
+            binding=binding,
+        )
         if dconf_res.get("attempted") and dconf_res.get("returncode") == 0:
             probe = _wait_for_text_scale_propagation(session, expected, timeout=min(_SCALE_PROPAGATION_TIMEOUT_S, 2.0))
             probe["gsettings_set_stderr"] = gsettings_stderr
+            if recovery:
+                probe["dconf_env_recovery"] = recovery
         probe["dconf_fallback"] = dconf_res
     return probe
 
 
-def _restore_text_scale(session: dict, original_scale: str, expected: float) -> tuple[bool, dict]:
+def _restore_text_scale(
+    session: dict,
+    original_scale: str,
+    expected: float,
+    *,
+    binding: dict | None = None,
+) -> tuple[bool, dict]:
     probe: dict = {
         "expected": expected,
         "gsettings_matched": False,
         "portal_available": False,
         "portal_matched": False,
     }
+    recovery: dict = {}
     try:
-        gsettings_stderr = _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", original_scale)
+        gsettings_stderr = _gsettings_set(
+            session,
+            "org.gnome.desktop.interface",
+            "text-scaling-factor",
+            original_scale,
+            binding=binding,
+            recovery_out=recovery,
+        )
         probe = _wait_for_text_scale_propagation(session, expected)
         probe["gsettings_set_stderr"] = gsettings_stderr
     except CaseUnavailable as exc:
         probe["primary_error"] = str(exc)
+    if recovery:
+        probe["dconf_env_recovery"] = recovery
     if not _scale_probe_matched(probe):
         try:
-            dconf_res = _dconf_write(session, "/org/gnome/desktop/interface/text-scaling-factor", original_scale)
+            dconf_res = _dconf_write(
+                session,
+                "/org/gnome/desktop/interface/text-scaling-factor",
+                original_scale,
+                binding=binding,
+            )
         except CaseUnavailable as exc:
             dconf_res = {"attempted": True, "available": False, "error": str(exc)}
         if dconf_res.get("attempted") and dconf_res.get("returncode") == 0:
             try:
                 probe = _wait_for_text_scale_propagation(session, expected, timeout=min(_SCALE_PROPAGATION_TIMEOUT_S, 2.0))
+                if recovery:
+                    probe["dconf_env_recovery"] = recovery
             except CaseUnavailable as exc:
                 probe["readback_error"] = str(exc)
         probe["dconf_fallback"] = dconf_res
@@ -472,17 +613,20 @@ def _measure_at_scale(
 
 
 def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]:
+    require_owned_guest(binding)
     session = graphical_session()
     original_scale = _gsettings_get(session, "org.gnome.desktop.interface", "text-scaling-factor")
     try:
         original_scale_value = float(original_scale)
     except ValueError as exc:
         raise CaseUnavailable(f"gsettings-invalid-text-scale:{original_scale}") from exc
+    if not math.isfinite(original_scale_value) or original_scale_value <= 0:
+        raise CaseUnavailable(f"gsettings-invalid-text-scale:{original_scale}")
     primary_exc: BaseException | None = None
     restore_ok = True
     restore_probe: dict | None = None
     try:
-        default_scale_probe = _set_and_verify_text_scale(session, "1.0", 1.0)
+        default_scale_probe = _set_and_verify_text_scale(session, "1.0", 1.0, binding=binding)
         if not _scale_probe_matched(default_scale_probe):
             unavailable = CaseUnavailable("desktop-settings-did-not-persist-text-scale")
             unavailable.observations = {
@@ -490,7 +634,7 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
             }
             raise unavailable
         default_witness, default_metrics, _ = _measure_at_scale(binding)
-        large_scale_probe = _set_and_verify_text_scale(session, "1.5", 1.5)
+        large_scale_probe = _set_and_verify_text_scale(session, "1.5", 1.5, binding=binding)
         if not _scale_probe_matched(large_scale_probe):
             unavailable = CaseUnavailable("desktop-settings-did-not-persist-text-scale")
             unavailable.observations = {
@@ -506,7 +650,12 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
         primary_exc = exc
         raise
     finally:
-        restore_ok, restore_probe = _restore_text_scale(session, original_scale, original_scale_value)
+        restore_ok, restore_probe = _restore_text_scale(
+            session,
+            original_scale,
+            original_scale_value,
+            binding=binding,
+        )
         if primary_exc is not None and not restore_ok and isinstance(primary_exc, (CaseFailed, CaseUnavailable)):
             existing = dict(getattr(primary_exc, "observations", None) or {})
             existing["restore_scale_probe"] = restore_probe
@@ -794,19 +943,36 @@ def _capture_frame_diffs(session: dict, *, frames: int = 4, interval: float = 0.
 
 
 def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
+    require_owned_guest(binding)
     session = graphical_session()
     original_anim = _gsettings_get(session, "org.gnome.desktop.interface", "enable-animations")
     animator = binding.get("reduced_motion_animator")
+    recoveries: list[dict] = []
+
+    def set_animations(value: str) -> None:
+        recovery: dict = {}
+        _gsettings_set(
+            session,
+            "org.gnome.desktop.interface",
+            "enable-animations",
+            value,
+            binding=binding,
+            recovery_out=recovery,
+        )
+        if recovery:
+            recoveries.append({"value": value, **recovery})
+
     try:
-        _gsettings_set(session, "org.gnome.desktop.interface", "enable-animations", "true")
+        set_animations("true")
         portal_default = _portal_read(session, "org.gnome.desktop.interface", "enable-animations")
-        _gsettings_set(session, "org.gnome.desktop.interface", "enable-animations", "false")
+        set_animations("false")
         portal_reduced = _portal_read(session, "org.gnome.desktop.interface", "enable-animations")
         if "false" not in portal_reduced.lower():
             failure = CaseFailed("portal-did-not-reflect-reduced-motion-toggle")
             failure.observations = {
                 "portal_default": portal_default,
                 "portal_reduced_motion": portal_reduced,
+                **({"dconf_env_recoveries": recoveries} if recoveries else {}),
             }
             raise failure
 
@@ -825,11 +991,12 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
                 "portal_reduced_motion": portal_reduced,
                 "interactive_window": witness,
                 "desktop": app.observations,
+                **({"dconf_env_recoveries": recoveries} if recoveries else {}),
             }
             raise refusal
 
         # Phase 1: enable-animations=true -> verify baseline animation actually moves frames.
-        _gsettings_set(session, "org.gnome.desktop.interface", "enable-animations", "true")
+        set_animations("true")
         app_on = InstalledApp(binding)
         try:
             with app_on:
@@ -841,11 +1008,15 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
 
         if not any(d["changed_pixels"] > 0 for d in anim_on_diffs):
             failure = CaseFailed("reduced-motion-baseline-animation-not-observed")
-            failure.observations = {"portal_default": portal_default, "anim_on_diffs": anim_on_diffs}
+            failure.observations = {
+                "portal_default": portal_default,
+                "anim_on_diffs": anim_on_diffs,
+                **({"dconf_env_recoveries": recoveries} if recoveries else {}),
+            }
             raise failure
 
         # Phase 2: enable-animations=false -> verify steady-state frames stop animating.
-        _gsettings_set(session, "org.gnome.desktop.interface", "enable-animations", "false")
+        set_animations("false")
         app_off = InstalledApp(binding)
         try:
             with app_off:
@@ -857,7 +1028,7 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
             app_off.stop()
     finally:
         try:
-            _gsettings_set(session, "org.gnome.desktop.interface", "enable-animations", original_anim)
+            set_animations(original_anim)
         except CaseUnavailable:
             pass
 
@@ -869,6 +1040,7 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
             "portal_reduced_motion": portal_reduced,
             "anim_on_diffs": anim_on_diffs,
             "anim_off_diffs": anim_off_diffs,
+            **({"dconf_env_recoveries": recoveries} if recoveries else {}),
         }
         raise failure
 
@@ -880,6 +1052,7 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         "witness_on": witness_on,
         "witness_off": witness_off,
         "desktop": app_off.observations,
+        **({"dconf_env_recoveries": recoveries} if recoveries else {}),
     }
     return observations, streams
 
