@@ -169,7 +169,12 @@ def browser_sandbox_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                                 raise CaseFailed(f"browser sandbox session failed to settle idle ({final_status!r})")
                             engine = app.observations["engine_identity"]
                             host = namespace_observer(engine)
-                            observation = observe(binding, engine)
+                            selected_generation_id = app.observations.get("selected_generation_id")
+                            observation = (
+                                observe(binding, engine, selected_generation_id=selected_generation_id)
+                                if selected_generation_id is not None
+                                else observe(binding, engine)
+                            )
                             identities = validate(observation, engine, host, os.getuid())
                             facts.update({
                                 "engine_namespaces": host,

@@ -48,7 +48,12 @@ def browser_sandbox(binding: dict) -> tuple[str, dict, dict]:
                     wait_settled(app, turn.session_id)
                     engine = app.observations['engine_identity']
                     host = namespace_observer(engine)
-                    observation = observe(binding, engine)
+                    selected_generation_id = app.observations.get('selected_generation_id')
+                    observation = (
+                        observe(binding, engine, selected_generation_id=selected_generation_id)
+                        if selected_generation_id is not None
+                        else observe(binding, engine)
+                    )
                     identities = validate(observation, engine, host, os.getuid())
                     facts.update({'engine_namespaces': host, 'browser_observation': observation,
                                   'turn': turn.observations, 'app': app.observations,
