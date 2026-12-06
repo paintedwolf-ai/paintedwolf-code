@@ -2297,3 +2297,26 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertEqual(diag_silent['windowactivate_rc'], 0)
         self.assertEqual(diag_silent['windowfocus_rc'], 0)
         self.assertEqual(diag_silent['active_wid'], '555')
+
+        # 8. With DBUS_SESSION_BUS_ADDRESS set, activate_x11_window_with_reason dismisses GNOME Overview first.
+        overview_calls: list[list[str]] = []
+
+        def fake_overview_then_activate(cmd, **kw):
+            overview_calls.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
+        with patch.object(ownership.shutil, 'which', return_value='/usr/bin/gdbus'):
+            wid_ov, err_ov = ownership.activate_x11_window_with_reason(
+                {'DISPLAY': ':0', 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1002/bus'},
+                '/usr/bin/xdotool',
+                find_fn=lambda *a, **k: (['555'], set(), {100}),
+                ownership_fn=lambda *a, **k: 'owned',
+                active_fn=lambda *a, **k: '555',
+                run=fake_overview_then_activate,
+            )
+        self.assertEqual(wid_ov, '555')
+        self.assertIsNone(err_ov)
+        self.assertEqual(overview_calls[0][0], '/usr/bin/gdbus')
+        self.assertIn('OverviewActive', overview_calls[0])
+        self.assertIn('<false>', overview_calls[0])
+        self.assertEqual(overview_calls[1], ['/usr/bin/xdotool', 'windowactivate', '--sync', '555'])
