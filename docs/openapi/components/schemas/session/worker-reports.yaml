@@ -99,7 +99,7 @@ components:
           description: Structured worker completion block.
     CitationGrounding:
       x-go-generate: true
-      x-go-field-order: ["traced", "evidence_optional", "host_assembled", "hint_code", "retry_count", "observed_path_count", "observed_paths_sample", "observed_url_count", "observed_urls_sample", "checks", "findings", "cited_urls", "prose_leak_count", "prose_leaks_sample", "prose_advisory_count", "prose_advisories_sample", "cited_evidence", "evidence_records", "evidence_record_count", "verification", "inspection_basis"]
+      x-go-field-order: ["traced", "evidence_optional", "host_assembled", "hint_code", "retry_count", "observed_path_count", "observed_paths_sample", "observed_url_count", "observed_urls_sample", "checks", "findings", "cited_urls", "prose_leak_count", "prose_leaks_sample", "prose_advisory_count", "prose_advisories_sample", "cited_evidence", "evidence_records", "evidence_record_count", "verification"]
       type: object
       additionalProperties: false
       required:
@@ -175,27 +175,6 @@ components:
         verification:
           x-go-pointer: true
           $ref: "#/components/schemas/CitationVerification"
-        inspection_basis:
-          x-go-pointer: true
-          $ref: "#/components/schemas/SourceInspectionBasis"
-    SourceInspectionBasis:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: Source observations delivered since this user request and earlier observations explicitly cited by this report. An empty basis records a sourced conversation with no new or reused source. Older reports may omit this field.
-      properties:
-        inspected:
-          type: array
-          items:
-            $ref: "#/components/schemas/CitationGroundingEvidenceRecord"
-        reused:
-          type: array
-          items:
-            $ref: "#/components/schemas/CitationGroundingEvidenceRecord"
-        omitted:
-          type: integer
-          minimum: 0
-          description: Additional source locations beyond the retained sample.
     CitationVerification:
       x-go-generate: true
       type: object
