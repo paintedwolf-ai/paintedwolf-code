@@ -236,17 +236,19 @@ class GitTransportHelperTests(unittest.TestCase):
             ):
                 self.assertFalse(gt._wait_tcp_ready(12345, live_proc))
 
-            # Missing sealed git-upload-pack sibling -> CaseUnavailable (no ambient fallback).
-            missing_dir = base / "no-upload-pack"
-            missing_dir.mkdir()
-            lonely_git = missing_dir / "git"
-            lonely_git.write_text("#!/bin/sh\n", encoding="utf-8")
+            # Sealed upload-pack command resolution: sibling, multicall git upload-pack, and missing fail-closed.
+            self.assertEqual(gt._sealed_upload_pack_command(fake_git), str(fake_upload_pack))
+            multicall_dir = base / "multicall-git"
+            multicall_dir.mkdir()
+            multicall_git = multicall_dir / "git"
+            multicall_git.write_text("#!/bin/sh\n", encoding="utf-8")
+            self.assertEqual(gt._sealed_upload_pack_command(multicall_git), f"{multicall_git} upload-pack")
             with (
                 mock.patch.object(gt, "_find_sshd_binary", return_value="/usr/sbin/sshd"),
                 mock.patch.object(gt.shutil, "which", return_value="/usr/bin/ssh"),
             ):
                 with self.assertRaises(CaseUnavailable):
-                    gt._verify_ssh_transport(lonely_git, bare, {})
+                    gt._verify_ssh_transport(base / "absent-git", bare, {})
 
             # SSH transport positive control + wrong-host-key negative + strict loopback & perms.
             def fake_keygen(cmd, **_kwargs):

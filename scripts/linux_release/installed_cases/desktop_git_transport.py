@@ -408,6 +408,16 @@ def _wait_tcp_ready(port: int, proc: subprocess.Popen, timeout: float = 5.0) -> 
     return False
 
 
+def _sealed_upload_pack_command(git_bin: Path) -> str:
+    """Return an explicit --upload-pack command strictly using the sealed git binary."""
+    sibling = git_bin.parent / "git-upload-pack"
+    if sibling.is_file():
+        return shlex.quote(str(sibling))
+    if not git_bin.is_file():
+        raise CaseUnavailable("sealed-git-upload-pack-unavailable")
+    return f"{shlex.quote(str(git_bin))} upload-pack"
+
+
 def _verify_ssh_transport(git_bin: Path, bare_repo: Path, env: dict[str, str]) -> dict:
     """Verify sealed git SSH clone + wrong-host-key refusal against an ephemeral loopback sshd."""
     sshd_bin = _find_sshd_binary()
@@ -415,9 +425,7 @@ def _verify_ssh_transport(git_bin: Path, bare_repo: Path, env: dict[str, str]) -
     keygen_bin = shutil.which("ssh-keygen")
     if not sshd_bin or not ssh_bin or not keygen_bin:
         raise CaseUnavailable("local-sshd-fixture-unavailable")
-    upload_pack = git_bin.parent / "git-upload-pack"
-    if not upload_pack.is_file():
-        raise CaseUnavailable("sealed-git-upload-pack-unavailable")
+    upload_pack_cmd = _sealed_upload_pack_command(git_bin)
     expected_canary = _expected_canary_from_bare(git_bin, bare_repo, env)
     user = pwd.getpwuid(os.getuid()).pw_name
     with tempfile.TemporaryDirectory(prefix="pw-git-ssh-") as tmp:
@@ -509,13 +517,13 @@ def _verify_ssh_transport(git_bin: Path, bare_repo: Path, env: dict[str, str]) -
                 raise CaseUnavailable("local-sshd-fixture-unavailable")
             wrong_host_res = _run_sealed_git(
                 git_bin,
-                ["clone", "--quiet", "--upload-pack", str(upload_pack), repo_url, str(wrong_dest)],
+                ["clone", "--quiet", "--upload-pack", upload_pack_cmd, repo_url, str(wrong_dest)],
                 {**env, "GIT_SSH_COMMAND": _ssh_cmd(wrong_known_hosts)},
                 timeout=15.0,
             )
             clone_res = _run_sealed_git(
                 git_bin,
-                ["clone", "--quiet", "--upload-pack", str(upload_pack), repo_url, str(dest)],
+                ["clone", "--quiet", "--upload-pack", upload_pack_cmd, repo_url, str(dest)],
                 {**env, "GIT_SSH_COMMAND": _ssh_cmd(known_hosts)},
                 timeout=15.0,
             )
