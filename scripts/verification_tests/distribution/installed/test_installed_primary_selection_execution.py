@@ -150,6 +150,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
         *,
         app: _FakeApp | None = None,
         paste_primary: bool = True,
+        atspi_exposes_text: bool = True,
         leak_clipboard: bool = False,
         clobber_clipboard: bool = False,
         focus_ok: bool = True,
@@ -160,7 +161,11 @@ class PrimarySelectionDriverTests(unittest.TestCase):
         app = app or _FakeApp()
         selections = {"clipboard": "", "primary": ""}
         pasted = {"text": ""}
-        composer = _FakeComposer(focus_ok=focus_ok, width=composer_width, text_fn=lambda: pasted["text"])
+        composer = _FakeComposer(
+            focus_ok=focus_ok,
+            width=composer_width,
+            text_fn=(lambda: pasted["text"]) if atspi_exposes_text else (lambda: ""),
+        )
 
         def fake_which(name: str):
             return {"xclip": xclip_path, "xdotool": xdotool_path}.get(name)
@@ -173,14 +178,33 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                 return selections["primary"]
             return selections[sel]
 
-        def fake_middle_click(x: int, y: int, env: dict, xdotool_bin: str, *, window_id=None, pids=None):
+        def fake_middle_click(
+            x: int,
+            y: int,
+            env: dict,
+            xdotool_bin: str,
+            *,
+            window_id=None,
+            pids=None,
+            focus_callback=None,
+            before_middle_click=None,
+        ):
+            if focus_callback is not None:
+                focus_callback()
+            if before_middle_click is not None:
+                before_middle_click()
             if leak_clipboard:
                 pasted["text"] = selections["clipboard"] + selections["primary"]
             elif paste_primary:
                 pasted["text"] = selections["primary"]
             return window_id
 
-        ticks = iter([0.0] * 10 + [10.0, 20.0])
+        def fake_subproc_run(cmd, **kwargs):
+            if len(cmd) >= 4 and cmd[1] == "key" and cmd[-1] == "ctrl+c" and pasted["text"]:
+                selections["clipboard"] = pasted["text"]
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        ticks = iter([0.0] * 10 + [10.0, 10.1, 10.2, 20.0])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with (
@@ -192,6 +216,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                 mock.patch.object(dps, "_set_x11_selection", side_effect=fake_set),
                 mock.patch.object(dps, "_read_x11_selection", side_effect=fake_read),
                 mock.patch.object(dps, "_middle_click_point", side_effect=fake_middle_click),
+                mock.patch.object(dps.subprocess, "run", side_effect=fake_subproc_run),
                 mock.patch.object(dps.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
                 mock.patch.object(dps.time, "sleep", return_value=None),
             ):
@@ -281,6 +306,43 @@ class PrimarySelectionDriverTests(unittest.TestCase):
             wid = dps._middle_click_point(300, 520, {"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[100])
         self.assertEqual(wid, "0x888")
         self.assertEqual(calls[-1], ["/usr/bin/xdotool", "mousemove", "--sync", "300", "520", "click", "2"])
+
+    def test_primary_selection_passes_via_app_copy_readback_when_atspi_empty(self):
+        app = _FakeApp()
+        res, obs = self._run_case(app=app, paste_primary=True, atspi_exposes_text=False)
+        self.assertEqual(res["status"], "passed")
+        self.assertIs(obs["primary_marker_observed"], True)
+        self.assertIs(obs["clipboard_preserved"], True)
+        self.assertEqual(obs["observation_channel"], "app_copy_readback")
+
+    def test_middle_click_orders_activate_focus_left_click_primary_and_middle_click(self):
+        events: list[str] = []
+
+        def fake_run(cmd, **kwargs):
+            events.append(" ".join(cmd[1:]))
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(dps.subprocess, "run", side_effect=fake_run):
+            wid = dps._middle_click_point(
+                300,
+                520,
+                {"DISPLAY": ":99"},
+                "/usr/bin/xdotool",
+                window_id="0x555",
+                focus_callback=lambda: events.append("grabFocus"),
+                before_middle_click=lambda: events.append("setPrimary"),
+            )
+        self.assertEqual(wid, "0x555")
+        self.assertEqual(
+            events,
+            [
+                "windowactivate --sync 0x555",
+                "grabFocus",
+                "mousemove --sync 300 520 click 1",
+                "setPrimary",
+                "mousemove --sync 300 520 click 2",
+            ],
+        )
 
     def test_desktop_dispatcher_routes_primary_selection(self):
         sentinel = {"status": "passed", "id": "primary-selection"}

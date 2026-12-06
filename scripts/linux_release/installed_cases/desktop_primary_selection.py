@@ -131,6 +131,8 @@ def _middle_click_point(
     *,
     window_id: str | None = None,
     pids: list[int] | None = None,
+    focus_callback=None,
+    before_middle_click=None,
 ) -> str | None:
     target_wid = window_id
     if not target_wid and pids:
@@ -155,6 +157,21 @@ def _middle_click_point(
                 timeout=5,
                 check=False,
             )
+    if focus_callback is not None:
+        focus_callback()
+    # Focus the composer at (x, y) via left-click before asserting PRIMARY and
+    # middle-clicking so GTK/WebKitGTK has active caret focus inside the entry.
+    subprocess.run(
+        [xdotool_bin, "mousemove", "--sync", str(x), str(y), "click", "1"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=5,
+        check=False,
+    )
+    if before_middle_click is not None:
+        before_middle_click()
     result = subprocess.run(
         [xdotool_bin, "mousemove", "--sync", str(x), str(y), "click", "2"],
         stdin=subprocess.DEVNULL,
@@ -169,6 +186,46 @@ def _middle_click_point(
             f"xdotool-middle-click-failed: rc={result.returncode} stderr={result.stderr[:200]!r}"
         )
     return target_wid
+
+
+def _readback_primary_via_app_copy(
+    composer,
+    env: dict[str, str],
+    xclip_bin: str,
+    xdotool_bin: str,
+    primary_marker: str,
+    clip_marker: str,
+) -> tuple[str, bool]:
+    # Caller has already verified CLIPBOARD == clip_marker (which differs from
+    # primary_marker). Sending Ctrl+A + Ctrl+C can only replace CLIPBOARD with
+    # primary_marker if the installed app genuinely pasted PRIMARY into its composer.
+    try:
+        composer.queryComponent().grabFocus()
+    except Exception:
+        pass
+    for key_combo in ("ctrl+a", "ctrl+c"):
+        res = subprocess.run(
+            [xdotool_bin, "key", "--clearmodifiers", key_combo],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=10,
+            check=False,
+        )
+        if res.returncode != 0:
+            return "", False
+    deadline = time.monotonic() + 2.0
+    readback = ""
+    while time.monotonic() < deadline:
+        try:
+            readback = _read_x11_selection("clipboard", env, xclip_bin)
+        except CaseFailed:
+            return "", False
+        if primary_marker in readback:
+            return readback, True
+        time.sleep(0.1)
+    return ("" if readback == clip_marker else readback), False
 
 
 def _invoke_named_control(ui: DesktopUI, labels: tuple[str, ...], timeout: float = 2.0) -> str | None:
@@ -370,30 +427,46 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
                     xdotool_bin,
                     window_id=identity.get("window_id"),
                     pids=candidate_pids,
+                    focus_callback=lambda: composer.queryComponent().grabFocus(),
+                    before_middle_click=lambda: _set_x11_selection("primary", primary_marker, env, xclip_bin),
                 )
 
                 observed_text = ""
                 primary_matched = False
-                deadline = time.monotonic() + 5.0
+                observation_channel = "none"
+                deadline = time.monotonic() + 2.0
                 while time.monotonic() < deadline:
                     observed_text = _read_atspi_text(composer)
                     if primary_marker in observed_text:
                         primary_matched = True
+                        observation_channel = "atspi_text"
                         break
                     time.sleep(0.1)
 
+                # Always verify X11 CLIPBOARD was not clobbered by middle-click BEFORE
+                # any optional app-copy readback.
+                clipboard_after = _read_x11_selection("clipboard", env, xclip_bin)
+                observations["clipboard_preserved"] = clipboard_after == clip_marker
+                if not observations["clipboard_preserved"]:
+                    raise CaseFailed("X11 CLIPBOARD marker was clobbered during PRIMARY selection paste")
+
+                if not primary_matched:
+                    readback_text, readback_matched = _readback_primary_via_app_copy(
+                        composer, env, xclip_bin, xdotool_bin, primary_marker, clip_marker
+                    )
+                    if readback_matched:
+                        observed_text = readback_text
+                        primary_matched = True
+                        observation_channel = "app_copy_readback"
+
                 observations["composer_text_length"] = len(observed_text)
                 observations["primary_marker_observed"] = primary_matched
+                observations["observation_channel"] = observation_channel
                 observations["clipboard_marker_leaked_into_composer"] = clip_marker in observed_text
                 if not primary_matched:
                     raise CaseFailed("installed app composer did not paste X11 PRIMARY selection on middle-click")
                 if clip_marker in observed_text:
                     raise CaseFailed("middle-click pasted CLIPBOARD marker instead of isolated PRIMARY selection")
-
-                clipboard_after = _read_x11_selection("clipboard", env, xclip_bin)
-                observations["clipboard_preserved"] = clipboard_after == clip_marker
-                if not observations["clipboard_preserved"]:
-                    raise CaseFailed("X11 CLIPBOARD marker was clobbered during PRIMARY selection paste")
 
             post_health = app.request("GET", "/health")
             observations["engine_health_after"] = post_health["status"]

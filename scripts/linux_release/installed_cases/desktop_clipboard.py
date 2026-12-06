@@ -120,7 +120,22 @@ def _find_x11_window_id(
     return None
 
 
-def _send_paste_keystroke(
+def _read_x11_clipboard(env: dict[str, str], xclip_bin: str) -> str:
+    result = subprocess.run(
+        [xclip_bin, "-selection", "clipboard", "-o"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=5,
+        check=False,
+    )
+    if result.returncode != 0:
+        return ""
+    return result.stdout.decode("utf-8", errors="replace")
+
+
+def _activate_x11_window(
     env: dict[str, str],
     xdotool_bin: str,
     *,
@@ -151,6 +166,32 @@ def _send_paste_keystroke(
                 timeout=5,
                 check=False,
             )
+    return target_wid
+
+
+def _send_paste_keystroke(
+    env: dict[str, str],
+    xdotool_bin: str,
+    *,
+    window_id: str | None = None,
+    pids: list[int] | None = None,
+    focus_callback=None,
+    click_point: tuple[int, int] | None = None,
+) -> str | None:
+    target_wid = _activate_x11_window(env, xdotool_bin, window_id=window_id, pids=pids)
+    if focus_callback is not None:
+        focus_callback()
+    if click_point is not None:
+        cx, cy = click_point
+        subprocess.run(
+            [xdotool_bin, "mousemove", "--sync", str(cx), str(cy), "click", "1"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=5,
+            check=False,
+        )
     result = subprocess.run(
         [xdotool_bin, "key", "--clearmodifiers", "ctrl+v"],
         stdin=subprocess.DEVNULL,
@@ -165,6 +206,57 @@ def _send_paste_keystroke(
             f"xdotool-paste-keystroke-failed: rc={result.returncode} stderr={result.stderr[:200]!r}"
         )
     return target_wid
+
+
+def _composer_center(ui: DesktopUI, composer) -> tuple[int, int] | None:
+    try:
+        comp = composer.queryComponent()
+        coord_type = getattr(ui.api, "DESKTOP_COORDS", 0)
+        ext = comp.getExtents(coord_type)
+        if ext.width > 0 and ext.height > 0:
+            return int(ext.x + ext.width // 2), int(ext.y + ext.height // 2)
+    except Exception:
+        return None
+    return None
+
+
+def _readback_pasted_via_app_copy(
+    composer,
+    env: dict[str, str],
+    xclip_bin: str,
+    xdotool_bin: str,
+    marker: str,
+) -> tuple[str, bool]:
+    # Replace X11 CLIPBOARD with a distinct sentinel first so marker can only
+    # reappear in CLIPBOARD if the installed app itself holds marker in its composer.
+    sentinel = f"pw-clipboard-sentinel-{secrets.token_hex(8)}"
+    _set_x11_clipboard(sentinel, env, xclip_bin)
+    if _read_x11_clipboard(env, xclip_bin) != sentinel:
+        return "", False
+    try:
+        composer.queryComponent().grabFocus()
+    except Exception:
+        pass
+    for key_combo in ("ctrl+a", "ctrl+c"):
+        res = subprocess.run(
+            [xdotool_bin, "key", "--clearmodifiers", key_combo],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=10,
+            check=False,
+        )
+        if res.returncode != 0:
+            return "", False
+    deadline = time.monotonic() + 2.0
+    readback = ""
+    while time.monotonic() < deadline:
+        readback = _read_x11_clipboard(env, xclip_bin)
+        if marker in readback:
+            return readback, True
+        time.sleep(0.1)
+    return ("" if readback == sentinel else readback), False
 
 
 def _invoke_named_control(ui: DesktopUI, labels: tuple[str, ...], timeout: float = 2.0) -> str | None:
@@ -367,6 +459,9 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 if not focused:
                     raise CaseFailed("installed app composer refused AT-SPI grabFocus()")
 
+                click_point = _composer_center(ui, composer)
+                if click_point is not None:
+                    observations["composer_center"] = {"x": click_point[0], "y": click_point[1]}
                 _set_x11_clipboard(marker, env, xclip_bin)
                 candidate_pids = [
                     pid
@@ -381,25 +476,39 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     xdotool_bin,
                     window_id=identity.get("window_id"),
                     pids=candidate_pids,
+                    focus_callback=lambda: _focus_composer(composer),
+                    click_point=click_point,
                 )
                 observations["paste_target_window_id"] = target_wid
 
-                deadline = time.monotonic() + 5.0
+                deadline = time.monotonic() + 2.0
                 observed_text = ""
                 matched = False
+                observation_channel = "none"
                 while time.monotonic() < deadline:
                     observed_text = _read_atspi_text(composer)
                     if marker in observed_text:
                         matched = True
+                        observation_channel = "atspi_text"
                         break
                     time.sleep(0.1)
 
+                if not matched:
+                    readback_text, readback_matched = _readback_pasted_via_app_copy(
+                        composer, env, xclip_bin, xdotool_bin, marker
+                    )
+                    if readback_matched:
+                        observed_text = readback_text
+                        matched = True
+                        observation_channel = "app_copy_readback"
+
                 observations["composer_text_length"] = len(observed_text)
-                observations["marker_observed_in_composer_atspi"] = matched
+                observations["marker_observed_in_composer_atspi"] = observation_channel == "atspi_text"
+                observations["observation_channel"] = observation_channel
                 if not matched:
                     observations["sub_assertions"]["text_clipboard_paste"] = "failed"
                     raise CaseFailed(
-                        "installed app composer did not receive pasted X11 CLIPBOARD text marker via AT-SPI"
+                        "installed app composer did not receive pasted X11 CLIPBOARD text marker via AT-SPI or copy readback"
                     )
                 observations["sub_assertions"]["text_clipboard_paste"] = "passed"
 
