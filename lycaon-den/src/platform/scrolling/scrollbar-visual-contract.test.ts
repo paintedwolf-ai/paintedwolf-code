@@ -47,6 +47,14 @@ describe("scrollbar visual contract", () => {
     expect(css).not.toMatch(/\.os-scrollbar\s*\{[^}]*transition/);
   });
 
+  it("preserves vertical track height in the files tree when horizontal overflow appears", () => {
+    const css = readSourceText(join(platformDir, "themed-scrollbars.css"), "utf8");
+
+    expect(css).toMatch(
+      /\.den-files-tree-scroll-frame\[data-overlayscrollbars~="host"\]\s*>\s*\.os-scrollbar-vertical\s*\{[^}]*bottom:\s*0;/,
+    );
+  });
+
   it("spaces Blueprints panels from the launcher itself", () => {
     const css = readSourceText(
       join(platformDir, "..", "blueprints-domain.css"),

@@ -205,6 +205,27 @@ describe("refreshWorkflowState", () => {
     expect(client.getActiveWorkflowRun).toHaveBeenCalledTimes(1);
     expect(appStore.state.activeWorkflowRun?.id).toBe("run-1");
   });
+
+  it("preserves an already-loaded workflow catalog when listWorkflows fails", async () => {
+    const appStore = createAppStore();
+    const existing = { id: "plan", version: "1.0.0", name: "Plan", trigger: "/plan" };
+    appStore.actions.setCurrentSession({ mode: "agent" as const, started: true, root_session_id: "sess-1", id: "sess-1", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t" });
+    appStore.actions.setWorkflowState("sess-1", appStore.state.sessionViewEpoch, {
+      activeWorkflowRun: undefined,
+      workflowRuns: [],
+      workflowCatalog: [existing],
+      blueprints: [],
+    });
+    const client = stubClient({
+      getActiveWorkflowRun: vi.fn().mockResolvedValue(undefined),
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),
+      listWorkflows: vi.fn().mockRejectedValue(new Error("transient catalog error")),
+      listBlueprints: vi.fn().mockResolvedValue([]),
+    });
+
+    await refreshWorkflowState(appStore, client, "sess-1", "/tmp/p", emptyProjects);
+    expect(appStore.state.workflowCatalog).toEqual([existing]);
+  });
 });
 
 describe("startWorkflowForSession", () => {

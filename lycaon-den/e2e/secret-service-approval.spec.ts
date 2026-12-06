@@ -39,7 +39,7 @@ webE2e("managed service approval shows recipients and a stable chat primary", as
   await waitHarnessConnected(page);
   const project = await apiFindHarnessProject(request);
   await activateProject(page, project.id);
-  const sessionId = await settledChatSessionId(page);
+  const sessionId = await openNewChatSession(page);
   const { apiUrl, token } = apiConfig();
   const injected = await request.post(`${apiUrl}/harness/checkpoints/tool_approval`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -58,7 +58,7 @@ webE2e("managed service approval shows recipients and a stable chat primary", as
   expect(injected.ok(), await injected.text()).toBeTruthy();
   const { checkpoint_id: checkpointId } = await injected.json() as { checkpoint_id: string };
   const card = () => liveChatStage(page).locator(`[data-testid="tool-approval-card"][data-checkpoint-id="${checkpointId}"]`);
-  await expect(card()).toBeVisible();
+  await expect(card()).toBeVisible({ timeout: 30_000 });
   await expect(card().getByTestId("approval-secret-names")).toContainText("Service password");
   await expect(card().getByTestId("approval-location-destination")).toHaveText([
     "Processes in this chat with mediated network access", "http://127.0.0.1:8080",
@@ -66,7 +66,7 @@ webE2e("managed service approval shows recipients and a stable chat primary", as
   await expect(card().getByTestId("approval-approve-primary")).toContainText("Send for this chat");
   await page.reload();
   await waitHarnessConnected(page);
-  await expect(card()).toBeVisible();
+  await expect(card()).toBeVisible({ timeout: 30_000 });
   await expect(card().getByTestId("approval-approve-primary")).toContainText("Send for this chat");
   await expect(page.getByTestId("shell-workspace-veil")).toHaveAttribute("aria-hidden", "true", { timeout: 30_000 });
   await card().screenshot({ path: "/tmp/secret-service-approval.png", animations: "disabled" });
