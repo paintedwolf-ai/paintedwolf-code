@@ -36,13 +36,19 @@ export function beginSessionSnapshotRead(appStore: AppStore, sessionId: string) 
   const context = appStore.actions;
   const sessionViewEpoch = appStore.state.sessionViewEpoch;
   const activity = appStore.state.sessionActivity[sessionId];
+  const activityRevision = activity?.revision;
   const reads = pendingReads(context);
   const request = {};
   reads.set(sessionId, request);
-  const isUnchanged = () =>
-    readsByContext.get(context) === reads &&
-    reads.get(sessionId) === request &&
-    appStore.state.sessionActivity[sessionId] === activity;
+  const isUnchanged = () => {
+    const current = appStore.state.sessionActivity[sessionId];
+    return (
+      readsByContext.get(context) === reads &&
+      reads.get(sessionId) === request &&
+      current === activity &&
+      current?.revision === activityRevision
+    );
+  };
   return {
     isSameBackend: () => readsByContext.get(context) === reads,
     isUnchanged,

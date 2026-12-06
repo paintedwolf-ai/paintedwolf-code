@@ -35,7 +35,6 @@ export function syncTranscriptWindow(
   if (target.hasMoreBefore !== next.hasMoreBefore) target.hasMoreBefore = next.hasMoreBefore;
   if (target.hasMoreAfter !== next.hasMoreAfter) target.hasMoreAfter = next.hasMoreAfter;
   if (target.hasTailGap !== next.hasTailGap) target.hasTailGap = next.hasTailGap;
-  if (target.revision !== next.revision) target.revision = next.revision;
   if (target.bounds && next.bounds) {
     if (target.bounds.firstOrd !== next.bounds.firstOrd) target.bounds.firstOrd = next.bounds.firstOrd;
     if (target.bounds.lastOrd !== next.bounds.lastOrd) target.bounds.lastOrd = next.bounds.lastOrd;
@@ -44,6 +43,8 @@ export function syncTranscriptWindow(
   }
   syncRecord(target.pages, next.pages);
   syncArray(target.tail, next.tail);
+  // Readers that untrack window traversal subscribe to `transcript.revision`.
+  target.revision = Math.max(target.revision ?? 0, next.revision ?? 0) + 1;
 }
 
 /** Replaces materialized transcript messages and their tool-call index in place on a draft. */
