@@ -1,8 +1,13 @@
 import {
   denScrollDebugLog,
   isStreamScrollDebugEnabled,
+  isStreamScrollTraceVerbose,
 } from "../../chat/stream/den-scroll-debug.ts";
-import { cancelScrollportFrame, scheduleScrollportFrame } from "./scrollport-frame.ts";
+import {
+  cancelScrollportFrame,
+  scheduleScrollportFrame,
+  scrollportFrameGeneration,
+} from "./scrollport-frame.ts";
 import {
   SCROLL_EPSILON_PX,
   type ScrollportCommitSource,
@@ -89,6 +94,7 @@ function formatRowObservation(obs: RowHeightObservation): string {
 export class ScrollportTrace {
   private activeDisclosures = 0;
   private lastMotionWrite: MotionWrite | null = null;
+  private firstFrameWrite: { generation: number; source: ScrollportCommitSource; from: number; to: number } | null = null;
   private frameCounter = 0;
   private frameScheduled = false;
   private samples: NaturalHeightSample[] = [];
@@ -154,6 +160,34 @@ export class ScrollportTrace {
     }
     this.lastMotionWrite = { source, from: beforeY, to: landedY, delta };
   }
+
+  noteFrameWrite(
+    source: ScrollportCommitSource,
+    beforeY: number,
+    landedY: number,
+  ): void {
+    if (this.disposed || !isStreamScrollTraceVerbose() || NON_APPLICATION_SOURCES.has(source)) return;
+    const generation = scrollportFrameGeneration(this.viewport);
+    const first = this.firstFrameWrite;
+    if (first && first.generation === generation) {
+      denScrollDebugLog("scroll", "second-write", {
+        host: this.hostLabel(),
+        firstSource: first.source,
+        firstFrom: Math.round(first.from),
+        firstTo: Math.round(first.to),
+        secondSource: source,
+        from: Math.round(beforeY),
+        to: Math.round(landedY),
+      });
+      return;
+    }
+    this.firstFrameWrite = { generation, source, from: beforeY, to: landedY };
+    scheduleScrollportFrame(this.viewport, "render", this.resetFrameWrite);
+  }
+
+  private readonly resetFrameWrite = (): void => {
+    this.firstFrameWrite = null;
+  };
 
   recordRowChange(observation: RowHeightObservation): void {
     if (this.disposed) return;
@@ -288,6 +322,8 @@ export class ScrollportTrace {
       cancelScrollportFrame(this.viewport, this.onFrame);
       this.frameScheduled = false;
     }
+    cancelScrollportFrame(this.viewport, this.resetFrameWrite);
+    this.firstFrameWrite = null;
     this.samples = [];
     this.recentRowChanges = [];
     this.lastMotionWrite = null;

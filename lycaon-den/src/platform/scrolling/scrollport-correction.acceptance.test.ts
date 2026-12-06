@@ -1,0 +1,240 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetStreamScrollDebugForTests } from "../../chat/stream/den-scroll-debug.ts";
+import { unbindScrollportMotion } from "./scrollport-motion.ts";
+import type { ScrollportCommitSource } from "./scrollport-motion-types.ts";
+import {
+  createScrollportFixture,
+  extentHoldPx,
+  stubAnimationFrames,
+  unbindTrackedScrollportMotion,
+} from "./scrollport-motion-test-harness.ts";
+
+afterEach(() => {
+  unbindTrackedScrollportMotion();
+  resetStreamScrollDebugForTests();
+  localStorage.removeItem("den:scroll-debug");
+  document.body.replaceChildren();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function captureSecondWrites(level: "1" | "2") {
+  resetStreamScrollDebugForTests();
+  localStorage.setItem("den:scroll-debug", level);
+  const records: string[] = [];
+  vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => {
+    const line = String(args[0] ?? "");
+    if (line.includes("[den:scroll] second-write ")) records.push(line);
+  });
+  return records;
+}
+
+describe("ScrollportMotion single measure-phase layout correction", () => {
+  it("runs press anchor drift and clamp handling in one measure-phase step with at most one write and zero second-write records", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const frames = stubAnimationFrames();
+    const secondWrites = captureSecondWrites("2");
+
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 1600,
+      initialScrollTop: 1000,
+    });
+    document.body.append(fixture.host);
+
+    const shell = document.createElement("details");
+    const press = document.createElement("summary");
+    shell.appendChild(press);
+    fixture.viewport.querySelector("section")!.prepend(shell);
+
+    let headerDocumentTop = 1200;
+    const rect = () => ({ top: headerDocumentTop - fixture.viewport.scrollTop, height: 48 }) as DOMRect;
+    shell.getBoundingClientRect = rect;
+    press.getBoundingClientRect = rect;
+
+    const commits: Array<{ source: ScrollportCommitSource; top: number }> = [];
+    fixture.motion.subscribeCommits((source, position) => {
+      commits.push({ source, top: position.top });
+    });
+
+    // Click pressed control at offset 1000 (viewport top = 200).
+    press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    const change = fixture.motion.declareHeightChange(shell);
+
+    // Same frame: sibling above shrinks by 80px (header document top 1200 -> 1120) AND
+    // total content contracts from 1600 -> 1550, clamping scrollTop 1000 -> 950.
+    // Computed against intendedOffsetY (1000), target is 1000 - 80 = 920 (within tail 950).
+    headerDocumentTop = 1120;
+    fixture.setNaturalScrollHeight(1550);
+    fixture.motion.notifyLayoutMutated();
+
+    // No synchronous write before the measure phase.
+    expect(commits).toHaveLength(0);
+
+    frames.flush(1, 16);
+
+    // Exactly one application write in the frame, landing at 920 so header stays at viewport top 200.
+    expect(commits).toEqual([{ source: "content_shift", top: 920 }]);
+    expect(fixture.viewport.scrollTop).toBe(920);
+    expect(headerDocumentTop - fixture.viewport.scrollTop).toBe(200);
+    expect(secondWrites).toEqual([]);
+
+    change.end();
+    frames.flush(2, 32);
+    unbindScrollportMotion(fixture.host);
+  });
+
+  it("replays the recorded oscillation sequence (279..104 while hold shrinks 332->275) monotonically with at most one write per frame", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const frames = stubAnimationFrames();
+    const secondWrites = captureSecondWrites("2");
+
+    // 1. Unleased disclosure close at the tail: native clamps 332 -> 279 -> 245 -> 200 -> 197 -> 140 -> 104
+    // must follow the tail monotonically with zero oscillation and at most one write per frame.
+    const closeFixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 932,
+      initialScrollTop: 332,
+    });
+    document.body.append(closeFixture.host);
+
+    const shell = document.createElement("details");
+    const press = document.createElement("summary");
+    shell.appendChild(press);
+    closeFixture.viewport.querySelector("section")!.prepend(shell);
+    const rect = () => ({ top: 400 - closeFixture.viewport.scrollTop, height: 48 }) as DOMRect;
+    shell.getBoundingClientRect = rect;
+    press.getBoundingClientRect = rect;
+
+    const closeWritesPerFrame: number[] = [];
+    let frameWrites = 0;
+    closeFixture.motion.subscribeCommits(() => {
+      frameWrites += 1;
+    });
+
+    press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    const change = closeFixture.motion.declareHeightChange(shell);
+
+    const clampSequence = [279, 245, 200, 197, 140, 104];
+    const closePath: number[] = [closeFixture.viewport.scrollTop];
+    for (let i = 0; i < clampSequence.length; i += 1) {
+      frameWrites = 0;
+      const tail = clampSequence[i]!;
+      closeFixture.setNaturalScrollHeight(600 + tail);
+      closeFixture.motion.notifyLayoutMutated();
+      frames.flush(4, (i + 1) * 16);
+      closeWritesPerFrame.push(frameWrites);
+      closePath.push(closeFixture.viewport.scrollTop);
+    }
+    change.end();
+    frames.flush(4, 160);
+
+    expect(closePath).toEqual([332, 279, 245, 200, 197, 140, 104]);
+    for (let i = 1; i < closePath.length; i += 1) {
+      expect(closePath[i]!).toBeLessThanOrEqual(closePath[i - 1]!);
+    }
+    for (const count of closeWritesPerFrame) {
+      expect(count).toBeLessThanOrEqual(1);
+    }
+    expect(extentHoldPx(closeFixture.viewport)).toBe(0);
+    expect(secondWrites).toEqual([]);
+    unbindScrollportMotion(closeFixture.host);
+
+    // 2. Leased hold shrinking from 332 -> 275 while layout clamps transiently to 279, 245, 200, 197, 140, 161, 104:
+    // the offset follows the shrinking lease monotonically with at most one write per frame and zero oscillation.
+    const leasedFixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 932,
+      initialScrollTop: 332,
+    });
+    document.body.append(leasedFixture.host);
+    const lease = leasedFixture.motion.extent.acquire("undeclared_contraction", 332, {
+      caller: "test:replay",
+    });
+
+    const leaseWritesPerFrame: number[] = [];
+    let leaseFrameWrites = 0;
+    leasedFixture.motion.subscribeCommits(() => {
+      leaseFrameWrites += 1;
+    });
+
+    const leaseSteps = [
+      { naturalTail: 279, floor: 332 },
+      { naturalTail: 245, floor: 320 },
+      { naturalTail: 200, floor: 310 },
+      { naturalTail: 197, floor: 300 },
+      { naturalTail: 140, floor: 290 },
+      { naturalTail: 161, floor: 282 },
+      { naturalTail: 104, floor: 275 },
+    ];
+    const leasedPath: number[] = [leasedFixture.viewport.scrollTop];
+    for (let i = 0; i < leaseSteps.length; i += 1) {
+      leaseFrameWrites = 0;
+      const step = leaseSteps[i]!;
+      lease.lower(step.floor, "test:shrink");
+      leasedFixture.setNaturalScrollHeight(600 + step.naturalTail);
+      leasedFixture.motion.notifyLayoutMutated();
+      frames.flush(1, (i + 1) * 16);
+      leaseWritesPerFrame.push(leaseFrameWrites);
+      leasedPath.push(leasedFixture.viewport.scrollTop);
+    }
+
+    for (let i = 1; i < leasedPath.length; i += 1) {
+      expect(leasedPath[i]!).toBeLessThanOrEqual(leasedPath[i - 1]! + 1);
+    }
+    expect(leasedPath[leasedPath.length - 1]).toBe(275);
+    for (const count of leaseWritesPerFrame) {
+      expect(count).toBeLessThanOrEqual(1);
+    }
+    expect(secondWrites).toEqual([]);
+    lease.release("test:done");
+    unbindScrollportMotion(leasedFixture.host);
+  });
+
+  it("emits a second-write record at trace level 2 when two application writes happen in one frame, and resets on the next frame", () => {
+    const frames = stubAnimationFrames();
+    const level2Records = captureSecondWrites("2");
+
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 2000,
+      initialScrollTop: 500,
+    });
+    fixture.host.dataset.testid = "chat-stream";
+    document.body.append(fixture.host);
+
+    // Two application writes in the same frame emit one second-write record naming both sources.
+    fixture.motion.commit(600, "layout_compensation");
+    fixture.motion.commit(650, "content_shift");
+    expect(level2Records).toHaveLength(1);
+    expect(level2Records[0]).toContain("host=chat-stream");
+    expect(level2Records[0]).toContain("firstSource=layout_compensation");
+    expect(level2Records[0]).toContain("secondSource=content_shift");
+
+    // Flushing the scrollport frame resets the per-frame tracker, so a write in the next frame is clean.
+    frames.flush(4, 16);
+    fixture.motion.commit(700, "reveal");
+    expect(level2Records).toHaveLength(1);
+
+    // Non-application sources (thumb_drag, track_click) do not emit second-write.
+    fixture.motion.commit(720, "thumb_drag");
+    fixture.motion.commit(740, "track_click");
+    expect(level2Records).toHaveLength(1);
+
+    unbindScrollportMotion(fixture.host);
+
+    // Level 1 does not emit second-write.
+    const level1Records = captureSecondWrites("1");
+    const fixture1 = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 2000,
+      initialScrollTop: 500,
+    });
+    fixture1.motion.commit(600, "layout_compensation");
+    fixture1.motion.commit(650, "content_shift");
+    expect(level1Records).toEqual([]);
+    unbindScrollportMotion(fixture1.host);
+  });
+});

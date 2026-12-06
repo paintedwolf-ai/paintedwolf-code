@@ -157,6 +157,7 @@ describe("ScrollportMotion press anchor", () => {
     try {
       const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
       fixture.setNaturalScrollHeight(1700);
+      await nextFrame();
       expect(fixture.viewport.scrollTop).toBe(1325);
       expect(extentHoldPx(fixture.viewport)).toBe(300);
 
@@ -203,6 +204,10 @@ describe("ScrollportMotion direct input past the tail", () => {
     const stop = bindScrollportNativeInput(fixture.motion);
     fixture.motion.input.noteNativeInput("wheel");
     fixture.setNaturalScrollHeight(1700);
+    fixture.motion.notifyLayoutMutated();
+    // Once the live stream goes quiet, the measure-phase correction restores the held offset.
+    vi.advanceTimersByTime(160);
+    frames.flush(4, performance.now());
     expect(fixture.viewport.scrollTop).toBe(1325);
     expect(extentHoldPx(fixture.viewport)).toBeGreaterThan(0);
     /** Runs queued reclaim microtasks and the frames they schedule. */
@@ -276,6 +281,8 @@ describe("ScrollportMotion direct input past the tail", () => {
       // While direct input is still active, a further contraction holds the lowered floor (900).
       fixture.setNaturalScrollHeight(1400);
       fixture.motion.notifyLayoutMutated();
+      vi.advanceTimersByTime(160);
+      await settleFrames();
       expect(extentHoldPx(fixture.viewport)).toBe(175);
       expect(fixture.viewport.scrollTop).toBe(900);
 
@@ -343,12 +350,15 @@ describe("ScrollportMotion direct input past the tail", () => {
 
   it("never pulls an upward wheel back toward range it held", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    stubAnimationFrames();
+    const frames = stubAnimationFrames();
     try {
       const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
       fixture.motion.input.noteNativeInput("wheel");
-      // Content contracts under the reader, and the clamp restores the held offset.
+      // Content contracts under the reader, and once the stream quiets the correction restores the held offset.
       fixture.setNaturalScrollHeight(1700);
+      fixture.motion.notifyLayoutMutated();
+      vi.advanceTimersByTime(160);
+      frames.flush(4, performance.now());
       expect(fixture.viewport.scrollTop).toBe(1325);
 
       for (let step = 1; step <= 6; step += 1) {

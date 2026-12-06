@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vitest";
 import {
   createRng,
+  findI1Violations,
   findI2ViolationsForCloses,
+  findI2ViolationsForDisclosures,
   findI4ViolationsForCloses,
   runScrollportSequence,
   type StartPosition,
@@ -128,6 +130,14 @@ describe("ScrollportMotion systemic invariants (CB03: I3 held range lease and I7
             reducedMotion,
             steps,
             allowedActions,
+            injectedTransient: start === "tail"
+              ? undefined
+              : {
+                  frame: injectFrame,
+                  rowIndex,
+                  delta: 0,
+                  durationFrames,
+                },
             settleAtEnd: true,
           });
           const withTransient = runScrollportSequence({
@@ -155,6 +165,43 @@ describe("ScrollportMotion systemic invariants (CB03: I3 held range lease and I7
         }
 
         expect(i7Violations).toEqual([]);
+      });
+    }
+  }
+});
+
+describe("ScrollportMotion single layout correction per frame (I1 single write, I2 no disclosure reversal, I6 clamp-independent correction)", () => {
+  for (const start of START_POSITIONS) {
+    for (const reducedMotion of REDUCED_MOTION_MODES) {
+      it(`holds I1 (at most one application write per frame), I2 (no reversal during one disclosure motion), and I6 (no layout correction from a same-frame clamp) (start=${start}, reducedMotion=${reducedMotion})`, () => {
+        const i1Violations: string[] = [];
+        const i2Violations: string[] = [];
+        const i6Violations: string[] = [];
+        let checkedDisclosures = 0;
+        let clampObservations = 0;
+
+        for (let i = 0; i < SEEDS_PER_CONFIGURATION; i += 1) {
+          const seed = 0xc0b4 + START_POSITIONS.indexOf(start) * 1000 + (reducedMotion ? 500 : 0) + i;
+          const result = runScrollportSequence({
+            seed,
+            start,
+            reducedMotion,
+            steps: 28,
+          });
+          checkedDisclosures += result.disclosures.filter((d) => !d.disruptedByExternalChange).length;
+          clampObservations += result.i6Observations;
+          i1Violations.push(...findI1Violations(result));
+          i2Violations.push(...findI2ViolationsForDisclosures(result));
+          i6Violations.push(...result.i6Violations);
+        }
+
+        expect(checkedDisclosures).toBeGreaterThan(0);
+        if (start !== "mid-history") {
+          expect(clampObservations).toBeGreaterThan(0);
+        }
+        expect(i1Violations).toEqual([]);
+        expect(i2Violations).toEqual([]);
+        expect(i6Violations).toEqual([]);
       });
     }
   }

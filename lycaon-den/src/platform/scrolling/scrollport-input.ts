@@ -12,6 +12,7 @@ type InputPorts = {
   measureGeometry<T>(run: () => T): T;
   nativeMaxOffsetY(): number;
   reconcilePinnedTail(): void;
+  onNativeStreamSettled(): void;
   resizeRetainedExtent(caller?: string): void;
   scheduleRetainedExtentReclaim(): void;
   resetApplicationClaim(): void;
@@ -77,6 +78,7 @@ export class ScrollportInput {
     this.ports.invalidateGeometry();
     this.ports.measureGeometry(() => {
       this.ports.reconcilePinnedTail();
+      this.ports.onNativeStreamSettled();
       const offset = this.viewport.scrollTop;
       if (offset < 1 || offset < this.ports.nativeMaxOffsetY() - SCROLL_EPSILON_PX) return;
       this.reseatScrollingThread("range_end_reseat");

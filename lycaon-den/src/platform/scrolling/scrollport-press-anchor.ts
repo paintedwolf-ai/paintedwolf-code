@@ -1,5 +1,3 @@
-import { cancelScrollportFrame, scheduleScrollportFrame } from "./scrollport-frame.ts";
-
 /** Movement below this is layout rounding, not drift. */
 const DRIFT_EPSILON_PX = 0.5;
 
@@ -12,11 +10,18 @@ export interface DeclaredHeightChange {
 const INERT_CHANGE: DeclaredHeightChange = { end: () => {} };
 
 export interface PressAnchorHost {
-  /** Content around the anchor moved by `delta`; carry the offset with it. */
-  carry(delta: number): void;
+  /** Schedules the scrollport's single measure-phase layout correction step. */
+  scheduleCorrection(): void;
   /** The anchor ended; any range it retained may settle. */
   released(): void;
 }
+
+export type PressAnchorDriftSample = {
+  /** Document-coordinate drift of the anchored subject relative to the intended offset. */
+  drift: number;
+  /** True while at least one declared height change is still in flight. */
+  keepObserving: boolean;
+};
 
 type Anchor = {
   /** The element the reader pressed. */
@@ -82,13 +87,32 @@ export class ScrollportPressAnchor {
     const declaredOn = anchor;
     const change = {};
     declaredOn.changes.add(change);
-    this.schedule();
+    this.host.scheduleCorrection();
     return {
       end: () => {
         if (!declaredOn.changes.delete(change) || declaredOn !== this.anchor) return;
         // The frame after the last change lands measures its final layout.
-        if (declaredOn.changes.size === 0) this.schedule();
+        if (declaredOn.changes.size === 0) this.host.scheduleCorrection();
       },
+    };
+  }
+
+  /**
+   * Reports the anchored subject's document-coordinate drift relative to `intendedOffsetY`,
+   * removing any native clamp applied to `viewport.scrollTop` in the same frame.
+   */
+  sampleDrift(intendedOffsetY: number): PressAnchorDriftSample | null {
+    const anchor = this.anchor;
+    if (!anchor) return null;
+    if (!anchor.subject.isConnected) {
+      this.end();
+      return null;
+    }
+    const rectTop = anchor.subject.getBoundingClientRect().top;
+    const rawDrift = (this.viewport.scrollTop + rectTop) - (intendedOffsetY + anchor.top);
+    return {
+      drift: Math.abs(rawDrift) >= DRIFT_EPSILON_PX ? rawDrift : 0,
+      keepObserving: anchor.changes.size > 0,
     };
   }
 
@@ -103,7 +127,6 @@ export class ScrollportPressAnchor {
   end(): void {
     if (!this.anchor) return;
     this.anchor = null;
-    cancelScrollportFrame(this.viewport, this.frame);
     this.host.released();
   }
 
@@ -112,7 +135,6 @@ export class ScrollportPressAnchor {
     this.hostEl.removeEventListener("keydown", this.onKeyDown, true);
     if (this.activation) clearTimeout(this.activation.timer);
     this.activation = null;
-    cancelScrollportFrame(this.viewport, this.frame);
     this.anchor = null;
   }
 
@@ -129,30 +151,6 @@ export class ScrollportPressAnchor {
   };
 
   private readonly onKeyDown = (): void => {
-    this.end();
-  };
-
-  private schedule(): void {
-    scheduleScrollportFrame(this.viewport, "measure", this.frame);
-  }
-
-  private readonly frame = (): void => {
-    const anchor = this.anchor;
-    if (!anchor) return;
-    if (!anchor.subject.isConnected) {
-      this.end();
-      return;
-    }
-    const drift = anchor.subject.getBoundingClientRect().top - anchor.top;
-    if (Math.abs(drift) >= DRIFT_EPSILON_PX) {
-      this.host.carry(drift);
-      // carry() may yield the anchor if carrying would push past the painted tail.
-      if (this.anchor !== anchor) return;
-    }
-    if (anchor.changes.size > 0) {
-      this.schedule();
-      return;
-    }
     this.end();
   };
 }

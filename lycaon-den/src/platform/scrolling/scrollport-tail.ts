@@ -144,6 +144,19 @@ export class ScrollportTail {
     this.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
   }
 
+  /** Cancels a queued confirmation frame so a pending layout correction runs first. */
+  cancelPendingTailBoundConfirmation(): void {
+    if (!this.tailBound) return;
+    this.tailBound = undefined;
+    cancelScrollportFrame(this.viewport, this.confirmTailBound);
+  }
+
+  /** Defers any in-flight confirmation to a fresh frame after a layout correction commits. */
+  deferTailBoundConfirmation(attempts: number): void {
+    this.cancelPendingTailBoundConfirmation();
+    this.scheduleTailBoundReconcile(attempts);
+  }
+
   scheduleTailBoundReconcile(attempts: number): void {
     if (this.disposed || attempts <= 0) return;
     if (this.tailBound) {
@@ -157,6 +170,9 @@ export class ScrollportTail {
     }
     const overrun = this.ports.measureGeometry(() => this.tailOverrunTail());
     if (overrun !== null) this.awaitTailBoundConfirmation(attempts, overrun);
+    else if (this.contractionLease && !this.glidingToTail && !this.ports.isDirectInputActive()) {
+      this.awaitTailBoundConfirmation(attempts, this.ports.measureGeometry(() => this.ports.tailOffsetY()));
+    }
   }
 
   private awaitTailBoundConfirmation(attempts: number, sampled: number): void {
