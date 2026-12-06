@@ -15,7 +15,10 @@ import (
 // recipient tool-availability states through the real OAR next-steps renderer.
 func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 	t.Parallel()
-	s := LoadStock(t)
+	s, err := LoadStock(t.Context())
+	if err != nil {
+		t.Fatalf("LoadStock: %v", err)
+	}
 	bundle, err := loadEffectiveOARNextStepsBundle(s)
 	if err != nil {
 		t.Fatalf("loadEffectiveOARNextStepsBundle: %v", err)
