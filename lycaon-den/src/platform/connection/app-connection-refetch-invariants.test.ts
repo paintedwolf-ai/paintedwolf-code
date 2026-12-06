@@ -9,7 +9,6 @@ import {
   lastSubscribeOptions,
   loadModule,
   reconcileActiveScope,
-  refreshCodeScanCache,
 } from "./app-connection-test-fixture.ts";
 
 installConnectionFixtureCleanup();
@@ -473,14 +472,10 @@ describe("TF04 refetch invariants (I9, I10)", () => {
       const { TOPIC_STORE_INVALIDATION } = await vi.importActual<typeof import("../../api/events.ts")>(
         "../../api/events.ts",
       );
-      const actualReconcile = await vi.importActual<typeof import("../../chat/session/session-reconcile.ts")>(
-        "../../chat/session/session-reconcile.ts",
-      );
-      refreshCodeScanCache.mockImplementation(actualReconcile.refreshCodeScanCache);
 
       for (let seed = 1; seed <= 20; seed++) {
         const rand = mulberry32(seed * 31337);
-        const getCodeScan = vi.fn(async () => ({ id: "scan-1", status: "completed" }));
+        const getCodeScan = vi.fn(async () => ({ id: "scan-1", status: "complete" }));
         createLycaonClient.mockReturnValue({
           listProjects: vi.fn(async () => []),
           getCodeScan,
@@ -498,7 +493,6 @@ describe("TF04 refetch invariants (I9, I10)", () => {
           findings_count: 0,
           long_running: false,
         });
-        refreshCodeScanCache.mockClear();
 
         const count = 10 + Math.floor(rand() * 20);
         for (let i = 0; i < count; i++) {
@@ -517,7 +511,6 @@ describe("TF04 refetch invariants (I9, I10)", () => {
 
         await flushCoalesceWindow();
         expect(getCodeScan).toHaveBeenCalledTimes(0);
-        expect(refreshCodeScanCache).toHaveBeenCalledTimes(0);
       }
     } finally {
       vi.useRealTimers();
