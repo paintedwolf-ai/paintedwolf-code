@@ -2,6 +2,7 @@ import {
   denScrollDebugLog,
   isStreamScrollDebugEnabled,
 } from "../../chat/stream/den-scroll-debug.ts";
+import { cancelScrollportFrame, scheduleScrollportFrame } from "./scrollport-frame.ts";
 import {
   SCROLL_EPSILON_PX,
   type ScrollportCommitSource,
@@ -29,11 +30,9 @@ type MotionWrite = {
   delta: number;
 };
 
-type HeightExcursion = {
-  baseline: number;
-  peak: number;
-  delta: number;
-  framesElapsed: number;
+type NaturalHeightSample = {
+  frame: number;
+  natural: number;
   hovered: string;
   rows: RowHeightObservation[];
 };
@@ -51,22 +50,18 @@ export function scrollportHostLabel(host: HTMLElement): string {
 /** Deepest element currently matching `:hover`, or `"none"`. */
 export function hoveredElementLabel(doc: Document | null | undefined): string {
   if (!doc) return "none";
-  try {
-    const matches = doc.querySelectorAll(":hover");
-    const deepest = matches.length > 0 ? matches[matches.length - 1] : null;
-    if (!deepest) return "none";
-    const tag = deepest.tagName.toLowerCase();
-    const testId = deepest.getAttribute("data-testid");
-    if (testId) return `${tag}[data-testid=${testId}]`;
-    const cls = typeof deepest.className === "string"
-      ? deepest.className.trim().split(/\s+/)[0]
-      : "";
-    if (cls) return `${tag}.${cls}`;
-    const role = deepest.getAttribute("role");
-    return role ? `${tag}[role=${role}]` : tag;
-  } catch {
-    return "none";
-  }
+  const matches = doc.querySelectorAll(":hover");
+  const deepest = matches.length > 0 ? matches[matches.length - 1] : null;
+  if (!deepest) return "none";
+  const tag = deepest.tagName.toLowerCase();
+  const testId = deepest.getAttribute("data-testid");
+  if (testId) return `${tag}[data-testid=${testId}]`;
+  const cls = typeof deepest.className === "string"
+    ? deepest.className.trim().split(/\s+/)[0]
+    : "";
+  if (cls) return `${tag}.${cls}`;
+  const role = deepest.getAttribute("role");
+  return role ? `${tag}[role=${role}]` : tag;
 }
 
 /** Records a mounted-row height change, entry, or exit against its viewport's trace. */
@@ -90,37 +85,14 @@ function formatRowObservation(obs: RowHeightObservation): string {
   return `${prefix}${obs.key}(virtual=${formatHeight(obs.virtualHeight)},mounted=${formatHeight(obs.mountedHeight)})`;
 }
 
-function observationDelta(obs: RowHeightObservation): number {
-  if (obs.kind === "resize") return Math.abs(obs.to - obs.from);
-  if (obs.virtualHeight === undefined || obs.mountedHeight === undefined) return 0;
-  return Math.abs(obs.mountedHeight - obs.virtualHeight);
-}
-
-function primaryRowKey(rows: readonly RowHeightObservation[], targetDelta: number): string {
-  if (rows.length === 0) return "none";
-  const wanted = Math.abs(targetDelta);
-  let best = rows[0]!;
-  let bestScore = Math.abs(observationDelta(best) - wanted);
-  for (let i = 1; i < rows.length; i += 1) {
-    const candidate = rows[i]!;
-    const score = Math.abs(observationDelta(candidate) - wanted);
-    if (score < bestScore) {
-      best = candidate;
-      bestScore = score;
-    }
-  }
-  return best.key;
-}
-
 /** Per-scrollport trace state for offset reversals and natural-height transients. */
 export class ScrollportTrace {
   private activeDisclosures = 0;
   private lastMotionWrite: MotionWrite | null = null;
-  private lastNaturalHeight: number | null = null;
-  private excursion: HeightExcursion | null = null;
-  private excursionFrame: number | undefined;
+  private frameCounter = 0;
+  private frameScheduled = false;
+  private samples: NaturalHeightSample[] = [];
   private recentRowChanges: RowHeightObservation[] = [];
-  private recentRowClearFrame: number | undefined;
   private disposed = false;
 
   constructor(
@@ -185,105 +157,138 @@ export class ScrollportTrace {
 
   recordRowChange(observation: RowHeightObservation): void {
     if (this.disposed) return;
-    if (this.excursion) {
-      if (this.excursion.rows.length < 16) this.excursion.rows.push(observation);
-      return;
-    }
     if (this.recentRowChanges.length < 16) this.recentRowChanges.push(observation);
-    if (this.recentRowClearFrame === undefined && typeof requestAnimationFrame === "function") {
-      this.recentRowClearFrame = requestAnimationFrame(() => {
-        this.recentRowClearFrame = undefined;
-        this.recentRowChanges = [];
-      });
-    }
+    this.scheduleFrameTick();
   }
 
   observeNaturalHeight(natural: number): void {
     if (this.disposed || !isStreamScrollDebugEnabled() || !Number.isFinite(natural)) return;
-    const previous = this.lastNaturalHeight;
-    this.lastNaturalHeight = natural;
-    if (previous === null) return;
+    const nowFrame = this.frameCounter;
+    this.pruneSamples(nowFrame);
+    const hovered = hoveredElementLabel(this.viewport.ownerDocument);
+    const rows = this.recentRowChanges.splice(0);
+    const current: NaturalHeightSample = { frame: nowFrame, natural, hovered, rows };
 
-    const excursion = this.excursion;
-    if (!excursion) {
-      const delta = natural - previous;
-      if (Math.abs(delta) <= SCROLL_EPSILON_PX) return;
-      this.excursion = {
-        baseline: previous,
-        peak: natural,
-        delta,
-        framesElapsed: 0,
-        hovered: hoveredElementLabel(this.viewport.ownerDocument),
-        rows: this.recentRowChanges.splice(0),
-      };
-      this.cancelRecentRowClear();
-      this.scheduleExcursionTick();
-      return;
-    }
-
-    if (
-      Math.abs(natural - excursion.baseline) <= SCROLL_EPSILON_PX &&
-      excursion.framesElapsed <= NATURAL_HEIGHT_TRANSIENT_MAX_FRAMES
-    ) {
-      const hovered = excursion.hovered !== "none"
-        ? excursion.hovered
-        : hoveredElementLabel(this.viewport.ownerDocument);
+    const detected = this.findTransient(current);
+    if (detected) {
+      const { start, firstChanged, peak, allRows, hoveredLabel } = detected;
       denScrollDebugLog("scroll", "natural-height-transient", {
         host: this.hostLabel(),
-        baseline: Math.round(excursion.baseline),
-        peak: Math.round(excursion.peak),
-        delta: Math.round(excursion.delta),
-        frames: excursion.framesElapsed,
-        row: primaryRowKey(excursion.rows, excursion.delta),
-        rows: excursion.rows.map(formatRowObservation).join("; ") || "none",
-        hovered,
+        baseline: Math.round(start.natural),
+        peak: Math.round(peak.natural),
+        delta: Math.round(peak.natural - start.natural),
+        frames: nowFrame - firstChanged.frame,
+        rows: allRows.map(formatRowObservation).join("; ") || "none",
+        hovered: hoveredLabel,
       });
-      this.clearExcursion();
+      this.samples = [current];
+      this.scheduleFrameTick();
       return;
     }
 
-    const fromBaseline = natural - excursion.baseline;
-    if (Math.abs(fromBaseline) > Math.abs(excursion.delta)) {
-      excursion.peak = natural;
-      excursion.delta = fromBaseline;
+    const last = this.samples[this.samples.length - 1];
+    if (last && last.frame === nowFrame && Math.abs(last.natural - natural) <= SCROLL_EPSILON_PX) {
+      if (rows.length > 0 && last.rows.length < 16) last.rows.push(...rows);
+      if (last.hovered === "none" && hovered !== "none") last.hovered = hovered;
+    } else {
+      this.samples.push(current);
+      if (this.samples.length > 16) this.samples.shift();
+    }
+    this.scheduleFrameTick();
+  }
+
+  /**
+   * Detects a transient against the recent sample path within the frame window:
+   * - a return to within epsilon of a recent baseline after an intermediate excursion, or
+   * - a spike or dip during a monotonic contraction or growth where `prev -> start` and
+   *   `start -> current` share a direction while an intermediate sample lies outside `[start, current]`.
+   */
+  private findTransient(current: NaturalHeightSample): {
+    start: NaturalHeightSample;
+    firstChanged: NaturalHeightSample;
+    peak: NaturalHeightSample;
+    allRows: RowHeightObservation[];
+    hoveredLabel: string;
+  } | null {
+    const count = this.samples.length;
+    if (count < 2) return null;
+    for (let startIdx = count - 2; startIdx >= 0; startIdx -= 1) {
+      const start = this.samples[startIdx]!;
+      const firstChanged = this.samples[startIdx + 1]!;
+      if (current.frame - firstChanged.frame > NATURAL_HEIGHT_TRANSIENT_MAX_FRAMES) break;
+      const returnedToBaseline = Math.abs(current.natural - start.natural) <= SCROLL_EPSILON_PX;
+      const prev = startIdx > 0 ? this.samples[startIdx - 1] : undefined;
+      const priorStep = prev ? start.natural - prev.natural : 0;
+      const netStep = current.natural - start.natural;
+      const continuesTrend =
+        Math.abs(priorStep) > SCROLL_EPSILON_PX &&
+        Math.abs(netStep) > SCROLL_EPSILON_PX &&
+        priorStep * netStep > 0;
+      if (!returnedToBaseline && !continuesTrend) continue;
+
+      const hi = Math.max(start.natural, current.natural);
+      const lo = Math.min(start.natural, current.natural);
+      let bestPeak: NaturalHeightSample | null = null;
+      let bestExcursion = 0;
+      for (let midIdx = startIdx + 1; midIdx < count; midIdx += 1) {
+        const mid = this.samples[midIdx]!;
+        const excursion = Math.max(mid.natural - hi, lo - mid.natural);
+        if (excursion > SCROLL_EPSILON_PX && excursion > bestExcursion) {
+          bestExcursion = excursion;
+          bestPeak = mid;
+        }
+      }
+      if (!bestPeak) continue;
+      const allRows: RowHeightObservation[] = [];
+      for (let idx = startIdx + 1; idx < count; idx += 1) {
+        allRows.push(...this.samples[idx]!.rows);
+      }
+      allRows.push(...current.rows);
+      const hoveredLabel =
+        bestPeak.hovered !== "none"
+          ? bestPeak.hovered
+          : current.hovered !== "none"
+            ? current.hovered
+            : start.hovered;
+      return { start, firstChanged, peak: bestPeak, allRows, hoveredLabel };
+    }
+    return null;
+  }
+
+  private pruneSamples(nowFrame: number): void {
+    const cutoff = nowFrame - NATURAL_HEIGHT_TRANSIENT_MAX_FRAMES;
+    while (this.samples.length > 1 && this.samples[1]!.frame < cutoff) {
+      this.samples.shift();
+    }
+    if (this.samples.length === 1 && this.samples[0]!.frame < cutoff - 1) {
+      this.samples = [this.samples[0]!];
     }
   }
 
-  private scheduleExcursionTick(): void {
-    if (this.excursionFrame !== undefined || typeof requestAnimationFrame !== "function") return;
-    this.excursionFrame = requestAnimationFrame(this.onExcursionFrame);
+  private scheduleFrameTick(): void {
+    if (this.disposed || this.frameScheduled) return;
+    this.frameScheduled = true;
+    scheduleScrollportFrame(this.viewport, "observe", this.onFrame);
   }
 
-  private readonly onExcursionFrame = (): void => {
-    this.excursionFrame = undefined;
-    if (this.disposed || !this.excursion) return;
-    this.excursion.framesElapsed += 1;
-    if (this.excursion.framesElapsed > NATURAL_HEIGHT_TRANSIENT_MAX_FRAMES) {
-      this.excursion = null;
-      return;
+  private readonly onFrame = (): void => {
+    this.frameScheduled = false;
+    if (this.disposed) return;
+    this.frameCounter += 1;
+    this.recentRowChanges = [];
+    this.pruneSamples(this.frameCounter);
+    if (this.samples.length > 0) {
+      this.scheduleFrameTick();
     }
-    this.scheduleExcursionTick();
   };
-
-  private clearExcursion(): void {
-    this.excursion = null;
-    if (this.excursionFrame !== undefined && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(this.excursionFrame);
-      this.excursionFrame = undefined;
-    }
-  }
-
-  private cancelRecentRowClear(): void {
-    if (this.recentRowClearFrame !== undefined && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(this.recentRowClearFrame);
-      this.recentRowClearFrame = undefined;
-    }
-  }
 
   dispose(): void {
     this.disposed = true;
-    this.clearExcursion();
-    this.cancelRecentRowClear();
+    if (this.frameScheduled) {
+      cancelScrollportFrame(this.viewport, this.onFrame);
+      this.frameScheduled = false;
+    }
+    this.samples = [];
     this.recentRowChanges = [];
     this.lastMotionWrite = null;
     if (traceByViewport.get(this.viewport) === this) {

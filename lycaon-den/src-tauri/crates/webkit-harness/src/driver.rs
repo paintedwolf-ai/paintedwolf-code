@@ -15,7 +15,7 @@ use objc2_app_kit::{
     NSWindow, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRetained, CGPoint};
-use objc2_core_graphics::{CGEvent, CGEventField, CGEventType, CGMouseButton, CGScrollEventUnit};
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventType, CGScrollEventUnit};
 use objc2_foundation::{
     NSData, NSDate, NSDefaultRunLoopMode, NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString,
     NSURL, NSURLRequest,
@@ -288,17 +288,11 @@ impl Driver {
     /// Moves the pointer to `point` in window coordinates without pressing any button,
     /// so WebKit updates `:hover` state before a subsequent click.
     pub fn send_move(&self, point: NSPoint) {
+        const NS_EVENT_TYPE_MOUSE_MOVED: usize = 5;
         let approach = NSPoint::new((point.x - 1.0).max(0.0), point.y);
         for target in [approach, point] {
-            let cg = CGEvent::new_mouse_event(
-                None,
-                CGEventType::MouseMoved,
-                CGPoint::new(0.0, 0.0),
-                CGMouseButton::Left,
-            )
-            .expect("mouse moved event");
-            let event = self.aim(&cg, Some(&self.window), target);
-            self.app.sendEvent(&event);
+            let event = self.mouse_event(NS_EVENT_TYPE_MOUSE_MOVED, target, 0, 0.0);
+            self.window.sendEvent(&event);
         }
     }
 
@@ -326,11 +320,38 @@ impl Driver {
     }
 
     fn send_button(&self, kind: CGEventType, point: NSPoint) {
-        let cg = CGEvent::new_mouse_event(None, kind, CGPoint::new(0.0, 0.0), CGMouseButton::Left)
-            .expect("mouse event");
-        CGEvent::set_integer_value_field(Some(&cg), CGEventField::MouseEventClickState, 1);
-        let event = self.aim(&cg, Some(&self.window), point);
+        const NS_EVENT_TYPE_LEFT_MOUSE_DOWN: usize = 1;
+        const NS_EVENT_TYPE_LEFT_MOUSE_UP: usize = 2;
+        const NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED: usize = 6;
+        let (ev_type, pressure) = match kind {
+            CGEventType::LeftMouseDown => (NS_EVENT_TYPE_LEFT_MOUSE_DOWN, 1.0f32),
+            CGEventType::LeftMouseDragged => (NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED, 1.0f32),
+            _ => (NS_EVENT_TYPE_LEFT_MOUSE_UP, 0.0f32),
+        };
+        let event = self.mouse_event(ev_type, point, 1, pressure);
         self.app.sendEvent(&event);
+    }
+
+    fn mouse_event(&self, ev_type: usize, location: NSPoint, click_count: isize, pressure: f32) -> Retained<NSEvent> {
+        let ev_cls = objc2::runtime::AnyClass::get(c"NSEvent").expect("NSEvent class");
+        let win_num = self.window.windowNumber();
+        let nil_ctx: *const AnyObject = std::ptr::null();
+        // SAFETY: The arguments match AppKit's +[NSEvent mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:].
+        let event: Option<Retained<NSEvent>> = unsafe {
+            msg_send![
+                ev_cls,
+                mouseEventWithType: ev_type,
+                location: location,
+                modifierFlags: 0usize,
+                timestamp: 0.0f64,
+                windowNumber: win_num,
+                context: nil_ctx,
+                eventNumber: 0isize,
+                clickCount: click_count,
+                pressure: pressure
+            ]
+        };
+        event.expect("mouse NSEvent")
     }
 
     /// A wheel event aimed at `target` in window coordinates. With `windowed`,
