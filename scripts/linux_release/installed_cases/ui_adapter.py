@@ -13,6 +13,7 @@ import uuid
 
 from .desktop_ui import DesktopUI, retry_inventory
 from .process import run
+from .provider import GUI_API_KEY, MODEL
 from .profile_observer import (
     default_model_policy,
     invocations,
@@ -69,14 +70,47 @@ def _activate_control(node) -> bool:
         return False
 
 
-def _fill_first(ui, labels: tuple[str, ...], value: str) -> str:
+def _fill_first(
+    ui,
+    labels: tuple[str, ...],
+    value: str,
+    *,
+    require_showing: bool = True,
+    dialog_name: str | None = None,
+    allow_keyboard_fallback: bool = False,
+    prefer_keyboard: bool = False,
+) -> str:
+    attempts: list[dict] = []
+    fill_kwargs: dict = {}
+    if not require_showing:
+        fill_kwargs['require_showing'] = False
+    if dialog_name is not None:
+        fill_kwargs['dialog_name'] = dialog_name
+    if allow_keyboard_fallback:
+        fill_kwargs['allow_keyboard_fallback'] = True
+    if prefer_keyboard:
+        fill_kwargs['prefer_keyboard'] = True
     for name in labels:
         try:
-            ui.fill(ui.api.ROLE_ENTRY, name, value)
+            if fill_kwargs:
+                ui.fill(ui.api.ROLE_ENTRY, name, value, **fill_kwargs)
+            else:
+                ui.fill(ui.api.ROLE_ENTRY, name, value)
             return name
-        except CaseUnavailable:
+        except CaseUnavailable as error:
+            attempts.append({
+                'label': name,
+                'reason': str(error),
+                'observations': dict(getattr(error, 'observations', {}) or {}),
+            })
             continue
-    raise CaseUnavailable(f'installed UI entry unavailable: {labels[0]}')
+    err = CaseUnavailable(f'installed UI entry unavailable: {labels[0]}')
+    err.observations = {
+        'reason': str(err),
+        'entry_attempts': attempts,
+        **({'dialog_name': dialog_name} if dialog_name is not None else {}),
+    }
+    raise err
 
 
 def dismiss_first_run_gate(ui, timeout: float = 25.0) -> list[str]:
@@ -194,7 +228,7 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
         try:
             ui.click('Add AI provider')
         except CaseUnavailable as error:
-            if isinstance(ui, DesktopUI):
+            if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
                 buttons, _ = _visible_controls(ui, time.monotonic() + 3.0)
                 error.observations = {
                     **getattr(error, 'observations', {}),
@@ -203,10 +237,26 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
                     'visible_buttons': sorted(buttons)[:40],
                 }
             raise
-        ui.click('OpenAI-compatible')
-        _fill_first(ui, PROVIDER_NAME_FIELDS, label)
-        _fill_first(ui, PROVIDER_URL_FIELDS, fixture.base_url)
-        ui.click('Add AI provider')
+        ui.click('OpenAI-compatible', require_showing=False, dialog_name='Add an AI provider')
+        _fill_first(
+            ui,
+            PROVIDER_NAME_FIELDS,
+            label,
+            require_showing=False,
+            dialog_name='Add an AI provider',
+            allow_keyboard_fallback=True,
+            prefer_keyboard=True,
+        )
+        _fill_first(
+            ui,
+            PROVIDER_URL_FIELDS,
+            fixture.base_url,
+            require_showing=False,
+            dialog_name='Add an AI provider',
+            allow_keyboard_fallback=True,
+            prefer_keyboard=True,
+        )
+        ui.click('Add AI provider', require_showing=False, dialog_name='Add an AI provider')
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         witness = provider_for_endpoint(app, label, fixture.base_url)
@@ -216,18 +266,99 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
     raise ValueError('normal provider form did not persist the selected keyless provider')
 
 
+def add_litellm_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
+    """Add a LiteLLM provider via AT-SPI with GUI_API_KEY so /v1/model/info publishes tool capabilities."""
+    fixture.gui_purpose = True
+    label = 'Installed UI ' + uuid.uuid4().hex
+    with DesktopUI(app) as ui:
+        onboarding = dismiss_first_run_gate(ui)
+        nav = open_ai_providers_settings(ui)
+        ui.click('Add AI provider')
+        ui.click('LiteLLM', require_showing=False, dialog_name='Add an AI provider')
+        _fill_first(
+            ui,
+            PROVIDER_NAME_FIELDS,
+            label,
+            require_showing=False,
+            dialog_name='Add an AI provider',
+            allow_keyboard_fallback=True,
+            prefer_keyboard=True,
+        )
+        _fill_first(
+            ui,
+            ('Endpoint URL http://localhost:4000/v1', 'Endpoint URL http://127.0.0.1:8080/v1', 'Endpoint URL'),
+            fixture.base_url,
+            require_showing=False,
+            dialog_name='Add an AI provider',
+            allow_keyboard_fallback=True,
+            prefer_keyboard=True,
+        )
+        pw_role = getattr(ui.api, 'ROLE_PASSWORD_TEXT', ui.api.ROLE_ENTRY)
+        ui.fill(
+            pw_role,
+            'API key Paste your API key\u2026',
+            GUI_API_KEY,
+            require_showing=False,
+            dialog_name='Add an AI provider',
+            allow_keyboard_fallback=True,
+            prefer_keyboard=True,
+        )
+        ui.click('Add AI provider', require_showing=False, dialog_name='Add an AI provider')
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        auth_observed = any(
+            isinstance(obs, dict)
+            and obs.get('kind') == 'litellm-proxy'
+            and obs.get('fixture_credential_observed') is True
+            for obs in getattr(fixture, 'discovery_observations', ())
+        )
+        if not auth_observed:
+            time.sleep(0.1)
+            continue
+        witness = provider_for_endpoint(
+            app,
+            label,
+            fixture.base_url,
+            expected_kind='litellm-proxy',
+            credential_observed=True,
+        )
+        if witness is not None and witness.get('requires_api_key') is True and witness.get('credential_present') is True:
+            return label, witness, [*onboarding, *nav]
+        time.sleep(0.1)
+    raise ValueError('normal provider form did not persist the selected LiteLLM provider with verified credential')
+
+
 def select_discovered_model_via_ui(app, label: str, model: str, provider_id: str, timeout: float = 15.0) -> dict:
     """Select a discovered model as the Default model via AT-SPI and verify model-policy.yaml."""
     item_label = f'{label} — {model}'
     with DesktopUI(app) as ui:
-        try:
-            ui.click('AI providers')
-        except CaseUnavailable:
-            pass
+        # From the newly added provider detail page, click the breadcrumb 'AI providers' button
+        # (last matching visible push button) to return to the overview containing Default model.
+        if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
+            ai_matches = []
+            deadline_nav = time.monotonic() + 5.0
+            for _, window in ui.windows(deadline_nav):
+                for candidate in ui.descendants(window, deadline_nav):
+                    try:
+                        if (
+                            candidate.getRole() == ui.api.ROLE_PUSH_BUTTON
+                            and candidate.name == 'AI providers'
+                            and ui.visible(candidate, require_showing=False)
+                        ):
+                            ai_matches.append(candidate)
+                    except Exception:
+                        continue
+            if ai_matches:
+                ai_matches[-1].queryAction().doAction(0)
+        else:
+            try:
+                ui.click('AI providers')
+            except CaseUnavailable:
+                pass
         combo = ui.find(ui.api.ROLE_COMBO_BOX, 'Default model')
         if combo.queryAction().doAction(0) is not True:
             raise ValueError('Default model combo box refused its open action')
-        option = ui.find(ui.api.ROLE_TOGGLE_BUTTON, item_label)
+        option = ui.find(ui.api.ROLE_TOGGLE_BUTTON, item_label, require_showing=False)
         if option.queryAction().doAction(0) is not True:
             raise ValueError('discovered model option refused its select action')
         try:
@@ -293,9 +424,10 @@ class GuiToolTurn:
         self.observations: dict = {'via': 'atspi_ui_adapter'}
 
     def __enter__(self):
-        label, witness, nav = add_keyless_provider_via_ui(self.app, self.provider)
+        label, witness, nav = add_litellm_provider_via_ui(self.app, self.provider)
         self.provider_label = label
-        self.observations.update({'provider_witness': witness, 'navigation': nav})
+        sel = select_discovered_model_via_ui(self.app, label, MODEL, witness['provider_id'])
+        self.observations.update({'provider_witness': witness, 'navigation': nav, 'model_selection': sel})
         opened = run(self.app.binding, 'pw', ['open', str(self.project)], timeout=30)
         if opened['exit_code'] or opened['timed_out'] or opened['output_limit']:
             raise CaseFailed('installed CLI refused the owned fixture project')
@@ -320,9 +452,9 @@ class GuiToolTurn:
                 ui.click('Got it')
             except CaseUnavailable:
                 pass
-            for field_name in ('What would you like to work on?', 'Message', 'Ask anything', 'Chat input'):
+            for field_name in ('What would you like to work on?', 'Message', 'Ask anything', 'Chat input', 'Ask anything\u2026', 'Message\u2026'):
                 try:
-                    ui.fill(ui.api.ROLE_ENTRY, field_name, task)
+                    ui.fill(ui.api.ROLE_ENTRY, field_name, task, allow_keyboard_fallback=True, prefer_keyboard=True)
                     break
                 except CaseUnavailable:
                     continue

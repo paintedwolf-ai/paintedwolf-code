@@ -215,10 +215,21 @@ def invocations(app, session_id, tool_names, *, include_result: bool = False):
     return result
 
 
-def provider_for_endpoint(app, label: str, endpoint: str) -> dict | None:
-    """Read-only nonsecret witness of a keyless custom provider in providers.local.yaml."""
+def provider_for_endpoint(
+    app,
+    label: str,
+    endpoint: str,
+    *,
+    expected_kind: str = 'openai-compatible',
+    credential_observed: bool = False,
+) -> dict | None:
+    """Read-only nonsecret witness of a custom provider in providers.local.yaml."""
     if not isinstance(label, str) or not 1 <= len(label) <= 128 or not isinstance(endpoint, str) or not endpoint:
         raise ValueError('provider observer requires bounded label and endpoint')
+    if expected_kind not in {'openai-compatible', 'litellm-proxy'}:
+        raise ValueError('provider observer requires an explicit supported provider kind')
+    if type(credential_observed) is not bool:
+        raise ValueError('provider observer credential_observed flag must be a boolean')
     with profile(app) as directory:
         path = directory / 'providers.local.yaml'
         try:
@@ -256,6 +267,9 @@ def provider_for_endpoint(app, label: str, endpoint: str) -> dict | None:
         req_key = row.get('requires_api_key')
         if req_key is not None and type(req_key) is not bool:
             raise ValueError('providers.local.yaml requires_api_key must be a boolean')
+        cred_present_raw = row.get('credential_present')
+        if cred_present_raw is not None and type(cred_present_raw) is not bool:
+            raise ValueError('providers.local.yaml credential_present must be a boolean')
         row_id = row.get('id')
         if row_id is not None:
             if row_id in seen_ids:
@@ -269,12 +283,30 @@ def provider_for_endpoint(app, label: str, endpoint: str) -> dict | None:
         return None
     row = matches[0]
     provider_id = row.get('id')
+    req_key = row.get('requires_api_key')
+    persisted_credential = row.get('credential_present')
     if (not isinstance(provider_id, str) or re.fullmatch(r'[a-zA-Z0-9_.-]{1,128}', provider_id) is None
-            or row.get('label') != label or row.get('kind') != 'openai-compatible'
-            or row.get('base_url') != endpoint or row.get('requires_api_key') is True):
-        raise ValueError('normal provider setup differs from its keyless fixture identity')
-    return {'provider_id': provider_id, 'kind': 'openai-compatible', 'configured': True,
-            'requires_api_key': False, 'credential_present': False, 'witness_source': 'profile_observer'}
+            or row.get('label') != label or row.get('kind') != expected_kind
+            or row.get('base_url') != endpoint):
+        raise ValueError('normal provider setup differs from its fixture identity')
+    if expected_kind == 'openai-compatible':
+        if req_key is True or persisted_credential is True or credential_observed:
+            raise ValueError('normal provider setup differs from its keyless fixture identity')
+        requires_api_key = False
+        credential_present = False
+    else:
+        # Derive keyed/credential status from persisted metadata or observed authenticated use,
+        # never from provider kind alone.
+        if req_key is False or (req_key is None and not credential_observed):
+            raise ValueError('normal provider setup differs from its keyed fixture identity')
+        if persisted_credential is False and credential_observed:
+            raise ValueError('normal provider setup has contradictory credential metadata')
+        requires_api_key = True
+        credential_present = (persisted_credential is True) or credential_observed
+    return {'provider_id': provider_id, 'kind': expected_kind, 'configured': True,
+            'requires_api_key': requires_api_key,
+            'credential_present': credential_present,
+            'witness_source': 'profile_observer'}
 
 
 def default_model_policy(app) -> dict | None:
