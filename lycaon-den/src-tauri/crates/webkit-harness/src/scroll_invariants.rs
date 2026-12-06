@@ -77,28 +77,35 @@ pub fn probe_close(url: &str) -> i32 {
         let journal = den.eval("__scrollThread.journal()").unwrap_or_default();
         println!("=== {label}\n    {}", journal.replace('\n', "\n    "));
     };
-    for yields in [false, true] {
-        den.eval(&format!("window.__closeYieldsAtTail = {yields}, 0"));
-        for (case, up_notches) in [("at the tail", 0usize), ("one notch up", 1), ("three notches up", 3)] {
-            for round in 0..3 {
-                flick(&den, FLICK_NOTCHES, -1);
-                den.spin(SETTLE);
-                dump(&format!("yields={yields} {case} {round}: settled before open"));
-                let pressed = den.eval("__scrollThread.pressSection(false)").unwrap_or_default();
-                den.spin(SETTLE);
-                dump(&format!("yields={yields} {case} {round}: {pressed}"));
-                flick(&den, FLICK_NOTCHES, -1);
-                den.spin(SETTLE);
-                if up_notches > 0 {
-                    flick(&den, up_notches, 1);
-                    den.spin(SETTLE);
-                }
-                dump(&format!("yields={yields} {case} {round}: positioned before close"));
-                let pressed = den.eval("__scrollThread.pressSection(true)").unwrap_or_default();
-                den.spin(Duration::from_millis(2600));
-                dump(&format!("yields={yields} {case} {round}: {pressed}"));
-            }
+    den.eval("window.__closeYieldsAtTail = false, 0");
+    for pad in (0..=240).step_by(30) {
+        den.eval(&format!("__scrollThread.padTail({pad}), 0"));
+        flick(&den, FLICK_NOTCHES, -1);
+        den.spin(SETTLE);
+        den.eval("__scrollThread.pressSection(false)");
+        den.spin(SETTLE);
+        flick(&den, FLICK_NOTCHES, -1);
+        den.spin(SETTLE);
+        dump(&format!("pad={pad}: positioned before close"));
+        let point = den
+            .eval("JSON.stringify(__scrollThread.sectionPoint())")
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok());
+        let mut how = "no section".to_string();
+        if let Some(point) = point.as_ref().filter(|p| p["open"] == true) {
+            let at = NSPoint::new(point["x"].as_f64().unwrap_or(0.0), WINDOW.height - point["y"].as_f64().unwrap_or(0.0));
+            den.eval(&format!("__scrollThread.log('real click at {} {}'), 0", point["x"], point["y"]));
+            den.send_click(at, Duration::from_millis(60));
+            den.spin(Duration::from_millis(120));
+            let still = den.eval("JSON.stringify(__scrollThread.sectionPoint().open)").unwrap_or_default();
+            how = if still.contains("true") {
+                den.eval("__scrollThread.pressSection(true)");
+                "synthetic close after the real click missed".to_string()
+            } else {
+                "real click close".to_string()
+            };
         }
+        den.spin(Duration::from_millis(2600));
+        dump(&format!("pad={pad}: {how}"));
     }
     0
 }

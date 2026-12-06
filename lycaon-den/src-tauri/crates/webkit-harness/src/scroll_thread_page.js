@@ -109,7 +109,9 @@ window.__scrollThread = {
           changed.push(`-${key.slice(0, 13)}=${rowHeights.get(key)}`);
           rowHeights.delete(key);
         }
-        const signature = `top=${top.get.call(v)} height=${v.scrollHeight} client=${v.clientHeight} box=${box} hold=${hold ? hold.style.height : "none"}`;
+        const hovered = [...document.querySelectorAll(":hover")].at(-1);
+        const hover = hovered ? `${hovered.tagName.toLowerCase()}.${String(hovered.className).split(" ")[0]}` : "none";
+        const signature = `top=${top.get.call(v)} height=${v.scrollHeight} client=${v.clientHeight} box=${box} hold=${hold ? hold.style.height : "none"} hover=${hover}`;
         if (!always && signature === lastSignature && changed.length === 0) return;
         lastSignature = signature;
         log(`${why} ${signature} rows[${changed.join(", ")}]`);
@@ -245,6 +247,25 @@ window.__scrollThread = {
     v.addEventListener("scroll", above, { passive: true });
     this.above = above;
     return true;
+  },
+
+  /** Probe: pads the newest row so the tail sits `px` further down. */
+  padTail(px) {
+    const row = [...this.stream().querySelectorAll(".transcript-viewport-row")].at(-1);
+    if (!row) return false;
+    this.pad ??= document.createElement("div");
+    if (this.pad.parentElement !== row) row.append(this.pad);
+    this.pad.style.height = `${px}px`;
+    return true;
+  },
+
+  /** Probe: the newest activity section header's centre in viewport pixels, and whether it is open. */
+  sectionPoint() {
+    const shell = [...this.stream().querySelectorAll(".den-activity-span")].at(-1);
+    const el = shell?.querySelector(":scope > .den-transcript-disclosure-header");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + 40, y: r.top + r.height / 2, open: el.getAttribute("aria-expanded") === "true" };
   },
 
   /** Probe: presses the header of the newest activity section when it is in the wanted state. */

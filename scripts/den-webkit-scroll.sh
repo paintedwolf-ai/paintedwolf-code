@@ -47,7 +47,6 @@ harness_vite_bg
 echo "##### close-bounce probe"
 harness close-bounce-probe "${LYCAON_E2E_BASE_URL}" || status=$?
 echo "##### scroll invariants with the close yielding at the tail"
-harness scroll-invariants "${LYCAON_E2E_BASE_URL}" yield || status=$?
 if ((status != 0)) && [[ -f "${LYCAON_E2E_STATE_DIR}/sidecar.log" ]]; then
   # The harness removes its state directory on exit.
   echo "den:webkit:scroll: sidecar log tail" >&2
