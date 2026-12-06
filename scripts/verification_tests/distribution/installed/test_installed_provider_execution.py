@@ -82,6 +82,10 @@ class InstalledProviderTests(unittest.TestCase):
             self.assertEqual(fixture.discovery_observations, [{'kind': 'litellm-proxy',
                 'model': MODEL, 'path': '/v1/model/info', 'structured_tools': True,
                 'fixture_credential_observed': True}])
+            fixture.supports_vision = True
+            with opener.open(request, timeout=5) as response:
+                vision_row = json.load(response)['data'][0]
+            self.assertIs(vision_row['model_info']['supports_vision'], True)
             fixture.discovery_observations *= 64
             with self.assertRaises(urllib.error.HTTPError) as flooded:
                 opener.open(request, timeout=5)

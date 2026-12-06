@@ -29,6 +29,7 @@ SECRET = '<text x="24" y="115" font-family="sans-serif" font-size="32">aws key '
 class VisualProvider(ProviderFixture):
     def __init__(self, calls):
         super().__init__(calls)
+        self.supports_vision = True
         self.images = []
         self.canary_in_text = False
 
