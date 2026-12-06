@@ -51,13 +51,9 @@ class ScrollportMotion {
     this.trace = new ScrollportTrace(host, viewport);
     this.extent = new ScrollportExtent(host, viewport, content, {
       isDirectInputActive: () => this.input.isDirectInputActive(),
-      isThumbGestureActive: () => this.input.isThumbGestureActive(),
       isTailPinned: () => this.tail.isTailPinned(),
-      pressActive: () => this.pressAnchor.active,
       lastObservedOffset: () => this.lastObservedOffsetY,
       resolveTail: (natural) => this.tail.tailOffsetResolver?.(natural),
-      scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
-      reconcilePendingCorrection: () => this.reconcilePendingCorrection(),
       claimsInput: (event) => claimedInputEvents.get(event) === this,
       observeNaturalHeight: (natural) => this.trace.observeNaturalHeight(natural),
     });
@@ -66,7 +62,6 @@ class ScrollportMotion {
       measureGeometry: (run) => this.extent.measureGeometry(run),
       tailOffsetY: () => this.extent.tailOffsetY(),
       intendedOffsetY: () => this.intendedOffsetY,
-      resizeRetainedExtent: (caller) => this.extent.resizeRetainedExtent(caller),
       extentHeld: () => this.extent.extentHoldAppliedPx,
       isDirectInputActive: () => this.input.isDirectInputActive(),
       isThumbGestureActive: () => this.input.isThumbGestureActive(),
@@ -85,8 +80,7 @@ class ScrollportMotion {
       onNativeStreamSettled: () => {
         if (this.clampDetected) this.scheduleLayoutCorrection();
       },
-      resizeRetainedExtent: (caller) => this.extent.resizeRetainedExtent(caller),
-      scheduleRetainedExtentReclaim: () => this.extent.scheduleRetainedExtentReclaim(),
+      scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
       acquireExtentLease: (owner, floorOffset, opts) => this.extent.acquire(owner, floorOffset, opts),
       extentHeld: () => this.extent.extentHoldAppliedPx,
       resetApplicationClaim: () => {
@@ -111,7 +105,7 @@ class ScrollportMotion {
     this.stopOffsetObservation = observeScrollportOffset(viewport, this.noteObservedOffset);
     this.pressAnchor = new ScrollportPressAnchor(host, viewport, {
       scheduleCorrection: () => this.scheduleLayoutCorrection(),
-      released: () => this.extent.scheduleRetainedExtentReclaim(),
+      released: () => this.tail.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES),
     });
   }
 
@@ -201,7 +195,10 @@ class ScrollportMotion {
           this.clampDetected = true;
           return;
         }
-        const coveredByLease = this.extent.hasActiveLease();
+        const coveredByLease =
+          this.extent.hasActiveLease("direct_input") ||
+          this.extent.hasActiveLease("pending_correction") ||
+          this.extent.hasActiveLease("undeclared_contraction");
         if (
           !this.extent.canRetainExtent() ||
           this.input.isThumbGestureActive() ||
@@ -216,7 +213,7 @@ class ScrollportMotion {
         if (!coveredByLease) {
           this.tail.holdUndeclaredContraction(intended, "layoutCorrection");
         }
-        const allowedMax = Math.max(this.extent.tailOffsetY(), this.extent.maxLeaseFloor());
+        const allowedMax = this.extent.maxOffsetY();
         const restoreTarget = Math.min(intended, allowedMax);
         if (restoreTarget > nativeOffset + SCROLL_EPSILON_PX) {
           this.commit(restoreTarget, "layout_compensation");
@@ -291,6 +288,7 @@ class ScrollportMotion {
   }
 
   private releasePendingCorrection(caller: string): void {
+    cancelScrollportFrame(this.viewport, this.reconcilePendingCorrection);
     const lease = this.pendingCorrectionLease;
     if (!lease) return;
     this.pendingCorrectionLease = undefined;
@@ -298,14 +296,21 @@ class ScrollportMotion {
     lease.release(caller);
   }
 
-  private reconcilePendingCorrection(): void {
-    if (!this.pendingCorrectionLease) return;
+  private schedulePendingCorrectionReconcile(): void {
+    if (this.disposed) return;
+    scheduleScrollportFrame(this.viewport, "measure", this.reconcilePendingCorrection);
+  }
+
+  private readonly reconcilePendingCorrection = (): void => {
+    if (this.disposed || !this.pendingCorrectionLease) return;
     this.extent.measureGeometry(() => {
       if (this.pendingCorrectionFloor <= this.extent.tailOffsetY() + SCROLL_EPSILON_PX) {
         this.releasePendingCorrection("pending_correction:covered");
+        return;
       }
+      this.tail.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
     });
-  }
+  };
 
   commit(
     nextOffset: number,
@@ -455,7 +460,7 @@ class ScrollportMotion {
             this.releasePendingCorrection(`write:${source}:landed`);
           } else {
             // Ensure a correction past the tail either releases once runway catches up or settles to the tail.
-            this.extent.scheduleRetainedExtentReclaim();
+            this.schedulePendingCorrectionReconcile();
           }
         }
       }
@@ -548,7 +553,6 @@ class ScrollportMotion {
         delta: Math.round(deltaY),
         applied: Math.round(applied),
       });
-      this.extent.scheduleRetainedExtentReclaim();
       return applied;
     });
   }
@@ -614,6 +618,7 @@ class ScrollportMotion {
     this.extent.invalidateGeometry();
     this.extent.measureGeometry(() => {
       this.input.reconcileLease();
+      let clampedOnLayout = false;
       if (this.viewport.scrollTop < this.intendedOffsetY - SCROLL_EPSILON_PX) {
         const publishedMax = Math.max(
           0,
@@ -623,12 +628,13 @@ class ScrollportMotion {
           this.intendedOffsetY > publishedMax + SCROLL_EPSILON_PX &&
           Math.abs(this.viewport.scrollTop - publishedMax) <= SCROLL_EPSILON_PX
         ) {
+          clampedOnLayout = true;
           this.clampDetected = true;
           this.scheduleLayoutCorrection();
         }
       }
       this.tail.noteLayoutContraction(
-        !this.pressAnchor.active && !this.pendingCorrectionLease,
+        !this.pressAnchor.active && !this.pendingCorrectionLease && !clampedOnLayout,
       );
       this.extent.refreshRetainedExtent("notifyLayoutMutated");
       if (isStreamScrollDebugEnabled()) {

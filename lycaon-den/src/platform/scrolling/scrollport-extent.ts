@@ -1,6 +1,5 @@
-import { cancelScrollportFrame, scheduleScrollportFrame } from "./scrollport-frame.ts";
 import { denScrollDebugLog, isStreamScrollTraceVerbose } from "../../chat/stream/den-scroll-debug.ts";
-import { SCROLL_EPSILON_PX, TAIL_BOUND_CONFIRM_FRAMES, SCROLLPORT_EXTENT_HOLD_ATTR, scrollportClientHeight } from "./scrollport-motion-types.ts";
+import { SCROLL_EPSILON_PX, SCROLLPORT_EXTENT_HOLD_ATTR, scrollportClientHeight } from "./scrollport-motion-types.ts";
 import { scrollportHostLabel } from "./scrollport-trace.ts";
 
 export type ExtentLeaseOwner =
@@ -25,13 +24,9 @@ type LiveLease = {
 
 type ExtentPorts = {
   isDirectInputActive(): boolean;
-  isThumbGestureActive(): boolean;
   isTailPinned(): boolean;
-  pressActive(): boolean;
   lastObservedOffset(): number;
   resolveTail(natural: number): number | null | undefined;
-  scheduleTailBoundReconcile(attempts: number): void;
-  reconcilePendingCorrection?(): void;
   claimsInput(event: Event): boolean;
   observeNaturalHeight?(natural: number): void;
 };
@@ -44,7 +39,6 @@ export class ScrollportExtent {
   private geometryCache: Partial<Record<"scrollHeight" | "scrollWidth" | "clientHeight" | "clientWidth" | "exactClientHeight", number>> = {};
   private tailOffsetCache: number | undefined;
   private measureDepth = 0;
-  private extentReclaimRequest: object | undefined;
   private lastNaturalHeight = 0;
   private readonly leases = new Set<LiveLease>();
   private readonly extentHandlers = new Set<() => void>();
@@ -98,15 +92,14 @@ export class ScrollportExtent {
     };
   }
 
-  hasActiveLease(owner?: ExtentLeaseOwner): boolean {
-    if (!owner) return this.leases.size > 0;
+  hasActiveLease(owner: ExtentLeaseOwner): boolean {
     for (const lease of this.leases) {
       if (lease.owner === owner) return true;
     }
     return false;
   }
 
-  maxLeaseFloor(): number {
+  private maxLeaseFloor(): number {
     let max = 0;
     for (const lease of this.leases) {
       if (lease.floorOffset > max) max = lease.floorOffset;
@@ -114,19 +107,8 @@ export class ScrollportExtent {
     return max;
   }
 
-  activeLeaseOwners(): ExtentLeaseOwner[] {
-    const owners = new Set<ExtentLeaseOwner>();
-    for (const lease of this.leases) owners.add(lease.owner);
-    return [...owners];
-  }
-
   private hasRetentionClaim(): boolean {
-    return (
-      this.leases.size > 0 ||
-      this.ports.isTailPinned() ||
-      this.ports.pressActive() ||
-      this.extentHoldAppliedPx > 0
-    );
+    return this.leases.size > 0 || this.extentHoldAppliedPx > 0;
   }
 
   canRetainExtent(): boolean {
@@ -139,7 +121,9 @@ export class ScrollportExtent {
 
   private leaseHoldersLabel(): string {
     if (this.leases.size === 0) return "none";
-    return this.activeLeaseOwners().join(",");
+    const owners = new Set<ExtentLeaseOwner>();
+    for (const lease of this.leases) owners.add(lease.owner);
+    return [...owners].join(",");
   }
 
   refreshRetainedExtent(caller = "refreshRetainedExtent"): void {
@@ -151,11 +135,6 @@ export class ScrollportExtent {
       this.ports.observeNaturalHeight?.(natural);
       this.publishRetainedExtent(caller);
     });
-  }
-
-  resizeRetainedExtent(caller = "resizeRetainedExtent"): void {
-    if (this.extentHoldAppliedPx === 0) return;
-    this.refreshRetainedExtent(caller);
   }
 
   private noteLayoutContraction(natural: number): void {
@@ -377,35 +356,10 @@ export class ScrollportExtent {
     for (const handler of [...this.extentHandlers]) handler();
   }
 
-  private reclaimExtent = (): void => {
-    this.extentReclaimRequest = undefined;
-    if (this.disposed || this.ports.isThumbGestureActive()) return;
-    this.ports.reconcilePendingCorrection?.();
-    this.resizeRetainedExtent("reclaimExtent");
-    this.ports.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
-  };
-
-  scheduleRetainedExtentReclaim(): void {
-    if (this.disposed || this.ports.isThumbGestureActive()) return;
-    this.resizeRetainedExtent("scheduleRetainedExtentReclaim");
-    if (this.extentReclaimRequest) return;
-    const request = this.extentReclaimRequest = {};
-    queueMicrotask(() => {
-      if (this.disposed || this.extentReclaimRequest !== request) return;
-      scheduleScrollportFrame(this.viewport, "measure", this.reclaimExtent);
-    });
-  }
-
-  private cancelRetainedExtentReclaim(): void {
-    this.extentReclaimRequest = undefined;
-    cancelScrollportFrame(this.viewport, this.reclaimExtent);
-  }
-
   dispose(): void {
     this.disposed = true;
     this.leases.clear();
     this.extentHandlers.clear();
-    this.cancelRetainedExtentReclaim();
     this.clearExtentHoldSpacer("dispose");
   }
 }

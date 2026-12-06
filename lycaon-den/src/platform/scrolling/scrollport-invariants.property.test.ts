@@ -10,7 +10,7 @@ import {
   summarizeCloseCoverage,
   type InvariantRunResult,
   type StartPosition,
-} from "./scrollport-invariants-test-harness.ts";
+} from "./test/scrollport-invariants-harness.ts";
 
 const START_POSITIONS: readonly StartPosition[] = ["tail", "near-tail", "mid-history"];
 const REDUCED_MOTION_MODES: readonly boolean[] = [false, true];

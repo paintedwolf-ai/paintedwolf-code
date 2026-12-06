@@ -498,25 +498,6 @@ describe("ScrollportMotion tail pin versus declared layout", () => {
 
     unbindScrollportMotion(fixture.host);
   });
-
-  it("schedules one reclaim frame however many callers ask", () => {
-    const { flush } = stubAnimationFrames();
-    const fixture = createScrollportFixture({
-      clientHeight: 600,
-      initialScrollHeight: 2_000,
-      initialScrollTop: 1_400,
-    });
-    const { motion } = fixture;
-    const requestFrame = vi.mocked(requestAnimationFrame);
-
-    for (let i = 0; i < 10; i += 1) motion.input.interruptDirectInput();
-    const scheduledBefore = requestFrame.mock.calls.length;
-    return Promise.resolve().then(() => {
-      expect(requestFrame.mock.calls.length - scheduledBefore).toBe(1);
-      flush(1, 0);
-      unbindScrollportMotion(fixture.host);
-    });
-  });
 });
 
 
