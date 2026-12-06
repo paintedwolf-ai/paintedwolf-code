@@ -1549,6 +1549,29 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 )
             )
 
+    def test_x11_window_ownership_works_without_xprop_using_dev_paintedwolf_code_class(self):
+        from scripts.linux_release.installed_cases import desktop_ui
+
+        def _fake_xdo(cmd, **kw):
+            if cmd[1:5] == ['search', '--onlyvisible', '--class', 'dev.paintedwolf.code']:
+                return SimpleNamespace(returncode=0, stdout=b'16777231\n', stderr=b'')
+            if cmd[1] == 'getwindowname':
+                return SimpleNamespace(returncode=0, stdout=b'Other Window\n', stderr=b'')
+            return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+
+        with patch.object(desktop_ui.shutil, 'which', return_value=None), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=_fake_xdo):
+            self.assertTrue(
+                desktop_ui.DesktopUI._x11_window_is_owned_wid(
+                    {'DISPLAY': ':0'}, '/usr/bin/xdotool', '16777231', set(), set(),
+                )
+            )
+            self.assertFalse(
+                desktop_ui.DesktopUI._x11_window_is_owned_wid(
+                    {'DISPLAY': ':0'}, '/usr/bin/xdotool', '99999999', set(), set(),
+                )
+            )
+
     def test_desktop_ui_activate_x11_window_handles_pid_namespace_and_rejects_foreign_class(self):
         from linux_release.installed_cases import desktop_ui
 
