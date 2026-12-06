@@ -362,7 +362,8 @@ impl Driver {
         };
         let win_num = self.window.windowNumber();
         let nil_ctx: *const AnyObject = std::ptr::null();
-        // SAFETY: The arguments match AppKit's +[NSEvent mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:].
+        // SAFETY: Arguments match AppKit's +[NSEvent mouseEventWithType:location:modifierFlags:
+        // timestamp:windowNumber:context:eventNumber:clickCount:pressure:].
         let event: Option<Retained<NSEvent>> = unsafe {
             msg_send![
                 ev_cls,
