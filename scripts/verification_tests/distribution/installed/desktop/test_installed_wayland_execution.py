@@ -1415,3 +1415,109 @@ class PureWaylandDriverTests(unittest.TestCase):
                         break
                     real_time.sleep(0.05)
                 self.assertTrue(dead, f"process {pid} survived timeout cleanup")
+
+    def test_execute_pure_wayland_case_handles_subprocess_failures_and_doc_unmount(self):
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root1 = Path(tmp) / "out1"
+            root2 = Path(tmp) / "out2"
+            root3 = Path(tmp) / "out3"
+
+            # Subprocess spawn OSError fails closed with retained failure
+            with (
+                mock.patch.object(desktop_wayland.shutil, "which", return_value="/usr/bin/tool"),
+                mock.patch.object(desktop_wayland.subprocess, "Popen", side_effect=OSError("spawn-boom")),
+            ):
+                res_err = desktop_wayland.execute_pure_wayland_case(BINDING, "clipboard", "no-xwayland", root1)
+            self.assertEqual(res_err["status"], "failed")
+            self.assertEqual(
+                json.loads((root1 / "clipboard" / "no-xwayland" / "execution.json").read_text())["observations"]["error_type"],
+                "OSError",
+            )
+
+            # Non-zero exit code + doc_mount unmount cleanup
+            umount_calls: list[list[str]] = []
+
+            def fake_popen_rc(cmd, **kwargs):
+                idx = cmd.index("--scratch-dir")
+                doc_dir = Path(cmd[idx + 1]) / "run" / "doc"
+                doc_dir.mkdir(parents=True, exist_ok=True)
+                proc = mock.MagicMock()
+                proc.pid = 0
+                proc.communicate.return_value = (b"", b"stderr-detail")
+                proc.returncode = 1
+                proc.stdin = io.BytesIO()
+                proc.stdout = io.BytesIO()
+                proc.stderr = io.BytesIO()
+                return proc
+
+            with (
+                mock.patch.object(desktop_wayland.shutil, "which", return_value="/usr/bin/fusermount3"),
+                mock.patch.object(desktop_wayland.subprocess, "Popen", side_effect=fake_popen_rc),
+                mock.patch.object(
+                    desktop_wayland.subprocess,
+                    "run",
+                    side_effect=lambda cmd, **kw: umount_calls.append(list(cmd)),
+                ),
+            ):
+                res_rc = desktop_wayland.execute_pure_wayland_case(BINDING, "clipboard", "no-xwayland", root2)
+            self.assertEqual(res_rc["status"], "failed")
+            obs_rc = json.loads((root2 / "clipboard" / "no-xwayland" / "execution.json").read_text())["observations"]
+            self.assertEqual(obs_rc["error_type"], "SubprocessFailed")
+            self.assertIn("stderr-detail", obs_rc["stderr_tail"])
+            self.assertTrue(any(c and c[0] == "fusermount3" for c in umount_calls))
+
+            # Invalid JSON stdout fails closed
+            def fake_popen_bad_json(cmd, **kwargs):
+                proc = mock.MagicMock()
+                proc.pid = 0
+                proc.communicate.return_value = (b"not-json", b"bad-out")
+                proc.returncode = 0
+                proc.stdin = None
+                proc.stdout = None
+                proc.stderr = None
+                return proc
+
+            with (
+                mock.patch.object(desktop_wayland.shutil, "which", return_value="/usr/bin/tool"),
+                mock.patch.object(desktop_wayland.subprocess, "Popen", side_effect=fake_popen_bad_json),
+            ):
+                res_json = desktop_wayland.execute_pure_wayland_case(BINDING, "clipboard", "no-xwayland", root3)
+            self.assertEqual(res_json["status"], "failed")
+            self.assertEqual(
+                json.loads((root3 / "clipboard" / "no-xwayland" / "execution.json").read_text())["observations"]["reason"],
+                "pure-wayland-subprocess-invalid-json",
+            )
+
+    def test_main_cli_entry_validates_args_and_serializes_case_result(self):
+        import io
+        import sys
+
+        self.assertEqual(desktop_wayland._main([]), 2)
+        self.assertEqual(desktop_wayland._main(["--run-case", "--unexpected"]), 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            req = {
+                "binding": BINDING,
+                "capability": "clipboard",
+                "case": "no-xwayland",
+                "root": str(Path(tmp) / "out"),
+            }
+            fake_stdin = SimpleNamespace(buffer=io.BytesIO(json.dumps(req).encode("utf-8")))
+            fake_stdout = io.StringIO()
+            captured: dict[str, object] = {}
+
+            def fake_inprocess(binding, capability, case, root, *, scratch_dir=None):
+                captured["scratch_dir"] = scratch_dir
+                return {"status": "passed", "case": case}
+
+            with (
+                mock.patch.object(sys, "stdin", fake_stdin),
+                mock.patch.object(sys, "stdout", fake_stdout),
+                mock.patch.object(desktop_wayland, "_execute_pure_wayland_case_inprocess", side_effect=fake_inprocess),
+            ):
+                rc = desktop_wayland._main(["--run-case", "--scratch-dir", str(Path(tmp) / "scratch")])
+            self.assertEqual(rc, 0)
+            self.assertEqual(captured["scratch_dir"], Path(tmp) / "scratch")
+            self.assertEqual(json.loads(fake_stdout.getvalue()), {"status": "passed", "case": "no-xwayland"})

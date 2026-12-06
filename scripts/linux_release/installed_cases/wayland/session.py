@@ -11,14 +11,14 @@ import tempfile
 import time
 import urllib.request
 
-from .desktop_wayland_templates import (
+from .templates import (
     _PEER_WINDOW_PY,
     _SWAY_CONFIG,
     _US_XKB_INPUT,
     _VK_COMBO_C,
     _VK_PROTOCOL_XML,
 )
-from .records import CaseFailed, CaseUnavailable
+from ..records import CaseFailed, CaseUnavailable
 
 _ONBOARDING_PRIORITY_LABELS = (
     "Files and chat",
