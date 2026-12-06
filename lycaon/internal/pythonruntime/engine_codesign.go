@@ -11,11 +11,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 const (
 	signedEngineBindingFileName = "signed-engine-binding.json"
 	maxSignedBindingBytes       = 4096
+	sealedEngineRelDir          = "Contents/Resources/engine-root/portable-python/engine"
 )
 
 // signedEngineBinding binds the packaging-time Developer ID signed dylib digest
@@ -96,6 +99,82 @@ func enclosingAppBundle(path string) (string, error) {
 		}
 		dir = parent
 	}
+}
+
+// verifyNoSymlinkComponents ensures no directory component from bundleRoot down
+// through relDir is a symlink, preventing intra-bundle or cross-bundle symlink
+// redirection inside the sealed .app tree.
+func verifyNoSymlinkComponents(bundleRoot, relDir string) error {
+	cur := bundleRoot
+	for _, part := range strings.Split(relDir, "/") {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return fmt.Errorf("sealed bundle directory component unavailable (%s): %w", cur, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("sealed bundle directory component must be a real non-symlink directory: %s", cur)
+		}
+	}
+	return nil
+}
+
+// resolveSealedEnginePaths verifies physical containment for both the engine
+// library and its sibling signed-engine-binding.json inside the enclosing
+// macOS .app bundle's sealed resource directory
+// (<appBundle>/Contents/Resources/engine-root/portable-python/engine),
+// rejecting any symlinked parent or leaf that escapes the sealed bundle.
+func resolveSealedEnginePaths(libPath, bindingPath string) (appBundle, realLib, realBinding string, err error) {
+	absLib, err := filepath.Abs(libPath)
+	if err != nil {
+		return "", "", "", err
+	}
+	absBinding, err := filepath.Abs(bindingPath)
+	if err != nil {
+		return "", "", "", err
+	}
+
+	// Ensure the lexical .app bundle path itself has no symlinked parents under Contents/.
+	lexicalBundle, err := enclosingAppBundle(absLib)
+	if err != nil {
+		return "", "", "", err
+	}
+	if err := verifyNoSymlinkComponents(lexicalBundle, sealedEngineRelDir); err != nil {
+		return "", "", "", err
+	}
+
+	// Physically canonicalize the bundle root, expected sealed resource directory,
+	// engine library, and binding manifest via fspath.CanonicalExistingPath.
+	canonBundle, ok := fspath.CanonicalExistingPath(lexicalBundle)
+	if !ok || !strings.HasSuffix(canonBundle, ".app") {
+		return "", "", "", fmt.Errorf("cannot resolve canonical physical path for enclosing .app bundle: %s", lexicalBundle)
+	}
+	expectedEngineDir := canonBundle + "/" + sealedEngineRelDir
+	canonEngineDir, ok := fspath.CanonicalExistingPath(filepath.FromSlash(expectedEngineDir))
+	if !ok || canonEngineDir != expectedEngineDir {
+		return "", "", "", fmt.Errorf("sealed engine resource directory physically resolves outside enclosing .app bundle: %s", expectedEngineDir)
+	}
+
+	canonLib, ok := fspath.CanonicalExistingPath(absLib)
+	if !ok {
+		return "", "", "", fmt.Errorf("cannot resolve canonical physical path for signed engine library: %s", libPath)
+	}
+	if filepath.ToSlash(filepath.Dir(filepath.FromSlash(canonLib))) != expectedEngineDir {
+		return "", "", "", fmt.Errorf("signed engine library %s physically resolves outside expected sealed resource directory %s", canonLib, expectedEngineDir)
+	}
+
+	if _, err := os.Lstat(absBinding); err != nil {
+		return "", "", "", fmt.Errorf("signed engine binding unavailable: %w", err)
+	}
+	canonBinding, ok := fspath.CanonicalExistingPath(absBinding)
+	if !ok {
+		return "", "", "", fmt.Errorf("cannot resolve canonical physical path for signed engine binding: %s", bindingPath)
+	}
+	if canonBinding != expectedEngineDir+"/"+signedEngineBindingFileName {
+		return "", "", "", fmt.Errorf("signed engine binding %s physically resolves outside expected sealed resource directory %s", canonBinding, expectedEngineDir)
+	}
+
+	return filepath.FromSlash(canonBundle), filepath.FromSlash(canonLib), filepath.FromSlash(canonBinding), nil
 }
 
 func loadSignedEngineBinding(path string) (*signedEngineBinding, error) {
@@ -183,9 +262,16 @@ func verifySignedDarwinEngineFile(path string, art *EngineReleaseArtifact) error
 		return err
 	}
 
-	// 1. Exact pre-load binding between pinned producer digest and post-sign dylib bytes.
+	// 1. Verify physical containment of both the dylib and sibling binding inside
+	//    the enclosing .app bundle's sealed resource directory before reading.
 	bindingPath := filepath.Join(filepath.Dir(path), signedEngineBindingFileName)
-	binding, err := loadSignedEngineBinding(bindingPath)
+	appBundle, realLib, realBinding, err := resolveSealedEnginePaths(path, bindingPath)
+	if err != nil {
+		return err
+	}
+
+	// 2. Exact pre-load binding between pinned producer digest and post-sign dylib bytes.
+	binding, err := loadSignedEngineBinding(realBinding)
 	if err != nil {
 		return err
 	}
@@ -201,7 +287,7 @@ func verifySignedDarwinEngineFile(path string, art *EngineReleaseArtifact) error
 	if info.Size() != binding.SignedSizeBytes {
 		return fmt.Errorf("signed engine library size %d != bound signed_size_bytes %d", info.Size(), binding.SignedSizeBytes)
 	}
-	actualSHA, err := HashFile(path)
+	actualSHA, err := HashFile(realLib)
 	if err != nil {
 		return err
 	}
@@ -209,11 +295,7 @@ func verifySignedDarwinEngineFile(path string, art *EngineReleaseArtifact) error
 		return fmt.Errorf("signed engine library sha256 %s != bound signed_sha256 %s", actualSHA, binding.SignedSHA256)
 	}
 
-	// 2. Authenticate the enclosing .app bundle seal (covers signed-engine-binding.json + dylib).
-	appBundle, err := enclosingAppBundle(path)
-	if err != nil {
-		return err
-	}
+	// 3. Authenticate the enclosing .app bundle seal (covers signed-engine-binding.json + dylib).
 	if out, err := codesignCommandRunner("--verify", "--strict", "--deep", appBundle); err != nil {
 		return fmt.Errorf("enclosing app bundle codesign --verify --strict --deep failed: %w (%s)", err, bytes.TrimSpace(out))
 	}
@@ -222,7 +304,7 @@ func verifySignedDarwinEngineFile(path string, art *EngineReleaseArtifact) error
 		return err
 	}
 
-	// 3. Authenticate the running host executable (fail closed on ANY error).
+	// 4. Authenticate the running host executable (fail closed on ANY error).
 	selfPath, err := hostExecutablePath()
 	if err != nil || strings.TrimSpace(selfPath) == "" {
 		return fmt.Errorf("host executable path unavailable for trust verification: %w", err)
@@ -232,11 +314,11 @@ func verifySignedDarwinEngineFile(path string, art *EngineReleaseArtifact) error
 		return err
 	}
 
-	// 4. Authenticate the dylib itself and require 3-way TeamIdentifier equality.
-	if out, err := codesignCommandRunner("--verify", "--strict", path); err != nil {
+	// 5. Authenticate the physically resolved dylib itself and require 3-way TeamIdentifier equality.
+	if out, err := codesignCommandRunner("--verify", "--strict", realLib); err != nil {
 		return fmt.Errorf("codesign --verify --strict failed: %w (%s)", err, bytes.TrimSpace(out))
 	}
-	libSig, err := requireDeveloperIDSignature("python engine library", path)
+	libSig, err := requireDeveloperIDSignature("python engine library", realLib)
 	if err != nil {
 		return err
 	}
