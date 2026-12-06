@@ -1,6 +1,7 @@
 import { cancelScrollportFrame, scheduleScrollportFrame } from "../../../platform/scrolling/scrollport-frame.ts";
+import { recordScrollportRowChange } from "../../../platform/scrolling/scrollport-trace.ts";
 
-type Binding = { key: string; generation: unknown };
+type Binding = { key: string; generation: unknown; size?: number };
 export type RowSize = { index: number; size: number };
 
 /** One observer and read-before-write queue for a transcript's mounted rows. */
@@ -10,6 +11,7 @@ export function createTranscriptRowMeasurements(opts: {
   generation: () => unknown;
   read: (element: Element, entry?: ResizeObserverEntry) => number;
   publish: (sizes: readonly RowSize[]) => void;
+  virtualSize?: (key: string, index?: number) => number | undefined;
 }) {
   const bindings = new Map<Element, Binding>();
   const dirty = new Set<Element>();
@@ -24,28 +26,71 @@ export function createTranscriptRowMeasurements(opts: {
     fallbackFrame = undefined;
   };
   const forget = (element: Element) => {
+    const binding = bindings.get(element);
     observer?.unobserve(element);
     bindings.delete(element);
     dirty.delete(element);
+    if (binding) {
+      recordScrollportRowChange(opts.viewport(), {
+        kind: "leave",
+        key: binding.key,
+        virtualHeight: opts.virtualSize?.(binding.key),
+        mountedHeight: binding.size,
+      });
+    }
   };
-  const register = (element: Element) => {
+  const register = (element: Element, measuredSize?: number) => {
     const identity = opts.identity(element);
     if (!identity) return;
-    if (!bindings.has(element)) {
+    const existing = bindings.get(element);
+    if (!existing) {
       if (!observer && typeof ResizeObserver !== "undefined") observer = new ResizeObserver(onResize);
       observer?.observe(element, { box: "border-box" });
     }
-    bindings.set(element, { key: identity.key, generation: opts.generation() });
+    const size = measuredSize ?? (existing?.key === identity.key ? existing.size : undefined);
+    bindings.set(element, { key: identity.key, generation: opts.generation(), size });
   };
   const measure = (elements: Iterable<Element>, entries?: Map<Element, ResizeObserverEntry>) => {
     if (disposed) return;
     const sizes: RowSize[] = [];
+    const viewport = opts.viewport();
     for (const element of elements) {
       const identity = opts.identity(element);
       if (!identity) { forget(element); continue; }
+      const existing = bindings.get(element);
+      if (existing && existing.key !== identity.key) {
+        recordScrollportRowChange(viewport, {
+          kind: "leave",
+          key: existing.key,
+          virtualHeight: opts.virtualSize?.(existing.key),
+          mountedHeight: existing.size,
+        });
+      }
+      const previousSize = existing?.key === identity.key ? existing.size : undefined;
+      const virtualHeight = previousSize === undefined
+        ? opts.virtualSize?.(identity.key, identity.index)
+        : undefined;
       const size = opts.read(element, entries?.get(element));
-      if (Number.isFinite(size) && size > 0) sizes.push({ index: identity.index, size });
-      register(element);
+      const validSize = Number.isFinite(size) && size > 0;
+      if (validSize) {
+        sizes.push({ index: identity.index, size });
+        if (previousSize === undefined) {
+          recordScrollportRowChange(viewport, {
+            kind: "enter",
+            key: identity.key,
+            virtualHeight,
+            mountedHeight: size,
+          });
+        } else if (Math.abs(size - previousSize) >= 1) {
+          recordScrollportRowChange(viewport, {
+            kind: "resize",
+            key: identity.key,
+            from: previousSize,
+            to: size,
+          });
+        }
+      }
+      register(element, validSize ? size : previousSize);
       dirty.delete(element);
     }
     if (dirty.size === 0) cancel();

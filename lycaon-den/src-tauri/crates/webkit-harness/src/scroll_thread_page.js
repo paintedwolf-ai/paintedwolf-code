@@ -73,9 +73,16 @@ window.__scrollThread = {
       const t0 = performance.now();
       const log = (entry) => {
         this.entries.push(`${Math.round(performance.now() - t0)}ms ${entry}`);
-        if (this.entries.length > 400) this.entries.splice(0, this.entries.length - 400);
+        if (this.entries.length > 6000) this.entries.splice(0, this.entries.length - 6000);
       };
       this.log = log;
+      const origInfo = console.info.bind(console);
+      console.info = (...args) => {
+        if (typeof args[0] === "string" && args[0].startsWith("[den:scroll]")) {
+          log(args.join(" "));
+        }
+        return origInfo(...args);
+      };
       v.addEventListener("scroll", () => log(`scroll top=${v.scrollTop} height=${v.scrollHeight}`), { passive: true, capture: true });
       v.addEventListener("wheel", (e) => log(`wheel dy=${e.deltaY}`), { passive: true, capture: true });
       const top = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
@@ -86,6 +93,40 @@ window.__scrollThread = {
       });
       const by = v.scrollBy.bind(v);
       v.scrollBy = (...args) => { log(`write by=${JSON.stringify(args)}`); return by(...args); };
+      const rowHeights = new Map();
+      let lastSignature = "";
+      const snapshot = (why, always) => {
+        const hold = v.querySelector("[data-scrollport-extent-hold]");
+        const box = v.getBoundingClientRect().height;
+        const changed = [];
+        const seen = new Set();
+        for (const row of v.querySelectorAll(".transcript-viewport-row, .den-transcript-virtual-runway")) {
+          const key = row.dataset.msgId ?? row.dataset.timeRow ?? row.dataset.transcriptTail ?? `runway-${row.dataset.transcriptRunway}`;
+          seen.add(key);
+          const h = Math.round(row.getBoundingClientRect().height * 10) / 10;
+          const before = rowHeights.get(key);
+          if (before === undefined) changed.push(`+${key.slice(0, 13)}=${h}`);
+          else if (Math.abs(h - before) >= 1) changed.push(`${key.slice(0, 13)} ${before}>${h}`);
+          rowHeights.set(key, h);
+        }
+        for (const key of [...rowHeights.keys()]) {
+          if (seen.has(key)) continue;
+          changed.push(`-${key.slice(0, 13)}=${rowHeights.get(key)}`);
+          rowHeights.delete(key);
+        }
+        const signature = `top=${top.get.call(v)} height=${v.scrollHeight} client=${v.clientHeight} box=${box} hold=${hold ? hold.style.height : "none"} hover=${this.hovered()}`;
+        if (!always && signature === lastSignature && changed.length === 0) return;
+        lastSignature = signature;
+        log(`${why} ${signature} rows[${changed.join(", ")}]`);
+      };
+      new MutationObserver((records) => {
+        const touched = records.some((record) =>
+          (record.target instanceof Element && record.target.hasAttribute("data-scrollport-extent-hold")) ||
+          [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element && node.hasAttribute("data-scrollport-extent-hold")));
+        if (touched) snapshot("hold-write", true);
+      }).observe(v, { subtree: true, childList: true, attributes: true, attributeFilter: ["style"] });
+      const frame = () => { snapshot("frame", false); requestAnimationFrame(frame); };
+      requestAnimationFrame(frame);
     }
     return this.entries.splice(0).join("\n");
   },
@@ -209,6 +250,58 @@ window.__scrollThread = {
     v.addEventListener("scroll", above, { passive: true });
     this.above = above;
     return true;
+  },
+
+  /** Deepest element currently matching `:hover`, or `"none"`. */
+  hovered() {
+    const el = [...document.querySelectorAll(":hover")].at(-1);
+    if (!el) return "none";
+    const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/)[0] : "";
+    return cls ? `${el.tagName.toLowerCase()}.${cls}` : el.tagName.toLowerCase();
+  },
+
+  /** Pads the newest row so the tail sits `px` further down; `0` removes the pad. */
+  padTail(px) {
+    if (px <= 0) {
+      this.pad?.remove();
+      this.pad = undefined;
+      return true;
+    }
+    const row = [...this.stream().querySelectorAll(".transcript-viewport-row")].at(-1);
+    if (!row) return false;
+    this.pad ??= document.createElement("div");
+    if (this.pad.parentElement !== row) row.append(this.pad);
+    this.pad.style.height = `${px}px`;
+    return true;
+  },
+
+  /** The newest activity section header's press point in viewport pixels, and whether it is open. */
+  sectionPoint() {
+    const shell = [...this.stream().querySelectorAll(".den-activity-span")].at(-1);
+    const el = shell?.querySelector(":scope > .den-transcript-disclosure-header");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + 40, y: r.top + r.height / 2, open: el.getAttribute("aria-expanded") === "true" };
+  },
+
+  /** Presses the header of the newest activity section when it is in the wanted state. */
+  pressSection(wantOpen) {
+    const v = this.stream();
+    const vr = v.getBoundingClientRect();
+    const shell = [...v.querySelectorAll(".den-activity-span")].at(-1);
+    const el = shell?.querySelector(":scope > .den-transcript-disclosure-header");
+    if (!shell || !el) return "no section";
+    const open = el.getAttribute("aria-expanded") === "true";
+    if (open !== wantOpen) return `already ${open ? "open" : "closed"}`;
+    const r = el.getBoundingClientRect();
+    const init = { bubbles: true, cancelable: true, detail: 1, clientX: r.left + 40, clientY: r.top + r.height / 2, view: window };
+    this.log?.(`press section open=${open} headerTop=${Math.round(r.top - vr.top)} inView=${r.top > vr.top && r.bottom < vr.bottom} shell=${Math.round(shell.getBoundingClientRect().height)} entries=${shell.dataset.count}`);
+    el.dispatchEvent(new PointerEvent("pointerdown", { ...init, pointerType: "mouse" }));
+    el.dispatchEvent(new MouseEvent("mousedown", init));
+    el.dispatchEvent(new PointerEvent("pointerup", { ...init, pointerType: "mouse" }));
+    el.dispatchEvent(new MouseEvent("mouseup", init));
+    el.dispatchEvent(new MouseEvent("click", init));
+    return `${open ? "close" : "open"} ${el.textContent.trim().replace(/\s+/g, " ").slice(0, 40)}`;
   },
 
   /** A pointer-shaped press on the newest visible disclosure; returns its label. */

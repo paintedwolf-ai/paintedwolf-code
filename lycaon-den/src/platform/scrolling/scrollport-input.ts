@@ -1,15 +1,24 @@
 import { cancelScrollportFrame, scheduleScrollportFrame } from "./scrollport-frame.ts";
 import { denScrollDebugLog, isStreamScrollTraceVerbose } from "../../chat/stream/den-scroll-debug.ts";
-import { SCROLL_EPSILON_PX, DEN_SCROLLPORT_INPUT_EVENT } from "./scrollport-motion-types.ts";
+import {
+  SCROLL_EPSILON_PX,
+  DEN_SCROLLPORT_INPUT_EVENT,
+  type ScrollportCommitSource,
+} from "./scrollport-motion-types.ts";
 
 type InputPorts = {
   invalidateGeometry(): void;
   measureGeometry<T>(run: () => T): T;
   nativeMaxOffsetY(): number;
   reconcilePinnedTail(): void;
-  resizeRetainedExtent(): void;
+  resizeRetainedExtent(caller?: string): void;
   scheduleRetainedExtentReclaim(): void;
   resetApplicationClaim(): void;
+  commit(
+    offset: number,
+    source: ScrollportCommitSource,
+    opts?: { measuredMaxOffset?: number },
+  ): void;
 };
 const DIRECT_INPUT_SETTLE_MS = 600;
 const NATIVE_INPUT_QUIET_MS = 150;
@@ -62,20 +71,19 @@ export class ScrollportInput {
       this.ports.reconcilePinnedTail();
       const offset = this.viewport.scrollTop;
       if (offset < 1 || offset < this.ports.nativeMaxOffsetY() - SCROLL_EPSILON_PX) return;
-      this.reseatScrollingThread("range-end-reseat");
+      this.reseatScrollingThread("range_end_reseat");
     });
     this.armPointerReseat();
   };
 
-  private reseatScrollingThread(event: "range-end-reseat" | "pointer-reseat"): void {
+  private reseatScrollingThread(source: "range_end_reseat" | "pointer_reseat"): void {
     const offset = this.viewport.scrollTop;
+    const nativeMax = this.ports.nativeMaxOffsetY();
     const away = offset >= 1 ? offset - 1 : offset + 1;
-    if (away > this.ports.nativeMaxOffsetY()) return;
-    this.viewport.scrollTop = away;
-    this.viewport.scrollTop = offset;
-    if (isStreamScrollTraceVerbose()) {
-      denScrollDebugLog("scroll", event, { offset: Math.round(offset) });
-    }
+    if (away > nativeMax) return;
+    const opts = { measuredMaxOffset: nativeMax };
+    this.ports.commit(away, source, opts);
+    this.ports.commit(offset, source, opts);
   }
 
   private armPointerReseat(): void {
@@ -100,14 +108,14 @@ export class ScrollportInput {
   private pointerReseat = (): void => {
     this.pointerReseatArmed = false;
     if (this.disposed || this.thumbGestureActive || this.nativeStreamLive()) return;
-    this.ports.measureGeometry(() => this.reseatScrollingThread("pointer-reseat"));
+    this.ports.measureGeometry(() => this.reseatScrollingThread("pointer_reseat"));
   };
 
   beginThumbGesture(): void {
     this.thumbGestureActive = true;
     this.noteDirectInputActivity();
     // A gesture cannot reclaim, so an open hold is resized as the drag begins.
-    this.ports.resizeRetainedExtent();
+    this.ports.resizeRetainedExtent("beginThumbGesture");
     this.dispatchDirectInput();
   }
 
