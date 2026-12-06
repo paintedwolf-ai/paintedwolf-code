@@ -288,8 +288,7 @@ export function registerShellCommands(deps: Dependencies) {
 
   on("layout.toggleSplit", () => {
     const stageId = deps.layoutTargetStage();
-    const projectId = deps.activeProjectId();
-    if (!stageId || !projectId) return;
+    if (!stageId) return;
     void deps.applyStagePlacement(
       stageId,
       stagePlacementMode() === "split" ? "inline" : "split",

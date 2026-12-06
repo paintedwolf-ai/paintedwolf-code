@@ -184,13 +184,108 @@ def _find_visible_node(
     raise CaseUnavailable(f"installed-clipboard-control-not-found:{target}")
 
 
-def _click_if_present(ui: DesktopUI, label: str, roles: set[int], *, timeout: float = 1.5) -> bool:
+_ONBOARDING_BUTTONS = (
+    "Skip",
+    "Continue without a local model",
+    "Continue without configuring a model",
+    "Continue",
+    "Get started",
+)
+
+
+def _activate_control(node) -> bool:
     try:
-        _, node = _find_visible_node(ui, exact_name=label, roles=roles, timeout=timeout)
         action = node.queryAction()
         return action.nActions > 0 and action.doAction(0) is True
-    except CaseUnavailable:
+    except Exception:
         return False
+
+
+def _find_or_open_editable_entry(ui: DesktopUI, *, timeout: float = 20.0):
+    """Single-pass AT-SPI loop: dismiss onboarding and open an editable entry without toggle-closing Settings."""
+    nav_roles = {
+        int(ui.api.ROLE_PUSH_BUTTON),
+        int(ui.api.ROLE_PAGE_TAB),
+        int(ui.api.ROLE_LIST_ITEM),
+    }
+    radio_role = getattr(ui.api, "ROLE_RADIO_BUTTON", None)
+    entry_roles = {
+        int(ui.api.ROLE_ENTRY),
+        int(ui.api.ROLE_TEXT),
+        int(getattr(ui.api, "ROLE_DOCUMENT_TEXT", ui.api.ROLE_TEXT)),
+        int(getattr(ui.api, "ROLE_PARAGRAPH", ui.api.ROLE_TEXT)),
+    }
+    editable_state = getattr(ui.api, "STATE_EDITABLE", None)
+    deadline = time.monotonic() + timeout
+    dismissed: list[str] = []
+    navigated: list[str] = []
+    settings_clicked = False
+    radio_selected = False
+    last_clicked: tuple[str, float] | None = None
+
+    while ui.app.process.poll() is None and time.monotonic() < deadline:
+        now = time.monotonic()
+        scan_deadline = min(deadline, now + 5.0)
+        buttons: dict[str, object] = {}
+        radios: dict[str, object] = {}
+        entries: list[tuple[dict, object]] = []
+        try:
+            for identity, window in ui.windows(scan_deadline):
+                for node in ui.descendants(window, scan_deadline):
+                    if not ui.visible(node):
+                        continue
+                    role = int(node.getRole())
+                    name = (node.name or "").strip()
+                    if role in entry_roles:
+                        if editable_state is None or node.getState().contains(editable_state):
+                            entries.append((identity, node))
+                    if role in nav_roles and name and name not in buttons:
+                        buttons[name] = node
+                    elif radio_role is not None and role == int(radio_role) and name and name not in radios:
+                        radios[name] = node
+        except CaseUnavailable:
+            pass
+        except Exception as error:
+            if retry_inventory(ui.app, error):
+                time.sleep(0.05)
+                continue
+            raise CaseUnavailable("installed-clipboard-ui-inventory-unavailable") from None
+
+        if entries:
+            for identity, node in entries:
+                lname = (node.name or "").lower()
+                if "search" not in lname and "filter" not in lname:
+                    return identity, node, dismissed, navigated
+            return entries[0][0], entries[0][1], dismissed, navigated
+
+        target: tuple[str, object, list[str]] | None = None
+        for lbl in _ONBOARDING_BUTTONS:
+            if lbl in buttons:
+                target = (lbl, buttons[lbl], dismissed)
+                break
+        if target is None and not radio_selected:
+            for rname, rnode in radios.items():
+                if "Files and chat" in rname:
+                    target = ("Files and chat", rnode, dismissed)
+                    radio_selected = True
+                    break
+        if target is None:
+            for lbl in ("Add AI provider", "AI providers"):
+                if lbl in buttons:
+                    target = (lbl, buttons[lbl], navigated)
+                    break
+        if target is None and not settings_clicked and "Settings" in buttons:
+            target = ("Settings", buttons["Settings"], navigated)
+            settings_clicked = True
+
+        if target is not None:
+            lbl, node, bucket = target
+            if last_clicked is None or last_clicked[0] != lbl or (now - last_clicked[1]) >= 1.0:
+                if _activate_control(node):
+                    bucket.append(lbl)
+                    last_clicked = (lbl, now)
+        time.sleep(0.15)
+    raise CaseUnavailable("installed-clipboard-control-not-found:editable-entry")
 
 
 def _copy_canary_from_installed_app(
@@ -200,21 +295,7 @@ def _copy_canary_from_installed_app(
     xdotool_bin: str,
     canary: str,
 ) -> dict:
-    nav_roles = {
-        int(ui.api.ROLE_PUSH_BUTTON),
-        int(ui.api.ROLE_PAGE_TAB),
-        int(ui.api.ROLE_LIST_ITEM),
-    }
-    dismissed = [
-        lbl for lbl in ("Continue", "Get started", "Skip")
-        if _click_if_present(ui, lbl, {int(ui.api.ROLE_PUSH_BUTTON)}, timeout=1.5)
-    ]
-    navigated = [
-        lbl for lbl in ("Settings", "AI providers", "Add AI provider")
-        if _click_if_present(ui, lbl, nav_roles, timeout=4.0)
-    ]
-    entry_roles = {int(ui.api.ROLE_ENTRY), int(ui.api.ROLE_TEXT)}
-    identity, entry = _find_visible_node(ui, exact_name=None, roles=entry_roles, timeout=8.0)
+    identity, entry, dismissed, navigated = _find_or_open_editable_entry(ui, timeout=20.0)
 
     candidate_pids = [
         pid

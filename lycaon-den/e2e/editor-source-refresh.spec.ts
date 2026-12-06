@@ -1,13 +1,52 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { expect } from "@playwright/test";
+import { expect, type APIRequestContext } from "@playwright/test";
 import { apiConfig, apiJson, apiPostPrompt, modelIndependentWebE2e, openProjectFilesFixture, webE2e } from "./helpers.ts";
 import { manualHarnessTools } from "./manual-harness-tools.ts";
 
 // The tool result may prefix its JSON payload with display text.
 function programResult(content: string): { status: number; stdout: string; stderr: string } {
   return JSON.parse(content.slice(content.indexOf("{")));
+}
+
+// An open editor document can briefly hold the per-path lock while syncing an update;
+// retry only the host's retryable source_path_busy refusal with the same operation_id
+// (prepareExecution resets sourceMutationFailed rows for idempotent retry) and fail
+// immediately on any other error.
+async function writeSourceWithBusyRetry(
+  request: APIRequestContext,
+  url: string,
+  headers: Record<string, string>,
+  payload: { root_id: string; path: string; content: string; base_sha256: string },
+): Promise<string> {
+  const operationId = crypto.randomUUID();
+  const deadline = Date.now() + 15_000;
+  let lastBusyBody = "";
+  for (let attempt = 0; ; attempt++) {
+    const result = await request.put(url, {
+      headers,
+      data: { operation_id: operationId, ...payload, encoding: "utf-8" },
+    });
+    if (result.ok()) {
+      return (await result.json()).sha256 as string;
+    }
+    const raw = await result.text();
+    let refusal: { code?: string; retryable?: boolean } | null = null;
+    try {
+      refusal = JSON.parse(raw) as { code?: string; retryable?: boolean };
+    } catch {
+      refusal = null;
+    }
+    if (refusal?.code !== "source_path_busy" || refusal.retryable !== true) {
+      throw new Error(`source write failed (${result.status()}): ${raw}`);
+    }
+    lastBusyBody = raw;
+    if (Date.now() >= deadline) {
+      throw new Error(`source write remained source_path_busy after ${attempt + 1} attempts: ${lastBusyBody}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(250, 50 * (attempt + 1))));
+  }
 }
 
 modelIndependentWebE2e("source writes refresh clean editors and preserve unsaved typing", async ({ page, request }) => {
@@ -27,12 +66,9 @@ modelIndependentWebE2e("source writes refresh clean editors and preserve unsaved
   expect(response.ok()).toBe(true);
   let sha = (await response.json()).sha256 as string;
   const write = async (text: string) => {
-    const result = await request.put(`${apiUrl}/v1/projects/${project.id}/source`, {
-      headers,
-      data: { operation_id: crypto.randomUUID(), root_id: rootId, path: "sample.txt", content: text, encoding: "utf-8", base_sha256: sha },
+    sha = await writeSourceWithBusyRetry(request, `${apiUrl}/v1/projects/${project.id}/source`, headers, {
+      root_id: rootId, path: "sample.txt", content: text, base_sha256: sha,
     });
-    expect(result.ok(), await result.text()).toBe(true);
-    sha = (await result.json()).sha256;
   };
   await write("updated by a source action\n");
   await expect(content).toContainText("updated by a source action", { timeout: 15_000 });
@@ -60,16 +96,9 @@ modelIndependentWebE2e("outside write immediately after a host write reaches the
   const read = await request.get(`${apiUrl}/v1/projects/${project.id}/source?path=sample.txt&root_id=${rootId}`, { headers });
   expect(read.ok()).toBe(true);
   const before = await read.json();
-  // The open editor's document can hold the path briefly; the host answers that with a retryable source_path_busy.
-  await expect.poll(async () => {
-    const write = await request.put(`${apiUrl}/v1/projects/${project.id}/source`, {
-      headers,
-      data: { operation_id: crypto.randomUUID(), root_id: rootId, path: "sample.txt", content: "host text\n", encoding: "utf-8", base_sha256: before.sha256 },
-    });
-    if (write.ok()) return "written";
-    const refusal = await write.json() as { code?: string; retryable?: boolean };
-    return refusal.code === "source_path_busy" && refusal.retryable ? "busy" : JSON.stringify(refusal);
-  }, { timeout: 15_000 }).toBe("written");
+  await writeSourceWithBusyRetry(request, `${apiUrl}/v1/projects/${project.id}/source`, headers, {
+    root_id: rootId, path: "sample.txt", content: "host text\n", base_sha256: before.sha256,
+  });
   writeFileSync(path.join(root, "sample.txt"), "outside edit immediately after save\n");
   await expect(content).toContainText("outside edit immediately after save", { timeout: 15_000 });
 });

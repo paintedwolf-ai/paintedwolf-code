@@ -112,6 +112,38 @@ describe("shell-store", () => {
     expect(store.state.launch).toBeNull();
   });
 
+  it("keeps a bound launch only into the chat it was bound to", () => {
+    const store = createShellStore("connected");
+    const bound = { projectId: "p1", sessionId: "s1" };
+    store.openLaunch("launch-1");
+    store.bindLaunch("launch-2", bound);
+    expect(store.state.launch).toEqual({ launchId: "launch-1" });
+
+    store.bindLaunch("launch-1", bound);
+    store.beginStageSwitch({ projectId: "p1", kind: "cross-project" });
+    expect(store.state.launch).toEqual({ launchId: "launch-1", bound });
+    store.beginStageSwitch({ projectId: "p1", kind: "same-project" });
+    store.commitStageScope(bound);
+    expect(store.state).toMatchObject({ activeProjectId: "p1", launch: { launchId: "launch-1", bound } });
+    store.closeLaunch("launch-1");
+    expect(store.state.launch).toBeNull();
+
+    const leaves: Array<() => void> = [
+      () => store.beginStageSwitch({ projectId: "p2", kind: "cross-project" }),
+      () => store.commitStageScope({ projectId: "p1", sessionId: "s2" }),
+      () => store.commitStageScope({ projectId: "p2", sessionId: "s1" }),
+      () => store.beginWorkspaceOpening({ label: "Garden" }),
+      () => store.openLaunch("launch-3"),
+      () => store.clearToHome(),
+    ];
+    for (const leave of leaves) {
+      store.openLaunch("launch-1");
+      store.bindLaunch("launch-1", bound);
+      leave();
+      expect(store.state.launch?.launchId).not.toBe("launch-1");
+    }
+  });
+
   it("keeps an initial Home prompt with the foreground session", () => {
     const store = createShellStore("offline");
     store.commitStageScope({

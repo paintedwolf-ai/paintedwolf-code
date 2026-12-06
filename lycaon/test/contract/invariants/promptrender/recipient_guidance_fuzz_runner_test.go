@@ -1476,7 +1476,32 @@ func runWorkerKickTwoTurnFuzzCheck(
 			"auth": auth.Digest,
 		})
 		text, _, err := cache.RenderOrReuse(key, func() (string, error) {
-			return anchor.RenderInformWithReader(ctx, id, anchor.MatchContext{Surface: "worker", SessionID: "wsess-fuzz"}, bundle.injRender, auth.Reader, map[string]any{
+			// Match production overlay-scoped registration and delivery
+			// (anchor.LoadRegistryFromConfigRootWithCatalogAndRules +
+			// turnnudges.Service.renderBinding): resolve the inform binding
+			// against the overlay's own anchor registry before rendering.
+			match := anchor.MatchContext{Surface: "worker", SessionID: "wsess-fuzz"}
+			b, err := bundle.anchorReg.ResolveInform(id, match)
+			if err != nil {
+				return "", err
+			}
+			if b == nil {
+				return "", nil
+			}
+			gc := oar.NewGuardContext()
+			gc.Session.Surface = match.Surface
+			if !bundle.anchorReg.WhenMatches(b, gc) {
+				return "", nil
+			}
+			resolved := anchor.ResolvedInform{Binding: b, Registry: bundle.anchorReg}
+			if hintText, isHint, _ := resolved.RenderHint(); isHint {
+				return hintText, nil
+			}
+			stem := strings.TrimSpace(b.Render)
+			if stem == "" {
+				return "", nil
+			}
+			return bundle.injRender.RenderWithReader(ctx, auth.Reader, stem, map[string]any{
 				"worker_name": "w-fuzz",
 			})
 		})

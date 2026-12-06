@@ -204,28 +204,41 @@ class InstalledL4bDriversTests(unittest.TestCase):
             self.assertEqual(st_r, 'passed')
             self.assertTrue(obs_r['project_restored'])
 
-            # restore_after_restart: pw open requiring GUI confirmation clicks "Open project" via DesktopUI
+            # restore_after_restart: pw open auto-creates project without dialog when no extension suggestions exist
             open_confirm = {'exit_code': 0, 'timed_out': False, 'output_limit': False,
                             'stdout': b'Confirm the new project in Painted Wolf Code.\n', 'stderr': b''}
+            with patch.object(workspace, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=2001), _fake_app(rev=4, pid=2002)]), \
+                    patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(workspace, 'run', return_value=open_confirm), \
+                    patch.object(profile_observer, 'project_for_owned_root', side_effect=[proj, proj]):
+                st_auto, obs_auto, _ = workspace.restore_after_restart({}, root)
+            self.assertEqual(st_auto, 'passed')
+            self.assertTrue(obs_auto['project_restored'])
+
+            # restore_after_restart: pw open requiring GUI confirmation clicks "Open project" via DesktopUI
             fake_ui = MagicMock()
             fake_ui.__enter__.return_value = fake_ui
             with patch.object(workspace, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=2001), _fake_app(rev=4, pid=2002)]), \
                     patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
                     patch.object(workspace, 'run', return_value=open_confirm), \
                     patch.object(workspace, 'DesktopUI', return_value=fake_ui), \
-                    patch.object(profile_observer, 'project_for_owned_root', side_effect=[proj, proj]):
+                    patch.object(profile_observer, 'project_for_owned_root', side_effect=[None, proj, proj]):
                 st_rc, obs_rc, _ = workspace.restore_after_restart({}, root)
             self.assertEqual(st_rc, 'passed')
             fake_ui.click.assert_called_once_with('Open project')
 
-            # restore_after_restart: unavailable AT-SPI confirmation UI fails closed to unverified
+            # restore_after_restart: unavailable AT-SPI confirmation UI when project never opens -> unverified
             fake_ui_missing = MagicMock()
             fake_ui_missing.__enter__.return_value = fake_ui_missing
             fake_ui_missing.click.side_effect = CaseUnavailable('normal-native-control-is-missing-or-ambiguous')
+            ticks = iter([0.0, 0.0, 20.0])
             with patch.object(workspace, 'InstalledApp', return_value=_fake_app(rev=4, pid=2001)), \
                     patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
                     patch.object(workspace, 'run', return_value=open_confirm), \
-                    patch.object(workspace, 'DesktopUI', return_value=fake_ui_missing):
+                    patch.object(workspace, 'DesktopUI', return_value=fake_ui_missing), \
+                    patch.object(profile_observer, 'project_for_owned_root', return_value=None), \
+                    patch.object(workspace.time, 'monotonic', side_effect=lambda: next(ticks, 20.0)), \
+                    patch.object(workspace.time, 'sleep'):
                 st_ru, obs_ru, _ = workspace.restore_after_restart({}, root)
             self.assertEqual(st_ru, 'unverified')
             self.assertEqual(obs_ru['reason'], 'project-open-confirmation-ui-unavailable')
@@ -330,3 +343,106 @@ class InstalledL4bDriversTests(unittest.TestCase):
             st_rr_bad, obs_rr_bad, _ = conversation.restart_and_reconnect({})
         self.assertEqual(st_rr_bad, 'failed')
         self.assertFalse(obs_rr_bad['pre_restart_session_retained'])
+
+    def test_security_session_resolves_active_local_graphical_session_when_sessionless(self):
+        original = CaseUnavailable('typed-native-session-observation-unavailable')
+        original.observations = {'native_session_error': {'remote_name': None, 'domain': 'g-io-error-quark', 'code': 0}}
+        props = {
+            'User': [1002, '/org/freedesktop/login1/user/_1002'],
+            'Remote': False,
+            'Active': True,
+            'Type': 'x11',
+            'LockedHint': True,
+        }
+        facts_true = b'Step-away capability facts: {"mode":"lock_observed","system_connected":true,"session":{"locked":true,"can_lock":false}}\n'
+        with patch.object(security_session, 'execution_session', side_effect=original), \
+                patch.object(security_session, 'graphical_session', return_value={'id': '3', 'Type': 'x11', 'Active': 'yes', 'Remote': 'no'}), \
+                patch.object(security_session, '_bus_session_object', return_value='/org/freedesktop/login1/session/_33'), \
+                patch.object(security_session, '_bus_property', side_effect=lambda svc, path, iface, prop: props[prop]), \
+                patch.object(security_session.os, 'getuid', return_value=1002), \
+                patch.object(security_session, 'InstalledApp', return_value=_fake_app(stderr=facts_true)):
+            status, obs, _ = security_session.initial_lock_state({})
+        self.assertEqual(status, 'passed')
+        self.assertEqual(obs['execution_session']['binding'], 'active-local-graphical-session')
+        self.assertEqual(obs['execution_session']['session_object'], '/org/freedesktop/login1/session/_33')
+        self.assertTrue(obs['observed_locked'])
+
+        # Direct remote session returned by execution_session() is never overridden.
+        remote_ctx = {'Active': True, 'Remote': True, 'Type': 'tty', 'session_object': '/org/freedesktop/login1/session/9'}
+        with patch.object(security_session, 'execution_session', return_value=remote_ctx), \
+                patch.object(security_session, 'graphical_session') as gs:
+            status_r, obs_r, _ = security_session.initial_lock_state({})
+        self.assertEqual(status_r, 'unverified')
+        self.assertEqual(obs_r['reason'], 'initial-lock-state-requires-local-graphical-logind-session')
+        gs.assert_not_called()
+
+        # When graphical_session() is unavailable, the original CaseUnavailable is preserved.
+        with patch.object(security_session, 'execution_session', side_effect=original), \
+                patch.object(security_session, 'graphical_session', side_effect=ValueError('no graphical session')):
+            with self.assertRaises(CaseUnavailable) as caught:
+                security_session._resolve_graphical_session()
+        self.assertIs(caught.exception, original)
+
+    def test_security_session_bus_session_object_parses_and_fails_closed(self):
+        ok = subprocess.CompletedProcess(
+            ['busctl'], 0, b'{"type":"o","data":["/org/freedesktop/login1/session/_33"]}', b'',
+        )
+        with patch.object(security_session.subprocess, 'run', return_value=ok):
+            self.assertEqual(
+                security_session._bus_session_object('3'),
+                '/org/freedesktop/login1/session/_33',
+            )
+
+        for bad in (
+            subprocess.CompletedProcess(['busctl'], 1, b'', b'Unknown session'),
+            subprocess.CompletedProcess(['busctl'], 0, b'x' * 65537, b''),
+            subprocess.CompletedProcess(['busctl'], 0, b'{"type":"o","data":[]}', b''),
+            subprocess.CompletedProcess(['busctl'], 0, b'{"type":"o","data":[123]}', b''),
+        ):
+            with patch.object(security_session.subprocess, 'run', return_value=bad):
+                self.assertIsNone(security_session._bus_session_object('3'))
+
+    def test_security_session_sessionless_fallback_rejects_invalid_session_metadata(self):
+        original = CaseUnavailable('typed-native-session-observation-unavailable')
+
+        # Missing/empty session id from graphical_session() preserves original error.
+        with patch.object(security_session, 'execution_session', side_effect=original), \
+                patch.object(security_session, 'graphical_session', return_value={'id': ''}):
+            with self.assertRaises(CaseUnavailable) as caught:
+                security_session._resolve_graphical_session()
+        self.assertIs(caught.exception, original)
+
+        # Unexpected logind object path (non-session or None) preserves original error.
+        for bad_obj in (None, '/org/freedesktop/login1/user/_1002'):
+            with patch.object(security_session, 'execution_session', side_effect=original), \
+                    patch.object(security_session, 'graphical_session', return_value={'id': '3'}), \
+                    patch.object(security_session, '_bus_session_object', return_value=bad_obj):
+                with self.assertRaises(CaseUnavailable) as caught:
+                    security_session._resolve_graphical_session()
+            self.assertIs(caught.exception, original)
+
+        # Session owned by another UID preserves original error.
+        with patch.object(security_session, 'execution_session', side_effect=original), \
+                patch.object(security_session, 'graphical_session', return_value={'id': '3'}), \
+                patch.object(security_session, '_bus_session_object', return_value='/org/freedesktop/login1/session/_33'), \
+                patch.object(security_session, '_bus_property', return_value=[2000, '/org/freedesktop/login1/user/_2000']), \
+                patch.object(security_session.os, 'getuid', return_value=1002):
+            with self.assertRaises(CaseUnavailable) as caught:
+                security_session._resolve_graphical_session()
+        self.assertIs(caught.exception, original)
+
+        # Mistyped logind session properties preserve original error.
+        bad_props = {
+            'User': [1002, '/org/freedesktop/login1/user/_1002'],
+            'Remote': 'no',
+            'Active': True,
+            'Type': 'x11',
+        }
+        with patch.object(security_session, 'execution_session', side_effect=original), \
+                patch.object(security_session, 'graphical_session', return_value={'id': '3'}), \
+                patch.object(security_session, '_bus_session_object', return_value='/org/freedesktop/login1/session/_33'), \
+                patch.object(security_session, '_bus_property', side_effect=lambda svc, path, iface, prop: bad_props[prop]), \
+                patch.object(security_session.os, 'getuid', return_value=1002):
+            with self.assertRaises(CaseUnavailable) as caught:
+                security_session._resolve_graphical_session()
+        self.assertIs(caught.exception, original)

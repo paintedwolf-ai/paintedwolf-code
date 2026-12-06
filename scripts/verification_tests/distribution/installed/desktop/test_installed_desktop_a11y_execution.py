@@ -217,14 +217,22 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(1300, 291, 250, 37)),
         ])
 
+        state = {"scale": "1.0"}
+
         def fake_run(argv, **_kwargs):
             if argv[:2] == ["gsettings", "get"]:
-                return subprocess.CompletedProcess(argv, 0, "1.0\n", "")
+                return subprocess.CompletedProcess(argv, 0, f"{state['scale']}\n", "")
+            if argv[:2] == ["gsettings", "set"]:
+                state["scale"] = argv[-1]
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            if argv and argv[0] == "gdbus":
+                return subprocess.CompletedProcess(argv, 0, f"(<<{state['scale']}>>,)\n", "")
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(a11y.shutil, "which", return_value="/usr/bin/gsettings"), \
              patch.object(a11y.subprocess, "run", side_effect=fake_run) as run_mock, \
+             patch.object(a11y, "_SCALE_SETTLE_TIMEOUT_S", 0.0), \
              patch.object(ui, "load_api", side_effect=[default_api, large_api]):
             root = Path(tmp)
             result = desktop.execute(BINDING, "accessibility", "overflow-and-large-text", root)
@@ -233,6 +241,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             self.assertTrue(obs["text_scaled"])
             self.assertTrue(obs["controls_scaled"])
             self.assertTrue(obs["all_controls_in_bounds"])
+            self.assertTrue(obs["large_scale_probe"]["portal_matched"])
             # Restored original text-scaling-factor in finally.
             self.assertEqual(run_mock.call_args_list[-1].args[0][-1], "1.0")
 
@@ -240,17 +249,74 @@ class InstalledDesktopA11yTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(a11y.shutil, "which", return_value="/usr/bin/gsettings"), \
              patch.object(a11y.subprocess, "run", side_effect=fake_run), \
+             patch.object(a11y, "_SCALE_SETTLE_TIMEOUT_S", 0.0), \
              patch.object(ui, "load_api", side_effect=[default_api, overflow_api]):
             result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", Path(tmp))
             self.assertEqual(result["status"], "failed")
 
-        # No measurable scaling growth -> failed.
+        # No measurable scaling growth -> failed with scale probes and app-stderr retained.
+        class StreamFakeApp(FakeApp):
+            def streams(self) -> dict[str, bytes]:
+                return {"app-stderr": b"desktop settings observation: Ready\n"}
+
         with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y, "InstalledApp", side_effect=StreamFakeApp), \
              patch.object(a11y.shutil, "which", return_value="/usr/bin/gsettings"), \
              patch.object(a11y.subprocess, "run", side_effect=fake_run), \
+             patch.object(a11y, "_SCALE_SETTLE_TIMEOUT_S", 0.0), \
              patch.object(ui, "load_api", side_effect=[default_api, default_api]):
-            result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", Path(tmp))
+            root = Path(tmp)
+            result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", root)
             self.assertEqual(result["status"], "failed")
+            obs = _read_execution(root, "overflow-and-large-text")["observations"]
+            self.assertEqual(obs["failure_observations"]["large_scale_probe"]["expected"], 1.5)
+            self.assertTrue(obs["failure_observations"]["large_scale_probe"]["portal_matched"])
+            self.assertEqual(
+                (root / "accessibility" / "overflow-and-large-text" / "app-stderr.bin").read_bytes(),
+                b"desktop settings observation: Ready\n",
+            )
+
+        # Delayed portal propagation + delayed UI reflow settles and passes.
+        portal_calls = {"count": 0}
+
+        def delayed_run(argv, **_kwargs):
+            if argv[:2] == ["gsettings", "get"]:
+                return subprocess.CompletedProcess(argv, 0, f"{state['scale']}\n", "")
+            if argv[:2] == ["gsettings", "set"]:
+                state["scale"] = argv[-1]
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            if argv and argv[0] == "gdbus":
+                portal_calls["count"] += 1
+                if state["scale"] == "1.5" and portal_calls["count"] < 3:
+                    return subprocess.CompletedProcess(argv, 0, "(<<1.0>>,)\n", "")
+                return subprocess.CompletedProcess(argv, 0, f"(<<{state['scale']}>>,)\n", "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        collect_calls = {"count": 0}
+        real_collect = a11y._collect_surface_metrics
+
+        def delayed_collect(ui_obj):
+            collect_calls["count"] += 1
+            if collect_calls["count"] == 2:
+                return real_collect(SimpleNamespace(
+                    api=default_api,
+                    windows=lambda: [(IDENTITY, default_api.Registry.getDesktop(0)[0][0])],
+                    descendants=ui_obj.descendants,
+                    visible=ui_obj.visible,
+                ))
+            return real_collect(ui_obj)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/gsettings"), \
+             patch.object(a11y.subprocess, "run", side_effect=delayed_run), \
+             patch.object(a11y, "_collect_surface_metrics", side_effect=delayed_collect), \
+             patch.object(a11y.time, "sleep", return_value=None), \
+             patch.object(ui, "load_api", side_effect=[default_api, large_api]):
+            root = Path(tmp)
+            result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", root)
+            self.assertEqual(result["status"], "passed")
+            self.assertGreaterEqual(collect_calls["count"], 3)
+            self.assertGreaterEqual(portal_calls["count"], 3)
 
         # Missing gsettings -> unverified.
         with tempfile.TemporaryDirectory() as tmp, patch.object(a11y.shutil, "which", return_value=None):

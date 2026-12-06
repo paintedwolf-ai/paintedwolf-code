@@ -67,6 +67,8 @@ export function createShellWorkspacePresentation({ shell, appStore, projects, re
   const workspaceVeilKey = (): string | null => {
     if (nav() === "settings") return null;
     const projectId = shell.state.activeProjectId;
+    // A project reached through its own launch is already painted.
+    if (projectId && shell.state.launch?.bound?.projectId === projectId) return null;
     if (projectId) return `project:${projectId}`;
     const opening = shell.state.opening;
     return opening ? `opening:${opening.token}` : null;
@@ -119,9 +121,26 @@ export function createShellWorkspacePresentation({ shell, appStore, projects, re
     return nav() === "projects" && launch ? launchSurfaceKey(launch.launchId) : null;
   };
 
+  /** A chat replacing a Home launch waits until its admitted user message is in the transcript or the session errors. */
+  const chatPayloadAvailable = (chat: ActiveChat): boolean => {
+    const bound = shell.state.launch?.bound;
+    if (!bound || bound.projectId !== chat.projectId || bound.sessionId !== chat.sessionId) {
+      return true;
+    }
+    void appStore.state.transcript.revision;
+    if (appStore.state.chatHydrationLock != null || appStore.state.transcriptSessionId !== chat.sessionId) {
+      return false;
+    }
+    if (appStore.state.currentSession?.id === chat.sessionId && appStore.state.currentSession.status === "error") {
+      return true;
+    }
+    return appStore.state.messages.some((message) => message.role === "user");
+  };
+
   return {
     showHome,
     launchSurface,
+    chatPayloadAvailable,
     projectPresentation, identityReady, workspaceMounted, workspaceOpen, workspacePending,
     workspaceRevealed, workspaceVeilKey, workspaceVeilLabel, workspaceVeilNotice,
     sidebarChatsPublished, railStatusProject,

@@ -21,6 +21,7 @@ function stack(displayed: () => string | null): ResidentStack {
     presence: () => "idle",
     pending: () => null,
     displayed,
+    prepared: () => false,
     generation: () => 0,
     markReady: () => undefined,
     withdraw: () => undefined,

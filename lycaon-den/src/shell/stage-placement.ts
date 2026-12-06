@@ -277,6 +277,24 @@ export type StageColumnResolution = {
   stageId: ContextNavItemId | null;
 };
 
+/** What the conversation column holds: a project's chat, or a foreground launch before any project exists. */
+export type ConversationSubject = {
+  projectId: string | null;
+  chatPresent: boolean;
+  launching: boolean;
+};
+
+/** Split follows the conversation subject, so a launch lays out like the chat it becomes. */
+export function subjectSplit(
+  subject: ConversationSubject,
+  placement: StagePlacement,
+): Pick<StageColumnInput, "hasChat" | "splitMode"> {
+  return {
+    hasChat: subject.chatPresent || subject.launching,
+    splitMode: (subject.projectId != null || subject.launching) && placement === "split",
+  };
+}
+
 /** Which stage occupies the split column. */
 export function resolveStageColumn(
   input: StageColumnInput,

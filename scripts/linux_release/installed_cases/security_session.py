@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 
+from ..campaign.environment import graphical_session
 from .app import InstalledApp
 from .logind_context import execution_session
 from .records import CaseUnavailable
@@ -21,6 +22,59 @@ def _bus_property(service: str, path: str, interface: str, prop: str) -> object 
         return None
     row = json.loads(result.stdout)
     return row.get('data') if isinstance(row, dict) else None
+
+
+def _bus_session_object(session_id: str) -> str | None:
+    result = subprocess.run(
+        ['busctl', '--system', '--json=short', 'call', 'org.freedesktop.login1',
+         '/org/freedesktop/login1', 'org.freedesktop.login1.Manager', 'GetSession', 's', session_id],
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+        env={**os.environ, 'LC_ALL': 'C'},
+    )
+    if result.returncode != 0 or len(result.stdout) > 65536:
+        return None
+    row = json.loads(result.stdout)
+    data = row.get('data') if isinstance(row, dict) else None
+    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], str):
+        return None
+    return data[0]
+
+
+def _resolve_graphical_session() -> dict:
+    try:
+        return execution_session()
+    except CaseUnavailable as original:
+        # Hosted rehearsal invokes installed cases via `sudo -H -u <user>` outside
+        # the graphical session and user-manager cgroups (with DBUS_SESSION_BUS_ADDRESS
+        # stripped). Only when there is no direct session for this PID (so a direct
+        # remote SSH session can never be overridden), bind the single active local
+        # graphical session for this UID via typed logind properties.
+        try:
+            session = graphical_session()
+            session_id = session.get('id')
+            if not isinstance(session_id, str) or not session_id:
+                raise original
+            session_obj = _bus_session_object(session_id)
+            if not isinstance(session_obj, str) or not session_obj.startswith('/org/freedesktop/login1/session/'):
+                raise original
+            owner = _bus_property('org.freedesktop.login1', session_obj, 'org.freedesktop.login1.Session', 'User')
+            if not isinstance(owner, list) or len(owner) != 2 or type(owner[0]) is not int or owner[0] != os.getuid():
+                raise original
+            remote = _bus_property('org.freedesktop.login1', session_obj, 'org.freedesktop.login1.Session', 'Remote')
+            active = _bus_property('org.freedesktop.login1', session_obj, 'org.freedesktop.login1.Session', 'Active')
+            session_type = _bus_property('org.freedesktop.login1', session_obj, 'org.freedesktop.login1.Session', 'Type')
+            if type(remote) is not bool or type(active) is not bool or not isinstance(session_type, str):
+                raise original
+            return {
+                'pid': os.getpid(),
+                'session_object': session_obj,
+                'binding': 'active-local-graphical-session',
+                'Remote': remote,
+                'Active': active,
+                'Type': session_type,
+            }
+        except (OSError, ValueError, CaseUnavailable):
+            raise original from None
 
 
 def _parse_step_away_facts(stderr_bytes: bytes) -> dict | None:
@@ -39,7 +93,7 @@ def _parse_step_away_facts(stderr_bytes: bytes) -> dict | None:
 
 def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
     """Verify the installed app observes the real logind initial LockedHint state."""
-    context = execution_session()
+    context = _resolve_graphical_session()
     if context.get('Remote') or not context.get('Active') or context.get('Type') not in {'x11', 'wayland'}:
         return 'unverified', {
             'reason': 'initial-lock-state-requires-local-graphical-logind-session',
@@ -99,7 +153,7 @@ def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
 
 def lock_during_presence(binding: dict) -> tuple[str, dict, dict]:
     """Check real logind session lock capability; fail closed if lock trigger unavailable."""
-    context = execution_session()
+    context = _resolve_graphical_session()
     with InstalledApp(binding) as app:
         health = app.request('GET', '/health')
         streams = app.streams()
@@ -141,7 +195,7 @@ def suspend_and_resume(binding: dict) -> tuple[str, dict, dict]:
 
 def provider_loss_and_reconnect(binding: dict) -> tuple[str, dict, dict]:
     """Verify logind/session-bus connectivity in InstalledApp; require disposable provider fixture."""
-    context = execution_session()
+    context = _resolve_graphical_session()
     with InstalledApp(binding) as app:
         health = app.request('GET', '/health')
         streams = app.streams()

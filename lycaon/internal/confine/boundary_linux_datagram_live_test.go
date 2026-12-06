@@ -146,13 +146,20 @@ var nextServicePort atomic.Int32
 // range, so a datagram client can never be connected to itself there.
 func servicePort(t *testing.T) uint16 {
 	t.Helper()
+	return servicePortOn(t, netip.AddrFrom4([4]byte{127, 0, 0, 1}))
+}
+
+// servicePortOn is a port on ip below the ephemeral range, free for both
+// streams and datagrams.
+func servicePortOn(t *testing.T, ip netip.Addr) uint16 {
+	t.Helper()
 	nextServicePort.CompareAndSwap(0, int32(20000+os.Getpid()%5000))
 	for {
 		port := int(nextServicePort.Add(7))
 		if port >= 32000 {
 			t.Fatal("no free port below the ephemeral range")
 		}
-		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		addr := netip.AddrPortFrom(ip, uint16(port)).String()
 		pc, err := net.ListenPacket("udp", addr)
 		if err != nil {
 			continue
@@ -354,14 +361,13 @@ func probeLine(out, prefix string) string {
 	return ""
 }
 
-// closedDatagramPort is a port on addr nothing serves datagrams on.
+// closedDatagramPort is a port on addr below the ephemeral range that nothing
+// serves datagrams on. Keeping it out of the ephemeral range prevents the
+// gateway's own unbound client socket from reusing the port and self-connecting
+// when addr is local to the fixture namespace.
 func closedDatagramPort(t *testing.T, addr netip.Addr) netip.AddrPort {
 	t.Helper()
-	conn, err := net.ListenPacket("udp", netip.AddrPortFrom(addr, 0).String())
-	testutil.FailErr(t, "reserve a port", err)
-	port := conn.LocalAddr().(*net.UDPAddr).AddrPort()
-	_ = conn.Close()
-	return port
+	return netip.AddrPortFrom(addr, servicePortOn(t, addr))
 }
 
 // A granted datagram listener is reachable from the host on loopback; an

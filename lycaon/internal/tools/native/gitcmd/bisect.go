@@ -306,10 +306,10 @@ func (b *bisect) step(step git.BisectStep) (int, error) {
 	case step.Next == "":
 		var log strings.Builder
 		log.WriteString("# only skipped commits left to test\n")
-		fmt.Fprintf(b.out, "There are only 'skip'ped commits left to test.\nThe first %s commit could be any of:\n", b.state.New)
+		fmt.Fprintf(b.out, "There are only 'skip'ped commits left to test.\nThe first '%s' commit could be any of:\n", b.state.New)
 		for _, oid := range step.Candidates {
 			fmt.Fprintf(b.out, "%s\n", oid)
-			if err := b.comment(&log, "possible first "+b.state.New+" commit", oid); err != nil {
+			if err := b.comment(&log, "possible first '"+b.state.New+"' commit", oid); err != nil {
 				return 0, err
 			}
 		}
@@ -339,10 +339,10 @@ func plural(n int, word string) string {
 
 func (b *bisect) first(oid string) error {
 	var log strings.Builder
-	if err := b.comment(&log, "first "+b.state.New+" commit", oid); err != nil {
+	if err := b.comment(&log, "first '"+b.state.New+"' commit", oid); err != nil {
 		return err
 	}
-	fmt.Fprintf(b.out, "%s is the first %s commit\n", oid, b.state.New)
+	fmt.Fprintf(b.out, "%s is the first '%s' commit\n", oid, b.state.New)
 	if _, _, err := (git.CommandReader{}).ReadCommand(b.ctx, b.root, []string{"show", "--no-color", "--stat", "--format=medium", oid, "--"}, nil, b.out); err != nil {
 		return err
 	}
@@ -408,7 +408,7 @@ func (b *bisect) terms() (int, error) {
 	case has(b.p.Argv, "--term-new"):
 		writeLine(b.out, b.state.New)
 	default:
-		fmt.Fprintf(b.out, "Your current terms are %s for the old state\nand %s for the new state.\n", b.state.Old, b.state.New)
+		fmt.Fprintf(b.out, "Your current terms are '%s' for the old state\nand '%s' for the new state.\n", b.state.Old, b.state.New)
 	}
 	return 0, nil
 }
@@ -493,7 +493,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 		case status != 0:
 			return b.settle(status, nil)
 		case found:
-			writeLine(b.out, "bisect found first "+b.state.New+" commit")
+			writeLine(b.out, fmt.Sprintf("bisect found first '%s' commit", b.state.New))
 			return b.settle(0, nil)
 		}
 	}
