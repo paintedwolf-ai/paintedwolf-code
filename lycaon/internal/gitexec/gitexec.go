@@ -270,14 +270,6 @@ type networkFacts struct {
 	helper hostHelper
 }
 
-func (e execution) buildArgv(ctx context.Context, cwd string, opts Opts, args []string) ([]string, networkFacts, error) {
-	hostSigning, err := e.hostSigningEntries(ctx, opts)
-	if err != nil {
-		return nil, networkFacts{}, err
-	}
-	return e.buildArgvWithSigning(ctx, cwd, opts, args, hostSigning)
-}
-
 func (e execution) buildArgvWithSigning(ctx context.Context, cwd string, opts Opts, args []string, hostSigning []string) ([]string, networkFacts, error) {
 	var network networkFacts
 	prefix, err := e.neutralizeArgs(e.hostSSHCommand(ctx))
