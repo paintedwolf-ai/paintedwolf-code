@@ -116,9 +116,18 @@ async function remountGitTab(page: Page) {
 }
 
 async function commitThroughGitTab(page: Page, message: string) {
-  await remountGitTab(page);
   const input = page.getByTestId("git-message");
-  await expect(input).toBeVisible({ timeout: 30_000 });
+  // External disk writes can land inside the backend StatusCache 2s TTL;
+  // remount until GitStrip observes the dirty checkout.
+  await expect
+    .poll(
+      async () => {
+        await remountGitTab(page);
+        return input.isVisible().catch(() => false);
+      },
+      { timeout: 30_000, intervals: [500, 1_000, 1_500, 2_000] },
+    )
+    .toBe(true);
   await input.fill(message);
   await page.getByTestId("git-commit").click();
   await expect(input).toHaveCount(0, { timeout: 30_000 });
@@ -180,7 +189,9 @@ webE2e("mounted Files follows branch and worktree checkout changes", async ({ pa
   await expect
     .poll(async () => (worktree = await fetchWorktree(request, sessionId)).bound, { timeout: 30_000 })
     .toBe(true);
-  await expect(page.getByTestId("git-checkout-location")).toContainText("Chat worktree");
+  await expect(page.getByTestId("git-checkout-location")).toContainText("Chat worktree", {
+    timeout: 15_000,
+  });
   const worktreePath = worktreePathForBranch(root, worktree.branch!);
   await expect(summaryPath).toHaveText(worktreePath);
   await expect(summaryBranch).toContainText("chore/worktree-refresh");
@@ -216,8 +227,15 @@ webE2e(
     );
     await expect(page.getByTestId("git-worktree-bind-open")).toHaveCount(0);
     writeFileSync(path.join(root, "draft.txt"), "unfinished project work\n");
-    await remountGitTab(page);
-    await expect(page.getByTestId("git-count")).toContainText("1 changed");
+    await expect
+      .poll(
+        async () => {
+          await remountGitTab(page);
+          return page.getByTestId("git-count").textContent().catch(() => "");
+        },
+        { timeout: 30_000, intervals: [500, 1_000, 1_500, 2_000] },
+      )
+      .toContain("1 changed");
 
     await page.getByTestId("git-branch").click();
     await page.getByTestId("git-new-branch-open").click();
