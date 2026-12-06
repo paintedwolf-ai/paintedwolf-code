@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -218,6 +219,7 @@ type Watch struct {
 	ScanCadence          *scancadence.Service
 	SourceInventory      InventoryService
 	WatchNeedsSeed       func(rootPath string) bool
+	CoverageForRoot      func(rootPath string) repochange.WatchCoverage
 	StartCredentialIndex func(projectID string)
 	background           *taskgroup.Group
 	responses            *httpio.Responder
@@ -226,6 +228,7 @@ type Watch struct {
 	watchBindingMu       sync.Mutex
 	suspendedWatches     map[string]int
 	sourceWatchJobs      map[string]*sourceWatchJob
+	lastWatchCoverage    map[string]wire.SourceWatchCoverage
 	sourceWatchMu        sync.Mutex
 }
 
