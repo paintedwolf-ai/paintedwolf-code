@@ -24,6 +24,46 @@ method call time=1.0 sender=:1.4 -> destination=org.freedesktop.portal.Desktop s
    string "Open project folder"
    array [
       dict entry(
+         string "handle_token"
+         variant             string "t1"
+      )
+      dict entry(
+         string "directory"
+         variant             boolean true
+      )
+      dict entry(
+         string "modal"
+         variant             boolean true
+      )
+   ]
+"""
+
+_OPEN_FILE_LOG_TWO = """\
+method call time=2.0 sender=:1.4 -> destination=org.freedesktop.portal.Desktop serial=11 path=/org/freedesktop/portal/desktop; interface=org.freedesktop.portal.FileChooser; member=OpenFile
+   string "wayland:3f80a2c4e34f617538d3b8eca55576c0"
+   string "Open project folder"
+   array [
+      dict entry(
+         string "handle_token"
+         variant             string "t2"
+      )
+      dict entry(
+         string "directory"
+         variant             boolean true
+      )
+      dict entry(
+         string "modal"
+         variant             boolean true
+      )
+   ]
+"""
+
+_OPEN_FILE_LOG_NO_TOKEN = """\
+method call time=1.0 sender=:1.4 -> destination=org.freedesktop.portal.Desktop serial=10 path=/org/freedesktop/portal/desktop; interface=org.freedesktop.portal.FileChooser; member=OpenFile
+   string "wayland:3f80a2c4e34f617538d3b8eca55576c0"
+   string "Open project folder"
+   array [
+      dict entry(
          string "directory"
          variant             boolean true
       )
@@ -36,6 +76,12 @@ method call time=1.0 sender=:1.4 -> destination=org.freedesktop.portal.Desktop s
 
 _CANCEL_SIGNAL_LOG = """\
 signal time=1.5 sender=:1.8 -> destination=:1.4 serial=22 path=/org/freedesktop/portal/desktop/request/1_4/t1; interface=org.freedesktop.portal.Request; member=Response
+   uint32 1
+   array []
+"""
+
+_CANCEL_SIGNAL_LOG_TWO = """\
+signal time=2.5 sender=:1.8 -> destination=:1.4 serial=23 path=/org/freedesktop/portal/desktop/request/1_4/t2; interface=org.freedesktop.portal.Request; member=Response
    uint32 1
    array []
 """
@@ -190,6 +236,7 @@ class PortalFileDriverTests(unittest.TestCase):
         emit_second_cancel_response: bool = True,
         dismiss_succeeds: bool = True,
         open_log_override: str | None = None,
+        second_open_log_override: str | None = None,
         window_ok: bool = True,
         small_screen_result: dict | Exception | None = None,
         portal_loss_result: dict | Exception | None = None,
@@ -205,7 +252,7 @@ class PortalFileDriverTests(unittest.TestCase):
             if n == 1 and emit_open_call:
                 mon_state["log"] += open_log_override if open_log_override is not None else _OPEN_FILE_LOG_ONE
             elif n >= 2 and emit_second_open_call:
-                mon_state["log"] += _OPEN_FILE_LOG_ONE
+                mon_state["log"] += second_open_log_override if second_open_log_override is not None else _OPEN_FILE_LOG_TWO
 
         def on_dismiss(env):
             mon_state["dismiss_calls"] += 1
@@ -214,7 +261,7 @@ class PortalFileDriverTests(unittest.TestCase):
             if mon_state["open_calls"] <= 1 and emit_cancel_response:
                 mon_state["log"] += _CANCEL_SIGNAL_LOG
             elif mon_state["open_calls"] >= 2 and emit_second_cancel_response:
-                mon_state["log"] += _CANCEL_SIGNAL_LOG
+                mon_state["log"] += _CANCEL_SIGNAL_LOG_TWO
             return True
 
         def fake_small_screen(binding):
@@ -466,39 +513,87 @@ class PortalFileDriverTests(unittest.TestCase):
                 pass
             kill_proc.kill.assert_called_once()
 
-    def test_dismiss_portal_dialog_atspi_and_xdotool_fallback(self):
+    def test_dismiss_portal_dialog_uses_verified_atspi_cancel_only(self):
+        class _FakeState:
+            def __init__(self, states: set[int]):
+                self._states = states
+
+            def contains(self, flag: int) -> bool:
+                return flag in self._states
+
+        class _StatefulNode(_FakeNode):
+            def __init__(self, role: int, name: str, *, states: set[int], **kwargs):
+                super().__init__(role, name, **kwargs)
+                self._states = states
+
+            def getState(self):
+                return _FakeState(self._states)
+
         invoked = {"called": False}
-        cancel_btn = _FakeNode(1, "Cancel", on_action=lambda: invoked.__setitem__("called", True))
-        portal_app = _FakeNode(0, "xdg-desktop-portal-gtk", children=[cancel_btn])
+        hidden_cancel = _StatefulNode(1, "Cancel", states={2, 3})  # missing STATE_SHOWING (1)
+        cancel_btn = _StatefulNode(
+            1, "Cancel", states={1, 2, 3}, on_action=lambda: invoked.__setitem__("called", True)
+        )
+        portal_app = _FakeNode(0, "xdg-desktop-portal-gtk", children=[None, hidden_cancel, cancel_btn])
         other_app = _FakeNode(0, "gnome-shell", children=[])
         desktop_node = _FakeNode(0, "desktop", children=[other_app, portal_app])
         fake_pyatspi = SimpleNamespace(
             ROLE_PUSH_BUTTON=1,
+            STATE_DEFUNCT=9,
+            STATE_SHOWING=1,
+            STATE_SENSITIVE=2,
+            STATE_ENABLED=3,
             Registry=SimpleNamespace(getDesktop=lambda _idx: desktop_node),
         )
-        with mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi}):
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi}),
+            mock.patch.object(desktop_portal_files.subprocess, "run") as run_mock,
+        ):
             self.assertTrue(desktop_portal_files._dismiss_portal_dialog({"DISPLAY": ":99"}))
         self.assertTrue(invoked["called"])
+        run_mock.assert_not_called()
 
-        # Fallback to xdotool when no portal AT-SPI window exists
+        # AT-SPI exception returns False without invoking xdotool or global Escape
+        broken_pyatspi = SimpleNamespace(
+            ROLE_PUSH_BUTTON=1,
+            Registry=SimpleNamespace(getDesktop=mock.Mock(side_effect=RuntimeError("atspi down"))),
+        )
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": broken_pyatspi}),
+            mock.patch.object(desktop_portal_files.subprocess, "run") as run_mock,
+        ):
+            self.assertFalse(desktop_portal_files._dismiss_portal_dialog({"DISPLAY": ":99"}))
+        run_mock.assert_not_called()
+
+    def test_dismiss_portal_dialog_never_dispatches_escape_for_unmapped_or_unactionable_target(self):
         empty_desktop = _FakeNode(0, "desktop", children=[])
         fake_pyatspi_empty = SimpleNamespace(
             ROLE_PUSH_BUTTON=1,
             Registry=SimpleNamespace(getDesktop=lambda _idx: empty_desktop),
         )
-        with (
-            mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi_empty}),
-            mock.patch.object(desktop_portal_files.shutil, "which", return_value="/usr/bin/xdotool"),
-            mock.patch.object(desktop_portal_files.subprocess, "run", return_value=SimpleNamespace(returncode=0)),
-        ):
-            self.assertTrue(desktop_portal_files._dismiss_portal_dialog({"DISPLAY": ":99"}))
 
-        # Returns False when neither AT-SPI nor xdotool is available
+        # Unmapped portal dialog -> returns False with zero subprocess / Escape dispatches
         with (
             mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi_empty}),
-            mock.patch.object(desktop_portal_files.shutil, "which", return_value=None),
+            mock.patch.object(desktop_portal_files.subprocess, "run") as run_mock,
         ):
-            self.assertFalse(desktop_portal_files._dismiss_portal_dialog({}))
+            self.assertFalse(desktop_portal_files._dismiss_portal_dialog({"DISPLAY": ":99"}))
+        run_mock.assert_not_called()
+
+        # Unactionable (not visible) AT-SPI Cancel -> returns False with zero subprocess / Escape dispatches
+        unvisible_cancel = _FakeNode(1, "Cancel", visible=False)
+        portal_app = _FakeNode(0, "xdg-desktop-portal-gtk", children=[unvisible_cancel])
+        desktop_unvisible = _FakeNode(0, "desktop", children=[portal_app])
+        fake_pyatspi_unvisible = SimpleNamespace(
+            ROLE_PUSH_BUTTON=1,
+            Registry=SimpleNamespace(getDesktop=lambda _idx: desktop_unvisible),
+        )
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi_unvisible}),
+            mock.patch.object(desktop_portal_files.subprocess, "run") as run_mock,
+        ):
+            self.assertFalse(desktop_portal_files._dismiss_portal_dialog({"DISPLAY": ":99"}))
+        run_mock.assert_not_called()
 
     def test_default_unimplemented_hooks_and_unknown_case_fail_honestly(self):
         with self.assertRaises(CaseUnavailable):
@@ -603,36 +698,190 @@ class PortalFileDriverTests(unittest.TestCase):
                 desktop_portal_files._click_open_folder(_BrokenUI())
             self.assertEqual(ctx.exception.observations, {"visible_push_buttons": ["Settings"]})
 
-    def test_dismiss_portal_and_wait_for_cancel_retries_until_dialog_maps(self):
-        attempts = {"count": 0}
+    def test_dismiss_portal_and_wait_for_cancel_one_shot_dismissal_and_delayed_response(self):
+        # Delayed dialog (maps on poll 3) + delayed D-Bus Response (arrives 2 polls AFTER dismissal):
+        # ZERO premature Escape dispatches, ONLY 1 Cancel action delivered, zero duplicate dismissals.
+        state = {"poll": 0, "snapshot_reads": 0, "cancel_clicked": 0, "clicked_at_read": None}
         clock = {"t": 0.0}
+
+        def on_cancel():
+            state["cancel_clicked"] += 1
+            state["clicked_at_read"] = state["snapshot_reads"]
+
+        def get_desktop(_idx):
+            state["poll"] += 1
+            if state["poll"] < 3:
+                return _FakeNode(0, "desktop", children=[])
+            cancel_btn = _FakeNode(1, "Cancel", on_action=on_cancel)
+            portal_app = _FakeNode(0, "xdg-desktop-portal-gtk", children=[cancel_btn])
+            return _FakeNode(0, "desktop", children=[portal_app])
 
         class _DelayedMonitor:
             def snapshot(self) -> str:
-                if attempts["count"] >= 3:
+                state["snapshot_reads"] += 1
+                # Emit the exact Response signal only 2 reads AFTER the single Cancel click.
+                if (
+                    state["clicked_at_read"] is not None
+                    and state["snapshot_reads"] >= state["clicked_at_read"] + 3
+                ):
                     return (
-                        "signal sender=:1.42 -> dest=(null destination) "
-                        "path=/org/freedesktop/portal/desktop/request/1_1/t1; "
+                        "signal sender=:1.42 -> destination=:1.4 "
+                        "path=/org/freedesktop/portal/desktop/request/1_4/t1; "
                         "interface=org.freedesktop.portal.Request; member=Response\n"
                         "   uint32 1\n"
                     )
                 return ""
 
-        def fake_dismiss(_env):
-            attempts["count"] += 1
-            return True
+        fake_pyatspi = SimpleNamespace(
+            ROLE_PUSH_BUTTON=1,
+            Registry=SimpleNamespace(getDesktop=get_desktop),
+        )
 
         def fake_sleep(dt):
             clock["t"] += dt
 
         with (
-            mock.patch.object(desktop_portal_files, "_dismiss_portal_dialog", side_effect=fake_dismiss),
+            mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi}),
+            mock.patch.object(desktop_portal_files.subprocess, "run") as run_mock,
             mock.patch.object(desktop_portal_files.time, "monotonic", side_effect=lambda: clock["t"]),
             mock.patch.object(desktop_portal_files.time, "sleep", side_effect=fake_sleep),
         ):
             dismissed, count = desktop_portal_files._dismiss_portal_and_wait_for_cancel(
-                _DelayedMonitor(), {"DISPLAY": ":99"}, 1, timeout=5.0
+                _DelayedMonitor(),
+                {"DISPLAY": ":99"},
+                1,
+                request_path="/org/freedesktop/portal/desktop/request/1_4/t1",
+                timeout=5.0,
             )
         self.assertTrue(dismissed)
         self.assertEqual(count, 1)
-        self.assertEqual(attempts["count"], 3)
+        self.assertEqual(state["poll"], 3)  # Never polled AT-SPI again after the single delivered dismissal
+        self.assertEqual(state["cancel_clicked"], 1)
+        self.assertEqual(state["snapshot_reads"], 5)  # Waited 2 extra polls for delayed D-Bus readback
+        run_mock.assert_not_called()
+
+    def test_portal_cancel_response_attribution_requires_exact_request_path(self):
+        open_with_token = (
+            "method call time=1.0 sender=:1.4 -> destination=org.freedesktop.portal.Desktop serial=10 "
+            "path=/org/freedesktop/portal/desktop; interface=org.freedesktop.portal.FileChooser; member=OpenFile\n"
+            '   string "wayland:3f80a2c4e34f617538d3b8eca55576c0"\n'
+            '   string "Open project folder"\n'
+            "   array [\n"
+            '      dict entry(\n         string "handle_token"\n         variant             string "tok_ours"\n      )\n'
+            '      dict entry(\n         string "directory"\n         variant             boolean true\n      )\n'
+            '      dict entry(\n         string "modal"\n         variant             boolean true\n      )\n'
+            "   ]\n"
+        )
+        same_sender_wrong_path = (
+            "signal time=1.5 sender=:1.8 -> destination=:1.4 serial=22 "
+            "path=/org/freedesktop/portal/desktop/request/1_4/tok_other; "
+            "interface=org.freedesktop.portal.Request; member=Response\n"
+            "   uint32 1\n"
+        )
+        other_sender_response = (
+            "signal time=1.5 sender=:1.8 -> destination=:1.99 serial=23 "
+            "path=/org/freedesktop/portal/desktop/request/1_99/tok_ours; "
+            "interface=org.freedesktop.portal.Request; member=Response\n"
+            "   uint32 1\n"
+        )
+        matching_signal = (
+            "signal time=1.6 sender=:1.8 -> destination=:1.4 serial=24 "
+            "path=/org/freedesktop/portal/desktop/request/1_4/tok_ours; "
+            "interface=org.freedesktop.portal.Request; member=Response\n"
+            "   uint32 1\n"
+        )
+
+        calls = desktop_portal_files._parse_open_file_calls(open_with_token)
+        self.assertEqual(calls[0]["request_path"], "/org/freedesktop/portal/desktop/request/1_4/tok_ours")
+        # Same-sender wrong-path and other-sender responses are BOTH rejected
+        self.assertEqual(
+            desktop_portal_files._count_portal_cancel_responses(
+                same_sender_wrong_path + other_sender_response,
+                request_path=calls[0]["request_path"],
+            ),
+            0,
+        )
+        self.assertEqual(
+            desktop_portal_files._count_portal_cancel_responses(
+                same_sender_wrong_path + other_sender_response + matching_signal,
+                request_path=calls[0]["request_path"],
+            ),
+            1,
+        )
+        # Missing exact request_path NEVER counts any cancel response
+        self.assertEqual(
+            desktop_portal_files._count_portal_cancel_responses(matching_signal, request_path=""),
+            0,
+        )
+
+        # Method-return attribution proves exact request_path when handle_token is absent
+        open_with_method_return = (
+            _OPEN_FILE_LOG_NO_TOKEN
+            + "method return time=1.1 sender=:1.8 -> destination=:1.4 reply_serial=10\n"
+            + '   object path "/org/freedesktop/portal/desktop/request/1_4/from_reply"\n'
+        )
+        reply_calls = desktop_portal_files._parse_open_file_calls(open_with_method_return)
+        self.assertEqual(reply_calls[0]["request_path"], "/org/freedesktop/portal/desktop/request/1_4/from_reply")
+
+        # Missing exact request_path (neither handle_token nor method return) -> unverified on Step 1 and Step 2
+        no_token_calls = desktop_portal_files._parse_open_file_calls(_OPEN_FILE_LOG_NO_TOKEN)
+        self.assertEqual(no_token_calls[0]["request_path"], "")
+
+        unattributed_step1 = self._run_case(
+            "portal-cancel-denial-and-loss",
+            open_log_override=_OPEN_FILE_LOG_NO_TOKEN,
+        )
+        self.assertEqual(unattributed_step1["status"], "unverified")
+        self.assertEqual(unattributed_step1["observations"]["reason"], "portal-request-path-unattributed")
+
+        unattributed_step2 = self._run_case(
+            "portal-cancel-denial-and-loss",
+            second_open_log_override=_OPEN_FILE_LOG_NO_TOKEN,
+        )
+        self.assertEqual(unattributed_step2["status"], "unverified")
+        self.assertEqual(unattributed_step2["observations"]["reason"], "portal-request-path-unattributed")
+
+        # End-to-end negative control: same-sender wrong-path Response uint32 1 MUST fail closed
+        clock = {"t": 0.0}
+
+        def fast_mono():
+            clock["t"] += 5.0
+            return clock["t"]
+
+        mon_state = {"log": ""}
+
+        def on_open(n: int):
+            if n == 1:
+                mon_state["log"] += open_with_token
+
+        def on_dismiss(_env):
+            mon_state["log"] += same_sender_wrong_path + other_sender_response
+            return True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = _FakeApp()
+            with (
+                mock.patch.object(desktop_portal_files, "InstalledApp", return_value=app),
+                mock.patch.object(desktop_portal_files, "session_environment", return_value={"DISPLAY": ":99"}),
+                mock.patch.object(
+                    desktop_portal_files,
+                    "interactive_window",
+                    return_value={"visible": True, "defunct": False, "sensitive": True},
+                ),
+                mock.patch.object(desktop_portal_files, "_DbusPortalMonitor", side_effect=lambda _env: _FakeMonitor(mon_state)),
+                mock.patch.object(desktop_portal_files, "DesktopUI", side_effect=lambda a: _FakeUI(a, on_open_click=on_open)),
+                mock.patch.object(desktop_portal_files, "_dismiss_portal_dialog", side_effect=on_dismiss),
+                mock.patch.object(desktop_portal_files.shutil, "which", return_value="/usr/bin/dbus-monitor"),
+                mock.patch.object(
+                    desktop_portal_files.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(returncode=0, stdout=b"(true,)\n"),
+                ),
+                mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
+                mock.patch.object(desktop_portal_files.time, "monotonic", side_effect=fast_mono),
+            ):
+                out = desktop_portal_files.execute_portal_file_case(
+                    BINDING, "external-files", "portal-cancel-denial-and-loss", root
+                )
+            self.assertEqual(out["status"], "failed")
