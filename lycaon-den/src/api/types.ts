@@ -9709,6 +9709,8 @@ export interface components {
             paths?: string[];
             /** @description Commit only changes already staged in the checkout index. */
             staged_only?: boolean;
+            /** @description Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned). */
+            sign?: boolean;
             expected_head?: string;
             /** Format: uint64 */
             expected_revision?: number;

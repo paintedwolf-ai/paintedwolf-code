@@ -4023,7 +4023,9 @@ type GitCommitRequest struct {
 	// Paths to stage; all changes are staged when omitted unless staged_only is true.
 	Paths []string `json:"paths,omitempty"`
 	// Commit only changes already staged in the checkout index.
-	StagedOnly       bool   `json:"staged_only,omitempty"`
+	StagedOnly bool `json:"staged_only,omitempty"`
+	// Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned).
+	Sign             bool   `json:"sign,omitempty"`
 	ExpectedHead     string `json:"expected_head,omitempty"`
 	ExpectedRevision uint64 `json:"expected_revision,omitempty"`
 }

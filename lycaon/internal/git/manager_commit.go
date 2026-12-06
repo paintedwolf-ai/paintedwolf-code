@@ -14,12 +14,15 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-// GitCommitOpts selects the message, staged paths, and whether to replace HEAD.
+// GitCommitOpts selects the message, staged paths, signing, and whether to replace HEAD.
 type GitCommitOpts struct {
 	Message    string
 	Paths      []string
 	StagedOnly bool
 	Amend      bool
+	// Sign explicitly requests a cryptographic commit signature using the
+	// user's configured signing identity. Defaults to false (unsigned).
+	Sign bool
 	// IdentityName and IdentityEmail, when set, replace the resolved author
 	// and committer fields.
 	IdentityName, IdentityEmail string
@@ -143,6 +146,9 @@ func commitSelected(ctx context.Context, dir string, opts GitCommitOpts, paths [
 		return "", err
 	}
 	args := []string{"commit", "-m", opts.Message}
+	if opts.Sign {
+		args = append(args, "-S")
+	}
 	if opts.Amend {
 		args = append(args, "--amend")
 	}
@@ -168,6 +174,9 @@ func indexHasPath(index operationIndex, path string) bool {
 // A message-only amend keeps HEAD's tree rather than the live index.
 func commitArgs(opts GitCommitOpts) []string {
 	args := []string{"commit", "-m", opts.Message}
+	if opts.Sign {
+		args = append(args, "-S")
+	}
 	if opts.Amend {
 		args = append(args, "--amend", "--only")
 	}

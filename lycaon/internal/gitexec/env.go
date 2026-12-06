@@ -14,7 +14,7 @@ import (
 )
 
 // buildEnv returns final environment overrides.
-func (e execution) buildEnv(ctx context.Context, bin string, opts Opts) ([]string, error) {
+func (e execution) buildEnv(ctx context.Context, bin string, opts Opts, includeSigningAgent bool) ([]string, error) {
 	hooksDir, err := e.emptyHooksDir()
 	if err != nil {
 		return nil, err
@@ -49,7 +49,7 @@ func (e execution) buildEnv(ctx context.Context, bin string, opts Opts) ([]strin
 	if hostPurposeInAgentEntry(ctx) {
 		extras = append(extras, "GIT_LFS_SKIP_SMUDGE=1")
 	}
-	if opts.Profile == ProfileNetwork && !agentLaunched(ctx) {
+	if (opts.Profile == ProfileNetwork || includeSigningAgent) && !agentLaunched(ctx) {
 		if socket := e.agentSocket(ctx); socket != "" {
 			extras = append(extras, "SSH_AUTH_SOCK="+socket)
 		}
