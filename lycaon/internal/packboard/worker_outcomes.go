@@ -89,12 +89,8 @@ func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *workercompleti
 			if seg := workercompletion.FormatChangedPathSummaryInline(*summary); seg != "" {
 				parts = append(parts, seg)
 			}
-		} else if len(w.ChangedPaths) > 0 {
-			fallback := workercompletion.SummarizeChangedEntries(workercompletion.ChangedEntriesFromPaths(w.ChangedPaths), nil)
-			if w.ChangedOmitted > 0 {
-				fallback.Files += w.ChangedOmitted
-				fallback.Omitted += w.ChangedOmitted
-			}
+		} else if len(w.ChangedPaths) > 0 || w.ChangedOmitted > 0 {
+			fallback := workercompletion.SummarizePartialChangedPaths(w.ChangedPaths, w.ChangedOmitted)
 			if seg := workercompletion.FormatChangedPathSummaryInline(fallback); seg != "" {
 				parts = append(parts, seg)
 			}

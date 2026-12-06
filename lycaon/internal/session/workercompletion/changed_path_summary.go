@@ -3,11 +3,11 @@ package workercompletion
 import (
 	"encoding/json"
 	"fmt"
-	"path"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 // ChangedEntryKind classifies a changed path from its manifest entry, never
@@ -88,8 +88,23 @@ func ChangedEntriesFromPaths(paths []string) []ChangedEntry {
 // SummarizeChangedEntries computes the bounded summary of changed manifest entries.
 // It is a pure function of entries (path, kind, deletion) and the job's suggested paths.
 func SummarizeChangedEntries(entries []ChangedEntry, suggested []string) ChangedPathSummary {
+	return summarizeEntries(entries, suggested, 0)
+}
+
+// SummarizePartialChangedPaths summarizes a truncated path list alongside the
+// count of paths omitted before summarization. It preserves the known total,
+// accounts for unknown omitted files under GroupsOmitted/GroupsOmittedFiles so
+// I3 holds strictly, and fits groups and sample within MaxChangedPathSummaryBytes.
+func SummarizePartialChangedPaths(shown []string, omitted int) ChangedPathSummary {
+	if omitted < 0 {
+		omitted = 0
+	}
+	return summarizeEntries(ChangedEntriesFromPaths(shown), nil, omitted)
+}
+
+func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmittedFiles int) ChangedPathSummary {
 	cleaned := cleanChangedEntries(entries)
-	if len(cleaned) == 0 {
+	if len(cleaned) == 0 && unknownOmittedFiles == 0 {
 		return ChangedPathSummary{}
 	}
 
@@ -120,11 +135,10 @@ func SummarizeChangedEntries(entries []ChangedEntry, suggested []string) Changed
 		}
 		kept = append(kept, e)
 	}
-	if len(kept) == 0 {
+	if len(kept) == 0 && unknownOmittedFiles == 0 {
 		return ChangedPathSummary{}
 	}
 
-	normSuggested := normalizeSuggestedPatterns(suggested)
 	inScopeFlags := make([]bool, len(kept))
 
 	type groupAcc struct {
@@ -136,12 +150,12 @@ func SummarizeChangedEntries(entries []ChangedEntry, suggested []string) Changed
 	groupBySeg := make(map[string]*groupAcc)
 	var groupList []*groupAcc
 
-	files := 0
+	files := unknownOmittedFiles
 	deleted := 0
 	directories := 0
 
 	for idx, e := range kept {
-		inScope := matchesSuggestedPatterns(e.Path, normSuggested)
+		inScope := matchesSuggested(e.Path, suggested)
 		inScopeFlags[idx] = inScope
 		if e.Kind == ChangedEntryKindDirectory {
 			directories++
@@ -172,12 +186,16 @@ func SummarizeChangedEntries(entries []ChangedEntry, suggested []string) Changed
 		return groupList[i].firstIdx < groupList[j].firstIdx
 	})
 
+	unknownGroups := 0
+	if unknownOmittedFiles > 0 {
+		unknownGroups = 1
+	}
 	totalKept := files + directories
 	summary := ChangedPathSummary{
 		Files:              files,
 		Deleted:            deleted,
 		Directories:        directories,
-		GroupsOmitted:      len(groupList),
+		GroupsOmitted:      len(groupList) + unknownGroups,
 		GroupsOmittedFiles: files,
 		Omitted:            totalKept,
 	}
@@ -200,7 +218,7 @@ func SummarizeChangedEntries(entries []ChangedEntry, suggested []string) Changed
 		}
 		cand := summary
 		cand.Groups = candGroups
-		cand.GroupsOmitted = len(groupList) - len(candGroups)
+		cand.GroupsOmitted = (len(groupList) - len(candGroups)) + unknownGroups
 		cand.GroupsOmittedFiles -= g.Files
 		raw, err := json.Marshal(cand)
 		if err != nil || len(raw) > MaxChangedPathSummaryBytes {
@@ -296,65 +314,13 @@ func firstPathSegment(p string) string {
 	return "."
 }
 
-func normalizeSuggestedPatterns(suggested []string) []string {
-	if len(suggested) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(suggested))
-	for _, s := range suggested {
-		p := cleanChangedPath(s)
-		if p == "" {
-			continue
-		}
-		out = append(out, p)
-	}
-	return out
-}
-
-func matchesSuggestedPatterns(p string, patterns []string) bool {
-	if len(patterns) == 0 {
-		return false
-	}
-	for _, pat := range patterns {
-		if p == pat || strings.HasPrefix(p, pat+"/") {
-			return true
-		}
-		if strings.ContainsAny(pat, "*?[") && matchGlobPath(pat, p) {
+func matchesSuggested(p string, suggested []string) bool {
+	for _, pat := range suggested {
+		if pathglob.Covers(pat, p) {
 			return true
 		}
 	}
 	return false
-}
-
-func matchGlobPath(pattern, target string) bool {
-	return matchGlobSegments(strings.Split(pattern, "/"), strings.Split(target, "/"))
-}
-
-func matchGlobSegments(pat, seg []string) bool {
-	for len(pat) > 0 {
-		if pat[0] == "**" {
-			pat = pat[1:]
-			if len(pat) == 0 {
-				return true
-			}
-			for i := 0; i <= len(seg); i++ {
-				if matchGlobSegments(pat, seg[i:]) {
-					return true
-				}
-			}
-			return false
-		}
-		if len(seg) == 0 {
-			return false
-		}
-		matched, err := path.Match(pat[0], seg[0])
-		if err != nil || !matched {
-			return false
-		}
-		pat = pat[1:]
-		seg = seg[1:]
-	}
-	return len(seg) == 0
 }
 
 // BuildWorkerCompletionProofWithEntries compiles host proof from child history

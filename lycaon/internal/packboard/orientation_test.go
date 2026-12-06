@@ -387,7 +387,7 @@ func TestNamedWorkerOrientationAndPulseFingerprint(t *testing.T) {
 	}
 	lines := packboard.BuildOrientationLines(snap, packboard.OrientOpts{Now: now, IncludeDetail: true})
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"Worker: asker · implementer · asking:pending_decision · retained · ask: Which schema?", "Worker: fixer · implementer · delivered · refreshed · res-1:open · changed: 2 files [pkg:1] pkg/a.go (+1) · fix parser"} {
+	for _, want := range []string{"Worker: asker · implementer · asking:pending_decision · retained · ask: Which schema?", "Worker: fixer · implementer · delivered · refreshed · res-1:open · changed: 2 files [pkg:1, +1 groups] pkg/a.go (+1) · fix parser"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("orientation missing %q in:\n%s", want, joined)
 		}
