@@ -222,6 +222,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                 mock.patch.object(dps, "_set_x11_selection", side_effect=fake_set),
                 mock.patch.object(dps, "_read_x11_selection", side_effect=fake_read),
                 mock.patch.object(dps, "_middle_click_point", side_effect=fake_middle_click),
+                mock.patch.object(dps, "_x11_window_local_client_pid", return_value=app.process.pid),
                 mock.patch.object(dps.subprocess, "run", side_effect=fake_subproc_run),
                 mock.patch.object(dps.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
                 mock.patch.object(dps.time, "sleep", return_value=None),
@@ -313,6 +314,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
 
         with (
             mock.patch.object(dps, "_descendant_pids", return_value=[100, 200]),
+            mock.patch.object(dps, "_x11_window_local_client_pid", return_value=100),
             mock.patch.object(dps.subprocess, "run", side_effect=fake_run),
         ):
             wid = dps._middle_click_point(300, 520, {"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[100])
@@ -435,6 +437,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
             mock.patch.object(dps, "_set_x11_selection", side_effect=fake_set),
             mock.patch.object(dps, "_read_x11_selection", side_effect=fake_read),
             mock.patch.object(dps, "_middle_click_point", side_effect=fake_middle_click),
+            mock.patch.object(dps, "_x11_window_local_client_pid", return_value=4242),
             mock.patch.object(dps.subprocess, "run", side_effect=fake_subproc_run),
             mock.patch.object(dps.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
             mock.patch.object(dps.time, "sleep", return_value=None),
@@ -594,6 +597,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                     mock.patch.object(dps, "_dismiss_onboarding_if_present", return_value=[]),
                     mock.patch.object(dps, "_find_installed_composer", return_value=({"pid": 4242, "window_id": "0x42"}, composer)),
                     mock.patch.object(dps, "_set_x11_selection"),
+                    mock.patch.object(dps, "_x11_window_local_client_pid", return_value=4242),
                     mock.patch.object(dps.subprocess, "run", side_effect=fake_subproc_run),
                 ):
                     res = dps.execute_primary_selection(BINDING, Path(tmp))
@@ -788,6 +792,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
             mock.patch.object(dps, "_set_x11_selection", side_effect=fake_set),
             mock.patch.object(dps, "_read_x11_selection", side_effect=fake_read),
             mock.patch.object(dps, "_middle_click_point", side_effect=fake_middle_click),
+            mock.patch.object(dps, "_x11_window_local_client_pid", return_value=4242),
             mock.patch.object(dps.subprocess, "run", side_effect=fake_subproc_run),
             mock.patch.object(dps.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
             mock.patch.object(dps.time, "sleep", return_value=None),
@@ -809,6 +814,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
 
         with (
             mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps, "_x11_window_local_client_pid", return_value=4242),
             mock.patch.object(dps.subprocess, "run", side_effect=fake_sibling),
         ):
             wid = dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
@@ -819,17 +825,19 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout=b"0x100\n", stderr=b"")
             if cmd[1] == "getactivewindow":
                 return SimpleNamespace(returncode=0, stdout=b"0x300\n", stderr=b"")
-            if cmd[1] == "getwindowpid":
-                return SimpleNamespace(returncode=0, stdout=b"4242\n", stderr=b"")
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         with (
             mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps, "_x11_window_local_client_pid", return_value=4242),
             mock.patch.object(dps.subprocess, "run", side_effect=fake_owned_pid),
         ):
             wid = dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
         self.assertEqual(int(wid, 0), 0x300)
 
+        # PID-namespace positive: search --pid is empty, --class dev.paintedwolf.code discovers
+        # 0x400, getwindowpid returns inner PID 2, and authoritative XRes host PID confirms 4242
+        # (without xprop or getwindowclassname).
         def fake_pidns(cmd, **_kwargs):
             if cmd[1] == "search" and "--pid" in cmd:
                 return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
@@ -848,6 +856,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
         with (
             mock.patch.object(dps.shutil, "which", return_value=None),
             mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps, "_x11_window_local_client_pid", return_value=4242),
             mock.patch.object(dps.subprocess, "run", side_effect=fake_pidns),
         ):
             wid = dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
@@ -858,29 +867,83 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout=b"0x100\n", stderr=b"")
             if cmd[1] == "getactivewindow":
                 return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
-            if cmd[1] == "getwindowpid":
-                return SimpleNamespace(returncode=0, stdout=b"9999\n", stderr=b"")
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         with (
             mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(
+                dps,
+                "_x11_window_local_client_pid",
+                side_effect=lambda _env, wid: 4242 if int(wid, 0) == 0x100 else 9999,
+            ),
             mock.patch.object(dps.subprocess, "run", side_effect=fake_foreign_pid),
         ):
             with self.assertRaises(CaseUnavailable) as ctx:
                 dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
         self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
 
+        # Same-label foreign target & spoofed _NET_WM_PID negative controls:
+        # foreign XRes host PID (9999) or unavailable XRes (None) MUST refuse without activating.
+        for xres_pid, expected_err in (
+            (9999, "installed-app-x11-window-not-active"),
+            (None, "installed-app-x11-xres-unavailable"),
+        ):
+            seen_cmds: list[list[str]] = []
+
+            def fake_same_label_foreign(cmd, **_kwargs):
+                seen_cmds.append(cmd)
+                if cmd[1] == "search" and "--pid" in cmd:
+                    return SimpleNamespace(returncode=0, stdout=b"0x400\n", stderr=b"")
+                if cmd[1] == "getwindowpid":
+                    return SimpleNamespace(returncode=0, stdout=b"4242\n", stderr=b"")
+                return SimpleNamespace(returncode=0, stdout=b"0x400\n", stderr=b"")
+
+            with (
+                mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+                mock.patch.object(dps, "_x11_window_local_client_pid", return_value=xres_pid),
+                mock.patch.object(dps.subprocess, "run", side_effect=fake_same_label_foreign),
+            ):
+                with self.assertRaises(CaseUnavailable) as neg_ctx:
+                    dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
+            self.assertEqual(str(neg_ctx.exception), expected_err)
+            self.assertEqual([c for c in seen_cmds if c[1] in ("windowactivate", "windowfocus")], [])
+
+        # Foreign --pid hit masking valid namespaced window: BOTH windows present at once.
+        both_cmds: list[list[str]] = []
+
+        def fake_both_present(cmd, **_kwargs):
+            both_cmds.append(cmd)
+            if cmd[1] == "search" and "--pid" in cmd:
+                return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
+            if cmd[1:5] == ["search", "--onlyvisible", "--class", "dev.paintedwolf.code"]:
+                return SimpleNamespace(returncode=0, stdout=b"0x999\n0x400\n", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x400\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(
+                dps,
+                "_x11_window_local_client_pid",
+                side_effect=lambda _env, wid: 4242 if int(wid, 0) == 0x400 else 9999,
+            ),
+            mock.patch.object(dps.subprocess, "run", side_effect=fake_both_present),
+        ):
+            wid_both = dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
+        self.assertEqual(int(wid_both, 0), 0x400)
+        self.assertNotIn(["/usr/bin/xdotool", "windowactivate", "--sync", "0x999"], both_cmds)
+
     def test_primary_selection_wrong_sibling_foreign_ewmh_and_wayland_display_scoping_fail_closed(self):
         # 1) Pinned window_id="0x100" must reject a sibling window 0x200 of the same PID.
         def fake_pinned_sibling(cmd, **_kwargs):
             if cmd[1] == "getactivewindow":
                 return SimpleNamespace(returncode=0, stdout=b"0x200\n", stderr=b"")
-            if cmd[1] == "getwindowpid":
-                return SimpleNamespace(returncode=0, stdout=b"4242\n", stderr=b"")
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         with (
             mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps, "_x11_window_local_client_pid", return_value=4242),
             mock.patch.object(dps.subprocess, "run", side_effect=fake_pinned_sibling),
         ):
             with self.assertRaises(CaseUnavailable) as ctx:
@@ -901,6 +964,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
 
         with (
             mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps, "_x11_window_local_client_pid", return_value=4242),
             mock.patch.object(dps.subprocess, "run", side_effect=fake_foreign_ewmh),
         ):
             with self.assertRaises(CaseUnavailable) as ctx:
@@ -932,6 +996,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
         fake_ui = SimpleNamespace(api=SimpleNamespace(DESKTOP_COORDS=0))
         with (
             mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps, "_x11_window_local_client_pid", return_value=4242),
             mock.patch.object(dps.subprocess, "run", side_effect=fake_wrong_sibling_geo),
         ):
             with self.assertRaises(CaseUnavailable) as ctx:
