@@ -6,9 +6,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 type sourceWatchJob struct {
@@ -83,7 +85,50 @@ func (s *Watch) ensureWorkspaceWatch(ctx context.Context, p *project.Project) bo
 		s.RevalidateEditorDocuments(ctx, p, sourcefeed.ExternalBatch{Resync: true})
 	}
 	s.seedSourceWatch(ctx, p)
+	s.publishWatchCoverageChanges(ctx, p)
 	return bound
+}
+
+func watchCoverageKey(projectID, rootPath string) string {
+	return projectID + "\x00" + filepath.Clean(rootPath)
+}
+
+func watchCoverageDegraded(c wire.SourceWatchCoverage) bool {
+	return c.State != wire.SourceWatchLive || c.WatchLimitReached || c.UnwatchedDirectories > 0
+}
+
+// publishWatchCoverageChanges emits a project-scoped resync signal whenever
+// any attached root's observable watch coverage transitions (including root
+// enrollment failure, background seeding ENOSPC, or recovery to live), while
+// suppressing duplicate notifications for unchanged coverage.
+func (s *Watch) publishWatchCoverageChanges(ctx context.Context, p *project.Project) bool {
+	if p == nil || len(p.Roots) == 0 || ctx.Err() != nil {
+		return false
+	}
+	coverageOf := s.CoverageForRoot
+	if coverageOf == nil {
+		coverageOf = repochange.Coverage
+	}
+	changed := false
+	s.sourceWatchMu.Lock()
+	if s.lastWatchCoverage == nil {
+		s.lastWatchCoverage = make(map[string]wire.SourceWatchCoverage)
+	}
+	for _, r := range p.Roots {
+		key := watchCoverageKey(p.ID, r.Path)
+		current := SourceWatchCoverageDTO(coverageOf(r.Path))
+		prev, seen := s.lastWatchCoverage[key]
+		if (!seen && watchCoverageDegraded(current)) || (seen && current != prev) {
+			changed = true
+		}
+		s.lastWatchCoverage[key] = current
+	}
+	s.sourceWatchMu.Unlock()
+	if !changed {
+		return false
+	}
+	_ = sourcefeed.PublishWorkspaceResync(ctx, p.ID, p.WorkspaceID())
+	return true
 }
 
 // Platforms with per-directory watches need the catalog to complete coverage.

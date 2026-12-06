@@ -170,6 +170,13 @@ func emitProjectSignal(ctx context.Context, projectID, workspaceID string, resyn
 	return nil
 }
 
+// PublishWorkspaceResync publishes a project-scoped source_changed resync
+// signal so active workspace consumers refresh watch coverage even when a
+// root watcher could not be bound or background seeding hit watch limits.
+func PublishWorkspaceResync(ctx context.Context, projectID, workspaceID string) error {
+	return emitProjectSignal(ctx, projectID, workspaceID, true, false)
+}
+
 func projectSignal(projectID, workspaceID string, resync, gitChanged bool) (api.SourceChangesEvent, error) {
 	projectID, workspaceID = strings.TrimSpace(projectID), strings.TrimSpace(workspaceID)
 	if projectID == "" || workspaceID == "" {
