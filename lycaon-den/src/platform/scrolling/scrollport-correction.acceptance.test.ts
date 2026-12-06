@@ -297,4 +297,106 @@ describe("ScrollportMotion single measure-phase layout correction", () => {
     frames.flush(2, 64);
     unbindScrollportMotion(fixture.host);
   });
+
+  it("adopts a native clamp during an unpinned keyboard close without holding range past the tail", () => {
+    const frames = stubAnimationFrames();
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 1600,
+      initialScrollTop: 1000,
+    });
+    document.body.append(fixture.host);
+    fixture.motion.tail.setTailPin(() => false);
+
+    const shell = document.createElement("details");
+    const press = document.createElement("summary");
+    shell.appendChild(press);
+    fixture.viewport.querySelector("section")!.prepend(shell);
+
+    const writes: number[] = [];
+    fixture.motion.subscribeCommits((_source, pos) => {
+      writes.push(pos.top);
+    });
+
+    // Keyboard toggle (detail === 0) starts a declared close with no pointer press anchor.
+    press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
+    const closeChange = fixture.motion.declareHeightChange(shell, "close");
+
+    fixture.setNaturalScrollHeight(1400);
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+
+    expect(fixture.viewport.scrollTop).toBe(800);
+    expect(extentHoldPx(fixture.viewport)).toBe(0);
+    expect(writes).toEqual([]);
+
+    closeChange.end();
+    frames.flush(2, 32);
+    expect(fixture.viewport.scrollTop).toBe(800);
+    expect(extentHoldPx(fixture.viewport)).toBe(0);
+    expect(writes).toEqual([]);
+    unbindScrollportMotion(fixture.host);
+  });
+
+  it("adopts a native clamp after releaseTailRange without holding range past the tail", () => {
+    const frames = stubAnimationFrames();
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 1600,
+      initialScrollTop: 1000,
+    });
+    document.body.append(fixture.host);
+    fixture.motion.tail.setTailPin(() => false);
+
+    const writes: number[] = [];
+    fixture.motion.subscribeCommits((_source, pos) => {
+      writes.push(pos.top);
+    });
+
+    fixture.motion.tail.releaseTailRange();
+    fixture.setNaturalScrollHeight(1400);
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+
+    expect(fixture.viewport.scrollTop).toBe(800);
+    expect(extentHoldPx(fixture.viewport)).toBe(0);
+    expect(writes).toEqual([]);
+    unbindScrollportMotion(fixture.host);
+  });
+
+  it("preserves the direct-input lease floor when a wheel event arrives after a contraction clamp before layout notifies", () => {
+    const frames = stubAnimationFrames();
+    const fixture = createScrollportFixture({
+      clientHeight: 558,
+      initialScrollHeight: 2573,
+      initialScrollTop: 1998,
+    });
+    document.body.append(fixture.host);
+    fixture.motion.tail.setTailPin(() => false);
+
+    const commits: Array<{ source: string; top: number }> = [];
+    fixture.motion.subscribeCommits((source, pos) => {
+      commits.push({ source, top: pos.top });
+    });
+
+    // Wheel stream active at 1998 (height 2573, tail 2015).
+    fixture.motion.input.noteNativeInput("wheel");
+    expect(fixture.viewport.scrollTop).toBe(1998);
+
+    // Content contracts 2573 -> 2325, clamping scrollTop 1998 -> 1767, and another wheel event
+    // arrives before ResizeObserver notifies layout.
+    fixture.setNaturalScrollHeight(2325, { notify: false });
+    expect(fixture.viewport.scrollTop).toBe(1767);
+    fixture.motion.input.noteNativeInput("wheel");
+    fixture.viewport.dispatchEvent(new Event("scroll"));
+
+    // Layout observation publishes the retained spacer and the measure phase restores 1998.
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+
+    expect(extentHoldPx(fixture.viewport)).toBe(231);
+    expect(fixture.viewport.scrollTop).toBe(1998);
+    expect(commits).toEqual([{ source: "layout_compensation", top: 1998 }]);
+    unbindScrollportMotion(fixture.host);
+  });
 });

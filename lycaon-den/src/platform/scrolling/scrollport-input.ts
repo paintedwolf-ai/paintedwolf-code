@@ -13,10 +13,10 @@ type InputPorts = {
   measureGeometry<T>(run: () => T): T;
   nativeMaxOffsetY(): number;
   reconcilePinnedTail(): void;
-  onNativeStreamSettled(): void;
   scheduleTailBoundReconcile(attempts: number): void;
   handOffHeldRange(offset: number, caller: string): void;
-  resetApplicationClaim(): void;
+  directInputFloor(): number;
+  resetApplicationClaim(floorOffset: number): void;
   acquireExtentLease(
     owner: ExtentLeaseOwner,
     floorOffset: number,
@@ -77,7 +77,6 @@ export class ScrollportInput {
     this.ports.invalidateGeometry();
     this.ports.measureGeometry(() => {
       this.ports.reconcilePinnedTail();
-      this.ports.onNativeStreamSettled();
       const offset = this.viewport.scrollTop;
       if (offset < 1 || offset < this.ports.nativeMaxOffsetY() - SCROLL_EPSILON_PX) return;
       this.reseatScrollingThread("range_end_reseat");
@@ -171,7 +170,7 @@ export class ScrollportInput {
       if (this.isDirectInputActive()) { this.scheduleInputSettled(); return; }
       const hadHold = this.directInputLease !== undefined && this.ports.extentHeld() > 0;
       if (hadHold) {
-        this.ports.handOffHeldRange(this.viewport.scrollTop, "direct_input:settled");
+        this.ports.handOffHeldRange(this.ports.directInputFloor(), "direct_input:settled");
       }
       this.releaseDirectInputLease("direct_input:settled");
       if (hadHold) this.ports.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
@@ -261,9 +260,10 @@ export class ScrollportInput {
   private noteDirectInputActivity(now = performance.now()): void {
     // Acquire or lower the direct_input lease before releasing prior application claims
     // so any held range transfers without dropping to zero.
-    this.syncDirectInputLease(this.viewport.scrollTop, "direct_input:active");
+    const floor = this.ports.directInputFloor();
+    this.syncDirectInputLease(floor, "direct_input:active");
     // Direct input resets the anchor and its fractional compensation.
-    this.ports.resetApplicationClaim();
+    this.ports.resetApplicationClaim(floor);
     this.directInputActiveUntil = Math.max(
       this.directInputActiveUntil,
       now + DIRECT_INPUT_SETTLE_MS,

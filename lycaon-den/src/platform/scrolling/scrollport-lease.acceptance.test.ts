@@ -139,11 +139,10 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
           // I3: while direct_input lease is live at 1400, reachable range never drops below 1400.
           expect(fixture.viewport.scrollHeight - 600).toBeGreaterThanOrEqual(1400);
         }
-        // Return to settled natural height while lease is still active (after 150ms native stream quiet).
+        // Return to settled natural height while lease is still active.
         fixture.setNaturalScrollHeight(1700);
         fixture.motion.notifyLayoutMutated();
-        vi.advanceTimersByTime(160);
-        frames.flush(4, 260);
+        frames.flush(4, 100);
         const heldOffset = fixture.viewport.scrollTop;
         expect(extentHoldPx(fixture.viewport)).toBe(300);
 
@@ -487,9 +486,6 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       }
       fixture.setNaturalScrollHeight(1700);
       fixture.motion.notifyLayoutMutated();
-      if (kind === "direct_input") {
-        vi.advanceTimersByTime(160);
-      }
       frames.flush(1, performance.now());
       expect(fixture.viewport.scrollTop).toBe(1400);
       expect(extentHoldPx(fixture.viewport)).toBe(300);
