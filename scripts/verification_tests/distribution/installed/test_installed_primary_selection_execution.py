@@ -1146,14 +1146,57 @@ class PrimarySelectionDriverTests(unittest.TestCase):
         )
 
     def test_activate_x11_window_fails_closed_when_foreign_window_remains_active_after_windowfocus(self):
+        calls: list[list[str]] = []
+
         def fake_run(cmd, **kwargs):
+            calls.append(cmd)
             if cmd[1] in ("windowactivate", "windowfocus"):
                 return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
             if cmd[1] == "getactivewindow":
                 return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
+            if cmd[1] == "getwindowfocus":
+                # Even if windowfocus moved X11 input focus to the owned window while
+                # EWMH _NET_ACTIVE_WINDOW stayed on a stale foreign window, we must fail closed.
+                return SimpleNamespace(returncode=0, stdout=b"0x555\n", stderr=b"")
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-        with mock.patch.object(dps.subprocess, "run", side_effect=fake_run):
+        with (
+            mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(
+                dps,
+                "_x11_window_local_client_pid",
+                side_effect=lambda _env, wid: 4242 if int(wid, 0) == 0x555 else 9999,
+            ),
+            mock.patch.object(dps.subprocess, "run", side_effect=fake_run),
+        ):
             with self.assertRaises(CaseUnavailable) as ctx:
-                dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x555")
+                dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x555", pids=[4242])
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+        self.assertEqual(
+            calls,
+            [
+                ["/usr/bin/xdotool", "windowactivate", "--sync", "0x555"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+                ["/usr/bin/xdotool", "windowfocus", "--sync", "0x555"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+            ],
+        )
+
+    def test_activate_x11_window_fallback_windowfocus_nonzero_after_zero_activate_fails_closed(self):
+        def fake_run(cmd, **kwargs):
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "windowfocus":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"focus denied")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps, "_x11_window_local_client_pid", return_value=4242),
+            mock.patch.object(dps.subprocess, "run", side_effect=fake_run),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x555", pids=[4242])
         self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
