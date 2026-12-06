@@ -109,7 +109,7 @@ func (c sessionProviderChain) Acquire(ctx context.Context) (Lease, error) {
 			if err == nil {
 				return held, nil
 			}
-			return nil, fmt.Errorf("%v; %s: %w", primaryErr, c.fallback.Name(), err)
+			return nil, fmt.Errorf("%w; %s: %w", primaryErr, c.fallback.Name(), err)
 		}
 	}
 	return nil, primaryErr
