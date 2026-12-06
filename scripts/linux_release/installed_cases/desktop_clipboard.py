@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from .app import InstalledApp, session_environment
+from .desktop_clipboard_image import verify_image_clipboard_paste
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .records import CaseFailed, CaseUnavailable, retain
 from .x11 import ownership as _x11_ownership
@@ -781,14 +782,28 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     )
                 observations["sub_assertions"]["text_clipboard_paste"] = "passed"
 
-        # Text clipboard paste into the real installed app passed, but image-clipboard
-        # paste observation into the running app is not yet wired without a private API
-        # or attachment AT-SPI witness. Per Decision 080/083, never credit a partial pass.
-        observations["reason"] = "image-clipboard-paste-unverified-after-text-paste-passed"
-        observations["sub_assertions"]["image_clipboard_paste"] = (
-            "unverified: installed-app-image-clipboard-attachment-observation-not-yet-wired"
-        )
-        status = "unverified"
+                try:
+                    observations["image_clipboard"] = verify_image_clipboard_paste(
+                        ui,
+                        env,
+                        xclip_bin,
+                        lambda: _send_paste_keystroke(
+                            env,
+                            xdotool_bin,
+                            window_id=target_wid,
+                            pids=candidate_pids,
+                            focus_callback=lambda: _focus_composer(composer),
+                            click_point=click_point,
+                            geometry_callback=lambda: _composer_center(ui, composer),
+                            focus_state_callback=lambda: _composer_has_atspi_focus(ui, composer),
+                        ),
+                    )
+                except CaseFailed:
+                    observations["sub_assertions"]["image_clipboard_paste"] = "failed"
+                    raise
+                observations["sub_assertions"]["image_clipboard_paste"] = "passed"
+
+        status = "passed"
     except CaseUnavailable as error:
         observations["error_type"], observations["reason"] = type(error).__name__, str(error)
         observations["failure_observations"] = getattr(error, "observations", {})
