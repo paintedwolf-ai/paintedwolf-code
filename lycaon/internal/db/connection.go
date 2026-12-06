@@ -93,6 +93,7 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 	}
 
 	if !created {
+		_ = tightenStoreFileModes(dbPath, false)
 		if err := upgradeExisting(ctx, dbPath, hooks, false); err != nil {
 			return nil, ClassifyStoreFailure(err)
 		}
@@ -141,12 +142,12 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 	}
 
 	if created {
-		if err := os.Chmod(dbPath, defaultDBFileMode); err != nil { // #nosec G703 -- local SQLite store path
+		if err := tightenStoreFileModes(dbPath, true); err != nil {
 			_ = writer.Close()
-			return nil, fmt.Errorf("chmod database: %w", err)
+			return nil, ClassifyStoreFailure(err)
 		}
 	} else {
-		_ = os.Chmod(dbPath, defaultDBFileMode) // #nosec G703 -- local SQLite store path
+		_ = tightenStoreFileModes(dbPath, false)
 	}
 
 	reader, err := OpenReadOnly(ctx, dbPath)
@@ -227,8 +228,43 @@ func ClassifyStoreFailure(err error) error {
 	return err
 }
 
+// preparePrivateStoreFiles ensures the database file exists with private 0600
+// permissions before SQLite opens it or enables WAL mode, so SQLite derives
+// private permissions for its -wal and -shm sidecars even under a permissive
+// ambient umask (such as 0022). Any pre-existing sidecars are tightened too.
+func preparePrivateStoreFiles(dbPath string) error {
+	f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, defaultDBFileMode) // #nosec G304,G703 -- local SQLite store path
+	if err != nil {
+		return fmt.Errorf("prepare database file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close prepared database file: %w", err)
+	}
+	return tightenStoreFileModes(dbPath, true)
+}
+
+func tightenStoreFileModes(dbPath string, strict bool) error {
+	if err := os.Chmod(dbPath, defaultDBFileMode); err != nil { // #nosec G703 -- local SQLite store path
+		if strict {
+			return fmt.Errorf("chmod database: %w", err)
+		}
+	}
+	for _, suffix := range storeSidecarSuffixes {
+		sidecar := dbPath + suffix
+		if err := os.Chmod(sidecar, defaultDBFileMode); err != nil && !os.IsNotExist(err) { // #nosec G703 -- local SQLite sidecar path
+			if strict {
+				return fmt.Errorf("chmod database sidecar %s: %w", suffix, err)
+			}
+		}
+	}
+	return nil
+}
+
 // Immediate transactions acquire the write lock before reads.
 func openWriter(ctx context.Context, dbPath string, opts StoreOptions) (*sql.DB, error) {
+	if err := preparePrivateStoreFiles(dbPath); err != nil {
+		return nil, err
+	}
 	query := writerDSNQuery
 	if opts.FastTestSync {
 		query = "_txlock=immediate&_pragma=secure_delete(on)&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=synchronous(normal)&_pragma=temp_store(memory)&_pragma=cache_size(-2000)"
