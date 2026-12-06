@@ -45,7 +45,7 @@ func (hostConfigResolver) SSHCommand(ctx context.Context) string {
 
 func (hostConfigResolver) SigningConfig(ctx context.Context) HostSigningConfig {
 	out, ok := hostConfigQuery(ctx, "signing-config", func(cfgPath string) []string {
-		return hostConfigQueryArgv(cfgPath, "--includes", "--get-regexp", "--null",
+		return hostConfigQueryArgv(cfgPath, "--no-includes", "--get-regexp", "--null",
 			`^(user\.signingkey|gpg\.format|gpg\.program|gpg\.openpgp\.program|gpg\.ssh\.program|gpg\.x509\.program|gpg\.ssh\.defaultkeycommand)$`)
 	})
 	if !ok {

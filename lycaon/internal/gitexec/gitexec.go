@@ -43,7 +43,11 @@ type Opts struct {
 	RemoteURL   string
 	Timeout     time.Duration // defaults to exec.DefaultGitTimeout
 	MaxOutput   int64         // defaults to exec.DefaultMaxOutputBytes
-	ExtraConfig []string      // key=value overrides
+	ExtraConfig []string // key=value overrides
+	// HostSign explicitly authorizes a host-launched commit or tag to use the
+	// user's trusted global signing configuration. Signing authority is never
+	// inferred from raw argv tokens (such as a commit message "-S").
+	HostSign bool
 	// IndexFile selects a host-owned scratch index for preparing a reviewed change.
 	IndexFile string
 	// Input carries a host-built Git plumbing protocol, never shell text. It
@@ -79,20 +83,23 @@ func (e execution) resolveSSHCommand(ctx context.Context) string {
 }
 
 // hostSigningEntries returns user-owned global signing -c overrides when a
-// host launch explicitly requests signing. Agent launches stay confined and
+// host launch carries the explicit typed HostSign option. Signing authority is
+// never inferred from raw argv tokens, and agent launches stay confined and
 // never inherit host signing configuration.
-func (e execution) hostSigningEntries(ctx context.Context, args []string, opts Opts) []string {
-	if agentLaunched(ctx) {
-		return nil
-	}
-	if _, ok := signingRequested(args, opts.ExtraConfig); !ok {
-		return nil
+func (e execution) hostSigningEntries(ctx context.Context, opts Opts) ([]string, error) {
+	if !opts.HostSign || agentLaunched(ctx) {
+		return nil, nil
 	}
 	var cfg HostSigningConfig
 	if e.hostConfig != nil {
 		cfg = e.hostConfig.SigningConfig(ctx)
 	}
-	return hostSigningConfigEntries(cfg)
+	if !hasTrustedSigningIdentity(cfg, opts.ExtraConfig) {
+		return nil, &SigningUnsupportedError{
+			Detail: "signed commits requested; no trusted user.signingkey configured in global git config",
+		}
+	}
+	return hostSigningConfigEntries(cfg), nil
 }
 
 // SigningUnsupportedError reports unavailable commit or tag signing.
@@ -139,7 +146,10 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 	if err := e.auditRepoConfig(ctx, cwd); err != nil {
 		return nil, -1, err
 	}
-	hostSigning := e.hostSigningEntries(ctx, args, opts)
+	hostSigning, err := e.hostSigningEntries(ctx, opts)
+	if err != nil {
+		return nil, -1, err
+	}
 	argv, network, err := e.buildArgvWithSigning(ctx, cwd, opts, args, hostSigning)
 	if err != nil {
 		return nil, -1, err
@@ -261,7 +271,11 @@ type networkFacts struct {
 }
 
 func (e execution) buildArgv(ctx context.Context, cwd string, opts Opts, args []string) ([]string, networkFacts, error) {
-	return e.buildArgvWithSigning(ctx, cwd, opts, args, e.hostSigningEntries(ctx, args, opts))
+	hostSigning, err := e.hostSigningEntries(ctx, opts)
+	if err != nil {
+		return nil, networkFacts{}, err
+	}
+	return e.buildArgvWithSigning(ctx, cwd, opts, args, hostSigning)
 }
 
 func (e execution) buildArgvWithSigning(ctx context.Context, cwd string, opts Opts, args []string, hostSigning []string) ([]string, networkFacts, error) {
