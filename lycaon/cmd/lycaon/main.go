@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -163,9 +164,23 @@ func parseServeDBFlag(args []string) (string, error) {
 	return dbPath, nil
 }
 
+// defaultServeMemoryLimit bounds the Go runtime heap/metadata soft limit for
+// `pw serve` so total process RSS (including binary text, cgo/SQLite, and
+// goroutine stacks across long soaks) stays comfortably below the 512 MiB
+// sidecar ceiling when callers have not explicitly configured GOMEMLIMIT.
+const defaultServeMemoryLimit int64 = 256 << 20
+
+func applyDefaultServeMemoryLimit() (int64, bool) {
+	if strings.TrimSpace(os.Getenv("GOMEMLIMIT")) != "" {
+		return 0, false
+	}
+	return debug.SetMemoryLimit(defaultServeMemoryLimit), true
+}
+
 // runServe stops on a signal from any phase: during the build it cancels
 // in-flight children and stops between steps; once serving, Run drains.
 func runServe(signals context.Context, dbPath string) error {
+	applyDefaultServeMemoryLimit()
 	defer observability.FlushConsole() //nolint:contextcheck // flushing must outlive the serve context
 	if err := httpclient.PinSystemTrust(); err != nil {
 		return fmt.Errorf("load system trust: %w", err)
