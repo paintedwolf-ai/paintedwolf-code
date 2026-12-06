@@ -705,7 +705,11 @@ func TestApplyViewFiltersSplicedPromptHistoryAcrossBoundary(t *testing.T) {
 	publishCoverage(t, sqlStore, sess.ID, all[:3], all[2].Ord, all[0].Ord, cfg.ModelContextWindow)
 
 	projected := svc.ApplyView(t.Context(), sess, all[2:])
-	if indexOfID(projected, "c1") < 0 || indexOfID(projected, derived.ID) >= 0 {
-		t.Fatalf("expected ApplyView to filter spliced view+tail history and drop duplicate derived mid-turn note: %+v", projected)
+	if indexOfID(projected, "c1") < 0 || indexOfID(projected, derived.ID) < 0 {
+		t.Fatalf("expected ApplyView to retain spliced carrier and derived mid-turn note for loop guards: %+v", projected)
+	}
+	providerView := api.DropDerivedMidTurnNotes(projected)
+	if indexOfID(providerView, "c1") < 0 || indexOfID(providerView, derived.ID) >= 0 {
+		t.Fatalf("expected DropDerivedMidTurnNotes to drop duplicate derived mid-turn note across view+tail boundary: %+v", providerView)
 	}
 }
