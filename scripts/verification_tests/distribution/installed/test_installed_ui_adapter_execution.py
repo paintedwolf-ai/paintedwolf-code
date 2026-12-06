@@ -1438,3 +1438,61 @@ class InstalledUiAdapterTests(unittest.TestCase):
         set_contents.assert_not_called()
         self.assertEqual(fail_ctx.exception.observations['desktop_mutation']['phase'], 'keyboard-input')
         self.assertEqual(fail_ctx.exception.observations['desktop_mutation']['fallback_error'], 'xdotool-unavailable')
+
+        # Defensive control 1: prefer_keyboard=True must NOT bypass explicit non-editable / read-only AT-SPI state.
+        secret_ro = 'SECRET_READONLY_GUARD_5512'
+        api_ro = SimpleNamespace(
+            STATE_DEFUNCT=1, STATE_SHOWING=2, STATE_VISIBLE=3, STATE_SENSITIVE=4, STATE_ENABLED=5, STATE_FOCUSED=6,
+            STATE_EDITABLE=7, STATE_READ_ONLY=8, ROLE_ENTRY=79, ROLE_DIALOG=16, DESKTOP_COORDS=0,
+        )
+        ui.api = api_ro
+        for bad_states in ({3, 4, 5}, {3, 4, 5, 7, 8}):
+            ro_entry = _Node(79, 'Endpoint URL', bad_states, editable=SimpleNamespace(setTextContents=set_contents))
+            ro_win = _Node(0, 'Main', {2, 3, 4, 5}, children=[_Node(16, 'Add an AI provider', {2, 3, 4, 5}, children=[ro_entry])])
+            with patch.object(ui, 'windows', return_value=[(identity, ro_win)]), \
+                    patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                    patch.object(desktop_ui, 'owned_process', return_value=True), \
+                    patch.object(desktop_ui.subprocess, 'run') as ro_run:
+                with self.assertRaises(CaseUnavailable) as ro_ctx:
+                    ui.fill(
+                        79, 'Endpoint URL', secret_ro,
+                        require_showing=False, dialog_name='Add an AI provider',
+                        allow_keyboard_fallback=True, prefer_keyboard=True,
+                    )
+            ro_run.assert_not_called()
+            self.assertEqual(ro_ctx.exception.observations['desktop_mutation']['phase'], 'editable-state-refused')
+            self.assertNotIn(secret_ro, str(ro_ctx.exception))
+            self.assertNotIn(secret_ro, repr(ro_ctx.exception.observations))
+        ui.api = api
+
+        # Defensive control 2: multi-window activation must require active_wid == target_wid;
+        # if activating target '23068687' leaves sibling '11111' active, do NOT accept sibling or type.
+        sibling_cmds = []
+
+        def _sibling_stuck_run(cmd, **kw):
+            sibling_cmds.append(cmd)
+            if cmd[1] == 'search':
+                return SimpleNamespace(returncode=0, stdout=b'11111\n23068687\n', stderr=b'')
+            if cmd[1] in ('windowactivate', 'windowfocus') and cmd[-1] == '11111':
+                return SimpleNamespace(returncode=1, stdout=b'', stderr=b'denied')
+            if cmd[1] == 'getactivewindow':
+                return SimpleNamespace(returncode=0, stdout=b'11111\n', stderr=b'')
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
+        with patch.object(ui, 'windows', return_value=[(identity, win)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
+                patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':0', 'XDG_SESSION_TYPE': 'x11'}), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=_sibling_stuck_run):
+            with self.assertRaises(CaseUnavailable) as sib_ctx:
+                ui.fill(
+                    79, 'Endpoint URL', secret_ro,
+                    require_showing=False, dialog_name='Add an AI provider',
+                    allow_keyboard_fallback=True, prefer_keyboard=True,
+                )
+        self.assertEqual(sib_ctx.exception.observations['desktop_mutation']['fallback_error'], 'x11-window-activation-failed')
+        self.assertEqual([c for c in sibling_cmds if c[1] in ('mousemove', 'key', 'type')], [])
+        self.assertNotIn(secret_ro, str(sib_ctx.exception))
+        self.assertNotIn(secret_ro, repr(sib_ctx.exception.observations))
