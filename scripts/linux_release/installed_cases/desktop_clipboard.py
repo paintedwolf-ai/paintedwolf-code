@@ -548,7 +548,35 @@ def _is_editable_text_node(ui: DesktopUI, node) -> bool:
     return int(node.getRole()) in editable_roles
 
 
-def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0):
+_NON_COMPOSER_INPUT_MARKERS = (
+    "filter",
+    "search",
+    "name (optional)",
+    "api key",
+    "base url",
+    "endpoint",
+    "passphrase",
+    "password",
+)
+_PREFERRED_COMPOSER_MARKERS = (
+    "describe your idea",
+    "ask anything",
+    "message",
+    "prompt",
+    "composer",
+)
+
+
+def _is_composer_candidate_node(node, *, allow_settings_inputs: bool = False) -> bool:
+    name = (getattr(node, "name", "") or "").strip().lower()
+    if "filter" in name or "search" in name:
+        return False
+    if not allow_settings_inputs and any(marker in name for marker in _NON_COMPOSER_INPUT_MARKERS):
+        return False
+    return True
+
+
+def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0, *, allow_settings_nav: bool = True):
     deadline = time.monotonic() + timeout
     nav_roles = {
         int(getattr(ui.api, "ROLE_PUSH_BUTTON", 43)),
@@ -568,28 +596,32 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0):
                     if not ui.visible(node):
                         continue
                     if _is_editable_text_node(ui, node):
-                        candidates.append((identity, node))
+                        if _is_composer_candidate_node(node, allow_settings_inputs=allow_settings_nav):
+                            candidates.append((identity, node))
                     elif int(node.getRole()) in nav_roles:
                         name = (node.name or "").strip()
                         if name and name not in buttons:
                             buttons[name] = node
             if candidates:
-                # Prefer a non-search composer entry if multiple editable nodes exist.
                 for identity, node in candidates:
-                    name = (node.name or "").lower()
-                    if "search" not in name and "filter" not in name:
+                    name = (node.name or "").strip().lower()
+                    if any(marker in name for marker in _PREFERRED_COMPOSER_MARKERS):
                         return identity, node
                 return candidates[0]
-            # If on the settled welcome shell with no open project, navigate to Add AI provider form
-            # (never toggle-closing Settings when AI providers / Add AI provider is already visible).
             nav_target = None
-            for lbl in ("Add AI provider", "AI providers"):
-                if lbl in buttons:
-                    nav_target = (lbl, buttons[lbl])
-                    break
-            if nav_target is None and not settings_clicked and "Settings" in buttons:
-                nav_target = ("Settings", buttons["Settings"])
-                settings_clicked = True
+            if allow_settings_nav:
+                for lbl in ("Add AI provider", "AI providers"):
+                    if lbl in buttons:
+                        nav_target = (lbl, buttons[lbl])
+                        break
+                if nav_target is None and not settings_clicked and "Settings" in buttons:
+                    nav_target = ("Settings", buttons["Settings"])
+                    settings_clicked = True
+            else:
+                for lbl in ("Home", "New chat", "Back", "Close"):
+                    if lbl in buttons:
+                        nav_target = (lbl, buttons[lbl])
+                        break
             if nav_target is not None:
                 lbl, node = nav_target
                 if last_clicked is None or last_clicked[0] != lbl or (now - last_clicked[1]) >= 1.0:
@@ -713,7 +745,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
             env = _clipboard_env(app)
             with DesktopUI(app) as ui:
                 observations["onboarding_dismissed"] = _dismiss_onboarding_if_present(ui)
-                identity, composer = _find_installed_composer(ui)
+                identity, composer = _find_installed_composer(ui, allow_settings_nav=False)
                 observations["composer"] = {
                     "pid": identity.get("pid"),
                     "role": int(composer.getRole()),
