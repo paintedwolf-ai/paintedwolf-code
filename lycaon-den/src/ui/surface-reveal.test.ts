@@ -104,6 +104,53 @@ describe("useSurfaceReveal", () => {
     flushFrame();
     expect(kept).toHaveBeenCalledOnce();
     expect(dropped).not.toHaveBeenCalled();
+    // Advancing past the fallback timer must not re-fire either callback.
+    vi.advanceTimersByTime(500);
+    expect(kept).toHaveBeenCalledOnce();
+    expect(dropped).not.toHaveBeenCalled();
+  });
+
+  it("afterPaint and useSurfaceReveal fall back after 120ms when visible rAF stalls", () => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+    const [ready, setReady] = createSignal(false);
+    let boot!: SurfaceReveal;
+    const dispose = createRoot((d) => {
+      boot = useSurfaceReveal({ ready });
+      return d;
+    });
+    setReady(true);
+    flush();
+    expect(boot.ready()).toBe(false);
+    expect(surfaceRevealDom(boot)["aria-hidden"]).toBe(true);
+    expect(surfaceRevealDom(boot).inert).toBe(true);
+
+    // rAF never fires (headless/dummy display VSync stall), timer advances to 119ms -> still pending.
+    vi.advanceTimersByTime(119);
+    flush();
+    expect(boot.ready()).toBe(false);
+
+    // At 120ms, fallback settles, cancels pending rAF handles, and clears aria-hidden/inert.
+    vi.advanceTimersByTime(1);
+    flush();
+    expect(boot.ready()).toBe(true);
+    expect(frameCallbacks.size).toBe(0);
+    expect(surfaceRevealDom(boot)["aria-hidden"]).toBe(false);
+    expect(surfaceRevealDom(boot).inert).toBeUndefined();
+    dispose();
+  });
+
+  it("afterPaint cleanup cancels both rAF handles and fallback timer before either fires", () => {
+    const run = vi.fn();
+    const cancel = afterPaint(run);
+    expect(frameCallbacks.size).toBe(1);
+    cancel();
+    expect(frameCallbacks.size).toBe(0);
+    vi.advanceTimersByTime(500);
+    flushPaint();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("reveals with a fade once content arrives and a paint passes", () => {
