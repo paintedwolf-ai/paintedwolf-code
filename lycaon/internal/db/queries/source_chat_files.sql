@@ -11,6 +11,7 @@ ON CONFLICT(session_id, file_id) DO UPDATE SET
 -- name: ListSourceChatFiles :many
 SELECT c.session_id, c.file_id, c.changed, c.read, c.opened, c.first_ts, c.last_ts
 FROM source_chat_files c
+JOIN sessions s ON s.id = c.session_id
 WHERE c.session_id = sqlc.arg(session_id)
 ORDER BY c.first_ts, c.file_id;
 

@@ -28,6 +28,7 @@ func (q *Queries) AdoptSourceDirectoryAsRoot(ctx context.Context, arg AdoptSourc
 const listSourceChatFiles = `-- name: ListSourceChatFiles :many
 SELECT c.session_id, c.file_id, c.changed, c.read, c.opened, c.first_ts, c.last_ts
 FROM source_chat_files c
+JOIN sessions s ON s.id = c.session_id
 WHERE c.session_id = ?1
 ORDER BY c.first_ts, c.file_id
 `
