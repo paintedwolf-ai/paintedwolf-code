@@ -7,6 +7,7 @@ type TailPorts = {
   invalidateGeometry(): void;
   measureGeometry<T>(run: () => T): T;
   tailOffsetY(): number;
+  intendedOffsetY(): number;
   extentHeld(): number;
   isDirectInputActive(): boolean;
   isThumbGestureActive(): boolean;
@@ -111,7 +112,7 @@ export class ScrollportTail {
       this.contractionLease.lower(offset, "undeclared_contraction:lower");
       return;
     }
-    if (offset <= SCROLL_EPSILON_PX) return;
+    if (offset <= SCROLL_EPSILON_PX || this.ports.extentHeld() > 0) return;
     const tail = this.ports.tailOffsetY();
     if (offset > tail + SCROLL_EPSILON_PX) {
       this.contractionLease = this.ports.acquireExtentLease("undeclared_contraction", offset, {
@@ -147,6 +148,19 @@ export class ScrollportTail {
     this.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
   }
 
+  /** Cancels a queued confirmation frame so a pending layout correction runs first. */
+  cancelPendingTailBoundConfirmation(): void {
+    if (!this.tailBound) return;
+    this.tailBound = undefined;
+    cancelScrollportFrame(this.viewport, this.confirmTailBound);
+  }
+
+  /** Defers any in-flight confirmation to a fresh frame after a layout correction commits. */
+  deferTailBoundConfirmation(attempts: number): void {
+    this.cancelPendingTailBoundConfirmation();
+    this.scheduleTailBoundReconcile(attempts);
+  }
+
   scheduleTailBoundReconcile(attempts: number): void {
     if (this.disposed || attempts <= 0) return;
     if (this.tailBound) {
@@ -160,6 +174,9 @@ export class ScrollportTail {
     }
     const overrun = this.ports.measureGeometry(() => this.tailOverrunTail());
     if (overrun !== null) this.awaitTailBoundConfirmation(attempts, overrun);
+    else if (this.contractionLease && !this.glidingToTail && !this.ports.isDirectInputActive()) {
+      this.awaitTailBoundConfirmation(attempts, this.ports.measureGeometry(() => this.ports.tailOffsetY()));
+    }
   }
 
   private awaitTailBoundConfirmation(attempts: number, sampled: number): void {
@@ -210,7 +227,7 @@ export class ScrollportTail {
     void this.ports.revealOffset(overrun, {
       motion: "settle",
       coordinates: {
-        read: () => this.viewport.scrollTop,
+        read: () => this.ports.intendedOffsetY(),
         publish: (offset: number) => {
           const target = Math.max(this.glideTailFloor, offset);
           this.ports.commit(target, "reveal", { measuredMaxOffset: startOffset });

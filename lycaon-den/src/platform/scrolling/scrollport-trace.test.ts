@@ -4,6 +4,7 @@ import {
   resetStreamScrollDebugForTests,
 } from "../../chat/stream/den-scroll-debug.ts";
 import { createTranscriptRowMeasurements } from "../../chat/transcript/layout/transcript-row-measurements.ts";
+import { flushScrollportFrameForTests } from "./scrollport-frame.ts";
 import {
   bindScrollportMotion,
   bindScrollportNativeInput,
@@ -276,6 +277,7 @@ describe("ScrollportTrace records", () => {
     document.body.appendChild(fixture2.host);
     fixture2.motion.input.noteNativeInput("wheel");
     fixture2.setNaturalScrollHeight(1850);
+    flushScrollportFrameForTests(fixture2.viewport);
     fixture2.motion.dispose();
     fixture2.host.remove();
 

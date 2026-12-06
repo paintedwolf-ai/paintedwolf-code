@@ -179,7 +179,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
     it("pending_correction: transient at each frame leaves landed offset identical to baseline", () => {
       function runPendingCorrection(transient?: TransientSpec) {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-        stubAnimationFrames();
+        const frames = stubAnimationFrames();
         const fixture = createScrollportFixture({
           clientHeight: 600,
           initialScrollHeight: 2000,
@@ -204,6 +204,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
           }
           fixture.setNaturalScrollHeight(height);
           fixture.motion.notifyLayoutMutated();
+          if (fixture.viewport.scrollTop < 1550) frames.flush(1, frame * 16);
           // I3: pending_correction lease keeps 1550 reachable across any transient.
           expect(fixture.viewport.scrollHeight - 600).toBeGreaterThanOrEqual(1550);
         }
@@ -211,6 +212,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         // Runway finishes at 2000; check offset before release and after repin_tail releases the lease.
         fixture.setNaturalScrollHeight(2000);
         fixture.motion.notifyLayoutMutated();
+        if (fixture.viewport.scrollTop < 1550) frames.flush(1, 80);
         const offsetBeforeRelease = fixture.viewport.scrollTop;
 
         fixture.motion.commit(fixture.motion.extent.tailOffsetY(), "repin_tail");
@@ -302,6 +304,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         // Undeclared contraction shrinks natural height from 2000 to 1700 (natural tail 1100).
         fixture.setNaturalScrollHeight(1700);
         fixture.motion.notifyLayoutMutated();
+        frames.flush(1, 0);
         expect(fixture.viewport.scrollTop).toBe(1400);
         expect(extentHoldPx(fixture.viewport)).toBe(300);
 
@@ -395,18 +398,17 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       fixture.setNaturalScrollHeight(1780);
       fixture.motion.notifyLayoutMutated();
       frames.flush(4, 32);
-      expect(fixture.viewport.scrollTop).toBe(1280);
       expect(extentHoldPx(fixture.viewport)).toBe(100);
 
       fixture.setNaturalScrollHeight(1700);
       fixture.motion.notifyLayoutMutated();
       frames.flush(4, 48);
-      expect(fixture.viewport.scrollTop).toBe(1280);
       expect(extentHoldPx(fixture.viewport)).toBe(180);
 
       change.end();
-      frames.flush(4, 64);
-      // Direct input is still active; lease stays held at 1280.
+      // Once the native wheel stream goes quiet (150ms), direct_input is still active and restores 1280.
+      vi.advanceTimersByTime(160);
+      frames.flush(4, 224);
       expect(fixture.viewport.scrollTop).toBe(1280);
       expect(extentHoldPx(fixture.viewport)).toBe(180);
 
@@ -428,7 +430,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
 
   describe("extent-hold trace holders", () => {
     it("reports only live lease owners on extent-hold trace records", () => {
-      stubAnimationFrames();
+      const frames = stubAnimationFrames();
       resetStreamScrollDebugForTests();
       localStorage.setItem("den:scroll-debug", "2");
       const records: string[] = [];
@@ -451,6 +453,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       // 2. undeclared_contraction
       fixture.setNaturalScrollHeight(1800);
       fixture.motion.notifyLayoutMutated();
+      frames.flush(2, 16);
 
       // 3. direct_input
       fixture.motion.input.noteNativeInput("wheel");
@@ -483,6 +486,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       }
       fixture.setNaturalScrollHeight(1700);
       fixture.motion.notifyLayoutMutated();
+      frames.flush(1, performance.now());
       expect(fixture.viewport.scrollTop).toBe(1400);
       expect(extentHoldPx(fixture.viewport)).toBe(300);
 
@@ -560,6 +564,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       // Undeclared contraction leaves offset 1400 held past tail 1100 and starts a settle glide.
       fixture.setNaturalScrollHeight(1700);
       fixture.motion.notifyLayoutMutated();
+      frames.flush(1, performance.now());
       expect(extentHoldPx(fixture.viewport)).toBe(300);
 
       let now = 0;

@@ -229,11 +229,10 @@ export class ScrollportExtent {
       this.clearExtentHoldSpacer(caller);
       return;
     }
-    const naturalMax = Math.max(
+    const wanted = Math.max(
       0,
-      natural - this.geometry("clientHeight"),
+      Math.ceil(maxFloor + this.geometry("clientHeight") - natural),
     );
-    const wanted = Math.max(0, Math.ceil(maxFloor - naturalMax));
     if (wanted <= 0) {
       this.clearExtentHoldSpacer(caller);
       return;

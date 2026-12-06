@@ -5,6 +5,7 @@ import {
   requireScrollportMotionForViewport,
   unbindScrollportMotion,
 } from "./scrollport-motion.ts";
+import { flushScrollportFrameForTests } from "./scrollport-frame.ts";
 import { DEN_SCROLLPORT_INPUT_EVENT } from "./scrollport-motion-types.ts";
 import {
   bindScrollportMotion,
@@ -180,19 +181,26 @@ describe("ScrollportMotion native input", () => {
   });
 
   it("keeps a scrolling reader's offset addressable while content contracts", () => {
-    stubAnimationFrames();
-    const { viewport, motion, setNaturalScrollHeight } = createScrollportFixture({
-      clientHeight: 300,
-      initialScrollHeight: 1_000,
-      initialScrollTop: 650,
-    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const frames = stubAnimationFrames();
+      const { viewport, motion, setNaturalScrollHeight } = createScrollportFixture({
+        clientHeight: 300,
+        initialScrollHeight: 1_000,
+        initialScrollTop: 650,
+      });
 
-    motion.input.noteNativeInput("wheel");
-    setNaturalScrollHeight(800);
-    motion.notifyLayoutMutated();
+      motion.input.noteNativeInput("wheel");
+      setNaturalScrollHeight(800);
+      motion.notifyLayoutMutated();
+      vi.advanceTimersByTime(160);
+      frames.flush(4, performance.now());
 
-    expect(viewport.scrollTop).toBe(650);
-    expect(extentHoldPx(viewport)).toBe(150);
+      expect(viewport.scrollTop).toBe(650);
+      expect(extentHoldPx(viewport)).toBe(150);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -203,19 +211,30 @@ describe("ScrollportMotion extent", () => {
     });
     setNaturalScrollHeight(900);
     motion.notifyLayoutMutated();
+    flushScrollportFrameForTests(viewport);
     expect(viewport.scrollTop).toBe(650);
     await flushTailSettle(viewport);
     expect(viewport.scrollTop).toBe(600);
-    if (intent === "wheel") motion.input.noteNativeInput("wheel");
-    if (intent === "restore") motion.commit(600, "restore_anchor");
-    const observed: number[] = [];
-    for (const height of [800, 700]) {
-      setNaturalScrollHeight(height);
-      observed.push(viewport.scrollTop);
-      motion.notifyLayoutMutated();
-      observed.push(viewport.scrollTop);
+    if (intent === "wheel") {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      motion.input.noteNativeInput("wheel");
+      vi.advanceTimersByTime(160);
     }
-    expect(observed).toEqual(intent === "idle" ? [500, 500, 400, 400] : [600, 600, 600, 600]);
+    if (intent === "restore") motion.commit(600, "restore_anchor");
+    try {
+      const observed: number[] = [];
+      for (const height of [800, 700]) {
+        setNaturalScrollHeight(height);
+        flushScrollportFrameForTests(viewport);
+        observed.push(viewport.scrollTop);
+        motion.notifyLayoutMutated();
+        flushScrollportFrameForTests(viewport);
+        observed.push(viewport.scrollTop);
+      }
+      expect(observed).toEqual(intent === "idle" ? [500, 500, 400, 400] : [600, 600, 600, 600]);
+    } finally {
+      if (intent === "wheel") vi.useRealTimers();
+    }
   });
 
   it("samples a moving tail once per frame until two samples agree", () => {
@@ -371,6 +390,7 @@ describe("ScrollportMotion extent", () => {
 
     setNaturalScrollHeight(1500);
     motion.notifyLayoutMutated();
+    flushScrollportFrameForTests(viewport);
 
     // Retain only the range needed to keep offset 1200 addressable.
     expect(extentHoldPx(viewport)).toBe(375);
@@ -397,6 +417,7 @@ describe("ScrollportMotion extent", () => {
 
     setNaturalScrollHeight(602);
     motion.notifyLayoutMutated();
+    flushScrollportFrameForTests(viewport);
 
     expect(extentHoldPx(viewport)).toBe(398);
     expect(viewport.scrollTop).toBe(700);
@@ -471,6 +492,7 @@ describe("ScrollportMotion extent", () => {
 
     setNaturalScrollHeight(1500);
     motion.notifyLayoutMutated();
+    flushScrollportFrameForTests(viewport);
     expect(extentHoldPx(viewport)).toBe(375);
 
     setNaturalScrollHeight(1700);

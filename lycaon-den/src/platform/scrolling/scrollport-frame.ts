@@ -5,6 +5,7 @@ type Request = { phase: Phase };
 class ScrollportFrame {
   private readonly pending = new Map<() => void, Request>();
   private frame: number | undefined;
+  generation = 0;
 
   request(run: () => void, phase: Phase): void {
     if (this.pending.has(run)) return;
@@ -34,6 +35,7 @@ class ScrollportFrame {
         }
       }
     } finally {
+      this.generation += 1;
       if (this.pending.size > 0 && this.frame === undefined) {
         this.frame = requestAnimationFrame(() => this.flush());
       }
@@ -42,6 +44,10 @@ class ScrollportFrame {
 }
 
 const frames = new WeakMap<HTMLElement, ScrollportFrame>();
+
+export function scrollportFrameGeneration(viewport: HTMLElement): number {
+  return frames.get(viewport)?.generation ?? 0;
+}
 
 export function scheduleScrollportFrame(viewport: HTMLElement, phase: Phase, run: () => void): void {
   let frame = frames.get(viewport);

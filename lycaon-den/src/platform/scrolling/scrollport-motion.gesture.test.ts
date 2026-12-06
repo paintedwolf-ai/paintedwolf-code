@@ -157,6 +157,7 @@ describe("ScrollportMotion press anchor", () => {
     try {
       const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
       fixture.setNaturalScrollHeight(1700);
+      await nextFrame();
       expect(fixture.viewport.scrollTop).toBe(1325);
       expect(extentHoldPx(fixture.viewport)).toBe(300);
 
@@ -203,6 +204,8 @@ describe("ScrollportMotion direct input past the tail", () => {
     const stop = bindScrollportNativeInput(fixture.motion);
     fixture.motion.input.noteNativeInput("wheel");
     fixture.setNaturalScrollHeight(1700);
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(4, performance.now());
     expect(fixture.viewport.scrollTop).toBe(1325);
     expect(extentHoldPx(fixture.viewport)).toBeGreaterThan(0);
     /** Runs queued microtasks and the frames they schedule, advancing fake time when active. */
@@ -213,7 +216,7 @@ describe("ScrollportMotion direct input past the tail", () => {
         if (vi.isFakeTimers()) vi.advanceTimersByTime(16);
       }
     };
-    return { fixture, stop, settleFrames };
+    return { fixture, frames, stop, settleFrames };
   }
 
   it("refuses a wheel that would carry the reader further past the newest content without extending the input hold", () => {
@@ -257,7 +260,7 @@ describe("ScrollportMotion direct input past the tail", () => {
   it("lowers the direct-input lease as the reader scrolls up and releases it when input settles", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
-      const { fixture, stop, settleFrames } = heldPastTail();
+      const { fixture, frames, stop, settleFrames } = heldPastTail();
       const held = extentHoldPx(fixture.viewport);
       expect(held).toBe(300);
       // Scrolling up partway past the tail lowers the lease floor to the new offset.
@@ -277,6 +280,7 @@ describe("ScrollportMotion direct input past the tail", () => {
       // While direct input is still active, a further contraction holds the lowered floor (900).
       fixture.setNaturalScrollHeight(1400);
       fixture.motion.notifyLayoutMutated();
+      frames.flush(2, performance.now());
       expect(extentHoldPx(fixture.viewport)).toBe(175);
       expect(fixture.viewport.scrollTop).toBe(900);
 
@@ -344,12 +348,14 @@ describe("ScrollportMotion direct input past the tail", () => {
 
   it("never pulls an upward wheel back toward range it held", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    stubAnimationFrames();
+    const frames = stubAnimationFrames();
     try {
       const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
       fixture.motion.input.noteNativeInput("wheel");
       // Content contracts under the reader, and the clamp restores the held offset.
       fixture.setNaturalScrollHeight(1700);
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(4, performance.now());
       expect(fixture.viewport.scrollTop).toBe(1325);
 
       for (let step = 1; step <= 6; step += 1) {
@@ -367,7 +373,7 @@ describe("ScrollportMotion direct input past the tail", () => {
 
 describe("ScrollportMotion under a live native stream", () => {
   /** A write while WebKit's scrolling thread applies a stream splits painting from hit testing. */
-  it("writes no offset until the stream goes quiet, whatever layout and claims do", () => {
+  it("writes no new offset until the stream goes quiet; a layout clamp is put back where the stream left it", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const frames = stubAnimationFrames();
     try {
@@ -381,6 +387,7 @@ describe("ScrollportMotion under a live native stream", () => {
         motion.tail.setTailPin(() => pinned);
 
         let top = viewport.scrollTop;
+        let threadOffset = top;
         let threadMoving = false;
         let lastInputAt = -Infinity;
         const violations: string[] = [];
@@ -389,8 +396,14 @@ describe("ScrollportMotion under a live native stream", () => {
           configurable: true,
           get: () => top,
           set: (value: number) => {
-            if (!threadMoving && performance.now() - lastInputAt < 150) {
-              violations.push(`run ${run} step ${step}: wrote ${Math.round(value)} over ${Math.round(top)}`);
+            if (
+              !threadMoving &&
+              performance.now() - lastInputAt < 150 &&
+              Math.abs(value - threadOffset) > 1
+            ) {
+              violations.push(
+                `run ${run} step ${step}: wrote ${Math.round(value)} over ${Math.round(top)} (threadOffset=${Math.round(threadOffset)})`,
+              );
             }
             top = value;
           },
@@ -400,6 +413,7 @@ describe("ScrollportMotion under a live native stream", () => {
           const max = Math.max(0, viewport.scrollHeight - 675);
           threadMoving = true;
           top = Math.max(0, Math.min(max, top + delta));
+          threadOffset = top;
           threadMoving = false;
           lastInputAt = performance.now();
           motion.input.noteNativeInput(random() < 0.8 ? "wheel" : "touch");

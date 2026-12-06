@@ -1,9 +1,10 @@
 import { vi } from "vitest";
 import { mockScrollerMotion } from "../../../test/scroll-mock.ts";
+import { scrollportFrameGeneration } from "../scrollport-frame.ts";
 import { bindScrollportMotion, unbindScrollportMotion } from "../scrollport-motion.ts";
 import type { DeclaredHeightChange } from "../scrollport-press-anchor.ts";
 import type { ScrollportCommitSource } from "../scrollport-motion-types.ts";
-import { extentHoldPx, stubAnimationFrames } from "../scrollport-motion-test-harness.ts";
+import { extentHoldPx } from "../scrollport-motion-test-harness.ts";
 
 export type StartPosition = "tail" | "near-tail" | "mid-history";
 
@@ -15,14 +16,29 @@ export type SequenceActionKind =
   | "wheel"
   | "transient-above"
   | "transient-below"
-  | "viewport-resize";
+  | "viewport-resize"
+  | "section-resize-above"
+  | "row-count-change";
 
 export type ApplicationWrite = {
   frame: number;
+  frameGen: number;
   source: ScrollportCommitSource;
   from: number;
   to: number;
   delta: number;
+  /** True for synchronous external `shiftContent` calls (virtualizer / ActivityGroupCard section shifts). */
+  externalShift?: boolean;
+};
+
+export type DisclosureMotionRecord = {
+  id: number;
+  direction: "open" | "close";
+  rowIndex: number;
+  startFrame: number;
+  endFrame: number;
+  disruptedByExternalChange: boolean;
+  writes: ApplicationWrite[];
 };
 
 export type CloseDisruptionReason =
@@ -30,7 +46,8 @@ export type CloseDisruptionReason =
   | "concurrent_open"
   | "reversed"
   | "growth_transient"
-  | "viewport_resize";
+  | "viewport_resize"
+  | "section_resize_above";
 
 export type CloseMotionRecord = {
   id: number;
@@ -68,7 +85,10 @@ export type InvariantRunResult = {
   actions: SequenceActionKind[];
   writes: ApplicationWrite[];
   closes: CloseMotionRecord[];
+  disclosures: DisclosureMotionRecord[];
   i3Violations: string[];
+  i6Violations: string[];
+  i6Observations: number;
   i7Exclusions: Set<I7ExclusionReason>;
   leaseObservations: number;
   finalOffset: number;
@@ -94,6 +114,7 @@ type RowModel = {
     stepPx: number;
     change: DeclaredHeightChange;
     closeRecord?: CloseMotionRecord;
+    disclosureRecord: DisclosureMotionRecord;
   };
 };
 
@@ -146,6 +167,8 @@ const ALL_ACTIONS: readonly SequenceActionKind[] = [
   "transient-above",
   "transient-below",
   "viewport-resize",
+  "section-resize-above",
+  "row-count-change",
 ];
 
 /**
@@ -158,7 +181,28 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
   const steps = opts.steps ?? 24;
 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-  const frames = stubAnimationFrames();
+  const rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = [];
+  let rafId = 0;
+  vi.stubGlobal(
+    "requestAnimationFrame",
+    vi.fn((callback: FrameRequestCallback) => {
+      rafId += 1;
+      rafQueue.push({ id: rafId, cb: callback });
+      return rafId;
+    }),
+  );
+  vi.stubGlobal(
+    "cancelAnimationFrame",
+    vi.fn((id: number) => {
+      const index = rafQueue.findIndex((entry) => entry.id === id);
+      if (index >= 0) rafQueue.splice(index, 1);
+    }),
+  );
+  /** Runs the rAF batch queued for the current frame; callbacks scheduled during delivery wait for the next frame. */
+  const flushOneBrowserFrame = (timestamp: number) => {
+    const batch = rafQueue.splice(0);
+    for (const entry of batch) entry.cb(timestamp);
+  };
   vi.stubGlobal("matchMedia", () => ({ matches: opts.reducedMotion }));
 
   let clientHeight = 600;
@@ -262,13 +306,21 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
 
   const writes: ApplicationWrite[] = [];
   const closes: CloseMotionRecord[] = [];
+  const disclosures: DisclosureMotionRecord[] = [];
   const i3Violations: string[] = [];
+  const i6Violations: string[] = [];
+  let i6Observations = 0;
   const i7Exclusions = new Set<I7ExclusionReason>();
   let leaseObservations = 0;
+  let disclosureId = 0;
   let activeCloses: CloseMotionRecord[] = [];
+  let activeDisclosures: DisclosureMotionRecord[] = [];
+  const opposingAnchorDrift = new WeakMap<object, { openAbove: boolean; closeAbove: boolean }>();
   let pendingPostSettleClose: CloseMotionRecord | null = null;
   let lastCloseFrame = -Infinity;
   let lastOffsetBeforeCommit = scrollTopValue;
+  let inExternalShift = false;
+  let frameClamp: { frame: number; from: number; to: number } | null = null;
   let injectedApplied = false;
   let injectedFramesLeft = 0;
   let injectedRow: RowModel | undefined;
@@ -276,10 +328,31 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
   let carriedDuringTransient = false;
   let activePressedRow: RowModel | undefined;
   let heldRangeFloor = 0;
+  let prevDirectLease = false;
+  let prevPendingLease = false;
+  let prevContractionLease = false;
 
   const checkI3 = (phase: string) => {
     const held = extentHoldPx(viewport);
     const reachableMax = Math.max(0, viewport.scrollHeight - clientHeight);
+    const hasDirect = motion.extent.hasActiveLease("direct_input");
+    const hasPending = motion.extent.hasActiveLease("pending_correction");
+    const hasContraction = motion.extent.hasActiveLease("undeclared_contraction");
+    const leaseReleased =
+      (prevDirectLease && !hasDirect) ||
+      (prevPendingLease && !hasPending) ||
+      (prevContractionLease && !hasContraction);
+    prevDirectLease = hasDirect;
+    prevPendingLease = hasPending;
+    prevContractionLease = hasContraction;
+    if (!hasDirect && !hasPending && !hasContraction) {
+      heldRangeFloor = 0;
+      return;
+    }
+    if (leaseReleased) {
+      heldRangeFloor = held > 0 ? reachableMax : 0;
+      return;
+    }
     if (held > 0) {
       if (heldRangeFloor === 0) {
         heldRangeFloor = reachableMax;
@@ -312,32 +385,75 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     lastOffsetBeforeCommit = to;
     const delta = to - from;
     if (Math.abs(delta) <= 0.5) return;
-    const record: ApplicationWrite = { frame, source, from, to, delta };
+    const record: ApplicationWrite = {
+      frame,
+      frameGen: scrollportFrameGeneration(viewport),
+      source,
+      from,
+      to,
+      delta,
+      externalShift: inExternalShift || undefined,
+    };
     writes.push(record);
     if (source === "tail_bound" || source === "repin_tail" || source === "jump") {
       heldRangeFloor = 0;
+    } else if (
+      (source === "layout_compensation" || source === "content_shift" || source === "reveal") &&
+      heldRangeFloor > 0 &&
+      to < heldRangeFloor
+    ) {
+      heldRangeFloor = to;
     }
     if (source === "content_shift" && injectedFramesLeft > 0) {
       carriedDuringTransient = true;
     }
     for (const c of activeCloses) c.writes.push(record);
+    for (const d of activeDisclosures) d.writes.push(record);
     if (pendingPostSettleClose) pendingPostSettleClose.postSettleWrites.push(record);
+
+    // I6: no layout correction is computed from an offset that layout clamped in the same frame.
+    if (
+      frameClamp &&
+      frameClamp.frame === frame &&
+      (source === "content_shift" || source === "layout_compensation")
+    ) {
+      i6Observations += 1;
+      const tail = motion.extent.tailOffsetY();
+      const reachableMax = Math.max(0, viewport.scrollHeight - clientHeight);
+      const allowedMax = Math.max(tail, reachableMax);
+      if (source === "content_shift" && to > allowedMax + 1) {
+        i6Violations.push(
+          `seed=${opts.seed} start=${opts.start} reduced=${opts.reducedMotion} f=${frame}: ` +
+            `content_shift pushed offset ${to} past allowed range ${allowedMax} after same-frame clamp ${frameClamp.from}->${frameClamp.to}`,
+        );
+      }
+      if (source === "layout_compensation" && to > allowedMax + 1) {
+        i6Violations.push(
+          `seed=${opts.seed} start=${opts.start} reduced=${opts.reducedMotion} f=${frame}: ` +
+            `layout_compensation targeted ${to} past allowed range ${allowedMax} after same-frame clamp ${frameClamp.from}->${frameClamp.to}`,
+        );
+      }
+    }
   });
 
   const applyNativeClamp = () => {
     const max = Math.max(0, naturalHeight() + extentHoldPx(viewport) - clientHeight);
     if (scrollTopValue > max) {
+      const prev = scrollTopValue;
       if (injectedFramesLeft > 0 && injectedDelta < 0 && !following && extentHoldPx(viewport) === 0 && !motion.input.isDirectInputActive()) {
         i7Exclusions.add("unpinned_negative_clamp");
       }
       scrollTopValue = max;
       lastOffsetBeforeCommit = max;
+      frameClamp = { frame, from: prev, to: max };
+      i6Observations += 1;
       viewport.dispatchEvent(new Event("scroll"));
     }
   };
 
   const markActiveClosesDisrupted = (reason: CloseDisruptionReason) => {
     for (const c of activeCloses) c.disruptions.add(reason);
+    for (const d of activeDisclosures) d.disruptedByExternalChange = true;
   };
 
   const pointerClick = (el: Element) => {
@@ -352,12 +468,13 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         row.animating.closeRecord.disruptions.add("reversed");
         activeCloses = activeCloses.filter((c) => c !== row.animating!.closeRecord);
       }
+      row.animating.disclosureRecord.disruptedByExternalChange = true;
+      activeDisclosures = activeDisclosures.filter((d) => d !== row.animating!.disclosureRecord);
       row.animating.change.end();
       row.animating = undefined;
     }
     if (direction === "open") {
       following = false;
-      markActiveClosesDisrupted("concurrent_open");
     }
     if (injectedRow && injectedFramesLeft > 0 && injectedRow.index < row.index) {
       i7Exclusions.add("press_during_transient_above");
@@ -369,15 +486,26 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     pointerClick(row.press);
     const targetHeight = direction === "open" ? row.expandedHeight : row.collapsedHeight;
     const change = motion.declareHeightChange(row.shell, direction);
+    disclosureId += 1;
+    const disclosureDisruptedAtStart =
+      motion.input.isDirectInputActive() || extentHoldPx(viewport) > 0;
+    const disclosureRecord: DisclosureMotionRecord = {
+      id: disclosureId,
+      direction,
+      rowIndex: row.index,
+      startFrame: frame,
+      endFrame: frame,
+      disruptedByExternalChange: disclosureDisruptedAtStart,
+      writes: [],
+    };
+    disclosures.push(disclosureRecord);
+    activeDisclosures.push(disclosureRecord);
     let closeRecord: CloseMotionRecord | undefined;
     if (direction === "close") {
       closeId += 1;
       const disruptions = new Set<CloseDisruptionReason>();
       if (motion.input.isDirectInputActive() || extentHoldPx(viewport) > 0) {
         disruptions.add("direct_input");
-      }
-      if (rows.some((r) => r.animating?.direction === "open")) {
-        disruptions.add("concurrent_open");
       }
       if (rows.some((r) => r.transientFramesLeft > 0)) {
         disruptions.add("growth_transient");
@@ -404,6 +532,8 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       applyNativeClamp();
       motion.notifyLayoutMutated();
       change.end();
+      disclosureRecord.endFrame = frame;
+      activeDisclosures = activeDisclosures.filter((d) => d !== disclosureRecord);
       if (closeRecord) {
         closeRecord.endFrame = frame;
         closeRecord.endOffset = viewport.scrollTop;
@@ -423,18 +553,19 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       stepPx: (targetHeight - row.height) / totalFrames,
       change,
       closeRecord,
+      disclosureRecord,
     };
   };
 
   const stepFrame = () => {
     frame += 1;
+    frameClamp = null;
     let layoutChanged = false;
 
     for (const row of rows) {
       if (row.transientFramesLeft > 0) {
         row.transientFramesLeft -= 1;
         if (row.transientFramesLeft === 0) {
-          if (row.transientDelta < 0) markActiveClosesDisrupted("growth_transient");
           row.transientDelta = 0;
           layoutChanged = true;
         }
@@ -444,11 +575,13 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     if (injectedFramesLeft > 0) {
       injectedFramesLeft -= 1;
       if (injectedFramesLeft === 0 && injectedRow) {
-        injectedRow.transientDelta -= injectedDelta;
+        if (injectedDelta !== 0) {
+          injectedRow.transientDelta -= injectedDelta;
+          layoutChanged = true;
+        }
         injectedRow = undefined;
         injectedDelta = 0;
         carriedDuringTransient = false;
-        layoutChanged = true;
       }
     }
     if (opts.injectedTransient && !injectedApplied && frame === opts.injectedTransient.frame) {
@@ -456,9 +589,11 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       const target = rows[opts.injectedTransient.rowIndex % rows.length]!;
       injectedRow = target;
       injectedDelta = opts.injectedTransient.delta;
-      target.transientDelta += injectedDelta;
       injectedFramesLeft = opts.injectedTransient.durationFrames;
-      layoutChanged = true;
+      if (injectedDelta !== 0) {
+        target.transientDelta += injectedDelta;
+        layoutChanged = true;
+      }
     }
 
     const finishedCloses: CloseMotionRecord[] = [];
@@ -476,15 +611,36 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       }
     }
 
+    if (activePressedRow) {
+      const anchorIndex = activePressedRow.index;
+      const openAbove = rows.some((r) => r.animating?.direction === "open" && r.index < anchorIndex);
+      const closeAbove = rows.some((r) => r.animating?.direction === "close" && r.index < anchorIndex);
+      if (openAbove || closeAbove) {
+        for (const c of activeCloses) {
+          const state = opposingAnchorDrift.get(c) ?? { openAbove: false, closeAbove: false };
+          if (openAbove) state.openAbove = true;
+          if (closeAbove) state.closeAbove = true;
+          opposingAnchorDrift.set(c, state);
+          if (state.openAbove && state.closeAbove) c.disruptions.add("concurrent_open");
+        }
+        for (const d of activeDisclosures) {
+          const state = opposingAnchorDrift.get(d) ?? { openAbove: false, closeAbove: false };
+          if (openAbove) state.openAbove = true;
+          if (closeAbove) state.closeAbove = true;
+          opposingAnchorDrift.set(d, state);
+          if (state.openAbove && state.closeAbove) d.disruptedByExternalChange = true;
+        }
+      }
+    }
+
     if (layoutChanged) {
       applyNativeClamp();
       motion.notifyLayoutMutated();
       checkI3("layout");
     }
 
-    frames.flush(8, performance.now());
+    flushOneBrowserFrame(performance.now());
     vi.advanceTimersByTime(16);
-    frames.flush(4, performance.now());
     checkI3("frame");
 
     for (const row of rows) {
@@ -494,6 +650,8 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
           i7Exclusions.add("press_ended_before_transient");
         }
         anim.change.end();
+        anim.disclosureRecord.endFrame = frame;
+        activeDisclosures = activeDisclosures.filter((d) => d !== anim.disclosureRecord);
         if (anim.closeRecord) {
           anim.closeRecord.endFrame = frame;
           anim.closeRecord.endOffset = viewport.scrollTop;
@@ -520,13 +678,15 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       finishedCloses.length > 0 &&
       activeCloses.length === 0 &&
       !motion.input.isDirectInputActive() &&
+      injectedFramesLeft === 0 &&
       rows.every((r) => !r.animating && r.transientFramesLeft === 0)
     ) {
       const last = finishedCloses[finishedCloses.length - 1]!;
       pendingPostSettleClose = last;
       for (let settle = 0; settle < 3; settle += 1) {
         frame += 1;
-        frames.flush(4, performance.now());
+        frameClamp = null;
+        flushOneBrowserFrame(performance.now());
         vi.advanceTimersByTime(16);
       }
       pendingPostSettleClose = null;
@@ -537,6 +697,8 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
 
   try {
     for (let s = 0; s < steps; s += 1) {
+      frame += 1;
+      frameClamp = null;
       const kind = allowed[Math.floor(next() * allowed.length)]!;
       actionsTaken.push(kind);
 
@@ -587,7 +749,9 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         if (candidates.length > 0) {
           const target = candidates[Math.floor(next() * candidates.length)]!;
           const delta = (next() < 0.5 ? -1 : 1) * (30 + Math.floor(next() * 70));
-          if (delta > 0) markActiveClosesDisrupted("growth_transient");
+          // A transient above the viewport physically shifts content above the anchor down then up.
+          // Growth transients below the viewport are never skipped (I7).
+          if (isAbove) markActiveClosesDisrupted("growth_transient");
           target.transientDelta = delta;
           target.transientFramesLeft = 1 + Math.floor(next() * 3);
           applyNativeClamp();
@@ -598,6 +762,75 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         clientHeight = 480 + Math.floor(next() * 240);
         applyNativeClamp();
         motion.notifyLayoutMutated();
+      } else if (kind === "section-resize-above") {
+        // Simulates a section resizing inside an activity group above the reading line
+        // when the view is not following (ActivityGroupCard.reconcileSectionOffsets).
+        if (!following) {
+          const candidates = rows.filter((r) => !r.animating && documentTopOf(r.index) < scrollTopValue);
+          if (candidates.length > 0) {
+            markActiveClosesDisrupted("section_resize_above");
+            const target = candidates[Math.floor(next() * candidates.length)]!;
+            const delta = (next() < 0.5 ? -1 : 1) * (20 + Math.floor(next() * 60));
+            const nextHeight = Math.max(24, target.height + delta);
+            const appliedDelta = nextHeight - target.height;
+            if (appliedDelta !== 0) {
+              target.height = nextHeight;
+              inExternalShift = true;
+              try {
+                motion.shiftContent(appliedDelta, motion.offsetY());
+              } finally {
+                inExternalShift = false;
+              }
+              applyNativeClamp();
+              motion.notifyLayoutMutated();
+            }
+          }
+        }
+      } else if (kind === "row-count-change") {
+        // Simulates rows being appended or removed (e.g. streaming turn arrival or pruning) during motions.
+        markActiveClosesDisrupted("viewport_resize");
+        const shouldRemove = rows.length > 6 && next() < 0.45;
+        if (shouldRemove) {
+          const removable = rows.filter((r) => !r.animating && r.transientFramesLeft === 0 && r !== injectedRow);
+          if (removable.length > 0) {
+            const victim = removable[Math.floor(next() * removable.length)]!;
+            victim.shell.remove();
+            const idx = rows.indexOf(victim);
+            if (idx >= 0) rows.splice(idx, 1);
+            for (let i = 0; i < rows.length; i += 1) rows[i]!.index = i;
+            applyNativeClamp();
+            motion.notifyLayoutMutated();
+          }
+        } else {
+          const shell = document.createElement("details");
+          const press = document.createElement("summary");
+          shell.appendChild(press);
+          inner.insertBefore(shell, afterRunway);
+          const collapsedHeight = 48;
+          const expandedHeight = 200 + Math.floor(next() * 120);
+          const open = next() < 0.5;
+          const row: RowModel = {
+            index: rows.length,
+            shell,
+            press,
+            collapsedHeight,
+            expandedHeight,
+            height: open ? expandedHeight : collapsedHeight,
+            open,
+            transientDelta: 0,
+            transientFramesLeft: 0,
+          };
+          const rect = () =>
+            ({
+              top: documentTopOf(row.index) - scrollTopValue,
+              height: Math.max(24, row.height + row.transientDelta),
+            }) as DOMRect;
+          shell.getBoundingClientRect = rect;
+          press.getBoundingClientRect = rect;
+          rows.push(row);
+          applyNativeClamp();
+          motion.notifyLayoutMutated();
+        }
       }
 
       // Half the time advance 1 frame to create mid-motion overlaps; half the time let motions finish.
@@ -612,11 +845,14 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         heldRangeFloor = 0;
         for (let settle = 0; settle < 40 && (extentHoldPx(viewport) > 0 || motion.tail.glidingToTail); settle += 1) {
           frame += 1;
-          frames.flush(4, performance.now());
+          frameClamp = null;
+          flushOneBrowserFrame(performance.now());
           await Promise.resolve();
           vi.advanceTimersByTime(16);
         }
-        frames.flush(8, performance.now());
+        frame += 1;
+        frameClamp = null;
+        flushOneBrowserFrame(performance.now());
         await Promise.resolve();
       }
     }
@@ -630,8 +866,9 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     heldRangeFloor = 0;
     for (let settle = 0; settle < 200; settle += 1) {
       frame += 1;
+      frameClamp = null;
       vi.advanceTimersByTime(16);
-      frames.flush(1, performance.now());
+      flushOneBrowserFrame(performance.now());
       await Promise.resolve();
       checkI3("settle");
       if (extentHoldPx(viewport) === 0 && !motion.tail.glidingToTail && settle >= 8) break;
@@ -644,7 +881,10 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       actions: actionsTaken,
       writes,
       closes,
+      disclosures,
       i3Violations,
+      i6Violations,
+      i6Observations,
       i7Exclusions,
       leaseObservations,
       finalOffset: viewport.scrollTop,
@@ -659,6 +899,58 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
+}
+
+/**
+ * I1: A scrollport makes at most one application offset write per frame.
+ * Synchronous external `shiftContent` calls (virtualizer / ActivityGroupCard section shifts)
+ * keep their synchronous return contract as a named exception.
+ */
+export function findI1Violations(result: InvariantRunResult): string[] {
+  const violations: string[] = [];
+  const byFrame = new Map<string, ApplicationWrite[]>();
+  for (const write of result.writes) {
+    if (write.externalShift) continue;
+    const key = `${write.frame}:${write.frameGen}`;
+    const list = byFrame.get(key) ?? [];
+    list.push(write);
+    byFrame.set(key, list);
+  }
+  for (const [key, list] of byFrame) {
+    if (list.length <= 1) continue;
+    const summary = list.map((w) => `${w.source}:${Math.round(w.from)}->${Math.round(w.to)}`).join(", ");
+    violations.push(
+      `seed=${result.seed} start=${result.start} reduced=${result.reducedMotion} frame=${key}: ` +
+        `${list.length} application writes in one frame (${summary})`,
+    );
+  }
+  return violations;
+}
+
+/**
+ * I2: During one disclosure motion (open or close, without external disruption), the offset does not reverse:
+ * after the first application write, no later write moves it the other way by more than one pixel.
+ */
+export function findI2ViolationsForDisclosures(result: InvariantRunResult): string[] {
+  const violations: string[] = [];
+  for (const disclosure of result.disclosures) {
+    if (disclosure.disruptedByExternalChange) continue;
+    let firstSign = 0;
+    for (const write of disclosure.writes) {
+      if (Math.abs(write.delta) <= 1) continue;
+      const sign = Math.sign(write.delta);
+      if (firstSign === 0) {
+        firstSign = sign;
+      } else if (sign !== firstSign) {
+        violations.push(
+          `seed=${result.seed} start=${result.start} reduced=${result.reducedMotion} ` +
+            `${disclosure.direction}#${disclosure.id}: offset reversed on frame ${write.frame} ` +
+            `(${write.source}: ${write.from} -> ${write.to}, delta=${write.delta})`,
+        );
+      }
+    }
+  }
+  return violations;
 }
 
 /**
@@ -682,6 +974,7 @@ export function summarizeCloseCoverage(results: readonly InvariantRunResult[]): 
     reversed: 0,
     growth_transient: 0,
     viewport_resize: 0,
+    section_resize_above: 0,
   };
   let generated = 0;
   let i2Checked = 0;
