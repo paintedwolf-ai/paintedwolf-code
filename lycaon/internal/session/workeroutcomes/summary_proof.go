@@ -11,13 +11,29 @@ import (
 )
 
 func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []api.Message, projectDir string) (workercompletion.WorkerCompletionProof, workercompletion.WorkspaceChangeObservation) {
-	changed, changeErr := m.inspectChanges(ctx, task, nil)
+	var (
+		entries   []workercompletion.ChangedEntry
+		changed   []string
+		changeErr error
+	)
+	if m.inspectEntries != nil {
+		entries, changeErr = m.inspectEntries(ctx, task, nil)
+		if len(entries) > 0 {
+			changed = make([]string, 0, len(entries))
+			for _, e := range entries {
+				changed = append(changed, e.Path)
+			}
+		}
+	} else if m.inspectChanges != nil {
+		changed, changeErr = m.inspectChanges(ctx, task, nil)
+		entries = workercompletion.ChangedEntriesFromPaths(changed)
+	}
 	observation := workercompletion.WorkspaceChangeObservation{Paths: changed, Err: changeErr}
 	var source workercompletion.SourceRevision
 	if task != nil && len(changed) > 0 {
 		source.Revision, source.RootDigest = m.verification.Revision(ctx, task.WorkspaceRoot)
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(messages, changed, source)
+	proof := workercompletion.BuildWorkerCompletionProofWithEntries(messages, entries, taskSuggestedPaths(task), source)
 	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
 	proof.DeclaredCommand = &command
 	if changeErr != nil {
@@ -36,4 +52,14 @@ func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []
 		return proof, observation
 	}
 	return proof.WithSourceRuns(runs), observation
+}
+
+func taskSuggestedPaths(task *api.WorkerTask) []string {
+	if task == nil {
+		return nil
+	}
+	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
+		return paths
+	}
+	return task.Files
 }
