@@ -27,7 +27,7 @@ export type SurfaceReveal = {
 };
 
 /** Bounded fallback when a compositor or headless display stalls rAF VSync. */
-const AFTER_PAINT_FALLBACK_MS = 120;
+const AFTER_PAINT_FALLBACK_MS = 250;
 
 export function afterPaint(run: () => void): () => void {
   // Hidden windows may throttle animation frames.
