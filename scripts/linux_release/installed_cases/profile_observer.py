@@ -36,7 +36,11 @@ def physical(path, directory=False):
     expected = stat.S_ISDIR if directory else stat.S_ISREG
     if (not expected(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
             or path.resolve(strict=True) != path or (not directory and info.st_size > 128 << 20)):
-        raise ValueError('profile observation requires private physical owned storage')
+        raise ValueError(
+            f'profile observation requires private physical owned storage '
+            f'(name={path.name} mode={oct(stat.S_IMODE(info.st_mode))} '
+            f'uid_ok={info.st_uid == os.getuid()} resolve_ok={path.resolve(strict=True) == path} dir={directory})'
+        )
     return info.st_dev, info.st_ino, info.st_uid, info.st_mode
 
 
