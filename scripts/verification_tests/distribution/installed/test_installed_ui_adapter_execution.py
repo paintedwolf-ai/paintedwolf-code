@@ -2069,3 +2069,148 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertTrue(res['default_selection_observed'])
         sidebar_btn.queryAction.assert_not_called()
         breadcrumb_btn.queryAction.return_value.doAction.assert_called_once_with(0)
+
+    def test_x11_ownership_helpers_and_activation_diagnostics(self):
+        from scripts.linux_release.installed_cases.x11 import ownership
+
+        # 1. descendant_pids: parses /proc/<pid>/stat with parens in comm, skips malformed & missing.
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            (proc / 'notpid').mkdir()
+            (proc / '100').mkdir()
+            (proc / '100' / 'stat').write_text('100 (pw-launch) S 1 100\n', encoding='utf-8')
+            (proc / '200').mkdir()
+            (proc / '200' / 'stat').write_text('200 (app (1)) S 100 100\n', encoding='utf-8')
+            (proc / '300').mkdir()
+            (proc / '300' / 'stat').write_text('300 (child) S 200 100\n', encoding='utf-8')
+            (proc / '400').mkdir()
+            (proc / '400' / 'stat').write_text('400 malformed\n', encoding='utf-8')
+            (proc / '500').mkdir()
+            (proc / '500' / 'stat').write_text('500 (short) S\n', encoding='utf-8')
+            self.assertEqual(ownership.descendant_pids([100, 100, -1], proc_root=proc), [100, 200, 300])
+        self.assertEqual(ownership.descendant_pids([100], proc_root=Path('/nonexistent-proc-dir')), [100])
+
+        # 2. x11_window_local_client_pid: invalid inputs, OSError, non-zero rc, valid pid, non-digit.
+        self.assertIsNone(ownership.x11_window_local_client_pid({}, '123'))
+        self.assertIsNone(ownership.x11_window_local_client_pid({'DISPLAY': ':0'}, '0'))
+        self.assertIsNone(ownership.x11_window_local_client_pid({'DISPLAY': ':0'}, 'not-a-wid'))
+        self.assertIsNone(
+            ownership.x11_window_local_client_pid(
+                {'DISPLAY': ':0'}, '123', run=MagicMock(side_effect=OSError('boom')),
+            )
+        )
+        self.assertIsNone(
+            ownership.x11_window_local_client_pid(
+                {'DISPLAY': ':0'}, '123', run=MagicMock(return_value=SimpleNamespace(returncode=1, stdout=b'')),
+            )
+        )
+        self.assertIsNone(
+            ownership.x11_window_local_client_pid(
+                {'DISPLAY': ':0'}, '123', run=MagicMock(return_value=SimpleNamespace(returncode=0, stdout=b'abc\n')),
+            )
+        )
+        self.assertEqual(
+            ownership.x11_window_local_client_pid(
+                {'DISPLAY': ':0'}, '123', run=MagicMock(return_value=SimpleNamespace(returncode=0, stdout=b'4321\n')),
+            ),
+            4321,
+        )
+
+        # 3. active_x11_window: falls back from getactivewindow to getwindowfocus, handles OSError.
+        def fake_active(cmd, **kw):
+            if cmd[1] == 'getactivewindow':
+                raise OSError('xdo err')
+            return SimpleNamespace(returncode=0, stdout=b'777\n')
+
+        self.assertEqual(ownership.active_x11_window({'DISPLAY': ':0'}, '/usr/bin/xdotool', run=fake_active), '777')
+        self.assertIsNone(
+            ownership.active_x11_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool',
+                run=MagicMock(return_value=SimpleNamespace(returncode=1, stdout=b'')),
+            )
+        )
+
+        # 4. x11_window_ownership_status: empty/0, pinned without PIDs, unowned.
+        self.assertEqual(ownership.x11_window_ownership_status({'DISPLAY': ':0'}, '0', {'0'}, set()), 'unowned')
+        self.assertEqual(ownership.x11_window_ownership_status({'DISPLAY': ':0'}, '99', {'99'}, set()), 'owned')
+        self.assertEqual(ownership.x11_window_ownership_status({'DISPLAY': ':0'}, '99', set(), set()), 'unowned')
+
+        # 5. x11_point_in_window: OSError, non-zero rc, window mismatch, malformed geom, inside/outside.
+        self.assertFalse(
+            ownership.x11_point_in_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', '55', 10, 10, run=MagicMock(side_effect=OSError('err')),
+            )
+        )
+        self.assertFalse(
+            ownership.x11_point_in_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', '55', 10, 10,
+                run=MagicMock(return_value=SimpleNamespace(returncode=1, stdout=b'')),
+            )
+        )
+        self.assertFalse(
+            ownership.x11_point_in_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', '55', 10, 10,
+                run=MagicMock(return_value=SimpleNamespace(returncode=0, stdout=b'WINDOW=99\nX=0\nY=0\nWIDTH=100\nHEIGHT=100\n')),
+            )
+        )
+        self.assertFalse(
+            ownership.x11_point_in_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', '55', 10, 10,
+                run=MagicMock(return_value=SimpleNamespace(returncode=0, stdout=b'WINDOW=55\nX=bad\n')),
+            )
+        )
+        self.assertTrue(
+            ownership.x11_point_in_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', '55', 15, 25,
+                run=MagicMock(return_value=SimpleNamespace(returncode=0, stdout=b'WINDOW=55\nX=10\nY=20\nWIDTH=50\nHEIGHT=50\n')),
+            )
+        )
+
+        # 6. activate_x11_window_with_reason: windowfocus fallback, OSError, and structured diag fields.
+        diag_empty: dict = {}
+        wid_none, err_none = ownership.activate_x11_window_with_reason(
+            {'DISPLAY': ':0'}, '/usr/bin/xdotool',
+            find_fn=lambda *a, **k: ([], set(), {100}),
+            active_fn=lambda *a, **k: '888',
+            diag=diag_empty,
+        )
+        self.assertIsNone(wid_none)
+        self.assertEqual(err_none, 'x11-window-activation-failed')
+        self.assertEqual(diag_empty, {
+            'candidate_wids': [], 'active_wid': '888', 'windowactivate_rc': None, 'display_set': True,
+        })
+
+        def fake_focus_fallback(cmd, **kw):
+            if cmd[1] == 'windowactivate':
+                return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+            if cmd[1] == 'windowfocus':
+                return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+            return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+
+        diag_ok: dict = {}
+        wid_foc, err_foc = ownership.activate_x11_window_with_reason(
+            {'DISPLAY': ':0'}, '/usr/bin/xdotool',
+            find_fn=lambda *a, **k: (['555'], set(), {100}),
+            ownership_fn=lambda *a, **k: 'owned',
+            active_fn=lambda *a, **k: '555',
+            run=fake_focus_fallback,
+            diag=diag_ok,
+        )
+        self.assertEqual(wid_foc, '555')
+        self.assertIsNone(err_foc)
+        self.assertEqual(diag_ok['windowactivate_rc'], 1)
+        self.assertEqual(diag_ok['active_wid'], '555')
+
+        diag_err: dict = {}
+        wid_err, err_code = ownership.activate_x11_window_with_reason(
+            {'DISPLAY': ':0'}, '/usr/bin/xdotool',
+            find_fn=lambda *a, **k: (['555'], set(), {100}),
+            ownership_fn=lambda *a, **k: 'owned',
+            active_fn=lambda *a, **k: '999',
+            run=MagicMock(side_effect=OSError('xdo fail')),
+            diag=diag_err,
+        )
+        self.assertIsNone(wid_err)
+        self.assertEqual(err_code, 'x11-window-activation-failed')
+        self.assertEqual(diag_err['candidate_wids'], ['555'])
+        self.assertEqual(diag_err['active_wid'], '999')
