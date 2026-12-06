@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,4 +72,27 @@ func DisableSentinel(t testing.TB) {
 	deny := func(string, string) bool { return false }
 	previous := repochange.SentinelDeviceCheckForTest.Swap(&deny)
 	t.Cleanup(func() { repochange.SentinelDeviceCheckForTest.Store(previous) })
+}
+
+// HoldDelivery blocks observer delivery for root until release is called (or
+// test cleanup runs), so tests can exercise fail-closed unsettled behavior.
+func HoldDelivery(t testing.TB, root string) (release func()) {
+	t.Helper()
+	clean := filepath.Clean(root)
+	gate := make(chan struct{})
+	var closeOnce, blockOnce sync.Once
+	unregister := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) != clean {
+			return
+		}
+		blockOnce.Do(func() { <-gate })
+	})
+	release = func() {
+		closeOnce.Do(func() {
+			close(gate)
+			unregister()
+		})
+	}
+	t.Cleanup(release)
+	return release
 }
