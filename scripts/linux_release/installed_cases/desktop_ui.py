@@ -387,29 +387,45 @@ class DesktopUI:
                     return wid
         return None
 
-    _APP_WM_CLASS_MARKERS = ('painted-wolf-code', 'paintedwolf-code', 'painted wolf code')
+    _APP_WM_CLASS_MARKERS = ('dev.paintedwolf.code', 'painted-wolf-code', 'paintedwolf-code', 'painted wolf code')
     _APP_X11_SEARCH_ARGS = (
-        ('--class', 'painted-wolf-code'),
+        ('--class', 'dev.paintedwolf.code'),
         ('--name', 'Painted Wolf Code'),
+        ('--class', 'painted-wolf-code'),
     )
 
     @classmethod
-    def _x11_window_matches_app_class(cls, env: dict[str, str], wid: str) -> bool:
+    def _x11_window_matches_app_class(cls, env: dict[str, str], wid: str, xdotool_bin: str | None = None) -> bool:
+        if not wid or wid == '0':
+            return False
+        if xdotool_bin:
+            for flag, pattern in cls._APP_X11_SEARCH_ARGS[:2]:
+                try:
+                    res = subprocess.run([xdotool_bin, 'search', '--onlyvisible', flag, pattern],
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                         env=env, timeout=5, check=False)
+                    if res.returncode == 0 and wid in {l.strip() for l in cls._decode_stdout(res).splitlines()}:
+                        return True
+                except (OSError, subprocess.SubprocessError):
+                    continue
+            try:
+                res = subprocess.run([xdotool_bin, 'getwindowname', wid],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     env=env, timeout=5, check=False)
+                if res.returncode == 0 and any(m in cls._decode_stdout(res).lower() for m in cls._APP_WM_CLASS_MARKERS):
+                    return True
+            except (OSError, subprocess.SubprocessError):
+                pass
         xprop_bin = shutil.which('xprop')
-        if not xprop_bin or not wid or wid == '0':
+        if not xprop_bin:
             return False
         try:
-            res = subprocess.run(
-                [xprop_bin, '-id', wid, 'WM_CLASS'],
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                env=env, timeout=5, check=False,
-            )
+            res = subprocess.run([xprop_bin, '-id', wid, 'WM_CLASS'],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 env=env, timeout=5, check=False)
+            return res.returncode == 0 and any(m in cls._decode_stdout(res).lower() for m in cls._APP_WM_CLASS_MARKERS)
         except (OSError, subprocess.SubprocessError):
             return False
-        if res.returncode != 0:
-            return False
-        out = cls._decode_stdout(res).lower()
-        return any(marker in out for marker in cls._APP_WM_CLASS_MARKERS)
 
     @classmethod
     def _x11_window_is_owned_wid(
@@ -437,7 +453,7 @@ class DesktopUI:
                         return True
             except (OSError, subprocess.SubprocessError):
                 pass
-        return cls._x11_window_matches_app_class(env, wid)
+        return cls._x11_window_matches_app_class(env, wid, xdotool_bin=xdotool_bin)
 
     @classmethod
     def _find_x11_window_ids(
