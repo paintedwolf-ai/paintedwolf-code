@@ -469,12 +469,13 @@ def _assert_app_healthy(app: InstalledApp, label: str) -> dict:
 def _click_atspi_control(ui: DesktopUI, names: tuple[str, ...], timeout: float = 10.0) -> str | None:
     """Click the first visible actionable AT-SPI control matching one of the accessible names."""
     wanted = {name.lower() for name in names}
+    api = getattr(ui, "api", None)
     preferred_roles = {
-        int(getattr(ui.api, "ROLE_PUSH_BUTTON", 43)),
-        int(getattr(ui.api, "ROLE_PAGE_TAB", 37)),
-        int(getattr(ui.api, "ROLE_LIST_ITEM", 33)),
-        int(getattr(ui.api, "ROLE_MENU_ITEM", 36)),
-        int(getattr(ui.api, "ROLE_TOGGLE_BUTTON", 60)),
+        int(getattr(api, "ROLE_PUSH_BUTTON", 43)),
+        int(getattr(api, "ROLE_PAGE_TAB", 37)),
+        int(getattr(api, "ROLE_LIST_ITEM", 33)),
+        int(getattr(api, "ROLE_MENU_ITEM", 36)),
+        int(getattr(api, "ROLE_TOGGLE_BUTTON", 60)),
     }
     deadline = time.monotonic() + timeout
     while ui.app.process.poll() is None and time.monotonic() < deadline:
@@ -494,7 +495,11 @@ def _click_atspi_control(ui: DesktopUI, names: tuple[str, ...], timeout: float =
                         continue
                     if action is None or action.nActions <= 0:
                         continue
-                    if int(node.getRole()) in preferred_roles:
+                    try:
+                        role = int(node.getRole())
+                    except Exception:
+                        role = -1
+                    if role in preferred_roles:
                         if action.doAction(0) is True:
                             return label
                     elif fallback_node is None:
