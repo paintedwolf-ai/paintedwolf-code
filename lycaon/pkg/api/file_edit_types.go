@@ -49,8 +49,9 @@ func afterStateOf(after string, deleted bool) fileTextState {
 }
 
 type omittedFileSpan struct {
-	first fileTextState
-	last  fileTextState
+	first     fileTextState
+	last      fileTextState
+	committed bool
 }
 
 // OmittedFileEdits tracks files omitted from a bounded edit list so each
@@ -60,12 +61,41 @@ type OmittedFileEdits struct {
 	spans map[FileEditKey]omittedFileSpan
 }
 
-// Len reports how many omitted file identities are currently tracked.
+// Len reports how many uncommitted omitted file identities are currently tracked.
 func (o *OmittedFileEdits) Len() int {
 	if o == nil {
 		return 0
 	}
-	return len(o.spans)
+	n := 0
+	for _, span := range o.spans {
+		if !span.committed {
+			n++
+		}
+	}
+	return n
+}
+
+// TakeCommitted extracts uncommitted omitted-file spans for delivery while
+// retaining all omitted identities as committed so later edits to those paths
+// are neither re-added nor double-counted, and a delayed return to original
+// text yields a negative omitted delta.
+func (o *OmittedFileEdits) TakeCommitted() OmittedFileEdits {
+	if o == nil || len(o.spans) == 0 {
+		return OmittedFileEdits{}
+	}
+	var taken map[FileEditKey]omittedFileSpan
+	for key, span := range o.spans {
+		if span.committed {
+			continue
+		}
+		if taken == nil {
+			taken = make(map[FileEditKey]omittedFileSpan)
+		}
+		taken[key] = span
+		span.committed = true
+		o.spans[key] = span
+	}
+	return OmittedFileEdits{spans: taken}
 }
 
 // Record records edit into edits and omitted using RecordFileEdit, enforcing
@@ -85,9 +115,7 @@ func (o *OmittedFileEdits) Record(edits []FileEditSnapshot, omitted int, edit Fi
 		}
 		if span.first == span.last {
 			delete(o.spans, key)
-			if omitted > 0 {
-				omitted--
-			}
+			omitted--
 		} else {
 			o.spans[key] = span
 		}
@@ -120,16 +148,20 @@ func (o *OmittedFileEdits) Record(edits []FileEditSnapshot, omitted int, edit Fi
 	return edits, omitted
 }
 
-// Merge folds another tracker's omitted files and count into o without
-// double-counting identities already held or omitted.
+// Merge folds another tracker's uncommitted omitted files and count (or signed
+// delta from a delayed batch) into o without double-counting identities already
+// held or omitted.
 func (o *OmittedFileEdits) Merge(edits []FileEditSnapshot, omitted int, other *OmittedFileEdits, otherOmitted int) ([]FileEditSnapshot, int) {
-	if untracked := otherOmitted - other.Len(); untracked > 0 {
+	if untracked := otherOmitted - other.Len(); untracked != 0 {
 		omitted += untracked
 	}
 	if other == nil || len(other.spans) == 0 {
 		return edits, omitted
 	}
 	for key, otherSpan := range other.spans {
+		if otherSpan.committed {
+			continue
+		}
 		if span, ok := o.spans[key]; ok {
 			switch {
 			case span.last == otherSpan.first:
@@ -139,9 +171,7 @@ func (o *OmittedFileEdits) Merge(edits []FileEditSnapshot, omitted int, other *O
 			}
 			if span.first == span.last {
 				delete(o.spans, key)
-				if omitted > 0 {
-					omitted--
-				}
+				omitted--
 			} else {
 				o.spans[key] = span
 			}

@@ -210,3 +210,93 @@ func TestProgramEffectsAreRecordedOnceWhateverTheOrder(t *testing.T) {
 		}
 	}
 }
+
+// Across the detach boundary (inline TakeCommitted -> stored row, then detached
+// TakeCommitted -> AppendProgramEffects), I5 count-once and return-to-original
+// invariants hold for every combination of inline and delayed edits to the same path.
+func TestProgramEffectsPreservesI5AcrossDetachBoundary(t *testing.T) {
+	big1 := strings.Repeat("a", api.MaxFileEditBytes+1)
+	big2 := strings.Repeat("b", api.MaxFileEditBytes+1)
+
+	cases := []struct {
+		name        string
+		inline      []api.FileEditSnapshot
+		delayed     []api.FileEditSnapshot
+		wantHeld    string
+		wantOmitted int
+	}{
+		{
+			name:        "delayed re-omit of already omitted path counts once",
+			inline:      []api.FileEditSnapshot{textEdit("x.txt", "0", big1)},
+			delayed:     []api.FileEditSnapshot{textEdit("x.txt", big1, big2)},
+			wantHeld:    "",
+			wantOmitted: 1,
+		},
+		{
+			name:        "delayed small edit of already omitted path is not re-added",
+			inline:      []api.FileEditSnapshot{textEdit("x.txt", "0", big1)},
+			delayed:     []api.FileEditSnapshot{textEdit("x.txt", big1, "small")},
+			wantHeld:    "",
+			wantOmitted: 1,
+		},
+		{
+			name:        "delayed return to original clears omission count",
+			inline:      []api.FileEditSnapshot{textEdit("x.txt", "0", big1)},
+			delayed:     []api.FileEditSnapshot{textEdit("x.txt", big1, "0")},
+			wantHeld:    "",
+			wantOmitted: 0,
+		},
+		{
+			name:        "inline held path omitted in delayed batch is evicted not double counted",
+			inline:      []api.FileEditSnapshot{textEdit("y.txt", "1", "2")},
+			delayed:     []api.FileEditSnapshot{textEdit("y.txt", "2", big1)},
+			wantHeld:    "",
+			wantOmitted: 1,
+		},
+		{
+			name:        "inline held path omitted then reverted to original in delayed batch",
+			inline:      []api.FileEditSnapshot{textEdit("y.txt", "1", "2")},
+			delayed:     []api.FileEditSnapshot{textEdit("y.txt", "2", big1), textEdit("y.txt", big1, "1")},
+			wantHeld:    "",
+			wantOmitted: 0,
+		},
+		{
+			name:        "delayed revert then small re-edit holds the path with zero omitted",
+			inline:      []api.FileEditSnapshot{textEdit("x.txt", "0", big1)},
+			delayed:     []api.FileEditSnapshot{textEdit("x.txt", big1, "0"), textEdit("x.txt", "0", "tiny")},
+			wantHeld:    "x.txt:0>tiny",
+			wantOmitted: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, sessionStore, sessionID := programEffectsFixture(t)
+			programOut := &tools.ToolInvocationOut{}
+			for _, edit := range tc.inline {
+				programOut.RecordFileEdit(edit)
+			}
+			// Simulate park/background draining inline effects onto the initial transcript row.
+			initial := programOut.TakeCommitted()
+			row := commandRow("c1", initial.FileEdits...)
+			row.ToolResult.FileEditsOmitted = initial.FileEditsOmitted
+			testutil.FailErr(t, "store initial result", svc.Append(t.Context(), sessionID, row))
+
+			// Simulate detached stage continuing on the same programOut, then delivering late effects.
+			for _, edit := range tc.delayed {
+				programOut.RecordFileEdit(edit)
+			}
+			late := programOut.TakeCommitted()
+			svc.AppendProgramEffects(t.Context(), sessionID, "c1", tools.ProgramEffects{
+				FileEdits:    late.FileEdits,
+				Omitted:      late.FileEditsOmitted,
+				OmittedEdits: late.OmittedFileEdits(),
+			})
+
+			gotHeld, gotOmitted := storedEdits(t, sessionStore, sessionID, "c1")
+			if gotHeld != tc.wantHeld || gotOmitted != tc.wantOmitted {
+				t.Fatalf("stored held=%q omitted=%d, want held=%q omitted=%d", gotHeld, gotOmitted, tc.wantHeld, tc.wantOmitted)
+			}
+		})
+	}
+}

@@ -22,7 +22,7 @@ type pendingProgramEffects struct {
 // AppendProgramEffects adds a detached program's later file edits to the
 // stored result of the call that started it, and publishes the changed row.
 func (m *Service) AppendProgramEffects(ctx context.Context, sessionID, toolCallID string, late tools.ProgramEffects) {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || (len(late.FileEdits) == 0 && late.Omitted == 0 && late.Observation == nil && late.SourceContext == nil) {
+	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || (len(late.FileEdits) == 0 && late.Omitted == 0 && late.OmittedEdits.Len() == 0 && late.Observation == nil && late.SourceContext == nil) {
 		return
 	}
 	// The lookup and the hold are one step, so a row stored meanwhile finds the hold.
@@ -94,10 +94,16 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 	}
 	result := *message.ToolResult
 	result.FileEdits = append([]api.FileEditSnapshot(nil), result.FileEdits...)
-	result.FileEditsOmitted += late.Omitted
 	var omitted api.OmittedFileEdits
+	result.FileEdits, result.FileEditsOmitted = omitted.Merge(
+		result.FileEdits, result.FileEditsOmitted,
+		&late.OmittedEdits, late.Omitted,
+	)
 	for _, edit := range late.FileEdits {
 		result.FileEdits, result.FileEditsOmitted = omitted.Record(result.FileEdits, result.FileEditsOmitted, edit)
+	}
+	if result.FileEditsOmitted < 0 {
+		result.FileEditsOmitted = 0
 	}
 	if late.Observation != nil {
 		result.CardFacts = slices.DeleteFunc(slices.Clone(result.CardFacts), func(fact api.ActionFact) bool {
