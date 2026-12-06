@@ -310,6 +310,101 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
                 res_unseen, _ = self._run(apps_unseen, reflink_vol=Path(reflink_tmp))
             self.assertEqual(res_unseen["status"], "failed")
 
+    def test_observe_opened_fixture_in_ui_and_store_baseline_cli_branches(self) -> None:
+        from types import SimpleNamespace
+
+        # 1. _observe_opened_fixture_in_ui finds visible matching node
+        node = SimpleNamespace(name="storage-fixture-reflink.txt")
+
+        class _FakeUI:
+            def __init__(self, _app):
+                self.clicks: list[str] = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def click(self, label: str) -> None:
+                self.clicks.append(label)
+
+            def windows(self, _dl):
+                return [(None, SimpleNamespace(name="win"))]
+
+            def descendants(self, _win, _dl):
+                return [node]
+
+            def visible(self, _n) -> bool:
+                return True
+
+        with (
+            mock.patch.object(drs, "DesktopUI", _FakeUI),
+            mock.patch.object(drs, "dismiss_first_run_gate", side_effect=CaseUnavailable("none")),
+            mock.patch.object(drs.time, "sleep", return_value=None),
+        ):
+            self.assertTrue(drs._observe_opened_fixture_in_ui(_FakeApp(), "storage-fixture-reflink.txt", timeout=0.05))
+
+        # 2. _observe_opened_fixture_in_ui returns False on timeout when unseen
+        class _EmptyUI(_FakeUI):
+            def click(self, label: str) -> None:
+                raise CaseUnavailable("no-files")
+
+            def descendants(self, _win, _dl):
+                return []
+
+        clock = {"t": 0.0}
+        with (
+            mock.patch.object(drs, "DesktopUI", _EmptyUI),
+            mock.patch.object(drs, "dismiss_first_run_gate", return_value=[]),
+            mock.patch.object(drs.time, "monotonic", side_effect=lambda: (clock.__setitem__("t", clock["t"] + 5.0) or clock["t"])),
+            mock.patch.object(drs.time, "sleep", return_value=None),
+        ):
+            self.assertFalse(drs._observe_opened_fixture_in_ui(_FakeApp(), "missing.txt", timeout=1.0))
+
+        # 3. _verify_store_baseline_cli non-zero exit and invalid JSON fail closed
+        with mock.patch.object(drs, "run", return_value={"exit_code": 1, "timed_out": False, "output_limit": False, "stdout": b""}):
+            with self.assertRaises(CaseFailed):
+                drs._verify_store_baseline_cli(_binding(), Path("/tmp/store.db"))
+        with mock.patch.object(drs, "run", return_value={"exit_code": 0, "timed_out": False, "output_limit": False, "stdout": b"not-json"}):
+            with self.assertRaises(CaseFailed):
+                drs._verify_store_baseline_cli(_binding(), Path("/tmp/store.db"))
+
+        # 4. _verify_app_volume_storage_io error branches: unsupported fstype, no ficlone, pw open failed, missing project
+        with tempfile.TemporaryDirectory() as tmp:
+            vol = Path(tmp)
+            with mock.patch.object(drs, "_mount_fstype", return_value="ext4"):
+                with self.assertRaises(CaseFailed):
+                    drs._verify_app_volume_storage_io(_binding(), vol, "reflink")
+            with (
+                mock.patch.object(drs, "_mount_fstype", return_value="btrfs"),
+                mock.patch.object(drs, "_probe_ficlone_supported", return_value=False),
+            ):
+                with self.assertRaises(CaseFailed):
+                    drs._verify_app_volume_storage_io(_binding(), vol, "reflink")
+            with (
+                mock.patch.object(drs, "_mount_fstype", return_value="ext4"),
+                mock.patch.object(drs, "_probe_ficlone_supported", return_value=False),
+                mock.patch.object(drs, "InstalledApp", return_value=_FakeApp()),
+                mock.patch.object(drs, "interactive_window", return_value={"visible": True}),
+                mock.patch.object(drs, "run", return_value={"exit_code": 2, "timed_out": False, "output_limit": False, "stdout": b""}),
+            ):
+                with self.assertRaises(CaseFailed):
+                    drs._verify_app_volume_storage_io(_binding(), vol, "ext4")
+            clock2 = {"t": 0.0}
+            with (
+                mock.patch.object(drs, "_mount_fstype", return_value="ext4"),
+                mock.patch.object(drs, "_probe_ficlone_supported", return_value=False),
+                mock.patch.object(drs, "InstalledApp", return_value=_FakeApp()),
+                mock.patch.object(drs, "interactive_window", return_value={"visible": True}),
+                mock.patch.object(drs, "run", return_value={"exit_code": 0, "timed_out": False, "output_limit": False, "stdout": b""}),
+                mock.patch.object(drs, "project_for_owned_root", return_value=None),
+                mock.patch.object(drs.time, "monotonic", side_effect=lambda: (clock2.__setitem__("t", clock2["t"] + 6.0) or clock2["t"])),
+                mock.patch.object(drs.time, "sleep", return_value=None),
+            ):
+                with self.assertRaises(CaseFailed):
+                    drs._verify_app_volume_storage_io(_binding(), vol, "ext4")
+
     def test_full_pass_only_when_ext4_reflink_and_app_storage_io_all_pass(self) -> None:
         with tempfile.TemporaryDirectory() as reflink_tmp:
             apps = [
