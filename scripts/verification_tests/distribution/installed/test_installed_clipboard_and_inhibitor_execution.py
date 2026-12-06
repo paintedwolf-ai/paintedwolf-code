@@ -489,6 +489,7 @@ class ClipboardDriverTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
             mock.patch.object(desktop_clipboard, "InstalledApp", return_value=app),
+            mock.patch.object(desktop_clipboard, "session_environment", return_value={"DISPLAY": ":99"}),
             mock.patch.object(desktop_clipboard, "interactive_window", return_value={"visible": True}),
             mock.patch.object(desktop_clipboard, "DesktopUI", return_value=fake_ui),
             mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
