@@ -76,6 +76,7 @@ def _fill_first(
     *,
     require_showing: bool = True,
     dialog_name: str | None = None,
+    allow_keyboard_fallback: bool = False,
 ) -> str:
     attempts: list[dict] = []
     fill_kwargs: dict = {}
@@ -83,6 +84,8 @@ def _fill_first(
         fill_kwargs['require_showing'] = False
     if dialog_name is not None:
         fill_kwargs['dialog_name'] = dialog_name
+    if allow_keyboard_fallback:
+        fill_kwargs['allow_keyboard_fallback'] = True
     for name in labels:
         try:
             if fill_kwargs:
@@ -231,8 +234,22 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
                 }
             raise
         ui.click('OpenAI-compatible', require_showing=False, dialog_name='Add an AI provider')
-        _fill_first(ui, PROVIDER_NAME_FIELDS, label, require_showing=False, dialog_name='Add an AI provider')
-        _fill_first(ui, PROVIDER_URL_FIELDS, fixture.base_url, require_showing=False, dialog_name='Add an AI provider')
+        _fill_first(
+            ui,
+            PROVIDER_NAME_FIELDS,
+            label,
+            require_showing=False,
+            dialog_name='Add an AI provider',
+            allow_keyboard_fallback=True,
+        )
+        _fill_first(
+            ui,
+            PROVIDER_URL_FIELDS,
+            fixture.base_url,
+            require_showing=False,
+            dialog_name='Add an AI provider',
+            allow_keyboard_fallback=True,
+        )
         ui.click('Add AI provider', require_showing=False, dialog_name='Add an AI provider')
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
