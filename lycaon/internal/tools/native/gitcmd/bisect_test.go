@@ -241,3 +241,27 @@ func TestBisectRefusesUnsupportedForms(t *testing.T) {
 	testutil.FailErr(t, "start", h.exec("git", "bisect", "start", "HEAD", "HEAD~11").err)
 	h.exec("git", "bisect", "run", "sh", "./check.sh").refused(t, "run without dispatch", "COMMAND_NATIVE_FORM_UNSUPPORTED")
 }
+
+func TestBisectOnlySkippedCommitsLeftMatchesGit(t *testing.T) {
+	t.Parallel()
+	h := newBisectHarness(t)
+	reference := newBisectHarness(t)
+	testutil.FailErr(t, "start", h.exec("git", "bisect", "start", "HEAD", "HEAD~2").err)
+	_, _, startStatus := reference.direct(reference.root, "bisect", "start", "HEAD", "HEAD~2")
+	if startStatus != 0 {
+		t.Fatalf("reference start status %d", startStatus)
+	}
+	got := h.exec("git", "bisect", "skip")
+	testutil.FailErr(t, "skip", got.err)
+	wantStdout, _, wantStatus := reference.direct(reference.root, "bisect", "skip")
+	if got.stdout != wantStdout || got.result.Status != wantStatus {
+		t.Fatalf("skip stdout %q\nwant   %q\nstatus %d want %d", got.stdout, wantStdout, got.result.Status, wantStatus)
+	}
+	if !strings.Contains(got.stdout, "The first 'bad' commit could be any of:\n") {
+		t.Fatalf("skip output %q missing quoted term", got.stdout)
+	}
+	log, _ := h.bisectFile("BISECT_LOG")
+	if !strings.Contains(log, "# possible first 'bad' commit:") {
+		t.Fatalf("BISECT_LOG %q missing quoted possible-first comment", log)
+	}
+}
