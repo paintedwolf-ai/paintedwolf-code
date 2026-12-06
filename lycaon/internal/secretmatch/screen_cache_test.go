@@ -181,14 +181,16 @@ func TestCachedHitsAreCopiedPerCaller(t *testing.T) {
 }
 
 // Exercises the real bundled Matcher screening path across repeated requests
-// with 5,000 interleaved unrelated bodies, observing catalog scans via
-// Matcher.CatalogScanCount().
+// with 5,000 interleaved unrelated bodies, observing catalog misses via a
+// test-owned counting closure wrapping m.runCatalog.
 func TestProductionScreenPathResidencyAcrossInterleavedBodies(t *testing.T) {
-	if (*Matcher)(nil).CatalogScanCount() != 0 {
-		t.Fatal("nil Matcher reported non-zero catalog scan count")
-	}
 	ctx := context.Background()
 	m := loadBundled(t)
+	scans := 0
+	m.catalogScan = func(ctx context.Context, s string) []Match {
+		scans++
+		return m.runCatalog(ctx, s)
+	}
 	live := []string{
 		bodyWith("aws_key = " + plantAWS),
 		bodyWith("gh = " + plantGitHub),
@@ -198,23 +200,23 @@ func TestProductionScreenPathResidencyAcrossInterleavedBodies(t *testing.T) {
 	for _, body := range live {
 		_ = m.ScreenLabeledContext(ctx, "", body)
 	}
-	if got := m.CatalogScanCount(); got != int64(len(live)) {
-		t.Fatalf("initial production catalog scans = %d, want %d", got, len(live))
+	if scans != len(live) {
+		t.Fatalf("initial production catalog scans = %d, want %d", scans, len(live))
 	}
 
 	const interleaved = 5000
 	for i := range interleaved {
 		_ = m.ScreenLabeledContext(ctx, "", "unrelated-body-"+itoa(i))
 	}
-	afterInterleaved := m.CatalogScanCount()
-	if afterInterleaved != int64(len(live)+interleaved) {
+	afterInterleaved := scans
+	if afterInterleaved != len(live)+interleaved {
 		t.Fatalf("catalog scans after interleaved bodies = %d, want %d", afterInterleaved, len(live)+interleaved)
 	}
 
 	for _, body := range live {
 		_ = m.ScreenLabeledContext(ctx, "", body)
 	}
-	if rescans := m.CatalogScanCount() - afterInterleaved; rescans != 0 {
+	if rescans := scans - afterInterleaved; rescans != 0 {
 		t.Fatalf("production path rescanned %d live bodies after %d interleaved bodies, want 0", rescans, interleaved)
 	}
 }

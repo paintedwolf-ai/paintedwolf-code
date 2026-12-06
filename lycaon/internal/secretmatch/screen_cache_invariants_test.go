@@ -11,22 +11,23 @@ import (
 )
 
 // newCountingMatcher builds a Matcher wired to the production screenRaw /
-// catalogMatches / screenCache path with a counting catalog scanner.
-func newCountingMatcher(budget int, hits func(body string) []Match) (*Matcher, map[string]int) {
+// catalogMatches / screenCache path with a test-owned counting closure at the
+// catalog miss boundary.
+func newCountingMatcher(budget int, hits func(body string) []Match) (*Matcher, *int, map[string]int) {
+	scans := 0
 	byBody := map[string]int{}
 	m := &Matcher{
 		screenCache: newScreenCache(budget),
-		catalogHook: catalogScanHook{
-			fn: func(_ context.Context, body string) []Match {
-				byBody[body]++
-				if hits != nil {
-					return hits(body)
-				}
-				return nil
-			},
+		catalogScan: func(_ context.Context, body string) []Match {
+			scans++
+			byBody[body]++
+			if hits != nil {
+				return hits(body)
+			}
+			return nil
 		},
 	}
-	return m, byBody
+	return m, &scans, byBody
 }
 
 func randomMatches(rng *rand.Rand, maxSpans int) []Match {
@@ -71,21 +72,21 @@ func TestScreenCacheInvariantI4ContentInUseNeverRescanned(t *testing.T) {
 			if totalCharge > screenCacheBudgetBytes {
 				continue
 			}
-			m, _ := newCountingMatcher(screenCacheBudgetBytes, nil)
+			m, scans, _ := newCountingMatcher(screenCacheBudgetBytes, nil)
 			for i := range tc.n {
 				m.ScreenContext(ctx, "req-"+strconv.Itoa(i))
 			}
-			if got := m.CatalogScanCount(); got != int64(tc.n) {
-				t.Fatalf("case %d (N=%d, K=%d): initial catalog scans = %d, want %d", idx, tc.n, tc.k, got, tc.n)
+			if *scans != tc.n {
+				t.Fatalf("case %d (N=%d, K=%d): initial catalog scans = %d, want %d", idx, tc.n, tc.k, *scans, tc.n)
 			}
 			for i := range tc.k {
 				m.ScreenContext(ctx, "unrelated-"+strconv.Itoa(i))
 			}
-			beforeSecond := m.CatalogScanCount()
+			beforeSecond := *scans
 			for i := range tc.n {
 				m.ScreenContext(ctx, "req-"+strconv.Itoa(i))
 			}
-			if rescans := m.CatalogScanCount() - beforeSecond; rescans != 0 {
+			if rescans := *scans - beforeSecond; rescans != 0 {
 				t.Fatalf("case %d (N=%d, K=%d): rescanned %d bodies on second pass, want 0", idx, tc.n, tc.k, rescans)
 			}
 		}
@@ -96,7 +97,7 @@ func TestScreenCacheInvariantI4ContentInUseNeverRescanned(t *testing.T) {
 		for trial := range 30 {
 			budget := (16 + rng.IntN(128)) * screenCacheEntryBytes
 			hitsByBody := make(map[string][]Match)
-			m, _ := newCountingMatcher(budget, func(body string) []Match {
+			m, scans, _ := newCountingMatcher(budget, func(body string) []Match {
 				return hitsByBody[body]
 			})
 			target := "target-" + strconv.Itoa(trial)
@@ -122,9 +123,9 @@ func TestScreenCacheInvariantI4ContentInUseNeverRescanned(t *testing.T) {
 				interleavedCharge += ch
 			}
 
-			before := m.CatalogScanCount()
+			before := *scans
 			m.ScreenContext(ctx, target)
-			if m.CatalogScanCount() != before {
+			if *scans != before {
 				t.Fatalf("trial %d: target (charge=%d) was rescanned after interleavedCharge=%d <= budget-charge=%d (budget=%d)",
 					trial, targetCharge, interleavedCharge, remaining, budget)
 			}
@@ -145,7 +146,7 @@ func TestScreenCacheInvariantI5GrowingSessionScansOnlyNew(t *testing.T) {
 			{2500, 30, 20},
 		} {
 			t.Run(fmt.Sprintf("live=%d", shape.live), func(t *testing.T) {
-				m, byBody := newCountingMatcher(screenCacheBudgetBytes, nil)
+				m, scans, byBody := newCountingMatcher(screenCacheBudgetBytes, nil)
 				live := make([]string, shape.live)
 				for i := range live {
 					live[i] = "live-" + strconv.Itoa(i)
@@ -171,9 +172,9 @@ func TestScreenCacheInvariantI5GrowingSessionScansOnlyNew(t *testing.T) {
 						t.Fatalf("live body %q scanned %d times across %d requests, want 1", b, got, requests)
 					}
 				}
-				wantTotal := int64(len(live) + requests*shape.foreign)
-				if got := m.CatalogScanCount(); got != wantTotal {
-					t.Fatalf("total catalog scans = %d, want %d (exact distinct bodies)", got, wantTotal)
+				wantTotal := len(live) + requests*shape.foreign
+				if *scans != wantTotal {
+					t.Fatalf("total catalog scans = %d, want %d (exact distinct bodies)", *scans, wantTotal)
 				}
 			})
 		}
@@ -182,7 +183,7 @@ func TestScreenCacheInvariantI5GrowingSessionScansOnlyNew(t *testing.T) {
 	t.Run("RandomGrowingSubsets", func(t *testing.T) {
 		rng := rand.New(rand.NewPCG(501, 502))
 		for trial := range 20 {
-			m, byBody := newCountingMatcher(screenCacheBudgetBytes, nil)
+			m, _, byBody := newCountingMatcher(screenCacheBudgetBytes, nil)
 			live := make([]string, 200+rng.IntN(1000))
 			for i := range live {
 				live[i] = fmt.Sprintf("t%d-init-%d", trial, i)
