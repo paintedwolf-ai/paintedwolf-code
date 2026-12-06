@@ -970,21 +970,22 @@ class ClipboardDriverTests(unittest.TestCase):
             wid = desktop_clipboard._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
         self.assertEqual(int(wid, 0), 0x300)
 
-        # 3) PID-namespace case: search --pid is empty, --class finds 0x400, getwindowpid returns inner PID 2, WM_CLASS confirms ownership.
+        # 3) PID-namespace case: search --pid is empty, --class dev.paintedwolf.code finds 0x400, getwindowpid returns inner PID 2, getwindowname confirms ownership (without xprop or getwindowclassname).
         def fake_pidns(cmd, **_kwargs):
             if cmd[1] == "search" and "--pid" in cmd:
                 return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
-            if cmd[1] == "search" and "--class" in cmd:
+            if cmd[1] == "search" and "--class" in cmd and "dev.paintedwolf.code" in cmd:
                 return SimpleNamespace(returncode=0, stdout=b"0x400\n", stderr=b"")
             if cmd[1] == "getactivewindow":
                 return SimpleNamespace(returncode=0, stdout=b"0x401\n", stderr=b"")
             if cmd[1] == "getwindowpid":
                 return SimpleNamespace(returncode=0, stdout=b"2\n", stderr=b"")
-            if cmd[1] == "getwindowclassname" or "WM_CLASS" in cmd:
-                return SimpleNamespace(returncode=0, stdout=b'WM_CLASS(STRING) = "painted-wolf-code", "Painted Wolf Code"\n', stderr=b"")
-            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "getwindowname":
+                return SimpleNamespace(returncode=0, stdout=b"Painted Wolf Code\n", stderr=b"")
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
 
         with (
+            mock.patch.object(desktop_clipboard.shutil, "which", return_value=None),
             mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
             mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_pidns),
         ):
