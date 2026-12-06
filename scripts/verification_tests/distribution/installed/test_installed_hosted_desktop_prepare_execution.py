@@ -138,7 +138,7 @@ class PrepareTests(unittest.TestCase):
     def test_the_disposable_account_desktop_session_and_record_come_from_the_selected_controller(self):
         with Host() as host:
             result = host.prepare()
-            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'systemctl', 'runuser'])
+            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser'])
             self.assertEqual(host.calls[1][0], ['apt-get', 'update'])
             self.assertEqual(host.calls[2][0][:4], ['apt-get', 'install', '-y', '--no-install-recommends'])
             self.assertEqual(host.calls[3][0], ['useradd', '--create-home', '--shell', '/bin/bash', USER])
@@ -148,6 +148,12 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual(host.calls[8][0], ['systemctl', 'restart', 'gdm3'])
             self.assertEqual(host.calls[9][0][:3], ['runuser', '-u', USER])
             self.assertEqual(host.calls[9][2], host.home)
+            gsettings_calls = [args[-3:] for args, _, _ in host.calls[10:13]]
+            self.assertEqual(gsettings_calls, [
+                ['org.gnome.desktop.session', 'idle-delay', 'uint32 0'],
+                ['org.gnome.desktop.screensaver', 'lock-enabled', 'false'],
+                ['org.gnome.desktop.screensaver', 'idle-activation-enabled', 'false'],
+            ])
             self.assertTrue((host.home / '.ssh').is_dir())
             self.assertEqual(stat.S_IMODE((host.home / '.ssh').stat().st_mode), 0o700)
             self.assertTrue((host.home / '.Xauthority').is_symlink())
@@ -173,6 +179,11 @@ class PrepareTests(unittest.TestCase):
             self.assertIs(result['application_qualified'], False)
             self.assertEqual(host.mocks[9].call_count, 2)
             host.mocks[10].assert_called_once_with(host.home / '.Xauthority', 1001, 1001)
+
+    def test_prepare_unlocks_session_when_session_id_is_present(self):
+        with Host(session={**SESSION, 'id': '2'}) as host:
+            host.prepare()
+            self.assertIn(['loginctl', 'unlock-session', '2'], [args for args, _, _ in host.calls])
 
     def test_an_explicit_controller_commit_must_match_the_checkout(self):
         with Host(revision='b' * 40, cloned='b' * 40) as host:
