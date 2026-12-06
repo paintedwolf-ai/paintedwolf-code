@@ -77,6 +77,37 @@ func (p gnomeSessionProvider) Acquire(ctx context.Context) (Lease, error) {
 // /proc/<pid>/root for a non-dumpable protected process (PR_SET_DUMPABLE=0).
 var procRootAttributionPattern = regexp.MustCompile(`Unable to open /proc/[0-9]+/root\b`)
 
+// portalProcRootAccessDeniedPattern matches the exact complete D-Bus error
+// message xdg-desktop-portal emits when it cannot open /proc/<pid>/root for a
+// non-dumpable protected process.
+var portalProcRootAccessDeniedPattern = regexp.MustCompile(`^Portal operation not allowed: Unable to open /proc/[0-9]+/root$`)
+
+func callDBusError(err error) (dbus.Error, bool) {
+	var value dbus.Error
+	if errors.As(err, &value) {
+		return value, true
+	}
+	var pointer *dbus.Error
+	if errors.As(err, &pointer) && pointer != nil {
+		return *pointer, true
+	}
+	return dbus.Error{}, false
+}
+
+// isPortalProcRootAccessDenied reports whether err is the exact typed D-Bus
+// AccessDenied error xdg-desktop-portal emits when it cannot read
+// /proc/<pid>/root for a non-dumpable protected process.
+func isPortalProcRootAccessDenied(err error) bool {
+	if callErrorName(err) != "org.freedesktop.DBus.Error.AccessDenied" {
+		return false
+	}
+	dbusErr, ok := callDBusError(err)
+	if !ok {
+		return false
+	}
+	return portalProcRootAccessDeniedPattern.MatchString(dbusErr.Error())
+}
+
 // shouldFallbackSession reports whether a primary session-provider error reflects
 // an unavailable provider or protected-launch attribution incompatibility rather
 // than an explicit policy/user refusal or caller cancellation.
@@ -87,16 +118,12 @@ func shouldFallbackSession(ctx context.Context, primary provider, err error) boo
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	// xdg-desktop-portal returns org.freedesktop.DBus.Error.AccessDenied for
-	// non-dumpable /proc/<pid>/root reads; check this before ReasonPermissionDenied
-	// so protected launches fall back while genuine policy refusals stay blocked.
-	if procRootAttributionPattern.MatchString(err.Error()) {
-		return true
-	}
 	switch reasonFor(primary, err).Code {
 	case ReasonNotServed, ReasonUnsupportedOperation, ReasonNoApplicationID:
 		return true
-	case ReasonPermissionDenied, ReasonCanceled,
+	case ReasonPermissionDenied:
+		return isPortalProcRootAccessDenied(err)
+	case ReasonCanceled,
 		ReasonBusUnreachable, ReasonNoDescriptorPassing, ReasonOwnUserOverride, ReasonPlatform:
 		return false
 	case ReasonDisconnected:
@@ -106,7 +133,7 @@ func shouldFallbackSession(ctx context.Context, primary provider, err error) boo
 		}
 		return false
 	case ReasonQueryFailed:
-		return false
+		return procRootAttributionPattern.MatchString(err.Error())
 	}
 	return false
 }
