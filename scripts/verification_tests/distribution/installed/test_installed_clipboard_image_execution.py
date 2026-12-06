@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
+from pathlib import Path
 import struct
 import subprocess
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -532,6 +535,140 @@ class InstalledImageClipboardTests(unittest.TestCase):
 
         self.assertIs(chosen, composer_node)
         self.assertFalse(settings_clicked["called"])
+
+    def test_find_installed_composer_rejects_settings_inputs_and_navigates_back_to_composer(self):
+        class _StatefulNode(_FakeNode):
+            def __init__(self, name: str, role: int = 43, *, editable: bool = False, action=None):
+                super().__init__(name, role=role, action=action)
+                self._editable = editable
+
+            def getState(self):
+                return types.SimpleNamespace(contains=lambda state: self._editable and state == 100)
+
+        nav = {"back_clicked": False}
+        api_key_node = _StatefulNode("API key", role=79, editable=True)
+        back_btn = _StatefulNode(
+            "Back",
+            role=43,
+            editable=False,
+            action=_FakeAction(on_invoke=lambda: nav.__setitem__("back_clicked", True)),
+        )
+        composer_node = _StatefulNode("Ask anything", role=79, editable=True)
+
+        ui = _FakeDesktopUI(
+            lambda: [api_key_node, composer_node] if nav["back_clicked"] else [api_key_node, back_btn]
+        )
+        ui.api = types.SimpleNamespace(
+            STATE_EDITABLE=100,
+            ROLE_ENTRY=79,
+            ROLE_TEXT=60,
+            ROLE_DOCUMENT_TEXT=82,
+            ROLE_PARAGRAPH=71,
+            ROLE_PUSH_BUTTON=43,
+            ROLE_PAGE_TAB=37,
+            ROLE_LIST_ITEM=33,
+        )
+        ticks = iter([float(i) * 0.2 for i in range(20)])
+        with (
+            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks)),
+            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+        ):
+            _, chosen = desktop_clipboard._find_installed_composer(ui, timeout=5.0, allow_settings_nav=False)
+
+        self.assertTrue(nav["back_clicked"])
+        self.assertIs(chosen, composer_node)
+
+    def test_focused_settings_filter_with_valid_x11_ownership_fails_closed_without_paste(self):
+        class _FocusedFilterNode(_FakeNode):
+            def getState(self):
+                return types.SimpleNamespace(contains=lambda state: state in (100, 200))
+
+        class _FakeOwnedApp:
+            def __init__(self):
+                self.process = types.SimpleNamespace(pid=4242, poll=lambda: None)
+                self.observations = {"capture_complete": True, "output_limit": False, "session": {}}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def request(self, _method, _path):
+                return {"status": 200}
+
+            def stop(self):
+                return None
+
+            def streams(self):
+                return {}
+
+        class _OwnedFilterUI(_FakeDesktopUI):
+            def __init__(self, app):
+                super().__init__(lambda: [_FocusedFilterNode("Filter providers\u2026", role=79)])
+                self.app = app
+                self.api = types.SimpleNamespace(
+                    STATE_EDITABLE=100,
+                    STATE_FOCUSED=200,
+                    ROLE_ENTRY=79,
+                    ROLE_TEXT=60,
+                    ROLE_DOCUMENT_TEXT=82,
+                    ROLE_PARAGRAPH=71,
+                    ROLE_PUSH_BUTTON=43,
+                    ROLE_PAGE_TAB=37,
+                    ROLE_LIST_ITEM=33,
+                )
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        binding = {
+            "source_commit": "0" * 40,
+            "artifact": {"kind": "deb", "arch": "x86_64", "version": "1.1.0"},
+            "package_kind": "deb",
+            "arch": "x86_64",
+            "version": "1.1.0",
+            "desktop_bin": "/usr/bin/paintedwolf-code",
+            "pw_bin": "/usr/bin/pw",
+        }
+        ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0])
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(
+                desktop_clipboard.shutil,
+                "which",
+                side_effect=lambda name: f"/usr/bin/{name}",
+            ),
+            mock.patch.object(desktop_clipboard, "InstalledApp", return_value=_FakeOwnedApp()),
+            mock.patch.object(desktop_clipboard, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
+            mock.patch.object(
+                desktop_clipboard,
+                "session_environment",
+                return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+            ),
+            mock.patch.object(desktop_clipboard, "DesktopUI", side_effect=_OwnedFilterUI),
+            mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(desktop_clipboard, "_send_paste_keystroke") as mock_paste,
+            mock.patch.object(desktop_clipboard, "verify_image_clipboard_paste") as mock_img_paste,
+            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
+            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+        ):
+            root = Path(tmp)
+            result = desktop_clipboard.execute_text_and_image_clipboard(binding, root)
+            doc = json.loads((root / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text())
+
+        obs = doc["observations"]
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(obs["reason"], "installed-app-composer-control-not-found")
+        self.assertEqual(
+            obs["sub_assertions"],
+            {"text_clipboard_paste": "not_run", "image_clipboard_paste": "unverified"},
+        )
+        mock_paste.assert_not_called()
+        mock_img_paste.assert_not_called()
 
 
 if __name__ == "__main__":
