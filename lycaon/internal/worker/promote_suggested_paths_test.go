@@ -187,3 +187,53 @@ func TestPromoteOverlaySyntaxRefusalCountsAndDropClearsRefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestPromoteOverlaySyntaxCanceledContextPreservesCancellationGuidance(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(dir, "src"), 0o755))
+	testutil.FailErr(t, "primary ok.go", os.WriteFile(filepath.Join(dir, "src", "ok.go"), []byte("package src\n"), 0o644))
+
+	branch := filepath.Join(dir, settingsoverlay.DirName(), "overlays", "job-syntax-cancel")
+	testutil.FailErr(t, "mkdir branch src", os.MkdirAll(filepath.Join(branch, "src"), 0o755))
+	testutil.FailErr(t, "branch broken.go", os.WriteFile(filepath.Join(branch, "src", "broken.go"), []byte("package src\nfunc (\n"), 0o644))
+	testutil.FailErr(t, "branch second.go", os.WriteFile(filepath.Join(branch, "src", "second.go"), []byte("package src\nfunc (\n"), 0o644))
+
+	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src/**"}}
+	task := &api.WorkerTask{
+		ID:                    "job-syntax-cancel",
+		ParentSessionID:       "parent-1",
+		ProjectID:             testdbseed.DefaultProjectID,
+		WorkspacePath:         dir,
+		WorkspaceRoot:         branch,
+		MergeStatus:           api.WorkerMergeStatusPending,
+		AgentType:             "implementer",
+		Scope:                 &scope,
+		WorkspaceBaselinePath: workspaceBaselinePath(t, dir),
+		Status:                api.WorkerStatusComplete,
+	}
+	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
+
+	svc := &worker.MergeService{
+		Queue:    &mergeQueueStub{task: task},
+		Branches: &mergeQueueStub{task: task},
+		Store:    &mergeStoreStub{},
+		Reject:   mergeRejectFmt(t),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := svc.PromoteOverlay(ctx, "parent-1", "job-syntax-cancel", api.PromoteOverlayInput{})
+	if err == nil {
+		t.Fatal("expected refusal for canceled context, got nil")
+	}
+	if rej := toolrejection.AsToolReject(err); rej != nil {
+		if rej.Code == worker.OverlayPromoteSyntaxUnhealthyCode {
+			if rej.Data["parse_syntax_error"] != false || rej.Data["parse_canceled"] != true {
+				t.Fatalf("canceled syntax check misreported facts: %+v", rej.Data)
+			}
+			if _, ok := rej.Data["unhealthy_count"]; ok {
+				t.Fatalf("canceled promotion must not emit partial unhealthy_count: %+v", rej.Data)
+			}
+		}
+	}
+}
