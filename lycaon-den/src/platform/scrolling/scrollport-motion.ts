@@ -39,8 +39,8 @@ class ScrollportMotion {
   private readonly stopOffsetObservation: () => void;
   private readonly pressAnchor: ScrollportPressAnchor;
   private readonly trace: ScrollportTrace;
-  private activeHeightChanges = 0;
-  private heightChangeSettling = false;
+  private activeCloseChanges = 0;
+  private closeChangeSettling = false;
   private pendingCorrectionLease: ExtentLease | undefined;
   private pendingCorrectionFloor = 0;
 
@@ -107,24 +107,27 @@ class ScrollportMotion {
     });
   }
 
-  private isDeclaredHeightChangeActive(): boolean {
-    return this.activeHeightChanges > 0 || this.heightChangeSettling;
+  private isDeclaredCloseActive(): boolean {
+    return this.activeCloseChanges > 0 || this.closeChangeSettling;
   }
 
-  private readonly finishHeightChangeSettle = (): void => {
-    this.heightChangeSettling = false;
+  private readonly finishCloseChangeSettle = (): void => {
+    this.closeChangeSettling = false;
   };
 
-  declareHeightChange(shell: HTMLElement): DeclaredHeightChange {
+  declareHeightChange(shell: HTMLElement, direction: "open" | "close"): DeclaredHeightChange {
     this.input.reconcileLease();
     if (this.extent.extentHoldAppliedPx === 0) {
       this.tail.releaseContractionLease("declareHeightChange");
     }
     this.trace.beginDisclosure(this.pressAnchor.active || this.tail.glidingToTail);
-    this.activeHeightChanges += 1;
-    this.heightChangeSettling = false;
-    cancelScrollportFrame(this.viewport, this.finishHeightChangeSettle);
-    const change = this.tail.isTailPinned()
+    const closing = direction === "close";
+    if (closing) {
+      this.activeCloseChanges += 1;
+      this.closeChangeSettling = false;
+      cancelScrollportFrame(this.viewport, this.finishCloseChangeSettle);
+    }
+    const change = closing && this.tail.isTailPinned()
       ? undefined
       : this.pressAnchor.declare(shell);
     let ended = false;
@@ -132,12 +135,14 @@ class ScrollportMotion {
       end: () => {
         if (ended) return;
         ended = true;
-        this.activeHeightChanges = Math.max(0, this.activeHeightChanges - 1);
+        if (closing) {
+          this.activeCloseChanges = Math.max(0, this.activeCloseChanges - 1);
+        }
         change?.end();
         this.trace.endDisclosure(this.pressAnchor.active || this.tail.glidingToTail);
-        if (this.activeHeightChanges === 0 && !this.disposed) {
-          this.heightChangeSettling = true;
-          scheduleScrollportFrame(this.viewport, "measure", this.finishHeightChangeSettle);
+        if (closing && this.activeCloseChanges === 0 && !this.disposed) {
+          this.closeChangeSettling = true;
+          scheduleScrollportFrame(this.viewport, "measure", this.finishCloseChangeSettle);
         }
       },
     };
@@ -171,7 +176,7 @@ class ScrollportMotion {
 
   private restoreClampedOffset(previous: number): void {
     if (!this.extent.canRetainExtent()) return;
-    if (this.isDeclaredHeightChangeActive() && !this.input.isDirectInputActive()) {
+    if (this.isDeclaredCloseActive() && !this.input.isDirectInputActive()) {
       this.pressAnchor.end();
       return;
     }
@@ -491,9 +496,9 @@ class ScrollportMotion {
     this.tail.dispose();
     this.commitHandlers.clear();
     this.stopOffsetObservation();
-    this.activeHeightChanges = 0;
-    this.heightChangeSettling = false;
-    cancelScrollportFrame(this.viewport, this.finishHeightChangeSettle);
+    this.activeCloseChanges = 0;
+    this.closeChangeSettling = false;
+    cancelScrollportFrame(this.viewport, this.finishCloseChangeSettle);
     this.releasePendingCorrection("dispose");
     this.pressAnchor.dispose();
     this.extent.dispose();
@@ -522,7 +527,7 @@ class ScrollportMotion {
     this.extent.measureGeometry(() => {
       this.input.reconcileLease();
       this.tail.noteLayoutContraction(
-        !this.isDeclaredHeightChangeActive() &&
+        !this.isDeclaredCloseActive() &&
           !this.pressAnchor.active &&
           !this.pendingCorrectionLease,
       );

@@ -244,7 +244,14 @@ export class ScrollportTail {
     this.releaseContractionLease("finishTailGlide");
     this.ports.measureGeometry(() => {
       this.reconcilePinnedTail();
+      const tail = this.ports.tailOffsetY();
+      if (this.viewport.scrollTop > tail + SCROLL_EPSILON_PX) {
+        this.ports.commit(tail, "tail_bound");
+      }
     });
+    if (this.ports.extentHeld() > 0) {
+      this.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
+    }
   }
 
   private deferTailBoundReconcile(attempts: number): void {

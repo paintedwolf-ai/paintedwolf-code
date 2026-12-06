@@ -26,7 +26,7 @@ type TransientSpec = {
   durationFrames: number;
 };
 
-describe("CB03 range leases and I7 transient invariance", () => {
+describe("ScrollportMotion range leases and height-transient invariance (I3, I7)", () => {
   describe("close with a transient injected at each frame of the motion", () => {
     function runCloseWithOptionalTransient(opts: {
       initialScrollTop: number;
@@ -51,7 +51,7 @@ describe("CB03 range leases and I7 transient invariance", () => {
       press.getBoundingClientRect = rect;
 
       press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-      const change = fixture.motion.declareHeightChange(shell);
+      const change = fixture.motion.declareHeightChange(shell, "close");
 
       const baseHeights = [1940, 1860, 1780, 1720, 1700];
       for (let i = 0; i < baseHeights.length; i += 1) {
@@ -108,7 +108,7 @@ describe("CB03 range leases and I7 transient invariance", () => {
     });
   });
 
-  describe("I7 transient invariance for each of the three lease owners", () => {
+  describe("height-transient invariance (I7) for each of the three lease owners", () => {
     it("direct_input: transient at each frame leaves held offset and post-settle offset identical to baseline", () => {
       function runDirectInput(transient?: TransientSpec) {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
@@ -328,7 +328,7 @@ describe("CB03 range leases and I7 transient invariance", () => {
 
       // Start a close at the tail.
       press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-      const change = fixture.motion.declareHeightChange(shell);
+      const change = fixture.motion.declareHeightChange(shell, "close");
 
       // Frame 1: close contracts 2000 -> 1920, following the tail to 1320.
       fixture.setNaturalScrollHeight(1920);

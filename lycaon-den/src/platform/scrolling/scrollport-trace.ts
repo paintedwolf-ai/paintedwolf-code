@@ -165,7 +165,11 @@ export class ScrollportTrace {
     if (this.disposed || !isStreamScrollDebugEnabled() || !Number.isFinite(natural)) return;
     const nowFrame = this.frameCounter;
     this.pruneSamples(nowFrame);
-    const hovered = hoveredElementLabel(this.viewport.ownerDocument);
+    const last = this.samples[this.samples.length - 1];
+    const heightChanged = !last || Math.abs(last.natural - natural) > SCROLL_EPSILON_PX;
+    const hovered = heightChanged
+      ? hoveredElementLabel(this.viewport.ownerDocument)
+      : last.hovered;
     const rows = this.recentRowChanges.splice(0);
     const current: NaturalHeightSample = { frame: nowFrame, natural, hovered, rows };
 
@@ -186,8 +190,7 @@ export class ScrollportTrace {
       return;
     }
 
-    const last = this.samples[this.samples.length - 1];
-    if (last && last.frame === nowFrame && Math.abs(last.natural - natural) <= SCROLL_EPSILON_PX) {
+    if (last && last.frame === nowFrame && !heightChanged) {
       if (rows.length > 0 && last.rows.length < 16) last.rows.push(...rows);
       if (last.hovered === "none" && hovered !== "none") last.hovered = hovered;
     } else {
