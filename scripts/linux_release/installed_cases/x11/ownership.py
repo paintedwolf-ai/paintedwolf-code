@@ -377,7 +377,6 @@ def activate_x11_window_with_reason(
                     saw_xres_unavailable = True
                 continue
             saw_owned_candidate = True
-            activated = False
             try:
                 act = run(
                     [xdotool_bin, 'windowactivate', '--sync', target_wid],
@@ -389,27 +388,31 @@ def activate_x11_window_with_reason(
                     raw_e = getattr(act, 'stderr', b'') or b''
                     diag['windowactivate_stderr'] = (raw_e.decode('utf-8', errors='replace') if isinstance(raw_e, bytes) else str(raw_e)).strip()[:200]
                 if act.returncode == 0:
-                    activated = True
-                else:
-                    foc = run(
-                        [xdotool_bin, 'windowfocus', '--sync', target_wid],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                        env=env, timeout=5, check=False,
-                    )
+                    active_wid = active_fn(env, xdotool_bin)
                     if diag is not None:
-                        diag['windowfocus_rc'] = foc.returncode
-                        raw_fe = getattr(foc, 'stderr', b'') or b''
-                        diag['windowfocus_stderr'] = (raw_fe.decode('utf-8', errors='replace') if isinstance(raw_fe, bytes) else str(raw_fe)).strip()[:200]
-                    activated = foc.returncode == 0
+                        diag['active_wid'] = active_wid
+                    if active_wid == target_wid:
+                        return target_wid
+                # Fall back to windowfocus --sync both when windowactivate fails AND when
+                # windowactivate exits 0 without actually moving focus (e.g. _NET_ACTIVE_WINDOW unset).
+                foc = run(
+                    [xdotool_bin, 'windowfocus', '--sync', target_wid],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    env=env, timeout=5, check=False,
+                )
+                if diag is not None:
+                    diag['windowfocus_rc'] = foc.returncode
+                    raw_fe = getattr(foc, 'stderr', b'') or b''
+                    diag['windowfocus_stderr'] = (raw_fe.decode('utf-8', errors='replace') if isinstance(raw_fe, bytes) else str(raw_fe)).strip()[:200]
+                if foc.returncode != 0:
+                    continue
+                active_wid = active_fn(env, xdotool_bin)
+                if diag is not None:
+                    diag['active_wid'] = active_wid
+                if active_wid == target_wid:
+                    return target_wid
             except (OSError, subprocess.SubprocessError):
                 continue
-            if not activated:
-                continue
-            active_wid = active_fn(env, xdotool_bin)
-            if diag is not None:
-                diag['active_wid'] = active_wid
-            if active_wid == target_wid:
-                return target_wid
         return None
 
     activated_wid = _try_candidates(candidate_wids)
