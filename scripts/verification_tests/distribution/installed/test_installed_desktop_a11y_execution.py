@@ -318,6 +318,60 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             self.assertGreaterEqual(collect_calls["count"], 3)
             self.assertGreaterEqual(portal_calls["count"], 3)
 
+        # gsettings set fails to persist, dconf write fallback succeeds -> passes.
+        dconf_state = {"scale": "1.0"}
+
+        def dconf_fallback_run(argv, **_kwargs):
+            if argv[:2] == ["gsettings", "get"]:
+                return subprocess.CompletedProcess(argv, 0, f"{dconf_state['scale']}\n", "")
+            if argv[:2] == ["gsettings", "set"]:
+                return subprocess.CompletedProcess(argv, 0, "", "dconf-WARNING: failed to commit\n")
+            if argv[:2] == ["dconf", "write"]:
+                dconf_state["scale"] = argv[-1]
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            if argv and argv[0] == "gdbus":
+                return subprocess.CompletedProcess(argv, 0, f"(<<{dconf_state['scale']}>>,)\n", "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/gsettings"), \
+             patch.object(a11y.subprocess, "run", side_effect=dconf_fallback_run), \
+             patch.object(a11y, "_SCALE_PROPAGATION_TIMEOUT_S", 0.0), \
+             patch.object(a11y, "_SCALE_SETTLE_TIMEOUT_S", 0.0), \
+             patch.object(ui, "load_api", side_effect=[default_api, large_api]):
+            root = Path(tmp)
+            result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", root)
+            self.assertEqual(result["status"], "passed")
+            obs = _read_execution(root, "overflow-and-large-text")["observations"]
+            self.assertTrue(obs["large_scale_probe"]["dconf_fallback"]["attempted"])
+            self.assertIn("failed to commit", obs["large_scale_probe"]["gsettings_set_stderr"])
+
+        # Desktop refuses to persist 1.5 (both gsettings and dconf stay 1.0) -> unverified (honest!).
+        def stuck_scale_run(argv, **_kwargs):
+            if argv[:2] == ["gsettings", "get"]:
+                return subprocess.CompletedProcess(argv, 0, "1.0\n", "")
+            if argv[:2] == ["gsettings", "set"]:
+                return subprocess.CompletedProcess(argv, 0, "", "Using the 'memory' GSettings backend.\n")
+            if argv[:2] == ["dconf", "write"]:
+                return subprocess.CompletedProcess(argv, 1, "", "error: cannot autolaunch D-Bus\n")
+            if argv and argv[0] == "gdbus":
+                return subprocess.CompletedProcess(argv, 0, "(<<1.0>>,)\n", "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/gsettings"), \
+             patch.object(a11y.subprocess, "run", side_effect=stuck_scale_run), \
+             patch.object(a11y, "_SCALE_PROPAGATION_TIMEOUT_S", 0.0), \
+             patch.object(a11y, "_SCALE_SETTLE_TIMEOUT_S", 0.0), \
+             patch.object(ui, "load_api", side_effect=[default_api]):
+            root = Path(tmp)
+            result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", root)
+            self.assertEqual(result["status"], "unverified")
+            obs = _read_execution(root, "overflow-and-large-text")["observations"]
+            self.assertEqual(obs["reason"], "desktop-settings-did-not-persist-text-scale")
+            self.assertFalse(obs["failure_observations"]["large_scale_probe"]["portal_matched"])
+            self.assertIn("memory", obs["failure_observations"]["large_scale_probe"]["gsettings_set_stderr"])
+
         # Missing gsettings -> unverified.
         with tempfile.TemporaryDirectory() as tmp, patch.object(a11y.shutil, "which", return_value=None):
             result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", Path(tmp))
