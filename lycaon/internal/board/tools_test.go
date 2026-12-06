@@ -392,7 +392,10 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 			},
 		},
 		PromotePaths: func(_ string) []api.WorkerPromoteJobPathStatus {
-			return []api.WorkerPromoteJobPathStatus{{JobID: "job-old", Path: longPaths[0], Status: "clean"}}
+			return []api.WorkerPromoteJobPathStatus{{
+				WorkerID: "job-old",
+				Paths:    []api.WorkerPromotePathStatus{{Path: longPaths[0], Status: api.WorkerPromotePathOutcomeClean}},
+			}}
 		},
 		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
 			return &api.OverlayMergePlan{
