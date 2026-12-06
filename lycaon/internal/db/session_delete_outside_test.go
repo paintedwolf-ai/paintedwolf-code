@@ -92,10 +92,7 @@ func TestDeleteSessionTreeBatchedBoundsWorkOnLargeOutsideHistory(t *testing.T) {
 	var tally WorkTally
 	wctx := WithWorkTally(ctx, &tally)
 
-	treeIDs, err := SessionTreeIDs(wctx, store, delSess)
-	testutil.FailErr(t, "list session tree", err)
-	testutil.FailErr(t, "drain session chat files", DeleteSessionChatFilesBatched(wctx, store, treeIDs))
-
+	// Atomic logical delete tx: zero pre-commit chat-file removal.
 	tx, err := store.BeginTx(wctx, nil)
 	testutil.FailErr(t, "begin session delete tx", err)
 	removed, gotProject, err := DeleteSessionTreeOnly(wctx, tx, delSess)
@@ -104,7 +101,7 @@ func TestDeleteSessionTreeBatchedBoundsWorkOnLargeOutsideHistory(t *testing.T) {
 	if len(removed) != 1 || gotProject != projectID {
 		t.Fatalf("removed=%v project=%q, want [%s] %q", removed, gotProject, delSess, projectID)
 	}
-	testutil.FailErr(t, "release outside files batched", ReleaseOutsideFilesBatched(wctx, store, gotProject))
+	testutil.FailErr(t, "reclaim deleted session for project", ReclaimDeletedSessionsForProject(wctx, store, gotProject))
 
 	w := tally.Work()
 	if w.PeakStatementRowsChanged > stepLimit {
@@ -117,54 +114,89 @@ func TestDeleteSessionTreeBatchedBoundsWorkOnLargeOutsideHistory(t *testing.T) {
 		t.Fatalf("peak_statement_rows_returned = %d, exceeds %d", w.PeakStatementRowsReturned, stepLimit)
 	}
 
-	var remainingFiles, remainingChatFiles int
+	var remainingFiles, remainingChatFiles, pendingReclaims int
 	testutil.FailErr(t, "count remaining files", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE project_id = ?`, projectID).Scan(&remainingFiles))
 	testutil.FailErr(t, "count remaining deleted-session chat files", store.QueryRowContext(ctx, `SELECT count(*) FROM source_chat_files WHERE session_id = ?`, delSess).Scan(&remainingChatFiles))
+	testutil.FailErr(t, "count pending reclamations", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations WHERE project_id = ?`, projectID).Scan(&pendingReclaims))
 	if remainingFiles != sharedCount {
 		t.Fatalf("remaining outside source_files = %d, want %d shared files", remainingFiles, sharedCount)
 	}
-	if remainingChatFiles != 0 {
-		t.Fatalf("remaining source_chat_files for deleted session = %d, want 0", remainingChatFiles)
+	if remainingChatFiles != 0 || pendingReclaims != 0 {
+		t.Fatalf("remaining chat_files=%d pending_reclaims=%d, want 0/0", remainingChatFiles, pendingReclaims)
 	}
 }
 
-func TestDeleteSessionOutsideFilesCrashRecoveryResumesCleanly(t *testing.T) {
+func TestDeleteSessionOutsideFilesRollbackAndMaintenanceRecovery(t *testing.T) {
 	store := openTestDB(t)
 	ctx := t.Context()
 	const (
 		projectID = "proj-outside-recover"
 		sessID    = "sess-outside-recover"
+		liveSess  = "sess-outside-live"
+		now       = "2026-12-06T00:00:00Z"
 	)
 	testdbseed.InsertProject(t, store, projectID)
 	outsideRootID, err := New(store).GetProjectOutsideRootID(ctx, projectID)
 	testutil.FailErr(t, "get outside root", err)
 	testdbseed.InsertSession(t, store, sessID, projectID)
-	seedOutsideSessionFiles(t, store, projectID, outsideRootID, sessID, outsideFileReleaseBatch+50, "rec")
+	testdbseed.InsertSession(t, store, liveSess, projectID)
+	fileIDs := seedOutsideSessionFiles(t, store, projectID, outsideRootID, sessID, outsideFileReleaseBatch+50, "rec")
 
-	// Simulate crash after draining source_chat_files, before deleting session:
-	// source_files must remain intact until session delete commits.
-	testutil.FailErr(t, "drain chat files before crash", DeleteSessionChatFilesBatched(ctx, store, []string{sessID}))
-	var filesBeforeDelete int
-	testutil.FailErr(t, "count files before session delete", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE project_id = ?`, projectID).Scan(&filesBeforeDelete))
-	if filesBeforeDelete != outsideFileReleaseBatch+50 {
-		t.Fatalf("files before session delete = %d, want %d", filesBeforeDelete, outsideFileReleaseBatch+50)
+	// 1. Rollback BEFORE logical commit: live session and ALL source_chat_files stay intact,
+	//    and independent outside-file cleanup must NOT reclaim any of its history.
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin rolled-back delete tx", err)
+	_, _, err = DeleteSessionTreeOnly(ctx, tx, sessID)
+	testutil.FailErr(t, "delete session tree only before rollback", err)
+	testutil.FailErr(t, "rollback delete tx", tx.Rollback())
+
+	testutil.FailErr(t, "independent outside release after rollback", ReleaseOutsideFilesBatched(ctx, store, projectID))
+	var filesAfterRollback, chatRefsAfterRollback int
+	testutil.FailErr(t, "count files after rollback", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE project_id = ?`, projectID).Scan(&filesAfterRollback))
+	testutil.FailErr(t, "count chat refs after rollback", store.QueryRowContext(ctx, `SELECT count(*) FROM source_chat_files WHERE session_id = ?`, sessID).Scan(&chatRefsAfterRollback))
+	if filesAfterRollback != len(fileIDs) || chatRefsAfterRollback != len(fileIDs) {
+		t.Fatalf("rollback lost state: files=%d refs=%d, want %d", filesAfterRollback, chatRefsAfterRollback, len(fileIDs))
 	}
 
-	// Resume: delete session durably, then simulate crash before outside-file release.
-	tx, err := store.BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin resume delete tx", err)
+	// 2. Commit logical delete, then simulate crash BEFORE physical reclamation.
+	tx, err = store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin committed delete tx", err)
 	_, _, err = DeleteSessionTreeOnly(ctx, tx, sessID)
 	testutil.FailErr(t, "delete session tree only", err)
-	testutil.FailErr(t, "commit resume delete tx", tx.Commit())
+	testutil.FailErr(t, "commit delete tx", tx.Commit())
 
-	// Resume outside-file release and verify idempotency on repeat.
-	testutil.FailErr(t, "release outside files after crash", ReleaseOutsideFilesBatched(ctx, store, projectID))
-	testutil.FailErr(t, "repeat release outside files", ReleaseOutsideFilesBatched(ctx, store, projectID))
+	// Overlapping live reference added while tombstoned session awaits reclamation:
+	// the live session's reference must protect that file from reclamation.
+	keptFile := fileIDs[0]
+	_, err = store.ExecContext(ctx, `
+		INSERT INTO source_chat_files (session_id, file_id, changed, read, opened, first_ts, last_ts)
+		VALUES (?, ?, 0, 1, 0, ?, ?)`, liveSess, keptFile, now, now)
+	testutil.FailErr(t, "add overlapping live reference", err)
 
-	var filesAfter, opsAfter int
-	testutil.FailErr(t, "count files after recovery", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE project_id = ?`, projectID).Scan(&filesAfter))
-	testutil.FailErr(t, "count orphan ops after recovery", store.QueryRowContext(ctx, `SELECT count(*) FROM source_operations WHERE project_id = ?`, projectID).Scan(&opsAfter))
-	if filesAfter != 0 || opsAfter != 0 {
-		t.Fatalf("after recovery: files=%d ops=%d, want 0/0", filesAfter, opsAfter)
+	// 3. Recovery via store maintenance passes (no retry of Delete required).
+	cfg := DefaultRetention()
+	cfg.Enabled = true
+	cfg.IncrementalVacuumMinFreelistPages = 0
+	var totalReclaimed int64
+	for range 20 {
+		rep, err := RunMaintenancePass(ctx, store, cfg, true)
+		testutil.FailErr(t, "maintenance reclamation pass", err)
+		totalReclaimed += rep.DeletedSessionReclamations
+		if rep.DeletedSessionReclamations == 0 {
+			break
+		}
+	}
+	if totalReclaimed == 0 {
+		t.Fatal("expected maintenance passes to reclaim pending deleted session rows")
+	}
+
+	var filesAfter, delRefsAfter, liveRefsAfter, pendingAfter int
+	testutil.FailErr(t, "count files after maintenance", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE project_id = ?`, projectID).Scan(&filesAfter))
+	testutil.FailErr(t, "count deleted-session refs after maintenance", store.QueryRowContext(ctx, `SELECT count(*) FROM source_chat_files WHERE session_id = ?`, sessID).Scan(&delRefsAfter))
+	testutil.FailErr(t, "count live-session refs after maintenance", store.QueryRowContext(ctx, `SELECT count(*) FROM source_chat_files WHERE session_id = ?`, liveSess).Scan(&liveRefsAfter))
+	testutil.FailErr(t, "count pending reclamations after maintenance", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations WHERE project_id = ?`, projectID).Scan(&pendingAfter))
+	if filesAfter != 1 || delRefsAfter != 0 || liveRefsAfter != 1 || pendingAfter != 0 {
+		t.Fatalf("after maintenance: files=%d delRefs=%d liveRefs=%d pending=%d, want 1/0/1/0",
+			filesAfter, delRefsAfter, liveRefsAfter, pendingAfter)
 	}
 }

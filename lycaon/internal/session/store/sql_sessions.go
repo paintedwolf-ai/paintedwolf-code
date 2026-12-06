@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -317,16 +318,6 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	core := s.core
 	unlock := core.lockMutation(id)
 	defer unlock()
-	preTreeIDs, err := db.SessionTreeIDs(ctx, core.db, id)
-	if err != nil {
-		return fmt.Errorf("list session tree: %w", err)
-	}
-	if len(preTreeIDs) == 0 {
-		return ErrSessionNotFound
-	}
-	if err := db.DeleteSessionChatFilesBatched(ctx, core.db, preTreeIDs); err != nil {
-		return err
-	}
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -372,16 +363,20 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit session delete: %w", err)
 	}
-	if projectID != "" {
-		if err := db.ReleaseOutsideFilesBatched(ctx, core.db, projectID); err != nil {
-			return fmt.Errorf("release outside files: %w", err)
-		}
-	}
+	// Logical delete and outbox events are durably committed; always run
+	// post-commit invalidation, spill reclaim, and outbox delivery before
+	// bounded physical reclamation.
 	for _, treeID := range treeIDs {
 		invalidateUntrusted(core, treeID)
 		invalidateSecretExposure(core, treeID)
 	}
 	reclaimUnreferencedSpills(ctx, core, spillRefs)
 	core.outbox.Notify()
+	if projectID != "" {
+		if err := db.ReclaimDeletedSessionsForProject(ctx, core.db, projectID); err != nil {
+			slog.WarnContext(ctx, "deleted session physical reclamation deferred to store maintenance",
+				"session_id", id, "project_id", projectID, "err", err)
+		}
+	}
 	return nil
 }

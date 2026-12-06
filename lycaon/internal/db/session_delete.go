@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ import (
 
 const (
 	// sessionChatFilesBatch bounds rows removed per statement/transaction when
-	// draining source_chat_files before deleting a session row.
+	// draining detached source_chat_files after logical session deletion.
 	sessionChatFilesBatch = 1024
 	// outsideFileReleaseBatch bounds outside files listed and deleted per
 	// statement/transaction when releasing unreferenced outside history.
@@ -20,21 +21,30 @@ const (
 )
 
 // DeleteSessionTree removes a session tree, its rows without foreign-key
-// cascades, and any outside files left unreferenced.
+// cascades, its detached source_chat_files, and any outside files left
+// unreferenced inside the caller's transaction.
 func DeleteSessionTree(ctx context.Context, tx *sql.Tx, rootID string) ([]string, error) {
 	ids, projectID, err := DeleteSessionTreeOnly(ctx, tx, rootID)
 	if err != nil || len(ids) == 0 {
 		return ids, err
 	}
+	if err := deleteSessionChatFilesBatched(ctx, tx, ids); err != nil {
+		return nil, err
+	}
 	if err := ReleaseOutsideFiles(ctx, New(tx), projectID); err != nil {
 		return nil, fmt.Errorf("release outside files: %w", err)
+	}
+	if err := clearSessionDeleteReclamations(ctx, tx, ids); err != nil {
+		return nil, err
 	}
 	return ids, nil
 }
 
-// DeleteSessionTreeOnly removes a session tree and its rows without foreign-key
-// cascades, leaving outside-file reclamation to ReleaseOutsideFilesBatched so
-// the caller can commit the session deletion in a bounded transaction first.
+// DeleteSessionTreeOnly atomically removes a session tree and records any
+// detached source_chat_files in session_delete_reclamations inside tx so the
+// logical delete and its outbox events commit in one bounded transaction while
+// physical reclamation runs in bounded post-commit batches (and resumes
+// automatically on restart via store maintenance).
 func DeleteSessionTreeOnly(ctx context.Context, tx *sql.Tx, rootID string) ([]string, string, error) {
 	rootID = strings.TrimSpace(rootID)
 	if rootID == "" {
@@ -56,9 +66,15 @@ func DeleteSessionTreeOnly(ctx context.Context, tx *sql.Tx, rootID string) ([]st
 		if err := deleteSessionOwnedRows(ctx, tx, id, now); err != nil {
 			return nil, "", err
 		}
-	}
-	if err := DeleteSessionChatFilesBatched(ctx, tx, ids); err != nil {
-		return nil, "", err
+		// Durably record pending physical reclamation before removing the session
+		// row so an interrupted post-commit drain resumes automatically on restart.
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO session_delete_reclamations (session_id, project_id)
+			SELECT ?, ?
+			WHERE EXISTS (SELECT 1 FROM source_chat_files WHERE session_id = ?)`,
+			id, projectID, id); err != nil {
+			return nil, "", fmt.Errorf("record session delete reclamation: %w", err)
+		}
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, rootID)
 	if err != nil {
@@ -70,11 +86,17 @@ func DeleteSessionTreeOnly(ctx context.Context, tx *sql.Tx, rootID string) ([]st
 	return ids, projectID, nil
 }
 
-// DeleteSessionChatFilesBatched removes source_chat_files rows for sessionIDs
-// in bounded statements so deleting the parent session row never triggers an
-// unbounded ON DELETE CASCADE. When database is a *Store, each batch commits in
-// its own short transaction.
-func DeleteSessionChatFilesBatched(ctx context.Context, database DBTX, sessionIDs []string) error {
+func clearSessionDeleteReclamations(ctx context.Context, dbtx DBTX, sessionIDs []string) error {
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+	placeholders := INPlaceholders(len(sessionIDs))
+	// #nosec G202 -- placeholders is a generated "?,?,..." string, not interpolated input.
+	_, err := dbtx.ExecContext(ctx, `DELETE FROM session_delete_reclamations WHERE session_id IN (`+placeholders+`)`, stringArgs(sessionIDs)...)
+	return err
+}
+
+func deleteSessionChatFilesBatch(ctx context.Context, database DBTX, sessionID string) (int64, error) {
 	const query = `
 		DELETE FROM source_chat_files
 		WHERE (session_id, file_id) IN (
@@ -82,13 +104,19 @@ func DeleteSessionChatFilesBatched(ctx context.Context, database DBTX, sessionID
 			WHERE session_id = ?
 			LIMIT ?
 		)`
+	res, err := database.ExecContext(ctx, query, sessionID, sessionChatFilesBatch)
+	if err != nil {
+		return 0, fmt.Errorf("delete session chat files: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+// deleteSessionChatFilesBatched removes detached source_chat_files rows for
+// sessionIDs in bounded statements.
+func deleteSessionChatFilesBatched(ctx context.Context, database DBTX, sessionIDs []string) error {
 	for _, sessionID := range sessionIDs {
 		for {
-			res, err := database.ExecContext(ctx, query, sessionID, sessionChatFilesBatch)
-			if err != nil {
-				return fmt.Errorf("delete session chat files: %w", err)
-			}
-			deleted, err := res.RowsAffected()
+			deleted, err := deleteSessionChatFilesBatch(ctx, database, sessionID)
 			if err != nil {
 				return err
 			}
@@ -98,6 +126,90 @@ func DeleteSessionChatFilesBatched(ctx context.Context, database DBTX, sessionID
 		}
 	}
 	return nil
+}
+
+// ReclaimDeletedSessionsForProject drains all pending session_delete_reclamations
+// rows belonging to projectID in bounded batches using primary-key cursor order.
+func ReclaimDeletedSessionsForProject(ctx context.Context, database Handle, projectID string) error {
+	for {
+		sessionIDs, err := queryStringColumn(ctx, database, `
+			SELECT session_id FROM session_delete_reclamations
+			WHERE project_id = ?
+			ORDER BY session_id
+			LIMIT 64`, projectID)
+		if err != nil {
+			return fmt.Errorf("list pending session delete reclamations: %w", err)
+		}
+		if len(sessionIDs) == 0 {
+			return nil
+		}
+		if err := deleteSessionChatFilesBatched(ctx, database, sessionIDs); err != nil {
+			return err
+		}
+		if err := ReleaseOutsideFilesBatched(ctx, database, projectID); err != nil {
+			return err
+		}
+		if err := clearSessionDeleteReclamations(ctx, database, sessionIDs); err != nil {
+			return err
+		}
+	}
+}
+
+// ReclaimDeletedSessionsStep executes one bounded physical-reclamation batch
+// for the oldest pending row in session_delete_reclamations. Store maintenance
+// calls this on every pass so interrupted post-commit reclamation resumes
+// automatically across restarts without retrying Delete.
+func ReclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, error) {
+	var (
+		sessionID string
+		projectID string
+	)
+	err := database.QueryRowContext(ctx, `
+		SELECT session_id, project_id FROM session_delete_reclamations
+		ORDER BY session_id LIMIT 1`).Scan(&sessionID, &projectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read pending session delete reclamation: %w", err)
+	}
+	// Step 1: drain one bounded batch of detached source_chat_files for sessionID.
+	deletedChatFiles, err := deleteSessionChatFilesBatch(ctx, database, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	if deletedChatFiles > 0 {
+		return deletedChatFiles, nil
+	}
+	// Step 2: drain one bounded batch of unreferenced outside files for projectID.
+	var deletedOutside int
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	batch, _, err := listReleasedOutsideFilesBatch(ctx, tx, projectID, outsideFileCursor{}, false, outsideFileReleaseBatch)
+	if err != nil {
+		return 0, err
+	}
+	if len(batch) > 0 {
+		if err := deleteReleasedOutsideFileBatch(ctx, tx, projectID, batch); err != nil {
+			return 0, err
+		}
+		deletedOutside = len(batch)
+	} else {
+		// Step 3: no detached chat files and no unreferenced outside files remain.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM session_delete_reclamations WHERE session_id = ?`, sessionID); err != nil {
+			return 0, fmt.Errorf("complete session delete reclamation: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if deletedOutside > 0 {
+		return int64(deletedOutside), nil
+	}
+	return 1, nil
 }
 
 // ReleaseOutsideFiles deletes the history of outside files nothing holds any
@@ -121,7 +233,7 @@ func ReleaseOutsideFiles(ctx context.Context, q *Queries, projectID string) erro
 // any longer, committing each bounded batch in its own transaction so deleting
 // a large outside-file set stays within per-transaction row limits and resumes
 // cleanly after interruption.
-func ReleaseOutsideFilesBatched(ctx context.Context, store ReadHandle, projectID string) error {
+func ReleaseOutsideFilesBatched(ctx context.Context, store Handle, projectID string) error {
 	for {
 		deleted, err := releaseOutsideFilesPass(ctx, func(fn func(DBTX) error) error {
 			tx, err := store.BeginTx(ctx, nil)
@@ -205,7 +317,7 @@ func listReleasedOutsideFilesBatch(
 			WHERE h.project_id = ?
 			  AND r.kind = 'outside'
 			  AND (h.branch_id > ? OR (h.branch_id = ? AND h.file_id > ?))
-			  AND NOT EXISTS (SELECT 1 FROM source_chat_files c WHERE c.file_id = h.file_id)
+			  AND NOT EXISTS (SELECT 1 FROM source_chat_files c JOIN sessions s ON s.id = c.session_id WHERE c.file_id = h.file_id)
 			  AND NOT EXISTS (SELECT 1 FROM editor_documents d WHERE d.file_id = h.file_id)
 			  AND NOT EXISTS (
 			    SELECT 1 FROM source_versions mine JOIN source_versions other
@@ -221,7 +333,7 @@ func listReleasedOutsideFilesBatch(
 			JOIN project_roots r ON r.id = h.root_id
 			WHERE h.project_id = ?
 			  AND r.kind = 'outside'
-			  AND NOT EXISTS (SELECT 1 FROM source_chat_files c WHERE c.file_id = h.file_id)
+			  AND NOT EXISTS (SELECT 1 FROM source_chat_files c JOIN sessions s ON s.id = c.session_id WHERE c.file_id = h.file_id)
 			  AND NOT EXISTS (SELECT 1 FROM editor_documents d WHERE d.file_id = h.file_id)
 			  AND NOT EXISTS (
 			    SELECT 1 FROM source_versions mine JOIN source_versions other
