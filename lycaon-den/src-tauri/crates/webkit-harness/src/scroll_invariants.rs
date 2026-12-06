@@ -153,6 +153,7 @@ pub fn run(url: &str) -> i32 {
     }
 
     close_under_resting_pointer(&den, &mut failures);
+    close_live_three_section_under_resting_pointer(&den, &mut failures);
 
     // A chat long enough that rows unmount far above and mount at their estimates on the way
     // back; flicks of several lines, a selection dragged as the last glide lands.
@@ -225,57 +226,98 @@ fn chat_center(den: &Driver) -> Option<NSPoint> {
 /// Closes the newest activity section at the tail with a real click while the pointer rests
 /// on its header, across nine tail positions 30 px apart.
 fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
+    close_section_under_resting_pointer(den, None, "close under a resting pointer", failures);
+}
+
+/// Holds a manual turn open with a three-section activity group (approvals, files, activities)
+/// and closes its last section and then its middle section under a resting pointer across
+/// nine tail positions 30 px apart.
+fn close_live_three_section_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
+    match den.eval_async("__scrollThread.startLiveThreeSectionTurn()", Duration::from_secs(60)) {
+        Ok(info) => println!("live three-section turn ready: {info}"),
+        Err(error) => {
+            failures.push(format!("live three-section turn setup failed: {error}"));
+            return;
+        }
+    }
+    den.spin(SETTLE);
+    for which in ["last", "middle"] {
+        let label = format!("live three-section ({which}) resting pointer");
+        close_section_under_resting_pointer(den, Some(which), &label, failures);
+    }
+    if let Err(error) = den.eval_async("__scrollThread.finishLiveTurn()", Duration::from_secs(60)) {
+        failures.push(format!("live three-section turn cleanup failed: {error}"));
+    }
+}
+
+fn close_section_under_resting_pointer(
+    den: &Driver,
+    which: Option<&str>,
+    label: &str,
+    failures: &mut Vec<String>,
+) {
+    let arg = match which {
+        Some(name) => format!("'{name}'"),
+        None => String::new(),
+    };
+    let arg_suffix = match which {
+        Some(name) => format!(", '{name}'"),
+        None => String::new(),
+    };
     // Collapse any inner disclosure left open by earlier scenarios so the section header stays in view.
-    den.eval("__scrollThread.collapseInnerDisclosures(), 0");
+    den.eval(&format!("__scrollThread.collapseInnerDisclosures({arg}), 0"));
     den.spin(SETTLE);
     for pad in (0..=240).step_by(30) {
         den.eval(&format!("__scrollThread.padTail({pad}), 0"));
         flick(den, FLICK_NOTCHES, -1);
         den.spin(SETTLE);
-        den.eval("__scrollThread.pressSection(false)");
+        den.eval(&format!("__scrollThread.pressSection(false{arg_suffix})"));
         den.spin(SETTLE);
         flick(den, FLICK_NOTCHES, -1);
         den.spin(SETTLE);
         // Drain setup entries so the close journal starts cleanly.
         den.eval("__scrollThread.journal(), 0");
         let point = den
-            .eval("JSON.stringify(__scrollThread.sectionPoint())")
+            .eval(&format!("JSON.stringify(__scrollThread.sectionPoint({arg}))"))
             .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok());
         let Some(point) = point.filter(|p| p["open"] == true) else {
-            failures.push(format!("close under a resting pointer pad={pad}: newest section not open"));
+            failures.push(format!("{label} pad={pad}: target section not open"));
             continue;
         };
         let x = point["x"].as_f64().unwrap_or(0.0);
         let y = point["y"].as_f64().unwrap_or(0.0);
         let hit = point["hit"].as_str().unwrap_or("none");
+        let section = point["section"].as_str().unwrap_or("unknown");
         let at = NSPoint::new(x, WINDOW.height - y);
         den.send_move(at);
         den.spin(Duration::from_millis(80));
         let hovered = den.eval("__scrollThread.hovered()").unwrap_or_default();
         if hovered.is_empty() || hovered == "none" {
             failures.push(format!(
-                "close under a resting pointer pad={pad}: page reported no hovered element before press (at {x:.0},{y:.0} hit={hit})"
+                "{label} pad={pad}: page reported no hovered element before press (section={section} at {x:.0},{y:.0} hit={hit})"
             ));
         }
-        den.eval(&format!("__scrollThread.log('resting-pointer click at {x:.0} {y:.0} hit={hit} hover={hovered}'), 0"));
+        den.eval(&format!(
+            "__scrollThread.log('resting-pointer click section={section} at {x:.0} {y:.0} hit={hit} hover={hovered}'), 0"
+        ));
         den.send_click(at, Duration::from_millis(60));
-        let journal = check_in_sync(den, &format!("close under a resting pointer pad={pad}"), failures);
+        let journal = check_in_sync(den, &format!("{label} pad={pad}"), failures);
         let still_open = den
-            .eval("JSON.stringify(__scrollThread.sectionPoint()?.open)")
+            .eval(&format!("JSON.stringify(__scrollThread.sectionPoint({arg})?.open)"))
             .unwrap_or_default();
         if still_open.contains("true") {
             failures.push(format!(
-                "close under a resting pointer pad={pad}: real click at ({x:.0},{y:.0}) did not close section (hover={hovered})"
+                "{label} pad={pad}: real click at ({x:.0},{y:.0}) did not close section={section} (hover={hovered})"
             ));
         }
         println!(
-            "  resting-pointer journal pad={pad}:\n    {}",
+            "  {label} journal section={section} pad={pad}:\n    {}",
             journal.replace('\n', "\n    ")
         );
         for line in journal.lines().filter(|line| {
             line.contains("natural-height-transient") || line.contains("offset-reversal")
         }) {
-            println!("  trace pad={pad}: {line}");
+            println!("  trace {label} section={section} pad={pad}: {line}");
         }
     }
     den.eval("__scrollThread.padTail(0), 0");
