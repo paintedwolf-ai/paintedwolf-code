@@ -146,3 +146,90 @@ class InstalledTerminalTests(unittest.TestCase):
             provider.completion({'model': terminal.MODEL, 'messages': bad_msgs, 'tools': tools})
         with self.assertRaises(ValueError):
             terminal.document('Data from tool:\n[terminal_session#1]\nnot json prose\n\nData from host:\n{}')
+
+    def test_completion_single_pass_reconciliation_and_read_index_advancement(self):
+        provider = terminal.TerminalProvider('/fixed/fixture')
+        tools = [{'type': 'function', 'function': {'name': name}} for name in terminal.TOOLS]
+        user_msg = {'role': 'user', 'content': 'run terminal fixture'}
+
+        def assistant_call(tc_id: str, fn_name: str, arguments: str = '{}') -> dict:
+            return {'role': 'assistant', 'content': '', 'tool_calls': [
+                {'id': tc_id, 'type': 'function', 'function': {'name': fn_name, 'arguments': arguments}}]}
+
+        def framed(payload: str, idx: int) -> str:
+            return (
+                f'Data from tool:\n[terminal_session#{idx}]\n{payload}\n\n'
+                'Data from host (tool_feedback):\n{"invocation":{"status":"completed"}}'
+            )
+
+        # Normal transcript mixing canonical and normalized IDs across multiple reads advances read_index for both,
+        # and accepts both direct bounded JSON and host-wrapped JSON.
+        messages: list[dict] = [user_msg]
+        turns = [
+            ('terminal-fixture-open', 'terminal_open', result(running=True)),
+            ('call_norm_send', 'terminal_send', framed(result(running=True), 2)),
+            ('terminal-fixture-read-0', 'terminal_read', result(running=True, truncated=False, evicted_bytes=0)),
+            ('call_norm_read_1', 'terminal_read', framed(result(running=False, exit_code=0, truncated=False, evicted_bytes=0), 4)),
+            ('terminal-fixture-close', 'terminal_close', result(closed=True, exit_code=0)),
+        ]
+        for tc_id, expected_tool, content in turns:
+            resp = provider.completion({'model': terminal.MODEL, 'messages': messages, 'tools': tools})
+            call = resp['choices'][0]['message']['tool_calls'][0]
+            self.assertEqual(call['function']['name'], expected_tool)
+            messages.append(assistant_call(tc_id, expected_tool, call['function']['arguments']))
+            messages.append({'role': 'tool', 'tool_call_id': tc_id, 'content': content})
+        final = provider.completion({'model': terminal.MODEL, 'messages': messages, 'tools': tools})
+        self.assertEqual(final['choices'][0]['finish_reason'], 'stop')
+
+        # Negative controls:
+        # 1. Unissued canonical terminal-fixture-* ID must be rejected (no fallback).
+        # 2. Tool result appearing BEFORE its assistant call must be rejected (single-pass order).
+        # 3. Duplicate emitted call ID must be rejected (never overwrite).
+        # 4. Duplicate phase must be rejected.
+        # 5. Out-of-order assistant tool call must be rejected.
+        # 6. Malformed assistant tool call must be rejected.
+        # 7. Canonical ID mismatched with phase/read_index must be rejected.
+        invalid_transcripts = [
+            ('unissued_canonical_id', [
+                user_msg,
+                {'role': 'tool', 'tool_call_id': 'terminal-fixture-open', 'content': result(running=True)},
+            ]),
+            ('tool_before_assistant', [
+                user_msg,
+                {'role': 'tool', 'tool_call_id': 'call_open', 'content': result(running=True)},
+                assistant_call('call_open', 'terminal_open'),
+            ]),
+            ('duplicate_emitted_call_id', [
+                user_msg,
+                assistant_call('call_dup', 'terminal_open'),
+                {'role': 'tool', 'tool_call_id': 'call_dup', 'content': result(running=True)},
+                assistant_call('call_dup', 'terminal_send'),
+            ]),
+            ('duplicate_phase', [
+                user_msg,
+                assistant_call('call_open_1', 'terminal_open'),
+                {'role': 'tool', 'tool_call_id': 'call_open_1', 'content': result(running=True)},
+                assistant_call('call_open_2', 'terminal_open'),
+            ]),
+            ('out_of_order_assistant_call', [
+                user_msg,
+                assistant_call('call_send_first', 'terminal_send'),
+            ]),
+            ('malformed_assistant_call', [
+                user_msg,
+                {'role': 'assistant', 'content': '', 'tool_calls': [{'id': '', 'type': 'function', 'function': {}}]},
+            ]),
+            ('mismatched_canonical_id', [
+                user_msg,
+                assistant_call('terminal-fixture-send', 'terminal_open'),
+            ]),
+            ('overlapping_outstanding_calls', [
+                user_msg,
+                assistant_call('call_open', 'terminal_open'),
+                assistant_call('call_send', 'terminal_send'),
+                {'role': 'tool', 'tool_call_id': 'call_open', 'content': result(running=True)},
+            ]),
+        ]
+        for label, bad_messages in invalid_transcripts:
+            with self.subTest(case=label), self.assertRaises(ValueError):
+                provider.completion({'model': terminal.MODEL, 'messages': bad_messages, 'tools': tools})
