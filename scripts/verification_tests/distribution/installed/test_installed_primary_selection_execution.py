@@ -800,6 +800,8 @@ class PrimarySelectionDriverTests(unittest.TestCase):
             atspi_events.append(" ".join(cmd[1:]))
             if cmd[1] == "getactivewindow":
                 return SimpleNamespace(returncode=0, stdout=b"0x42\n", stderr=b"")
+            if cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=b"X=0\nY=0\nWIDTH=1280\nHEIGHT=800\n", stderr=b"")
             if cmd[1] == "key" and cmd[-1] == "ctrl+a":
                 state_focused["val"] = False
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
@@ -928,3 +930,99 @@ class PrimarySelectionDriverTests(unittest.TestCase):
             with self.assertRaises(CaseUnavailable) as ctx:
                 dps._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
         self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
+    def test_primary_selection_wrong_sibling_foreign_ewmh_and_wayland_display_scoping_fail_closed(self):
+        # 1) Pinned window_id="0x100" must reject a sibling window 0x200 of the same PID.
+        def fake_pinned_sibling(cmd, **_kwargs):
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x200\n", stderr=b"")
+            if cmd[1] == "getwindowpid":
+                return SimpleNamespace(returncode=0, stdout=b"4242\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps.subprocess, "run", side_effect=fake_pinned_sibling),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dps._activate_x11_window(
+                    {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x100", pids=[4242]
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
+        # 2) Foreign EWMH getactivewindow (0x999) must NOT fall through to getwindowfocus (0x100).
+        def fake_foreign_ewmh(cmd, **_kwargs):
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
+            if cmd[1] == "getwindowfocus":
+                return SimpleNamespace(returncode=0, stdout=b"0x100\n", stderr=b"")
+            if cmd[1] == "getwindowpid":
+                return SimpleNamespace(returncode=0, stdout=b"9999\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps.subprocess, "run", side_effect=fake_foreign_ewmh),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dps._activate_x11_window(
+                    {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x100", pids=[4242]
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
+        # 3) Sibling window 0x200 active during PID discovery while composer is in 0x100 -> outside active window, zero keys.
+        dispatched_keys: list[list[str]] = []
+
+        def fake_wrong_sibling_geo(cmd, **_kwargs):
+            if len(cmd) >= 2 and cmd[1] in ("key", "mousemove"):
+                dispatched_keys.append(cmd)
+            if cmd[1] == "search":
+                return SimpleNamespace(returncode=0, stdout=b"0x100\n0x200\n", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x200\n", stderr=b"")
+            if cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=b"X=900\nY=0\nWIDTH=400\nHEIGHT=300\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        composer_in_100 = SimpleNamespace(
+            queryComponent=lambda: SimpleNamespace(
+                grabFocus=lambda: True,
+                getExtents=lambda _coord: SimpleNamespace(x=100, y=200, width=400, height=60),
+            )
+        )
+        fake_ui = SimpleNamespace(api=SimpleNamespace(DESKTOP_COORDS=0))
+        with (
+            mock.patch.object(dps, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(dps.subprocess, "run", side_effect=fake_wrong_sibling_geo),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                dps._readback_primary_via_app_copy(
+                    composer_in_100,
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xclip",
+                    "/usr/bin/xdotool",
+                    "primary-marker",
+                    "clip-marker",
+                    ui=fake_ui,
+                    pids=[4242],
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-composer-geometry-outside-window")
+        self.assertEqual(dispatched_keys, [])
+
+        # 4) Stale DISPLAY in os.environ must not leak into Wayland session.
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(dps.os.environ, {"DISPLAY": ":0"}, clear=False),
+            mock.patch.object(dps.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(dps, "InstalledApp", return_value=_FakeApp()),
+            mock.patch.object(dps, "interactive_window", return_value={"visible": True}),
+            mock.patch.object(
+                dps,
+                "session_environment",
+                return_value={"WAYLAND_DISPLAY": "wayland-0", "XDG_SESSION_TYPE": "wayland"},
+            ),
+        ):
+            res = dps.execute_primary_selection(BINDING, Path(tmp))
+            obs = json.loads((Path(tmp) / "clipboard" / "primary-selection" / "execution.json").read_text())["observations"]
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(obs["reason"], "installed-desktop-x11-display-unavailable")

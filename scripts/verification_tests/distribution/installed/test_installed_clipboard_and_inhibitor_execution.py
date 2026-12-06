@@ -988,6 +988,100 @@ class ClipboardDriverTests(unittest.TestCase):
                 desktop_clipboard._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
         self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
 
+    def test_clipboard_wrong_sibling_foreign_ewmh_and_wayland_display_scoping_fail_closed(self):
+        # 1) Pinned window_id="0x100" must reject a sibling window 0x200 of the same PID.
+        def fake_pinned_sibling(cmd, **_kwargs):
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x200\n", stderr=b"")
+            if cmd[1] == "getwindowpid":
+                return SimpleNamespace(returncode=0, stdout=b"4242\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_pinned_sibling),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._activate_x11_window(
+                    {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x100", pids=[4242]
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
+        # 2) Foreign EWMH getactivewindow (0x999) must NOT fall through to getwindowfocus (0x100).
+        def fake_foreign_ewmh(cmd, **_kwargs):
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
+            if cmd[1] == "getwindowfocus":
+                return SimpleNamespace(returncode=0, stdout=b"0x100\n", stderr=b"")
+            if cmd[1] == "getwindowpid":
+                return SimpleNamespace(returncode=0, stdout=b"9999\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_foreign_ewmh),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._activate_x11_window(
+                    {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x100", pids=[4242]
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
+        # 3) Sibling window 0x200 active during PID discovery while composer is in 0x100 -> outside active window, zero keys.
+        dispatched_keys: list[list[str]] = []
+
+        def fake_wrong_sibling_geo(cmd, **_kwargs):
+            if len(cmd) >= 2 and cmd[1] in ("key", "mousemove"):
+                dispatched_keys.append(cmd)
+            if cmd[1] == "search":
+                return SimpleNamespace(returncode=0, stdout=b"0x100\n0x200\n", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x200\n", stderr=b"")
+            if cmd[1] == "getwindowgeometry":
+                # Active sibling 0x200 is at x=900..1300 while composer is at (300, 230).
+                return SimpleNamespace(returncode=0, stdout=b"X=900\nY=0\nWIDTH=400\nHEIGHT=300\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        composer_in_100 = SimpleNamespace(
+            queryComponent=lambda: SimpleNamespace(
+                grabFocus=lambda: True,
+                getExtents=lambda _coord: SimpleNamespace(x=100, y=200, width=400, height=60),
+            )
+        )
+        fake_ui = SimpleNamespace(api=SimpleNamespace(DESKTOP_COORDS=0))
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard"),
+            mock.patch.object(desktop_clipboard, "_read_x11_clipboard", return_value="pw-clipboard-sentinel-x"),
+            mock.patch.object(desktop_clipboard.secrets, "token_hex", return_value="x"),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_wrong_sibling_geo),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._readback_pasted_via_app_copy(
+                    composer_in_100,
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xclip",
+                    "/usr/bin/xdotool",
+                    "marker",
+                    ui=fake_ui,
+                    pids=[4242],
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-composer-geometry-outside-window")
+        self.assertEqual(dispatched_keys, [])
+
+        # 4) Stale DISPLAY in os.environ must not leak into Wayland session.
+        with (
+            mock.patch.dict(os.environ, {"DISPLAY": ":0"}, clear=False),
+            mock.patch.object(
+                desktop_clipboard,
+                "session_environment",
+                return_value={"WAYLAND_DISPLAY": "wayland-0", "XDG_SESSION_TYPE": "wayland"},
+            ),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._clipboard_env(_FakeApp())
+        self.assertEqual(str(ctx.exception), "installed-desktop-x11-display-unavailable")
+
     def test_clipboard_misplaced_focus_negative_control_rejects_copy_readback(self):
         class _UnfocusedComposerNode(_FakeComposerNode):
             def getState(self):
