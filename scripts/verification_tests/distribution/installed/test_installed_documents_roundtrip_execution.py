@@ -157,6 +157,16 @@ class RoundtripTests(unittest.TestCase):
                 documents.visual_roundtrip({}, True)
             trip.app.stop.assert_called_once_with()
 
+    def test_wait_timeout_preserves_redacted_send_observations(self):
+        with Roundtrip() as trip:
+            err = CaseUnavailable('timeout')
+            err.observations = {'found_count': 0}
+            trip.turn.wait.side_effect = err
+            with self.assertRaises(CaseUnavailable) as raised:
+                documents.visual_roundtrip({}, True)
+            self.assertEqual(raised.exception.observations['redacted_send'], {'status': 'approved'})
+            self.assertEqual(raised.exception.observations['found_count'], 0)
+
 
 class ExecuteTests(unittest.TestCase):
     def execute(self, case, failing=(), capability='documents', binding=None):
@@ -283,6 +293,157 @@ class ReadPixelsTests(unittest.TestCase):
             self.assertNotIn('tsv', captured['args'])
             self.assertTrue(facts['public_heading_read'])
             self.assertIs(facts['fixture_canary_read'], expect_canary)
+
+    def test_png_to_pgm_negative_controls_and_decoder_paths(self):
+        import builtins
+        import struct
+        import sys
+        import types
+        import zlib
+
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+        def _make_png(w: int, h: int, color_type: int, scanline: bytes) -> bytes:
+            return (
+                b'\x89PNG\r\n\x1a\n'
+                + _chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, color_type, 0, 0, 0))
+                + _chunk(b'IDAT', zlib.compress(scanline))
+                + _chunk(b'IEND', b'')
+            )
+
+        # Pre-decode IHDR bounds & corruption checks (no decoder invoked).
+        good_1x1 = _make_png(1, 1, 2, b'\x00\xff\xff\xff')
+        bad_crc = bytearray(good_1x1)
+        bad_crc[32] ^= 0xFF
+        bomb_dim = b'\x89PNG\r\n\x1a\n' + _chunk(b'IHDR', struct.pack('>IIBBBBB', 9000, 1, 8, 2, 0, 0, 0))
+        bomb_pixels = b'\x89PNG\r\n\x1a\n' + _chunk(b'IHDR', struct.pack('>IIBBBBB', 5000, 5000, 8, 2, 0, 0, 0))
+        zero_dim = b'\x89PNG\r\n\x1a\n' + _chunk(b'IHDR', struct.pack('>IIBBBBB', 0, 1, 8, 2, 0, 0, 0))
+        for bad_raw in [
+            b'',
+            b'\x89PNG\r\n\x1a\n' + b'\x00' * 10,
+            b'\x89PNG\r\n\x1a\n' + b'\x00' * (documents.MAX_PNG_BYTES + 1),
+            b'NOTAPNG!' + b'\x00' * 40,
+            bytes(bad_crc),
+            bomb_dim,
+            bomb_pixels,
+            zero_dim,
+        ]:
+            with self.subTest(size=len(bad_raw)), self.assertRaises(ValueError):
+                documents._png_to_pgm(bad_raw)
+
+        # Corrupted zlib IDAT fails closed with ValueError under GdkPixbuf.
+        corrupt_idat = (
+            b'\x89PNG\r\n\x1a\n'
+            + _chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
+            + _chunk(b'IDAT', b'not-valid-zlib')
+            + _chunk(b'IEND', b'')
+        )
+        with self.assertRaises(ValueError):
+            documents._png_to_pgm(corrupt_idat)
+
+        # Real RGBA PNG (black at 0% alpha over white -> 255) exercises 4-channel alpha compositing.
+        rgba_png = _make_png(1, 1, 6, b'\x00\x00\x00\x00\x00')
+        self.assertEqual(documents._png_to_pgm(rgba_png), b'P5\n1 1\n255\n\xff')
+
+        # Fake GdkPixbuf covers 1-channel grayscale, pixbuf=None, dimension mismatch, and double-error close.
+        class _FakePixbuf:
+            def __init__(self, w, h, ch, data):
+                self._w, self._h, self._ch, self._data = w, h, ch, data
+
+            def get_width(self):
+                return self._w
+
+            def get_height(self):
+                return self._h
+
+            def get_rowstride(self):
+                return self._w * self._ch
+
+            def get_n_channels(self):
+                return self._ch
+
+            def get_pixels(self):
+                return self._data
+
+        class _FakeLoader:
+            def __init__(self, pixbuf=None, fail_write=False, fail_close=False):
+                self._pixbuf, self._fail_write, self._fail_close = pixbuf, fail_write, fail_close
+
+            def write(self, _raw):
+                if self._fail_write:
+                    raise RuntimeError('decode failed')
+
+            def close(self):
+                if self._fail_close:
+                    raise RuntimeError('close failed')
+
+            def get_pixbuf(self):
+                return self._pixbuf
+
+        fake_gdk = SimpleNamespace(PixbufLoader=SimpleNamespace(
+            new_with_type=lambda _t: _FakeLoader(_FakePixbuf(1, 1, 1, b'\x80'))))
+        with patch.object(documents, '_load_gdk_pixbuf', return_value=fake_gdk):
+            self.assertEqual(documents._png_to_pgm(good_1x1), b'P5\n1 1\n255\n\x80')
+        for loader in [
+            _FakeLoader(None),
+            _FakeLoader(_FakePixbuf(2, 1, 3, b'\x00' * 6)),
+            _FakeLoader(None, fail_write=True, fail_close=True),
+        ]:
+            fake_gdk = SimpleNamespace(PixbufLoader=SimpleNamespace(new_with_type=lambda _t, l=loader: l))
+            with patch.object(documents, '_load_gdk_pixbuf', return_value=fake_gdk), self.assertRaises(ValueError):
+                documents._png_to_pgm(good_1x1)
+
+        # _load_gdk_pixbuf returns None when gi is unavailable.
+        real_import = builtins.__import__
+
+        def _no_gi(name, *args, **kwargs):
+            if name == 'gi':
+                raise ImportError('no gi')
+            return real_import(name, *args, **kwargs)
+
+        with patch.object(builtins, '__import__', side_effect=_no_gi):
+            self.assertIsNone(documents._load_gdk_pixbuf())
+
+        # PIL fallback when GdkPixbuf is absent: missing PIL fails closed.
+        def _no_pil(name, *args, **kwargs):
+            if name == 'PIL' or name.startswith('PIL.'):
+                raise ImportError('no PIL')
+            return real_import(name, *args, **kwargs)
+
+        with patch.object(documents, '_load_gdk_pixbuf', return_value=None), \
+                patch.object(builtins, '__import__', side_effect=_no_pil), \
+                self.assertRaises(ValueError):
+            documents._png_to_pgm(good_1x1)
+
+        # PIL fallback happy RGBA composite, dimension mismatch, and decode error.
+        class _FakePilImage:
+            def __init__(self, size=(1, 1), mode='RGBA', data=b'\xff'):
+                self.size, self.mode, self.info = size, mode, {}
+                self.width, self.height = size
+                self._data = data
+
+            def convert(self, mode):
+                return _FakePilImage(self.size, mode, self._data)
+
+            def tobytes(self):
+                return self._data
+
+        fake_image_mod = types.ModuleType('PIL.Image')
+        fake_image_mod.open = lambda _bio: _FakePilImage((1, 1), 'RGBA', b'\xee')
+        fake_image_mod.new = lambda mode, size, _color: _FakePilImage(size, mode, b'\xff')
+        fake_image_mod.alpha_composite = lambda _bg, fg: fg
+        fake_pil_pkg = types.ModuleType('PIL')
+        fake_pil_pkg.Image = fake_image_mod
+        with patch.object(documents, '_load_gdk_pixbuf', return_value=None), \
+                patch.dict(sys.modules, {'PIL': fake_pil_pkg, 'PIL.Image': fake_image_mod}):
+            self.assertEqual(documents._png_to_pgm(good_1x1), b'P5\n1 1\n255\n\xee')
+            fake_image_mod.open = lambda _bio: _FakePilImage((2, 2), 'RGB', b'\x00' * 4)
+            with self.assertRaises(ValueError):
+                documents._png_to_pgm(good_1x1)
+            fake_image_mod.open = lambda _bio: (_ for _ in ()).throw(OSError('corrupt'))
+            with self.assertRaises(ValueError):
+                documents._png_to_pgm(good_1x1)
 
 
 if __name__ == '__main__':

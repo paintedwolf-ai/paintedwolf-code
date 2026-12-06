@@ -8,9 +8,11 @@ import io
 import json
 from pathlib import Path
 import re
+import struct
 import tempfile
 import time
 import uuid
+import zlib
 
 from .app import InstalledApp
 from .approval import token
@@ -146,24 +148,58 @@ def visual_result(results: list[dict], redacted: bool) -> dict:
             'screening': document}
 
 
-def _png_to_pgm(raw: bytes) -> bytes:
-    """Decode PNG bytes via an installed tested decoder (GdkPixbuf or PIL) to 8-bit grayscale PGM (P5)."""
+MAX_PNG_BYTES = 2 << 20
+MAX_PNG_DIMENSION = 8192
+MAX_PNG_PIXELS = 16_777_216
+
+
+def _validate_png_ihdr(raw: bytes) -> tuple[int, int]:
+    """Validate PNG signature, IHDR CRC, and bounded dimensions before decoding."""
+    if not isinstance(raw, (bytes, bytearray)) or not 33 <= len(raw) <= MAX_PNG_BYTES:
+        raise ValueError('provider PNG bytes exceed fixed size bounds')
+    if raw[:8] != b'\x89PNG\r\n\x1a\n' or raw[8:16] != b'\x00\x00\x00\rIHDR':
+        raise ValueError('provider PNG is missing a valid IHDR header')
+    expected_crc = struct.unpack('>I', raw[29:33])[0]
+    if (zlib.crc32(raw[12:29]) & 0xFFFFFFFF) != expected_crc:
+        raise ValueError('provider PNG has a corrupted IHDR CRC')
+    width, height = struct.unpack('>II', raw[16:24])
+    if (not 0 < width <= MAX_PNG_DIMENSION or not 0 < height <= MAX_PNG_DIMENSION
+            or width * height > MAX_PNG_PIXELS):
+        raise ValueError('provider PNG dimensions exceed bounded OCR limits')
+    return width, height
+
+
+def _load_gdk_pixbuf():
     try:
         import gi
         gi.require_version('GdkPixbuf', '2.0')
         from gi.repository import GdkPixbuf
+        return GdkPixbuf
     except (ImportError, ValueError):
-        GdkPixbuf = None
+        return None
+
+
+def _png_to_pgm(raw: bytes) -> bytes:
+    """Decode PNG bytes via an installed tested decoder (GdkPixbuf or PIL) to 8-bit grayscale PGM (P5)."""
+    expected_w, expected_h = _validate_png_ihdr(raw)
+    GdkPixbuf = _load_gdk_pixbuf()
     if GdkPixbuf is not None:
         loader = GdkPixbuf.PixbufLoader.new_with_type('png')
         try:
             loader.write(raw)
-        finally:
             loader.close()
+        except Exception as exc:
+            try:
+                loader.close()
+            except Exception:
+                pass
+            raise ValueError('GdkPixbuf could not decode provider PNG bytes') from exc
         pixbuf = loader.get_pixbuf()
         if pixbuf is None:
             raise ValueError('GdkPixbuf could not decode provider PNG bytes')
         width, height = pixbuf.get_width(), pixbuf.get_height()
+        if (width, height) != (expected_w, expected_h):
+            raise ValueError('GdkPixbuf decoded PNG dimensions did not match IHDR')
         rowstride, n_channels = pixbuf.get_rowstride(), pixbuf.get_n_channels()
         pixels = pixbuf.get_pixels()
         gray = bytearray(width * height)
@@ -183,13 +219,23 @@ def _png_to_pgm(raw: bytes) -> bytes:
                     r = g = b = pixels[off]
                 gray[dst + x] = (299 * r + 587 * g + 114 * b + 500) // 1000
         return f'P5\n{width} {height}\n255\n'.encode('ascii') + bytes(gray)
-    from PIL import Image
-    img = Image.open(io.BytesIO(raw))
-    if img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info):
-        bg = Image.new('RGBA', img.size, (255, 255, 255, 255))
-        img = Image.alpha_composite(bg, img.convert('RGBA'))
-    gray = img.convert('L')
-    return f'P5\n{gray.width} {gray.height}\n255\n'.encode('ascii') + gray.tobytes()
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise ValueError('no installed PNG decoder (GdkPixbuf or PIL) is available') from exc
+    try:
+        img = Image.open(io.BytesIO(raw))
+        if img.size != (expected_w, expected_h):
+            raise ValueError('PIL decoded PNG dimensions did not match IHDR')
+        if img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info):
+            bg = Image.new('RGBA', img.size, (255, 255, 255, 255))
+            img = Image.alpha_composite(bg, img.convert('RGBA'))
+        gray = img.convert('L')
+        return f'P5\n{gray.width} {gray.height}\n255\n'.encode('ascii') + gray.tobytes()
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError('PIL could not decode provider PNG bytes') from exc
 
 
 def read_pixels(binding: dict, raw: bytes) -> tuple[dict, dict]:

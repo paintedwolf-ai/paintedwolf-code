@@ -51,6 +51,12 @@ class InstalledProviderTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as error:
                 opener.open(fixture.base_url + '/unknown', timeout=5)
             self.assertEqual(error.exception.code, 404)
+            bad_req = urllib.request.Request(fixture.base_url + '/chat/completions',
+                data=b'{}', headers={'Content-Type': 'application/json'})
+            with self.assertRaises(urllib.error.HTTPError) as bad_err:
+                opener.open(bad_req, timeout=5)
+            self.assertEqual(bad_err.exception.code, 400)
+            self.assertEqual(fixture.errors, ['ValueError'])
         self.assertFalse(fixture.thread.is_alive())
 
     def test_foreign_model_shapes_and_request_flood_are_refused(self):

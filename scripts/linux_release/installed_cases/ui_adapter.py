@@ -503,13 +503,13 @@ class GuiToolTurn:
                 return found
             time.sleep(0.2)
         error = CaseUnavailable('installed GUI tool result timed out')
-        obs = getattr(self.provider, 'observations', None)
+        obs = self._provider_observations_snapshot()
         error.observations = {
             'found_count': len(last_found),
             'found_outcomes': [row.get('outcome') for row in last_found[:4]],
             'vision': self.vision,
             'provider_completed': self._provider_completed(),
-            'provider_requests': len(obs) if isinstance(obs, list) else None,
+            'provider_requests': len(obs) if obs is not None else None,
             'provider_images': len(getattr(self.provider, 'images', ())),
             'provider_errors': list(getattr(self.provider, 'errors', ()))[:4],
         }
