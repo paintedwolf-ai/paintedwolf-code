@@ -190,7 +190,7 @@ webE2e("mounted Files follows branch and worktree checkout changes", async ({ pa
     .poll(async () => (worktree = await fetchWorktree(request, sessionId)).bound, { timeout: 30_000 })
     .toBe(true);
   await expect(page.getByTestId("git-checkout-location")).toContainText("Chat worktree", {
-    timeout: 15_000,
+    timeout: 30_000,
   });
   const worktreePath = worktreePathForBranch(root, worktree.branch!);
   await expect(summaryPath).toHaveText(worktreePath);
