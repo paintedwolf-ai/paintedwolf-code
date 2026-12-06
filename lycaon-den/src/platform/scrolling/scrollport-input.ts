@@ -5,6 +5,7 @@ import {
   DEN_SCROLLPORT_INPUT_EVENT,
 } from "./scrollport-motion-types.ts";
 import { scrollportHostLabel } from "./scrollport-trace.ts";
+import type { ExtentLease, ExtentLeaseOwner } from "./scrollport-extent.ts";
 
 type InputPorts = {
   invalidateGeometry(): void;
@@ -14,6 +15,12 @@ type InputPorts = {
   resizeRetainedExtent(caller?: string): void;
   scheduleRetainedExtentReclaim(): void;
   resetApplicationClaim(): void;
+  acquireExtentLease(
+    owner: ExtentLeaseOwner,
+    floorOffset: number,
+    opts?: { caller?: string; publish?: boolean },
+  ): ExtentLease;
+  extentHeld(): number;
 };
 const DIRECT_INPUT_SETTLE_MS = 600;
 const NATIVE_INPUT_QUIET_MS = 150;
@@ -28,6 +35,7 @@ export class ScrollportInput {
   private nativeInputQuietTimer: ReturnType<typeof setTimeout> | undefined;
   private nativeInputQuietAt = 0;
   private pointerReseatArmed = false;
+  private directInputLease: ExtentLease | undefined;
   private disposed = false;
   constructor(readonly host: HTMLElement, readonly viewport: HTMLElement, private readonly ports: InputPorts) {}
 
@@ -46,6 +54,11 @@ export class ScrollportInput {
     if (this.nativeInputQuietTimer === undefined) {
       this.nativeInputQuietTimer = setTimeout(this.settleNativeStream, NATIVE_INPUT_QUIET_MS);
     }
+  }
+
+  noteThumbOffset(offset: number): void {
+    if (!this.thumbGestureActive) return;
+    this.syncDirectInputLease(offset, "direct_input:thumb_drag");
   }
 
   nativeStreamLive(): boolean {
@@ -138,12 +151,12 @@ export class ScrollportInput {
     if (this.isDirectInputActive()) this.scheduleInputSettled();
     return () => {
       this.inputSettledHandlers.delete(handler);
-      if (!this.inputSettledHandlers.size) this.cancelInputSettled();
+      if (!this.inputSettledHandlers.size && !this.directInputLease) this.cancelInputSettled();
     };
   }
 
   private scheduleInputSettled(): void {
-    if (this.disposed || !this.inputSettledHandlers.size || this.thumbGestureActive) {
+    if (this.disposed || (!this.inputSettledHandlers.size && !this.directInputLease) || this.thumbGestureActive) {
       this.cancelInputSettled();
       return;
     }
@@ -157,6 +170,7 @@ export class ScrollportInput {
     this.inputSettledTimer = setTimeout(() => {
       this.inputSettledTimer = undefined;
       if (this.isDirectInputActive()) { this.scheduleInputSettled(); return; }
+      this.releaseDirectInputLease("direct_input:settled");
       for (const handler of this.inputSettledHandlers) handler();
     }, Math.max(0, Math.ceil(deadline - performance.now())));
   }
@@ -183,6 +197,7 @@ export class ScrollportInput {
     this.directInputActiveUntil = 0;
     this.touchInputActiveUntil = 0;
     this.nativeInputQuietAt = 0;
+    this.releaseDirectInputLease("direct_input:interrupted");
     this.scheduleInputSettled();
     this.ports.scheduleRetainedExtentReclaim();
   }
@@ -197,13 +212,50 @@ export class ScrollportInput {
     );
   }
 
+  reconcileLease(): void {
+    if (this.directInputLease && !this.isDirectInputActive()) {
+      this.releaseDirectInputLease("direct_input:expired");
+    }
+  }
+
   private dispatchDirectInput(): void {
     this.host.dispatchEvent(
       new CustomEvent(DEN_SCROLLPORT_INPUT_EVENT, { bubbles: false }),
     );
   }
 
+  private syncDirectInputLease(offset: number, caller: string): void {
+    if (this.disposed) return;
+    if (!this.directInputLease) {
+      this.directInputLease = this.ports.acquireExtentLease("direct_input", offset, {
+        caller,
+        publish: false,
+      });
+      return;
+    }
+    if (this.ports.extentHeld() === 0) {
+      // On real content with no spacer held, track the gesture's current offset without reading layout.
+      this.directInputLease.release(caller);
+      this.directInputLease = this.ports.acquireExtentLease("direct_input", offset, {
+        caller,
+        publish: false,
+      });
+      return;
+    }
+    this.directInputLease.lower(offset, caller);
+  }
+
+  private releaseDirectInputLease(caller: string): void {
+    const lease = this.directInputLease;
+    if (!lease) return;
+    this.directInputLease = undefined;
+    lease.release(caller);
+  }
+
   private noteDirectInputActivity(now = performance.now()): void {
+    // Acquire or lower the direct_input lease before releasing prior application claims
+    // so any held range transfers without dropping to zero.
+    this.syncDirectInputLease(this.viewport.scrollTop, "direct_input:active");
     // Direct input resets the anchor and its fractional compensation.
     this.ports.resetApplicationClaim();
     this.directInputActiveUntil = Math.max(
@@ -219,6 +271,7 @@ export class ScrollportInput {
     this.directInputActiveUntil = 0;
     this.touchInputActiveUntil = 0;
     this.nativeInputQuietAt = 0;
+    this.releaseDirectInputLease("direct_input:cancelled");
     this.scheduleInputSettled();
     this.ports.scheduleRetainedExtentReclaim();
   }
@@ -227,6 +280,7 @@ export class ScrollportInput {
     this.disarmPointerReseat();
     this.disposed = true;
     this.cancelInputSettled();
+    this.releaseDirectInputLease("dispose");
     this.inputSettledHandlers.clear();
     this.thumbGestureActive = false;
     this.directInputActiveUntil = 0;

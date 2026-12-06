@@ -46,6 +46,8 @@ export type InvariantRunResult = {
   actions: SequenceActionKind[];
   writes: ApplicationWrite[];
   closes: CloseMotionRecord[];
+  i3Violations: string[];
+  leaseObservations: number;
   finalOffset: number;
   finalTail: number;
   finalExtentHold: number;
@@ -89,6 +91,17 @@ export function createRng(seed: number): () => number {
   };
 }
 
+export type InjectedTransient = {
+  /** Frame number at which to inject the height transient. */
+  frame: number;
+  /** Row index to perturb (0..11). */
+  rowIndex: number;
+  /** Signed height delta in px. */
+  delta: number;
+  /** Number of frames (1..3) the transient persists before returning to 0. */
+  durationFrames: number;
+};
+
 export interface RunOptions {
   seed: number;
   start: StartPosition;
@@ -96,6 +109,10 @@ export interface RunOptions {
   steps?: number;
   /** Restrict actions (defaults to all 8 action kinds from systemic-invariants.md). */
   allowedActions?: readonly SequenceActionKind[];
+  /** Optional deterministic height transient injected without perturbing the action PRNG. */
+  injectedTransient?: InjectedTransient;
+  /** Advance timers and flush frames at the end of drain so all leases and glides settle. */
+  settleAtEnd?: boolean;
 }
 
 const ALL_ACTIONS: readonly SequenceActionKind[] = [
@@ -223,10 +240,31 @@ export function runScrollportSequence(opts: RunOptions): InvariantRunResult {
 
   const writes: ApplicationWrite[] = [];
   const closes: CloseMotionRecord[] = [];
+  const i3Violations: string[] = [];
+  let leaseObservations = 0;
   let activeCloses: CloseMotionRecord[] = [];
   let pendingPostSettleClose: CloseMotionRecord | null = null;
   let lastCloseFrame = -Infinity;
   let lastOffsetBeforeCommit = scrollTopValue;
+  let injectedApplied = false;
+  let injectedFramesLeft = 0;
+  let injectedRow: RowModel | undefined;
+  let injectedDelta = 0;
+
+  const checkI3 = (phase: string) => {
+    if (!motion.extent.hasActiveLease()) return;
+    const floor = motion.extent.maxLeaseFloor();
+    const naturalMax = Math.max(0, naturalHeight() - clientHeight);
+    if (floor <= naturalMax + 1) return;
+    leaseObservations += 1;
+    const reachableMax = Math.max(0, viewport.scrollHeight - clientHeight);
+    if (reachableMax < floor - 1) {
+      i3Violations.push(
+        `seed=${opts.seed} start=${opts.start} reduced=${opts.reducedMotion} f=${frame} (${phase}): ` +
+          `reachable range ${reachableMax} shrank below live lease floor ${floor} (owners=${motion.extent.activeLeaseOwners().join(",")})`,
+      );
+    }
+  };
 
   motion.subscribeCommits((source, pos) => {
     if (NON_APPLICATION_SOURCES.has(source)) {
@@ -345,6 +383,25 @@ export function runScrollportSequence(opts: RunOptions): InvariantRunResult {
       }
     }
 
+    if (injectedFramesLeft > 0) {
+      injectedFramesLeft -= 1;
+      if (injectedFramesLeft === 0 && injectedRow) {
+        injectedRow.transientDelta -= injectedDelta;
+        injectedRow = undefined;
+        injectedDelta = 0;
+        layoutChanged = true;
+      }
+    }
+    if (opts.injectedTransient && !injectedApplied && frame === opts.injectedTransient.frame) {
+      injectedApplied = true;
+      const target = rows[opts.injectedTransient.rowIndex % rows.length]!;
+      injectedRow = target;
+      injectedDelta = opts.injectedTransient.delta;
+      target.transientDelta += injectedDelta;
+      injectedFramesLeft = opts.injectedTransient.durationFrames;
+      layoutChanged = true;
+    }
+
     const finishedCloses: CloseMotionRecord[] = [];
     for (const row of rows) {
       const anim = row.animating;
@@ -363,11 +420,13 @@ export function runScrollportSequence(opts: RunOptions): InvariantRunResult {
     if (layoutChanged) {
       applyNativeClamp();
       motion.notifyLayoutMutated();
+      checkI3("layout");
     }
 
     frames.flush(8, frame * 16);
     vi.advanceTimersByTime(16);
     frames.flush(4, frame * 16);
+    checkI3("frame");
 
     for (const row of rows) {
       const anim = row.animating;
@@ -480,6 +539,16 @@ export function runScrollportSequence(opts: RunOptions): InvariantRunResult {
       if (rows.every((r) => !r.animating && r.transientFramesLeft === 0) && next() < 0.2) {
         vi.advanceTimersByTime(650);
         frames.flush(8, frame * 16 + 650);
+        checkI3("settle");
+      }
+    }
+
+    if (opts.settleAtEnd) {
+      vi.advanceTimersByTime(700);
+      for (let t = 0; t < 40; t += 1) {
+        frame += 1;
+        frames.flush(4, frame * 16 + 700);
+        vi.advanceTimersByTime(16);
       }
     }
 
@@ -490,6 +559,8 @@ export function runScrollportSequence(opts: RunOptions): InvariantRunResult {
       actions: actionsTaken,
       writes,
       closes,
+      i3Violations,
+      leaseObservations,
       finalOffset: viewport.scrollTop,
       finalTail: motion.extent.tailOffsetY(),
       finalExtentHold: extentHoldPx(viewport),
