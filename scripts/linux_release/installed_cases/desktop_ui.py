@@ -1,6 +1,9 @@
 """Bound normal desktop actions to the captured installed application's live windows."""
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import time
 
 from scripts.harness import atspi_client
@@ -218,21 +221,100 @@ class DesktopUI:
         except Exception:
             raise CaseUnavailable('normal-native-button-action-unavailable') from None
 
-    def fill(self, role: int, name: str, value: str):
-        node = self.find(role, name)
+    def _fill_via_keyboard_fallback(self, node, value: str) -> str | None:
+        xdotool_bin = shutil.which('xdotool')
+        if not xdotool_bin:
+            return 'xdotool-unavailable'
+        focused = False
+        try:
+            comp = node.queryComponent()
+            focused = bool(comp.grabFocus())
+        except Exception:
+            comp = None
+        env = dict(os.environ)
+        session = getattr(self.app, 'observations', {}).get('session', {})
+        if isinstance(session, dict) and 'id' in session and 'Type' in session:
+            env.update(session_environment(session))
+        env['LC_ALL'] = 'C'
+        if not focused and comp is not None:
+            try:
+                coord_type = getattr(self.api, 'DESKTOP_COORDS', 0)
+                ext = comp.getExtents(coord_type)
+                if ext.width > 0 and ext.height > 0:
+                    cx, cy = int(ext.x + ext.width // 2), int(ext.y + ext.height // 2)
+                    click_res = subprocess.run(
+                        [xdotool_bin, 'mousemove', '--sync', str(cx), str(cy), 'click', '1'],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                        env=env, timeout=5, check=False,
+                    )
+                    focused = click_res.returncode == 0
+            except Exception:
+                pass
+        if not focused:
+            return 'focus-failed'
+        commands = [
+            [xdotool_bin, 'key', '--clearmodifiers', 'ctrl+a'],
+            [xdotool_bin, 'key', '--clearmodifiers', 'BackSpace'],
+        ]
+        if value:
+            commands.append([xdotool_bin, 'type', '--clearmodifiers', '--delay', '5', '--', value])
+        for cmd in commands:
+            res = subprocess.run(
+                cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                env=env, timeout=10, check=False,
+            )
+            if res.returncode != 0:
+                return f'xdotool-{cmd[1]}-rc-{res.returncode}'
+        return None
+
+    def fill(self, role: int, name: str, value: str, *, require_showing: bool = True, dialog_name: str | None = None):
+        node = self.find(role, name, require_showing=require_showing, dialog_name=dialog_name)
         if not isinstance(value, str) or len(value.encode()) > 65536:
             raise ValueError('normal native editable input exceeds its fixture bound')
         phase = 'editable-interface'
+        primary_error: Exception | None = None
         try:
             editable = node.queryEditableText()
             phase = 'set-fixed-content'
-            if editable.setTextContents(value) is not True:
+            try:
+                if editable.setTextContents(value) is True:
+                    return
                 phase = 'set-fixed-content-refused'
-                raise ValueError('normal native editable input refused its content')
+                primary_error = ValueError('normal native editable input refused its content')
+            except Exception as set_err:
+                primary_error = set_err
+            # Fallback 1: AT-SPI deleteText + insertText for WebKitGTK entries where setTextContents is unsupported.
+            phase = 'insert-fixed-content'
+            try:
+                current_len = 0
+                try:
+                    current_len = int(node.queryText().characterCount)
+                except Exception:
+                    current_len = 0
+                if current_len > 0:
+                    editable.deleteText(0, current_len)
+                if editable.insertText(0, value, len(value)) is True:
+                    return
+            except Exception as ins_err:
+                primary_error = ins_err
         except Exception as error:
-            refusal = CaseUnavailable('normal-native-editable-action-unavailable')
-            refusal.observations = {'desktop_mutation': {'phase': phase, 'exception_type': type(error).__name__}}
-            raise refusal from None
+            primary_error = error
+        # Fallback 2: focus + xdotool select-all/replace for WebKitGTK ROLE_ENTRY lacking EditableText.
+        fallback_error = self._fill_via_keyboard_fallback(node, value)
+        if fallback_error is None:
+            return
+        refusal = CaseUnavailable('normal-native-editable-action-unavailable')
+        mutation_obs = {
+            'phase': phase,
+            'exception_type': type(primary_error).__name__ if primary_error is not None else 'Unknown',
+            'fallback_error': fallback_error,
+            'role': int(role),
+            'name': name,
+        }
+        if dialog_name is not None:
+            mutation_obs['dialog_name'] = dialog_name
+        refusal.observations = {'desktop_mutation': mutation_obs}
+        raise refusal from None
 
     def interactive(self, deadline=None) -> dict | None:
         controls = {self.api.ROLE_PUSH_BUTTON, self.api.ROLE_ENTRY, self.api.ROLE_PASSWORD_TEXT}
