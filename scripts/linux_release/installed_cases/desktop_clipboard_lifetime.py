@@ -315,7 +315,26 @@ def _copy_canary_from_installed_app(
         timeout=5,
         check=False,
     )
-    if act.returncode != 0:
+    need_focus_fallback = act.returncode != 0
+    if not need_focus_fallback:
+        active_after_activate = subprocess.run(
+            [xdotool_bin, "getactivewindow"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        active_wid = (
+            active_after_activate.stdout.decode("utf-8", errors="replace").strip()
+            if active_after_activate.returncode == 0
+            else ""
+        )
+        need_focus_fallback = active_wid != wid
+    used_windowfocus_fallback = False
+    if need_focus_fallback:
+        used_windowfocus_fallback = True
         subprocess.run(
             [xdotool_bin, "windowfocus", "--sync", wid],
             stdin=subprocess.DEVNULL,
@@ -327,6 +346,22 @@ def _copy_canary_from_installed_app(
         )
     try:
         entry.queryComponent().grabFocus()
+    except Exception:
+        pass
+    try:
+        ext = entry.queryComponent().getExtents(ui.api.DESKTOP_COORDS)
+        if ext.width > 0 and ext.height > 0:
+            cx = int(ext.x + ext.width // 2)
+            cy = int(ext.y + ext.height // 2)
+            subprocess.run(
+                [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                env=env,
+                timeout=5,
+                check=False,
+            )
     except Exception:
         pass
 
@@ -356,6 +391,7 @@ def _copy_canary_from_installed_app(
         "entry_name": (entry.name or "").strip(),
         "entry_role": int(entry.getRole()),
         "window_id": wid,
+        "used_windowfocus_fallback": used_windowfocus_fallback,
     }
 
 
