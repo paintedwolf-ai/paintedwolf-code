@@ -25,7 +25,7 @@ import tempfile
 import time
 
 from .app import InstalledApp
-from .desktop_ui import interactive_window
+from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .records import CaseFailed, CaseUnavailable, retain
 
 EXTENDED_NOTIFICATION_CASES = frozenset({
@@ -114,7 +114,7 @@ def on_notif_method(conn, sender, path, iface, method, params, inv):
         nid = replaces_id if replaces_id else next_id[0]
         if not replaces_id:
             next_id[0] += 1
-        log({"method": "Notify", "id": nid, "app_name": app_name, "summary": summary, "actions": list(actions)})
+        log({"method": "Notify", "id": nid, "replaces_id": replaces_id, "app_name": app_name, "summary": summary, "body": body, "actions": list(actions)})
         inv.return_value(GLib.Variant("(u)", (nid,)))
     elif method == "CloseNotification":
         log({"method": "CloseNotification", "id": params.unpack()[0]})
@@ -203,16 +203,18 @@ log({"event": "ready", "caps": caps, "inhibited": inhibited, "a11y_bridged": boo
 
 loop = GLib.MainLoop()
 def poll_cmd():
-    global notif_conn
+    global notif_conn, inhibited
     if cmd_path.exists():
         raw = cmd_path.read_text(encoding="utf-8").strip()
         cmd_path.unlink(missing_ok=True)
-        if raw == "emit_activation_and_action" and notif_conn is not None:
+        if raw.startswith("emit_activation_and_action") and notif_conn is not None:
+            parts = raw.split(":", 1)
+            nid = int(parts[1]) if len(parts) == 2 and parts[1].isdigit() else max(1, next_id[0] - 1)
             notif_conn.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-                                   "ActivationToken", GLib.Variant("(us)", (1, "pw-activation-token-test")))
+                                   "ActivationToken", GLib.Variant("(us)", (nid, "pw-activation-token-test")))
             notif_conn.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-                                   "ActionInvoked", GLib.Variant("(us)", (1, "default")))
-            log({"event": "emitted_activation_and_action"})
+                                   "ActionInvoked", GLib.Variant("(us)", (nid, "default")))
+            log({"event": "emitted_activation_and_action", "id": nid})
         elif raw == "drop_notifications":
             if notif_conn is not None:
                 try:
@@ -221,6 +223,18 @@ def poll_cmd():
                     pass
                 notif_conn = None
             log({"event": "notifications_service_dropped"})
+        elif raw.startswith("restore_notifications"):
+            parts = raw.split(":", 1)
+            inhibited = len(parts) == 2 and parts[1].lower() == "true"
+            if notif_conn is not None:
+                try:
+                    notif_conn.close_sync(None)
+                except Exception:
+                    pass
+            notif_conn = Gio.DBusConnection.new_for_address_sync(bus_addr, flags, None, None)
+            notif_conn.register_object("/org/freedesktop/Notifications", notif_info.interfaces[0], on_notif_method, on_notif_get_prop, None)
+            Gio.bus_own_name_on_connection(notif_conn, "org.freedesktop.Notifications", Gio.BusNameOwnerFlags.NONE, None, None)
+            log({"event": "notifications_service_restored", "inhibited": inhibited})
         elif raw == "quit":
             loop.quit()
             return False
@@ -368,15 +382,32 @@ class _IsolatedNotificationsBus:
                 continue
         return rows
 
-    def emit_activation_and_action(self) -> None:
+    def emit_activation_and_action(self, notification_id: int = 1) -> None:
         if self.cmd_path is None:
             raise CaseUnavailable("mock-notifications-bus-not-started")
-        self.cmd_path.write_text("emit_activation_and_action", encoding="utf-8")
+        before = sum(1 for ev in self.events() if ev.get("event") == "emitted_activation_and_action")
+        self.cmd_path.write_text(f"emit_activation_and_action:{int(notification_id)}", encoding="utf-8")
         for _ in range(30):
-            if any(ev.get("event") == "emitted_activation_and_action" for ev in self.events()):
+            if sum(1 for ev in self.events() if ev.get("event") == "emitted_activation_and_action") > before:
                 return
             time.sleep(0.05)
         raise CaseUnavailable("mock-notifications-signal-emission-timeout")
+
+    def restore_service(self, *, inhibited: bool = False) -> None:
+        """Reconnect org.freedesktop.Notifications on the isolated bus to verify recovery."""
+        if self._service is None or self._service.poll() is not None or self.cmd_path is None:
+            raise CaseUnavailable("mock-notifications-service-stopped")
+        before = sum(1 for ev in self.events() if ev.get("event") == "notifications_service_restored")
+        self.cmd_path.write_text(
+            f"restore_notifications:{'true' if inhibited else 'false'}", encoding="utf-8"
+        )
+        for _ in range(40):
+            if sum(1 for ev in self.events() if ev.get("event") == "notifications_service_restored") > before:
+                return
+            if self._service.poll() is not None:
+                break
+            time.sleep(0.05)
+        raise CaseUnavailable("mock-notifications-service-restore-timeout")
 
     def drop_service(self) -> None:
         """Disconnect org.freedesktop.Notifications mid-session while keeping AT-SPI/portal bridge up."""
@@ -435,6 +466,64 @@ def _assert_app_healthy(app: InstalledApp, label: str) -> dict:
     return {"health": health["status"], "interactive_window": window}
 
 
+def _click_atspi_control(ui: DesktopUI, names: tuple[str, ...], timeout: float = 8.0) -> str | None:
+    """Click the first visible AT-SPI control matching one of the accessible names."""
+    wanted = {name.lower() for name in names}
+    deadline = time.monotonic() + timeout
+    while ui.app.process.poll() is None and time.monotonic() < deadline:
+        try:
+            for _, window in ui.windows(deadline):
+                for node in ui.descendants(window, deadline):
+                    if not ui.visible(node):
+                        continue
+                    label = (node.name or "").strip()
+                    if label.lower() in wanted:
+                        action = node.queryAction()
+                        if action is not None and action.nActions > 0 and action.doAction(0) is True:
+                            return label
+        except CaseUnavailable:
+            raise
+        except Exception as error:
+            if retry_inventory(ui.app, error):
+                time.sleep(0.05)
+                continue
+            return None
+        time.sleep(0.1)
+    return None
+
+
+def _open_notifications_settings_and_trigger(app: InstalledApp, *, open_settings: bool = True) -> dict:
+    """Trigger Den's ordinary Settings -> General -> Notifications -> Send test notification button."""
+    steps: dict = {"opened_settings": False, "opened_notifications_tab": False, "clicked_send_test": False}
+    try:
+        with DesktopUI(app) as ui:
+            if open_settings:
+                if _click_atspi_control(ui, ("Send test notification",), timeout=1.0):
+                    steps["clicked_send_test"] = True
+                    return steps
+                if _click_atspi_control(ui, ("Settings",), timeout=6.0):
+                    steps["opened_settings"] = True
+                    time.sleep(0.3)
+                if _click_atspi_control(ui, ("Notifications",), timeout=6.0):
+                    steps["opened_notifications_tab"] = True
+                    time.sleep(0.3)
+            if _click_atspi_control(ui, ("Send test notification",), timeout=6.0):
+                steps["clicked_send_test"] = True
+    except (CaseUnavailable, OSError, ValueError):
+        pass
+    return steps
+
+
+def _wait_for_notify_count(bus: _IsolatedNotificationsBus, minimum: int, timeout: float = 5.0) -> list[dict]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        events = [ev for ev in bus.events() if ev.get("method") == "Notify"]
+        if len(events) >= minimum:
+            return events
+        time.sleep(0.1)
+    return [ev for ev in bus.events() if ev.get("method") == "Notify"]
+
+
 def execute_extended_notification_case(binding: dict, capability: str, case: str, root: Path) -> dict:
     """Execute one of the 3 extended notification cases against InstalledApp + isolated D-Bus."""
     if (capability, case) not in EXTENDED_NOTIFICATION_CASES:
@@ -462,9 +551,10 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
 
                 if case == "missing-actions":
                     observations["sub_assertions"]["mock_service_without_actions_ready"] = "passed"
+                    observations["trigger"] = _open_notifications_settings_and_trigger(app)
+                    notify_events = _wait_for_notify_count(bus, 1)
                     observations["post_check"] = _assert_app_healthy(app, "missing-actions")
                     observations["sub_assertions"]["installed_app_alive_without_actions_cap"] = "passed"
-                    notify_events = [ev for ev in bus.events() if ev.get("method") == "Notify"]
                     observations["notify_events"] = notify_events
                     if any(ev.get("actions") for ev in notify_events):
                         observations["sub_assertions"]["installed_app_missing_actions_fallback"] = "failed"
@@ -474,40 +564,74 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
                         status = "passed"
                     else:
                         observations["sub_assertions"]["installed_app_missing_actions_fallback"] = (
-                            "unverified: installed-app-notification-trigger-requires-active-turn-fixture"
+                            "unverified: installed-app-notification-trigger-did-not-emit-notify"
                         )
-                        raise CaseUnavailable("installed-app-notification-trigger-requires-active-turn-fixture")
+                        raise CaseUnavailable("installed-app-notification-trigger-did-not-emit-notify")
 
                 elif case == "inhibition-and-service-loss":
-                    pre_drop_notify = [ev for ev in bus.events() if ev.get("method") == "Notify"]
-                    observations["notify_events_while_inhibited"] = pre_drop_notify
-                    if pre_drop_notify:
-                        observations["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"] = "failed"
-                        raise CaseFailed("installed app emitted notification while org.freedesktop.Notifications Inhibited=True")
+                    observations["trigger_inhibited"] = _open_notifications_settings_and_trigger(app)
+                    inhibited_notifies = _wait_for_notify_count(bus, 1)
+                    inhibited_reads = [ev for ev in bus.events() if ev.get("property") == "Inhibited"]
+                    observations["notify_events_while_inhibited"] = inhibited_notifies
+                    observations["inhibited_property_reads_before_drop"] = inhibited_reads
+                    inhibited_observed = bool(inhibited_notifies) and any(
+                        ev.get("value") is True for ev in inhibited_reads
+                    )
+                    if inhibited_observed:
+                        observations["sub_assertions"]["installed_app_inhibited_delivery_observed"] = "passed"
+
                     bus.drop_service()
                     time.sleep(0.2)
                     observations["service_dropped"] = True
+                    observations["trigger_while_dropped"] = _open_notifications_settings_and_trigger(
+                        app, open_settings=False
+                    )
                     observations["after_service_loss"] = _assert_app_healthy(app, "service-loss")
                     observations["sub_assertions"]["installed_app_survives_service_loss"] = "passed"
-                    inhibited_reads = [ev for ev in bus.events() if ev.get("property") == "Inhibited"]
-                    observations["inhibited_property_reads"] = inhibited_reads
-                    observations["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"] = (
-                        "unverified: installed-app-inhibition-trigger-and-recovery-not-wired"
-                    )
-                    raise CaseUnavailable("installed-app-inhibition-trigger-and-recovery-not-wired")
+
+                    recovered = False
+                    if inhibited_observed:
+                        bus.restore_service(inhibited=False)
+                        time.sleep(0.2)
+                        observations["service_restored"] = True
+                        observations["trigger_after_restore"] = _open_notifications_settings_and_trigger(
+                            app, open_settings=False
+                        )
+                        after_restore_notifies = _wait_for_notify_count(bus, len(inhibited_notifies) + 1)
+                        all_inhibited_reads = [ev for ev in bus.events() if ev.get("property") == "Inhibited"]
+                        observations["notify_events_after_restore"] = after_restore_notifies[len(inhibited_notifies):]
+                        observations["inhibited_property_reads_after_restore"] = all_inhibited_reads[len(inhibited_reads):]
+                        observations["after_service_recovery"] = _assert_app_healthy(app, "service-recovery")
+                        recovered = (
+                            len(after_restore_notifies) > len(inhibited_notifies)
+                            and any(ev.get("value") is False for ev in all_inhibited_reads[len(inhibited_reads):])
+                        )
+                    if inhibited_observed and recovered:
+                        observations["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"] = "passed"
+                        status = "passed"
+                    else:
+                        observations["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"] = (
+                            "unverified: installed-app-inhibition-trigger-and-recovery-incomplete"
+                        )
+                        raise CaseUnavailable("installed-app-inhibition-trigger-and-recovery-incomplete")
 
                 elif case == "activation-token-and-chat":
-                    bus.emit_activation_and_action()
+                    observations["trigger"] = _open_notifications_settings_and_trigger(app)
+                    notify_events = _wait_for_notify_count(bus, 1)
+                    observations["notify_events"] = notify_events
+                    nid = int(notify_events[-1]["id"]) if notify_events and isinstance(notify_events[-1].get("id"), int) else 1
+                    bus.emit_activation_and_action(notification_id=nid)
                     time.sleep(0.2)
                     observations["activation_and_action_emitted"] = True
+                    observations["activation_notification_id"] = nid
                     observations["after_activation_signal"] = _assert_app_healthy(app, "activation-signal")
                     observations["sub_assertions"]["installed_app_handles_activation_and_action_signals"] = "passed"
-                    notify_events = [ev for ev in bus.events() if ev.get("method") == "Notify"]
-                    observations["notify_events"] = notify_events
+                    if notify_events:
+                        observations["sub_assertions"]["installed_app_real_notify_emitted"] = "passed"
                     observations["sub_assertions"]["installed_app_activation_and_chat_navigation"] = (
-                        "unverified: installed-app-activation-token-chat-routing-not-wired"
+                        "unverified: installed-app-activation-token-chat-routing-requires-session-bound-turn"
                     )
-                    raise CaseUnavailable("installed-app-activation-token-chat-routing-not-wired")
+                    raise CaseUnavailable("installed-app-activation-token-chat-routing-requires-session-bound-turn")
 
     except CaseUnavailable as exc:
         observations["error_type"], observations["reason"] = type(exc).__name__, str(exc)

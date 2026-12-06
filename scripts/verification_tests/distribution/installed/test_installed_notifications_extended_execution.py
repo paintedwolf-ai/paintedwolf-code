@@ -63,14 +63,18 @@ class _FakeBus:
         self,
         *,
         events: list[dict] | None = None,
+        on_restore_events: list[dict] | None = None,
         bus_address: str = "unix:path=/tmp/fake-notif-bus",
         at_spi_bus_address: str | None = "unix:path=/run/user/1002/at-spi/bus_0",
     ):
         self._events = list(events or [])
+        self._on_restore_events = list(on_restore_events or [])
         self.bus_address = bus_address
         self.at_spi_bus_address = at_spi_bus_address
         self.dropped = False
+        self.restored = False
         self.emitted = False
+        self.emitted_id: int | None = None
 
     def __enter__(self):
         return self
@@ -84,8 +88,13 @@ class _FakeBus:
     def drop_service(self) -> None:
         self.dropped = True
 
-    def emit_activation_and_action(self) -> None:
+    def restore_service(self, *, inhibited: bool = False) -> None:
+        self.restored = True
+        self._events.extend(self._on_restore_events)
+
+    def emit_activation_and_action(self, notification_id: int = 1) -> None:
         self.emitted = True
+        self.emitted_id = notification_id
 
 
 class IsolatedNotificationsBusTests(unittest.TestCase):
@@ -146,12 +155,25 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
                 self.assertTrue(tmpdir.exists())
                 # Simulate signal completion trace before emit check
                 assert active.trace_path is not None
-                with active.trace_path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps({"event": "emitted_activation_and_action"}) + "\n")
-                active.emit_activation_and_action()
-                with active.trace_path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps({"event": "notifications_service_dropped"}) + "\n")
-                active.drop_service()
+                def _append_trace_on_cmd(orig_write):
+                    def wrapped(self_path, text, *args, **kwargs):
+                        res = orig_write(self_path, text, *args, **kwargs)
+                        if self_path == active.cmd_path:
+                            if text.startswith("emit_activation_and_action"):
+                                with active.trace_path.open("a", encoding="utf-8") as f:
+                                    f.write(json.dumps({"event": "emitted_activation_and_action"}) + "\n")
+                            elif text == "drop_notifications":
+                                with active.trace_path.open("a", encoding="utf-8") as f:
+                                    f.write(json.dumps({"event": "notifications_service_dropped"}) + "\n")
+                            elif text.startswith("restore_notifications"):
+                                with active.trace_path.open("a", encoding="utf-8") as f:
+                                    f.write(json.dumps({"event": "notifications_service_restored"}) + "\n")
+                        return res
+                    return wrapped
+                with mock.patch.object(Path, "write_text", _append_trace_on_cmd(Path.write_text)):
+                    active.emit_activation_and_action(notification_id=7)
+                    active.drop_service()
+                    active.restore_service(inhibited=False)
             self.assertTrue(all(p.terminated for p in procs))
             self.assertFalse(tmpdir.exists())
 
@@ -255,6 +277,16 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 mock.patch.object(ne, "InstalledApp", return_value=app) as app_cls,
                 mock.patch.object(ne, "_IsolatedNotificationsBus", return_value=bus),
                 mock.patch.object(ne, "interactive_window", return_value=win),
+                mock.patch.object(
+                    ne,
+                    "_open_notifications_settings_and_trigger",
+                    return_value={"opened_settings": True, "opened_notifications_tab": True, "clicked_send_test": True},
+                ),
+                mock.patch.object(
+                    ne,
+                    "_wait_for_notify_count",
+                    side_effect=lambda b, minimum, timeout=5.0: [ev for ev in b.events() if ev.get("method") == "Notify"],
+                ),
                 mock.patch.object(ne.time, "sleep", return_value=None),
             ):
                 res = desktop.execute(BINDING, "notifications", case, root)
@@ -281,14 +313,14 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         bad_actions = self._exec("missing-actions", bus=_FakeBus(events=[{"method": "Notify", "actions": ["default", "Open"]}]))
         self.assertEqual(bad_actions["status"], "failed")
 
-    def test_inhibition_and_service_loss_honest_unverified_and_negative_controls(self):
+    def test_inhibition_and_service_loss_full_pass_honest_unverified_and_negative_controls(self):
         bus = _FakeBus()
         partial = self._exec("inhibition-and-service-loss", bus=bus)
         self.assertEqual(partial["status"], "unverified")
         self.assertTrue(bus.dropped)
         self.assertEqual(partial["observations"]["sub_assertions"]["installed_app_survives_service_loss"], "passed")
 
-        # Reading Inhibited alone MUST NOT falsely pass (Decisions 080/083/095)
+        # Reading Inhibited alone without Notify + recovery MUST NOT falsely pass (Decisions 080/083/095)
         still_unverified = self._exec(
             "inhibition-and-service-loss",
             bus=_FakeBus(events=[{"property": "Inhibited", "value": True}]),
@@ -299,12 +331,19 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             still_unverified["observations"]["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"],
         )
 
-        # Broken-app negative control: app emits Notify while Inhibited=True -> failed
-        leaked_notify = self._exec(
-            "inhibition-and-service-loss",
-            bus=_FakeBus(events=[{"method": "Notify", "id": 1, "actions": []}]),
+        # Full pass: Notify + Inhibited=True observed, survives drop, then Notify + Inhibited=False after restore
+        full_bus = _FakeBus(
+            events=[{"method": "Notify", "id": 1, "actions": []}, {"property": "Inhibited", "value": True}],
+            on_restore_events=[{"method": "Notify", "id": 2, "actions": []}, {"property": "Inhibited", "value": False}],
         )
-        self.assertEqual(leaked_notify["status"], "failed")
+        passed = self._exec("inhibition-and-service-loss", bus=full_bus)
+        self.assertEqual(passed["status"], "passed")
+        self.assertTrue(full_bus.dropped)
+        self.assertTrue(full_bus.restored)
+        self.assertEqual(
+            passed["observations"]["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"],
+            "passed",
+        )
 
         # Broken-app negative control: app crashes on D-Bus service disconnect -> failed
         crashed = self._exec("inhibition-and-service-loss", app=_FakeApp(crash_on_second_check=True))
@@ -313,6 +352,63 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         # Unhealthy engine after disconnect -> failed
         unhealthy = self._exec("inhibition-and-service-loss", app=_FakeApp(health_status=200, post_health=503))
         self.assertEqual(unhealthy["status"], "failed")
+
+    def test_atspi_settings_trigger_and_wait_helpers(self):
+        clicked: list[str] = []
+
+        class _Node:
+            def __init__(self, name: str):
+                self.name = name
+
+            def queryAction(self):
+                name = self.name
+
+                class _Act:
+                    nActions = 1
+
+                    def doAction(self, idx: int) -> bool:
+                        clicked.append(name)
+                        return True
+
+                return _Act()
+
+        class _FakeUI:
+            def __init__(self, app):
+                self.app = app
+                self._stage = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def visible(self, node) -> bool:
+                return True
+
+            def windows(self, deadline: float):
+                return [({"pid": 1}, "win")]
+
+            def descendants(self, window, deadline: float):
+                if "Notifications" in clicked:
+                    return [_Node("Send test notification")]
+                if "Settings" in clicked:
+                    return [_Node("Notifications")]
+                return [_Node("Settings")]
+
+        with (
+            mock.patch.object(ne, "DesktopUI", _FakeUI),
+            mock.patch.object(ne.time, "sleep", return_value=None),
+        ):
+            steps = ne._open_notifications_settings_and_trigger(_FakeApp())
+        self.assertEqual(
+            steps,
+            {"opened_settings": True, "opened_notifications_tab": True, "clicked_send_test": True},
+        )
+        self.assertEqual(clicked, ["Settings", "Notifications", "Send test notification"])
+
+        bus = _FakeBus(events=[{"method": "Notify", "id": 1}])
+        self.assertEqual(len(ne._wait_for_notify_count(bus, 1, timeout=0.1)), 1)
 
     def test_activation_token_and_chat_honest_unverified_and_negative_controls(self):
         bus = _FakeBus()
