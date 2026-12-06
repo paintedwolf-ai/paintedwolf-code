@@ -16,8 +16,8 @@ import (
 
 // TestCitedEvidenceToolCallIDInvariant proves I3: for any history, each cited
 // handle's tool_call_id equals the call id of the tool result message that
-// lists the handle, and is empty when no message in that history lists it or
-// the handle is leg-namespaced.
+// first lists the handle, and is empty when no message in that history lists it
+// or the handle is leg-namespaced.
 func TestCitedEvidenceToolCallIDInvariant(t *testing.T) {
 	t.Parallel()
 
@@ -43,18 +43,19 @@ func TestCitedEvidenceToolCallIDInvariant(t *testing.T) {
 		}
 	}
 
-	rng := rand.New(rand.NewPCG(20261206, 0x13))
 	kinds := []string{"read", "command", "page", "recall"}
 
 	for trial := range 64 {
 		t.Run(fmt.Sprintf("generated_%02d", trial), func(t *testing.T) {
 			t.Parallel()
 
+			rng := rand.New(rand.NewPCG(20261206, uint64(0x13+trial)))
 			withCompactionGap := trial%2 == 1
 			var (
 				history        []api.Message
 				coordRecords   []evidence.Record
 				expectedCallID = map[string]string{}
+				mintedInOrder  []string
 				allHandles     []string
 				seqByKind      = map[string]int{}
 				callSeq        = 0
@@ -122,6 +123,13 @@ func TestCitedEvidenceToolCallIDInvariant(t *testing.T) {
 						handles = append(handles, rec.Handle)
 					}
 
+					// Occasionally re-list an earlier handle on a later tool result
+					// to verify the first non-empty ToolCallID wins.
+					if len(mintedInOrder) > 0 && rng.IntN(4) == 0 {
+						relisted := mintedInOrder[rng.IntN(len(mintedInOrder))]
+						handles = append(handles, relisted)
+					}
+
 					// Occasionally omit ToolCallID to ensure empty call id stays empty.
 					toolRes := &api.ToolResult{
 						Tool:       "command",
@@ -140,7 +148,10 @@ func TestCitedEvidenceToolCallIDInvariant(t *testing.T) {
 					})
 					if toolRes.ToolCallID != "" {
 						for _, h := range handles {
-							expectedCallID[h] = toolRes.ToolCallID
+							if _, seen := expectedCallID[h]; !seen {
+								expectedCallID[h] = toolRes.ToolCallID
+								mintedInOrder = append(mintedInOrder, h)
+							}
 						}
 					}
 				}
@@ -169,10 +180,16 @@ func TestCitedEvidenceToolCallIDInvariant(t *testing.T) {
 			testutil.FailErr(t, "union closeout evidence", err)
 
 			// Build citations covering every handle (in-history, compacted-away,
-			// missing-call-id, leg-namespaced) plus an unknown handle.
+			// missing-call-id, re-listed, leg-namespaced) plus an unknown handle.
+			// Place leg-namespaced handles first in noteTokens so they are always
+			// exercised within CoordinatorCompletionReport.Normalize's wire cap.
 			var cited []guidance.CoordinatorCitedEvidence
+			noteTokens := []string{"[leg-a:read#1]", "[leg-a:command#1]"}
 			for _, h := range allHandles {
 				cited = append(cited, guidance.CoordinatorCitedEvidence{Evidence: h})
+				if !evidence.IsLegNamespacedHandle(h) {
+					noteTokens = append(noteTokens, "["+h+"]")
+				}
 			}
 			cited = append(cited, guidance.CoordinatorCitedEvidence{Evidence: "command#9999"})
 
@@ -185,7 +202,7 @@ func TestCitedEvidenceToolCallIDInvariant(t *testing.T) {
 				t.Helper()
 				for _, item := range items {
 					var want string
-					if !strings.Contains(item.Handle, ":") {
+					if !evidence.IsLegNamespacedHandle(item.Handle) {
 						want = expectedCallID[item.Handle]
 					}
 					if item.ToolCallID != want {
@@ -206,6 +223,21 @@ func TestCitedEvidenceToolCallIDInvariant(t *testing.T) {
 				t.Fatalf("expected non-nil grounding")
 			}
 			assertWire("BuildCloseoutCitationGrounding", grounding.CitedEvidence)
+
+			// Mid-turn note path: AuditMidTurnNote must populate ToolCallID identically.
+			noteAudit := guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
+				Text:              "Progress update covering " + strings.Join(noteTokens, ", ") + ".",
+				SurfaceID:         "implement_synthesis",
+				Evidence:          ev,
+				CitationsRequired: true,
+			})
+			if noteAudit.Outcome != guidance.MidTurnPublish || noteAudit.Grounding == nil {
+				t.Fatalf("AuditMidTurnNote outcome = %q code = %q grounding = %v, want publish", noteAudit.Outcome, noteAudit.Code, noteAudit.Grounding)
+			}
+			if len(noteAudit.Grounding.CitedEvidence) == 0 || len(noteAudit.Grounding.CitedEvidence) != len(grounding.CitedEvidence) {
+				t.Fatalf("AuditMidTurnNote cited_evidence count = %d, want %d", len(noteAudit.Grounding.CitedEvidence), len(grounding.CitedEvidence))
+			}
+			assertWire("AuditMidTurnNote", noteAudit.Grounding.CitedEvidence)
 
 			_, boundGrounding := ev.BindCurrentSample(
 				guidance.CoordinatorCompletionReport{Synthesis: "Host-attached summary."},

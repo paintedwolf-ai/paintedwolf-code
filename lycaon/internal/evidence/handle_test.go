@@ -155,6 +155,9 @@ func TestNamespaceLedger_prefixesHandles(t *testing.T) {
 	if !ok || !slices.Contains(evidence.ObservedPathsSorted(namespaced), "src/a.go") {
 		t.Fatalf("rec = %+v ok=%v paths=%v", rec, ok, evidence.ObservedPathsSorted(namespaced))
 	}
+	if !evidence.IsLegNamespacedHandle("child-1:grep#1") || evidence.IsLegNamespacedHandle("grep#1") {
+		t.Fatalf("IsLegNamespacedHandle mismatch")
+	}
 }
 
 func TestNamespaceLedger_composesScopesWithoutChangingHandleIdentity(t *testing.T) {
