@@ -16,7 +16,7 @@ export interface PressAnchorHost {
   released(): void;
 }
 
-export type PressAnchorDriftSample = {
+type PressAnchorDriftSample = {
   /** Document-coordinate drift of the anchored subject since it was anchored. */
   drift: number;
   /** Desired vertical offset to keep the anchored subject at its anchored viewport top. */
