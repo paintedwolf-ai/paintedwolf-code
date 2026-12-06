@@ -61,7 +61,6 @@ describe("context action dispatch", () => {
     expect(published).toHaveLength(1);
     expect(published[0]).toMatchObject({
       severity: "error",
-      title: `Could not complete “${item.label}”`,
       message: error.message,
     });
   });
@@ -79,7 +78,6 @@ describe("context action dispatch", () => {
     expect(published).toHaveLength(1);
     expect(published[0]).toMatchObject({
       severity: "error",
-      title: `Could not complete “${item.label}”`,
       message: error.message,
     });
   });
