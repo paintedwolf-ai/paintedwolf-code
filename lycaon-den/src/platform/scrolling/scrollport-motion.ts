@@ -8,12 +8,14 @@ import { observeScrollportOffset } from "./scrollport-offset.ts";
 import { ScrollportPressAnchor, type DeclaredHeightChange } from "./scrollport-press-anchor.ts";
 import {
   denScrollDebugLog,
+  isStreamScrollDebugEnabled,
   isStreamScrollTraceVerbose,
 } from "../../chat/stream/den-scroll-debug.ts";
 
 import { ScrollportInput } from "./scrollport-input.ts";
 import { ScrollportExtent } from "./scrollport-extent.ts";
 import { ScrollportTail } from "./scrollport-tail.ts";
+import { ScrollportTrace } from "./scrollport-trace.ts";
 import { SCROLL_EPSILON_PX, TAIL_BOUND_CONFIRM_FRAMES, type CommitHandler, type ScrollportCommitSource, type ScrollportTailPolicy } from "./scrollport-motion-types.ts";
 const ANCHOR_ENDING_SOURCES: ReadonlySet<ScrollportCommitSource> = new Set(["thumb_drag", "track_click", "restore_anchor", "reveal", "jump"]);
 const motionByHost = new WeakMap<HTMLElement, ScrollportMotion>();
@@ -35,11 +37,13 @@ class ScrollportMotion {
   private reveal: ReturnType<typeof animateScrollportReveal> | undefined;
   private readonly stopOffsetObservation: () => void;
   private readonly pressAnchor: ScrollportPressAnchor;
+  private readonly trace: ScrollportTrace;
 
   constructor(host: HTMLElement, viewport: HTMLElement, content: HTMLElement) {
     this.host = host;
     this.viewport = viewport;
     this.content = content;
+    this.trace = new ScrollportTrace(host, viewport);
     this.extent = new ScrollportExtent(host, viewport, content, {
       isDirectInputActive: () => this.input.isDirectInputActive(),
       isThumbGestureActive: () => this.input.isThumbGestureActive(),
@@ -49,12 +53,13 @@ class ScrollportMotion {
       resolveTail: (natural) => this.tail.tailOffsetResolver?.(natural),
       scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
       claimsInput: (event) => claimedInputEvents.get(event) === this,
+      observeNaturalHeight: (natural) => this.trace.observeNaturalHeight(natural),
     });
     this.tail = new ScrollportTail(viewport, {
       invalidateGeometry: () => this.extent.invalidateGeometry(),
       measureGeometry: (run) => this.extent.measureGeometry(run),
       tailOffsetY: () => this.extent.tailOffsetY(),
-      resizeRetainedExtent: () => this.extent.resizeRetainedExtent(),
+      resizeRetainedExtent: (caller) => this.extent.resizeRetainedExtent(caller),
       extentHeld: () => this.extent.extentHoldAppliedPx,
       isDirectInputActive: () => this.input.isDirectInputActive(),
       isThumbGestureActive: () => this.input.isThumbGestureActive(),
@@ -69,10 +74,11 @@ class ScrollportMotion {
       measureGeometry: (run) => this.extent.measureGeometry(run),
       nativeMaxOffsetY: () => this.extent.nativeMaxOffsetY(),
       reconcilePinnedTail: () => this.tail.reconcilePinnedTail(),
-      resizeRetainedExtent: () => this.extent.resizeRetainedExtent(),
+      resizeRetainedExtent: (caller) => this.extent.resizeRetainedExtent(caller),
       scheduleRetainedExtentReclaim: () => this.extent.scheduleRetainedExtentReclaim(),
       resetApplicationClaim: () => {
         this.pressAnchor.end();
+        this.trace.resetDisclosure();
         this.contentShiftRemainder = 0;
         this.tail.tailRangeReleased = false;
         this.cancelReveal();
@@ -92,19 +98,26 @@ class ScrollportMotion {
   }
 
   declareHeightChange(shell: HTMLElement, opts?: { contraction?: number }): DeclaredHeightChange {
+    this.trace.beginDisclosure(this.pressAnchor.active || this.tail.glidingToTail);
     const change = this.pressAnchor.declare(shell);
     const contraction = opts?.contraction ?? 0;
-    if (!this.pressAnchor.active || contraction <= SCROLL_EPSILON_PX || !this.extent.canRetainExtent()) return change;
-    const reservation = { floor: 0 };
-    this.extent.measureGeometry(() => {
-      reservation.floor = Math.max(0, this.extent.contentHeight() - contraction);
-      this.extent.reservedContractions.add(reservation);
-      this.extent.publishRetainedExtent();
-    });
+    let reservation: { floor: number } | undefined;
+    if (this.pressAnchor.active && contraction > SCROLL_EPSILON_PX && this.extent.canRetainExtent()) {
+      reservation = { floor: 0 };
+      this.extent.measureGeometry(() => {
+        reservation!.floor = Math.max(0, this.extent.contentHeight() - contraction);
+        this.extent.reservedContractions.add(reservation!);
+        this.extent.publishRetainedExtent(0, "declareHeightChange");
+      });
+    }
+    let ended = false;
     return {
       end: () => {
-        const reserved = this.extent.reservedContractions.delete(reservation);
+        if (ended) return;
+        ended = true;
+        const reserved = reservation ? this.extent.reservedContractions.delete(reservation) : false;
         change.end();
+        this.trace.endDisclosure(this.pressAnchor.active || this.tail.glidingToTail);
         // The held offset keeps whatever range it still needs; the rest settles.
         if (reserved) this.extent.scheduleRetainedExtentReclaim();
       },
@@ -202,7 +215,7 @@ class ScrollportMotion {
     }
     return this.extent.measureGeometry(() => {
       if (source === "thumb_drag" && opts?.measuredMaxOffset === undefined) {
-        this.extent.publishRetainedExtent();
+        this.extent.publishRetainedExtent(0, "write:thumb_drag");
       }
 
       // A relative write moves one axis and lands wherever the scroller already was.
@@ -214,7 +227,7 @@ class ScrollportMotion {
       const holdsTarget =
         source === "layout_compensation" || source === "content_shift";
       if (holdsTarget && axis !== "x") {
-        this.extent.publishLayoutCompensationRange(wanted);
+        this.extent.publishLayoutCompensationRange(wanted, `write:${source}`);
       }
       const measuredMax = opts?.measuredMaxOffset;
       const maxX = axis === "y"
@@ -235,6 +248,7 @@ class ScrollportMotion {
 
       if (isStreamScrollTraceVerbose()) {
         denScrollDebugLog("scroll", "commit", {
+          host: this.trace.hostLabel(),
           source,
           from: Math.round(beforeY),
           to: Math.round(nextY),
@@ -271,10 +285,13 @@ class ScrollportMotion {
       // Native layout can clamp or reject an absolute write without emitting a scroll event.
       const landedY = this.viewport.scrollTop;
       // Restore point for native clamps during contraction.
-      if (axis !== "x") this.lastObservedOffsetY = landedY;
+      if (axis !== "x") {
+        this.lastObservedOffsetY = landedY;
+        this.trace.noteCommit(source, beforeY, landedY, this.pressAnchor.active || this.tail.glidingToTail);
+      }
       // Recompute retained extent after every offset change.
       if (this.extent.extentHoldAppliedPx > 0) {
-        this.extent.measureGeometry(() => this.extent.publishRetainedExtent());
+        this.extent.measureGeometry(() => this.extent.publishRetainedExtent(0, `write:${source}`));
       }
       const position = { top: landedY, left: this.viewport.scrollLeft };
       for (const [handler, subscription] of [...this.commitHandlers]) {
@@ -382,6 +399,7 @@ class ScrollportMotion {
 
   cancelApplicationMotion(): void {
     this.pressAnchor.end();
+    this.trace.resetDisclosure();
     this.cancelReveal();
     if (isStreamScrollTraceVerbose()) {
       denScrollDebugLog("scroll", "application-motion-cancelled", {
@@ -403,6 +421,7 @@ class ScrollportMotion {
     this.stopOffsetObservation();
     this.pressAnchor.dispose();
     this.extent.dispose();
+    this.trace.dispose();
   }
 
   scheduleLayoutReconcile(): void {
@@ -425,7 +444,10 @@ class ScrollportMotion {
     this.cancelLayoutReconcile();
     this.extent.invalidateGeometry();
     this.extent.measureGeometry(() => {
-      this.extent.refreshRetainedExtent();
+      this.extent.refreshRetainedExtent("notifyLayoutMutated");
+      if (isStreamScrollDebugEnabled()) {
+        this.trace.observeNaturalHeight(this.extent.contentHeight());
+      }
       this.pressAnchor.noteLayout();
       this.tail.reconcilePinnedTail();
       // Releases a held offset once geometry stops moving.

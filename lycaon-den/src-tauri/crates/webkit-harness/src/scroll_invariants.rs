@@ -18,10 +18,12 @@ use serde::Deserialize;
 use crate::driver::Driver;
 
 const PAGE: &str = include_str!("scroll_thread_page.js");
-/// A person who finished first-run setup and turned tips off, so nothing covers the chat.
+/// A person who finished first-run setup and turned tips off, so nothing covers the chat,
+/// with level-2 scroll tracing enabled for the harness journal.
 const RETURNING_PERSON: &str = r#"try {
   localStorage.setItem("paintedwolf.app-state.v1.onboarding", JSON.stringify({ completedSetupRevision: 2, completedLocalModelStepRevision: 2 }));
   localStorage.setItem("paintedwolf.app-state.v1.firstTimeTips", JSON.stringify({ enabled: false }));
+  localStorage.setItem("den:scroll-debug", "2");
 } catch {}"#;
 const WINDOW: NSSize = NSSize::new(1100.0, 720.0);
 /// Notches simulating a long wheel flick.
@@ -150,6 +152,8 @@ pub fn run(url: &str) -> i32 {
         check_in_sync(&den, &format!("disclosure at the tail {round}: close {pressed}"), &mut failures);
     }
 
+    close_under_resting_pointer(&den, &mut failures);
+
     // A chat long enough that rows unmount far above and mount at their estimates on the way
     // back; flicks of several lines, a selection dragged as the last glide lands.
     match den.eval_async("__scrollThread.extend(36)", Duration::from_secs(900)) {
@@ -218,18 +222,77 @@ fn chat_center(den: &Driver) -> Option<NSPoint> {
     Some(NSPoint::new(g.left + g.rect_width / 2.0, WINDOW.height - (g.rect_top + g.rect_height / 2.0)))
 }
 
-fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) {
+/// Closes the newest activity section at the tail with a real click while the pointer rests
+/// on its header, across nine tail positions 30 px apart.
+fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
+    // Collapse any inner disclosure left open by earlier scenarios so the section header stays in view.
+    den.eval("__scrollThread.collapseInnerDisclosures(), 0");
+    den.spin(SETTLE);
+    for pad in (0..=240).step_by(30) {
+        den.eval(&format!("__scrollThread.padTail({pad}), 0"));
+        flick(den, FLICK_NOTCHES, -1);
+        den.spin(SETTLE);
+        den.eval("__scrollThread.pressSection(false)");
+        den.spin(SETTLE);
+        flick(den, FLICK_NOTCHES, -1);
+        den.spin(SETTLE);
+        // Drain setup entries so the close journal starts cleanly.
+        den.eval("__scrollThread.journal(), 0");
+        let point = den
+            .eval("JSON.stringify(__scrollThread.sectionPoint())")
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok());
+        let Some(point) = point.filter(|p| p["open"] == true) else {
+            failures.push(format!("close under a resting pointer pad={pad}: newest section not open"));
+            continue;
+        };
+        let x = point["x"].as_f64().unwrap_or(0.0);
+        let y = point["y"].as_f64().unwrap_or(0.0);
+        let hit = point["hit"].as_str().unwrap_or("none");
+        let at = NSPoint::new(x, WINDOW.height - y);
+        den.send_move(at);
+        den.spin(Duration::from_millis(80));
+        let hovered = den.eval("__scrollThread.hovered()").unwrap_or_default();
+        if hovered.is_empty() || hovered == "none" {
+            failures.push(format!(
+                "close under a resting pointer pad={pad}: page reported no hovered element before press (at {x:.0},{y:.0} hit={hit})"
+            ));
+        }
+        den.eval(&format!("__scrollThread.log('resting-pointer click at {x:.0} {y:.0} hit={hit} hover={hovered}'), 0"));
+        den.send_click(at, Duration::from_millis(60));
+        let journal = check_in_sync(den, &format!("close under a resting pointer pad={pad}"), failures);
+        let still_open = den
+            .eval("JSON.stringify(__scrollThread.sectionPoint()?.open)")
+            .unwrap_or_default();
+        if still_open.contains("true") {
+            failures.push(format!(
+                "close under a resting pointer pad={pad}: real click at ({x:.0},{y:.0}) did not close section (hover={hovered})"
+            ));
+        }
+        println!(
+            "  resting-pointer journal pad={pad}:\n    {}",
+            journal.replace('\n', "\n    ")
+        );
+        for line in journal.lines().filter(|line| {
+            line.contains("natural-height-transient") || line.contains("offset-reversal")
+        }) {
+            println!("  trace pad={pad}: {line}");
+        }
+    }
+    den.eval("__scrollThread.padTail(0), 0");
+}
+
+fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) -> String {
     den.spin(SETTLE);
     let Some(g) = geometry(den) else {
         failures.push(format!("{label}: chat geometry unreadable"));
-        return;
+        return String::new();
     };
     let tree = den.scrolling_tree();
     let journal = den.eval("__scrollThread.journal()").unwrap_or_default();
     let failed_before = failures.len();
     let Some(node) = chat_node(&tree, &g) else {
         failures.push(format!("{label}: no scrolling node for the chat ({}x{})\n{tree}", g.width, g.client));
-        return;
+        return journal;
     };
     println!(
         "{label}: scrolling thread at {:.0} of {:.0}, main thread at {:.0} of {:.0}",
@@ -252,6 +315,7 @@ fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) {
     if failures.len() > failed_before {
         println!("  main thread since the previous check:\n    {}", journal.replace('\n', "\n    "));
     }
+    journal
 }
 
 /// The overflow node whose scrollable area is the chat viewport.
