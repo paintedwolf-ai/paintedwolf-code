@@ -225,6 +225,9 @@ fn chat_center(den: &Driver) -> Option<NSPoint> {
 /// Closes the newest activity section at the tail with a real click while the pointer rests
 /// on its header, across nine tail positions 30 px apart.
 fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
+    // Collapse any inner disclosure left open by earlier scenarios so the section header stays in view.
+    den.eval("__scrollThread.collapseInnerDisclosures(), 0");
+    den.spin(SETTLE);
     for pad in (0..=240).step_by(30) {
         den.eval(&format!("__scrollThread.padTail({pad}), 0"));
         flick(den, FLICK_NOTCHES, -1);
@@ -244,16 +247,17 @@ fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
         };
         let x = point["x"].as_f64().unwrap_or(0.0);
         let y = point["y"].as_f64().unwrap_or(0.0);
+        let hit = point["hit"].as_str().unwrap_or("none");
         let at = NSPoint::new(x, WINDOW.height - y);
         den.send_move(at);
         den.spin(Duration::from_millis(80));
         let hovered = den.eval("__scrollThread.hovered()").unwrap_or_default();
         if hovered.is_empty() || hovered == "none" {
             failures.push(format!(
-                "close under a resting pointer pad={pad}: page reported no hovered element before press (at {x:.0},{y:.0})"
+                "close under a resting pointer pad={pad}: page reported no hovered element before press (at {x:.0},{y:.0} hit={hit})"
             ));
         }
-        den.eval(&format!("__scrollThread.log('resting-pointer click at {x:.0} {y:.0} hover={hovered}'), 0"));
+        den.eval(&format!("__scrollThread.log('resting-pointer click at {x:.0} {y:.0} hit={hit} hover={hovered}'), 0"));
         den.send_click(at, Duration::from_millis(60));
         den.spin(Duration::from_millis(120));
         let still_open = den

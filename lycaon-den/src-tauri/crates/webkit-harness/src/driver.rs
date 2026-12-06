@@ -77,6 +77,7 @@ impl Driver {
         window.setContentView(Some(&web));
         window.setAcceptsMouseMovedEvents(true);
         window.makeKeyAndOrderFront(None);
+        window.makeFirstResponder(Some(&web));
         app.activate();
 
         let reports = Rc::new(RefCell::new(Vec::new()));
@@ -287,15 +288,18 @@ impl Driver {
     /// Moves the pointer to `point` in window coordinates without pressing any button,
     /// so WebKit updates `:hover` state before a subsequent click.
     pub fn send_move(&self, point: NSPoint) {
-        let cg = CGEvent::new_mouse_event(
-            None,
-            CGEventType::MouseMoved,
-            CGPoint::new(0.0, 0.0),
-            CGMouseButton::Left,
-        )
-        .expect("mouse moved event");
-        let event = self.aim(&cg, Some(&self.window), point);
-        self.app.sendEvent(&event);
+        let approach = NSPoint::new((point.x - 1.0).max(0.0), point.y);
+        for target in [approach, point] {
+            let cg = CGEvent::new_mouse_event(
+                None,
+                CGEventType::MouseMoved,
+                CGPoint::new(0.0, 0.0),
+                CGMouseButton::Left,
+            )
+            .expect("mouse moved event");
+            let event = self.aim(&cg, Some(&self.window), target);
+            self.app.sendEvent(&event);
+        }
     }
 
     /// Presses the left button at `point` in window coordinates through the
