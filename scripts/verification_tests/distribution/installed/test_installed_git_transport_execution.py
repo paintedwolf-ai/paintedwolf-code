@@ -106,10 +106,81 @@ class GitTransportHelperTests(unittest.TestCase):
 
         with self.assertRaises(CaseUnavailable):
             gt._verify_app_credential_cancel(BINDING, Path("/opt/git"), Path("/opt"))
-        with self.assertRaises(CaseUnavailable):
-            gt._verify_https_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
-        with self.assertRaises(CaseUnavailable):
-            gt._verify_ssh_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
+        with mock.patch.object(gt.shutil, "which", return_value=None):
+            with self.assertRaises(CaseUnavailable):
+                gt._verify_https_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
+        with mock.patch.object(gt, "_find_sshd_binary", return_value=None):
+            with self.assertRaises(CaseUnavailable):
+                gt._verify_ssh_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
+
+    def test_verify_https_and_ssh_transport_fixtures_pass_and_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bare = base / "repo.git"
+            bare.mkdir()
+            canary = "pw-canary-123\n"
+
+            def fake_https_git(git_bin, args, env, *, cwd=None, timeout=15.0):
+                if "show" in args:
+                    return {"exit_code": 0, "timed_out": False, "stdout": canary, "stderr": ""}
+                if args[0] == "clone" and args[2].startswith("https://"):
+                    if "GIT_SSL_CAINFO" not in env:
+                        return {"exit_code": 128, "timed_out": False, "stdout": "", "stderr": "self-signed cert"}
+                    dest = Path(args[3])
+                    dest.mkdir(parents=True, exist_ok=True)
+                    (dest / "canary.txt").write_text(canary, encoding="utf-8")
+                    return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+                return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+
+            def fake_openssl(cmd, **_kwargs):
+                Path(cmd[cmd.index("-keyout") + 1]).write_text("k", encoding="utf-8")
+                Path(cmd[cmd.index("-out") + 1]).write_text("c", encoding="utf-8")
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+            fake_ctx = mock.MagicMock()
+            fake_ctx.wrap_socket.side_effect = lambda s, server_side=True: s
+            with (
+                mock.patch.object(gt.shutil, "which", return_value="/usr/bin/openssl"),
+                mock.patch.object(gt.subprocess, "run", side_effect=fake_openssl),
+                mock.patch.object(gt.ssl, "SSLContext", return_value=fake_ctx),
+                mock.patch.object(gt, "_run_sealed_git", side_effect=fake_https_git),
+            ):
+                res = gt._verify_https_transport(Path("/opt/git"), bare, {})
+            self.assertTrue(res["passed"])
+            self.assertTrue(res["untrusted_refused"])
+            self.assertTrue(res["trusted_clone_ok"])
+
+            # SSH transport positive control with mocked ssh-keygen + sshd + sealed git.
+            def fake_keygen(cmd, **_kwargs):
+                key_p = Path(cmd[cmd.index("-f") + 1])
+                key_p.write_text("priv", encoding="utf-8")
+                key_p.with_suffix(".pub").write_text("ssh-ed25519 AAAAC3NzaTest pwtest@host\n", encoding="utf-8")
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+            def fake_ssh_git(git_bin, args, env, *, cwd=None, timeout=15.0):
+                if "show" in args:
+                    return {"exit_code": 0, "timed_out": False, "stdout": canary, "stderr": ""}
+                if args[0] == "clone":
+                    self.assertIn("StrictHostKeyChecking=yes", env.get("GIT_SSH_COMMAND", ""))
+                    dest = Path(args[-1])
+                    dest.mkdir(parents=True, exist_ok=True)
+                    (dest / "canary.txt").write_text(canary, encoding="utf-8")
+                    return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+                return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+
+            fake_proc = mock.MagicMock()
+            fake_proc.poll.return_value = None
+            with (
+                mock.patch.object(gt, "_find_sshd_binary", return_value="/usr/sbin/sshd"),
+                mock.patch.object(gt.shutil, "which", return_value="/usr/bin/ssh"),
+                mock.patch.object(gt.subprocess, "run", side_effect=fake_keygen),
+                mock.patch.object(gt.subprocess, "Popen", return_value=fake_proc),
+                mock.patch.object(gt, "_wait_tcp_ready", return_value=True),
+                mock.patch.object(gt, "_run_sealed_git", side_effect=fake_ssh_git),
+            ):
+                ssh_res = gt._verify_ssh_transport(Path("/opt/git"), bare, {})
+            self.assertTrue(ssh_res["passed"])
+            fake_proc.terminate.assert_called_once()
 
 
 class GitTransportExecutionTests(unittest.TestCase):
@@ -254,12 +325,20 @@ class GitTransportExecutionTests(unittest.TestCase):
                     p_https = (
                         mock.patch.object(gt, "_verify_https_transport", side_effect=https_hook)
                         if https_hook is not None
-                        else mock.patch.object(gt, "_verify_https_transport", wraps=gt._verify_https_transport)
+                        else mock.patch.object(
+                            gt,
+                            "_verify_https_transport",
+                            side_effect=CaseUnavailable("local-https-tls-fixture-unavailable"),
+                        )
                     )
                     p_ssh = (
                         mock.patch.object(gt, "_verify_ssh_transport", side_effect=ssh_hook)
                         if ssh_hook is not None
-                        else mock.patch.object(gt, "_verify_ssh_transport", wraps=gt._verify_ssh_transport)
+                        else mock.patch.object(
+                            gt,
+                            "_verify_ssh_transport",
+                            side_effect=CaseUnavailable("local-sshd-fixture-unavailable"),
+                        )
                     )
                     with p_https, p_ssh:
                         res = desktop.execute(binding, "git", "ssh-and-https", ev)
