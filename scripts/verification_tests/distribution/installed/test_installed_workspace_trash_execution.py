@@ -336,3 +336,148 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
             self.assertIsNotNone(entry)
             self.assertEqual(entry["entry_id"], "abc-123")
             self.assertIsNone(wt._find_cross_volume_trashed_entry(mnt, orig, b"wrong"))
+
+    def test_cross_volume_mount_env_and_tmpfs_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home_trash = root / "home-trash"
+            home_trash.mkdir()
+            secondary = root / "secondary"
+            secondary.mkdir()
+
+            def fake_stat(p):
+                dev = 200 if str(p).startswith(str(secondary)) or "pw-crossvol-trash-" in str(p) else 100
+                return SimpleNamespace(st_dev=dev, st_mode=wt.stat.S_IFDIR | 0o700)
+
+            # 1. Explicit PW_TEST_TRASH_SECONDARY_MOUNT with distinct st_dev
+            with (
+                mock.patch.dict(wt.os.environ, {"PW_TEST_TRASH_SECONDARY_MOUNT": str(secondary)}, clear=False),
+                mock.patch.object(wt.os, "stat", side_effect=fake_stat),
+            ):
+                with wt._CrossVolumeMount(home_trash) as mnt:
+                    self.assertEqual(mnt, secondary.resolve())
+
+            # 2. Same st_dev rejects env mount and falls through when sudo missing
+            with (
+                mock.patch.dict(wt.os.environ, {"PW_TEST_TRASH_SECONDARY_MOUNT": str(secondary)}, clear=False),
+                mock.patch.object(wt.shutil, "which", return_value=None),
+            ):
+                with self.assertRaises(CaseUnavailable):
+                    with wt._CrossVolumeMount(home_trash):
+                        pass
+
+            # 3. Ephemeral tmpfs mount + clean umount in __exit__
+            env_without = {k: v for k, v in wt.os.environ.items() if k != "PW_TEST_TRASH_SECONDARY_MOUNT"}
+            with (
+                mock.patch.dict(wt.os.environ, env_without, clear=True),
+                mock.patch.object(wt.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+                mock.patch.object(wt.os, "stat", side_effect=fake_stat),
+                mock.patch.object(wt.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as m_run,
+            ):
+                with wt._CrossVolumeMount(home_trash) as mnt:
+                    self.assertIn("pw-crossvol-trash-", str(mnt))
+                self.assertEqual(m_run.call_count, 2)
+
+            # 4. Failed sudo mount cleans up and raises CaseUnavailable
+            with (
+                mock.patch.dict(wt.os.environ, env_without, clear=True),
+                mock.patch.object(wt.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+                mock.patch.object(wt.subprocess, "run", return_value=SimpleNamespace(returncode=1)),
+            ):
+                with self.assertRaises(CaseUnavailable):
+                    with wt._CrossVolumeMount(home_trash):
+                        pass
+
+    def test_execute_same_and_cross_volume_trash_full_pass_and_cross_volume_negative_controls(self):
+        for cv_mode, expected_status in (
+            ("valid_cross_volume", "passed"),
+            ("cv_never_removed", "failed"),
+            ("cv_missing_volume_trash", "failed"),
+            ("cv_leaked_home_trash", "failed"),
+            ("cv_open_failed", "failed"),
+        ):
+            with self.subTest(cv_mode=cv_mode):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    xdg_data = root / "xdg-data"
+                    xdg_data.mkdir()
+                    cv_mount = root / "cv-mount"
+                    cv_mount.mkdir()
+                    created: dict[str, Path] = {}
+                    orig_create = wt._create_trash_fixture
+
+                    def track_create(ev_root: Path) -> Path:
+                        p = orig_create(ev_root)
+                        created["same"] = p
+                        return p
+
+                    app = _FakeApp()
+                    open_calls = {"n": 0}
+
+                    def fake_pw_open(binding, tool, args, timeout=30):
+                        open_calls["n"] += 1
+                        rc = 1 if (cv_mode == "cv_open_failed" and open_calls["n"] == 2) else 0
+                        return {"exit_code": rc, "timed_out": False, "output_limit": False, "stdout": b"", "stderr": b""}
+
+                    def fake_trigger(ui, *, target_name, env, xdotool_bin):
+                        if target_name == wt.CANARY_NAME:
+                            c = created["same"]
+                            files_dir = xdg_data / "Trash" / "files"
+                            info_dir = xdg_data / "Trash" / "info"
+                            files_dir.mkdir(parents=True, exist_ok=True)
+                            info_dir.mkdir(parents=True, exist_ok=True)
+                            (files_dir / "same-1").write_bytes(c.read_bytes())
+                            (info_dir / "same-1.trashinfo").write_text(
+                                f"[Trash Info]\nPath={c}\nDeletionDate=2026-12-06T17:00:00\n", encoding="utf-8"
+                            )
+                            c.unlink()
+                            return {"target": target_name}
+                        cv_canary = cv_mount / "project" / target_name
+                        payload = cv_canary.read_bytes()
+                        if cv_mode == "cv_never_removed":
+                            return {"target": target_name}
+                        cv_canary.unlink()
+                        if cv_mode in ("valid_cross_volume", "cv_leaked_home_trash"):
+                            vt = cv_mount / f".Trash-{wt.os.getuid()}"
+                            (vt / "files").mkdir(parents=True, exist_ok=True)
+                            (vt / "info").mkdir(parents=True, exist_ok=True)
+                            (vt / "files" / "cv-1").write_bytes(payload)
+                            (vt / "info" / "cv-1.trashinfo").write_text(
+                                f"[Trash Info]\nPath=project/{target_name}\nDeletionDate=2026-12-06T17:00:00\n",
+                                encoding="utf-8",
+                            )
+                        if cv_mode == "cv_leaked_home_trash":
+                            (xdg_data / "Trash" / "files" / "leak-1").write_bytes(payload)
+                            (xdg_data / "Trash" / "info" / "leak-1.trashinfo").write_text(
+                                f"[Trash Info]\nPath={cv_canary}\nDeletionDate=2026-12-06T17:00:00\n",
+                                encoding="utf-8",
+                            )
+                        return {"target": target_name}
+
+                    clock = [0.0]
+
+                    def fast_monotonic():
+                        clock[0] += 3.0
+                        return clock[0]
+
+                    fake_mount = mock.MagicMock()
+                    fake_mount.__enter__.return_value = cv_mount
+                    fake_mount.__exit__.return_value = False
+
+                    with (
+                        mock.patch.object(wt.shutil, "which", return_value="/usr/bin/xdotool"),
+                        mock.patch.object(wt, "_create_trash_fixture", side_effect=track_create),
+                        mock.patch.object(wt, "InstalledApp", return_value=app),
+                        mock.patch.object(wt, "interactive_window", return_value={"visible": True}),
+                        mock.patch.object(wt, "session_environment", return_value={"XDG_DATA_HOME": str(xdg_data)}),
+                        mock.patch.object(wt, "run", side_effect=fake_pw_open),
+                        mock.patch.object(wt, "DesktopUI", side_effect=lambda a: _FakeDesktopUI(a, lambda: [])),
+                        mock.patch.object(wt, "_dismiss_optional_modals", return_value=[]),
+                        mock.patch.object(wt, "_click_visible_node", side_effect=CaseUnavailable("skip")),
+                        mock.patch.object(wt, "_trigger_move_to_trash_via_gui", side_effect=fake_trigger),
+                        mock.patch.object(wt, "_CrossVolumeMount", return_value=fake_mount),
+                        mock.patch.object(wt.time, "monotonic", side_effect=fast_monotonic),
+                        mock.patch.object(wt.time, "sleep", return_value=None),
+                    ):
+                        res = wt.execute_same_and_cross_volume_trash(BINDING, root)
+                    self.assertEqual(res["status"], expected_status)
