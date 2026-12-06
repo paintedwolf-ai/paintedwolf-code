@@ -234,9 +234,8 @@ type refLRUEntry struct {
 }
 
 type refLRU struct {
-	budget  int
-	charged int
-	order   []refLRUEntry // index 0 is most recently used
+	budget, charged int
+	order           []refLRUEntry // index 0 is most recently used
 }
 
 func (r *refLRU) indexOf(key screenCacheKey) int {
@@ -267,11 +266,8 @@ func (r *refLRU) get(key screenCacheKey) bool {
 }
 
 func (r *refLRU) put(key screenCacheKey, hits []Match) {
-	if len(hits) > maxScreenCacheMatches {
-		return
-	}
 	charge := screenCacheCharge(hits)
-	if charge > r.budget {
+	if len(hits) > maxScreenCacheMatches || charge > r.budget {
 		return
 	}
 	if idx := r.indexOf(key); idx >= 0 {
