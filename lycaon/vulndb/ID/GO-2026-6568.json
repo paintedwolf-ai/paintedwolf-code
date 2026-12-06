@@ -2,23 +2,9 @@
  "affected": [
   {
    "ecosystem_specific": {
-    "custom_ranges": [
+    "imports": [
      {
-      "events": [
-       {
-        "introduced": "1.143.0"
-       },
-       {
-        "fixed": "1.143.3"
-       },
-       {
-        "introduced": "1.144.0"
-       },
-       {
-        "fixed": "1.144.2"
-       }
-      ],
-      "type": "ECOSYSTEM"
+      "path": "github.com/gardener/gardener/plugin/pkg/global/customverbauthorizer"
      }
     ]
    },
@@ -31,26 +17,21 @@
      "events": [
       {
        "introduced": "0"
-      }
-     ],
-     "type": "SEMVER"
-    }
-   ]
-  },
-  {
-   "ecosystem_specific": {},
-   "package": {
-    "ecosystem": "Go",
-    "name": "github.com/gardener/gardener"
-   },
-   "ranges": [
-    {
-     "events": [
-      {
-       "introduced": "0"
       },
       {
        "fixed": "1.142.6"
+      },
+      {
+       "introduced": "1.143.0"
+      },
+      {
+       "fixed": "1.143.3"
+      },
+      {
+       "introduced": "1.144.0"
+      },
+      {
+       "fixed": "1.144.2"
       }
      ],
      "type": "SEMVER"
@@ -63,12 +44,12 @@
   "GHSA-gfjv-gqf2-c888"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-6568"
  },
- "details": "Gardener: Authorization Bypass via Group Subject Injection in gardener/gardener.\n\nNOTE: The source advisory for this report contains additional versions that could not be automatically mapped to standard Go module versions.\n\n(If this is causing false-positive reports from vulnerability scanners, please suggest an edit to the report.)\n\nThe additional affected modules and versions are: github.com/gardener/gardener from v1.143.0 before v1.143.3, from v1.144.0 before v1.144.2.",
+ "details": "Gardener: Authorization Bypass via Group Subject Injection in github.com/gardener/gardener",
  "id": "GO-2026-6568",
- "modified": "2026-10-01T20:23:38Z",
+ "modified": "2026-11-24T15:56:00Z",
  "published": "2026-10-01T20:23:38Z",
  "references": [
   {
@@ -89,5 +70,5 @@
   }
  ],
  "schema_version": "1.3.1",
- "summary": "Gardener: Authorization Bypass via Group Subject Injection in gardener/gardener"
+ "summary": "Gardener: Authorization Bypass via Group Subject Injection in github.com/gardener/gardener"
 }
