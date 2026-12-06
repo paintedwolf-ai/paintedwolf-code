@@ -4,10 +4,14 @@ package linuxsandbox
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -140,4 +144,53 @@ func TestCountLiveNamespaceProcesses(t *testing.T) {
 	if n, err := countLiveNamespaceProcesses(badRoot, 2); err == nil || n != 0 {
 		t.Fatalf("unreadable stat entry = (%d, %v), want (0, non-nil error)", n, err)
 	}
+}
+
+func TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker(t *testing.T) {
+	if os.Getenv("PW_TEST_RELAUNCH_MARKER_HELPER") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker$")
+		cmd.Env = append(os.Environ(), "PW_TEST_RELAUNCH_MARKER_HELPER=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("relaunch error helper failed: %v\n%s", err, out)
+		}
+		return
+	}
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		os.Exit(11)
+	}
+	defer func() { _ = r.Close() }()
+	defer func() { _ = w.Close() }()
+
+	dupFD, err := unix.FcntlInt(w.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		os.Exit(12)
+	}
+	marker := os.NewFile(uintptr(dupFD), "lineage-marker-child")
+
+	var openBeforeClose bool
+	relaunchErr := func() error {
+		defer func() { _ = marker.Close() }()
+		_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{}"), Network{Mode: NetworkDeny}, marker, nil, nil)
+		runtime.GC()
+		runtime.GC()
+		_, fdErr := unix.FcntlInt(uintptr(dupFD), unix.F_GETFD, 0)
+		openBeforeClose = fdErr == nil
+		return err
+	}()
+	if relaunchErr == nil {
+		os.Exit(13)
+	}
+	if !openBeforeClose {
+		os.Exit(14)
+	}
+	if _, err := unix.FcntlInt(uintptr(dupFD), unix.F_GETFD, 0); !errors.Is(err, syscall.EBADF) {
+		os.Exit(15)
+	}
+	if _, err := unix.FcntlInt(w.Fd(), unix.F_GETFD, 0); err != nil {
+		os.Exit(16)
+	}
+	os.Exit(0)
 }

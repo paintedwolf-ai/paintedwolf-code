@@ -8,11 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -547,4 +552,83 @@ func TestLinuxPlanMasksANestedDenialOnlyWhereItExists(t *testing.T) {
 			t.Fatalf("concealed parent of %s = %v", path, got)
 		}
 	}
+}
+
+func TestLinuxLineageMarkerLifetimeAcrossForcedGC(t *testing.T) {
+	if hasLineageMarker() {
+		t.Skip("lineage.ChildFD is already open in test process")
+	}
+	if child, err := dupLineageMarkerForChild(); err != nil || child != nil {
+		t.Fatalf("dupLineageMarkerForChild without marker = (%v, %v), want (nil, nil)", child, err)
+	}
+
+	r, w, err := os.Pipe()
+	testutil.FailErr(t, "os.Pipe", err)
+	defer func() { _ = r.Close() }()
+	defer func() { _ = w.Close() }()
+
+	testutil.FailErr(t, "dup2 to lineage.ChildFD", unix.Dup2(int(w.Fd()), lineage.ChildFD))
+	t.Cleanup(func() { _ = syscall.Close(lineage.ChildFD) })
+
+	if !hasLineageMarker() {
+		t.Fatal("hasLineageMarker() = false, want true")
+	}
+	runtime.GC()
+	runtime.GC()
+	if !hasLineageMarker() {
+		t.Fatal("lineage.ChildFD closed after forced GC following hasLineageMarker")
+	}
+
+	child, err := dupLineageMarkerForChild()
+	testutil.FailErr(t, "dupLineageMarkerForChild", err)
+	if child == nil {
+		t.Fatal("dupLineageMarkerForChild() = nil, want duplicate *os.File")
+	}
+	dupFD := int(child.Fd())
+	if dupFD == lineage.ChildFD {
+		t.Fatalf("dupFD = %d, must be distinct from lineage.ChildFD (%d)", dupFD, lineage.ChildFD)
+	}
+	dupFlags, err := unix.FcntlInt(uintptr(dupFD), unix.F_GETFD, 0)
+	testutil.FailErr(t, "F_GETFD on dupFD", err)
+	if dupFlags&unix.FD_CLOEXEC == 0 {
+		t.Fatalf("dupFD flags = %#x, want FD_CLOEXEC set", dupFlags)
+	}
+	parentFlags, err := unix.FcntlInt(uintptr(lineage.ChildFD), unix.F_GETFD, 0)
+	testutil.FailErr(t, "F_GETFD on lineage.ChildFD", err)
+	if parentFlags&unix.FD_CLOEXEC != 0 {
+		t.Fatalf("lineage.ChildFD flags = %#x, want FD_CLOEXEC clear", parentFlags)
+	}
+
+	runtime.GC()
+	runtime.GC()
+	runtime.KeepAlive(child)
+	if _, err := unix.FcntlInt(uintptr(dupFD), unix.F_GETFD, 0); err != nil {
+		t.Fatalf("dupFD closed while still retained: %v", err)
+	}
+	if !hasLineageMarker() {
+		t.Fatal("lineage.ChildFD closed while child duplicate was retained")
+	}
+
+	testutil.FailErr(t, "close child duplicate", child.Close())
+	if _, err := unix.FcntlInt(uintptr(dupFD), unix.F_GETFD, 0); !errors.Is(err, syscall.EBADF) {
+		t.Fatalf("dupFD F_GETFD after Close = %v, want EBADF", err)
+	}
+	runtime.GC()
+	runtime.GC()
+	if !hasLineageMarker() {
+		t.Fatal("lineage.ChildFD closed after child duplicate Close + forced GC")
+	}
+
+	// Inner helper release boundary closes lineage.ChildFD once without wrapping it.
+	if hasLineageMarker() {
+		testutil.FailErr(t, "release lineage.ChildFD", syscall.Close(lineage.ChildFD))
+	}
+	if hasLineageMarker() {
+		t.Fatal("hasLineageMarker() = true after release, want false")
+	}
+	if _, err := unix.FcntlInt(uintptr(lineage.ChildFD), unix.F_GETFD, 0); !errors.Is(err, syscall.EBADF) {
+		t.Fatalf("lineage.ChildFD F_GETFD after release = %v, want EBADF", err)
+	}
+	runtime.GC()
+	runtime.GC()
 }
