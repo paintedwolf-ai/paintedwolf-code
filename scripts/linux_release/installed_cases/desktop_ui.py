@@ -440,8 +440,10 @@ class DesktopUI:
         window_id: str | None = None,
         pids: list[int] | None = None,
     ) -> str | None:
-        target_wid = window_id.strip() if isinstance(window_id, str) and window_id.strip() else None
-        if not target_wid and pids:
+        candidate_wids: list[str] = []
+        if isinstance(window_id, str) and window_id.strip() and window_id.strip() != '0':
+            candidate_wids.append(window_id.strip())
+        elif pids:
             for pid in cls._descendant_pids(pids):
                 try:
                     res = subprocess.run(
@@ -454,36 +456,36 @@ class DesktopUI:
                 if res.returncode == 0:
                     for line in cls._decode_stdout(res).splitlines():
                         wid = line.strip()
-                        if wid and wid != '0':
-                            target_wid = wid
-                            break
-                if target_wid:
-                    break
-        if not target_wid:
+                        if wid and wid != '0' and wid not in candidate_wids:
+                            candidate_wids.append(wid)
+        if not candidate_wids:
             return None
-        activated = False
-        try:
-            act = subprocess.run(
-                [xdotool_bin, 'windowactivate', '--sync', target_wid],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                env=env, timeout=5, check=False,
-            )
-            if act.returncode == 0:
-                activated = True
-            else:
-                foc = subprocess.run(
-                    [xdotool_bin, 'windowfocus', '--sync', target_wid],
+        owned_set = set(candidate_wids)
+        for target_wid in candidate_wids:
+            activated = False
+            try:
+                act = subprocess.run(
+                    [xdotool_bin, 'windowactivate', '--sync', target_wid],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                     env=env, timeout=5, check=False,
                 )
-                activated = foc.returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if not activated:
-            return None
-        if cls._active_x11_window(env, xdotool_bin) != target_wid:
-            return None
-        return target_wid
+                if act.returncode == 0:
+                    activated = True
+                else:
+                    foc = subprocess.run(
+                        [xdotool_bin, 'windowfocus', '--sync', target_wid],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                        env=env, timeout=5, check=False,
+                    )
+                    activated = foc.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if not activated:
+                continue
+            active_wid = cls._active_x11_window(env, xdotool_bin)
+            if active_wid in owned_set:
+                return active_wid
+        return None
 
     def _fill_via_keyboard_fallback(
         self,
@@ -595,14 +597,49 @@ class DesktopUI:
         require_showing: bool = True,
         dialog_name: str | None = None,
         allow_keyboard_fallback: bool = False,
+        prefer_keyboard: bool = False,
     ):
         if type(allow_keyboard_fallback) is not bool:
             raise ValueError('desktop fill keyboard fallback flag must be explicit')
-        if allow_keyboard_fallback and (dialog_name is None or role != self.api.ROLE_ENTRY):
+        if type(prefer_keyboard) is not bool:
+            raise ValueError('desktop fill prefer_keyboard flag must be explicit')
+        if (allow_keyboard_fallback or prefer_keyboard) and (dialog_name is None or role != self.api.ROLE_ENTRY):
             raise ValueError('keyboard fallback requires an explicit dialog-scoped entry fixture')
         identity, node = self._find_owned(role, name, require_showing=require_showing, dialog_name=dialog_name)
         if not isinstance(value, str) or len(value.encode()) > 65536:
             raise ValueError('normal native editable input exceeds its fixture bound')
+        if prefer_keyboard and dialog_name is not None:
+            kb_error = self._fill_via_keyboard_fallback(
+                node,
+                value,
+                role=role,
+                name=name,
+                identity=identity,
+                require_showing=require_showing,
+                dialog_name=dialog_name,
+            )
+            if kb_error is None:
+                # Best-effort AT-SPI text readback (never fails if WebKitGTK omits Text).
+                try:
+                    text_iface = node.queryText()
+                    raw_len = getattr(text_iface, 'characterCount', None)
+                    if type(raw_len) is int and raw_len > 0:
+                        text_iface.getText(0, min(raw_len, 65536))
+                except Exception:
+                    pass
+                return
+            refusal = CaseUnavailable('normal-native-editable-action-unavailable')
+            refusal.observations = {
+                'desktop_mutation': {
+                    'phase': 'keyboard-input',
+                    'exception_type': 'KeyboardFallbackError',
+                    'fallback_error': kb_error,
+                    'role': int(role),
+                    'name': name,
+                    'dialog_name': dialog_name,
+                }
+            }
+            raise refusal from None
         phase = 'editable-interface'
         primary_error: Exception | None = None
         unsupported_interface = False
