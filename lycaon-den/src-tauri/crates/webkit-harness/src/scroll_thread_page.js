@@ -260,7 +260,10 @@ window.__scrollThread = {
     return cls ? `${el.tagName.toLowerCase()}.${cls}` : el.tagName.toLowerCase();
   },
 
-  /** Pads the top of the transcript so the tail sits `px` further down without pushing the newest header out of view; `0` removes the pad. */
+  /**
+   * Pads the top of the transcript so the tail sits `px` further down without pushing
+   * the newest header out of view; `0` removes the pad.
+   */
   padTail(px) {
     if (px <= 0) {
       this.pad?.remove();
