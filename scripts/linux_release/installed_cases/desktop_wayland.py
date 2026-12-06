@@ -593,6 +593,7 @@ class PureWaylandSession:
                         if n.getRole() in roles and st.contains(pyatspi.STATE_EDITABLE) and st.contains(pyatspi.STATE_SHOWING):
                             nm = (n.name or "").lower()
                             if "search" not in nm and "filter" not in nm and "api key" not in nm:
+                                n.queryText()
                                 return n
                     except Exception:
                         pass

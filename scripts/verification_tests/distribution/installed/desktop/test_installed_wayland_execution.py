@@ -533,6 +533,9 @@ class PureWaylandDriverTests(unittest.TestCase):
             def queryComponent(self):
                 return SimpleNamespace(grabFocus=lambda: True)
 
+            def queryText(self):
+                return SimpleNamespace(characterCount=0, getText=lambda a, b: "")
+
         step = {"n": 0}
         composer_node = _Node("Describe your idea", 10, editable=True)
 
@@ -659,6 +662,9 @@ class PureWaylandDriverTests(unittest.TestCase):
 
             def queryComponent(self):
                 return SimpleNamespace(grabFocus=lambda: True)
+
+            def queryText(self):
+                return SimpleNamespace(characterCount=0, getText=lambda a, b: "")
 
         entry_node = _Node("Provider name", 10, editable=True)
 
