@@ -484,6 +484,71 @@ class ReadPixelsTests(unittest.TestCase):
                     self.assertRaises(ValueError):
                 documents.verify_positive_canary_control({'install_root': '/selected'}, fixture_svg)
 
+        # Real SVG -> PNG -> PGM pipeline via _svg_to_png + _png_to_pgm + inline TSV config.
+        captured: dict = {}
+
+        def _capture_ocr(binding, role, args, timeout=45):
+            captured['role'] = role
+            captured['args'] = list(args)
+            captured['pgm_header'] = Path(args[0]).read_bytes()[:3]
+            return _fake_tsv('Painted Wolf Code ' + documents.CANARY)
+
+        with patch.object(documents, 'run', side_effect=_capture_ocr):
+            real_report = documents.verify_positive_canary_control({'install_root': '/selected'}, fixture_svg)
+        self.assertEqual(captured['role'], 'ocr-observer')
+        self.assertEqual(captured['pgm_header'], b'P5\n')
+        self.assertIn('tessedit_create_tsv=1', captured['args'])
+        self.assertIn('tessedit_create_txt=0', captured['args'])
+        self.assertTrue(real_report['public_heading_read'])
+        self.assertTrue(real_report['fixture_canary_read'])
+        self.assertNotIn(documents.CANARY, repr(real_report))
+
+        # _svg_to_png negative controls: size bounds, missing GdkPixbuf, write/close failure,
+        # None pixbuf, oversized dimensions, and failed PNG encoding.
+        for bad_svg in (b'', b'x' * (documents.MAX_PNG_BYTES + 1)):
+            with self.assertRaises(ValueError):
+                documents._svg_to_png(bad_svg)
+        with patch.object(documents, '_load_gdk_pixbuf', return_value=None), self.assertRaises(ValueError):
+            documents._svg_to_png(fixture_svg)
+
+        class _SvgPixbuf:
+            def __init__(self, w, h, save_res=(True, b'')):
+                self._w, self._h, self._save_res = w, h, save_res
+
+            def get_width(self):
+                return self._w
+
+            def get_height(self):
+                return self._h
+
+            def save_to_bufferv(self, *_args):
+                return self._save_res
+
+        class _SvgLoader:
+            def __init__(self, pixbuf=None, fail_write=False, fail_close=False):
+                self._pixbuf, self._fail_write, self._fail_close = pixbuf, fail_write, fail_close
+
+            def write(self, _raw):
+                if self._fail_write:
+                    raise RuntimeError('bad svg')
+
+            def close(self):
+                if self._fail_close:
+                    raise RuntimeError('close failed')
+
+            def get_pixbuf(self):
+                return self._pixbuf
+
+        for loader in [
+            _SvgLoader(None, fail_write=True, fail_close=True),
+            _SvgLoader(None),
+            _SvgLoader(_SvgPixbuf(9000, 1)),
+            _SvgLoader(_SvgPixbuf(1, 1, (False, b''))),
+        ]:
+            fake_gdk = SimpleNamespace(PixbufLoader=SimpleNamespace(new_with_type=lambda _t, l=loader: l))
+            with patch.object(documents, '_load_gdk_pixbuf', return_value=fake_gdk), self.assertRaises(ValueError):
+                documents._svg_to_png(fixture_svg)
+
 
 if __name__ == '__main__':
     unittest.main()

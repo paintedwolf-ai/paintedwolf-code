@@ -171,21 +171,34 @@ def _validate_png_ihdr(raw: bytes) -> tuple[int, int]:
 
 def _svg_to_png(raw: bytes) -> bytes:
     """Render SVG fixture bytes to PNG via installed GdkPixbuf (librsvg) for the positive OCR control."""
-    import gi
-    gi.require_version('GdkPixbuf', '2.0')
-    from gi.repository import GdkPixbuf
+    if not isinstance(raw, (bytes, bytearray)) or not 0 < len(raw) <= MAX_PNG_BYTES:
+        raise ValueError('original fixture SVG exceeds fixed size bounds')
+    GdkPixbuf = _load_gdk_pixbuf()
+    if GdkPixbuf is None:
+        raise ValueError('GdkPixbuf is unavailable to decode original fixture SVG')
     loader = GdkPixbuf.PixbufLoader.new_with_type('svg')
     try:
         loader.write(raw)
-    finally:
         loader.close()
+    except Exception as exc:
+        try:
+            loader.close()
+        except Exception:
+            pass
+        raise ValueError('GdkPixbuf could not decode original fixture SVG') from exc
     pixbuf = loader.get_pixbuf()
     if pixbuf is None:
         raise ValueError('GdkPixbuf could not decode original fixture SVG')
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    if (not 0 < width <= MAX_PNG_DIMENSION or not 0 < height <= MAX_PNG_DIMENSION
+            or width * height > MAX_PNG_PIXELS):
+        raise ValueError('original fixture SVG dimensions exceed bounded OCR limits')
     ok, png_bytes = pixbuf.save_to_bufferv('png', [], [])
     if not ok or not png_bytes.startswith(b'\x89PNG\r\n\x1a\n'):
         raise ValueError('GdkPixbuf could not encode original fixture SVG as PNG')
-    return bytes(png_bytes)
+    raw_png = bytes(png_bytes)
+    _validate_png_ihdr(raw_png)
+    return raw_png
 
 
 def verify_positive_canary_control(binding: dict, fixture_svg: bytes) -> dict:
