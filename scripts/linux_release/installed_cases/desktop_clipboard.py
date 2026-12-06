@@ -105,55 +105,39 @@ def _descendant_pids(root_pids: list[int], proc_root: Path = Path("/proc")) -> l
     return ordered
 
 
-_APP_X11_CLASS_TOKENS = ("painted-wolf-code", "paintedwolf-code", "painted wolf code")
+_APP_X11_CLASS = "dev.paintedwolf.code"
+_APP_X11_NAME = "Painted Wolf Code"
+_APP_X11_CLASS_TOKENS = ("dev.paintedwolf.code", "painted-wolf-code", "paintedwolf-code", "painted wolf code")
 
 
-def _find_x11_window_ids(
-    env: dict[str, str], xdotool_bin: str, pids: list[int]
-) -> list[str]:
+def _run_x11_query(cmd: list[str], env: dict[str, str]):
+    return subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=5, check=False)
+
+
+def _collect_x11_wids(cmd: list[str], env: dict[str, str], found: list[str], seen: set[int]) -> None:
+    result = _run_x11_query(cmd, env)
+    if result.returncode != 0:
+        return
+    for line in result.stdout.decode("utf-8", errors="replace").splitlines():
+        wid = line.strip()
+        wid_int = _normalize_x11_window_id(wid)
+        if wid and wid_int is not None and wid_int not in seen:
+            seen.add(wid_int)
+            found.append(wid)
+
+
+def _find_x11_window_ids(env: dict[str, str], xdotool_bin: str, pids: list[int]) -> list[str]:
     found: list[str] = []
     seen: set[int] = set()
     for pid in _descendant_pids(pids):
-        result = subprocess.run(
-            [xdotool_bin, "search", "--onlyvisible", "--pid", str(pid)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            timeout=5,
-            check=False,
-        )
-        if result.returncode == 0:
-            for line in result.stdout.decode("utf-8", errors="replace").splitlines():
-                wid = line.strip()
-                wid_int = _normalize_x11_window_id(wid)
-                if wid and wid_int is not None and wid_int not in seen:
-                    seen.add(wid_int)
-                    found.append(wid)
+        _collect_x11_wids([xdotool_bin, "search", "--onlyvisible", "--pid", str(pid)], env, found, seen)
     if not found:
-        for flag, pattern in (("--class", "painted-wolf-code"), ("--name", "Painted Wolf Code")):
-            result = subprocess.run(
-                [xdotool_bin, "search", "--onlyvisible", flag, pattern],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                env=env,
-                timeout=5,
-                check=False,
-            )
-            if result.returncode == 0:
-                for line in result.stdout.decode("utf-8", errors="replace").splitlines():
-                    wid = line.strip()
-                    wid_int = _normalize_x11_window_id(wid)
-                    if wid and wid_int is not None and wid_int not in seen:
-                        seen.add(wid_int)
-                        found.append(wid)
+        for flag, pattern in (("--class", _APP_X11_CLASS), ("--name", _APP_X11_NAME)):
+            _collect_x11_wids([xdotool_bin, "search", "--onlyvisible", flag, pattern], env, found, seen)
     return found
 
 
-def _find_x11_window_id(
-    env: dict[str, str], xdotool_bin: str, pids: list[int]
-) -> str | None:
+def _find_x11_window_id(env: dict[str, str], xdotool_bin: str, pids: list[int]) -> str | None:
     wids = _find_x11_window_ids(env, xdotool_bin, pids)
     return wids[0] if wids else None
 
@@ -161,27 +145,15 @@ def _find_x11_window_id(
 def _read_x11_clipboard(env: dict[str, str], xclip_bin: str) -> str:
     result = subprocess.run(
         [xclip_bin, "-selection", "clipboard", "-o"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env,
-        timeout=5,
-        check=False,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=5, check=False,
     )
-    if result.returncode != 0:
-        return ""
-    return result.stdout.decode("utf-8", errors="replace")
+    return "" if result.returncode != 0 else result.stdout.decode("utf-8", errors="replace")
 
 
 def _normalize_x11_window_id(raw: str | None) -> int | None:
-    if not raw:
+    if not raw or not raw.strip():
         return None
-    stripped = raw.strip()
-    if not stripped:
-        return None
-    token = stripped.splitlines()[0].strip()
-    if not token:
-        return None
+    token = raw.strip().splitlines()[0].strip()
     try:
         wid = int(token, 0)
     except ValueError:
@@ -189,71 +161,32 @@ def _normalize_x11_window_id(raw: str | None) -> int | None:
     return wid if wid > 0 else None
 
 
-def _active_x11_window_ids(env: dict[str, str], xdotool_bin: str) -> list[int]:
-    active: list[int] = []
-    for query in ("getactivewindow", "getwindowfocus"):
-        res = subprocess.run(
-            [xdotool_bin, query],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=env,
-            timeout=5,
-            check=False,
-        )
-        if res.returncode == 0:
-            wid = _normalize_x11_window_id(res.stdout.decode("utf-8", errors="replace"))
-            if wid is not None and wid not in active:
-                active.append(wid)
-    return active
-
-
-def _active_x11_window_id(env: dict[str, str], xdotool_bin: str) -> int | None:
-    active = _active_x11_window_ids(env, xdotool_bin)
-    return active[0] if active else None
-
-
 def _x11_window_pid(env: dict[str, str], xdotool_bin: str, wid: int) -> int | None:
-    res = subprocess.run(
-        [xdotool_bin, "getwindowpid", str(wid)],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        env=env,
-        timeout=5,
-        check=False,
-    )
+    res = _run_x11_query([xdotool_bin, "getwindowpid", str(wid)], env)
     if res.returncode != 0:
         return None
-    token = res.stdout.decode("utf-8", errors="replace").strip().splitlines()
-    if not token:
-        return None
+    lines = res.stdout.decode("utf-8", errors="replace").strip().splitlines()
     try:
-        pid = int(token[0].strip())
+        pid = int(lines[0].strip()) if lines else 0
     except ValueError:
         return None
     return pid if pid > 0 else None
 
 
 def _x11_window_matches_app_class(env: dict[str, str], xdotool_bin: str, wid: int) -> bool:
-    queries: list[list[str]] = [[xdotool_bin, "getwindowclassname", str(wid)]]
+    for flag, pattern in (("--class", _APP_X11_CLASS), ("--name", _APP_X11_NAME)):
+        found: list[str] = []
+        seen: set[int] = set()
+        _collect_x11_wids([xdotool_bin, "search", "--onlyvisible", flag, pattern], env, found, seen)
+        if wid in seen:
+            return True
+    queries: list[list[str]] = [[xdotool_bin, "getwindowname", str(wid)]]
     xprop_bin = shutil.which("xprop")
     if xprop_bin:
-        queries.insert(0, [xprop_bin, "-id", str(wid), "WM_CLASS"])
+        queries.append([xprop_bin, "-id", str(wid), "WM_CLASS"])
     for cmd in queries:
-        res = subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            timeout=5,
-            check=False,
-        )
-        if res.returncode != 0:
-            continue
-        text = res.stdout.decode("utf-8", errors="replace").lower()
-        if any(token in text for token in _APP_X11_CLASS_TOKENS):
+        res = _run_x11_query(cmd, env)
+        if res.returncode == 0 and any(t in res.stdout.decode("utf-8", errors="replace").lower() for t in _APP_X11_CLASS_TOKENS):
             return True
     return False
 
