@@ -454,7 +454,6 @@ class DesktopUI:
                             candidate_wids.append(wid)
         if not candidate_wids:
             return None
-        owned_set = set(candidate_wids)
         for target_wid in candidate_wids:
             activated = False
             try:
@@ -477,8 +476,8 @@ class DesktopUI:
             if not activated:
                 continue
             active_wid = cls._active_x11_window(env, xdotool_bin)
-            if active_wid in owned_set:
-                return active_wid
+            if active_wid == target_wid:
+                return target_wid
         return None
 
     def _fill_via_keyboard_fallback(
@@ -603,6 +602,21 @@ class DesktopUI:
         if not isinstance(value, str) or len(value.encode()) > 65536:
             raise ValueError('normal native editable input exceeds its fixture bound')
         if prefer_keyboard and dialog_name is not None:
+            node_state = node.getState()
+            read_only = hasattr(self.api, 'STATE_READ_ONLY') and node_state.contains(self.api.STATE_READ_ONLY)
+            non_editable = hasattr(self.api, 'STATE_EDITABLE') and not node_state.contains(self.api.STATE_EDITABLE)
+            if read_only or non_editable:
+                refusal = CaseUnavailable('normal-native-editable-action-unavailable')
+                refusal.observations = {
+                    'desktop_mutation': {
+                        'phase': 'editable-state-refused',
+                        'exception_type': 'ValueError',
+                        'role': int(role),
+                        'name': name,
+                        'dialog_name': dialog_name,
+                    }
+                }
+                raise refusal from None
             kb_error = self._fill_via_keyboard_fallback(
                 node,
                 value,
