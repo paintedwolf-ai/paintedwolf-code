@@ -68,6 +68,7 @@ func TestSyncTaskCheckpointSkipsWhenMarkedAndRebuildsAfterClear(t *testing.T) {
 	primary, overlay := t.TempDir(), t.TempDir()
 	store, bind := recoveryStoreFor(t, overlay, primary)
 	manifest := publishNamedCheckpoint(t, store, bind, primary, "chk-a", func(core *layeredfs.Core) {
+		testutil.FailErr(t, "mkdir dir", core.MkdirAll(layeredfs.QualifiedPath{RootID: "primary", Rel: "dir"}, 0o755))
 		for i := range 5 {
 			rel := fmt.Sprintf("dir/f%d.txt", i)
 			_, err := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: rel}, []byte(fmt.Sprintf("v-%d\n", i)), 0o644)
@@ -334,6 +335,7 @@ func TestSyncTaskCheckpointRestartInvalidatesSurvivingWorkspaceWithMutatedNonAnc
 	manifest := publishNamedCheckpoint(t, store, bind, primary, "chk-restart", func(core *layeredfs.Core) {
 		_, err := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "anchor.txt"}, []byte("anchor-v1\n"), 0o644)
 		testutil.FailErr(t, "write anchor", err)
+		testutil.FailErr(t, "mkdir nested/sub", core.MkdirAll(layeredfs.QualifiedPath{RootID: "primary", Rel: "nested/sub"}, 0o755))
 		_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "nested/sub/non-anchor.txt"}, []byte("nested-exact\n"), 0o644)
 		testutil.FailErr(t, "write nested", err)
 	})

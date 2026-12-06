@@ -294,6 +294,9 @@ func markWorkspaceAtCheckpointLocked(workspaceRoot, storeDir string, manifest ch
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(filepath.Dir(markPath), 0o700); err != nil {
+		return err
+	}
 	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.PathLocation(markPath),
 		Source:   bytes.NewReader(raw),
