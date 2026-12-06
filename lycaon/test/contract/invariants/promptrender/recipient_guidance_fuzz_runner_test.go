@@ -56,6 +56,7 @@ type fuzzOverlayBundle struct {
 	stock     *promptrender.Stock
 	engine    *prompts.FileTemplateEngine
 	injRender *prompts.InjectRenderer
+	anchorReg *anchor.Registry
 	skills    []skills.Skill
 	oarLoader *oar.Loader
 	oarRules  *oar.RuleSet
@@ -160,11 +161,16 @@ var loadFuzzEnvOnce = sync.OnceValues(func() (*fuzzWorkerEnv, error) {
 		slices.SortFunc(rejRules, func(a, b *oar.Rule) int {
 			return strings.Compare(a.Qualified(), b.Qualified())
 		})
+		anchorReg, err := anchor.LoadRegistryFromConfigRootWithCatalogAndRules(ov.Catalog, rs)
+		if err != nil {
+			return nil, err
+		}
 		bundles = append(bundles, fuzzOverlayBundle{
 			overlay:   ov,
 			stock:     &st,
 			engine:    eng,
 			injRender: prompts.NewInjectRenderer(eng),
+			anchorReg: anchorReg,
 			skills:    eligibleSkills,
 			oarLoader: loader,
 			oarRules:  rs,
@@ -1425,26 +1431,41 @@ func runWorkerKickTwoTurnFuzzCheck(
 	kicks := []anchor.ID{anchor.WorkerCloseout, anchor.WorkerCancelCloseout}
 	id := kicks[itemSel%len(kicks)]
 	rep.SelectedContribution = "kick:worker:" + string(id)
-	// anchor.RenderInformWithReader reads process-global bundled bindings; skip
-	// rendering when the overlay catalog excludes the pack that owns this kick's
-	// guidance template (e.g. without-security omits guidance/worker-closeout.md).
-	kickStem := strings.ReplaceAll(strings.ReplaceAll(string(id), ".", "-"), "_", "-")
-	kickUnitID := extpacks.UnitIDFor("", "guidance/"+kickStem+".md")
 
 	renderOne := func(st hoststate.WorkerState, auth hoststate.TurnAuthority, cache *hoststate.RenderCache) (string, error) {
 		if st.ParentSessionMode == api.SessionModeAsk && st.MutationCapable {
 			return "", nil
 		}
-		if kickUnitID != "" {
-			if _, _, ok := bundle.overlay.Catalog.UnitContent(kickUnitID); !ok {
-				return "", nil
-			}
-		}
 		key := hoststate.RenderCacheKey("fuzz-wkick:"+string(id)+":"+st.ID, bundle.overlay.Catalog.Revision, nil, map[string]any{
 			"auth": auth.Digest,
 		})
 		text, _, err := cache.RenderOrReuse(key, func() (string, error) {
-			return anchor.RenderInformWithReader(ctx, id, anchor.MatchContext{Surface: "worker", SessionID: "wsess-fuzz"}, bundle.injRender, auth.Reader, map[string]any{
+			// Match production overlay-scoped registration and delivery
+			// (anchor.LoadRegistryFromConfigRootWithCatalogAndRules +
+			// turnnudges.Service.renderBinding): resolve the inform binding
+			// against the overlay's own anchor registry before rendering.
+			match := anchor.MatchContext{Surface: "worker", SessionID: "wsess-fuzz"}
+			b, err := bundle.anchorReg.ResolveInform(id, match)
+			if err != nil {
+				return "", err
+			}
+			if b == nil {
+				return "", nil
+			}
+			gc := oar.NewGuardContext()
+			gc.Session.Surface = match.Surface
+			if !bundle.anchorReg.WhenMatches(b, gc) {
+				return "", nil
+			}
+			resolved := anchor.ResolvedInform{Binding: b, Registry: bundle.anchorReg}
+			if hintText, isHint, _ := resolved.RenderHint(); isHint {
+				return hintText, nil
+			}
+			stem := strings.TrimSpace(b.Render)
+			if stem == "" {
+				return "", nil
+			}
+			return bundle.injRender.RenderWithReader(ctx, auth.Reader, stem, map[string]any{
 				"worker_name": "w-fuzz",
 			})
 		})
