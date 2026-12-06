@@ -153,6 +153,7 @@ pub fn run(url: &str) -> i32 {
     }
 
     close_under_resting_pointer(&den, &mut failures);
+    glide_journals(&den, &mut failures);
 
     // A chat long enough that rows unmount far above and mount at their estimates on the way
     // back; flicks of several lines, a selection dragged as the last glide lands.
@@ -279,6 +280,36 @@ fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
         }
     }
     den.eval("__scrollThread.padTail(0), 0");
+}
+
+/// Prints level-2 journals for one undeclared-contraction glide and one input-settle glide.
+fn glide_journals(den: &Driver, failures: &mut Vec<String>) {
+    // 1. Undeclared-contraction glide: unpin above the tail, let input settle, then contract.
+    den.eval("__scrollThread.setTailBlock(240), 0");
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+    flick(den, 1, 1);
+    den.spin(SETTLE);
+    den.eval("__scrollThread.journal(), 0");
+    den.eval("__scrollThread.setTailBlock(0), 0");
+    let journal = check_in_sync(den, "undeclared-contraction glide", failures);
+    println!(
+        "  undeclared-contraction glide journal:\n    {}",
+        journal.replace('\n', "\n    ")
+    );
+
+    // 2. Input-settle glide: contract while direct input is active, then let input settle.
+    den.eval("__scrollThread.setTailBlock(240), 0");
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+    den.eval("__scrollThread.journal(), 0");
+    flick(den, 1, 1);
+    den.eval("__scrollThread.setTailBlock(0), 0");
+    let journal = check_in_sync(den, "input-settle glide", failures);
+    println!(
+        "  input-settle glide journal:\n    {}",
+        journal.replace('\n', "\n    ")
+    );
 }
 
 fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) -> String {

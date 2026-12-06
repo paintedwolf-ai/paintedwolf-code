@@ -67,7 +67,7 @@ class ScrollportMotion {
       nativeStreamLive: () => this.input.nativeStreamLive(),
       inputDeadline: () => this.input.inputDeadline(),
       pressActive: () => this.pressAnchor.active,
-      commit: (offset, source) => this.commit(offset, source),
+      commit: (offset, source, opts) => this.commit(offset, source, opts),
       revealOffset: (offset, options) => this.revealOffset(offset, options),
       acquireExtentLease: (owner, floorOffset, opts) => this.extent.acquire(owner, floorOffset, opts),
     });
@@ -77,6 +77,7 @@ class ScrollportMotion {
       nativeMaxOffsetY: () => this.extent.nativeMaxOffsetY(),
       reconcilePinnedTail: () => this.tail.reconcilePinnedTail(),
       scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
+      handOffHeldRange: (offset, caller) => this.tail.holdUndeclaredContraction(offset, caller),
       acquireExtentLease: (owner, floorOffset, opts) => this.extent.acquire(owner, floorOffset, opts),
       extentHeld: () => this.extent.extentHoldAppliedPx,
       resetApplicationClaim: () => {

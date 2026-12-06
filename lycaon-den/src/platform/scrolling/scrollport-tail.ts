@@ -13,7 +13,7 @@ type TailPorts = {
   nativeStreamLive(): boolean;
   inputDeadline(): number;
   pressActive(): boolean;
-  commit(offset: number, source: ScrollportCommitSource): void;
+  commit(offset: number, source: ScrollportCommitSource, opts?: { measuredMaxOffset?: number }): void;
   revealOffset(offset: number, options?: ScrollportRevealOptions): Promise<boolean>;
   acquireExtentLease(
     owner: ExtentLeaseOwner,
@@ -30,6 +30,7 @@ export class ScrollportTail {
   private deferredTailBoundAttempts = 0;
   private interruptedGlideRetries = 0;
   private contractionLease: ExtentLease | undefined;
+  private glideTailFloor = 0;
   tailRangeReleased = false;
   glidingToTail = false;
   private tailPin: (() => boolean) | null = null;
@@ -90,13 +91,18 @@ export class ScrollportTail {
 
   /** Acquires or lowers an undeclared-contraction lease when layout finds the offset past the tail. */
   noteLayoutContraction(undeclared: boolean): void {
+    if (this.glidingToTail) {
+      if (!this.disposed) {
+        this.glideTailFloor = Math.max(this.glideTailFloor, this.ports.tailOffsetY());
+      }
+      return;
+    }
     if (
       this.disposed ||
       !undeclared ||
       this.ports.isDirectInputActive() ||
       this.isTailPinned() ||
-      this.tailRangeReleased ||
-      this.glidingToTail
+      this.tailRangeReleased
     ) {
       return;
     }
@@ -191,8 +197,10 @@ export class ScrollportTail {
       });
       return;
     }
-    // Range this scrollport held closes smoothly under the reader.
+    // Range this scrollport held closes smoothly under the reader; the lease keeps its floor
+    // through the glide and releases once when the glide ends.
     this.glidingToTail = true;
+    this.glideTailFloor = overrun;
     const startOffset = this.viewport.scrollTop;
     if (!this.contractionLease) {
       this.contractionLease = this.ports.acquireExtentLease("undeclared_contraction", startOffset, {
@@ -204,9 +212,8 @@ export class ScrollportTail {
       coordinates: {
         read: () => this.viewport.scrollTop,
         publish: (offset: number) => {
-          const target = Math.max(this.ports.tailOffsetY(), offset);
-          this.ports.commit(target, "reveal");
-          this.contractionLease?.lower(target, "undeclared_contraction:glide");
+          const target = Math.max(this.glideTailFloor, offset);
+          this.ports.commit(target, "reveal", { measuredMaxOffset: startOffset });
         },
       },
     }).then(
@@ -217,11 +224,13 @@ export class ScrollportTail {
 
   private finishTailGlide(arrived: boolean): void {
     this.glidingToTail = false;
+    this.glideTailFloor = 0;
     if (this.disposed) return;
     // A press that interrupted the glide keeps the content under it; other interruptions retry up to the cap.
     if (!arrived) {
       if (this.ports.pressActive()) {
         this.interruptedGlideRetries = 0;
+        this.releaseContractionLease("finishTailGlide:press");
         return;
       }
       this.interruptedGlideRetries += 1;

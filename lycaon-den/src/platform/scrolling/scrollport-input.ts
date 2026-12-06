@@ -14,6 +14,7 @@ type InputPorts = {
   nativeMaxOffsetY(): number;
   reconcilePinnedTail(): void;
   scheduleTailBoundReconcile(attempts: number): void;
+  handOffHeldRange(offset: number, caller: string): void;
   resetApplicationClaim(): void;
   acquireExtentLease(
     owner: ExtentLeaseOwner,
@@ -167,6 +168,9 @@ export class ScrollportInput {
       this.inputSettledTimer = undefined;
       if (this.isDirectInputActive()) { this.scheduleInputSettled(); return; }
       const hadHold = this.ports.extentHeld() > 0;
+      if (hadHold) {
+        this.ports.handOffHeldRange(this.viewport.scrollTop, "direct_input:settled");
+      }
       this.releaseDirectInputLease("direct_input:settled");
       if (hadHold) this.ports.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
       for (const handler of this.inputSettledHandlers) handler();

@@ -205,11 +205,12 @@ describe("ScrollportMotion direct input past the tail", () => {
     fixture.setNaturalScrollHeight(1700);
     expect(fixture.viewport.scrollTop).toBe(1325);
     expect(extentHoldPx(fixture.viewport)).toBeGreaterThan(0);
-    /** Runs queued reclaim microtasks and the frames they schedule. */
+    /** Runs queued microtasks and the frames they schedule, advancing fake time when active. */
     const settleFrames = async () => {
-      for (let pass = 0; pass < 4; pass += 1) {
+      for (let pass = 0; pass < 32; pass += 1) {
         await Promise.resolve();
-        frames.flush(20, performance.now());
+        frames.flush(4, performance.now());
+        if (vi.isFakeTimers()) vi.advanceTimersByTime(16);
       }
     };
     return { fixture, stop, settleFrames };
@@ -279,7 +280,7 @@ describe("ScrollportMotion direct input past the tail", () => {
       expect(extentHoldPx(fixture.viewport)).toBe(175);
       expect(fixture.viewport.scrollTop).toBe(900);
 
-      // Once direct input settles, the lease is released and the tail is a hard end again.
+      // Once direct input settles, the lease hands off to the settle glide and clears at the tail.
       vi.advanceTimersByTime(700);
       await settleFrames();
       expect(extentHoldPx(fixture.viewport)).toBe(0);
