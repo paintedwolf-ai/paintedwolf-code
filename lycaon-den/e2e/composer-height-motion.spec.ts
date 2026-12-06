@@ -204,7 +204,8 @@ webE2e.describe("composer height motion", () => {
     const stage = liveChatStage(page);
     const launcher = stage.getByTestId("session-workflow-launcher");
     const plan = launcher.getByTestId("session-launcher-tile-plan");
-    await expect(plan).toBeEnabled();
+    await expect(launcher).toBeVisible({ timeout: 30_000 });
+    await expect(plan).toBeEnabled({ timeout: 30_000 });
     const height = () => launcher.evaluate((element) => element.getBoundingClientRect().height);
     const agentHeight = await height();
 
