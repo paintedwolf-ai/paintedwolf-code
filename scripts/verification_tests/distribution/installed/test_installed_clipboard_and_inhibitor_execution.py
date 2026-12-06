@@ -55,6 +55,20 @@ class _FakeComponent:
         return self.focus_ok
 
 
+class _FakeAction:
+    def __init__(self, on_click=None, *, n_actions: int = 1, error: Exception | None = None):
+        self._on_click = on_click
+        self.nActions = n_actions
+        self._error = error
+
+    def doAction(self, index: int) -> bool:
+        if self._error is not None:
+            raise self._error
+        if self._on_click is not None:
+            return bool(self._on_click(index))
+        return True
+
+
 class _FakeComposerNode:
     def __init__(
         self,
@@ -64,12 +78,16 @@ class _FakeComposerNode:
         editable: bool = True,
         focus_ok: bool = True,
         text_getter=None,
+        visible: bool = True,
+        action: _FakeAction | None = None,
     ):
         self.name = name
+        self.visible = visible
         self._role = role
         self._state = _FakeState(editable=editable)
         self._component = _FakeComponent(focus_ok=focus_ok)
         self._text = _FakeText(text_getter or (lambda: ""))
+        self._action = action
 
     def getState(self):
         return self._state
@@ -82,6 +100,11 @@ class _FakeComposerNode:
 
     def queryText(self):
         return self._text
+
+    def queryAction(self):
+        if self._action is None:
+            raise RuntimeError("no action interface")
+        return self._action
 
 
 class _FakeApp:
@@ -142,7 +165,7 @@ class _FakeDesktopUI:
         raise CaseUnavailable(f"button-{label}-absent")
 
     def visible(self, node) -> bool:
-        return True
+        return bool(getattr(node, "visible", True))
 
     def windows(self, deadline: float):
         return [({"pid": 4242, "window_id": "0x123"}, "window")]
@@ -461,6 +484,146 @@ class ClipboardDriverTests(unittest.TestCase):
                 desktop_clipboard._dismiss_onboarding_if_present(_OnboardingUI(app, onboarding_nodes)),
                 ["Files and chat", "Continue", "Get started"],
             )
+
+    def test_find_installed_composer_navigates_welcome_shell_without_toggle_closing_settings(self):
+        app = _FakeApp()
+        clicked: list[str] = []
+        hidden_entry = _FakeComposerNode(name="Hidden draft", editable=True, visible=False)
+        provider_entry = _FakeComposerNode(name="API key", editable=True, visible=True)
+
+        ui = _FakeDesktopUI(app, [])
+
+        def click_add_provider(_idx: int) -> bool:
+            clicked.append("Add AI provider")
+            ui.nodes = [hidden_entry, settings_btn, ai_providers_tab, add_provider_btn, provider_entry]
+            return True
+
+        def click_ai_providers(_idx: int) -> bool:
+            clicked.append("AI providers")
+            ui.nodes = [hidden_entry, settings_btn, ai_providers_tab, add_provider_btn]
+            return True
+
+        def click_settings(_idx: int) -> bool:
+            clicked.append("Settings")
+            ui.nodes = [hidden_entry, settings_btn, ai_providers_tab]
+            return True
+
+        settings_btn = _FakeComposerNode(
+            name="Settings",
+            role=1,
+            editable=False,
+            action=_FakeAction(click_settings),
+        )
+        ai_providers_tab = _FakeComposerNode(
+            name="AI providers",
+            role=37,
+            editable=False,
+            action=_FakeAction(click_ai_providers),
+        )
+        add_provider_btn = _FakeComposerNode(
+            name="Add AI provider",
+            role=1,
+            editable=False,
+            action=_FakeAction(click_add_provider),
+        )
+        ui.nodes = [hidden_entry, settings_btn]
+
+        clock = {"t": 0.0}
+
+        def fake_sleep(dt: float) -> None:
+            clock["t"] += dt
+
+        with (
+            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: clock["t"]),
+            mock.patch.object(desktop_clipboard.time, "sleep", side_effect=fake_sleep),
+        ):
+            _, chosen = desktop_clipboard._find_installed_composer(ui, timeout=5.0)
+
+        self.assertIs(chosen, provider_entry)
+        self.assertEqual(clicked, ["Settings", "AI providers", "Add AI provider"])
+
+    def test_find_installed_composer_throttles_nav_retries_and_survives_action_errors(self):
+        app = _FakeApp()
+        click_times: list[tuple[str, float]] = []
+        clock = {"t": 0.0}
+        provider_entry = _FakeComposerNode(name="Provider name", editable=True, visible=True)
+        ui = _FakeDesktopUI(app, [])
+
+        def click_settings(_idx: int) -> bool:
+            click_times.append(("Settings", round(clock["t"], 2)))
+            return True
+
+        ai_clicks = {"n": 0}
+
+        def click_ai_providers(_idx: int) -> bool:
+            ai_clicks["n"] += 1
+            click_times.append(("AI providers", round(clock["t"], 2)))
+            if ai_clicks["n"] >= 2:
+                ui.nodes = [settings_btn, ai_providers_tab, flaky_add_btn]
+            return True
+
+        add_attempts = {"n": 0}
+
+        def click_flaky_add(_idx: int) -> bool:
+            add_attempts["n"] += 1
+            if add_attempts["n"] == 1:
+                raise RuntimeError("stale AT-SPI action")
+            click_times.append(("Add AI provider", round(clock["t"], 2)))
+            ui.nodes = [settings_btn, provider_entry]
+            return True
+
+        settings_btn = _FakeComposerNode(
+            name="Settings",
+            role=1,
+            editable=False,
+            action=_FakeAction(click_settings),
+        )
+        ai_providers_tab = _FakeComposerNode(
+            name="AI providers",
+            role=33,
+            editable=False,
+            action=_FakeAction(click_ai_providers),
+        )
+        flaky_add_btn = _FakeComposerNode(
+            name="Add AI provider",
+            role=1,
+            editable=False,
+            action=_FakeAction(click_flaky_add),
+        )
+        ui.nodes = [settings_btn]
+
+        scans = {"n": 0}
+        orig_descendants = ui.descendants
+
+        def tracked_descendants(window, deadline):
+            scans["n"] += 1
+            # On scan 2, Settings is still alone (must not be toggle-closed).
+            # On scan 3, AI providers appears.
+            if scans["n"] == 3:
+                ui.nodes = [settings_btn, ai_providers_tab]
+            return orig_descendants(window, deadline)
+
+        ui.descendants = tracked_descendants
+
+        def fake_sleep(dt: float) -> None:
+            clock["t"] += dt
+
+        with (
+            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: clock["t"]),
+            mock.patch.object(desktop_clipboard.time, "sleep", side_effect=fake_sleep),
+        ):
+            _, chosen = desktop_clipboard._find_installed_composer(ui, timeout=5.0)
+
+        self.assertIs(chosen, provider_entry)
+        # Settings was clicked only once (never toggle-closed even while waiting for AI providers).
+        self.assertEqual([lbl for lbl, _ in click_times if lbl == "Settings"], ["Settings"])
+        # AI providers retry was throttled by at least 1.0s.
+        ai_ts = [t for lbl, t in click_times if lbl == "AI providers"]
+        self.assertEqual(len(ai_ts), 2)
+        self.assertGreaterEqual(ai_ts[1] - ai_ts[0], 1.0)
+        # Flaky Add AI provider recovered after the first action exception.
+        self.assertEqual(add_attempts["n"], 2)
+        self.assertEqual([lbl for lbl, _ in click_times if lbl == "Add AI provider"], ["Add AI provider"])
 
 
 class InhibitorLifetimeTests(unittest.TestCase):
