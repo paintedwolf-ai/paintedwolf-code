@@ -565,6 +565,22 @@ _PREFERRED_COMPOSER_MARKERS = (
     "prompt",
     "composer",
 )
+_STRICT_COMPOSER_EXACT_NAMES = (
+    "message",
+    "message composer",
+)
+_STRICT_COMPOSER_PREFIXES = (
+    "describe your idea",
+    "ask a question",
+    "what would you like to work on",
+    "message\u2026",
+    "message...",
+)
+
+
+def _is_strict_conversation_composer(node) -> bool:
+    name = (getattr(node, "name", "") or "").strip().lower()
+    return name in _STRICT_COMPOSER_EXACT_NAMES or name.startswith(_STRICT_COMPOSER_PREFIXES)
 
 
 def _is_composer_candidate_node(node, *, allow_settings_inputs: bool = False) -> bool:
@@ -604,8 +620,11 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0, *, allow_sett
                             buttons[name] = node
             if candidates:
                 for identity, node in candidates:
-                    name = (node.name or "").strip().lower()
-                    if any(marker in name for marker in _PREFERRED_COMPOSER_MARKERS):
+                    if allow_settings_nav:
+                        name = (node.name or "").strip().lower()
+                        if any(marker in name for marker in _PREFERRED_COMPOSER_MARKERS):
+                            return identity, node
+                    elif _is_strict_conversation_composer(node):
                         return identity, node
                 if allow_settings_nav:
                     return candidates[0]

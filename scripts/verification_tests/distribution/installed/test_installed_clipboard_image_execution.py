@@ -553,7 +553,7 @@ class InstalledImageClipboardTests(unittest.TestCase):
             editable=False,
             action=_FakeAction(on_invoke=lambda: nav.__setitem__("back_clicked", True)),
         )
-        composer_node = _StatefulNode("Ask anything", role=79, editable=True)
+        composer_node = _StatefulNode("Ask a question", role=79, editable=True)
 
         ui = _FakeDesktopUI(
             lambda: [api_key_node, composer_node] if nav["back_clicked"] else [api_key_node, back_btn]
@@ -740,8 +740,8 @@ class InstalledImageClipboardTests(unittest.TestCase):
             "pw_bin": "/usr/bin/pw",
         }
 
-        # Negative controls: unlabelled ("") and generic ("Untitled input") editable fields fail closed.
-        for bad_name in ("", "Untitled input"):
+        # Negative controls: unlabelled (""), generic ("Untitled input"), and GitStrip ("Commit message…") fail closed.
+        for bad_name in ("", "Untitled input", "Commit message\u2026 (⏎ commit · ⇧⏎ newline)"):
             ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0])
             with (
                 tempfile.TemporaryDirectory() as tmp,
@@ -778,52 +778,56 @@ class InstalledImageClipboardTests(unittest.TestCase):
             mock_paste.assert_not_called()
             mock_img_paste.assert_not_called()
 
-        # Positive control: owned window with supported conversation composer passes cleanly.
-        composer = _EditableNode("Describe your idea")
-        staged = {"text": ""}
+        # Positive controls: real product-owned conversation composer labels pass cleanly
+        # even when GitStrip's "Commit message…" textarea is also visible in the same owned window.
+        for composer_label in ("Describe your idea", "Ask a question\u2026", "Message\u2026"):
+            composer = _EditableNode(composer_label)
+            staged = {"text": ""}
 
-        def _fake_set(text, _env, _xclip):
-            staged["text"] = text
+            def _fake_set(text, _env, _xclip, buf=staged):
+                buf["text"] = text
 
-        def _fake_paste(*_args, **_kwargs):
-            composer._text_value = staged["text"]
-            return "0x123"
+            def _fake_paste(*_args, node=composer, buf=staged, **_kwargs):
+                node._text_value = buf["text"]
+                return "0x123"
 
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
-            mock.patch.object(desktop_clipboard, "InstalledApp", return_value=_FakeOwnedApp()),
-            mock.patch.object(desktop_clipboard, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
-            mock.patch.object(
-                desktop_clipboard,
-                "session_environment",
-                return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
-            ),
-            mock.patch.object(
-                desktop_clipboard,
-                "DesktopUI",
-                side_effect=lambda app: _OwnedUI(app, [_EditableNode("Untitled input"), composer]),
-            ),
-            mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
-            mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=_fake_set),
-            mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=_fake_paste),
-            mock.patch.object(
-                desktop_clipboard,
-                "verify_image_clipboard_paste",
-                return_value={"image_chip_observed": True, "chip_removed_after_click": True},
-            ),
-            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
-        ):
-            root = Path(tmp)
-            result = desktop_clipboard.execute_text_and_image_clipboard(binding, root)
-            doc = json.loads((root / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text())
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+                mock.patch.object(desktop_clipboard, "InstalledApp", return_value=_FakeOwnedApp()),
+                mock.patch.object(desktop_clipboard, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
+                mock.patch.object(
+                    desktop_clipboard,
+                    "session_environment",
+                    return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+                ),
+                mock.patch.object(
+                    desktop_clipboard,
+                    "DesktopUI",
+                    side_effect=lambda app, target=composer: _OwnedUI(
+                        app, [_EditableNode("Commit message\u2026"), target]
+                    ),
+                ),
+                mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+                mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=_fake_set),
+                mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=_fake_paste),
+                mock.patch.object(
+                    desktop_clipboard,
+                    "verify_image_clipboard_paste",
+                    return_value={"image_chip_observed": True, "chip_removed_after_click": True},
+                ),
+                mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+            ):
+                root = Path(tmp)
+                result = desktop_clipboard.execute_text_and_image_clipboard(binding, root)
+                doc = json.loads((root / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text())
 
-        self.assertEqual(result["status"], "passed")
-        self.assertEqual(doc["observations"]["composer"]["name"], "Describe your idea")
-        self.assertEqual(
-            doc["observations"]["sub_assertions"],
-            {"text_clipboard_paste": "passed", "image_clipboard_paste": "passed"},
-        )
+            self.assertEqual(result["status"], "passed", f"expected passed for {composer_label!r}")
+            self.assertEqual(doc["observations"]["composer"]["name"], composer_label)
+            self.assertEqual(
+                doc["observations"]["sub_assertions"],
+                {"text_clipboard_paste": "passed", "image_clipboard_paste": "passed"},
+            )
 
 
 if __name__ == "__main__":
