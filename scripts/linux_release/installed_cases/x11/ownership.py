@@ -285,11 +285,21 @@ def activate_x11_window_with_reason(
     ownership_fn=x11_window_ownership_status,
     active_fn=active_x11_window,
     run=subprocess.run,
+    diag: dict | None = None,
 ) -> tuple[str | None, str | None]:
     candidate_wids, pinned_wids, owned_pids = find_fn(
         env, xdotool_bin, window_id=window_id, pids=pids,
     )
+    if diag is not None:
+        diag.update({
+            'candidate_wids': list(candidate_wids[:8]),
+            'active_wid': None,
+            'windowactivate_rc': None,
+            'display_set': bool(env.get('DISPLAY')),
+        })
     if not candidate_wids:
+        if diag is not None:
+            diag['active_wid'] = active_fn(env, xdotool_bin)
         return None, 'x11-window-activation-failed'
     saw_xres_unavailable = False
     saw_owned_candidate = False
@@ -312,6 +322,8 @@ def activate_x11_window_with_reason(
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                     env=env, timeout=5, check=False,
                 )
+                if diag is not None:
+                    diag['windowactivate_rc'] = act.returncode
                 if act.returncode == 0:
                     activated = True
                 else:
@@ -326,6 +338,8 @@ def activate_x11_window_with_reason(
             if not activated:
                 continue
             active_wid = active_fn(env, xdotool_bin)
+            if diag is not None:
+                diag['active_wid'] = active_wid
             if active_wid == target_wid:
                 return target_wid
         return None
@@ -338,9 +352,13 @@ def activate_x11_window_with_reason(
     if not pinned_wids and not saw_owned_candidate:
         fallback_wids = class_find_fn(env, xdotool_bin, exclude=tried_wids)
         if fallback_wids:
+            if diag is not None:
+                diag['candidate_wids'] = list((candidate_wids + fallback_wids)[:8])
             activated_wid = _try_candidates(fallback_wids)
             if activated_wid is not None:
                 return activated_wid, None
+    if diag is not None and diag.get('active_wid') is None:
+        diag['active_wid'] = active_fn(env, xdotool_bin)
     if saw_xres_unavailable and not saw_owned_candidate:
         return None, 'x11-xres-unavailable'
     return None, 'x11-window-activation-failed'

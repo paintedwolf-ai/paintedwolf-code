@@ -446,7 +446,8 @@ class DesktopUI:
 
     @classmethod
     def _activate_x11_window_with_reason(
-        cls, env: dict[str, str], xdotool_bin: str, *, window_id: str | None = None, pids: list[int] | None = None,
+        cls, env: dict[str, str], xdotool_bin: str, *,
+        window_id: str | None = None, pids: list[int] | None = None, diag: dict | None = None,
     ) -> tuple[str | None, str | None]:
         return _x11_ownership.activate_x11_window_with_reason(
             env, xdotool_bin, window_id=window_id, pids=pids,
@@ -455,6 +456,7 @@ class DesktopUI:
             ownership_fn=cls._x11_window_ownership_status,
             active_fn=cls._active_x11_window,
             run=subprocess.run,
+            diag=diag,
         )
 
     @classmethod
@@ -491,14 +493,18 @@ class DesktopUI:
             )
             if isinstance(pid, int) and pid > 0
         ]
+        act_diag: dict = {}
         owned_wid, act_error = self._activate_x11_window_with_reason(
             env, xdotool_bin,
             window_id=identity.get('window_id'),
             pids=candidate_pids,
+            diag=act_diag,
         )
+        self._last_x11_activation_diag = act_diag or None
         if not owned_wid:
             return act_error or 'x11-window-activation-failed'
         if not self._x11_window_is_owned_active(env, xdotool_bin, owned_wid, identity):
+            act_diag['active_wid'] = self._active_x11_window(env, xdotool_bin)
             return 'x11-window-activation-failed'
         try:
             comp = node.queryComponent()
@@ -640,6 +646,9 @@ class DesktopUI:
             }
             if dialog_name is not None:
                 mutation_obs['dialog_name'] = dialog_name
+            act_diag = getattr(self, '_last_x11_activation_diag', None)
+            if kb_error in ('x11-window-activation-failed', 'x11-xres-unavailable') and isinstance(act_diag, dict):
+                mutation_obs['x11_activation'] = act_diag
             refusal.observations = {'desktop_mutation': mutation_obs}
             raise refusal from None
         phase = 'editable-interface'
