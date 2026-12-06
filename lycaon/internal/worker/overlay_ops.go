@@ -88,7 +88,8 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	callerResolutions := closeDroppedDirectories(work, expandResolutionDropFolders(in.Resolutions, allowed), allowed)
+	expanded := expandResolutionDropFolders(in.Resolutions, allowed)
+	callerResolutions := closeDroppedDirectories(work, in.Resolutions, expanded, allowed)
 	assessment, err := s.assessPromoteOverlay(ctx, work, callerResolutions)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
