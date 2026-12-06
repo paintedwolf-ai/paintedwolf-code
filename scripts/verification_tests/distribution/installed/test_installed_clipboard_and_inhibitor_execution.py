@@ -910,6 +910,40 @@ class ClipboardDriverTests(unittest.TestCase):
         self.assertIn("key --clearmodifiers ctrl+a", readback_events)
         self.assertNotIn("key --clearmodifiers ctrl+c", readback_events)
 
+    def test_activate_x11_window_dismisses_overview_and_falls_back_to_windowfocus_on_silent_activate(self):
+        calls: list[list[str]] = []
+        focused = {"done": False}
+
+        def fake_run(cmd, **_kwargs):
+            calls.append(list(cmd))
+            if cmd[0] == "/usr/bin/xdotool" and cmd[1] == "windowfocus":
+                focused["done"] = True
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[0] == "/usr/bin/xdotool" and cmd[1] == "getactivewindow":
+                wid = b"0x555\n" if focused["done"] else b"0x999\n"
+                return SimpleNamespace(returncode=0, stdout=wid, stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        env = {"DISPLAY": ":99", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}
+        with (
+            mock.patch.object(desktop_clipboard._x11_ownership.shutil, "which", return_value="/usr/bin/gdbus"),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run),
+        ):
+            wid = desktop_clipboard._activate_x11_window(env, "/usr/bin/xdotool", window_id="0x555")
+        self.assertEqual(wid, "0x555")
+        self.assertEqual(calls[0][0], "/usr/bin/gdbus")
+        self.assertIn("OverviewActive", calls[0])
+        self.assertIn("<false>", calls[0])
+        self.assertEqual(
+            calls[1:],
+            [
+                ["/usr/bin/xdotool", "windowactivate", "--sync", "0x555"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+                ["/usr/bin/xdotool", "windowfocus", "--sync", "0x555"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+            ],
+        )
+
         # 3) Known AT-SPI STATE_FOCUSED flips False after ctrl+a -> terminal before ctrl+c.
         state_focused = {"val": True}
         atspi_events: list[str] = []
