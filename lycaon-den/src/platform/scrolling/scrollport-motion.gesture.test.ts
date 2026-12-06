@@ -97,7 +97,7 @@ describe("ScrollportMotion press anchor", () => {
     const { shell, press } = shellAt(fixture, () => 1500);
 
     pointerClick(press);
-    const change = fixture.motion.declareHeightChange(shell);
+    const change = fixture.motion.declareHeightChange(shell, "close");
     for (const height of [1950, 1850, 1760, 1710, 1700]) {
       fixture.setNaturalScrollHeight(height);
       fixture.motion.notifyLayoutMutated();
@@ -122,8 +122,8 @@ describe("ScrollportMotion press anchor", () => {
     target.before(sibling);
 
     pointerClick(press);
-    const closing = fixture.motion.declareHeightChange(sibling);
-    const opening = fixture.motion.declareHeightChange(target);
+    const closing = fixture.motion.declareHeightChange(sibling, "close");
+    const opening = fixture.motion.declareHeightChange(target, "open");
     siblingHeight = 50;
     frames.flush(1, 16);
 
@@ -142,7 +142,7 @@ describe("ScrollportMotion press anchor", () => {
     const { shell, press } = shellAt(fixture, () => 1500);
 
     press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
-    const change = fixture.motion.declareHeightChange(shell);
+    const change = fixture.motion.declareHeightChange(shell, "close");
     fixture.setNaturalScrollHeight(1700, { notify: false });
     frames.flush(1, 16);
     change.end();
@@ -179,7 +179,7 @@ describe("ScrollportMotion press anchor", () => {
     let siblingHeight = 200;
     const { shell, press } = shellAt(fixture, () => 700 + siblingHeight);
     pointerClick(press);
-    const change = fixture.motion.declareHeightChange(shell);
+    const change = fixture.motion.declareHeightChange(shell, "close");
     siblingHeight = 150;
     frames.flush(1, 16);
     expect(fixture.viewport.scrollTop).toBe(350);

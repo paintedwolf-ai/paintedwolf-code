@@ -61,7 +61,7 @@ describe("height toggle declaration", () => {
       collapsedHeight: () => 40,
       bodyStillOpen: () => false,
     });
-    expect(declared.calls).toEqual([[shell]]);
+    expect(declared.calls).toEqual([[shell, "close"]]);
   });
 
   it("an opening declares its height change with no reservation options", () => {
@@ -80,7 +80,7 @@ describe("height toggle declaration", () => {
       collapsedHeight: () => 40,
       bodyStillOpen: () => true,
     });
-    expect(declared.calls).toEqual([[shell]]);
+    expect(declared.calls).toEqual([[shell, "open"]]);
   });
 });
 
