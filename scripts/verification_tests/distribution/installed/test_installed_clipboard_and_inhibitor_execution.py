@@ -508,6 +508,7 @@ class ClipboardDriverTests(unittest.TestCase):
         def fake_readback(_node, _env, _xclip, _xdotool, marker):
             return marker, True
 
+        ticks = iter([0.0, 0.5, 3.0])
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
@@ -520,7 +521,7 @@ class ClipboardDriverTests(unittest.TestCase):
             mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set),
             mock.patch.object(desktop_clipboard, "_send_paste_keystroke", return_value="0x42"),
             mock.patch.object(desktop_clipboard, "_readback_pasted_via_app_copy", side_effect=fake_readback),
-            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=[0.0, 0.5, 3.0]),
+            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
             mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
         ):
             res = desktop_clipboard.execute_text_and_image_clipboard(BINDING, Path(tmp))
