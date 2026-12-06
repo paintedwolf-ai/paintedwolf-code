@@ -585,6 +585,16 @@ class PureWaylandDriverTests(unittest.TestCase):
                         (session.tmpdir / "run" / "wayland-1").write_text("")
                     return SimpleNamespace(pid=1234, terminate=lambda: None, kill=lambda: None, wait=lambda timeout=2: 0)
 
+                tree_json = json.dumps({
+                    "nodes": [{
+                        "app_id": "dev.paintedwolf.code",
+                        "pid": 1234,
+                        "shell": "xdg_shell",
+                        "rect": {"x": 0, "y": 0, "width": 1280, "height": 800},
+                        "deco_rect": {"x": 0, "y": 0, "width": 0, "height": 0},
+                        "window_rect": {"x": 0, "y": 0, "width": 1280, "height": 800},
+                    }]
+                }).encode("utf-8")
                 env_patch = {} if initial_dbus is None else {"DBUS_SESSION_BUS_ADDRESS": initial_dbus}
                 with mock.patch.dict(os.environ, env_patch, clear=False):
                     if initial_dbus is None:
@@ -595,7 +605,7 @@ class PureWaylandDriverTests(unittest.TestCase):
                         mock.patch.object(
                             desktop_wayland.subprocess,
                             "run",
-                            return_value=SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+                            return_value=SimpleNamespace(returncode=0, stdout=tree_json, stderr=b""),
                         ),
                         mock.patch.object(desktop_wayland.time, "sleep", return_value=None),
                     ):
