@@ -9,6 +9,7 @@ import { parseInstant } from "../time/time-copy.ts";
 export const UNREAD_ABSENCE_MS = 5 * 60_000;
 
 const boundaries = new Map<string, number>();
+const readThrough = new Map<string, number>();
 const [boundaryRevision, setBoundaryRevision] = createSignal(0);
 const notifyBoundaryChange = () => setBoundaryRevision(revision => revision + 1);
 
@@ -20,7 +21,17 @@ export function unreadSince(sessionId: string | null | undefined): number | null
   return boundaries.get(id) ?? null;
 }
 
-/** Records the previous seen stamp; a chat never read, or read recently, has no line. */
+/** Records the newest transcript row instant shown while the session was readable. */
+export function noteReadThrough(sessionId: string, at: number): void {
+  const id = sessionId.trim();
+  if (!id || !Number.isFinite(at)) return;
+  const previous = readThrough.get(id);
+  if (previous === undefined || at > previous) {
+    readThrough.set(id, at);
+  }
+}
+
+/** Records the previous read position; a chat never read, or read recently, has no line. */
 export function captureUnreadBoundary(
   sessionId: string,
   seenAt: string | null | undefined,
@@ -28,7 +39,10 @@ export function captureUnreadBoundary(
 ): void {
   const id = sessionId.trim();
   if (!id) return;
-  const at = parseInstant(seenAt);
+  const seen = parseInstant(seenAt);
+  const read = readThrough.get(id) ?? null;
+  const at =
+    seen !== null && read !== null ? Math.max(seen, read) : (seen ?? read);
   if (at === null || now - at < UNREAD_ABSENCE_MS) {
     if (boundaries.delete(id)) notifyBoundaryChange();
   } else if (boundaries.get(id) !== at) {
@@ -46,5 +60,6 @@ export function clearUnreadBoundary(sessionId: string | null | undefined): void 
 /** Reset module state between test cases. */
 export function resetUnreadBoundariesForTests(): void {
   boundaries.clear();
+  readThrough.clear();
   notifyBoundaryChange();
 }
