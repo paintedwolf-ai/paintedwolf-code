@@ -49,6 +49,15 @@ class ReleaseToolingLaws(unittest.TestCase):
         self.assertIn(f"--sign {IDENTITY} --identifier {IDENTIFIER}", recorded)
         self.assertIn(f"delete-identity -c {IDENTITY}", recorded)
 
+    def test_macos_bundle_script_signs_portable_python_and_verifies_engine_root_machos(self):
+        script = (ROOT / "scripts/den-build-bundle.sh").read_text()
+        self.assertIn('PORTABLE_PYTHON_ROOT="${ENGINE_ROOT}/portable-python"', script)
+        self.assertIn('macho_files "${PORTABLE_PYTHON_ROOT}"', script)
+        self.assertIn('codesign --verify --strict "${f}"', script)
+        self.assertIn("grep -q '^Signature=adhoc$'", script)
+        self.assertIn("grep -q '^Timestamp='", script)
+        self.assertIn('macho_files "${ENGINE_ROOT}"', script)
+
 
 if __name__ == "__main__":
     unittest.main()
