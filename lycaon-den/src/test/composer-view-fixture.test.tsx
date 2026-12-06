@@ -56,33 +56,33 @@ describe("composer-view-fixture teardown", () => {
   });
 
   it("settles session-switch and submit deletions before storage teardown", async () => {
-    const draftsKey = appStateStorageSliceKey("composerDrafts");
-    localStorage.setItem(draftsKey, JSON.stringify({ "sess-a": "stale" }));
-
-    const [sessionId, setSessionId] = createSignal("sess-a");
-    const { getByTestId } = render(() => (
-      <Composer
-        sidecarStatus="connected"
-        projectId="proj-1"
-        sessionId={sessionId()}
-        onSend={vi.fn()}
-      />
-    ));
-    const input = getByTestId("chat-composer") as HTMLTextAreaElement;
-    await sendDraft(input, "ship it");
-
-    setSessionId("sess-b");
-    flush();
-    setSessionId("sess-a");
-    flush();
-
-    await teardownComposerViewFixture();
-
-    expect(appStateUnwritten("composerDrafts")).toBe(false);
-    expect(localStorage.getItem(draftsKey)).toBeNull();
-
     vi.useFakeTimers();
     try {
+      const draftsKey = appStateStorageSliceKey("composerDrafts");
+      localStorage.setItem(draftsKey, JSON.stringify({ "sess-a": "stale" }));
+
+      const [sessionId, setSessionId] = createSignal("sess-a");
+      const { getByTestId } = render(() => (
+        <Composer
+          sidecarStatus="connected"
+          projectId="proj-1"
+          sessionId={sessionId()}
+          onSend={vi.fn()}
+        />
+      ));
+      const input = getByTestId("chat-composer") as HTMLTextAreaElement;
+      await sendDraft(input, "ship it");
+
+      setSessionId("sess-b");
+      flush();
+      setSessionId("sess-a");
+      flush();
+
+      await teardownComposerViewFixture();
+
+      expect(appStateUnwritten("composerDrafts")).toBe(false);
+      expect(localStorage.getItem(draftsKey)).toBeNull();
+
       await withoutLocalStorage(async () => {
         await vi.runAllTimersAsync();
         await Promise.resolve();
