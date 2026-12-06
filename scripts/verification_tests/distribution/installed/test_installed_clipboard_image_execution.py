@@ -9,7 +9,7 @@ import types
 import unittest
 from unittest import mock
 
-from linux_release.installed_cases import desktop_clipboard_image as img_clip
+from linux_release.installed_cases import desktop_clipboard, desktop_clipboard_image as img_clip
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
@@ -362,6 +362,54 @@ class InstalledImageClipboardTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(CaseFailed, "did not clear after Remove click"):
                 img_clip.verify_image_clipboard_paste(ui_stuck, {}, "/usr/bin/xclip", paste_counter)
+
+    def test_find_installed_composer_rejects_filter_providers_and_never_clicks_settings(self):
+        class _StatefulNode(_FakeNode):
+            def __init__(self, name: str, role: int = 43, *, editable: bool = False, action=None):
+                super().__init__(name, role=role, action=action)
+                self._editable = editable
+
+            def getState(self):
+                return types.SimpleNamespace(contains=lambda state: self._editable and state == 100)
+
+        settings_clicked = {"called": False}
+        filter_node = _StatefulNode("Filter providers\u2026", role=79, editable=True)
+        settings_btn = _StatefulNode(
+            "Settings",
+            role=43,
+            editable=False,
+            action=_FakeAction(on_invoke=lambda: settings_clicked.__setitem__("called", True)),
+        )
+        composer_node = _StatefulNode("Describe your idea", role=79, editable=True)
+
+        scan_calls = {"n": 0}
+
+        def nodes_provider():
+            scan_calls["n"] += 1
+            if scan_calls["n"] == 1:
+                return [filter_node, settings_btn]
+            return [filter_node, composer_node]
+
+        ui = _FakeDesktopUI(nodes_provider)
+        ui.api = types.SimpleNamespace(
+            STATE_EDITABLE=100,
+            ROLE_ENTRY=79,
+            ROLE_TEXT=60,
+            ROLE_DOCUMENT_TEXT=82,
+            ROLE_PARAGRAPH=71,
+            ROLE_PUSH_BUTTON=43,
+            ROLE_PAGE_TAB=37,
+            ROLE_LIST_ITEM=33,
+        )
+        ticks = iter([float(i) * 0.2 for i in range(20)])
+        with (
+            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks)),
+            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+        ):
+            _, chosen = desktop_clipboard._find_installed_composer(ui, timeout=5.0, allow_settings_nav=False)
+
+        self.assertIs(chosen, composer_node)
+        self.assertFalse(settings_clicked["called"])
 
 
 if __name__ == "__main__":
