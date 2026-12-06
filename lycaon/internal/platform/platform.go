@@ -110,6 +110,7 @@ type ToolFilter struct {
 	ToolAccess        sandbox.ToolAccess
 	Namespace         string
 	ProjectRootCount  int
+	PythonSession     toolcontract.PythonSession
 	Rootless          bool
 	OmitStandingDraft bool
 }

@@ -240,7 +240,7 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 
 func (f *httpBridgeFile) stopBridge(reason string) experimentalsys.Errno {
 	if f.parent.latch != nil {
-		f.parent.latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopEffectNotAllowed, Reason: reason})
+		f.parent.latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopEffectNotAllowed, Reason: pythonruntime.HTTPRequestReason("", reason)})
 	}
 	return experimentalsys.EACCES
 }

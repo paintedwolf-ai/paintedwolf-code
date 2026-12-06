@@ -98,7 +98,9 @@ type ToolInvocationOut struct {
 	// Verdict is Den UI metadata for a recorded review_loop verdict.
 	Verdict *api.VerdictOutcome
 	// CommandProgram is the settled command program receipt for a portable command call.
-	CommandProgram           *api.CommandProgramReceipt
+	CommandProgram *api.CommandProgramReceipt
+	// PythonReceiptID is the durable Python receipt ID stored at settlement; empty if not stored.
+	PythonReceiptID          string
 	ProgramRefusal           *ProgramRefusalVisibility
 	programProgressPublished atomic.Bool
 	planItemCompleted        atomic.Bool

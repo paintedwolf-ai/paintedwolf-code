@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
@@ -436,10 +435,13 @@ func RenderStages(stages []exec.Stage) string {
 }
 
 func joinCwd(cwd, p string) string {
-	if cwd == "" || cwd == "." || strings.HasPrefix(p, "/") {
+	if strings.HasPrefix(p, "/") {
 		return p
 	}
-	if _, _, session := projectroot.SessionAddress(p); session {
+	if cwd == "" || cwd == "." {
+		if strings.HasPrefix(p, "@") {
+			return "./" + p
+		}
 		return p
 	}
 	return strings.TrimSuffix(cwd, "/") + "/" + p

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -65,14 +66,84 @@ const (
 	MCPMutating     MCPState = "mutating"
 )
 
+// AllMCPStates returns the sorted MCP attachment domain shared by
+// deterministic sweeps, fuzz domains, and HostStateInventory.
+func AllMCPStates() []MCPState {
+	return []MCPState{MCPMutating, MCPNone, MCPReadOnlyHint}
+}
+
 // RootSpec pairs a workspace RootRef with whether that root is a Git repository.
 type RootSpec struct {
 	Ref    projectroot.RootRef
 	HasGit bool
 }
 
+// PythonHostClass classifies the portable Python runtime, managed secret
+// resolver, and project identity tuple driving PythonHost request authority.
+type PythonHostClass string
+
+const (
+	PythonHostUnavailable      PythonHostClass = "no_runtime_no_resolver"
+	PythonHostNoRuntime        PythonHostClass = "no_runtime_resolver"
+	PythonHostNoResolver       PythonHostClass = "runtime_no_resolver"
+	PythonHostNoProject        PythonHostClass = "runtime_resolver_no_project"
+	PythonHostInstalledProject PythonHostClass = "runtime_resolver_project"
+)
+
+// AllPythonHostClasses returns the sorted PythonHost domain shared by
+// deterministic sweeps, fuzz domains, and HostStateInventory.
+func AllPythonHostClasses() []PythonHostClass {
+	return []PythonHostClass{
+		PythonHostUnavailable,
+		PythonHostNoRuntime,
+		PythonHostNoResolver,
+		PythonHostNoProject,
+		PythonHostInstalledProject,
+	}
+}
+
+// PythonHost describes the session inputs and running services used to derive Python request authority.
+type PythonHost struct {
+	ProjectID string
+	Source    toolcontract.PythonSource
+	Services  toolcontract.PythonServices
+}
+
+// installedPythonProject models the stock host with the packaged interpreter and managed resolver.
+func installedPythonProject(rootCount int) PythonHost {
+	host := PythonHost{Services: toolcontract.PythonServices{Runtime: true, Resolver: true}}
+	if rootCount > 0 {
+		host.ProjectID = "fixture-project"
+	}
+	return host
+}
+
+// PythonHostForClass resolves cls into a concrete PythonHost and its canonical class.
+// An unset class defaults to installedPythonProject(rootCount).
+func PythonHostForClass(cls PythonHostClass, rootCount int) (PythonHost, PythonHostClass) {
+	switch cls {
+	case PythonHostUnavailable:
+		return PythonHost{ProjectID: "fixture-project", Services: toolcontract.PythonServices{Runtime: false, Resolver: false}}, cls
+	case PythonHostNoRuntime:
+		return PythonHost{ProjectID: "fixture-project", Services: toolcontract.PythonServices{Runtime: false, Resolver: true}}, cls
+	case PythonHostNoResolver:
+		return PythonHost{ProjectID: "fixture-project", Services: toolcontract.PythonServices{Runtime: true, Resolver: false}}, cls
+	case PythonHostNoProject:
+		return PythonHost{ProjectID: "", Services: toolcontract.PythonServices{Runtime: true, Resolver: true}}, cls
+	case PythonHostInstalledProject:
+		return PythonHost{ProjectID: "fixture-project", Services: toolcontract.PythonServices{Runtime: true, Resolver: true}}, cls
+	default:
+		if rootCount > 0 {
+			return installedPythonProject(rootCount), PythonHostInstalledProject
+		}
+		return installedPythonProject(rootCount), PythonHostNoProject
+	}
+}
+
 // CoordinatorState captures one requested coordinator fixture and its resolved turn profile.
 type CoordinatorState struct {
+	PythonHost            PythonHost
+	PythonHostClass       PythonHostClass
 	ID                    string
 	PackOverlayID         string
 	SessionMode           api.SessionMode
@@ -122,6 +193,7 @@ type coordinatorSeed struct {
 	approval   gate.Posture
 	temp       TempState
 	mcp        MCPState
+	pythonHost PythonHostClass
 	loaded     []string
 	binding    *PhaseBinding
 }
@@ -420,6 +492,20 @@ func buildOverlayAndEnvSeeds(
 			}
 		}
 	}
+	// Sweep all PythonHost domain classes across Ask/Agent and Build/Spec so
+	// Runtime, Resolver, and ProjectID independently witness python_resolves_secrets.
+	for _, mode := range modes {
+		for _, p := range []api.SessionPosture{api.SessionPostureBuild, api.SessionPostureSpec} {
+			for _, py := range AllPythonHostClasses() {
+				seeds = append(seeds, coordinatorSeed{
+					mode: mode, posture: p, wf: WorkflowAmbientIdle, roots: RootsSingleGit,
+					loading: LoadingFloorOnly, web: true,
+					approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+					pythonHost: py,
+				})
+			}
+		}
+	}
 	return seeds
 }
 
@@ -498,9 +584,15 @@ func resolveCoordinatorSeed(
 	if seed.binding != nil {
 		id += "/bind=" + seed.binding.WorkflowID + ":" + seed.binding.PhaseID
 	}
+	pyHost, pyClass := PythonHostForClass(seed.pythonHost, len(roots))
+	if seed.pythonHost != "" {
+		id += "/py=" + string(pyClass)
+	}
 	return CoordinatorState{
 		ID: id, PackOverlayID: overlay.ID, SessionMode: seed.mode, Posture: seed.posture,
-		WorkflowState: seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
+		PythonHost:      pyHost,
+		PythonHostClass: pyClass,
+		WorkflowState:   seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
 		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
 		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, RootCount: len(roots), ProjectChat: len(roots) > 0,

@@ -87,7 +87,7 @@ func newPathsFixture(t *testing.T) *pathsFixture {
 	}
 	f.scratch = real()
 	testutil.FailErr(t, "prepare program temp", os.Mkdir(enginepaths.ProgramTempUnder(f.scratch), 0o700))
-	f.web = projectroot.RootRef{ID: "web-id", Label: "web", Path: real()}
+	f.web = projectroot.RootRef{ID: "web-id", Label: "web", Variable: "web", Path: real()}
 	f.Fixture = programtest.New(t, programtest.Options{
 		Owners: f.owners(),
 		Context: func(dir string, tc *tools.ToolContext) {
@@ -98,7 +98,7 @@ func newPathsFixture(t *testing.T) *pathsFixture {
 	})
 	dir, err := filepath.EvalSymlinks(f.Dir)
 	testutil.FailErr(t, "resolve primary fixture", err)
-	f.api = projectroot.RootRef{ID: "api-id", Label: "api", Path: dir, IsPrimary: true}
+	f.api = projectroot.RootRef{ID: "api-id", Label: "api", Variable: "api", Path: dir, IsPrimary: true}
 	f.roots, f.active = []projectroot.RootRef{f.api, f.web}, f.api.ID
 	for path, content := range map[string]string{
 		filepath.Join(f.api.Path, "go.mod"):        "module api\n",
@@ -186,14 +186,14 @@ func TestProgramMovesBetweenAttachedFoldersWithAbsolutePaths(t *testing.T) {
 	f := newPathsFixture(t)
 	src := filepath.Join(f.web.Path, "src")
 	got := f.stdout(t, `pwd
-cd @web/src && pwd
-`+f.echo(`@api/go.mod "@api/go.mod" '@web' rel @types/node`)+`
+cd "$web/src" && pwd
+`+f.echo(`"$api/go.mod" '$api/go.mod' '@web' rel @types/node`)+`
 cd - >/dev/null && pwd
 cd `+f.web.Path+`; cat src/app.js; (cd src; pwd); cd src | pwd; pwd
-cat @api/go.mod`)
+cat "$api/go.mod"`)
 	want := lines(f.api.Path, src,
 		"cwd="+src, "pwd="+src, "tmpdir="+enginepaths.ProgramTempUnder(f.scratch),
-		"arg="+filepath.Join(f.api.Path, "go.mod"), "arg=@api/go.mod", "arg=@web", "arg=rel", "arg=@types/node",
+		"arg="+filepath.Join(f.api.Path, "go.mod"), "arg=$api/go.mod", "arg=@web", "arg=rel", "arg=@types/node",
 		f.api.Path, "app", src, f.web.Path, f.web.Path, "module api")
 	if got != want {
 		t.Fatalf("stdout =\n%s\nwant\n%s", got, want)
@@ -218,7 +218,7 @@ basename native-bytes > "$p"
 q="$TMPDIR/from-external"
 `+f.echo(`write "$q" external-bytes`)+`
 cat "$q"
-cat @scratch/.tmp/from-external
+cat "$scratch/.tmp/from-external"
 cd "$TMPDIR" && pwd
 basename "$p" > copy-name
 cat "$SCRATCH_DIR/.tmp/copy-name" | `+f.echo(`read /dev/stdin`))
@@ -254,12 +254,12 @@ func TestUnknownAndStaleLabelsAtEntry(t *testing.T) {
 	for _, source := range []string{"cat " + filepath.Join(f.web.Path, "index.html"), "cd " + f.web.Path} {
 		f.refused(t, source, tools.RootNotAttachedCode)
 	}
-	// A stale label refuses at its word, in shell voice too, for native and
-	// external argv alike.
-	for _, source := range []string{"cat @web/index.html", f.echo("@web/src")} {
-		if outcome := f.refused(t, source, tools.RootNotAttachedCode); !strings.Contains(outcome.Stderr, "@web: not attached here [ROOT_NOT_ATTACHED]") {
-			t.Fatalf("%s stderr = %q", source, outcome.Stderr)
-		}
+	// After FP05, @label operands in command source are plain literal paths, not
+	// expanded to attached or retired roots.
+	out, err := f.Call(t, t.Context(), "cat @web/index.html")
+	testutil.FailErr(t, "run literal @web/index.html", err)
+	if outcome := decodeProgramOutcome(t, out); outcome.Status != 1 || outcome.Refusal != nil {
+		t.Fatalf("literal @web/index.html: status=%d refusal=%+v stderr=%q", outcome.Status, outcome.Refusal, outcome.Stderr)
 	}
 }
 
@@ -269,11 +269,11 @@ func TestRootRemovedMidProgramRefusesLaterEffects(t *testing.T) {
 		f.history.Record(testdbseed.DefaultProjectID, []projectroot.RootRef{f.api, f.web}, []projectroot.RootRef{f.api})
 	}
 	// The read before the removal keeps its output beside the refusal.
-	if outcome := f.refused(t, "cat @web/index.html; head; cat @web/src/app.js", tools.RootNotAttachedCode); outcome.Stdout != "<p>web</p>\n" {
+	if outcome := f.refused(t, `cat "$web/index.html"; head; cat "$web/src/app.js"`, tools.RootNotAttachedCode); outcome.Stdout != "<p>web</p>\n" {
 		t.Fatalf("settled output = %q", outcome.Stdout)
 	}
-	// The read before the removal ran; the one after never reached its owner.
-	if executions := f.Executions(t); f.catRuns != 1 || executions["read"] != "completed;completed;" {
+	// The read before the removal completed; the one after was refused at its owner.
+	if executions := f.Executions(t); f.catRuns != 2 || executions["read"] != "completed;completed;refused;" {
 		t.Fatalf("catRuns = %d executions = %v", f.catRuns, executions)
 	}
 	// An external launch from a program admitted before the removal refuses

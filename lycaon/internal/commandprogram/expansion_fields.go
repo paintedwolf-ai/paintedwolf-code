@@ -44,6 +44,16 @@ func (a *fieldAssembly) addSubstitution(subst *ProcessSubstitution) error {
 	return nil
 }
 
+// recordUnset attaches unset-variable provenance at the current byte position
+// of the field being assembled without making an otherwise absent field present.
+func (a *fieldAssembly) recordUnset(name string, span toolcontract.SourceSpan) error {
+	if err := a.charge(pieceBytes); err != nil {
+		return err
+	}
+	a.current = append(a.current, expansionPiece{unset: &UnsetExpansion{Name: name, Span: span}})
+	return nil
+}
+
 func (a *fieldAssembly) split(text string) error {
 	start := 0
 	for i := 0; i <= len(text); i++ {

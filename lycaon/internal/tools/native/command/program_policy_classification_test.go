@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -309,14 +310,15 @@ func TestManagedPytestAndMarkdownItDispatchAndProjectPytestPreserved(t *testing.
 }
 
 func TestManagedPytestHTTPStopFacts(t *testing.T) {
-	hops := []any{map[string]any{"url": "https://example.org/start", "location": "https://example.org/next"}}
+	hops := httpevidence.RedirectHops{{Status: 307, URL: "https://example.org/start", Location: "https://example.org/next"}}
+	wantHops := []any{map[string]any{"status": float64(307), "url": "https://example.org/start", "location": "https://example.org/next"}}
 	refs := []string{"{{paintedwolf-secret:00000000-0000-4000-8000-000000000001}}"}
 	for _, tc := range []struct {
 		name string
 		stop command.PythonExecutionResponse
 		want map[string]any
 	}{
-		{"protected redirect", command.PythonExecutionResponse{StopCode: "HTTP_REQUEST_FAILED", Redirects: hops, RedirectSecretReferences: refs}, map[string]any{"redirects": hops, "redirect_secret_references": []any{refs[0]}}},
+		{"protected redirect", command.PythonExecutionResponse{StopCode: "HTTP_REQUEST_FAILED", Redirects: hops, RedirectSecretReferences: refs}, map[string]any{"redirects": wantHops, "redirect_secret_references": []any{refs[0]}}},
 		{"outside slot", command.PythonExecutionResponse{StopCode: toolrejection.SecretReferenceOutsideSinkCode, SecretRequestPosition: "json_key"}, map[string]any{"secret_request_position": "json_key"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

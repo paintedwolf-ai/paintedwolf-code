@@ -33,14 +33,55 @@ func AttachedFolders(tctx ToolContext) []string {
 	return out
 }
 
-// RootNotAttachedReject refuses path, which addressed a retired root
-// spelling, with the retirement facts and the folders that resolve now.
+// AttachedFolderVariables lists the call's folders as $variable tokens — the
+// session folder first, then other attached folders, then $scratch and $output
+// — for command-source refusals that name what the model can use instead. Host
+// paths never appear here.
+func AttachedFolderVariables(tctx ToolContext) []string {
+	out := make([]string, 0, len(tctx.Source.Roots)+2)
+	active, activeErr := projectroot.ActiveRoot(tctx.Source.Roots, tctx.Source.ActiveRootID)
+	if activeErr == nil && !active.Outside && active.Variable != "" {
+		out = append(out, "$"+active.Variable+" (session folder)")
+	}
+	for _, r := range tctx.Source.Roots {
+		if r.Outside || r.Variable == "" {
+			continue
+		}
+		if activeErr == nil && r.ID == active.ID {
+			continue
+		}
+		out = append(out, "$"+r.Variable)
+	}
+	if tctx.Host.SessionScratchDir != "" {
+		out = append(out, "$"+projectroot.VirtualScratchLabel)
+	}
+	if tctx.Host.SessionOutputDir != "" {
+		out = append(out, "$"+projectroot.VirtualOutputLabel)
+	}
+	return out
+}
+
+// RootNotAttachedReject refuses path, which addressed a retired root spelling
+// in a tool field, with the retirement facts and the folders that resolve now.
 func RootNotAttachedReject(tctx ToolContext, path string, retired projectroot.Retired) *toolrejection.ToolReject {
+	return rootNotAttachedReject(tctx, path, retired, false)
+}
+
+// RootNotAttachedCommandReject refuses path, which addressed a retired root
+// spelling in command source, with address_in_command=true and the current
+// folder variables.
+func RootNotAttachedCommandReject(tctx ToolContext, path string, retired projectroot.Retired) *toolrejection.ToolReject {
+	return rootNotAttachedReject(tctx, path, retired, true)
+}
+
+func rootNotAttachedReject(tctx ToolContext, path string, retired projectroot.Retired, inCommand bool) *toolrejection.ToolReject {
 	data := map[string]any{
-		"path":             filepath.ToSlash(path),
-		"root_label":       retired.Root.Label,
-		"root_status":      string(retired.Reason),
-		"attached_folders": AttachedFolders(tctx),
+		"path":                      filepath.ToSlash(path),
+		"root_label":                retired.Root.Label,
+		"root_status":               string(retired.Reason),
+		"attached_folders":          AttachedFolders(tctx),
+		"attached_folder_variables": AttachedFolderVariables(tctx),
+		"address_in_command":        inCommand,
 	}
 	if retired.Reason != projectroot.RootDetached {
 		data["current_label"] = retired.Successor.Label

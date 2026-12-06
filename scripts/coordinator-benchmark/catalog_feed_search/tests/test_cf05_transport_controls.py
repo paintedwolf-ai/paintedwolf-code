@@ -47,7 +47,7 @@ def _server():
                 self.wfile.write(b'data: {"topic":"wake","cursor":"next/+="}\n\n')
                 self.wfile.write(b'data: {"topic":"source_changed","cursor":"done"}\n\n')
                 self.wfile.flush()
-                release.wait(4)
+                release.wait()
                 self.close_connection = True
                 return
             if parsed.path.endswith("/source/walk"):
@@ -82,7 +82,7 @@ def _server():
         release.set()
         srv.shutdown()
         srv.server_close()
-        thread.join(timeout=5)
+        thread.join()
 
 
 class TestCF05SidecarTransport(unittest.TestCase):

@@ -557,7 +557,7 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 				}
 				_ = h.takeAdvisories()
 				h.resetExercisedEdges()
-				rErr := h.BlockPlane.RejectObservation(cctx, invokedTool, cell.ProfileID, args, &toolrejection.ToolReject{
+				rErr := RejectObservation(cctx, h.BlockPlane, invokedTool, cell.ProfileID, sessID, args, &toolrejection.ToolReject{
 					Code: codes[0],
 					Data: data,
 				})
@@ -703,6 +703,17 @@ func resolveRejectedInvocation(
 ) (invokedTool string, args map[string]any, data map[string]any, admissible bool) {
 	data = maps.Clone(v.data)
 	args = maps.Clone(v.args)
+	if code == "HTTP_REQUEST_FAILED" {
+		guest, _ := data["python_guest"].(bool)
+		if guest {
+			if slices.Contains(cell.Auth.Offered, "python") || cell.IsBoundary {
+				return "python", args, data, slices.Contains(cell.Auth.Offered, "python")
+			}
+		} else if NativeHTTPAvailable(cell.Auth) || cell.IsBoundary {
+			return "command", args, data, NativeHTTPAvailable(cell.Auth)
+		}
+		return "", nil, nil, false
+	}
 	if v.need != "" {
 		return v.need, args, data, true
 	}

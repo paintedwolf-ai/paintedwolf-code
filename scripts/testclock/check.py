@@ -337,7 +337,7 @@ def timer_findings(path, text, code, fake):
 RUST_LOOP = ("loop", "while", "for")
 RUST_SLEEPS = re.compile(r"\b(thread::sleep|time::sleep)\s*\(|(?<![\w:.])sleep\s*\(\s*Duration")
 RUST_DEADLINES = re.compile(r"\b(recv_timeout|wait_timeout|future_with_timeout)\s*\("
-                            r"|\btime::timeout\s*\(|\bInstant::now\s*\(\s*\)\s*\+")
+                            r"|\btime::timeout\s*\(|\bInstant::now\s*\(\s*\)\s*\+(?!\s*(?:[\w:]+::)?NO_DEADLINE\b)")
 RUST_CLOCK = re.compile(r"\.elapsed\s*\(\s*\)|\bInstant::now\s*\(\s*\)")
 RUST_ORDERING = re.compile(r"\bassert(_eq|_ne)?!\s*\(|\bif\b|\bwhile\b|[<>]=?")
 RUST_PAUSED = re.compile(r"start_paused\s*=\s*true")

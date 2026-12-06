@@ -141,6 +141,51 @@ print("screen-complete")`
 	assertPythonContainment(t, run, value, "screen-complete")
 }
 
+func TestPythonShorterManagedEchoAtEOF(t *testing.T) {
+	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
+	const short = "bounded-eof-fixture"
+	const long = short + "-extended"
+	var refs []string
+	for i, value := range []string{short, long} {
+		name := "eof" + strconv.Itoa(i)
+		put, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{
+			ProjectID: sess.ProjectID, ChatSessionID: run.session, SessionID: run.session, OperationID: name,
+			Name: name, Purpose: "verify both managed prefixes at EOF", Scope: secretcap.ScopeChat,
+			Origin: secretcap.OriginGenerated, Value: value, Format: secretcap.FormatBase64URL, EntropyBits: 128,
+		})
+		testutil.FailErr(t, "create managed prefix fixture", err)
+		refs = append(refs, put.Metadata.Reference)
+	}
+	var deliveries atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Short") != short || r.Header.Get("X-Long") != long {
+			t.Error("the recipient did not receive both managed header values")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		deliveries.Add(1)
+		_, _ = io.WriteString(w, short)
+	}))
+	defer server.Close()
+	grantPythonReceiver(t, run, server)
+	const script = `import requests, sys
+url, shorter, longer = sys.argv[1:]
+assert shorter != longer
+response = requests.get(url, headers={"X-Short": shorter, "X-Long": longer}, stream=True)
+assert response.status_code == 200
+assert b"".join(response.iter_content(chunk_size=3)) == shorter.encode()
+print("both-bindings-screened")`
+	runRecordSteps(t, run, wiring.CitableStep{Tool: "python", Args: map[string]any{
+		"code": script, "args": []any{server.URL, refs[0], refs[1]},
+	}})
+	if deliveries.Load() != 1 {
+		t.Error("expected one authorized delivery to the managed-prefix recipient")
+	}
+	assertPythonContainment(t, run, short, "both-bindings-screened")
+	assertPythonContainment(t, run, long, "both-bindings-screened")
+}
+
 func TestPythonManagedReferenceThroughPytest(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	ref := run.generatedReference(t, sess, secretcap.ScopeChat)

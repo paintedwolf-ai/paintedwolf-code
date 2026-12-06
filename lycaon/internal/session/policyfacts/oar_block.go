@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -226,6 +227,11 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveEditorConfigMismatch(gc, raised)
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
+	if len(raised.PythonUnresolvedPlaces) > 0 {
+		places, display, total := projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)
+		gc.PutRejectData(toolrejection.SecretReferenceNotResolvedCode, map[string]any{"secret_unresolved_places": places, "secret_unresolved_places_total": total, "secret_unresolved_places_omitted": total - len(places)})
+		gc.ObservationData["secret_unresolved_places_display"] = display
+	}
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)

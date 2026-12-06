@@ -90,7 +90,7 @@ def write_third_party_notices(
         "- SQLite3 3.45.3 (Public Domain) — built into WASI guest for sqlite3 stdlib",
         "- libjpeg (IJG) 9f (IJG License) — built into WASI guest for Pillow JPEG codec",
         "- libxml2 2.12.9 & libxslt 1.1.42 (MIT) — built into WASI guest for lxml.etree XPath/XML support",
-        "- Pillow 11.1.0 built-in PIL._imaging C extension (MIT-CMU)",
+        "- Pillow 13.0.0 built-in PIL._imaging C extension (MIT-CMU)",
         "- lxml 5.3.0 built-in lxml.etree & lxml._elementpath Cython/C extensions (BSD-3-Clause)",
         "- regex 2024.11.6 built-in regex._regex C extension (Apache-2.0)",
         "- NumPy 1.26.4 built-in WASI C/C++ extensions with lapack_lite backend (BSD-3-Clause)",
@@ -109,6 +109,22 @@ def write_third_party_notices(
                 f"- {f['family']} {f['style']} ({f['license']}) at {f['guest_path']} "
                 f"(license text: {f['license_path']}) — {f['source_url']}"
             )
+    reportlab_dist = next(
+        (d for d in manifest_dists if d.get("normalized_name") == "reportlab"),
+        None,
+    )
+    if reportlab_dist is not None:
+        dist_info = reportlab_dist.get("dist_info_path", f"packages/reportlab-{reportlab_dist['version']}.dist-info")
+        lines.extend([
+            "",
+            "ReportLab License & Bundled Wheel Font Attributions:",
+            f"- ReportLab {reportlab_dist['version']} BSD license: {dist_info}/licenses/LICENSE",
+            "- Bitstream Vera fonts license: packages/reportlab/fonts/bitstream-vera-license.txt",
+            "- DarkGarden font licenses, attribution, and source: packages/reportlab/fonts/DarkGarden-copying.txt, "
+            "packages/reportlab/fonts/DarkGarden-copying-gpl.txt, packages/reportlab/fonts/DarkGarden-readme.txt, "
+            "packages/reportlab/fonts/DarkGarden-changelog.txt, packages/reportlab/fonts/DarkGarden.sfd",
+            "- ReportLab font directory overview: packages/reportlab/fonts/00readme.txt",
+        ])
     lgpl_dists = [
         d for d in sorted(manifest_dists, key=lambda x: x["normalized_name"])
         if "LGPL" in d.get("license", "").upper()

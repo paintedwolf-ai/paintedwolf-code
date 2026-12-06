@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
 import type { Message } from "../../api/types.ts";
-import { noteToolCallShownInFlight, shouldOmitToolPartFromTranscript, wasToolCallShownInFlight } from "./tool-transcript-visibility.ts";
+import {
+  FORM_PROGRAM_TOOLS,
+  PROGRAM_ACTIVITY_TOOLS,
+  noteToolCallShownInFlight,
+  shouldOmitToolPartFromTranscript,
+  toolDrawsWhileRunning,
+  wasToolCallShownInFlight,
+} from "./tool-transcript-visibility.ts";
 
 it("evicts the least recently used call within its session", () => {
   const session = "call-capacity";
@@ -33,4 +40,19 @@ it("keeps a benign result with a live process visible", () => {
   expect(shouldOmitToolPartFromTranscript(result, "command", quiet)).toBe(false);
   result.tool_result!.process!.running = false;
   expect(shouldOmitToolPartFromTranscript(result, "command", quiet)).toBe(true);
+});
+
+it("keeps direct python visible while running and after settling in quiet and verbose chat", () => {
+  const settledBenign: Message = {
+    role: "tool", id: "py-res", content: "", origin: "tool", authority: "none",
+    trust_tier: "untrusted", created_at: "t1",
+    tool_result: { tool: "python", content: '{"exit_code":0}', ui_visibility: "benign" },
+  };
+  expect(FORM_PROGRAM_TOOLS.has("python")).toBe(false);
+  expect(PROGRAM_ACTIVITY_TOOLS.has("python")).toBe(false);
+  expect(toolDrawsWhileRunning("python", { verboseMode: false })).toBe(true);
+  expect(toolDrawsWhileRunning("python", { verboseMode: true })).toBe(true);
+  expect(shouldOmitToolPartFromTranscript(undefined, "python", { verboseMode: false })).toBe(false);
+  expect(shouldOmitToolPartFromTranscript(settledBenign, "python", { verboseMode: false })).toBe(false);
+  expect(shouldOmitToolPartFromTranscript(settledBenign, "python", { verboseMode: true })).toBe(false);
 });

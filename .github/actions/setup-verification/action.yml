@@ -152,7 +152,22 @@ runs:
     - name: Install the pinned Rust toolchain
       if: inputs.lookup-only != 'true'
       shell: bash
-      run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      run: |
+        set -euo pipefail
+        channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+        if rustup run "${channel}" rustc --version >/dev/null 2>&1; then
+          exit 0
+        fi
+        # Use libcurl (Happy Eyeballs IPv4 fallback) and retry transient CDN/IPv6 failures.
+        for attempt in 1 2 3 4 5; do
+          if RUSTUP_USE_CURL=1 rustup toolchain install "${channel}" --profile minimal --no-self-update; then
+            exit 0
+          fi
+          if [[ "${attempt}" -eq 5 ]]; then
+            exit 1
+          fi
+          sleep $((attempt * 5))
+        done
 
     - id: modules
       uses: ./.github/actions/cache-modules

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -347,6 +348,49 @@ func TestBuildDoesNotRequireCheckoutConfigTree(t *testing.T) {
 	}
 	if len(view.AgentProfiles) == 0 {
 		t.Fatal("expected agent profiles from stock packs")
+	}
+}
+
+func TestValidateSkillsRunsForNonStockPackAndDisabledStockUnits(t *testing.T) {
+	root := configlayout.FindModuleRoot()
+	stock, err := extpacks.DiscoverStockContent()
+	testutil.FailErr(t, "DiscoverStockContent", err)
+
+	// A non-stock pack whose agent selects an unloaded skill must still fail Build
+	// via toolvocab.ValidateSkills.
+	dir := t.TempDir()
+	writePack(t, dir, "bad-skill", "acme/bad-skill", map[string]string{
+		"policy/ACME_BAD.yaml": "spec_version: '1.0'\nid: ACME_BAD\nkind: policy\non: tool.post_invoke\n" +
+			"selector: {}\nwhen: 'false'\neffect: warn\n" +
+			"cause: c\nwhy: w\nfix: f\ninstead: i\n",
+		"approvals/acme/explain.yaml":           "approval_explanations:\n  acme: {}\n",
+		"tools/profiles/acme_custom.yaml":       "id: acme_custom\ntools: {}\n",
+		"agents/acme_custom.yaml":               "id: acme_custom\nname: Acme Custom\ntool_profile: acme_custom\ntopology_roles: [coordinator]\nskills: [missing-custom-skill]\n",
+		"agents/prompts/_persona-contract.yaml": "version: 1\narchetypes:\n  acme: {}\nagents:\n  acme_custom:\n    archetype: acme\n",
+		"playbooks/acme.yaml":                   "id: acme\nfallback: true\n",
+	})
+	custom := inventoryPack(t, filepath.Join(dir, "bad-skill"), "acme/bad-skill")
+	desired := extpacks.EmptyDesired()
+	desired.Packs = []extpacks.DesiredPack{{ID: "acme/bad-skill"}}
+	withCustom := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
+		Packs:   []extpacks.PackContent{custom},
+		Desired: desired,
+	})
+	if _, err := catalogview.Build(t.Context(), root, withCustom); err == nil || !strings.Contains(err.Error(), "missing-custom-skill") {
+		t.Fatalf("non-stock pack selecting unloaded skill err = %v, want missing-custom-skill", err)
+	}
+
+	// Disabling any unit on a stock catalog bypasses the unmodified stock fast path.
+	disabledDesired := extpacks.EmptyDesired()
+	disabledDesired.Disabled = []string{"guidance/nonexistent-test-override"}
+	withDisabled := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
+		Packs:   stock,
+		Desired: disabledDesired,
+	})
+	view, err := catalogview.Build(t.Context(), root, withDisabled)
+	testutil.FailErr(t, "Build stock with disabled override", err)
+	if view == nil {
+		t.Fatal("expected view for stock catalog with disabled override")
 	}
 }
 

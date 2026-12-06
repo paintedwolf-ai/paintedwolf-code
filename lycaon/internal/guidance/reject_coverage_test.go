@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/guidancetest"
@@ -103,6 +104,14 @@ func TestEveryRejectCodeHasScenario(t *testing.T) {
 				} {
 					if refs, ok := facts[key].(string); ok && refs != "" {
 						raw = strings.ReplaceAll(raw, refs, "socket-reference")
+					}
+				}
+				for _, expected := range sc.ExpectContains {
+					if _, ok := secretmatch.ParseReferenceToken(expected); ok {
+						if !strings.Contains(raw, expected) {
+							t.Fatal("rendered guidance omitted the expected managed reference")
+						}
+						raw = strings.ReplaceAll(raw, expected, "managed-reference")
 					}
 				}
 				// Rendered guidance must not leak template syntax or escaped HTML.

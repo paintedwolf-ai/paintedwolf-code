@@ -28,7 +28,7 @@ const (
 	DefaultLocksDir = "/run/paintedwolf/generation-locks"
 
 	maxPolicyBytes             = 16 << 10
-	maxGenerationManifestBytes = 4 << 20
+	maxGenerationManifestBytes = pkgmanifest.MaxManifestBytes
 )
 
 type generationPolicy struct {

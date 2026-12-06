@@ -124,7 +124,7 @@ func (l layout) retainedGeneration(identity string) (*os.Root, []byte, *pkgmanif
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if info.Size() < 0 || info.Size() > 4<<20 {
+	if info.Size() < 0 || info.Size() > pkgmanifest.MaxManifestBytes {
 		return nil, nil, nil, errors.New("native generation: oversized retained seal")
 	}
 	raw, err := readSeal(root, int(info.Size()), l.owner)

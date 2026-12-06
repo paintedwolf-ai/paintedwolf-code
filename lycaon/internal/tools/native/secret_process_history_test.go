@@ -119,3 +119,63 @@ func TestTerminalOwnersRecordTargetAcceptance(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalOpenEnvDeliversAdminPasswordReference(t *testing.T) {
+	f := programtest.New(t, programtest.Options{Tools: []string{"terminal_open", "terminal_close"}})
+	values := credentialstoretest.Open(t, credentialstore.Slot{
+		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
+		Namespace: credentialstore.NamespaceManagedSecrets,
+		Context:   "terminal_open env delivery",
+	}, func(string) bool { return true })
+	service := secretcap.NewWithStore(f.Database, values, nil)
+	meta, err := service.Generate(t.Context(), secretcap.GenerateRequest{
+		ProjectID:   testdbseed.DefaultProjectID,
+		SessionID:   f.Session,
+		OperationID: "gen-admin-pw",
+		Name:        "Dashboard admin password",
+		Variable:    "ADMIN_PASSWORD",
+		Purpose:     "verify terminal_open.env delivery",
+		Scope:       secretcap.ScopeProject,
+	})
+	testutil.FailErr(t, "generate ADMIN_PASSWORD secret", err)
+	drafts := &nativefixture.DiskDrafts{}
+	f.Configure = func(tc *tools.ToolContext) { tc.Source.EditorDocuments = drafts }
+
+	// Child script hashes ADMIN_PASSWORD to a file (never writing secret bytes to screen/file).
+	outPath := filepath.Join(f.Dir, "env_len.txt")
+	script := filepath.Join(f.Dir, "check_env.sh")
+	scriptBody := "#!/bin/sh\nprintf '%d' \"${#ADMIN_PASSWORD}\" > " + strconv.Quote(outPath) + "\n"
+	testutil.FailErr(t, "write check_env.sh", os.WriteFile(script, []byte(scriptBody), 0o700))
+
+	args := map[string]any{
+		"command":    "./check_env.sh",
+		"env":        map[string]any{"ADMIN_PASSWORD": meta.Reference},
+		"secret_use": map[string]any{"services": []any{"http://127.0.0.1:8080"}},
+	}
+	raw, err := f.Invoke(t, t.Context(), "terminal_open", args, func(ctx context.Context, canonical map[string]any, tc tools.ToolContext) (string, error) {
+		r, err := service.Resolve(ctx, canonical, secretcap.ResolveContext{
+			ProjectID:  testdbseed.DefaultProjectID,
+			ToolCallID: tc.Identity.ToolCallID,
+			ToolName:   "terminal_open",
+		})
+		if err != nil {
+			return "", err
+		}
+		defer r.Finish(ctx)
+		tc.Effects.Secrets, tc.Effects.CanonicalArgs = r, canonical
+		return terminal.OpenHandler(f.Background)(ctx, r.Arguments, tc)
+	})
+	testutil.FailErr(t, "terminal_open with env reference", err)
+	testutil.WaitFor(t, "child wrote ADMIN_PASSWORD length", func() bool {
+		data, rerr := os.ReadFile(outPath)
+		return rerr == nil && len(data) > 0
+	})
+	gotLenBytes, err := os.ReadFile(outPath)
+	testutil.FailErr(t, "read env_len.txt", err)
+	gotLen, err := strconv.Atoi(string(gotLenBytes))
+	testutil.FailErr(t, "parse env_len.txt", err)
+	if gotLen < 16 {
+		t.Fatalf("expected resolved ADMIN_PASSWORD length >= 16, got %d (raw=%s)", gotLen, raw)
+	}
+	checkProcessHistory(t, service, meta.Reference, secretcap.DeliveryHandedOff)
+}

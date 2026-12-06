@@ -398,7 +398,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"agents/prompts/implementer@L5:C321:if", "agents/prompts/implementer@L5:C430:if",
 		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C193:if",
 		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C307:if",
-		"skills/inspect-a-database/references/inspect_a_redis_instance.md@L7:C284:if",
+		"skills/inspect-a-database/references/inspect_a_redis_instance.md@L7:C272:if",
 		"skills/emulate-aws-locally/SKILL.md@L3:C185:if",
 		"skills/inspect-a-kafka-topic/SKILL.md@L3:C224:if",
 		"skills/run-browser-e2e-tests/SKILL.md@L10:C358:if",
@@ -420,6 +420,14 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroTemplateBranch("skills/run-a-throwaway-service/SKILL.md@L10:C402:if", hoststate.ExpectedZeroFalse,
 		"the stock recipients admit this host_resources skill with command offered and workspace roots; the shared process runner filter excludes a deferred-only command")
 	tracker.ExpectZeroTemplateBranch("skills/diagnose-performance/references/diagnose_resource_exhaustion.md@L17:C440:if", hoststate.ExpectedZeroFalse, commandRoots)
+	secretVarNaming := "stock secret_generate and ask_user schemas always declare the variable naming fields; can_name_secret_variable is false only when a custom overlay or build omits them"
+	for _, id := range []string{
+		"shared/units/managed-secret-tools@L3:C225:if",
+		"shared/units/managed-secret-tools@L3:C1065:if",
+		"skills/use-secrets-without-reading-them/SKILL.md@L13:C155:if",
+	} {
+		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, secretVarNaming)
+	}
 
 	// Each step.when below is computed from the same toolreach.Request
 	// predicate Sequence verifies, so .reach == false cannot occur.
@@ -432,6 +440,8 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		tracker.ExpectZeroRuleBranch(rule, "steps[2].reach", hoststate.ExpectedZeroFalse,
 			"ask_user_loadable_without_schema requires Status(ask_user) == Loadable; "+loaderReach)
 	}
+	tracker.ExpectZeroRuleBranch("SECRET_VARIABLE_UNSET", "steps[0].reach", hoststate.ExpectedZeroFalse,
+		"step.when paintedwolf.ask_user_secret_allowed requires ask_user to be callable or loadable, which structurally implies Sequence(ask_user) == true")
 	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[1].reach", hoststate.ExpectedZeroFalse,
 		"command_loadable_without_schema requires Status(command) == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[1].reach", hoststate.ExpectedZeroFalse,

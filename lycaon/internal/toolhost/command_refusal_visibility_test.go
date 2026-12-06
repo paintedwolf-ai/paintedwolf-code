@@ -102,7 +102,7 @@ func TestComposedCommandRefusalsFollowRecordedAdmission(t *testing.T) {
 func TestScratchRedirectDoesNotRequireProjectChecklist(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	testutil.FailErr(t, "clear progress", f.ClearProgress())
-	outcome := callComposedProgram(t, f, "printf '%s' fixture > @scratch/target")
+	outcome := callComposedProgram(t, f, `printf '%s' fixture > "$scratch/target"`)
 	if outcome.Status != 0 || outcome.Refusal != nil {
 		t.Fatalf("scratch redirect = %+v, refusal=%+v", outcome, outcome.Refusal)
 	}

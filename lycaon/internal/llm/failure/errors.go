@@ -40,6 +40,69 @@ func AsProviderNotConfigured(err error) (*ProviderNotConfiguredError, bool) {
 	return nil, false
 }
 
+// ErrProviderCredentialRejected marks a provider rejecting credentials (HTTP 401).
+var ErrProviderCredentialRejected = errors.New("provider rejected credentials")
+
+// ProviderCredentialRejectedError identifies an authentication rejection without carrying account metadata.
+type ProviderCredentialRejectedError struct {
+	ProviderID string
+	Status     int
+}
+
+func (e *ProviderCredentialRejectedError) Error() string {
+	if e == nil {
+		return ErrProviderCredentialRejected.Error()
+	}
+	if e.ProviderID != "" && e.Status > 0 {
+		return fmt.Sprintf("provider %q rejected credentials (HTTP %d)", e.ProviderID, e.Status)
+	}
+	if e.Status > 0 {
+		return fmt.Sprintf("provider rejected credentials (HTTP %d)", e.Status)
+	}
+	return ErrProviderCredentialRejected.Error()
+}
+
+func (e *ProviderCredentialRejectedError) Is(target error) bool {
+	return target == ErrProviderCredentialRejected
+}
+
+// AsProviderCredentialRejected reports whether err is a credential rejection failure.
+func AsProviderCredentialRejected(err error) (*ProviderCredentialRejectedError, bool) {
+	var e *ProviderCredentialRejectedError
+	if errors.As(err, &e) {
+		return e, true
+	}
+	return nil, false
+}
+
+// ErrProviderConfigurationChanged marks a connectivity probe superseded by a newer edit.
+var ErrProviderConfigurationChanged = errors.New("provider configuration changed during connection test")
+
+// ProviderConfigurationChangedError identifies a provider whose credentials or endpoint changed mid-probe.
+type ProviderConfigurationChangedError struct {
+	ProviderID string
+}
+
+func (e *ProviderConfigurationChangedError) Error() string {
+	if e == nil || e.ProviderID == "" {
+		return ErrProviderConfigurationChanged.Error()
+	}
+	return fmt.Sprintf("provider %q configuration changed during connection test", e.ProviderID)
+}
+
+func (e *ProviderConfigurationChangedError) Is(target error) bool {
+	return target == ErrProviderConfigurationChanged
+}
+
+// AsProviderConfigurationChanged reports whether err indicates a superseded connectivity check.
+func AsProviderConfigurationChanged(err error) (*ProviderConfigurationChangedError, bool) {
+	var e *ProviderConfigurationChangedError
+	if errors.As(err, &e) {
+		return e, true
+	}
+	return nil, false
+}
+
 // ErrProviderEmptyCompletion is returned when the model returns no text or tool calls.
 var ErrProviderEmptyCompletion = errors.New("provider returned no completion content")
 

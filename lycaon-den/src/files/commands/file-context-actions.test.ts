@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
+import { mockAttachmentCapabilities } from "../../api/mocks/fixtures.ts";
 import type { ProjectRoot, SourceChatLocation } from "../../api/types.ts";
+import { pendingAttachmentsForSession, resetComposerAttachmentsForTests } from "../../chat/composer/composer-attachment-store.ts";
+import { resetComposerDocumentStoreForTests } from "../../chat/composer/composer-document-store.ts";
+import { pendingChatDestinationRequest, resetChatDestinationForTests, settleChatDestination } from "../../chat/composer/chat-destination.ts";
+import { promptPartsFromPendingAttachments } from "../../chat/composer/prompt-parts.ts";
 import { setStatusChipNavigationSink } from "../../chat/status/status-navigation-sink.ts";
 import { resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
 import { seedStockFrame } from "../../contributions/stock-frame-test.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
+import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
+import { readPathBytes } from "../../platform/files/read-path-bytes.ts";
+import { setPreflightReport } from "../../platform/persistence/preflight-report.ts";
+import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
 import { required } from "../../test/at.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { copyTextToClipboard } from "../../utils/clipboard.ts";
@@ -22,6 +31,10 @@ vi.mock("../../notices/surface-failure.ts", async importOriginal => ({
 vi.mock("../../utils/clipboard.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../../utils/clipboard.ts")>(),
   copyTextToClipboard: vi.fn(),
+}));
+vi.mock("../../platform/files/read-path-bytes.ts", () => ({
+  readPathBytes: vi.fn(),
+  importPathKind: vi.fn(),
 }));
 
 const filesRoots = (): ProjectRoot[] => [{
@@ -54,6 +67,11 @@ function actionsFor(project: string, client: () => LycaonClient | null) {
 afterEach(() => {
   setStatusChipNavigationSink(null);
   resetContributionStoreForTest();
+  resetChatDestinationForTests();
+  resetComposerAttachmentsForTests();
+  resetComposerDocumentStoreForTests();
+  resetAppStateSnapshotForTests();
+  setLycaonClientForTest(null);
   vi.clearAllMocks();
 });
 
@@ -107,4 +125,60 @@ it("preserves an outside file's host address and unavailable state when opening 
     absolutePath: location.path + "/notes.txt", projectRoots: ["/home/me/project"], entryKind: "file",
     unavailable: "This file is not present on disk.",
   });
+});
+
+it("stages a repo PPTX document and reference without submitting, surfaces failures, and ignores chooser cancel", async () => {
+  const project = "pptx-project";
+  setPreflightReport({ overall: "ok", probes: [], attachment_capabilities: mockAttachmentCapabilities });
+  const uploadAttachment = vi.fn().mockResolvedValue({
+    blob_id: "e".repeat(64),
+    filename: "deck.pptx",
+    kind: "document",
+    mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    bytes: 24,
+  });
+  const sendPrompt = vi.fn();
+  const connected = stubClient({ uploadAttachment, sendPrompt });
+  setLycaonClientForTest(connected);
+  vi.mocked(readPathBytes).mockResolvedValue(new TextEncoder().encode("PK\x03\x04slide-2-content"));
+
+  const actions = actionsFor(project, () => connected);
+  const items = filesContextMenuItems({
+    surface: "tree-row", rootId: "attached", path: "slides/deck.pptx", name: "deck.pptx",
+    isDir: false, isRoot: false,
+  }, actions) ?? [];
+  const selectAddToChat = () => required(required(items.find(item => item.testId === "files-ctx-add-to-chat")).onSelect)();
+
+  // Selecting a chat stages both document payload and path-file reference without submitting
+  selectAddToChat();
+  expect(pendingChatDestinationRequest()).toMatchObject({ projectId: project });
+  settleChatDestination({ projectId: project, sessionId: "chat-1" });
+  await vi.waitFor(() => expect(pendingAttachmentsForSession("chat-1")).toHaveLength(2));
+  expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat-1"))).toEqual({
+    attachments: [{ blob_id: "e".repeat(64) }],
+    references: [{ kind: "path-file", project_id: project, root_id: "attached", path: "slides/deck.pptx" }],
+    secrets: [],
+  });
+  expect(sendPrompt).not.toHaveBeenCalled();
+  expect(reportSurfaceFailure).not.toHaveBeenCalled();
+
+  // Canceling the chooser is normal and surfaces no error
+  vi.mocked(readPathBytes).mockClear();
+  selectAddToChat();
+  expect(pendingChatDestinationRequest()).toMatchObject({ projectId: project });
+  settleChatDestination(null);
+  await Promise.resolve();
+  expect(readPathBytes).not.toHaveBeenCalled();
+  expect(reportSurfaceFailure).not.toHaveBeenCalled();
+
+  // Staging failure surfaces the reason at the Files surface without leaving partial attachments
+  vi.mocked(readPathBytes).mockRejectedValueOnce({ code: "attachment_too_large" });
+  selectAddToChat();
+  settleChatDestination({ projectId: project, sessionId: "chat-2" });
+  await vi.waitFor(() => expect(reportSurfaceFailure).toHaveBeenCalledWith(
+    expect.objectContaining({ code: "files_add_to_chat_failed" }),
+    "Attachment is too large for one message",
+    project,
+  ));
+  expect(pendingAttachmentsForSession("chat-2")).toEqual([]);
 });

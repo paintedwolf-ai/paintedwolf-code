@@ -75,9 +75,13 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 			Refusals:               observed,
 			GitTransports:          history.GitTransports,
 		})
+		cwdDisplay := e.paths.Cwd().DisplayPath
+		if abs := e.paths.Cwd().Abs; abs != "" {
+			cwdDisplay = commandDirDisplay(run.tc, abs)
+		}
 		return registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 			SessionID: session, RootSessionID: run.tc.ChatSessionID(),
-			ProjectID: run.tc.Identity.ProjectID, Cwd: e.paths.Cwd().DisplayPath,
+			ProjectID: run.tc.Identity.ProjectID, Cwd: cwdDisplay,
 			CommandLine: run.source, OriginTool: run.tool, ToolCallID: run.tc.Identity.ToolCallID, StartedAt: startedAt,
 			History: history, Continued: true,
 			OnStop: func(reason bgprocess.TerminationReason) {

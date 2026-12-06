@@ -31,6 +31,40 @@ var inlineBlockedEnvKeys = map[string]struct{}{
 	"PATH": {},
 }
 
+// reducedEnvKeys are inherited from the host into ReducedEnviron.
+var reducedEnvKeys = map[string]struct{}{
+	"PATH": {},
+	"HOME": {}, "USER": {}, "LOGNAME": {},
+	"TMPDIR": {}, "TMP": {}, "TEMP": {},
+	"XDG_CACHE_HOME": {}, "XDG_CONFIG_HOME": {}, "XDG_DATA_HOME": {}, "XDG_STATE_HOME": {},
+	"LANG": {}, "LANGUAGE": {}, "NO_COLOR": {},
+}
+
+// launcherDefaultEnvKeys are explicitly set by the launcher itself.
+var launcherDefaultEnvKeys = map[string]struct{}{
+	"TERM":        {},
+	"PAGER":       {},
+	ScratchDirEnv: {},
+}
+
+// IsLauncherOwnedEnvKey reports whether name collides (case-insensitively, as
+// the launcher compares keys in uppercase) with any environment key the
+// launcher strips, refuses on export, or sets itself.
+func IsLauncherOwnedEnvKey(name string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(name))
+	if upper == "" {
+		return false
+	}
+	if reservedEnvKey(upper) {
+		return true
+	}
+	if _, ok := reducedEnvKeys[upper]; ok || strings.HasPrefix(upper, "LC_") {
+		return true
+	}
+	_, ok := launcherDefaultEnvKeys[upper]
+	return ok
+}
+
 // SanitizeEnviron removes host injection and hook variables.
 // A non-nil empty slice is preserved to prevent os/exec from inheriting the parent environment.
 func SanitizeEnviron(entries []string) []string {
@@ -90,13 +124,6 @@ func InheritedEnviron() []string {
 // ReducedEnviron keeps identity, base directories and locale without ambient
 // credentials, and sets non-interactive terminal and pager defaults.
 func ReducedEnviron() []string {
-	allowed := map[string]struct{}{
-		"PATH": {},
-		"HOME": {}, "USER": {}, "LOGNAME": {},
-		"TMPDIR": {}, "TMP": {}, "TEMP": {},
-		"XDG_CACHE_HOME": {}, "XDG_CONFIG_HOME": {}, "XDG_DATA_HOME": {}, "XDG_STATE_HOME": {},
-		"LANG": {}, "LANGUAGE": {}, "NO_COLOR": {},
-	}
 	var out []string
 	for _, entry := range SanitizeEnviron(os.Environ()) {
 		key, val, ok := strings.Cut(entry, "=")
@@ -104,7 +131,7 @@ func ReducedEnviron() []string {
 			continue
 		}
 		upper := strings.ToUpper(strings.TrimSpace(key))
-		if _, keep := allowed[upper]; keep || strings.HasPrefix(upper, "LC_") {
+		if _, keep := reducedEnvKeys[upper]; keep || strings.HasPrefix(upper, "LC_") {
 			if val != "" && (upper == "TMPDIR" || upper == "TMP" || upper == "TEMP") {
 				if canonical := fspath.CanonicalPath(val); canonical != "" {
 					entry = key + "=" + canonical
@@ -115,6 +142,23 @@ func ReducedEnviron() []string {
 	}
 	out = append(out, "TERM=dumb", "PAGER=cat")
 	return withResolvedPath(out)
+}
+
+// IsBaseLaunchEnvironmentKey reports whether name is held by the host's base
+// launch environment (ReducedEnviron entries plus host-blocked launch keys).
+func IsBaseLaunchEnvironmentKey(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, entry := range ReducedEnviron() {
+		if key, _, ok := strings.Cut(entry, "="); ok && key == name {
+			return true
+		}
+	}
+	if _, blocked := blockedEnvKeys[strings.ToUpper(name)]; blocked {
+		return true
+	}
+	return false
 }
 
 func withResolvedPath(entries []string) []string {

@@ -36,6 +36,7 @@ type PreInvokeGuard func(ctx context.Context, sess *api.Session, toolName string
 
 // EngineDeps wires prompt and invocation policy.
 type EngineDeps struct {
+	PythonSource     func(context.Context, *api.Session) toolcontract.PythonSource
 	ToolLister       tools.ToolProfileLister
 	Rules            RuleEvaluator
 	Workflows        WorkflowSource
@@ -65,10 +66,11 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	if sess != nil && strings.TrimSpace(sess.ID) != "" {
 		ctx = sandbox.WithSessionID(ctx, sess.ID)
 	}
-	filter := platform.ToolFilter{
-		ProfileID: profileID,
-		SurfaceID: coordinatorSurfaceFromContext(ctx),
+	var pythonSource toolcontract.PythonSource
+	if sess.IsWorkerChild() && e.deps.PythonSource != nil {
+		pythonSource = e.deps.PythonSource(ctx, sess)
 	}
+	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: coordinatorSurfaceFromContext(ctx), PythonSession: toolcontract.SessionPythonSource(sess, pythonSource)}
 	if e.deps.ToolAccess != nil {
 		filter.ToolAccess = e.deps.ToolAccess(ctx, sess)
 	}

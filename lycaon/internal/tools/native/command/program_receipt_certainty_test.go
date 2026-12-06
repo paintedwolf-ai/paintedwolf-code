@@ -1,9 +1,22 @@
 package command
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 func TestProgramReceiptReportsWeakestChildEffectCertainty(t *testing.T) {
@@ -26,5 +39,102 @@ func TestProgramReceiptReportsWeakestChildEffectCertainty(t *testing.T) {
 				t.Fatalf("receipt certainty %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
+	t.Parallel()
+
+	const ref = "{{paintedwolf-secret:01234567-89ab-4cde-8f01-23456789abcd}}"
+	if _, ok := staticFeedbackWord(nil); ok {
+		t.Fatal("nil word must not be static")
+	}
+	parseFirstWord := func(src string) *syntax.Word {
+		f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+		testutil.FailErr(t, "parse "+src, err)
+		return f.Stmts[0].Cmd.(*syntax.CallExpr).Args[0]
+	}
+	if got, ok := staticFeedbackWord(parseFirstWord(`'single'`)); !ok || got != "single" {
+		t.Fatalf("single quoted = (%q, %v)", got, ok)
+	}
+	if got, ok := staticFeedbackWord(parseFirstWord(`"double"`)); !ok || got != "double" {
+		t.Fatalf("double quoted = (%q, %v)", got, ok)
+	}
+	if _, ok := staticFeedbackWord(parseFirstWord(`"dyn-$X"`)); ok {
+		t.Fatal("double quoted with expansion must not be static")
+	}
+	if _, ok := staticFeedbackWord(parseFirstWord(`$(echo hi)`)); ok {
+		t.Fatal("command substitution must not be static")
+	}
+
+	catalog := map[string]toolcontract.CommandSpecification{
+		"curl":          {Name: "curl", Forms: []toolcontract.OptionForm{{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"}}},
+		"edit":          {Name: "edit", Forms: []toolcontract.OptionForm{{Spellings: []string{"--new-string"}, Arity: 1}}},
+		"replace-lines": {Name: "replace-lines", Forms: []toolcontract.OptionForm{{Spellings: []string{"--content"}, Arity: 1}}},
+		"jq-edit":       {Name: "jq-edit", Forms: []toolcontract.OptionForm{{Spellings: []string{"--arg"}, Arity: 1}}},
+	}
+
+	cases := []struct {
+		name     string
+		source   string
+		span     toolcontract.SourceSpan
+		wantMark bool
+	}{
+		{"external_prefix_assignment", "echo " + ref + "\nTOKEN='" + ref + "' ./run", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"catalog_curl_header", "echo " + ref + "\ncurl -H 'Authorization: Bearer " + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"catalog_edit_new_string", "echo " + ref + "\nedit --new-string '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"catalog_replace_lines_content", "echo " + ref + "\nreplace-lines --content '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"catalog_jq_edit_arg", "echo " + ref + "\njq-edit --arg '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"only_refused_span", "echo " + ref, toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
+		{"dynamic_arg_not_static", "echo " + ref + "\ncurl -H \"Bearer $X\"", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
+		{"unparseable_source", "if then fi (", toolcontract.SourceSpan{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reject := &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK"}
+			annotateOtherResolvingReferences(reject, tc.source, tc.span, catalog)
+			got, _ := reject.Data["secret_other_references_resolve"].(bool)
+			if got != tc.wantMark {
+				t.Fatalf("secret_other_references_resolve = %v, want %v", got, tc.wantMark)
+			}
+		})
+	}
+	already := &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK", Data: map[string]any{"secret_other_references_resolve": true}}
+	annotateOtherResolvingReferences(already, "echo hi", toolcontract.SourceSpan{}, catalog)
+	annotateOtherResolvingReferences(&toolrejection.ToolReject{Code: "OTHER_CODE"}, "echo "+ref, toolcontract.SourceSpan{}, catalog)
+}
+
+func TestAnnotateLiveSecretVariables(t *testing.T) {
+	annotateLiveSecretVariables(t.Context(), nil, nil)
+	annotateLiveSecretVariables(t.Context(), &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID"}, &programRun{})
+
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, database, "live-chat", testdbseed.DefaultProjectID)
+	values := credentialstoretest.Open(t, credentialstore.Slot{
+		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
+		Namespace: credentialstore.NamespaceManagedSecrets,
+		Context:   "test managed secret",
+	}, func(id string) bool { _, err := uuid.Parse(id); return err == nil })
+	svc := secretcap.NewWithStore(database, values, nil)
+	_, err := svc.Generate(t.Context(), secretcap.GenerateRequest{
+		ProjectID: testdbseed.DefaultProjectID, ChatSessionID: "live-chat", SessionID: "live-chat",
+		OperationID: "live-op-1", Name: "Grafana Pass", Variable: "GRAFANA_PASS", Purpose: "test",
+	})
+	testutil.FailErr(t, "generate secret", err)
+
+	secrets := &toolexecution.Secrets{}
+	secrets.SetSecretResolver(svc)
+	run := &programRun{
+		executor: &toolexecution.Executor{Secrets: secrets},
+		tc: tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "live-chat"},
+		},
+	}
+	reject := &toolrejection.ToolReject{Code: "SECRET_VARIABLE_UNSET"}
+	annotateLiveSecretVariables(t.Context(), reject, run)
+	names, ok := reject.Data["secret_variables"].([]string)
+	if !ok || len(names) != 1 || names[0] != "GRAFANA_PASS" {
+		t.Fatalf("secret_variables = %#v, want [GRAFANA_PASS]", reject.Data["secret_variables"])
 	}
 }

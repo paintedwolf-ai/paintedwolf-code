@@ -145,6 +145,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	policy := toolexecution.NewApprovalPolicyEngine(profilePolicy, approvalGate)
 	executor := toolexecution.NewExecutor(policy, registry, toolprofiles.DefaultToolProfileID)
 
+	executor.Metadata.SetPythonAvailability(runtime.Commands.PortablePythonAvailable)
 	runtime.Executor = executor
 	runtime.Authority.reviews = executor.Approvals
 	runtime.Authority.paths = executor.Boundary
