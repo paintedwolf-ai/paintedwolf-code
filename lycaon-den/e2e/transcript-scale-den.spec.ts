@@ -273,9 +273,10 @@ function forwardScrollReversal(
     // This fixed corpus keeps row order stable, including time rows and tool spans.
     const before = previous.index;
     const after = current.index;
-    // Virtual range compensation can decrease scrollTop while the reading row stays still.
+    // Virtual range compensation can decrease scrollTop while the reading row stays still,
+    // and sub-pixel row remeasurement at the bottom boundary can jitter firstVisibleTop by ~1.3px for one frame.
     const reversed = before !== null && after !== null
-      ? after < before || (after === before && current.firstVisibleTop !== null && previous.firstVisibleTop !== null && current.firstVisibleTop > previous.firstVisibleTop + 1)
+      ? after < before || (after === before && current.firstVisibleTop !== null && previous.firstVisibleTop !== null && current.firstVisibleTop > previous.firstVisibleTop + 2)
       : current.scrollTop + 1 < previous.scrollTop;
     if (reversed) {
       return `sample=${index} scroll=${previous.scrollTop}->${current.scrollTop} max=${previous.maxTop}->${current.maxTop} row=${before}:${previous.firstVisibleKey}@${previous.firstVisibleTop}->${after}:${current.firstVisibleKey}@${current.firstVisibleTop}`;
