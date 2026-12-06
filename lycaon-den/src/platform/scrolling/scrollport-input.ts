@@ -2,6 +2,7 @@ import { cancelScrollportFrame, scheduleScrollportFrame } from "./scrollport-fra
 import { denScrollDebugLog, isStreamScrollTraceVerbose } from "../../chat/stream/den-scroll-debug.ts";
 import {
   SCROLL_EPSILON_PX,
+  TAIL_BOUND_CONFIRM_FRAMES,
   DEN_SCROLLPORT_INPUT_EVENT,
 } from "./scrollport-motion-types.ts";
 import { scrollportHostLabel } from "./scrollport-trace.ts";
@@ -12,8 +13,8 @@ type InputPorts = {
   measureGeometry<T>(run: () => T): T;
   nativeMaxOffsetY(): number;
   reconcilePinnedTail(): void;
-  resizeRetainedExtent(caller?: string): void;
-  scheduleRetainedExtentReclaim(): void;
+  scheduleTailBoundReconcile(attempts: number): void;
+  handOffHeldRange(offset: number, caller: string): void;
   resetApplicationClaim(): void;
   acquireExtentLease(
     owner: ExtentLeaseOwner,
@@ -47,8 +48,6 @@ export class ScrollportInput {
       this.touchInputActiveUntil = performance.now() + DIRECT_INPUT_SETTLE_MS;
     }
     this.dispatchDirectInput();
-    // Reclaim resizes any open hold; an unheld scrollport needs no geometry for an input event.
-    this.ports.scheduleRetainedExtentReclaim();
     this.nativeInputQuietAt = performance.now() + NATIVE_INPUT_QUIET_MS;
     // A pending timer re-arms itself until the stream goes quiet.
     if (this.nativeInputQuietTimer === undefined) {
@@ -141,8 +140,6 @@ export class ScrollportInput {
   beginThumbGesture(): void {
     this.thumbGestureActive = true;
     this.noteDirectInputActivity();
-    // A gesture cannot reclaim, so an open hold is resized as the drag begins.
-    this.ports.resizeRetainedExtent("beginThumbGesture");
     this.dispatchDirectInput();
   }
 
@@ -171,8 +168,11 @@ export class ScrollportInput {
       this.inputSettledTimer = undefined;
       if (this.isDirectInputActive()) { this.scheduleInputSettled(); return; }
       const hadHold = this.ports.extentHeld() > 0;
+      if (hadHold) {
+        this.ports.handOffHeldRange(this.viewport.scrollTop, "direct_input:settled");
+      }
       this.releaseDirectInputLease("direct_input:settled");
-      if (hadHold) this.ports.scheduleRetainedExtentReclaim();
+      if (hadHold) this.ports.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
       for (const handler of this.inputSettledHandlers) handler();
     }, Math.max(0, Math.ceil(deadline - performance.now())));
   }
@@ -187,7 +187,6 @@ export class ScrollportInput {
     this.thumbGestureActive = false;
     this.noteDirectInputActivity();
     this.dispatchDirectInput();
-    this.ports.scheduleRetainedExtentReclaim();
   }
 
   interruptDirectInput(): void {
@@ -199,9 +198,10 @@ export class ScrollportInput {
     this.directInputActiveUntil = 0;
     this.touchInputActiveUntil = 0;
     this.nativeInputQuietAt = 0;
+    const hadHold = this.ports.extentHeld() > 0;
     this.releaseDirectInputLease("direct_input:interrupted");
     this.scheduleInputSettled();
-    this.ports.scheduleRetainedExtentReclaim();
+    if (hadHold) this.ports.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
   }
 
   isThumbGestureActive(): boolean {
@@ -218,7 +218,7 @@ export class ScrollportInput {
     if (this.directInputLease && !this.isDirectInputActive()) {
       const hadHold = this.ports.extentHeld() > 0;
       this.releaseDirectInputLease("direct_input:expired");
-      if (hadHold) this.ports.scheduleRetainedExtentReclaim();
+      if (hadHold) this.ports.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
     }
   }
 
@@ -275,9 +275,10 @@ export class ScrollportInput {
     this.directInputActiveUntil = 0;
     this.touchInputActiveUntil = 0;
     this.nativeInputQuietAt = 0;
+    const hadHold = this.ports.extentHeld() > 0;
     this.releaseDirectInputLease("direct_input:cancelled");
     this.scheduleInputSettled();
-    this.ports.scheduleRetainedExtentReclaim();
+    if (hadHold) this.ports.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
   }
   dispose(): void {
     if (this.nativeInputQuietTimer !== undefined) clearTimeout(this.nativeInputQuietTimer);

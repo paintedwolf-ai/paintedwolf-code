@@ -260,6 +260,21 @@ window.__scrollThread = {
     return cls ? `${el.tagName.toLowerCase()}.${cls}` : el.tagName.toLowerCase();
   },
 
+  /** Adds or removes a height block on the newest row to trigger an undeclared contraction. */
+  setTailBlock(px) {
+    if (px <= 0) {
+      this.tailBlock?.remove();
+      this.tailBlock = undefined;
+      return true;
+    }
+    const row = [...this.stream().querySelectorAll(".transcript-viewport-row")].at(-1);
+    if (!row) return false;
+    this.tailBlock ??= document.createElement("div");
+    if (this.tailBlock.parentElement !== row) row.append(this.tailBlock);
+    this.tailBlock.style.height = `${px}px`;
+    return true;
+  },
+
   /**
    * Pads the top of the transcript so the tail sits `px` further down without pushing
    * the newest header out of view; `0` removes the pad.

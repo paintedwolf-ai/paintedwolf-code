@@ -7,14 +7,13 @@ type TailPorts = {
   invalidateGeometry(): void;
   measureGeometry<T>(run: () => T): T;
   tailOffsetY(): number;
-  resizeRetainedExtent(caller?: string): void;
   extentHeld(): number;
   isDirectInputActive(): boolean;
   isThumbGestureActive(): boolean;
   nativeStreamLive(): boolean;
   inputDeadline(): number;
   pressActive(): boolean;
-  commit(offset: number, source: ScrollportCommitSource): void;
+  commit(offset: number, source: ScrollportCommitSource, opts?: { measuredMaxOffset?: number }): void;
   revealOffset(offset: number, options?: ScrollportRevealOptions): Promise<boolean>;
   acquireExtentLease(
     owner: ExtentLeaseOwner,
@@ -30,8 +29,8 @@ export class ScrollportTail {
   private tailBoundTimer: ReturnType<typeof setTimeout> | undefined;
   private deferredTailBoundAttempts = 0;
   private interruptedGlideRetries = 0;
-  private overrunClearFrames = 0;
   private contractionLease: ExtentLease | undefined;
+  private glideTailFloor = 0;
   tailRangeReleased = false;
   glidingToTail = false;
   private tailPin: (() => boolean) | null = null;
@@ -87,19 +86,23 @@ export class ScrollportTail {
     const lease = this.contractionLease;
     if (!lease) return;
     this.contractionLease = undefined;
-    this.overrunClearFrames = 0;
     lease.release(caller);
   }
 
   /** Acquires or lowers an undeclared-contraction lease when layout finds the offset past the tail. */
   noteLayoutContraction(undeclared: boolean): void {
+    if (this.glidingToTail) {
+      if (!this.disposed) {
+        this.glideTailFloor = Math.max(this.glideTailFloor, this.ports.tailOffsetY());
+      }
+      return;
+    }
     if (
       this.disposed ||
       !undeclared ||
       this.ports.isDirectInputActive() ||
       this.isTailPinned() ||
-      this.tailRangeReleased ||
-      this.glidingToTail
+      this.tailRangeReleased
     ) {
       return;
     }
@@ -175,17 +178,9 @@ export class ScrollportTail {
     const overrun = this.ports.measureGeometry(() => this.tailOverrunTail());
     if (overrun === null) {
       this.interruptedGlideRetries = 0;
-      if (this.contractionLease) {
-        this.overrunClearFrames += 1;
-        if (this.overrunClearFrames > 3) {
-          this.releaseContractionLease("confirmTailBound:cleared");
-        } else {
-          this.awaitTailBoundConfirmation(pending.attempts, pending.sampled);
-        }
-      }
+      this.releaseContractionLease("confirmTailBound:cleared");
       return;
     }
-    this.overrunClearFrames = 0;
     if (Math.abs(overrun - pending.sampled) > SCROLL_EPSILON_PX && pending.attempts > 1) {
       // Changing geometry needs another confirmation; this sample is the next baseline.
       this.awaitTailBoundConfirmation(pending.attempts - 1, overrun);
@@ -202,8 +197,10 @@ export class ScrollportTail {
       });
       return;
     }
-    // Range this scrollport held closes smoothly under the reader.
+    // Range this scrollport held closes smoothly under the reader; the lease keeps its floor
+    // through the glide and releases once when the glide ends.
     this.glidingToTail = true;
+    this.glideTailFloor = overrun;
     const startOffset = this.viewport.scrollTop;
     if (!this.contractionLease) {
       this.contractionLease = this.ports.acquireExtentLease("undeclared_contraction", startOffset, {
@@ -215,9 +212,8 @@ export class ScrollportTail {
       coordinates: {
         read: () => this.viewport.scrollTop,
         publish: (offset: number) => {
-          const liveTail = this.ports.tailOffsetY();
-          this.ports.commit(Math.max(liveTail, offset), "reveal");
-          this.contractionLease?.lower(this.viewport.scrollTop, "undeclared_contraction:glide");
+          const target = Math.max(this.glideTailFloor, offset);
+          this.ports.commit(target, "reveal", { measuredMaxOffset: startOffset });
         },
       },
     }).then(
@@ -228,6 +224,7 @@ export class ScrollportTail {
 
   private finishTailGlide(arrived: boolean): void {
     this.glidingToTail = false;
+    this.glideTailFloor = 0;
     if (this.disposed) return;
     // A press that interrupted the glide keeps the content under it; other interruptions retry up to the cap.
     if (!arrived) {
@@ -274,8 +271,6 @@ export class ScrollportTail {
       }
       const nextAttempts = this.deferredTailBoundAttempts;
       this.deferredTailBoundAttempts = 0;
-      // Range a gesture kept open settles to what the reader occupies once its claim ends.
-      this.ports.resizeRetainedExtent("deferTailBoundReconcile");
       // Geometry retries begin after the input claim expires.
       this.scheduleTailBoundReconcile(nextAttempts);
     }, remaining);

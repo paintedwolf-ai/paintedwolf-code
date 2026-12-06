@@ -1,9 +1,9 @@
 import { vi } from "vitest";
-import { mockScrollerMotion } from "../../test/scroll-mock.ts";
-import { bindScrollportMotion, unbindScrollportMotion } from "./scrollport-motion.ts";
-import type { DeclaredHeightChange } from "./scrollport-press-anchor.ts";
-import type { ScrollportCommitSource } from "./scrollport-motion-types.ts";
-import { extentHoldPx, stubAnimationFrames } from "./scrollport-motion-test-harness.ts";
+import { mockScrollerMotion } from "../../../test/scroll-mock.ts";
+import { bindScrollportMotion, unbindScrollportMotion } from "../scrollport-motion.ts";
+import type { DeclaredHeightChange } from "../scrollport-press-anchor.ts";
+import type { ScrollportCommitSource } from "../scrollport-motion-types.ts";
+import { extentHoldPx, stubAnimationFrames } from "../scrollport-motion-test-harness.ts";
 
 export type StartPosition = "tail" | "near-tail" | "mid-history";
 
@@ -55,6 +55,12 @@ export type CloseCoverageSummary = {
   reasons: Record<CloseDisruptionReason, number>;
 };
 
+export type I7ExclusionReason =
+  | "press_during_transient_above"
+  | "press_ended_before_transient"
+  | "unpinned_negative_clamp"
+  | "wheel_clamped_during_transient";
+
 export type InvariantRunResult = {
   seed: number;
   start: StartPosition;
@@ -63,6 +69,7 @@ export type InvariantRunResult = {
   writes: ApplicationWrite[];
   closes: CloseMotionRecord[];
   i3Violations: string[];
+  i7Exclusions: Set<I7ExclusionReason>;
   leaseObservations: number;
   finalOffset: number;
   finalTail: number;
@@ -256,6 +263,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
   const writes: ApplicationWrite[] = [];
   const closes: CloseMotionRecord[] = [];
   const i3Violations: string[] = [];
+  const i7Exclusions = new Set<I7ExclusionReason>();
   let leaseObservations = 0;
   let activeCloses: CloseMotionRecord[] = [];
   let pendingPostSettleClose: CloseMotionRecord | null = null;
@@ -265,18 +273,31 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
   let injectedFramesLeft = 0;
   let injectedRow: RowModel | undefined;
   let injectedDelta = 0;
+  let carriedDuringTransient = false;
+  let activePressedRow: RowModel | undefined;
+  let heldRangeFloor = 0;
 
   const checkI3 = (phase: string) => {
-    if (!motion.extent.hasActiveLease()) return;
-    const floor = motion.extent.maxLeaseFloor();
-    const naturalMax = Math.max(0, naturalHeight() - clientHeight);
-    if (floor <= naturalMax + 1) return;
-    leaseObservations += 1;
+    const held = extentHoldPx(viewport);
     const reachableMax = Math.max(0, viewport.scrollHeight - clientHeight);
-    if (reachableMax < floor - 1) {
+    if (held > 0) {
+      if (heldRangeFloor === 0) {
+        heldRangeFloor = reachableMax;
+      } else if (motion.tail.glidingToTail) {
+        heldRangeFloor = Math.min(heldRangeFloor, reachableMax);
+      }
+    } else if (!motion.input.isDirectInputActive() && !motion.tail.glidingToTail) {
+      heldRangeFloor = 0;
+      return;
+    }
+    if (heldRangeFloor <= 0) return;
+    const naturalMax = Math.max(0, naturalHeight() - clientHeight);
+    if (heldRangeFloor <= naturalMax + 1) return;
+    leaseObservations += 1;
+    if (reachableMax < heldRangeFloor - 1) {
       i3Violations.push(
         `seed=${opts.seed} start=${opts.start} reduced=${opts.reducedMotion} f=${frame} (${phase}): ` +
-          `reachable range ${reachableMax} shrank below live lease floor ${floor} (owners=${motion.extent.activeLeaseOwners().join(",")})`,
+          `reachable range ${reachableMax} shrank below held floor ${heldRangeFloor}`,
       );
     }
   };
@@ -293,6 +314,12 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     if (Math.abs(delta) <= 0.5) return;
     const record: ApplicationWrite = { frame, source, from, to, delta };
     writes.push(record);
+    if (source === "tail_bound" || source === "repin_tail" || source === "jump") {
+      heldRangeFloor = 0;
+    }
+    if (source === "content_shift" && injectedFramesLeft > 0) {
+      carriedDuringTransient = true;
+    }
     for (const c of activeCloses) c.writes.push(record);
     if (pendingPostSettleClose) pendingPostSettleClose.postSettleWrites.push(record);
   });
@@ -300,6 +327,9 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
   const applyNativeClamp = () => {
     const max = Math.max(0, naturalHeight() + extentHoldPx(viewport) - clientHeight);
     if (scrollTopValue > max) {
+      if (injectedFramesLeft > 0 && injectedDelta < 0 && !following && extentHoldPx(viewport) === 0 && !motion.input.isDirectInputActive()) {
+        i7Exclusions.add("unpinned_negative_clamp");
+      }
       scrollTopValue = max;
       lastOffsetBeforeCommit = max;
       viewport.dispatchEvent(new Event("scroll"));
@@ -329,6 +359,13 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       following = false;
       markActiveClosesDisrupted("concurrent_open");
     }
+    if (injectedRow && injectedFramesLeft > 0 && injectedRow.index < row.index) {
+      i7Exclusions.add("press_during_transient_above");
+    }
+    if (carriedDuringTransient && injectedFramesLeft > 0) {
+      i7Exclusions.add("press_ended_before_transient");
+    }
+    activePressedRow = row;
     pointerClick(row.press);
     const targetHeight = direction === "open" ? row.expandedHeight : row.collapsedHeight;
     const change = motion.declareHeightChange(row.shell, direction);
@@ -410,6 +447,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         injectedRow.transientDelta -= injectedDelta;
         injectedRow = undefined;
         injectedDelta = 0;
+        carriedDuringTransient = false;
         layoutChanged = true;
       }
     }
@@ -452,6 +490,9 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     for (const row of rows) {
       const anim = row.animating;
       if (anim && anim.framesLeft <= 0) {
+        if (injectedRow && injectedFramesLeft > 0 && injectedRow.index < row.index) {
+          i7Exclusions.add("press_ended_before_transient");
+        }
         anim.change.end();
         if (anim.closeRecord) {
           anim.closeRecord.endFrame = frame;
@@ -464,6 +505,14 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         }
         row.animating = undefined;
       }
+    }
+    if (
+      injectedRow &&
+      injectedFramesLeft > 0 &&
+      carriedDuringTransient &&
+      !activePressedRow?.animating
+    ) {
+      i7Exclusions.add("press_ended_before_transient");
     }
 
     // Verify I4 quiet-settle window on a finished close when nothing else is active.
@@ -517,8 +566,14 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         markActiveClosesDisrupted("direct_input");
         const delta = Math.round((next() - 0.5) * 140);
         const max = Math.max(0, viewport.scrollHeight - clientHeight);
+        if (injectedFramesLeft > 0 && scrollTopValue + delta > max) {
+          i7Exclusions.add("wheel_clamped_during_transient");
+        }
         if (delta < 0) following = false;
         scrollTopValue = Math.max(0, Math.min(max, scrollTopValue + delta));
+        if (heldRangeFloor > 0 && scrollTopValue < heldRangeFloor) {
+          heldRangeFloor = scrollTopValue;
+        }
         lastOffsetBeforeCommit = scrollTopValue;
         motion.input.noteNativeInput("wheel");
         viewport.dispatchEvent(new Event("scroll"));
@@ -554,6 +609,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       // Periodically let direct input settle between bursts so closes run both under input and quiet.
       if (rows.every((r) => !r.animating && r.transientFramesLeft === 0) && next() < 0.45) {
         vi.advanceTimersByTime(650);
+        heldRangeFloor = 0;
         for (let settle = 0; settle < 40 && (extentHoldPx(viewport) > 0 || motion.tail.glidingToTail); settle += 1) {
           frame += 1;
           frames.flush(4, performance.now());
@@ -571,6 +627,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       await Promise.resolve();
     }
     vi.advanceTimersByTime(700);
+    heldRangeFloor = 0;
     for (let settle = 0; settle < 200; settle += 1) {
       frame += 1;
       vi.advanceTimersByTime(16);
@@ -588,6 +645,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       writes,
       closes,
       i3Violations,
+      i7Exclusions,
       leaseObservations,
       finalOffset: viewport.scrollTop,
       finalTail: motion.extent.tailOffsetY(),
@@ -601,6 +659,15 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
+}
+
+/**
+ * I2 applies to a single disclosure motion: direct input, reversal, growth transients,
+ * viewport resizes, or a concurrent open moving the press anchor the opposite way all
+ * introduce a second offset driver.
+ */
+function skipsI2(close: CloseMotionRecord): boolean {
+  return close.disruptions.size > 0;
 }
 
 function skipsI4(close: CloseMotionRecord): boolean {
@@ -624,7 +691,7 @@ export function summarizeCloseCoverage(results: readonly InvariantRunResult[]): 
   for (const result of results) {
     for (const close of result.closes) {
       generated += 1;
-      if (close.disruptions.size === 0) {
+      if (!skipsI2(close)) {
         i2Checked += 1;
       } else {
         i2Skipped += 1;
@@ -647,7 +714,7 @@ export function summarizeCloseCoverage(results: readonly InvariantRunResult[]): 
 export function findI2ViolationsForCloses(result: InvariantRunResult): string[] {
   const violations: string[] = [];
   for (const close of result.closes) {
-    if (close.disruptions.size > 0) continue;
+    if (skipsI2(close)) continue;
     let firstSign = 0;
     for (const write of close.writes) {
       if (Math.abs(write.delta) <= 1) continue;
