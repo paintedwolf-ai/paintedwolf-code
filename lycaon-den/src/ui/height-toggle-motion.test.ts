@@ -16,6 +16,10 @@ import {
   followBodyHeight,
   type HeightMotionTiming,
 } from "./height-toggle-motion.ts";
+import {
+  createScrollportFixture,
+  unbindTrackedScrollportMotion,
+} from "../platform/scrolling/scrollport-motion-test-harness.ts";
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
@@ -453,5 +457,129 @@ describe("followed body height", () => {
     expect(animations[0]!.cancel).toHaveBeenCalledOnce();
     expect(shell.style.overflow).toBe("");
     expect(shell.style.minHeight).toBe("");
+  });
+
+  it("batches all click-time layout reads before style mutations for open and close toggles", async () => {
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 1600,
+      initialScrollTop: 400,
+    });
+    document.body.append(fixture.host);
+
+    const shell = document.createElement("div");
+    const header = document.createElement("button");
+    const body = document.createElement("div");
+    shell.append(header, body);
+    fixture.viewport.querySelector("section")!.append(shell);
+
+    const ops: Array<"read" | "write"> = [];
+    const recordRead = <T,>(value: T): T => {
+      ops.push("read");
+      return value;
+    };
+
+    shell.getBoundingClientRect = () => recordRead(new DOMRect(0, 120, 400, 180));
+    header.getBoundingClientRect = () => recordRead(new DOMRect(0, 120, 400, 36));
+    fixture.viewport.getBoundingClientRect = () => recordRead(new DOMRect(0, 0, 600, 600));
+    Object.defineProperty(shell, "scrollHeight", {
+      configurable: true,
+      get: () => recordRead(180),
+    });
+
+    const originalGetComputedStyle = window.getComputedStyle.bind(window);
+    const computedSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      if (el === shell) ops.push("read");
+      return originalGetComputedStyle(el, pseudo);
+    });
+
+    const styleDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "style")!;
+    const rawStyle = shell.style;
+    const trackedStyle = new Proxy(rawStyle, {
+      set(target, prop, value) {
+        ops.push("write");
+        return Reflect.set(target, prop, value);
+      },
+      get(target, prop) {
+        const value = Reflect.get(target, prop);
+        if (prop === "removeProperty" && typeof value === "function") {
+          return (...args: unknown[]) => {
+            ops.push("write");
+            return value.apply(target, args);
+          };
+        }
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    Object.defineProperty(shell, "style", {
+      configurable: true,
+      get: () => trackedStyle,
+    });
+
+    const motion = animationDouble(shell);
+    const originalAnimate = shell.animate;
+    shell.animate = ((...args: Parameters<HTMLElement["animate"]>) => {
+      ops.push("write");
+      return originalAnimate.apply(shell, args);
+    }) as HTMLElement["animate"];
+
+    const countInterleavedReadAfterWrite = (sequence: readonly ("read" | "write")[]) => {
+      let seenWrite = false;
+      let forcedLayouts = 0;
+      for (const op of sequence) {
+        if (op === "write") seenWrite = true;
+        else if (seenWrite) forcedLayouts += 1;
+      }
+      return forcedLayouts;
+    };
+
+    try {
+      // Close click: all reads (shell height, radius, header height, press-anchor rects)
+      // happen before any style/animation write.
+      ops.length = 0;
+      header.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      animateHeightToggle(shell, {
+        direction: "close",
+        showBody: () => {},
+        hideBody: () => {},
+        closeBody: () => {},
+        resetBodyVisibility: () => {},
+        collapsedHeight: () => header.getBoundingClientRect().height,
+        bodyStillOpen: () => false,
+      });
+      expect(ops.includes("read")).toBe(true);
+      expect(ops.includes("write")).toBe(true);
+      expect(countInterleavedReadAfterWrite(ops)).toBe(0);
+
+      motion.finish();
+      await nextFrame();
+
+      // Open click with deferred body measurement: click turn has 0 read-after-write,
+      // and the measurement microtask has 1 measure followed by 1 animate write.
+      ops.length = 0;
+      header.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      animateHeightToggle(shell, {
+        direction: "open",
+        deferOpeningMeasurement: true,
+        showBody: () => { ops.push("write"); },
+        hideBody: () => {},
+        closeBody: () => {},
+        resetBodyVisibility: () => {},
+        collapsedHeight: () => header.getBoundingClientRect().height,
+        bodyStillOpen: () => true,
+      });
+      expect(countInterleavedReadAfterWrite(ops)).toBe(0);
+
+      ops.length = 0;
+      await Promise.resolve();
+      expect(ops).toEqual(["read", "write"]);
+      motion.finish();
+      await nextFrame();
+    } finally {
+      Object.defineProperty(shell, "style", styleDescriptor);
+      computedSpy.mockRestore();
+      unbindTrackedScrollportMotion();
+      fixture.host.remove();
+    }
   });
 });
