@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, vi } from "vitest";
 import { configure } from "@solidjs/testing-library";
 import { isAllowlistedConsoleNoise } from "./src/test/console-trap.ts";
 import { seedStockFrame } from "./src/contributions/stock-frame-test.ts";
@@ -172,4 +172,12 @@ afterEach(() => {
   throw new Error(
     `Test produced ${allTrapped.length} unexpected console event(s).\n\n${detail}`,
   );
+});
+
+afterAll(async () => {
+  // Cancel any pending debounced app-state flush before jsdom tears down localStorage.
+  const mod = await vi.importActual<typeof import("./src/store/app-state-snapshot.ts")>(
+    "./src/store/app-state-snapshot.ts",
+  );
+  mod.resetAppStateSnapshotForTests();
 });

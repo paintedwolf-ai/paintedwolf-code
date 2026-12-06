@@ -72,6 +72,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetAppStateSnapshotForTests();
   resetDispatcherForTests();
 });
 
