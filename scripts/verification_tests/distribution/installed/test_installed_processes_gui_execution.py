@@ -271,7 +271,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
                     return False
 
                 def click(self, label: str):
-                    if click_ok and label == "Stop":
+                    if click_ok and label == "Stop response":
                         return
                     raise CaseUnavailable("absent")
 
@@ -297,9 +297,10 @@ class ProcessesGuiDriverTests(unittest.TestCase):
 
         (status, obs, _), seen_calls, cleaned = run_cancel(click_ok=True, survivor=False)
         self.assertEqual(status, "passed")
-        self.assertEqual(obs["cancel_button_clicked"], "Stop")
-        self.assertTrue(seen_calls[0]["arguments"]["background"])
-        self.assertEqual(seen_calls[0]["arguments"]["wait_ms"], 1)
+        self.assertEqual(obs["cancel_button_clicked"], "Stop response")
+        self.assertEqual(set(seen_calls[0]["arguments"]), {"command"})
+        self.assertNotIn("background", seen_calls[0]["arguments"])
+        self.assertNotIn("wait_ms", seen_calls[0]["arguments"])
         self.assertEqual(len(cleaned), 1)
 
         with self.assertRaises(CaseFailed):
