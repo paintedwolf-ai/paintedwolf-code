@@ -3,8 +3,8 @@ import { denScrollDebugLog, isStreamScrollTraceVerbose } from "../../chat/stream
 import {
   SCROLL_EPSILON_PX,
   DEN_SCROLLPORT_INPUT_EVENT,
-  type ScrollportCommitSource,
 } from "./scrollport-motion-types.ts";
+import { scrollportHostLabel } from "./scrollport-trace.ts";
 
 type InputPorts = {
   invalidateGeometry(): void;
@@ -14,11 +14,6 @@ type InputPorts = {
   resizeRetainedExtent(caller?: string): void;
   scheduleRetainedExtentReclaim(): void;
   resetApplicationClaim(): void;
-  commit(
-    offset: number,
-    source: ScrollportCommitSource,
-    opts?: { measuredMaxOffset?: number },
-  ): void;
 };
 const DIRECT_INPUT_SETTLE_MS = 600;
 const NATIVE_INPUT_QUIET_MS = 150;
@@ -81,9 +76,28 @@ export class ScrollportInput {
     const nativeMax = this.ports.nativeMaxOffsetY();
     const away = offset >= 1 ? offset - 1 : offset + 1;
     if (away > nativeMax) return;
-    const opts = { measuredMaxOffset: nativeMax };
-    this.ports.commit(away, source, opts);
-    this.ports.commit(offset, source, opts);
+    if (isStreamScrollTraceVerbose()) {
+      const host = scrollportHostLabel(this.host);
+      denScrollDebugLog("scroll", "commit", {
+        host,
+        source,
+        from: Math.round(offset),
+        to: Math.round(away),
+        maxTop: nativeMax,
+      });
+    }
+    this.viewport.scrollTop = away;
+    if (isStreamScrollTraceVerbose()) {
+      const host = scrollportHostLabel(this.host);
+      denScrollDebugLog("scroll", "commit", {
+        host,
+        source,
+        from: Math.round(away),
+        to: Math.round(offset),
+        maxTop: nativeMax,
+      });
+    }
+    this.viewport.scrollTop = offset;
   }
 
   private armPointerReseat(): void {
