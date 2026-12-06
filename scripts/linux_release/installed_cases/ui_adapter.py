@@ -421,11 +421,27 @@ class GuiToolTurn:
         self.workspace = project
         self.provider_label = None
         self.session_id = None
+        self._provider_obs_start = 0
         self.observations: dict = {'via': 'atspi_ui_adapter'}
+
+    def _provider_observations_snapshot(self) -> list | None:
+        obs = getattr(self.provider, 'observations', None)
+        if not isinstance(obs, list):
+            return None
+        lock = getattr(self.provider, 'lock', None)
+        if lock is not None:
+            with lock:
+                return list(obs)
+        return list(obs)
+
+    def _record_provider_obs_start(self) -> None:
+        snap = self._provider_observations_snapshot()
+        self._provider_obs_start = len(snap) if snap is not None else 0
 
     def __enter__(self):
         self.provider.gui_purpose = True
         self.provider.supports_vision = self.vision
+        self._record_provider_obs_start()
         label, witness, nav = add_litellm_provider_via_ui(self.app, self.provider)
         self.provider_label = label
         sel = select_discovered_model_via_ui(self.app, label, MODEL, witness['provider_id'])
@@ -447,6 +463,7 @@ class GuiToolTurn:
         raise CaseUnavailable('installed GUI did not establish an observable session for the opened fixture')
 
     def submit(self):
+        self._record_provider_obs_start()
         names = [call.get('name') for call in self.provider.calls]
         task = 'Run the installed qualification fixture using these tools: ' + ', '.join(names) + '.'
         with DesktopUI(self.app) as ui:
@@ -465,14 +482,10 @@ class GuiToolTurn:
             ui.click('Send message')
 
     def _provider_completed(self) -> bool:
-        obs = getattr(self.provider, 'observations', None)
-        if not isinstance(obs, list):
-            return True
-        lock = getattr(self.provider, 'lock', None)
-        if lock is not None:
-            with lock:
-                return any(isinstance(row, dict) and row.get('completed') for row in obs)
-        return any(isinstance(row, dict) and row.get('completed') for row in obs)
+        obs = self._provider_observations_snapshot()
+        if obs is None:
+            return False
+        return any(isinstance(row, dict) and row.get('completed') is True for row in obs[self._provider_obs_start:])
 
     def wait(self, timeout: float = 90.0) -> list[dict]:
         names = [call['name'] for call in self.provider.calls]

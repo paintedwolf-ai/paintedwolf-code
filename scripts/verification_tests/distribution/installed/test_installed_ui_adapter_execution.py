@@ -392,6 +392,45 @@ class InstalledUiAdapterTests(unittest.TestCase):
             with self.assertRaises(CaseUnavailable):
                 turn_err.wait()
 
+        # Vision completion wait fails closed on missing/empty/prior/error observations,
+        # honors provider.lock, and non-vision turns clear supports_vision.
+        import threading
+        vision_provider = MagicMock()
+        vision_provider.calls = [{'name': 'view_image', 'arguments': {'path': 'fixture.svg'}}]
+        vision_provider.lock = threading.Lock()
+        vision_provider.observations = [{'completed': True}]  # prior-turn completion
+        vision_turn = ui_adapter.GuiToolTurn(app, vision_provider, Path('/tmp/proj'), vision=True)
+        vision_turn.session_id = 'sess-1'
+        vision_turn._record_provider_obs_start()
+        self.assertFalse(vision_turn._provider_completed())
+        vision_provider.observations.append({'completed': False})
+        self.assertFalse(vision_turn._provider_completed())
+        vision_provider.observations.append({'completed': 'error'})
+        self.assertFalse(vision_turn._provider_completed())
+        with patch.object(ui_adapter, 'invocations', return_value=[{'tool': 'view_image', 'outcome': 'completed'}]), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 1.0, 91.0]), \
+                patch.object(ui_adapter.time, 'sleep'):
+            with self.assertRaises(CaseUnavailable):
+                vision_turn.wait()
+        vision_provider.observations.append({'completed': True})
+        self.assertTrue(vision_turn._provider_completed())
+        vision_provider.observations = None
+        self.assertFalse(vision_turn._provider_completed())
+
+        non_vision_provider = MagicMock()
+        non_vision_provider.calls = [{'name': 'command', 'arguments': {}}]
+        non_vision_provider.supports_vision = True
+        with patch.object(ui_adapter, 'add_litellm_provider_via_ui', return_value=('L', {'provider_id': 'p1'}, [])), \
+                patch.object(ui_adapter, 'select_discovered_model_via_ui',
+                             return_value={'default_selection_observed': True, 'via': 'atspi_ui'}), \
+                patch.object(ui_adapter, 'run', return_value={'exit_code': 0, 'timed_out': False, 'output_limit': False}), \
+                patch.object(ui_adapter, 'project_for_owned_root', return_value={'project_id': 'proj-1'}), \
+                patch.object(ui_adapter, 'sessions_for_project', return_value=[{'id': 'sess-1'}]), \
+                patch.object(ui_adapter, 'remove_provider_via_ui', return_value=True):
+            with ui_adapter.GuiToolTurn(app, non_vision_provider, Path('/tmp/proj'), vision=False):
+                self.assertIs(non_vision_provider.gui_purpose, True)
+                self.assertIs(non_vision_provider.supports_vision, False)
+
     def test_profile_observer_accepts_sealed_generation_engine_image_and_refuses_tampered(self):
         import hashlib
         with tempfile.TemporaryDirectory() as tmp:

@@ -213,6 +213,7 @@ class VisualProviderTests(unittest.TestCase):
 
     def test_malformed_requests_parts_and_images_are_refused(self):
         fixture = self.fixture()
+        self.assertIs(fixture.supports_vision, True)
         for bad in ['not a request', {'messages': 'x'}, request(5), request([1]), request([{'type': 'text', 'text': 7}]),
                     request([image(b'GIF89a')]), request([image(PNG + b'x' * (2 << 20))])]:
             with self.subTest(bad=str(bad)[:40]), self.assertRaises(ValueError):

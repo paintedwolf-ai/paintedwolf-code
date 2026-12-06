@@ -90,3 +90,20 @@ class InstalledProviderTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as flooded:
                 opener.open(request, timeout=5)
             self.assertEqual(flooded.exception.code, 429)
+
+    def test_gui_factory_advertises_vision_only_when_explicitly_enabled(self):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with ProviderFixture.gui([{'name': 'command', 'arguments': {}}]) as text_only:
+            self.assertIs(text_only.gui_purpose, True)
+            self.assertIs(text_only.supports_vision, False)
+            req = urllib.request.Request(text_only.base_url + '/model/info',
+                headers={'Authorization': 'Bearer ' + GUI_API_KEY})
+            with opener.open(req, timeout=5) as response:
+                self.assertIs(json.load(response)['data'][0]['model_info']['supports_vision'], False)
+        with ProviderFixture.gui([{'name': 'view_image', 'arguments': {}}], vision=True) as visual:
+            self.assertIs(visual.gui_purpose, True)
+            self.assertIs(visual.supports_vision, True)
+            req = urllib.request.Request(visual.base_url + '/model/info',
+                headers={'Authorization': 'Bearer ' + GUI_API_KEY})
+            with opener.open(req, timeout=5) as response:
+                self.assertIs(json.load(response)['data'][0]['model_info']['supports_vision'], True)
