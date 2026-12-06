@@ -670,6 +670,161 @@ class InstalledImageClipboardTests(unittest.TestCase):
         mock_paste.assert_not_called()
         mock_img_paste.assert_not_called()
 
+    def test_unlabelled_or_generic_editable_field_fails_closed_without_paste_and_positive_composer_passes(self):
+        class _EditableNode(_FakeNode):
+            def __init__(self, name: str):
+                super().__init__(name, role=79)
+
+            def getState(self):
+                return types.SimpleNamespace(contains=lambda state: state in (100, 200))
+
+            def queryComponent(self):
+                return types.SimpleNamespace(
+                    grabFocus=lambda: True,
+                    getExtents=lambda _ct: types.SimpleNamespace(x=10, y=20, width=200, height=40),
+                )
+
+            def queryText(self):
+                return _FakeText(self._text_value) if hasattr(self, "_text_value") else _FakeText("")
+
+        class _FakeOwnedApp:
+            def __init__(self):
+                self.process = types.SimpleNamespace(pid=4242, poll=lambda: None)
+                self.observations = {"capture_complete": True, "output_limit": False, "session": {}}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def request(self, _method, _path):
+                return {"status": 200}
+
+            def stop(self):
+                return None
+
+            def streams(self):
+                return {}
+
+        class _OwnedUI(_FakeDesktopUI):
+            def __init__(self, app, nodes):
+                super().__init__(lambda: nodes)
+                self.app = app
+                self.api = types.SimpleNamespace(
+                    STATE_EDITABLE=100,
+                    STATE_FOCUSED=200,
+                    ROLE_ENTRY=79,
+                    ROLE_TEXT=60,
+                    ROLE_DOCUMENT_TEXT=82,
+                    ROLE_PARAGRAPH=71,
+                    ROLE_PUSH_BUTTON=43,
+                    ROLE_PAGE_TAB=37,
+                    ROLE_LIST_ITEM=33,
+                    DESKTOP_COORDS=0,
+                )
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        binding = {
+            "source_commit": "0" * 40,
+            "artifact": {"kind": "deb", "arch": "x86_64", "version": "1.1.0"},
+            "package_kind": "deb",
+            "arch": "x86_64",
+            "version": "1.1.0",
+            "desktop_bin": "/usr/bin/paintedwolf-code",
+            "pw_bin": "/usr/bin/pw",
+        }
+
+        # Negative controls: unlabelled ("") and generic ("Untitled input") editable fields fail closed.
+        for bad_name in ("", "Untitled input"):
+            ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0])
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+                mock.patch.object(desktop_clipboard, "InstalledApp", return_value=_FakeOwnedApp()),
+                mock.patch.object(desktop_clipboard, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
+                mock.patch.object(
+                    desktop_clipboard,
+                    "session_environment",
+                    return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+                ),
+                mock.patch.object(
+                    desktop_clipboard,
+                    "DesktopUI",
+                    side_effect=lambda app, n=bad_name: _OwnedUI(app, [_EditableNode(n)]),
+                ),
+                mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+                mock.patch.object(desktop_clipboard, "_send_paste_keystroke") as mock_paste,
+                mock.patch.object(desktop_clipboard, "verify_image_clipboard_paste") as mock_img_paste,
+                mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
+                mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+            ):
+                root = Path(tmp)
+                result = desktop_clipboard.execute_text_and_image_clipboard(binding, root)
+                doc = json.loads((root / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text())
+
+            obs = doc["observations"]
+            self.assertEqual(result["status"], "unverified", f"expected unverified for {bad_name!r}")
+            self.assertEqual(obs["reason"], "installed-app-composer-control-not-found")
+            self.assertEqual(
+                obs["sub_assertions"],
+                {"text_clipboard_paste": "not_run", "image_clipboard_paste": "unverified"},
+            )
+            mock_paste.assert_not_called()
+            mock_img_paste.assert_not_called()
+
+        # Positive control: owned window with supported conversation composer passes cleanly.
+        composer = _EditableNode("Describe your idea")
+        staged = {"text": ""}
+
+        def _fake_set(text, _env, _xclip):
+            staged["text"] = text
+
+        def _fake_paste(*_args, **_kwargs):
+            composer._text_value = staged["text"]
+            return "0x123"
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(desktop_clipboard, "InstalledApp", return_value=_FakeOwnedApp()),
+            mock.patch.object(desktop_clipboard, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
+            mock.patch.object(
+                desktop_clipboard,
+                "session_environment",
+                return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+            ),
+            mock.patch.object(
+                desktop_clipboard,
+                "DesktopUI",
+                side_effect=lambda app: _OwnedUI(app, [_EditableNode("Untitled input"), composer]),
+            ),
+            mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=_fake_set),
+            mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=_fake_paste),
+            mock.patch.object(
+                desktop_clipboard,
+                "verify_image_clipboard_paste",
+                return_value={"image_chip_observed": True, "chip_removed_after_click": True},
+            ),
+            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+        ):
+            root = Path(tmp)
+            result = desktop_clipboard.execute_text_and_image_clipboard(binding, root)
+            doc = json.loads((root / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text())
+
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(doc["observations"]["composer"]["name"], "Describe your idea")
+        self.assertEqual(
+            doc["observations"]["sub_assertions"],
+            {"text_clipboard_paste": "passed", "image_clipboard_paste": "passed"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

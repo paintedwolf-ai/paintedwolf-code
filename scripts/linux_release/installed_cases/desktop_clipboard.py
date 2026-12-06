@@ -607,7 +607,8 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0, *, allow_sett
                     name = (node.name or "").strip().lower()
                     if any(marker in name for marker in _PREFERRED_COMPOSER_MARKERS):
                         return identity, node
-                return candidates[0]
+                if allow_settings_nav:
+                    return candidates[0]
             nav_target = None
             if allow_settings_nav:
                 for lbl in ("Add AI provider", "AI providers"):
