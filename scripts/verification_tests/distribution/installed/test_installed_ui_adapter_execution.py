@@ -324,8 +324,10 @@ class InstalledUiAdapterTests(unittest.TestCase):
         ui_chat.__enter__.return_value = ui_chat
         ui_chat.api.ROLE_ENTRY = 'entry'
         ui_chat.fill.side_effect = [CaseUnavailable('not Message'), None]
-        with patch.object(ui_adapter, 'add_keyless_provider_via_ui',
+        with patch.object(ui_adapter, 'add_litellm_provider_via_ui',
                           return_value=('Installed UI 1', {'provider_id': 'p1'}, ['Skip'])), \
+                patch.object(ui_adapter, 'select_discovered_model_via_ui',
+                             return_value={'default_selection_observed': True, 'via': 'atspi_ui'}), \
                 patch.object(ui_adapter, 'run', return_value={'exit_code': 0, 'timed_out': False, 'output_limit': False}), \
                 patch.object(ui_adapter, 'project_for_owned_root', side_effect=[None, {'project_id': 'proj-1'}]), \
                 patch.object(ui_adapter, 'sessions_for_project', return_value=[{'id': 'sess-1'}]), \
@@ -335,18 +337,22 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(ui_adapter.time, 'sleep'):
             with ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj'), vision=True) as turn:
                 turn.submit()
-                found = turn.wait(timeout=5.0)
+                found = turn.wait()
             self.assertEqual(found[0]['outcome'], 'completed')
             self.assertEqual(turn.observations['session_id'], 'sess-1')
             rm_mock.assert_called_once_with(app, 'Installed UI 1')
 
         # GuiToolTurn failure paths: pw open refused, session timeout, composer unavailable, wait timeout
-        with patch.object(ui_adapter, 'add_keyless_provider_via_ui', return_value=('L', {}, [])), \
+        with patch.object(ui_adapter, 'add_litellm_provider_via_ui', return_value=('L', {'provider_id': 'p1'}, [])), \
+                patch.object(ui_adapter, 'select_discovered_model_via_ui',
+                             return_value={'default_selection_observed': True, 'via': 'atspi_ui'}), \
                 patch.object(ui_adapter, 'run', return_value={'exit_code': 1, 'timed_out': False, 'output_limit': False}):
             with self.assertRaises(CaseFailed):
                 ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj')).__enter__()
 
-        with patch.object(ui_adapter, 'add_keyless_provider_via_ui', return_value=('L', {}, [])), \
+        with patch.object(ui_adapter, 'add_litellm_provider_via_ui', return_value=('L', {'provider_id': 'p1'}, [])), \
+                patch.object(ui_adapter, 'select_discovered_model_via_ui',
+                             return_value={'default_selection_observed': True, 'via': 'atspi_ui'}), \
                 patch.object(ui_adapter, 'run', return_value={'exit_code': 0, 'timed_out': False, 'output_limit': False}), \
                 patch.object(ui_adapter, 'project_for_owned_root', return_value=None), \
                 patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 31.0]):
@@ -365,7 +371,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
         with patch.object(ui_adapter, 'invocations', return_value=[]), \
                 patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 91.0]):
             with self.assertRaises(CaseUnavailable):
-                turn_err.wait(timeout=1.0)
+                turn_err.wait()
 
     def test_profile_observer_accepts_sealed_generation_engine_image_and_refuses_tampered(self):
         import hashlib
@@ -1438,3 +1444,106 @@ class InstalledUiAdapterTests(unittest.TestCase):
         set_contents.assert_not_called()
         self.assertEqual(fail_ctx.exception.observations['desktop_mutation']['phase'], 'keyboard-input')
         self.assertEqual(fail_ctx.exception.observations['desktop_mutation']['fallback_error'], 'xdotool-unavailable')
+
+    def test_provider_fixture_matches_normalized_assistant_tool_call_ids_and_rejects_mismatches(self):
+        from scripts.linux_release.installed_cases.provider import MODEL, ProviderFixture
+
+        fixture = ProviderFixture([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}])
+        tools = [{'type': 'function', 'function': {'name': 'command'}}]
+
+        # Positive control: host normalizes 'qualification-0' -> 'call_b42f6b1b' in the assistant turn
+        # and returns a matching role='tool' result for 'call_b42f6b1b'.
+        resp_ok = fixture.completion({
+            'model': MODEL,
+            'tools': tools,
+            'messages': [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'assistant', 'tool_calls': [{'id': 'call_b42f6b1b', 'type': 'function', 'function': {'name': 'command', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'call_b42f6b1b', 'content': 'ok'},
+            ],
+        })
+        self.assertEqual(resp_ok['choices'][0]['finish_reason'], 'stop')
+        self.assertTrue(fixture.observations[-1]['completed'])
+        self.assertEqual(fixture.observations[-1]['matched_tool_call_ids'], ['call_b42f6b1b'])
+        self.assertEqual(fixture.observations[-1]['matched_tool_names'], ['command'])
+
+        # Negative control 1: tool result has an unmatched tool_call_id -> must NOT complete.
+        resp_bad_id = fixture.completion({
+            'model': MODEL,
+            'tools': tools,
+            'messages': [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'assistant', 'tool_calls': [{'id': 'call_b42f6b1b', 'type': 'function', 'function': {'name': 'command', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'call_wrong', 'content': 'ok'},
+            ],
+        })
+        self.assertEqual(resp_bad_id['choices'][0]['finish_reason'], 'tool_calls')
+        self.assertFalse(fixture.observations[-1]['completed'])
+        self.assertEqual(fixture.observations[-1]['matched_tool_call_ids'], [])
+
+        # Negative control 2: assistant called a different tool name -> must NOT complete.
+        resp_bad_tool = fixture.completion({
+            'model': MODEL,
+            'tools': tools,
+            'messages': [
+                {'role': 'user', 'content': 'run'},
+                {'role': 'assistant', 'tool_calls': [{'id': 'call_9999', 'type': 'function', 'function': {'name': 'python', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'call_9999', 'content': 'ok'},
+            ],
+        })
+        self.assertEqual(resp_bad_tool['choices'][0]['finish_reason'], 'tool_calls')
+        self.assertFalse(fixture.observations[-1]['completed'])
+        self.assertEqual(fixture.observations[-1]['matched_tool_call_ids'], [])
+
+    def test_entry_has_focus_survives_webkitgtk_accessible_name_mutation_after_backspace(self):
+        from scripts.linux_release.installed_cases import desktop_ui
+
+        class _BoxNode:
+            def __init__(self, role, name, children=None, states=None):
+                self._role = role
+                self.name = name
+                self._children = list(children or [])
+                self._states = set(states or {2, 3, 4, 5})
+            def getRole(self):
+                return self._role
+            def getState(self):
+                return SimpleNamespace(contains=lambda s: s in self._states)
+            @property
+            def childCount(self):
+                return len(self._children)
+            def __len__(self):
+                return len(self._children)
+            def __getitem__(self, idx):
+                return self._children[idx]
+
+        entry = _BoxNode(79, 'Endpoint URL http://localhost:4000/v1', states={3, 4, 5, 6, 9})
+        dlg = _BoxNode(16, 'Add an AI provider', children=[entry])
+        win = _BoxNode(0, 'Main', children=[dlg])
+        identity = {'pid': 1234, 'parent_pid': 1, 'start_time_ticks': 42}
+        ui = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
+        ui.app = SimpleNamespace(process=SimpleNamespace(poll=lambda: None))
+        ui.api = SimpleNamespace(
+            ROLE_ENTRY=79, ROLE_DIALOG=16, ROLE_ALERT=2, ROLE_FRAME=0,
+            STATE_VISIBLE=3, STATE_SHOWING=4, STATE_SENSITIVE=5, STATE_ENABLED=6, STATE_FOCUSED=9,
+            STATE_DEFUNCT=99,
+        )
+        # Simulate WebKitGTK changing accessible name after BackSpace clears pre-filled value.
+        entry.name = 'Endpoint URL https://\u2026'
+        with patch.object(ui, 'windows', return_value=[(identity, win)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                patch.object(desktop_ui, 'owned_process', return_value=True):
+            self.assertTrue(
+                ui._entry_has_focus(
+                    79, 'Endpoint URL http://localhost:4000/v1', identity,
+                    require_showing=False, dialog_name='Add an AI provider',
+                    deadline=desktop_ui.time.monotonic() + 2.0, node=entry,
+                )
+            )
+            entry._states.discard(9)
+            self.assertFalse(
+                ui._entry_has_focus(
+                    79, 'Endpoint URL http://localhost:4000/v1', identity,
+                    require_showing=False, dialog_name='Add an AI provider',
+                    deadline=desktop_ui.time.monotonic() + 2.0, node=entry,
+                )
+            )

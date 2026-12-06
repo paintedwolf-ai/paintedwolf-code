@@ -55,10 +55,38 @@ class ProviderFixture:
                      and isinstance(row.get('function'), dict)
                      and isinstance(row['function'].get('name'), str)}
         last_user = max((i for i, row in enumerate(messages) if row['role'] == 'user'), default=-1)
-        results = {row.get('tool_call_id') for row in messages[last_user + 1:]
+        turn_messages = messages[last_user + 1:]
+        results = {row.get('tool_call_id') for row in turn_messages
                    if row['role'] == 'tool' and isinstance(row.get('tool_call_id'), str)}
-        expected = {f'qualification-{i}' for i in range(len(self.calls))}
-        finished = expected.issubset(results)
+        expected_ids = {f'qualification-{i}' for i in range(len(self.calls))}
+        expected_names = [call['name'] for call in self.calls]
+        matched_ids: list[str] = []
+        if expected_ids.issubset(results):
+            matched_ids = sorted(expected_ids)
+        else:
+            # Match against actual host-normalized tool_call_ids emitted in the preceding
+            # assistant turn whose tool names match self.calls in exact order.
+            for row in turn_messages:
+                if row['role'] != 'assistant':
+                    continue
+                emitted = row.get('tool_calls')
+                if not isinstance(emitted, list) or len(emitted) != len(self.calls):
+                    continue
+                emitted_pairs = [
+                    (tc.get('id'), (tc.get('function') or {}).get('name'))
+                    for tc in emitted
+                    if isinstance(tc, dict)
+                ]
+                if (
+                    len(emitted_pairs) == len(self.calls)
+                    and [name for _, name in emitted_pairs] == expected_names
+                    and all(isinstance(tc_id, str) and bool(tc_id) for tc_id, _ in emitted_pairs)
+                ):
+                    candidate_ids = {tc_id for tc_id, _ in emitted_pairs}
+                    if len(candidate_ids) == len(self.calls) and candidate_ids.issubset(results):
+                        matched_ids = sorted(candidate_ids)
+                        break
+        finished = bool(matched_ids)
         message = {'role': 'assistant', 'content': 'Fixture complete.' if finished else None}
         if not finished:
             if not all(call['name'] in available for call in self.calls):
@@ -71,7 +99,9 @@ class ProviderFixture:
             if len(self.observations) >= 64:
                 raise ValueError('fixture request bound exceeded')
             self.observations.append({'model': MODEL, 'roles': [row['role'] for row in messages],
-                                      'tools': sorted(available), 'completed': finished})
+                                      'tools': sorted(available), 'completed': finished,
+                                      'matched_tool_call_ids': matched_ids,
+                                      'matched_tool_names': expected_names if finished else []})
         return {'id': 'qualification-completion', 'object': 'chat.completion', 'created': 1,
                 'model': MODEL, 'choices': [{'index': 0, 'message': message,
                 'finish_reason': 'stop' if finished else 'tool_calls'}],
