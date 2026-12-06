@@ -1,3 +1,4 @@
+import { Show } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import type { SourceBrowseTarget } from "../../api/http-capabilities/source.ts";
@@ -74,7 +75,9 @@ describe("watch coverage notification via workspace resync", () => {
       const notice = () => workspace.observationNoticeFor(buf);
       return (
         <div>
-          {notice() ? <span role="status" data-testid="files-editor-status-note">{notice()}</span> : null}
+          <Show when={notice()}>
+            {(text) => <span role="status" data-testid="files-editor-status-note">{text()}</span>}
+          </Show>
         </div>
       );
     });
