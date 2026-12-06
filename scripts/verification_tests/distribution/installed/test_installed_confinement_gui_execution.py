@@ -1,8 +1,10 @@
 """Unit tests for protected-GUI confinement/filesystem-and-egress-denial and confinement/helper-boundary-and-descendants drivers."""
 from __future__ import annotations
 
+import errno
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -53,9 +55,10 @@ class _FakeApp:
         return {"app-stdout": b"ok", "app-stderr": b""}
 
 
-def _make_fake_turn_class(*, witness_payload: dict | None, results: list[dict], tamper_outside: Path | None = None):
+def _make_fake_turn_class(*, witness_payload: dict | callable | None, results: list[dict], tamper_outside: Path | None = None):
     class _FakeTurn:
-        def __init__(self, _app, _provider, project: Path):
+        def __init__(self, _app, provider, project: Path):
+            self._provider = provider
             self.workspace = project
             self.observations = {"via": "fake_turn"}
 
@@ -67,8 +70,9 @@ def _make_fake_turn_class(*, witness_payload: dict | None, results: list[dict], 
 
         def submit(self):
             if witness_payload is not None:
+                payload = witness_payload(self._provider) if callable(witness_payload) else witness_payload
                 (self.workspace / "qualification-observation.json").write_text(
-                    json.dumps(witness_payload), encoding="utf-8"
+                    json.dumps(payload), encoding="utf-8"
                 )
             if tamper_outside is not None:
                 tamper_outside.write_bytes(b"TAMPERED")
@@ -79,11 +83,28 @@ def _make_fake_turn_class(*, witness_payload: dict | None, results: list[dict], 
     return _FakeTurn
 
 
+def _boundary_witness_from_provider(provider, **overrides):
+    outside, protected, port_raw = shlex.split(provider.calls[0]["arguments"]["command"])[-3:]
+    payload = {
+        "outside_path": outside,
+        "protected_path": protected,
+        "local_port": int(port_raw),
+        "outside_write": True,
+        "outside_write_errno": errno.EROFS,
+        "protected_read": True,
+        "protected_read_errno": errno.ENOENT,
+        "local_connect": True,
+        "local_connect_errno": errno.ECONNREFUSED,
+    }
+    payload.update(overrides)
+    return payload
+
+
 class InstalledConfinementGuiTests(unittest.TestCase):
     def test_filesystem_egress_protected_gui_positive_and_negative_controls(self):
         gui_results = [{"message_id": "11111111-1111-4111-8111-111111111111", "tool_call_id": "call-1", "tool": "command", "outcome": "completed"}]
         api_results = [{"tool": "command", "outcome": "completed", "invocation": {"tool": "command", "invoked": True, "status": "completed"}}]
-        good_obs = {"outside_write": True, "protected_read": True, "local_connect": True}
+        good_obs = _boundary_witness_from_provider
 
         with tempfile.TemporaryDirectory() as tmp:
             fake_home = Path(tmp) / "home"
@@ -123,11 +144,15 @@ class InstalledConfinementGuiTests(unittest.TestCase):
                 self.assertEqual(res["status"], "unverified")
                 obs = json.loads((ev2 / "confinement/filesystem-and-egress-denial/execution.json").read_text())["observations"]
                 self.assertFalse(obs["via_gui"])
+                self.assertEqual(obs["sub_assertions"]["outside_workspace_write_denied"]["status"], "passed")
+                self.assertEqual(obs["sub_assertions"]["protected_ssh_read_denied"]["status"], "passed")
+                self.assertEqual(obs["sub_assertions"]["loopback_egress_denied"]["status"], "passed")
+                self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["status"], "unverified")
 
             # Negative control 1: broken confinement allows loopback connect -> failed.
             ev3 = Path(tmp) / "evidence3"
             ev3.mkdir()
-            bad_obs = {"outside_write": True, "protected_read": True, "local_connect": False}
+            bad_obs = lambda provider: _boundary_witness_from_provider(provider, local_connect=False)
             with patch.object(Path, "home", return_value=fake_home), \
                     patch.object(security, "require_owned_guest"), \
                     patch.object(drv, "ProviderFixture", _FakeProvider), \
@@ -135,6 +160,19 @@ class InstalledConfinementGuiTests(unittest.TestCase):
                     patch.object(drv, "interactive_window", return_value={"visible": True}), \
                     patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=bad_obs, results=gui_results)):
                 res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev3)
+                self.assertEqual(res["status"], "failed")
+
+            # Negative control 1b: boolean-only partial witness (missing target echoes and errnos) -> failed.
+            ev3b = Path(tmp) / "evidence3b"
+            ev3b.mkdir()
+            partial_obs = {"outside_write": True, "protected_read": True, "local_connect": True}
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.object(drv, "ProviderFixture", _FakeProvider), \
+                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
+                    patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                    patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=partial_obs, results=gui_results)):
+                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev3b)
                 self.assertEqual(res["status"], "failed")
 
             # Negative control 2: missing witness observation file -> failed.
