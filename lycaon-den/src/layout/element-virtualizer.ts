@@ -6,7 +6,7 @@ import {
   type VirtualItem,
   type VirtualizerOptions,
 } from "@tanstack/virtual-core";
-import { createRenderEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { createMemo, createRenderEffect, createSignal, onCleanup, untrack } from "solid-js";
 
 type ElementOptions<ScrollElement extends Element, ItemElement extends Element> =
   Omit<VirtualizerOptions<ScrollElement, ItemElement>, "observeElementRect" | "observeElementOffset" | "scrollToFn"> &
@@ -71,12 +71,17 @@ export function createElementVirtualizer<ScrollElement extends Element, ItemElem
     setRangeRevision(revision => revision + 1);
   };
 
+  let syncing = false;
+  let syncOptions: () => unknown = () => {};
+
   // Scroll correction reads the measured extent immediately.
   const reactiveItems = () => {
+    syncOptions();
     rangeRevision();
     return updateVisibleItems();
   };
   const reactiveTotalSize = () => {
+    syncOptions();
     rangeRevision();
     return core.getTotalSize();
   };
@@ -88,21 +93,33 @@ export function createElementVirtualizer<ScrollElement extends Element, ItemElem
     },
   });
 
+  syncOptions = createMemo(() => {
+    const current = readOptions();
+    syncing = true;
+    try {
+      untrack(() => {
+        // The transcript wraps this method to carry its anchor across option changes.
+        virtualizer.setOptions({
+          ...current,
+          onChange(instance, sync) {
+            instance._willUpdate();
+            if (!syncing) publishRange();
+            current.onChange?.(instance, sync);
+          },
+        });
+        core._willUpdate();
+        updateVisibleItems();
+      });
+    } finally {
+      syncing = false;
+    }
+    return current;
+  });
+
   onCleanup(core._didMount());
 
-  createRenderEffect(readOptions, (current) => untrack(() => {
-    // The transcript wraps this method to carry its anchor across option changes.
-    virtualizer.setOptions({
-      ...current,
-      onChange(instance, sync) {
-        instance._willUpdate();
-        publishRange();
-        current.onChange?.(instance, sync);
-      },
-    });
-    core._willUpdate();
-    publishRange();
-  }));
+  // Keeps observers bound when no memo currently reads the virtual range.
+  createRenderEffect(syncOptions, () => {});
 
   return virtualizer;
 }
