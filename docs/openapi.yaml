@@ -25507,6 +25507,9 @@ components:
         staged_only:
           type: boolean
           description: Commit only changes already staged in the checkout index.
+        sign:
+          type: boolean
+          description: Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned).
         expected_head:
           x-go-name: ExpectedHead
           type: string

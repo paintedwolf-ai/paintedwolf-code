@@ -744,4 +744,27 @@ describe("GitStrip", () => {
       vi.useRealTimers();
     }
   });
+
+  it("defaults explicit commit signing off and forwards sign: true only when checked", async () => {
+    const onCommit = vi.fn(async () => true);
+    render(() => <GitStrip {...base} status={loaded(dirty)} onCommit={onCommit} />);
+
+    const signCheckbox = screen.getByTestId("git-sign") as HTMLInputElement;
+    expect(signCheckbox.type).toBe("checkbox");
+    expect(signCheckbox.getAttribute("aria-label")).toBe("Sign commit");
+    expect(signCheckbox.checked).toBe(false);
+
+    const msg = screen.getByTestId("git-message") as HTMLTextAreaElement;
+    inputEvent(msg, { target: { value: "chore: unsigned default" } });
+    click(screen.getByTestId("git-commit"));
+    await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1));
+    expect(onCommit).toHaveBeenLastCalledWith("chore: unsigned default", undefined);
+
+    click(signCheckbox);
+    expect(signCheckbox.checked).toBe(true);
+    inputEvent(msg, { target: { value: "feat: explicit signed" } });
+    click(screen.getByTestId("git-commit"));
+    await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(2));
+    expect(onCommit).toHaveBeenLastCalledWith("feat: explicit signed", { sign: true });
+  });
 });
