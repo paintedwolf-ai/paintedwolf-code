@@ -19,6 +19,13 @@ const (
 	signedEngineBindingFileName = "signed-engine-binding.json"
 	maxSignedBindingBytes       = 4096
 	sealedEngineRelDir          = "Contents/Resources/engine-root/portable-python/engine"
+
+	// developerIDApplicationRequirement is Apple's documented TN3127 code
+	// signing requirement for the Developer ID Application certificate class:
+	// Apple root anchor + Developer ID Certification Authority intermediate
+	// (OID 1.2.840.113635.100.6.2.6) + Developer ID Application leaf
+	// (OID 1.2.840.113635.100.6.1.13).
+	developerIDApplicationRequirement = `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */`
 )
 
 // signedEngineBinding binds the packaging-time Developer ID signed dylib digest
@@ -72,6 +79,9 @@ func parseCodesignInfo(output []byte) codesignInfo {
 }
 
 func requireDeveloperIDSignature(label, target string) (codesignInfo, error) {
+	if out, err := codesignCommandRunner("--verify", "--strict", "-R", "="+developerIDApplicationRequirement, target); err != nil {
+		return codesignInfo{}, fmt.Errorf("%s failed Developer ID Application code requirement verification: %w (%s)", label, err, bytes.TrimSpace(out))
+	}
 	out, err := codesignCommandRunner("-dvv", target)
 	if err != nil {
 		return codesignInfo{}, fmt.Errorf("%s codesign -dvv failed: %w (%s)", label, err, bytes.TrimSpace(out))
