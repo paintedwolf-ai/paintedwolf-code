@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import subprocess
 
+from ..campaign.runtime import file_identity
 from .app import process_identity
-from .process import probe_path
+from .process import RESOURCE_ROLES, probe_path
 
 NAMES = {'user', 'mnt', 'pid', 'net'}
 CAPS = {'CapInh', 'CapPrm', 'CapEff', 'CapBnd', 'CapAmb'}
@@ -102,12 +104,36 @@ def validate(document: dict, engine: dict, namespaces: dict, uid: int) -> list[d
     return identities
 
 
-def observe(binding: dict, engine: dict) -> dict:
+def _expected_browser_image(binding: dict, selected_generation_id: str | None = None) -> list[int]:
     image = probe_path(binding, 'browser-observer')
     expected = binding['images'][str(image)]
+    if not selected_generation_id:
+        return [expected['device'], expected['inode'], expected['bytes']]
+    if not isinstance(selected_generation_id, str) or re.fullmatch(r'[0-9a-f]{64}', selected_generation_id) is None:
+        raise ValueError('browser observer received malformed selected_generation_id')
+    install_root = Path(binding['install_root'])
+    gen_dir = install_root / 'generations' / selected_generation_id
+    gen_image = gen_dir / RESOURCE_ROLES['browser-observer']
+    if gen_image.is_symlink():
+        resolved_gen = gen_dir.resolve(strict=True)
+        resolved = gen_image.resolve(strict=True)
+        if not resolved.is_relative_to(resolved_gen):
+            raise ValueError('selected generation browser observer symlink escapes generation root')
+        gen_image = resolved
+    candidate = file_identity(gen_image)
+    candidate.pop('header', None)
+    if (candidate['sha256'] != expected['sha256']
+            or candidate['bytes'] != expected['bytes']
+            or candidate['mode'] != expected['mode']):
+        raise ValueError('selected generation browser observer differs from the sealed candidate image')
+    return [candidate['device'], candidate['inode'], candidate['bytes']]
+
+
+def observe(binding: dict, engine: dict, *, selected_generation_id: str | None = None) -> dict:
+    expected_image = _expected_browser_image(binding, selected_generation_id=selected_generation_id)
     if process_identity(engine['pid']) != engine:
         raise ValueError('browser observation lost its engine identity')
-    selected = {'engine': engine, 'image': [expected['device'], expected['inode'], expected['bytes']]}
+    selected = {'engine': engine, 'image': expected_image}
     result = subprocess.run(['/usr/bin/sudo', '-n', '/usr/bin/python3', '-c', OBSERVER, json.dumps(selected)],
         capture_output=True, timeout=20, check=False, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
     if result.returncode or len(result.stdout) > 256 << 10 or process_identity(engine['pid']) != engine:

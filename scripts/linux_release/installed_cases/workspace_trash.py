@@ -483,15 +483,18 @@ def _right_click_node(
         raise CaseUnavailable("installed-trash-node-outside-owned-window")
     if active_x11_window(env, xdotool_bin) != owned_wid:
         raise CaseUnavailable("x11-window-activation-failed")
-    result = subprocess.run(
-        [xdotool_bin, "mousemove", str(cx), str(cy), "click", "3"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env=env,
-        timeout=10,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [xdotool_bin, "mousemove", str(cx), str(cy), "click", "3"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=10,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise CaseUnavailable("xdotool-right-click-timed-out") from None
     if result.returncode != 0:
         raise CaseUnavailable(
             f"xdotool-right-click-failed: rc={result.returncode} stderr={result.stderr[:200]!r}"
