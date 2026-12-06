@@ -90,7 +90,7 @@ function tailPlacements(
   return placements;
 }
 
-export type TranscriptTimeRowsResult = {
+type TranscriptTimeRowsResult = {
   items: DisplayTranscriptItem[];
   /** Newest displayed non-pending row anchor instant; null when no row is dated. */
   newestRowAnchorAt: number | null;
@@ -157,14 +157,6 @@ export function buildTranscriptTimeRows(
     }
   }
   return { items: out, newestRowAnchorAt };
-}
-
-/** Timestamps can decrease in ordinal order; day labels only advance. */
-export function withTranscriptTimeRows(
-  items: readonly DisplayTranscriptItem[],
-  ctx: TranscriptTimeRowContext,
-): DisplayTranscriptItem[] {
-  return buildTranscriptTimeRows(items, ctx).items;
 }
 
 export function isTranscriptTimeItem(
