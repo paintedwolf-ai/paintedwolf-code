@@ -260,11 +260,12 @@ class TerminalProcessTests(TerminalFixture):
         req_ticket = req.entry["ticket"]
         directory = self.root / "sigterm-batch"
         directory.mkdir()
-        stage = {"kind": "task", "name": "fixture:sigterm", "options": [], "flags": [], "packages": []}
+        stage = {"kind": "task", "name": "fixture:sigterm", "arguments": ["fixture:sigterm"],
+                 "options": [], "flags": [], "packages": []}
         plan = {
             "batch": {"ticket": batch.entry["ticket"], "workers": 1, "members": [req_ticket], "source": str(self.root)},
-            "requests": [{"ticket": req_ticket, "order": 1, "names": ["fixture:sigterm"],
-                          "plan": {"stages": [stage]}}],
+            "requests": [{"ticket": req_ticket, "order": 1,
+                          "plan": {"names": ["fixture:sigterm"], "stages": [stage]}}],
         }
         (directory / "plan.json").write_text(json.dumps(plan))
         ready = self.root / "stage-ready"
