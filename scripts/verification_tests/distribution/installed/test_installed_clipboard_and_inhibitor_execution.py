@@ -501,8 +501,10 @@ class ClipboardDriverTests(unittest.TestCase):
             mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
         ):
             res = desktop_clipboard.execute_text_and_image_clipboard(BINDING, Path(tmp))
+            obs = json.loads(
+                (Path(tmp) / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text()
+            )["observations"]
 
-        obs = res["observations"]
         self.assertEqual(res["status"], "unverified")
         self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
         self.assertEqual(obs["observation_channel"], "app_copy_readback")
