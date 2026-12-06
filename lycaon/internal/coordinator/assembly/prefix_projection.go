@@ -55,12 +55,14 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	}
 	cache := &SessionPromptCache{}
 	prompt, contextAssembler := newAssemblyDomains(deps, cache)
+	prompt.seedState(frame.SessionState)
 	turn := &TurnAssemblyScratch{}
 	coordinator := surface.IsCoordinatorSession(sess) && !sess.IsWorkerChild()
 	if coordinator {
-		profile, _ := prompt.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+		profile, _ := prompt.coordinatorProfile(ctx, sess, frame, history, turn)
 		turn.SurfaceID = profile.SurfaceID
 		frame.Roster = prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
+		prompt.stampSessionState(ctx, sess, &frame)
 	}
 	rendered, err := prompt.renderSystemPrefix(ctx, sess, frame, history, turn, deps.ModelVision)
 	if err != nil {

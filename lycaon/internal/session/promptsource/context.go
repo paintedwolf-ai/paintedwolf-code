@@ -296,6 +296,19 @@ func (m *Context) WebSearchEnabled() bool {
 	return m.WebResearch == nil || m.WebResearch.SearchEnabled()
 }
 
+// AllowedAgents resolves sess's active workflow run and returns its declared
+// dispatch roster without taking a session-state reading.
+func (m *Context) AllowedAgents(ctx context.Context, sess *api.Session) ([]string, error) {
+	if m == nil || sess == nil || m.Frame == nil {
+		return nil, nil
+	}
+	frame, err := m.Frame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess)
+	if err != nil {
+		return nil, err
+	}
+	return frame.RunContext.AllowedAgents, nil
+}
+
 func (m *Context) RunContext(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error) {
 	if m == nil || m.Sessions == nil {
 		return api.CoordinatorRunContext{}, fmt.Errorf("session store not configured")

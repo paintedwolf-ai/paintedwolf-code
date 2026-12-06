@@ -23,7 +23,7 @@ func (m *Service) SetSynthesisCurator(c llm.Curator) {
 	m.synthesisCurator = c
 }
 
-func (m *Service) synthesisEvidenceDigest(ctx context.Context, sessionID, surfaceID string) string {
+func (m *Service) synthesisEvidenceDigest(ctx context.Context, sessionID, surfaceID string, state surface.ImplementSessionState) string {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.evidenceStore == nil) || m.synthesisCurator == nil {
 		return ""
 	}
@@ -35,7 +35,6 @@ func (m *Service) synthesisEvidenceDigest(ctx context.Context, sessionID, surfac
 	if err != nil || sess == nil || sess.IsWorkerChild() {
 		return ""
 	}
-	state := m.state.ForSession(ctx, sess)
 	if !shouldInjectSynthesisEvidenceBlock(state, surfaceID) {
 		return ""
 	}
@@ -120,11 +119,11 @@ func surveyWorkerEnvelope(env workercompletion.WorkerCompletionEnvelope) survey.
 }
 
 // SynthesisEvidenceForAssembly returns a system inject block for wrapup and adjudication.
-func (m *Service) SynthesisEvidenceForAssembly(ctx context.Context, sess *api.Session, surfaceID string) string {
+func (m *Service) SynthesisEvidenceForAssembly(ctx context.Context, sess *api.Session, surfaceID string, state surface.ImplementSessionState) string {
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return ""
 	}
-	digest := m.synthesisEvidenceDigest(ctx, sess.ID, surfaceID)
+	digest := m.synthesisEvidenceDigest(ctx, sess.ID, surfaceID, state)
 	observations := m.executionObservations(ctx, sess.ID)
 	if digest == "" && observations == "" {
 		return ""

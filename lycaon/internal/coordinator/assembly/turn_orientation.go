@@ -120,7 +120,7 @@ func (e *turnContextAssembler) prependTransitionInject(
 	if e == nil || !e.deps.PromptConfigured || sess == nil || turn == nil {
 		return "", false
 	}
-	profile, implState := e.surface.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+	profile, implState := e.surface.coordinatorProfile(ctx, sess, frame, history, turn)
 	previous := e.surface.loadExecutionModeState(sess.ID).LastFamily
 	current := surface.ExecutionModeFamily(profile.SurfaceID)
 	transition := surface.ComputeModeTransition(previous, current, turn.ModeTransitionCauses)

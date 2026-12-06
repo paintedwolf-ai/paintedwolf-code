@@ -73,6 +73,7 @@ func (l *modelTurn) buildTurnRequest(
 		frameValue = *frame
 		st.coordinatorFrame = frameValue
 		st.coordinatorFrame.RequestTools = nil
+		st.coordinatorFrame.SessionState = nil
 	}
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true

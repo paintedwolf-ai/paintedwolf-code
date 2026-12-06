@@ -119,7 +119,9 @@ func (f Fixture) declaredReader(ctx context.Context, host prompts.HostFacts, ses
 		return prompts.NewReader(host, prompts.TurnProjection{ProfileID: frame.Machine.ProfileID, Declared: true})
 	}
 	var implState surface.ImplementSessionState
-	if f.ImplementState != nil {
+	if frame.SessionState != nil {
+		implState = *frame.SessionState
+	} else if f.ImplementState != nil {
 		implState = f.ImplementState(ctx, sess)
 	}
 	profile := surface.ResolveTurnProfile(frame.RunContext, sess, history, implState)
