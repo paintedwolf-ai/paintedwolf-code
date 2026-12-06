@@ -8,35 +8,23 @@ import (
 	"time"
 )
 
-// DeleteSessionTree removes a session tree and rows without foreign-key cascades.
+const (
+	// sessionChatFilesBatch bounds rows removed per statement/transaction when
+	// draining source_chat_files before deleting a session row.
+	sessionChatFilesBatch = 1024
+	// outsideFileReleaseBatch bounds outside files listed and deleted per
+	// statement/transaction when releasing unreferenced outside history.
+	// Each file cascades ~10 rows (versions, effects, head entries, triggers),
+	// keeping every statement and transaction well under the 16,384 row budget.
+	outsideFileReleaseBatch = 256
+)
+
+// DeleteSessionTree removes a session tree, its rows without foreign-key
+// cascades, and any outside files left unreferenced.
 func DeleteSessionTree(ctx context.Context, tx *sql.Tx, rootID string) ([]string, error) {
-	rootID = strings.TrimSpace(rootID)
-	if rootID == "" {
-		return nil, nil
-	}
-	ids, err := SessionTreeIDs(ctx, tx, rootID)
-	if err != nil {
-		return nil, err
-	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	var projectID string
-	if err := tx.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, rootID).Scan(&projectID); err != nil {
-		return nil, fmt.Errorf("session project: %w", err)
-	}
-	now := time.Now().UTC()
-	for _, id := range ids {
-		if err := deleteSessionOwnedRows(ctx, tx, id, now); err != nil {
-			return nil, err
-		}
-	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, rootID)
-	if err != nil {
-		return nil, fmt.Errorf("delete session: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, nil
+	ids, projectID, err := DeleteSessionTreeOnly(ctx, tx, rootID)
+	if err != nil || len(ids) == 0 {
+		return ids, err
 	}
 	if err := ReleaseOutsideFiles(ctx, New(tx), projectID); err != nil {
 		return nil, fmt.Errorf("release outside files: %w", err)
@@ -44,28 +32,264 @@ func DeleteSessionTree(ctx context.Context, tx *sql.Tx, rootID string) ([]string
 	return ids, nil
 }
 
-// ReleaseOutsideFiles deletes the history of outside files nothing holds any
-// longer, together with operations left without effects or versions.
-func ReleaseOutsideFiles(ctx context.Context, q *Queries, projectID string) error {
-	released, err := q.ListReleasedOutsideFiles(ctx, projectID)
-	if err != nil {
-		return err
+// DeleteSessionTreeOnly removes a session tree and its rows without foreign-key
+// cascades, leaving outside-file reclamation to ReleaseOutsideFilesBatched so
+// the caller can commit the session deletion in a bounded transaction first.
+func DeleteSessionTreeOnly(ctx context.Context, tx *sql.Tx, rootID string) ([]string, string, error) {
+	rootID = strings.TrimSpace(rootID)
+	if rootID == "" {
+		return nil, "", nil
 	}
-	for _, fileID := range released {
-		operations, err := q.ListSourceFileOperationIDs(ctx, fileID)
-		if err != nil {
-			return err
+	ids, err := SessionTreeIDs(ctx, tx, rootID)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(ids) == 0 {
+		return nil, "", nil
+	}
+	var projectID string
+	if err := tx.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, rootID).Scan(&projectID); err != nil {
+		return nil, "", fmt.Errorf("session project: %w", err)
+	}
+	now := time.Now().UTC()
+	for _, id := range ids {
+		if err := deleteSessionOwnedRows(ctx, tx, id, now); err != nil {
+			return nil, "", err
 		}
-		if err := q.DeleteReleasedOutsideFile(ctx, DeleteReleasedOutsideFileParams{FileID: fileID, ProjectID: projectID}); err != nil {
-			return err
-		}
-		for _, operation := range operations {
-			if err := q.DeleteEmptySourceOperation(ctx, operation); err != nil {
+	}
+	if err := DeleteSessionChatFilesBatched(ctx, tx, ids); err != nil {
+		return nil, "", err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, rootID)
+	if err != nil {
+		return nil, "", fmt.Errorf("delete session: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, "", nil
+	}
+	return ids, projectID, nil
+}
+
+// DeleteSessionChatFilesBatched removes source_chat_files rows for sessionIDs
+// in bounded statements so deleting the parent session row never triggers an
+// unbounded ON DELETE CASCADE. When database is a *Store, each batch commits in
+// its own short transaction.
+func DeleteSessionChatFilesBatched(ctx context.Context, database DBTX, sessionIDs []string) error {
+	const query = `
+		DELETE FROM source_chat_files
+		WHERE (session_id, file_id) IN (
+			SELECT session_id, file_id FROM source_chat_files
+			WHERE session_id = ?
+			LIMIT ?
+		)`
+	for _, sessionID := range sessionIDs {
+		for {
+			res, err := database.ExecContext(ctx, query, sessionID, sessionChatFilesBatch)
+			if err != nil {
+				return fmt.Errorf("delete session chat files: %w", err)
+			}
+			deleted, err := res.RowsAffected()
+			if err != nil {
 				return err
+			}
+			if deleted == 0 {
+				break
 			}
 		}
 	}
 	return nil
+}
+
+// ReleaseOutsideFiles deletes the history of outside files nothing holds any
+// longer, together with operations left without effects or versions, in bounded
+// batches within the caller's DBTX.
+func ReleaseOutsideFiles(ctx context.Context, q *Queries, projectID string) error {
+	for {
+		deleted, err := releaseOutsideFilesPass(ctx, func(fn func(DBTX) error) error {
+			return fn(q.db)
+		}, projectID)
+		if err != nil {
+			return err
+		}
+		if deleted == 0 {
+			return nil
+		}
+	}
+}
+
+// ReleaseOutsideFilesBatched deletes the history of outside files nothing holds
+// any longer, committing each bounded batch in its own transaction so deleting
+// a large outside-file set stays within per-transaction row limits and resumes
+// cleanly after interruption.
+func ReleaseOutsideFilesBatched(ctx context.Context, store ReadHandle, projectID string) error {
+	for {
+		deleted, err := releaseOutsideFilesPass(ctx, func(fn func(DBTX) error) error {
+			tx, err := store.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if err := fn(tx); err != nil {
+				return err
+			}
+			return tx.Commit()
+		}, projectID)
+		if err != nil {
+			return err
+		}
+		if deleted == 0 {
+			return nil
+		}
+	}
+}
+
+type outsideFileCursor struct {
+	branchID string
+	fileID   string
+}
+
+// releaseOutsideFilesPass sweeps all currently releasable outside files for
+// projectID in primary-key cursor order, executing each batch through runBatch.
+// Returning deleted > 0 prompts another pass in case removing a file unblocked
+// an earlier file whose versions derived from it.
+func releaseOutsideFilesPass(ctx context.Context, runBatch func(func(DBTX) error) error, projectID string) (int, error) {
+	var (
+		cursor       outsideFileCursor
+		hasCursor    bool
+		totalDeleted int
+	)
+	for {
+		var batchCount int
+		err := runBatch(func(dbtx DBTX) error {
+			batch, nextCursor, err := listReleasedOutsideFilesBatch(ctx, dbtx, projectID, cursor, hasCursor, outsideFileReleaseBatch)
+			if err != nil {
+				return err
+			}
+			if len(batch) == 0 {
+				return nil
+			}
+			cursor, hasCursor = nextCursor, true
+			if err := deleteReleasedOutsideFileBatch(ctx, dbtx, projectID, batch); err != nil {
+				return err
+			}
+			batchCount = len(batch)
+			return nil
+		})
+		if err != nil {
+			return totalDeleted, err
+		}
+		if batchCount == 0 {
+			return totalDeleted, nil
+		}
+		totalDeleted += batchCount
+	}
+}
+
+func listReleasedOutsideFilesBatch(
+	ctx context.Context,
+	dbtx DBTX,
+	projectID string,
+	cursor outsideFileCursor,
+	hasCursor bool,
+	limit int,
+) ([]string, outsideFileCursor, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if hasCursor {
+		rows, err = dbtx.QueryContext(ctx, `
+			SELECT h.branch_id, h.file_id
+			FROM source_head_entries h
+			JOIN project_roots r ON r.id = h.root_id
+			WHERE h.project_id = ?
+			  AND r.kind = 'outside'
+			  AND (h.branch_id > ? OR (h.branch_id = ? AND h.file_id > ?))
+			  AND NOT EXISTS (SELECT 1 FROM source_chat_files c WHERE c.file_id = h.file_id)
+			  AND NOT EXISTS (SELECT 1 FROM editor_documents d WHERE d.file_id = h.file_id)
+			  AND NOT EXISTS (
+			    SELECT 1 FROM source_versions mine JOIN source_versions other
+			        ON other.derived_from_version_id = mine.id OR other.parent_version_id = mine.id
+			    WHERE mine.file_id = h.file_id AND other.file_id != h.file_id
+			  )
+			ORDER BY h.branch_id, h.file_id
+			LIMIT ?`, projectID, cursor.branchID, cursor.branchID, cursor.fileID, limit)
+	} else {
+		rows, err = dbtx.QueryContext(ctx, `
+			SELECT h.branch_id, h.file_id
+			FROM source_head_entries h
+			JOIN project_roots r ON r.id = h.root_id
+			WHERE h.project_id = ?
+			  AND r.kind = 'outside'
+			  AND NOT EXISTS (SELECT 1 FROM source_chat_files c WHERE c.file_id = h.file_id)
+			  AND NOT EXISTS (SELECT 1 FROM editor_documents d WHERE d.file_id = h.file_id)
+			  AND NOT EXISTS (
+			    SELECT 1 FROM source_versions mine JOIN source_versions other
+			        ON other.derived_from_version_id = mine.id OR other.parent_version_id = mine.id
+			    WHERE mine.file_id = h.file_id AND other.file_id != h.file_id
+			  )
+			ORDER BY h.branch_id, h.file_id
+			LIMIT ?`, projectID, limit)
+	}
+	if err != nil {
+		return nil, outsideFileCursor{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	seen := make(map[string]struct{}, limit)
+	fileIDs := make([]string, 0, limit)
+	var last outsideFileCursor
+	for rows.Next() {
+		var branchID, fileID string
+		if err := rows.Scan(&branchID, &fileID); err != nil {
+			return nil, outsideFileCursor{}, err
+		}
+		last = outsideFileCursor{branchID: branchID, fileID: fileID}
+		if _, dup := seen[fileID]; !dup {
+			seen[fileID] = struct{}{}
+			fileIDs = append(fileIDs, fileID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, outsideFileCursor{}, err
+	}
+	return fileIDs, last, nil
+}
+
+func deleteReleasedOutsideFileBatch(ctx context.Context, dbtx DBTX, projectID string, fileIDs []string) error {
+	if len(fileIDs) == 0 {
+		return nil
+	}
+	placeholders := INPlaceholders(len(fileIDs))
+	fileArgs := stringArgs(fileIDs)
+	opArgs := make([]any, 0, 2*len(fileArgs))
+	opArgs = append(opArgs, fileArgs...)
+	opArgs = append(opArgs, fileArgs...)
+	// #nosec G202 -- placeholders is a generated "?,?,..." string, not interpolated input.
+	opIDs, err := queryStringColumn(ctx, dbtx, `
+		SELECT e.operation_id FROM source_effects e WHERE e.file_id IN (`+placeholders+`)
+		UNION
+		SELECT v.operation_id FROM source_versions v WHERE v.file_id IN (`+placeholders+`) AND v.operation_id IS NOT NULL`, opArgs...)
+	if err != nil {
+		return err
+	}
+	delArgs := make([]any, 0, 1+len(fileArgs))
+	delArgs = append(delArgs, projectID)
+	delArgs = append(delArgs, fileArgs...)
+	// #nosec G202 -- placeholders is a generated "?,?,..." string, not interpolated input.
+	if _, err := dbtx.ExecContext(ctx, `DELETE FROM source_files WHERE project_id = ? AND id IN (`+placeholders+`)`, delArgs...); err != nil {
+		return err
+	}
+	if len(opIDs) == 0 {
+		return nil
+	}
+	opPlaceholders := INPlaceholders(len(opIDs))
+	// #nosec G202 -- opPlaceholders is a generated "?,?,..." string, not interpolated input.
+	_, err = dbtx.ExecContext(ctx, `
+		DELETE FROM source_operations
+		WHERE id IN (`+opPlaceholders+`)
+		  AND NOT EXISTS (SELECT 1 FROM source_effects e WHERE e.operation_id = source_operations.id)
+		  AND NOT EXISTS (SELECT 1 FROM source_versions v WHERE v.operation_id = source_operations.id)`, stringArgs(opIDs)...)
+	return err
 }
 
 // sessionTreeQuery returns a root session and its descendants.
@@ -79,7 +303,7 @@ const sessionTreeQuery = `
 		SELECT session_tree.id FROM session_tree`
 
 // SessionTreeIDs returns rootID followed by every descendant session id.
-func SessionTreeIDs(ctx context.Context, tx *sql.Tx, rootID string) ([]string, error) {
+func SessionTreeIDs(ctx context.Context, tx DBTX, rootID string) ([]string, error) {
 	return queryStringColumn(ctx, tx, sessionTreeQuery, rootID)
 }
 

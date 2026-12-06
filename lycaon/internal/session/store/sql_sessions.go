@@ -317,6 +317,16 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	core := s.core
 	unlock := core.lockMutation(id)
 	defer unlock()
+	preTreeIDs, err := db.SessionTreeIDs(ctx, core.db, id)
+	if err != nil {
+		return fmt.Errorf("list session tree: %w", err)
+	}
+	if len(preTreeIDs) == 0 {
+		return ErrSessionNotFound
+	}
+	if err := db.DeleteSessionChatFilesBatched(ctx, core.db, preTreeIDs); err != nil {
+		return err
+	}
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -347,7 +357,7 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("list session spill references: %w", err)
 	}
 	spillRefs := spillRefsFromTreeRows(spillRows)
-	removed, err := db.DeleteSessionTree(ctx, tx, id)
+	removed, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, id)
 	if err != nil {
 		return err
 	}
@@ -361,6 +371,11 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit session delete: %w", err)
+	}
+	if projectID != "" {
+		if err := db.ReleaseOutsideFilesBatched(ctx, core.db, projectID); err != nil {
+			return fmt.Errorf("release outside files: %w", err)
+		}
 	}
 	for _, treeID := range treeIDs {
 		invalidateUntrusted(core, treeID)
