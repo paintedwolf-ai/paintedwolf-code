@@ -56,7 +56,6 @@ export function WorkerEvidenceSection(props: Props) {
   const exploreContext = (): CitationExploreContext => ({
     sessionId: props.worker.child_session_id?.trim() || undefined,
     legId: props.worker.leg_id?.trim() || undefined,
-    allowChatReveal: false,
   });
   const onExplore = () => {
     const origin = projectId();

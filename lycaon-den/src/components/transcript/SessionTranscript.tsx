@@ -551,7 +551,7 @@ export function SessionTranscript(props: Props) {
               rootRefs={props.rootRefs}
               activeRootId={props.activeRootId}
               projectDir={props.projectDir}
-              exploreContext={{ ...exploreContext(), allowChatReveal: false }}
+              exploreContext={exploreContext()}
               onExploreInSearch={props.onExploreInSearch}
               activePendingPhaseId={props.activePendingPhaseId}
               visibleTurnActive={props.visibleTurnActive ?? false}
@@ -679,6 +679,7 @@ export function SessionTranscript(props: Props) {
                                       branchJobId={props.branchJobId}
                                       projectDir={props.projectDir}
                                       exploreContext={exploreContext()}
+                                      revealSessionId={props.sessionId?.trim() || undefined}
                                       onExploreInSearch={props.onExploreInSearch}
                                       blueprint={props.blueprint}
                                       onBlueprintRevise={props.onBlueprintRevise}

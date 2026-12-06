@@ -202,31 +202,6 @@ padding: 0;
 }
 
 
-@utility den-citation-grounding-reveal {
-  appearance: none;
-  margin: 0;
-  margin-inline-start: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  color: var(--den-accent-text);
-  cursor: pointer;
-}
-
-
-.den-citation-grounding-reveal:hover {
-  text-decoration: underline;
-}
-
-
-.den-citation-grounding-reveal:focus-visible {
-  outline: 2px solid var(--den-accent-signal);
-  outline-offset: 1px;
-  border-radius: 2px;
-}
-
-
 @utility den-citation-grounding-citations-section {
 margin-top: 10px;
 }
