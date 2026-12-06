@@ -27,6 +27,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import tempfile
 import time
 
@@ -127,10 +128,51 @@ def _store_db_path() -> Path:
     return Path.home() / ".config" / "paintedwolf" / "store.db"
 
 
+def _assert_private_profile_store(store_path: Path) -> None:
+    """Verify the bound private app profile directory, store.db, and sidecars keep 0700/0600 private mode."""
+    profile_dir = store_path.parent
+    try:
+        dir_info = profile_dir.lstat()
+    except OSError as exc:
+        raise CaseFailed(f"profile-dir-missing: {profile_dir}") from exc
+    if (
+        not stat.S_ISDIR(dir_info.st_mode)
+        or dir_info.st_uid != os.getuid()
+        or (stat.S_IMODE(dir_info.st_mode) & 0o077)
+        or profile_dir.resolve(strict=True) != profile_dir
+    ):
+        raise CaseFailed(f"profile-dir-not-private: {profile_dir} (mode={oct(stat.S_IMODE(dir_info.st_mode))})")
+    try:
+        file_info = store_path.lstat()
+    except OSError as exc:
+        raise CaseFailed(f"store-db-missing: {store_path}") from exc
+    if (
+        not stat.S_ISREG(file_info.st_mode)
+        or file_info.st_uid != os.getuid()
+        or (stat.S_IMODE(file_info.st_mode) & 0o077)
+        or store_path.resolve(strict=True) != store_path
+    ):
+        raise CaseFailed(f"store-db-not-private: {store_path} (mode={oct(stat.S_IMODE(file_info.st_mode))})")
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(f"{store_path}{suffix}")
+        try:
+            sc_info = sidecar.lstat()
+        except FileNotFoundError:
+            continue
+        if (
+            not stat.S_ISREG(sc_info.st_mode)
+            or sc_info.st_uid != os.getuid()
+            or (stat.S_IMODE(sc_info.st_mode) & 0o077)
+            or sidecar.resolve(strict=True) != sidecar
+        ):
+            raise CaseFailed(f"store-db-sidecar-not-private: {sidecar} (mode={oct(stat.S_IMODE(sc_info.st_mode))})")
+
+
 def _check_store_db_integrity(store_path: Path) -> str:
     """Run read-only PRAGMA integrity_check on store.db."""
     if not store_path.is_file() or store_path.is_symlink():
         raise CaseFailed(f"store-db-missing: {store_path}")
+    _assert_private_profile_store(store_path)
     try:
         conn = sqlite3.connect(f"file:{store_path}?mode=ro", uri=True, timeout=5.0)
     except sqlite3.Error as exc:
@@ -183,7 +225,9 @@ def _observe_opened_fixture_in_ui(app: InstalledApp, filename: str, *, timeout: 
 
 def _verify_store_baseline_cli(binding: dict, store_path: Path) -> dict:
     """Invoke the supported installed `pw diagnostics store-baseline` CLI."""
+    _assert_private_profile_store(store_path)
     result = run(binding, "pw", ["diagnostics", "store-baseline", str(store_path)])
+    _assert_private_profile_store(store_path)
     if result.get("exit_code") != 0 or result.get("timed_out") or result.get("output_limit"):
         raise CaseFailed(f"pw-diagnostics-store-baseline-failed: exit_code={result.get('exit_code')}")
     try:

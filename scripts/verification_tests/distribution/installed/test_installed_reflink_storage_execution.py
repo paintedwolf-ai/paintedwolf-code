@@ -24,6 +24,7 @@ def _binding() -> dict:
 
 def _create_valid_store_db(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
     conn = sqlite3.connect(path)
     try:
         conn.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
@@ -31,6 +32,7 @@ def _create_valid_store_db(path: Path) -> None:
         conn.commit()
     finally:
         conn.close()
+    os.chmod(path, 0o600)
 
 
 class _FakeApp:
@@ -149,18 +151,76 @@ class ReflinkStorageHelperTests(unittest.TestCase):
 
     def test_check_store_db_integrity_ok_missing_and_corrupt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            good = base / "store.db"
+            base = Path(tmp).resolve()
+            good = base / "profile" / "store.db"
             _create_valid_store_db(good)
             self.assertEqual(drs._check_store_db_integrity(good), "ok")
 
             with self.assertRaises(CaseFailed):
-                drs._check_store_db_integrity(base / "absent.db")
+                drs._check_store_db_integrity(base / "profile" / "absent.db")
 
-            bad = base / "bad.db"
+            bad = base / "profile" / "bad.db"
             bad.write_bytes(b"not sqlite")
+            os.chmod(bad, 0o600)
             with self.assertRaises(CaseFailed):
                 drs._check_store_db_integrity(bad)
+
+    def test_private_profile_store_enforces_0700_and_0600_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            with self.assertRaises(CaseFailed):
+                drs._assert_private_profile_store(base / "missing-dir" / "store.db")
+
+            profile_dir = base / "profile"
+            store_db = profile_dir / "store.db"
+            _create_valid_store_db(store_db)
+            wal = Path(f"{store_db}-wal")
+            wal.write_bytes(b"")
+            os.chmod(wal, 0o600)
+            drs._assert_private_profile_store(store_db)
+
+            # Missing store.db fails closed
+            store_db.unlink()
+            with self.assertRaises(CaseFailed):
+                drs._assert_private_profile_store(store_db)
+            _create_valid_store_db(store_db)
+
+            # Non-private sidecar fails closed
+            shm = Path(f"{store_db}-shm")
+            shm.write_bytes(b"")
+            os.chmod(shm, 0o644)
+            with self.assertRaises(CaseFailed):
+                drs._assert_private_profile_store(store_db)
+            shm.unlink()
+
+            # Non-private store.db fails closed
+            os.chmod(store_db, 0o644)
+            with self.assertRaises(CaseFailed):
+                drs._assert_private_profile_store(store_db)
+            os.chmod(store_db, 0o600)
+
+            # Non-private profile dir fails closed
+            os.chmod(profile_dir, 0o755)
+            with self.assertRaises(CaseFailed):
+                drs._assert_private_profile_store(store_db)
+            os.chmod(profile_dir, 0o700)
+
+            # Post-diagnostics non-private sidecar leak fails closed
+            def _leak_shm_mode(*_a, **_kw):
+                leaked = Path(f"{store_db}-shm")
+                leaked.write_bytes(b"")
+                os.chmod(leaked, 0o644)
+                return {
+                    "exit_code": 0,
+                    "timed_out": False,
+                    "output_limit": False,
+                    "stdout": json.dumps({"compatible": True}).encode(),
+                    "stderr": b"",
+                }
+
+            with mock.patch.object(drs, "run", side_effect=_leak_shm_mode):
+                with self.assertRaises(CaseFailed):
+                    drs._verify_store_baseline_cli(_binding(), store_db)
 
 
 class ReflinkStorageExecutionTests(unittest.TestCase):
@@ -175,11 +235,12 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
         app_io_hook=None,
     ) -> tuple[dict, dict]:
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             store_db = base / "home/.config/paintedwolf/store.db"
             _create_valid_store_db(store_db)
             if corrupt_store_db_before:
                 store_db.write_bytes(b"corrupt")
+                os.chmod(store_db, 0o600)
             evidence_root = base / "evidence"
             app_iter = iter(apps)
 
@@ -362,13 +423,16 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
         ):
             self.assertFalse(drs._observe_opened_fixture_in_ui(_FakeApp(), "missing.txt", timeout=1.0))
 
-        # 3. _verify_store_baseline_cli non-zero exit and invalid JSON fail closed
-        with mock.patch.object(drs, "run", return_value={"exit_code": 1, "timed_out": False, "output_limit": False, "stdout": b""}):
-            with self.assertRaises(CaseFailed):
-                drs._verify_store_baseline_cli(_binding(), Path("/tmp/store.db"))
-        with mock.patch.object(drs, "run", return_value={"exit_code": 0, "timed_out": False, "output_limit": False, "stdout": b"not-json"}):
-            with self.assertRaises(CaseFailed):
-                drs._verify_store_baseline_cli(_binding(), Path("/tmp/store.db"))
+        # 3. _verify_store_baseline_cli non-zero exit and invalid JSON fail closed on private profile store
+        with tempfile.TemporaryDirectory() as tmp_store:
+            store_db = Path(tmp_store).resolve() / "profile" / "store.db"
+            _create_valid_store_db(store_db)
+            with mock.patch.object(drs, "run", return_value={"exit_code": 1, "timed_out": False, "output_limit": False, "stdout": b""}):
+                with self.assertRaises(CaseFailed):
+                    drs._verify_store_baseline_cli(_binding(), store_db)
+            with mock.patch.object(drs, "run", return_value={"exit_code": 0, "timed_out": False, "output_limit": False, "stdout": b"not-json"}):
+                with self.assertRaises(CaseFailed):
+                    drs._verify_store_baseline_cli(_binding(), store_db)
 
         # 4. _verify_app_volume_storage_io error branches: unsupported fstype, no ficlone, pw open failed, missing project
         with tempfile.TemporaryDirectory() as tmp:
@@ -404,6 +468,93 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
             ):
                 with self.assertRaises(CaseFailed):
                     drs._verify_app_volume_storage_io(_binding(), vol, "ext4")
+
+        # 5. Remaining UI observer + volume I/O negative controls (broken node, transient windows, unhealthy health, mutation, invalid rev)
+        class _BrokenNode:
+            @property
+            def name(self):
+                raise RuntimeError("at-spi stale node")
+
+        class _RetryUI(_FakeUI):
+            def __init__(self, app):
+                super().__init__(app)
+                self._calls = 0
+
+            def windows(self, _dl):
+                self._calls += 1
+                if self._calls == 1:
+                    raise CaseUnavailable("transient-window-scan")
+                return [(None, SimpleNamespace(name="win"))]
+
+            def descendants(self, _win, _dl):
+                return [_BrokenNode(), node]
+
+        ticks = iter([0.0, 1.0, 1.0, 2.0, 2.0])
+        with (
+            mock.patch.object(drs, "DesktopUI", _RetryUI),
+            mock.patch.object(drs, "dismiss_first_run_gate", return_value=[]),
+            mock.patch.object(drs.time, "monotonic", side_effect=lambda: next(ticks)),
+            mock.patch.object(drs.time, "sleep", return_value=None),
+        ):
+            self.assertTrue(drs._observe_opened_fixture_in_ui(_FakeApp(), "storage-fixture-reflink.txt", timeout=5.0))
+
+        with tempfile.TemporaryDirectory() as tmp2:
+            base2 = Path(tmp2).resolve()
+            vol2 = base2 / "vol"
+            vol2.mkdir()
+            store_db2 = base2 / "profile" / "store.db"
+            _create_valid_store_db(store_db2)
+            pw_open_ok = {"exit_code": 0, "timed_out": False, "output_limit": False, "stdout": b"", "stderr": b""}
+            baseline_ok = {
+                "exit_code": 0,
+                "timed_out": False,
+                "output_limit": False,
+                "stdout": json.dumps({"compatible": True, "schema_version": 5}).encode(),
+                "stderr": b"",
+            }
+
+            with (
+                mock.patch.object(drs, "_mount_fstype", return_value="ext4"),
+                mock.patch.object(drs, "_probe_ficlone_supported", return_value=False),
+                mock.patch.object(drs, "InstalledApp", return_value=_FakeApp(health_status=503)),
+                mock.patch.object(drs, "interactive_window", return_value={"visible": True}),
+            ):
+                with self.assertRaises(CaseFailed):
+                    drs._verify_app_volume_storage_io(_binding(), vol2, "ext4")
+
+            def _mutate_fixture(_binding, _bin, args, **_kw):
+                if args and args[0] == "open":
+                    (Path(args[1]) / "storage-fixture-ext4.txt").write_bytes(b"corrupted-by-app")
+                    return pw_open_ok
+                return baseline_ok
+
+            with (
+                mock.patch.object(drs, "_mount_fstype", return_value="ext4"),
+                mock.patch.object(drs, "_probe_ficlone_supported", return_value=False),
+                mock.patch.object(drs, "InstalledApp", return_value=_FakeApp()),
+                mock.patch.object(drs, "interactive_window", return_value={"visible": True}),
+                mock.patch.object(drs, "run", side_effect=_mutate_fixture),
+                mock.patch.object(drs, "project_for_owned_root", return_value={"project_id": "p1", "root_id": "r1"}),
+                mock.patch.object(drs, "_observe_opened_fixture_in_ui", return_value=True),
+            ):
+                with self.assertRaises(CaseFailed):
+                    drs._verify_app_volume_storage_io(_binding(), vol2, "ext4")
+
+            def _ok_run(_binding, _bin, args, **_kw):
+                return pw_open_ok if (args and args[0] == "open") else baseline_ok
+
+            with (
+                mock.patch.object(drs, "_mount_fstype", return_value="ext4"),
+                mock.patch.object(drs, "_probe_ficlone_supported", return_value=False),
+                mock.patch.object(drs, "InstalledApp", return_value=_FakeApp(store_revision="bad")),
+                mock.patch.object(drs, "interactive_window", return_value={"visible": True}),
+                mock.patch.object(drs, "run", side_effect=_ok_run),
+                mock.patch.object(drs, "project_for_owned_root", return_value={"project_id": "p1", "root_id": "r1"}),
+                mock.patch.object(drs, "_observe_opened_fixture_in_ui", return_value=True),
+                mock.patch.object(drs, "_store_db_path", return_value=store_db2),
+            ):
+                with self.assertRaises(CaseFailed):
+                    drs._verify_app_volume_storage_io(_binding(), vol2, "ext4")
 
     def test_full_pass_only_when_ext4_reflink_and_app_storage_io_all_pass(self) -> None:
         with tempfile.TemporaryDirectory() as reflink_tmp:
