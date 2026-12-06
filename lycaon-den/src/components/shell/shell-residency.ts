@@ -94,7 +94,7 @@ export function createShellResidency({ shell, activeProjectId, nav, showHome, la
     return launchSurface() != null && activeProjectId() == null && stage ? stageSurfaceKey(null, stage) : null;
   };
   // The stage stack is built below; the chat gate reads it once it exists.
-  let stageStackRef: ResidentStack | undefined;
+  const stageStackRef: { current?: ResidentStack } = {};
   const chatStack = useResidentStack(chatSurfaceKey, {
     retain: (key) =>
       key === launchSurface() || retainChatSurface(key, activeProjectId()),
@@ -103,7 +103,7 @@ export function createShellResidency({ shell, activeProjectId, nav, showHome, la
       if (key === boundLaunchChat()) return workspaceOpen();
       // A launch and its companion replace Home in one frame.
       const companion = key === launchSurface() ? launchCompanion() : null;
-      return companion == null || stageStackRef?.prepared(companion) === true;
+      return companion == null || stageStackRef.current?.prepared(companion) === true;
     },
   });
   const launchPresented = () => {
@@ -175,7 +175,7 @@ export function createShellResidency({ shell, activeProjectId, nav, showHome, la
       return key !== launchCompanion() || (launch != null && chatStack.prepared(launch));
     },
   });
-  stageStackRef = stageStack;
+  stageStackRef.current = stageStack;
   const presentedStageColumn = useStageLayoutPresentation({
     projectId: () => activeProjectId(),
     mounted: () => workspaceMounted() || (launchSurface() != null && !holdingHome()),
