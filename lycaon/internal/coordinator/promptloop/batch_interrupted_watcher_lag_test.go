@@ -4,9 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -43,15 +41,7 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 	}
 	msg := api.Message{ID: "msg-complete-leg"}
 
-	restoreDebounce := repochange.UseDebounce(ctx, 5*time.Second)
-	restored := false
-	restore := func() {
-		if !restored {
-			restored = true
-			restoreDebounce()
-		}
-	}
-	t.Cleanup(restore)
+	release := repochangetest.HoldDelivery(t, root)
 
 	testutil.FailErr(t, "external edit gate.go", os.WriteFile(gatePath, []byte("package gate\n\nfunc V() bool { return false }\n"), 0o600))
 
@@ -62,7 +52,7 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 			settledLag.sourceRevision, settledLag.sourceRootDigest, initRev)
 	}
 
-	restore()
+	release()
 	settledAfter, err := batch.settleToolResult(ctx, tc, toolCtx, msg, toolInvocation{invoked: true})
 	testutil.FailErr(t, "settleToolResult after flush", err)
 	if settledAfter.sourceRevision == "" || settledAfter.sourceRevision == initRev || settledAfter.sourceRootDigest != initRoot {
