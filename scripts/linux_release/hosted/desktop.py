@@ -26,7 +26,8 @@ PACKAGES = ['gdm3', 'gnome-session', 'gnome-shell', 'gnome-settings-daemon', 'gn
             'at-spi2-core', 'python3-pyatspi', 'python3-yaml', 'dbus-x11', 'xclip', 'xdotool',
             'xserver-xorg-core',
             'xserver-xorg-video-dummy', 'xserver-xorg-input-libinput', 'x11-xserver-utils',
-            'libgl1-mesa-dri', 'mesa-utils', 'fonts-dejavu-core', 'libglib2.0-bin', 'xauth']
+            'libgl1-mesa-dri', 'mesa-utils', 'fonts-dejavu-core', 'libglib2.0-bin', 'xauth',
+            'libxres1']
 XORG = '''Section "Device"
     Identifier "QualificationDummy"
     Driver "dummy"

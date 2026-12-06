@@ -161,3 +161,6 @@ class HostedDesktopTests(unittest.TestCase):
             for ancestor in (destination, *destination.parents):
                 if ancestor == Path('/usr/share') or Path('/usr/share') in ancestor.parents:
                     self.assertIn(ancestor, declared, 'changed package footprint requires an explicit hosted ownership review')
+
+    def test_hosted_desktop_packages_include_libxres1_for_x11_ownership_verification(self):
+        self.assertIn('libxres1', hosted.PACKAGES)
