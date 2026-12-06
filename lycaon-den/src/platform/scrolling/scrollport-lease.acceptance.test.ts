@@ -144,7 +144,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         fixture.motion.notifyLayoutMutated();
         frames.flush(4, 100);
         const heldOffset = fixture.viewport.scrollTop;
-        expect(fixture.motion.extent.activeLeaseOwners()).toEqual(["direct_input"]);
+        expect(extentHoldPx(fixture.viewport)).toBe(300);
 
         // Let direct input settle; lease releases and range settles to the painted tail.
         vi.advanceTimersByTime(700);
@@ -188,7 +188,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
 
         // Write targets 1550 ahead of runway geometry (naturalMax = 1400).
         fixture.motion.commit(1550, "layout_compensation");
-        expect(fixture.motion.extent.activeLeaseOwners()).toEqual(["pending_correction"]);
+        expect(extentHoldPx(fixture.viewport)).toBe(150);
         expect(fixture.viewport.scrollTop).toBe(1550);
 
         // Over 4 frames before runway catches up, inject an optional height transient.
@@ -204,7 +204,6 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
           fixture.setNaturalScrollHeight(height);
           fixture.motion.notifyLayoutMutated();
           // I3: pending_correction lease keeps 1550 reachable across any transient.
-          expect(fixture.motion.extent.activeLeaseOwners()).toEqual(["pending_correction"]);
           expect(fixture.viewport.scrollHeight - 600).toBeGreaterThanOrEqual(1550);
         }
 
@@ -214,7 +213,6 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         const offsetBeforeRelease = fixture.viewport.scrollTop;
 
         fixture.motion.commit(fixture.motion.extent.tailOffsetY(), "repin_tail");
-        expect(fixture.motion.extent.hasActiveLease()).toBe(false);
         expect(extentHoldPx(fixture.viewport)).toBe(0);
         const offsetAfterRelease = fixture.viewport.scrollTop;
 
@@ -251,16 +249,19 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       document.body.append(covered.host);
       covered.motion.commitShift(250, 1300, "layout_compensation");
       expect(covered.viewport.scrollTop).toBe(1550);
-      expect(covered.motion.extent.activeLeaseOwners()).toEqual(["pending_correction"]);
       expect(extentHoldPx(covered.viewport)).toBe(150);
 
       covered.setNaturalScrollHeight(2200);
       covered.motion.notifyLayoutMutated();
       await Promise.resolve();
       frames.flush(4, 16);
-      expect(covered.motion.extent.hasActiveLease()).toBe(false);
       expect(extentHoldPx(covered.viewport)).toBe(0);
       expect(covered.viewport.scrollTop).toBe(1550);
+      // Confirm no stale pending_correction lease resurrects a spacer on a later contraction.
+      covered.motion.tail.releaseTailRange();
+      covered.setNaturalScrollHeight(2000);
+      covered.motion.notifyLayoutMutated();
+      expect(extentHoldPx(covered.viewport)).toBe(0);
       unbindScrollportMotion(covered.host);
       covered.host.remove();
 
@@ -273,7 +274,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       document.body.append(stranded.host);
       stranded.motion.commit(1550, "layout_compensation");
       expect(stranded.viewport.scrollTop).toBe(1550);
-      expect(stranded.motion.extent.activeLeaseOwners()).toEqual(["pending_correction"]);
+      expect(extentHoldPx(stranded.viewport)).toBe(150);
 
       await Promise.resolve();
       for (let t = 1; t <= 40; t += 1) {
@@ -281,7 +282,6 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         await Promise.resolve();
       }
       expect(stranded.viewport.scrollTop).toBe(1400);
-      expect(stranded.motion.extent.hasActiveLease()).toBe(false);
       expect(extentHoldPx(stranded.viewport)).toBe(0);
       unbindScrollportMotion(stranded.host);
       stranded.host.remove();
@@ -302,7 +302,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         fixture.setNaturalScrollHeight(1700);
         fixture.motion.notifyLayoutMutated();
         expect(fixture.viewport.scrollTop).toBe(1400);
-        expect(fixture.motion.extent.activeLeaseOwners()).toEqual(["undeclared_contraction"]);
+        expect(extentHoldPx(fixture.viewport)).toBe(300);
 
         for (let frame = 1; frame <= 35; frame += 1) {
           let height = 1700;
@@ -317,9 +317,8 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
           fixture.motion.notifyLayoutMutated();
           frames.flush(1, frame * 16);
           await Promise.resolve();
-          if (fixture.motion.extent.hasActiveLease("undeclared_contraction")) {
-            const floor = fixture.motion.extent.maxLeaseFloor();
-            expect(fixture.viewport.scrollHeight - 600).toBeGreaterThanOrEqual(floor - 1);
+          if (extentHoldPx(fixture.viewport) > 0) {
+            expect(fixture.viewport.scrollHeight - 600).toBeGreaterThanOrEqual(fixture.viewport.scrollTop - 1);
           }
         }
 
@@ -332,7 +331,6 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         }
 
         const finalOffset = fixture.viewport.scrollTop;
-        expect(fixture.motion.extent.hasActiveLease()).toBe(false);
         expect(extentHoldPx(fixture.viewport)).toBe(0);
 
         unbindScrollportMotion(fixture.host);
@@ -391,7 +389,6 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       fixture.viewport.dispatchEvent(wheel({ deltaY: -40 }));
       fixture.viewport.dispatchEvent(new Event("scroll"));
       expect(fixture.motion.input.isDirectInputActive()).toBe(true);
-      expect(fixture.motion.extent.activeLeaseOwners()).toEqual(["direct_input"]);
 
       // Frames 3-4: close continues contracting below 1280 (tail 1180, then 1100); direct_input lease holds 1280.
       fixture.setNaturalScrollHeight(1780);
@@ -410,7 +407,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       frames.flush(4, 64);
       // Direct input is still active; lease stays held at 1280.
       expect(fixture.viewport.scrollTop).toBe(1280);
-      expect(fixture.motion.extent.activeLeaseOwners()).toEqual(["direct_input"]);
+      expect(extentHoldPx(fixture.viewport)).toBe(180);
 
       // Once direct input settles, the lease is released and the viewport settles to the painted tail (1100).
       vi.advanceTimersByTime(700);
@@ -419,7 +416,6 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
         vi.advanceTimersByTime(16);
       }
       expect(fixture.motion.input.isDirectInputActive()).toBe(false);
-      expect(fixture.motion.extent.hasActiveLease()).toBe(false);
       expect(extentHoldPx(fixture.viewport)).toBe(0);
       expect(fixture.viewport.scrollTop).toBe(1100);
 

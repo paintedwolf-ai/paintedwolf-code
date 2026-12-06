@@ -7,7 +7,6 @@ type TailPorts = {
   invalidateGeometry(): void;
   measureGeometry<T>(run: () => T): T;
   tailOffsetY(): number;
-  resizeRetainedExtent(caller?: string): void;
   extentHeld(): number;
   isDirectInputActive(): boolean;
   isThumbGestureActive(): boolean;
@@ -264,8 +263,6 @@ export class ScrollportTail {
       }
       const nextAttempts = this.deferredTailBoundAttempts;
       this.deferredTailBoundAttempts = 0;
-      // Range a gesture kept open settles to what the reader occupies once its claim ends.
-      this.ports.resizeRetainedExtent("deferTailBoundReconcile");
       // Geometry retries begin after the input claim expires.
       this.scheduleTailBoundReconcile(nextAttempts);
     }, remaining);

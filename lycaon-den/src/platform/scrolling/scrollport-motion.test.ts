@@ -10,7 +10,7 @@ import {
   bindScrollportMotion,
   createScrollportFixture,
   extentHoldPx,
-  flushRetainedExtentReclaim,
+  flushTailSettle,
   stubAnimationFrames,
   unbindTrackedScrollportMotion,
   wheel,
@@ -204,7 +204,7 @@ describe("ScrollportMotion extent", () => {
     setNaturalScrollHeight(900);
     motion.notifyLayoutMutated();
     expect(viewport.scrollTop).toBe(650);
-    await flushRetainedExtentReclaim(viewport);
+    await flushTailSettle(viewport);
     expect(viewport.scrollTop).toBe(600);
     if (intent === "wheel") motion.input.noteNativeInput("wheel");
     if (intent === "restore") motion.commit(600, "restore_anchor");
@@ -309,14 +309,14 @@ describe("ScrollportMotion extent", () => {
     motion.commit(500, "thumb_drag");
     expect(viewport.scrollTop).toBe(400);
     motion.input.endThumbGesture();
-    await flushRetainedExtentReclaim();
+    await flushTailSettle();
     expect(extentHoldPx(viewport)).toBe(0);
     expect(viewport.scrollTop).toBe(400);
 
     motion.input.beginThumbGesture();
     motion.commit(350, "thumb_drag");
     motion.input.endThumbGesture();
-    await flushRetainedExtentReclaim();
+    await flushTailSettle();
     expect(extentHoldPx(viewport)).toBe(0);
   });
 
@@ -384,7 +384,7 @@ describe("ScrollportMotion extent", () => {
     motion.notifyLayoutMutated();
     expect(extentHoldPx(viewport)).toBe(0);
 
-    await flushRetainedExtentReclaim();
+    await flushTailSettle();
     expect(extentHoldPx(viewport)).toBe(0);
   });
 
@@ -408,7 +408,7 @@ describe("ScrollportMotion extent", () => {
     expect(extentHoldPx(viewport)).toBe(398);
 
     // Reclaim removes unsupported blank extent.
-    await flushRetainedExtentReclaim(viewport);
+    await flushTailSettle(viewport);
     expect(viewport.scrollTop).toBe(302);
     expect(extentHoldPx(viewport)).toBe(0);
 
@@ -428,7 +428,7 @@ describe("ScrollportMotion extent", () => {
     expect(extentHoldPx(viewport)).toBe(0);
     expect(viewport.scrollTop).toBe(302);
 
-    await flushRetainedExtentReclaim();
+    await flushTailSettle();
     expect(viewport.scrollTop).toBe(302);
     expect(extentHoldPx(viewport)).toBe(0);
   });
@@ -478,7 +478,7 @@ describe("ScrollportMotion extent", () => {
     expect(extentHoldPx(viewport)).toBe(175);
     expect(viewport.scrollTop).toBe(1200);
 
-    await flushRetainedExtentReclaim(viewport);
+    await flushTailSettle(viewport);
     // Reclaim removes the remaining blank extent.
     expect(extentHoldPx(viewport)).toBe(0);
     expect(viewport.scrollTop).toBe(1025);

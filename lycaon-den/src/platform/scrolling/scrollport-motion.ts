@@ -51,13 +51,9 @@ class ScrollportMotion {
     this.trace = new ScrollportTrace(host, viewport);
     this.extent = new ScrollportExtent(host, viewport, content, {
       isDirectInputActive: () => this.input.isDirectInputActive(),
-      isThumbGestureActive: () => this.input.isThumbGestureActive(),
       isTailPinned: () => this.tail.isTailPinned(),
-      pressActive: () => this.pressAnchor.active,
       lastObservedOffset: () => this.lastObservedOffsetY,
       resolveTail: (natural) => this.tail.tailOffsetResolver?.(natural),
-      scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
-      reconcilePendingCorrection: () => this.reconcilePendingCorrection(),
       claimsInput: (event) => claimedInputEvents.get(event) === this,
       observeNaturalHeight: (natural) => this.trace.observeNaturalHeight(natural),
     });
@@ -65,7 +61,6 @@ class ScrollportMotion {
       invalidateGeometry: () => this.extent.invalidateGeometry(),
       measureGeometry: (run) => this.extent.measureGeometry(run),
       tailOffsetY: () => this.extent.tailOffsetY(),
-      resizeRetainedExtent: (caller) => this.extent.resizeRetainedExtent(caller),
       extentHeld: () => this.extent.extentHoldAppliedPx,
       isDirectInputActive: () => this.input.isDirectInputActive(),
       isThumbGestureActive: () => this.input.isThumbGestureActive(),
@@ -81,8 +76,7 @@ class ScrollportMotion {
       measureGeometry: (run) => this.extent.measureGeometry(run),
       nativeMaxOffsetY: () => this.extent.nativeMaxOffsetY(),
       reconcilePinnedTail: () => this.tail.reconcilePinnedTail(),
-      resizeRetainedExtent: (caller) => this.extent.resizeRetainedExtent(caller),
-      scheduleRetainedExtentReclaim: () => this.extent.scheduleRetainedExtentReclaim(),
+      scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
       acquireExtentLease: (owner, floorOffset, opts) => this.extent.acquire(owner, floorOffset, opts),
       extentHeld: () => this.extent.extentHoldAppliedPx,
       resetApplicationClaim: () => {
@@ -104,7 +98,7 @@ class ScrollportMotion {
     this.stopOffsetObservation = observeScrollportOffset(viewport, this.noteObservedOffset);
     this.pressAnchor = new ScrollportPressAnchor(host, viewport, {
       carry: (delta) => this.carryAnchoredContent(delta),
-      released: () => this.extent.scheduleRetainedExtentReclaim(),
+      released: () => this.tail.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES),
     });
   }
 
@@ -224,6 +218,7 @@ class ScrollportMotion {
   }
 
   private releasePendingCorrection(caller: string): void {
+    cancelScrollportFrame(this.viewport, this.reconcilePendingCorrection);
     const lease = this.pendingCorrectionLease;
     if (!lease) return;
     this.pendingCorrectionLease = undefined;
@@ -231,14 +226,21 @@ class ScrollportMotion {
     lease.release(caller);
   }
 
-  private reconcilePendingCorrection(): void {
-    if (!this.pendingCorrectionLease) return;
+  private schedulePendingCorrectionReconcile(): void {
+    if (this.disposed) return;
+    scheduleScrollportFrame(this.viewport, "measure", this.reconcilePendingCorrection);
+  }
+
+  private readonly reconcilePendingCorrection = (): void => {
+    if (this.disposed || !this.pendingCorrectionLease) return;
     this.extent.measureGeometry(() => {
       if (this.pendingCorrectionFloor <= this.extent.tailOffsetY() + SCROLL_EPSILON_PX) {
         this.releasePendingCorrection("pending_correction:covered");
+        return;
       }
+      this.tail.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
     });
-  }
+  };
 
   commit(
     nextOffset: number,
@@ -379,7 +381,7 @@ class ScrollportMotion {
             this.releasePendingCorrection(`write:${source}:landed`);
           } else {
             // Ensure a correction past the tail either releases once runway catches up or settles to the tail.
-            this.extent.scheduleRetainedExtentReclaim();
+            this.schedulePendingCorrectionReconcile();
           }
         }
       }
@@ -472,7 +474,6 @@ class ScrollportMotion {
         delta: Math.round(deltaY),
         applied: Math.round(applied),
       });
-      this.extent.scheduleRetainedExtentReclaim();
       return applied;
     });
   }

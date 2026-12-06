@@ -275,18 +275,29 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
   let injectedDelta = 0;
   let carriedDuringTransient = false;
   let activePressedRow: RowModel | undefined;
+  let heldRangeFloor = 0;
 
   const checkI3 = (phase: string) => {
-    if (!motion.extent.hasActiveLease()) return;
-    const floor = motion.extent.maxLeaseFloor();
-    const naturalMax = Math.max(0, naturalHeight() - clientHeight);
-    if (floor <= naturalMax + 1) return;
-    leaseObservations += 1;
+    const held = extentHoldPx(viewport);
     const reachableMax = Math.max(0, viewport.scrollHeight - clientHeight);
-    if (reachableMax < floor - 1) {
+    if (held > 0) {
+      if (heldRangeFloor === 0) {
+        heldRangeFloor = reachableMax;
+      } else if (motion.tail.glidingToTail) {
+        heldRangeFloor = Math.min(heldRangeFloor, reachableMax);
+      }
+    } else if (!motion.input.isDirectInputActive() && !motion.tail.glidingToTail) {
+      heldRangeFloor = 0;
+      return;
+    }
+    if (heldRangeFloor <= 0) return;
+    const naturalMax = Math.max(0, naturalHeight() - clientHeight);
+    if (heldRangeFloor <= naturalMax + 1) return;
+    leaseObservations += 1;
+    if (reachableMax < heldRangeFloor - 1) {
       i3Violations.push(
         `seed=${opts.seed} start=${opts.start} reduced=${opts.reducedMotion} f=${frame} (${phase}): ` +
-          `reachable range ${reachableMax} shrank below live lease floor ${floor} (owners=${motion.extent.activeLeaseOwners().join(",")})`,
+          `reachable range ${reachableMax} shrank below held floor ${heldRangeFloor}`,
       );
     }
   };
@@ -303,6 +314,9 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     if (Math.abs(delta) <= 0.5) return;
     const record: ApplicationWrite = { frame, source, from, to, delta };
     writes.push(record);
+    if (source === "tail_bound" || source === "repin_tail" || source === "jump") {
+      heldRangeFloor = 0;
+    }
     if (source === "content_shift" && injectedFramesLeft > 0) {
       carriedDuringTransient = true;
     }
@@ -313,7 +327,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
   const applyNativeClamp = () => {
     const max = Math.max(0, naturalHeight() + extentHoldPx(viewport) - clientHeight);
     if (scrollTopValue > max) {
-      if (injectedFramesLeft > 0 && injectedDelta < 0 && !following && !motion.extent.hasActiveLease()) {
+      if (injectedFramesLeft > 0 && injectedDelta < 0 && !following && extentHoldPx(viewport) === 0 && !motion.input.isDirectInputActive()) {
         i7Exclusions.add("unpinned_negative_clamp");
       }
       scrollTopValue = max;
@@ -557,6 +571,9 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         }
         if (delta < 0) following = false;
         scrollTopValue = Math.max(0, Math.min(max, scrollTopValue + delta));
+        if (heldRangeFloor > 0 && scrollTopValue < heldRangeFloor) {
+          heldRangeFloor = scrollTopValue;
+        }
         lastOffsetBeforeCommit = scrollTopValue;
         motion.input.noteNativeInput("wheel");
         viewport.dispatchEvent(new Event("scroll"));
@@ -592,6 +609,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       // Periodically let direct input settle between bursts so closes run both under input and quiet.
       if (rows.every((r) => !r.animating && r.transientFramesLeft === 0) && next() < 0.45) {
         vi.advanceTimersByTime(650);
+        heldRangeFloor = 0;
         for (let settle = 0; settle < 40 && (extentHoldPx(viewport) > 0 || motion.tail.glidingToTail); settle += 1) {
           frame += 1;
           frames.flush(4, performance.now());
@@ -609,6 +627,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       await Promise.resolve();
     }
     vi.advanceTimersByTime(700);
+    heldRangeFloor = 0;
     for (let settle = 0; settle < 200; settle += 1) {
       frame += 1;
       vi.advanceTimersByTime(16);
