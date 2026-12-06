@@ -33,6 +33,23 @@ class CaseTimeBudgetExceeded(Exception):
         self.budget = budget
 
 
+class CampaignInterrupted(Exception):
+    """A controlled interruption aborted the campaign before remaining cases ran."""
+
+
+def _retain_driver_failure(binding: dict, capability: str, case: str, retained: Path, reason: dict) -> dict:
+    # A driver may have already retained partial observations; do not replace them.
+    existing = retained / capability / case
+    if existing.exists():
+        path = existing / "driver-failure.json"
+        raw = (json.dumps(reason, sort_keys=True) + "\n").encode()
+        with path.open("xb") as stream:
+            stream.write(raw)
+        return {"id": case, "status": "failed",
+                "evidence": [{"path": path.relative_to(retained).as_posix(), "sha256": hashlib.sha256(raw).hexdigest()}]}
+    return retain(binding, capability, case, retained, "failed", reason)
+
+
 def within_budget(budget: int, call):
     def expire(signum, frame):
         raise CaseTimeBudgetExceeded(budget)
@@ -178,43 +195,70 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                            ("driver-registry.json", registry(catalog, artifact["installation"])), ("variant.json", variant_observation)):
         (output / name).write_text(json.dumps(document, sort_keys=True, indent=2) + "\n")
     results = []
-    for row in rows:
-        cases = []
-        for case in row["cases"]:
-            try:
-                result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
-                          if variant_error else execute_case(binding, row["capability"], case, retained))
-            except CaseTimeBudgetExceeded as error:
-                result = retain(binding, row["capability"], case, retained, "failed",
-                                {"reason": "case-time-budget-exceeded", "budget_seconds": error.budget})
-            except CaseFailed as error:
-                failed_case = case if not (retained / row["capability"] / case).exists() else case + "-product-failure"
-                result = retain(binding, row["capability"], failed_case, retained, "failed",
-                                {"reason": str(error), **getattr(error, "observations", {})},
-                                getattr(error, "streams", None))
-                result["id"] = case
-            except CaseUnavailable as error:
-                result = retain(binding, row["capability"], case, retained, "unverified",
-                                {"reason": str(error), **getattr(error, "observations", {})}, getattr(error, "streams", None))
-            except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
-                # A driver may have already retained partial observations; do not replace them.
-                reason = {"reason": "native-case-execution-failed", "error_type": type(error).__name__, "error": str(error)}
-                existing = retained / row["capability"] / case
-                if existing.exists():
-                    path = existing / "driver-failure.json"
-                    raw = (json.dumps(reason, sort_keys=True) + "\n").encode()
-                    with path.open("xb") as stream:
-                        stream.write(raw)
-                    result = {"id": case, "status": "failed", "evidence": [{"path": path.relative_to(retained).as_posix(), "sha256": hashlib.sha256(raw).hexdigest()}]}
-                else:
-                    result = retain(binding, row["capability"], case, retained, "failed", reason)
-            cases.append(result)
-        status = "failed" if any(case["status"] == "failed" for case in cases) else "unverified" if any(case["status"] != "passed" for case in cases) else "passed"
-        results.append({"row_id": row["id"], "source_commit": source, "artifact_id": artifact_id,
-                        "tier": row["tier"], "execution": "native", "status": status,
-                        "cases": cases, "environment_facts": facts,
-                        "variants": [{"id": variant_id, "status": status,
-                                      "observed": observed(observations, snapshot, variant_observation)}]})
+    interrupted_base: BaseException | None = None
+    previous_sigterm = signal.getsignal(signal.SIGTERM)
+    def handle_sigterm(signum, frame):
+        raise CampaignInterrupted("campaign interrupted by SIGTERM")
+    signal.signal(signal.SIGTERM, handle_sigterm)
+    try:
+        for row_index, row in enumerate(rows):
+            cases = []
+            for case_index, case in enumerate(row["cases"]):
+                try:
+                    result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
+                              if variant_error else execute_case(binding, row["capability"], case, retained))
+                except CaseTimeBudgetExceeded as error:
+                    result = retain(binding, row["capability"], case, retained, "failed",
+                                    {"reason": "case-time-budget-exceeded", "budget_seconds": error.budget})
+                except CaseFailed as error:
+                    failed_case = case if not (retained / row["capability"] / case).exists() else case + "-product-failure"
+                    result = retain(binding, row["capability"], failed_case, retained, "failed",
+                                    {"reason": str(error), **getattr(error, "observations", {})},
+                                    getattr(error, "streams", None))
+                    result["id"] = case
+                except CaseUnavailable as error:
+                    result = retain(binding, row["capability"], case, retained, "unverified",
+                                    {"reason": str(error), **getattr(error, "observations", {})}, getattr(error, "streams", None))
+                except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
+                    reason = {"reason": "native-case-execution-failed", "error_type": type(error).__name__, "error": str(error)}
+                    result = _retain_driver_failure(binding, row["capability"], case, retained, reason)
+                except BaseException as error:
+                    reason = {"reason": "campaign-interrupted", "error_type": type(error).__name__, "error": str(error)}
+                    cases.append(_retain_driver_failure(binding, row["capability"], case, retained, reason))
+                    interrupted_by = f"{row['capability']}/{case}"
+                    for later_case in row["cases"][case_index + 1:]:
+                        cases.append(retain(binding, row["capability"], later_case, retained, "unverified",
+                                            {"reason": "campaign-interrupted-before-case", "interrupted_by": interrupted_by}))
+                    row_status = "failed"
+                    results.append({"row_id": row["id"], "source_commit": source, "artifact_id": artifact_id,
+                                    "tier": row["tier"], "execution": "native", "status": row_status,
+                                    "cases": cases, "environment_facts": facts,
+                                    "variants": [{"id": variant_id, "status": row_status,
+                                                  "observed": observed(observations, snapshot, variant_observation)}]})
+                    for later_row in rows[row_index + 1:]:
+                        later_cases = [retain(binding, later_row["capability"], later_case, retained, "unverified",
+                                              {"reason": "campaign-interrupted-before-case", "interrupted_by": interrupted_by})
+                                       for later_case in later_row["cases"]]
+                        results.append({"row_id": later_row["id"], "source_commit": source, "artifact_id": artifact_id,
+                                        "tier": later_row["tier"], "execution": "native", "status": "unverified",
+                                        "cases": later_cases, "environment_facts": facts,
+                                        "variants": [{"id": variant_id, "status": "unverified",
+                                                      "observed": observed(observations, snapshot, variant_observation)}]})
+                    if not isinstance(error, Exception):
+                        interrupted_base = error
+                    break
+                cases.append(result)
+            else:
+                status = "failed" if any(case["status"] == "failed" for case in cases) else "unverified" if any(case["status"] != "passed" for case in cases) else "passed"
+                results.append({"row_id": row["id"], "source_commit": source, "artifact_id": artifact_id,
+                                "tier": row["tier"], "execution": "native", "status": status,
+                                "cases": cases, "environment_facts": facts,
+                                "variants": [{"id": variant_id, "status": status,
+                                              "observed": observed(observations, snapshot, variant_observation)}]})
+                continue
+            break
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
     campaign = {"format_version": 1, "source_commit": source, "artifacts": final["artifacts"], "results": results}
     (output / "campaign.json").write_text(json.dumps(campaign, indent=2, sort_keys=True) + "\n")
     execution = {"format_version": 1, "execution_nonce": execution_nonce, "source_commit": source,
@@ -222,6 +266,8 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
     with (output / "execution.json").open("x") as stream:
         json.dump(execution, stream, sort_keys=True)
         stream.write("\n")
+    if interrupted_base is not None:
+        raise interrupted_base
     return campaign
 
 

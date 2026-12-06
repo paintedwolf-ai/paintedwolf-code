@@ -104,6 +104,22 @@ class ControllerInputRetentionTests(unittest.TestCase):
                                 limits=Limits(max_files=1) if mutation=="count" else Limits())
                 self.assertFalse((root/"retained").exists())
 
+    def test_optional_root_files_allow_partial_sets_while_refusing_unexpected_entries(self):
+        from linux_release.campaign.artifact_bundle import retain_tree
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            (source / "evidence").mkdir(parents=True)
+            (source / "binding.json").write_bytes(b"{}")
+            retain_tree(source, root / "partial", root_files=set(),
+                        optional_root_files={"binding.json", "campaign.json"}, root_dirs={"evidence"})
+            self.assertEqual((root / "partial/binding.json").read_bytes(), b"{}")
+            (source / "unexpected.json").write_bytes(b"bad")
+            with self.assertRaisesRegex(ValueError, "missing or unexpected"):
+                retain_tree(source, root / "refused", root_files=set(),
+                            optional_root_files={"binding.json", "campaign.json"}, root_dirs={"evidence"})
+            self.assertFalse((root / "refused").exists())
+
 
 class ImmutableCampaignLimitsTests(unittest.TestCase):
     def test_limits_are_explicit_immutable_and_cannot_raise_the_aggregate_byte_cap(self):
