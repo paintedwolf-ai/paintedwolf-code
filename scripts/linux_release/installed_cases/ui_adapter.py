@@ -306,11 +306,26 @@ def add_litellm_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
         ui.click('Add AI provider', require_showing=False, dialog_name='Add an AI provider')
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
-        witness = provider_for_endpoint(app, label, fixture.base_url, expected_kind='litellm-proxy')
-        if witness is not None:
+        auth_observed = any(
+            isinstance(obs, dict)
+            and obs.get('kind') == 'litellm-proxy'
+            and obs.get('fixture_credential_observed') is True
+            for obs in getattr(fixture, 'discovery_observations', ())
+        )
+        if not auth_observed:
+            time.sleep(0.1)
+            continue
+        witness = provider_for_endpoint(
+            app,
+            label,
+            fixture.base_url,
+            expected_kind='litellm-proxy',
+            credential_observed=True,
+        )
+        if witness is not None and witness.get('requires_api_key') is True and witness.get('credential_present') is True:
             return label, witness, [*onboarding, *nav]
         time.sleep(0.1)
-    raise ValueError('normal provider form did not persist the selected LiteLLM provider')
+    raise ValueError('normal provider form did not persist the selected LiteLLM provider with verified credential')
 
 
 def select_discovered_model_via_ui(app, label: str, model: str, provider_id: str, timeout: float = 15.0) -> dict:
