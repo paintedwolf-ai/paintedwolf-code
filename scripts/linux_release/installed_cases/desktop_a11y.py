@@ -303,6 +303,33 @@ def _set_and_verify_text_scale(session: dict, value: str, expected: float) -> di
     return probe
 
 
+def _restore_text_scale(session: dict, original_scale: str, expected: float) -> tuple[bool, dict]:
+    probe: dict = {
+        "expected": expected,
+        "gsettings_matched": False,
+        "portal_available": False,
+        "portal_matched": False,
+    }
+    try:
+        gsettings_stderr = _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", original_scale)
+        probe = _wait_for_text_scale_propagation(session, expected)
+        probe["gsettings_set_stderr"] = gsettings_stderr
+    except CaseUnavailable as exc:
+        probe["primary_error"] = str(exc)
+    if not _scale_probe_matched(probe):
+        try:
+            dconf_res = _dconf_write(session, "/org/gnome/desktop/interface/text-scaling-factor", original_scale)
+        except CaseUnavailable as exc:
+            dconf_res = {"attempted": True, "available": False, "error": str(exc)}
+        if dconf_res.get("attempted") and dconf_res.get("returncode") == 0:
+            try:
+                probe = _wait_for_text_scale_propagation(session, expected, timeout=min(_SCALE_PROPAGATION_TIMEOUT_S, 2.0))
+            except CaseUnavailable as exc:
+                probe["readback_error"] = str(exc)
+        probe["dconf_fallback"] = dconf_res
+    return _scale_probe_matched(probe), probe
+
+
 def _scaling_growth(default_metrics: dict, large_metrics: dict) -> tuple[bool, bool]:
     default_controls = default_metrics["controls"]
     large_controls = large_metrics["controls"]
@@ -348,7 +375,20 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
     session = graphical_session()
     original_scale = _gsettings_get(session, "org.gnome.desktop.interface", "text-scaling-factor")
     try:
+        original_scale_value = float(original_scale)
+    except ValueError as exc:
+        raise CaseUnavailable(f"gsettings-invalid-text-scale:{original_scale}") from exc
+    primary_exc: BaseException | None = None
+    restore_ok = True
+    restore_probe: dict | None = None
+    try:
         default_scale_probe = _set_and_verify_text_scale(session, "1.0", 1.0)
+        if not _scale_probe_matched(default_scale_probe):
+            unavailable = CaseUnavailable("desktop-settings-did-not-persist-text-scale")
+            unavailable.observations = {
+                "default_scale_probe": default_scale_probe,
+            }
+            raise unavailable
         default_witness, default_metrics, _ = _measure_at_scale(binding)
         large_scale_probe = _set_and_verify_text_scale(session, "1.5", 1.5)
         if not _scale_probe_matched(large_scale_probe):
@@ -362,11 +402,15 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
             binding,
             baseline_metrics=default_metrics,
         )
+    except BaseException as exc:
+        primary_exc = exc
+        raise
     finally:
-        try:
-            _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", original_scale)
-        except CaseUnavailable:
-            pass
+        restore_ok, restore_probe = _restore_text_scale(session, original_scale, original_scale_value)
+        if primary_exc is not None and not restore_ok and isinstance(primary_exc, (CaseFailed, CaseUnavailable)):
+            existing = dict(getattr(primary_exc, "observations", None) or {})
+            existing["restore_scale_probe"] = restore_probe
+            primary_exc.observations = existing
 
     default_controls = default_metrics["controls"]
     large_controls = large_metrics["controls"]
@@ -385,6 +429,7 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
             "large_controls": large_controls,
             "default_scale_probe": default_scale_probe,
             "large_scale_probe": large_scale_probe,
+            "restore_scale_probe": restore_probe,
         }
         failure.streams = streams
         raise failure
@@ -395,6 +440,7 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
         failure.observations = {
             "default_scale_probe": default_scale_probe,
             "large_scale_probe": large_scale_probe,
+            "restore_scale_probe": restore_probe,
             "default_controls": default_controls,
             "large_controls": large_controls,
             "default_text_sizes": {
@@ -409,11 +455,24 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
         failure.streams = streams
         raise failure
 
+    if not restore_ok:
+        failure = CaseFailed("large-text-scale-restore-failed")
+        failure.observations = {
+            "default_witness": default_witness,
+            "large_witness": large_witness,
+            "default_scale_probe": default_scale_probe,
+            "large_scale_probe": large_scale_probe,
+            "restore_scale_probe": restore_probe,
+        }
+        failure.streams = streams
+        raise failure
+
     observations = {
         "default_witness": default_witness,
         "large_witness": large_witness,
         "default_scale_probe": default_scale_probe,
         "large_scale_probe": large_scale_probe,
+        "restore_scale_probe": restore_probe,
         "default_controls": default_controls,
         "large_controls": large_controls,
         "text_scaled": text_grew,
