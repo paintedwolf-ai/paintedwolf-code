@@ -35,7 +35,7 @@ NON_US_PHYSICAL_KEYCODES = (21, 44, 39)  # evdev KEY_Y, KEY_Z, KEY_SEMICOLON
 NON_US_ALTGR_KEYCODE = (100, 18)  # evdev KEY_RIGHTALT + KEY_E -> '€' under de
 NON_US_EXPECTED_US_PREFIX = "yz;"
 NON_US_EXPECTED_DE = "zyö€"
-from .desktop_wayland_session import (
+from .wayland.session import (
     PureWaylandSession,
     _COMPOSER_NAMES,
     _ONBOARDING_PRIORITY_LABELS,
@@ -44,7 +44,7 @@ from .desktop_wayland_session import (
     _extract_pw_nodes,
     _walk_sway_tree,
 )
-from .desktop_wayland_templates import (
+from .wayland.templates import (
     _PEER_WINDOW_PY,
     _SWAY_CONFIG,
     _US_XKB_INPUT,
