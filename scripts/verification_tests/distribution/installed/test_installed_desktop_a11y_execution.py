@@ -171,6 +171,25 @@ class InstalledDesktopA11yTests(unittest.TestCase):
         self.assertIsNone(a11y.parse_pt_size("auto"))
         self.assertIsNone(a11y.parse_pt_size(None))
 
+    def test_session_command_env_overrides_inherited_runner_home(self):
+        captured: dict[str, str] = {}
+
+        def fake_run(argv, **kwargs):
+            captured.update(kwargs.get("env") or {})
+            return subprocess.CompletedProcess(argv, 0, "1.5\n", "")
+
+        fake_pw = SimpleNamespace(pw_dir="/home/paintedwolf-test")
+        session = {"id": "2", "Type": "x11", "Desktop": "GNOME", "User": "1002", "DISPLAY": ":0"}
+        with patch.dict("os.environ", {"HOME": "/home/runner", "XDG_CONFIG_HOME": "/home/runner/.config"}), \
+             patch.object(a11y, "session_environment", return_value={"HOME": "/home/runner", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+             patch.object(a11y.pwd, "getpwuid", return_value=fake_pw) as pw_mock, \
+             patch.object(a11y.subprocess, "run", side_effect=fake_run):
+            a11y._gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.5")
+
+        pw_mock.assert_called_once_with(1002)
+        self.assertEqual(captured["HOME"], "/home/paintedwolf-test")
+        self.assertEqual(captured["XDG_CONFIG_HOME"], "/home/paintedwolf-test/.config")
+
     def test_atspi_text_attributes_passes_and_fails_closed(self):
         rich_attrs = ["family-name:Inter", "size:8pt", "fg-color:28,27,26", "weight:500"]
         api = _make_api([
