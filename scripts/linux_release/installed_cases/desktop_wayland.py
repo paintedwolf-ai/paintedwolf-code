@@ -14,7 +14,9 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -44,6 +46,20 @@ _ONBOARDING_PRIORITY_LABELS = (
     "Start",
     "Done",
 )
+_OWNED_AT_SPI_APP_NAMES = frozenset({
+    "paintedwolf",
+    "paintedwolfcode",
+    "devpaintedwolfcode",
+})
+_COMPOSER_NAMES = frozenset({
+    "describe your idea",
+    "describe your idea…",
+    "describe your idea...",
+    "what would you like to work on?",
+    "message",
+    "ask anything",
+    "chat input",
+})
 
 _SWAY_CONFIG = """\
 xwayland disable
@@ -244,16 +260,22 @@ def _extract_pw_nodes(tree: dict) -> tuple[list[dict], int, int]:
 class PureWaylandSession:
     """Isolated headless sway (xwayland disable) session hosting the installed app."""
 
-    def __init__(self, binding: dict, *, need_vk_combo: bool = False):
+    def __init__(self, binding: dict, *, need_vk_combo: bool = False, scratch_dir: Path | None = None):
         self.binding = binding
         self.need_vk_combo = need_vk_combo
+        self._scratch_dir: Path | None = Path(scratch_dir) if scratch_dir is not None else None
         self.tmpdir: Path | None = None
         self.env: dict[str, str] = {}
         self._procs: list[subprocess.Popen] = []
         self._dbus_proc: subprocess.Popen | None = None
         self._sway_proc: subprocess.Popen | None = None
+        self._app_proc: subprocess.Popen | None = None
+        self._owned_app_pids: set[int] = set()
         self._prev_dbus_address: str | None = None
+        self._prev_atspi_address: str | None = None
         self._dbus_exported = False
+        self._app_out_file = None
+        self._app_err_file = None
         self.vk_bin: Path | None = None
         self.us_xkb: Path | None = None
         self.app_stdout = b""
@@ -269,122 +291,140 @@ class PureWaylandSession:
         if not launcher.is_file():
             raise CaseUnavailable("installed-pw-launch-unavailable")
 
-        self.tmpdir = Path(tempfile.mkdtemp(prefix="pw-wayland-case-"))
-        home = self.tmpdir / "home"
-        runtime = self.tmpdir / "run"
-        home.mkdir(mode=0o700)
-        runtime.mkdir(mode=0o700)
-        (self.tmpdir / "sway.conf").write_text(_SWAY_CONFIG)
+        if self._scratch_dir is not None:
+            self.tmpdir = self._scratch_dir
+            self.tmpdir.mkdir(parents=True, exist_ok=True)
+        else:
+            self.tmpdir = Path(tempfile.mkdtemp(prefix="pw-wayland-case-"))
+        try:
+            home = self.tmpdir / "home"
+            runtime = self.tmpdir / "run"
+            home.mkdir(mode=0o700)
+            runtime.mkdir(mode=0o700)
+            (self.tmpdir / "sway.conf").write_text(_SWAY_CONFIG)
 
-        if self.need_vk_combo:
-            self._build_vk_combo()
+            if self.need_vk_combo:
+                self._build_vk_combo()
 
-        # Isolated session D-Bus without DISPLAY
-        dbus_sock = runtime / "bus"
-        self.env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "HOME": str(home),
-            "XDG_RUNTIME_DIR": str(runtime),
-            "XDG_SESSION_TYPE": "wayland",
-            "XDG_CURRENT_DESKTOP": "sway",
-            "WLR_BACKENDS": "headless",
-            "WLR_LIBINPUT_NO_DEVICES": "1",
-            "WLR_RENDERER": "pixman",
-            "GDK_BACKEND": "wayland",
-            "GTK_A11Y": "atspi",
-            "ACCESSIBILITY_ENABLED": "1",
-            "NO_AT_BRIDGE": "0",
-            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={dbus_sock}",
-        }
-        self._dbus_proc = subprocess.Popen(
-            ["dbus-daemon", "--session", f"--address=unix:path={dbus_sock}", "--nofork"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=self.env,
-        )
-        self._procs.append(self._dbus_proc)
-        for _ in range(30):
-            if dbus_sock.exists():
-                break
-            time.sleep(0.1)
-        # Export isolated session bus address to the current process so in-process
-        # pyatspi/dbind connects to this session's AT-SPI bus rather than aborting.
-        self._prev_dbus_address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
-        os.environ["DBUS_SESSION_BUS_ADDRESS"] = self.env["DBUS_SESSION_BUS_ADDRESS"]
-        self._dbus_exported = True
-
-        atspi_bin = Path("/usr/libexec/at-spi-bus-launcher")
-        if atspi_bin.is_file():
-            self._procs.append(
-                subprocess.Popen(
-                    [str(atspi_bin), "--launch-immediately"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    env=self.env,
-                )
+            # Isolated session D-Bus without DISPLAY
+            dbus_sock = runtime / "bus"
+            self.env = {
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": str(home),
+                "XDG_RUNTIME_DIR": str(runtime),
+                "XDG_SESSION_TYPE": "wayland",
+                "XDG_CURRENT_DESKTOP": "sway",
+                "WLR_BACKENDS": "headless",
+                "WLR_LIBINPUT_NO_DEVICES": "1",
+                "WLR_RENDERER": "pixman",
+                "GDK_BACKEND": "wayland",
+                "GTK_A11Y": "atspi",
+                "ACCESSIBILITY_ENABLED": "1",
+                "NO_AT_BRIDGE": "0",
+                "DBUS_SESSION_BUS_ADDRESS": f"unix:path={dbus_sock}",
+            }
+            self._dbus_proc = subprocess.Popen(
+                ["dbus-daemon", "--session", f"--address=unix:path={dbus_sock}", "--nofork"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=self.env,
             )
-            time.sleep(0.4)
-            for prop in ("IsEnabled", "ScreenReaderEnabled"):
-                subprocess.run(
-                    [
-                        "gdbus", "call", "--session", "--dest", "org.a11y.Bus",
-                        "--object-path", "/org/a11y/bus",
-                        "--method", "org.freedesktop.DBus.Properties.Set",
-                        "org.a11y.Status", prop, "<true>",
-                    ],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    env=self.env,
-                    check=False,
+            self._procs.append(self._dbus_proc)
+            for _ in range(30):
+                if dbus_sock.exists():
+                    break
+                time.sleep(0.1)
+            # Export isolated session bus address to the current process (and clear any outer
+            # AT_SPI_BUS_ADDRESS override) so in-process pyatspi/dbind connects to this session's
+            # AT-SPI bus rather than aborting or leaking to an outer desktop bus.
+            self._prev_dbus_address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+            self._prev_atspi_address = os.environ.get("AT_SPI_BUS_ADDRESS")
+            os.environ["DBUS_SESSION_BUS_ADDRESS"] = self.env["DBUS_SESSION_BUS_ADDRESS"]
+            os.environ.pop("AT_SPI_BUS_ADDRESS", None)
+            self._dbus_exported = True
+
+            atspi_bin = Path("/usr/libexec/at-spi-bus-launcher")
+            if atspi_bin.is_file():
+                self._procs.append(
+                    subprocess.Popen(
+                        [str(atspi_bin), "--launch-immediately"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        env=self.env,
+                    )
                 )
+                time.sleep(0.4)
+                for prop in ("IsEnabled", "ScreenReaderEnabled"):
+                    subprocess.run(
+                        [
+                            "gdbus", "call", "--session", "--dest", "org.a11y.Bus",
+                            "--object-path", "/org/a11y/bus",
+                            "--method", "org.freedesktop.DBus.Properties.Set",
+                            "org.a11y.Status", prop, "<true>",
+                        ],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        env=self.env,
+                        check=False,
+                    )
 
-        self._sway_proc = subprocess.Popen(
-            ["sway", "-c", str(self.tmpdir / "sway.conf")],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=self.env,
-        )
-        self._procs.append(self._sway_proc)
-        for _ in range(50):
-            socks = list(runtime.glob("sway-ipc.*.sock"))
-            wls = [p for p in runtime.glob("wayland-*") if not p.name.endswith(".lock")]
-            if socks and wls:
-                self.env["SWAYSOCK"] = str(socks[0])
-                self.env["WAYLAND_DISPLAY"] = wls[0].name
-                break
-            time.sleep(0.2)
-        if "SWAYSOCK" not in self.env or "WAYLAND_DISPLAY" not in self.env:
-            raise CaseUnavailable("headless-sway-failed-to-initialize")
+            self._sway_proc = subprocess.Popen(
+                ["sway", "-c", str(self.tmpdir / "sway.conf")],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=self.env,
+            )
+            self._procs.append(self._sway_proc)
+            for _ in range(50):
+                socks = list(runtime.glob("sway-ipc.*.sock"))
+                wls = [p for p in runtime.glob("wayland-*") if not p.name.endswith(".lock")]
+                if socks and wls:
+                    self.env["SWAYSOCK"] = str(socks[0])
+                    self.env["WAYLAND_DISPLAY"] = wls[0].name
+                    break
+                time.sleep(0.2)
+            if "SWAYSOCK" not in self.env or "WAYLAND_DISPLAY" not in self.env:
+                raise CaseUnavailable("headless-sway-failed-to-initialize")
 
-        subprocess.run(
-            [
-                "dbus-update-activation-environment",
-                "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
-                "GDK_BACKEND", "GTK_A11Y", "ACCESSIBILITY_ENABLED", "NO_AT_BRIDGE",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=self.env,
-            check=False,
-        )
+            subprocess.run(
+                [
+                    "dbus-update-activation-environment",
+                    "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+                    "GDK_BACKEND", "GTK_A11Y", "ACCESSIBILITY_ENABLED", "NO_AT_BRIDGE",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=self.env,
+                check=False,
+            )
 
-        self._app_out_file = (self.tmpdir / "app-stdout.bin").open("wb")
-        self._app_err_file = (self.tmpdir / "app-stderr.bin").open("wb")
-        self._procs.append(
-            subprocess.Popen(
+            self._app_out_file = (self.tmpdir / "app-stdout.bin").open("wb")
+            self._app_err_file = (self.tmpdir / "app-stderr.bin").open("wb")
+            self._app_proc = subprocess.Popen(
                 [str(launcher)],
                 stdout=self._app_out_file,
                 stderr=self._app_err_file,
                 env=self.env,
             )
-        )
-        deadline = time.monotonic() + 45.0
-        while time.monotonic() < deadline:
-            nodes, _, _ = self.pw_nodes()
-            if nodes and self.health_status() == 200:
-                return self
-            time.sleep(0.5)
-        raise CaseFailed("installed app failed to reach healthy xdg_shell window under pure Wayland")
+            self._procs.append(self._app_proc)
+            deadline = time.monotonic() + 45.0
+            while time.monotonic() < deadline:
+                nodes, _, _ = self.pw_nodes()
+                if nodes and self.health_status() == 200:
+                    self._owned_app_pids = {
+                        pid
+                        for pid in (
+                            getattr(self._app_proc, "pid", None),
+                            *(n.get("pid") for n in nodes),
+                        )
+                        if isinstance(pid, int) and pid > 0
+                    }
+                    return self
+                time.sleep(0.5)
+            raise CaseFailed("installed app failed to reach healthy xdg_shell window under pure Wayland")
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
 
     def _build_vk_combo(self) -> None:
         assert self.tmpdir is not None
@@ -416,25 +456,33 @@ class PureWaylandSession:
                 os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
             else:
                 os.environ["DBUS_SESSION_BUS_ADDRESS"] = self._prev_dbus_address
+            if self._prev_atspi_address is None:
+                os.environ.pop("AT_SPI_BUS_ADDRESS", None)
+            else:
+                os.environ["AT_SPI_BUS_ADDRESS"] = self._prev_atspi_address
             self._dbus_exported = False
         for proc in reversed(self._procs):
             try:
                 proc.terminate()
             except OSError:
                 pass
-        time.sleep(0.3)
+        if self._procs:
+            time.sleep(0.3)
         for proc in reversed(self._procs):
             try:
                 proc.kill()
                 proc.wait(timeout=2)
             except Exception:
                 pass
-        for f in (getattr(self, "_app_out_file", None), getattr(self, "_app_err_file", None)):
+        self._procs.clear()
+        for attr in ("_app_out_file", "_app_err_file"):
+            f = getattr(self, attr, None)
             if f is not None:
                 try:
                     f.close()
                 except OSError:
                     pass
+                setattr(self, attr, None)
         if self.tmpdir is not None:
             for attr, fname in (("app_stdout", "app-stdout.bin"), ("app_stderr", "app-stderr.bin")):
                 p = self.tmpdir / fname
@@ -446,6 +494,7 @@ class PureWaylandSession:
                     subprocess.run([umount, "-u", str(doc_mount)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
                     break
             shutil.rmtree(self.tmpdir, ignore_errors=True)
+            self.tmpdir = None
         return False
 
     def run(self, cmd: list[str], *, timeout: float = 10.0) -> tuple[int, str, str]:
@@ -558,16 +607,35 @@ class PureWaylandSession:
         except ImportError:
             raise CaseUnavailable("pyatspi-unavailable") from None
 
+        def _owned_pids() -> set[int]:
+            pids = set(self._owned_app_pids)
+            app_pid = getattr(self._app_proc, "pid", None)
+            if isinstance(app_pid, int) and app_pid > 0:
+                pids.add(app_pid)
+            return pids
+
         def pw_apps():
             desktop = pyatspi.Registry.getDesktop(0)
+            owned_pids = _owned_pids()
             apps = []
             for i in range(desktop.childCount):
                 child = desktop.getChildAtIndex(i)
                 if child is None:
                     continue
                 norm = "".join(ch for ch in (child.name or "").lower() if ch.isalnum())
-                if "paintedwolf" in norm:
-                    apps.append(child)
+                if norm not in _OWNED_AT_SPI_APP_NAMES:
+                    continue
+                if owned_pids:
+                    get_pid = getattr(child, "get_process_id", None)
+                    if not callable(get_pid):
+                        continue
+                    try:
+                        child_pid = get_pid()
+                    except Exception:
+                        continue
+                    if child_pid not in owned_pids:
+                        continue
+                apps.append(child)
             return apps
 
         def iter_desc(node, limit=4000):
@@ -591,31 +659,28 @@ class PureWaylandSession:
                     try:
                         st = n.getState()
                         if n.getRole() in roles and st.contains(pyatspi.STATE_EDITABLE) and st.contains(pyatspi.STATE_SHOWING):
-                            nm = (n.name or "").lower()
-                            if "search" not in nm and "filter" not in nm and "api key" not in nm:
-                                n.queryText()
+                            nm = (n.name or "").strip().lower()
+                            if nm in _COMPOSER_NAMES:
+                                text_iface = n.queryText()
+                                if text_iface is None:
+                                    continue
+                                length = text_iface.characterCount
+                                if type(length) is not int or length < 0 or not callable(getattr(text_iface, "getText", None)):
+                                    continue
                                 return n
                     except Exception:
                         pass
             return None
 
-        # Dismiss first-launch onboarding or navigate from the welcome shell to a mounted
-        # editable entry (Settings -> AI providers -> Add AI provider, never toggle-closing Settings).
+        # Dismiss first-launch onboarding if present.
         # Radio choices like "Files and chat" stay visible alongside "Continue", so click each
         # radio choice at most once before advancing with "Continue" / "Skip".
-        nav_roles = {
-            pyatspi.ROLE_PUSH_BUTTON,
-            getattr(pyatspi, "ROLE_PAGE_TAB", 37),
-            getattr(pyatspi, "ROLE_LIST_ITEM", 33),
-        }
         one_shot_labels = {"Files and chat"}
         clicked_one_shot: set[str] = set()
-        settings_clicked = False
         for _ in range(12):
             if find_once() is not None:
                 break
             onboarding_buttons = {}
-            welcome_nav = {}
             for app in pw_apps():
                 for n in iter_desc(app):
                     try:
@@ -630,47 +695,195 @@ class PureWaylandSession:
                         for lbl in _ONBOARDING_PRIORITY_LABELS:
                             if lbl in clicked_one_shot:
                                 continue
-                            if nm == lbl or nm.startswith(lbl):
+                            matches_onboarding = nm == lbl or (
+                                lbl == "Files and chat"
+                                and nm.startswith(lbl)
+                                and not nm[len(lbl)].isalnum()
+                            )
+                            if matches_onboarding:
                                 if lbl not in onboarding_buttons or is_btn:
                                     onboarding_buttons[lbl] = n
                                 break
-                        if role in nav_roles and nm in ("Add AI provider", "AI providers", "Settings"):
-                            if nm not in welcome_nav or is_btn:
-                                welcome_nav[nm] = n
                     except Exception:
                         pass
             chosen_lbl = next((lbl for lbl in _ONBOARDING_PRIORITY_LABELS if lbl in onboarding_buttons), None)
             chosen = onboarding_buttons[chosen_lbl] if chosen_lbl is not None else None
-            if chosen_lbl in one_shot_labels:
-                clicked_one_shot.add(chosen_lbl)
             if chosen is None:
-                for lbl in ("Add AI provider", "AI providers"):
-                    if lbl in welcome_nav:
-                        chosen = welcome_nav[lbl]
-                        break
-            if chosen is None and not settings_clicked and "Settings" in welcome_nav:
-                chosen = welcome_nav["Settings"]
-                settings_clicked = True
-            if chosen is None:
-                time.sleep(0.5)
-                continue
+                break
             try:
                 action = chosen.queryAction()
-                if action.nActions > 0:
-                    action.doAction(0)
+                did_act = bool(action is not None and action.nActions > 0 and action.doAction(0) is not False)
             except Exception:
                 break
+            if did_act and chosen_lbl in one_shot_labels:
+                clicked_one_shot.add(chosen_lbl)
             time.sleep(0.8)
 
         for _ in range(15):
             comp = find_once()
             if comp is not None:
                 self.swaymsg_cmd('[app_id="dev.paintedwolf.code"] focus')
-                if not comp.queryComponent().grabFocus():
+                try:
+                    comp_iface = comp.queryComponent()
+                    focused = bool(comp_iface is not None and comp_iface.grabFocus())
+                except (NotImplementedError, AttributeError):
+                    focused = False
+                if not focused:
                     raise CaseFailed("installed app composer refused AT-SPI grabFocus() under pure Wayland")
                 return comp
             time.sleep(0.3)
         raise CaseFailed("installed app composer not found via AT-SPI under pure Wayland")
+
+    def focus_and_get_clipboard_target(self) -> tuple[object, dict[str, str]]:
+        """Return a focused editable target and honest metadata for clipboard/no-xwayland.
+
+        Prefers the real named chat composer via focus_and_get_composer(). Only when the
+        settled welcome shell does not mount the chat composer, navigates on the owned app
+        (Settings -> AI providers -> Add AI provider, never toggle-closing Settings and
+        never saving provider configuration) to the exact 'Provider name' entry and records
+        that target explicitly in observations.
+        """
+        try:
+            comp = self.focus_and_get_composer()
+            return comp, {
+                "target_surface": "chat-composer",
+                "target_field": (getattr(comp, "name", None) or "").strip(),
+            }
+        except CaseFailed:
+            pass
+
+        try:
+            import pyatspi
+        except ImportError:
+            raise CaseUnavailable("pyatspi-unavailable") from None
+
+        def _owned_pids() -> set[int]:
+            pids = set(self._owned_app_pids)
+            app_pid = getattr(self._app_proc, "pid", None)
+            if isinstance(app_pid, int) and app_pid > 0:
+                pids.add(app_pid)
+            return pids
+
+        def pw_apps():
+            desktop = pyatspi.Registry.getDesktop(0)
+            owned_pids = _owned_pids()
+            apps = []
+            for i in range(desktop.childCount):
+                child = desktop.getChildAtIndex(i)
+                if child is None:
+                    continue
+                norm = "".join(ch for ch in (child.name or "").lower() if ch.isalnum())
+                if norm not in _OWNED_AT_SPI_APP_NAMES:
+                    continue
+                if owned_pids:
+                    get_pid = getattr(child, "get_process_id", None)
+                    if not callable(get_pid):
+                        continue
+                    try:
+                        child_pid = get_pid()
+                    except Exception:
+                        continue
+                    if child_pid not in owned_pids:
+                        continue
+                apps.append(child)
+            return apps
+
+        def iter_desc(node, limit=4000):
+            stack, seen = [node], 0
+            while stack and seen < limit:
+                cur = stack.pop()
+                if cur is None:
+                    continue
+                seen += 1
+                yield cur
+                try:
+                    for i in range(cur.childCount - 1, -1, -1):
+                        stack.append(cur.getChildAtIndex(i))
+                except Exception:
+                    pass
+
+        def find_provider_name_entry():
+            roles = {pyatspi.ROLE_ENTRY, pyatspi.ROLE_TEXT, pyatspi.ROLE_DOCUMENT_TEXT, pyatspi.ROLE_PARAGRAPH}
+            for app in pw_apps():
+                for n in iter_desc(app):
+                    try:
+                        st = n.getState()
+                        if n.getRole() in roles and st.contains(pyatspi.STATE_EDITABLE) and st.contains(pyatspi.STATE_SHOWING):
+                            nm = (n.name or "").strip().lower()
+                            if nm == "provider name":
+                                text_iface = n.queryText()
+                                if text_iface is None:
+                                    continue
+                                length = text_iface.characterCount
+                                if type(length) is not int or length < 0 or not callable(getattr(text_iface, "getText", None)):
+                                    continue
+                                return n
+                    except Exception:
+                        pass
+            return None
+
+        nav_roles = {
+            pyatspi.ROLE_PUSH_BUTTON,
+            getattr(pyatspi, "ROLE_PAGE_TAB", 37),
+            getattr(pyatspi, "ROLE_LIST_ITEM", 33),
+        }
+        settings_clicked = False
+        for _ in range(8):
+            if find_provider_name_entry() is not None:
+                break
+            welcome_nav = {}
+            for app in pw_apps():
+                for n in iter_desc(app):
+                    try:
+                        st = n.getState()
+                        if not (st.contains(pyatspi.STATE_SHOWING) and st.contains(pyatspi.STATE_SENSITIVE)):
+                            continue
+                        nm = (n.name or "").strip()
+                        role = n.getRole()
+                        if role in nav_roles and nm in ("Add AI provider", "AI providers", "Settings"):
+                            is_btn = role == pyatspi.ROLE_PUSH_BUTTON
+                            if nm not in welcome_nav or is_btn:
+                                welcome_nav[nm] = n
+                    except Exception:
+                        pass
+            chosen = None
+            chosen_is_settings = False
+            for lbl in ("Add AI provider", "AI providers"):
+                if lbl in welcome_nav:
+                    chosen = welcome_nav[lbl]
+                    break
+            if chosen is None and not settings_clicked and "Settings" in welcome_nav:
+                chosen = welcome_nav["Settings"]
+                chosen_is_settings = True
+            if chosen is None:
+                time.sleep(0.5)
+                continue
+            try:
+                action = chosen.queryAction()
+                did_act = bool(action is not None and action.nActions > 0 and action.doAction(0) is not False)
+            except Exception:
+                break
+            if did_act and chosen_is_settings:
+                settings_clicked = True
+            time.sleep(0.8)
+
+        for _ in range(15):
+            entry = find_provider_name_entry()
+            if entry is not None:
+                self.swaymsg_cmd('[app_id="dev.paintedwolf.code"] focus')
+                try:
+                    comp_iface = entry.queryComponent()
+                    focused = bool(comp_iface is not None and comp_iface.grabFocus())
+                except (NotImplementedError, AttributeError):
+                    focused = False
+                if not focused:
+                    raise CaseFailed("installed app clipboard target refused AT-SPI grabFocus() under pure Wayland")
+                return entry, {
+                    "target_surface": "add-ai-provider-dialog",
+                    "target_field": "Provider name",
+                }
+            time.sleep(0.3)
+        raise CaseFailed("installed app composer and clipboard fallback entry not found via AT-SPI under pure Wayland")
 
     def read_composer_text(self, composer) -> str:
         t = composer.queryText()
@@ -719,7 +932,11 @@ def _assert_pure_wayland(session: PureWaylandSession) -> dict:
 def _run_clipboard_no_xwayland(session: PureWaylandSession, obs: dict) -> None:
     _check_tools(("wl-copy", "wl-paste", "wtype"))
     obs["pure_wayland_pre"] = _assert_pure_wayland(session)
-    composer = session.focus_and_get_composer()
+    if hasattr(session, "focus_and_get_clipboard_target"):
+        composer, target_meta = session.focus_and_get_clipboard_target()
+        obs.update(target_meta)
+    else:
+        composer = session.focus_and_get_composer()
 
     # 1. Paste-in: wl-copy -> standard-XKB Ctrl+V -> AT-SPI queryText()
     marker_in = f"pw-wayland-in-{secrets.token_hex(6)}"
@@ -960,8 +1177,18 @@ _HANDLERS = {
 }
 
 
-def execute_pure_wayland_case(binding: dict, capability: str, case: str, root: Path) -> dict:
-    """Execute one of the 5 pure-Wayland cases inside an isolated headless sway session."""
+_PURE_WAYLAND_SESSION_CLASS = PureWaylandSession
+
+
+def _execute_pure_wayland_case_inprocess(
+    binding: dict,
+    capability: str,
+    case: str,
+    root: Path,
+    *,
+    scratch_dir: Path | None = None,
+) -> dict:
+    """Execute one pure-Wayland case in the current Python process."""
     entry = _HANDLERS.get((capability, case))
     if entry is None:
         return retain(binding, capability, case, root, "unverified", {"reason": "unknown-pure-wayland-case"})
@@ -969,7 +1196,7 @@ def execute_pure_wayland_case(binding: dict, capability: str, case: str, root: P
     observations: dict = {}
     streams: dict[str, bytes] = {}
     status = "failed"
-    session = PureWaylandSession(binding, need_vk_combo=need_vk)
+    session = PureWaylandSession(binding, need_vk_combo=need_vk, scratch_dir=scratch_dir)
     try:
         with session:
             handler(session, observations)
@@ -985,3 +1212,187 @@ def execute_pure_wayland_case(binding: dict, capability: str, case: str, root: P
     finally:
         streams = session.streams()
     return retain(binding, capability, case, root, status, observations, streams)
+
+
+def execute_pure_wayland_case(
+    binding: dict,
+    capability: str,
+    case: str,
+    root: Path,
+    *,
+    subprocess_timeout: float = 180.0,
+) -> dict:
+    """Execute one of the 5 pure-Wayland cases inside an isolated headless sway session.
+
+    Spawns a fresh per-case Python subprocess in its own process group with a
+    parent-owned scratch directory so libatspi's process-global cached accessibility
+    bus pointer cannot contaminate sequential pure-Wayland cases and so timeout or
+    interruption always reaps the entire child process group and removes the scratch dir.
+    """
+    entry = _HANDLERS.get((capability, case))
+    if entry is None:
+        return retain(binding, capability, case, root, "unverified", {"reason": "unknown-pure-wayland-case"})
+    if PureWaylandSession is not _PURE_WAYLAND_SESSION_CLASS:
+        return _execute_pure_wayland_case_inprocess(binding, capability, case, root)
+
+    _, need_vk = entry
+    tools = ["sway", "swaymsg", "dbus-daemon"]
+    if need_vk:
+        tools.extend(["gcc", "wayland-scanner", "xkbcomp"])
+    try:
+        _check_tools(tuple(tools))
+    except CaseUnavailable as error:
+        return retain(
+            binding,
+            capability,
+            case,
+            root,
+            "unverified",
+            {
+                "error_type": type(error).__name__,
+                "reason": str(error),
+                "failure_observations": getattr(error, "observations", {}),
+            },
+        )
+
+    scripts_root = str(Path(__file__).resolve().parents[2])
+    child_env = dict(os.environ)
+    existing_pp = child_env.get("PYTHONPATH", "")
+    child_env["PYTHONPATH"] = f"{scripts_root}:{existing_pp}" if existing_pp else scripts_root
+    payload = json.dumps({
+        "binding": binding,
+        "capability": capability,
+        "case": case,
+        "root": str(root),
+    }).encode("utf-8")
+
+    scratch_dir = Path(tempfile.mkdtemp(prefix="pw-wayland-case-"))
+    proc: subprocess.Popen | None = None
+    try:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "linux_release.installed_cases.desktop_wayland",
+                "--run-case",
+                "--scratch-dir",
+                str(scratch_dir),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=child_env,
+            start_new_session=True,
+        )
+        stdout, stderr = proc.communicate(input=payload, timeout=subprocess_timeout)
+        rc = proc.returncode
+    except subprocess.TimeoutExpired:
+        return retain(
+            binding,
+            capability,
+            case,
+            root,
+            "failed",
+            {
+                "error_type": "TimeoutExpired",
+                "reason": f"pure-wayland-subprocess-timeout: {subprocess_timeout}s",
+            },
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return retain(
+            binding,
+            capability,
+            case,
+            root,
+            "failed",
+            {"error_type": type(error).__name__, "reason": f"pure-wayland-subprocess-error: {error}"},
+        )
+    finally:
+        if proc is not None:
+            pgid = getattr(proc, "pid", None)
+            if isinstance(pgid, int) and pgid > 0:
+                try:
+                    os.killpg(pgid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
+                except Exception:
+                    pass
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+                try:
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass
+            for stream in (getattr(proc, "stdin", None), getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+        doc_mount = scratch_dir / "run" / "doc"
+        if doc_mount.exists():
+            for umount in ("fusermount3", "fusermount"):
+                if shutil.which(umount):
+                    subprocess.run([umount, "-u", str(doc_mount)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                    break
+        shutil.rmtree(scratch_dir, ignore_errors=True)
+
+    if rc != 0:
+        return retain(
+            binding,
+            capability,
+            case,
+            root,
+            "failed",
+            {
+                "error_type": "SubprocessFailed",
+                "reason": f"pure-wayland-subprocess-rc={rc}",
+                "stderr_tail": stderr.decode("utf-8", "replace")[-1000:],
+            },
+        )
+    try:
+        return json.loads(stdout.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return retain(
+            binding,
+            capability,
+            case,
+            root,
+            "failed",
+            {
+                "error_type": type(error).__name__,
+                "reason": "pure-wayland-subprocess-invalid-json",
+                "stderr_tail": stderr.decode("utf-8", "replace")[-1000:],
+            },
+        )
+
+
+def _main(argv: list[str]) -> int:
+    if not argv or argv[0] != "--run-case":
+        return 2
+    scratch_dir: Path | None = None
+    if len(argv) == 3 and argv[1] == "--scratch-dir":
+        scratch_dir = Path(argv[2])
+    elif len(argv) != 1:
+        return 2
+    req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    result = _execute_pure_wayland_case_inprocess(
+        req["binding"],
+        req["capability"],
+        req["case"],
+        Path(req["root"]),
+        scratch_dir=scratch_dir,
+    )
+    sys.stdout.write(json.dumps(result))
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main(sys.argv[1:]))
