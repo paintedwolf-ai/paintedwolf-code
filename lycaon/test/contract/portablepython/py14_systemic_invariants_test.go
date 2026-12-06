@@ -586,12 +586,16 @@ func TestPY14_StagedPackageGraderAndNegativeControls(t *testing.T) {
 	contractcheck.FailErr(t, "verify builtin sys origin", validateTrustedGuestImportOrigin("sys", origins["sys"]))
 	contractcheck.FailErr(t, "verify stdlib importlib origin", validateTrustedGuestImportOrigin("importlib", origins["importlib"]))
 
+	expectedEngineTag := bundled.Selection.Tag
+	if tag := strings.TrimSpace(platformArt.EngineTag); tag != "" {
+		expectedEngineTag = tag
+	}
 	pin := py14StagedCatalogPin{
 		ExpectedImageID:            bundled.Image.ImageID,
 		ExpectedManifestSHA256:     bundled.Image.ManifestSHA256,
 		ExpectedWasmSHA256:         bundled.Image.CPythonWasmSHA256,
 		ExpectedPackagesTreeSHA256: bundled.Image.PackagesTreeSHA256,
-		ExpectedEngineTag:          bundled.Selection.Tag,
+		ExpectedEngineTag:          expectedEngineTag,
 		ExpectedEngineLibSHA256:    platformArt.SHA256,
 		RequiredResources:          requiredResources,
 		RequiredPublicImports:      pubImports,

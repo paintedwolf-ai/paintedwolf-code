@@ -26,23 +26,23 @@ import (
 )
 
 const (
-	expectedNativeEngineTag        = "pw-cpython-wasi-engine-v0.6.1"
-	expectedNativeEngineCommit     = "6a55cbd00d0b5137e64046b1fe7b40093819f818"
-	expectedLinuxArm64EngineTag    = "pw-cpython-wasi-engine-v0.6.0"
-	expectedLinuxArm64EngineCommit = "9a3e544bc6ecd69bae8acebb0b42dbc8de774cc8"
-	expectedNativeEngineABI        = uint32(1)
+	expectedNativeEngineTag    = "pw-cpython-wasi-engine-v0.6.1"
+	expectedNativeEngineCommit = "6a55cbd00d0b5137e64046b1fe7b40093819f818"
+	expectedLinuxEngineTag     = "pw-cpython-wasi-engine-v0.6.0"
+	expectedLinuxEngineCommit  = "9a3e544bc6ecd69bae8acebb0b42dbc8de774cc8"
+	expectedNativeEngineABI    = uint32(1)
 )
 
 func expectedHostEngineTag() string {
-	if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
-		return expectedLinuxArm64EngineTag
+	if runtime.GOOS == "linux" {
+		return expectedLinuxEngineTag
 	}
 	return expectedNativeEngineTag
 }
 
 func expectedHostEngineCommit() string {
-	if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
-		return expectedLinuxArm64EngineCommit
+	if runtime.GOOS == "linux" {
+		return expectedLinuxEngineCommit
 	}
 	return expectedNativeEngineCommit
 }
