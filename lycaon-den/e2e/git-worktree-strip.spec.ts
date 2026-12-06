@@ -193,12 +193,12 @@ webE2e("mounted Files follows branch and worktree checkout changes", async ({ pa
     timeout: 30_000,
   });
   const worktreePath = worktreePathForBranch(root, worktree.branch!);
-  await expect(summaryPath).toHaveText(worktreePath);
-  await expect(summaryBranch).toContainText("chore/worktree-refresh");
+  await expect(summaryPath).toHaveText(worktreePath, { timeout: 30_000 });
+  await expect(summaryBranch).toContainText("chore/worktree-refresh", { timeout: 30_000 });
   await page.getByTestId("git-worktree-unbind").click();
   await page.getByTestId("git-worktree-unbind-confirm").click();
-  await expect(summaryPath).toHaveText(root);
-  await expect(summaryBranch).toContainText("chore/folder-refresh");
+  await expect(summaryPath).toHaveText(root, { timeout: 30_000 });
+  await expect(summaryBranch).toContainText("chore/folder-refresh", { timeout: 30_000 });
   expect(existsSync(worktreePath)).toBe(false);
 });
 

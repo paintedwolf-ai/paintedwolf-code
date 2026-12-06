@@ -41,39 +41,47 @@ async function wheelTranscript(page: Page, deltaY: number) {
       let frame = 0;
       let previous = "";
       let stable = 0;
+      let frames = 0;
+      let started = false;
       const cleanup = () => {
         cancelAnimationFrame(frame);
         element.removeEventListener("wheel", start, true);
       };
       let start = () => {};
       const settled = new Promise<void>((resolve) => {
+        const sample = () => {
+          frames += 1;
+          const rows = element.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]");
+          const first = rows.item(0);
+          const last = rows.item(rows.length - 1);
+          const signature = [element.scrollTop, element.scrollHeight,
+            first?.dataset.msgId, first?.getBoundingClientRect().top,
+            last?.dataset.msgId, last?.getBoundingClientRect().bottom].join(":");
+          stable = signature === previous ? stable + 1 : 0;
+          previous = signature;
+          if (stable >= 3 || frames >= 60) {
+            cleanup();
+            resolve();
+          } else {
+            frame = requestAnimationFrame(sample);
+          }
+        };
         start = () => {
-          const sample = () => {
-            const rows = element.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]");
-            const first = rows.item(0);
-            const last = rows.item(rows.length - 1);
-            const signature = [element.scrollTop, element.scrollHeight,
-              first?.dataset.msgId, first?.getBoundingClientRect().top,
-              last?.dataset.msgId, last?.getBoundingClientRect().bottom].join(":");
-            stable = signature === previous ? stable + 1 : 0;
-            previous = signature;
-            if (stable >= 3) {
-              cleanup();
-              resolve();
-            } else {
-              frame = requestAnimationFrame(sample);
-            }
-          };
+          if (started) return;
+          started = true;
           frame = requestAnimationFrame(sample);
         };
         element.addEventListener("wheel", start, { capture: true, once: true });
       });
-      return { settled, cleanup };
+      return { settled, startFallback: () => start(), cleanup };
     });
     try {
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.wheel(0, deltaY);
-      await observation.evaluate(async (state) => state.settled);
+      await observation.evaluate(async (state) => {
+        state.startFallback();
+        await state.settled;
+      });
     } finally {
       await observation.evaluate((state) => state.cleanup());
       await observation.dispose();
