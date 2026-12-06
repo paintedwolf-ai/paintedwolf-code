@@ -59,12 +59,13 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 				[]string{"task", toolreach.LoaderTool},
 				toolsurface.Compile(nil, []string{"instruct_worker"}),
 			),
-			wantCalls: []string{"task", "task", toolreach.LoaderTool, "instruct_worker"},
+			wantCalls: []string{"task", "task", toolreach.LoaderTool},
 			wantSub: []string{
 				`task(agent_type="implementer", scope.mode="write"`,
-				toolreach.LoaderTool,
-				`instruct_worker(agent_type="implementer"`,
+				`request_tools(need="instruct_worker")`,
+				"scope follows the agent",
 			},
+			forbidSub: []string{"`instruct_worker("},
 		},
 		{
 			name:      "task_only_no_instruct_worker",

@@ -12,4 +12,4 @@ steps:
   - tool: "instruct_worker"
     args:
       agent_type: "{{ paintedwolf.agent_type }}"
-    say: "When switching an existing worker to a mutation-capable profile, {% if load %}call {{ load }}, then {% endif %}pass `agent_type` on {{ call }} (scope follows the agent)."
+    say: "When switching an existing worker to a mutation-capable profile, {% if load %}call {{ load }}, then {% endif %}use {{ call }} (scope follows the agent)."
