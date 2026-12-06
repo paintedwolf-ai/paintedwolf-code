@@ -1,6 +1,7 @@
 package promptrender_test
 
 import (
+	"encoding/hex"
 	"slices"
 	"testing"
 
@@ -312,5 +313,86 @@ func TestWorkerCloseoutKicksFollowOverlayRegistration(t *testing.T) {
 					tc.overlayID, itemSel, rep.SelectedContribution, rep.PropertyExecuted, rep.OmittedOutcome, tc.wantOmitted)
 			}
 		}
+	}
+}
+
+// Worker inject bindings (inject.worker_board, inject.worker_leg,
+// inject.worker_task_assignment, inject.worker_task_preamble) live in
+// painted-wolf/security. Production resolves each session's overlay-scoped
+// anchor.Registry via anchor.SetAnchorsFor (app/build_oar.go): on
+// without-security, anchor.RenderInformWithReader fails closed with no inform
+// binding and emits no fallback; on the neighboring stock overlay, all four
+// worker injects render cleanly with zero claim violations.
+func TestWorkerInjectsFollowOverlayRegistration(t *testing.T) {
+	t.Cleanup(hoststate.HoldAuthorityMemos())
+	env, err := loadFuzzEnvOnce()
+	if err != nil {
+		t.Fatalf("loadFuzzEnvOnce: %v", err)
+	}
+	d := env.domains
+
+	t.Run("wave3_worker_leg_corpus_without_security", func(t *testing.T) {
+		raw, err := hex.DecodeString("0101393030373030303030303039313030303030303030")
+		if err != nil {
+			t.Fatalf("decode corpus: %v", err)
+		}
+		rep, err := executeFuzzRecipientCase(t.Context(), env, raw, t.TempDir())
+		if err != nil {
+			t.Fatalf("executeFuzzRecipientCase failed (property=%s, contrib=%s): %v", rep.FailedProperty, rep.SelectedContribution, err)
+		}
+		if !rep.PropertyExecuted || !rep.OmittedOutcome || rep.SelectedContribution != "inject:worker:worker-leg" {
+			t.Fatalf("unexpected report: %+v", rep)
+		}
+	})
+
+	cases := []struct {
+		overlayID   string
+		wantOmitted bool
+	}{
+		{overlayID: "without-security", wantOmitted: true},
+		{overlayID: "stock", wantOmitted: false},
+	}
+	injectNames := []string{"worker-board", "worker-leg", "worker-task-assignment", "worker-task-preamble"}
+
+	for _, tc := range cases {
+		t.Run(tc.overlayID, func(t *testing.T) {
+			ovIdx := overlayIndexByID(t, d, tc.overlayID)
+			st, err := hoststate.ResolveWorkerSeed(t.Context(), d, hoststate.WorkerSeed{
+				OverlayIndex:      ovIdx,
+				AgentID:           "implementer",
+				Posture:           api.SessionPostureBuild,
+				BranchView:        hoststate.BranchIsolatedWorker,
+				RootCount:         1,
+				Loading:           hoststate.WorkerLoadingAllLoaded,
+				ParentSessionMode: api.SessionModeAgent,
+				WebSearch:         true,
+				ApprovalPosture:   gate.PostureBalanced,
+				TempState:         hoststate.TempNone,
+			})
+			if err != nil || st.Excluded {
+				t.Fatalf("resolve worker state on %s: st=%+v err=%v", tc.overlayID, st, err)
+			}
+			auth, err := hoststate.FreezeWorkerAuthority(t.Context(), st)
+			if err != nil {
+				t.Fatalf("freeze worker authority on %s: %v", tc.overlayID, err)
+			}
+			for itemSel, name := range injectNames {
+				t.Run(name, func(t *testing.T) {
+					rep, err := runWorkerInjectTwoTurnFuzzCheck(
+						t.Context(), env, env.overlays[ovIdx], st, st, auth, auth, itemSel,
+						FuzzCaseReport{Recipient: "worker", TurnACoords: st.ID, TurnBCoords: st.ID},
+					)
+					if err != nil {
+						t.Fatalf("worker inject %s on %s failed (property=%s): %v", name, tc.overlayID, rep.FailedProperty, err)
+					}
+					if !rep.PropertyExecuted {
+						t.Fatalf("worker inject %s on %s did not execute property: %+v", name, tc.overlayID, rep)
+					}
+					if rep.OmittedOutcome != tc.wantOmitted {
+						t.Fatalf("worker inject %s on %s: OmittedOutcome=%t, want %t (report=%+v)", name, tc.overlayID, rep.OmittedOutcome, tc.wantOmitted, rep)
+					}
+				})
+			}
+		})
 	}
 }
