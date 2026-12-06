@@ -1,24 +1,17 @@
 {
  "affected": [
   {
-   "ecosystem_specific": {},
-   "package": {
-    "ecosystem": "Go",
-    "name": "github.com/containerd/containerd"
+   "ecosystem_specific": {
+    "imports": [
+     {
+      "path": "github.com/containerd/containerd/v2/internal/cri/server",
+      "symbols": [
+       "criService.CRImportCheckpoint",
+       "criService.CreateContainer"
+      ]
+     }
+    ]
    },
-   "ranges": [
-    {
-     "events": [
-      {
-       "introduced": "0"
-      }
-     ],
-     "type": "SEMVER"
-    }
-   ]
-  },
-  {
-   "ecosystem_specific": {},
    "package": {
     "ecosystem": "Go",
     "name": "github.com/containerd/containerd/v2"
@@ -55,19 +48,23 @@
   "GHSA-cvxm-645q-p574"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-5338"
  },
- "details": "containerd: CRI checkpoint import allows local image tag poisoning in github.com/containerd/containerd",
+ "details": "CRI checkpoint import allows local image tag poisoning in github.com/containerd/containerd/v2",
  "id": "GO-2026-5338",
- "modified": "2026-06-25T18:43:19Z",
+ "modified": "2026-11-23T20:02:36Z",
  "published": "2026-06-25T18:43:19Z",
  "references": [
   {
    "type": "ADVISORY",
    "url": "https://github.com/containerd/containerd/security/advisories/GHSA-cvxm-645q-p574"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/containerd/containerd/commit/0c0918fa8fb4d997f889a3d811603995a3a2b68a"
   }
  ],
  "schema_version": "1.3.1",
- "summary": "containerd: CRI checkpoint import allows local image tag poisoning in github.com/containerd/containerd"
+ "summary": "CRI checkpoint import allows local image tag poisoning in github.com/containerd/containerd/v2"
 }

@@ -4,23 +4,6 @@
    "ecosystem_specific": {},
    "package": {
     "ecosystem": "Go",
-    "name": "github.com/gotenberg/gotenberg/v7"
-   },
-   "ranges": [
-    {
-     "events": [
-      {
-       "introduced": "0"
-      }
-     ],
-     "type": "SEMVER"
-    }
-   ]
-  },
-  {
-   "ecosystem_specific": {},
-   "package": {
-    "ecosystem": "Go",
     "name": "github.com/gotenberg/gotenberg/v8"
    },
    "ranges": [
@@ -28,6 +11,9 @@
      "events": [
       {
        "introduced": "0"
+      },
+      {
+       "fixed": "8.32.0"
       }
      ],
      "type": "SEMVER"
@@ -40,12 +26,12 @@
   "GHSA-3cv5-q585-h563"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-5080"
  },
- "details": "Gotenberg has arbitrary PDF read via stampExpression and watermarkExpression in merge, split, and convert routes in github.com/gotenberg/gotenberg",
+ "details": "Arbitrary PDF read via stampExpression and watermarkExpression in github.com/gotenberg/gotenberg",
  "id": "GO-2026-5080",
- "modified": "2026-06-25T18:26:48Z",
+ "modified": "2026-11-24T15:56:00Z",
  "published": "2026-06-25T18:26:48Z",
  "references": [
   {
@@ -53,10 +39,10 @@
    "url": "https://github.com/gotenberg/gotenberg/security/advisories/GHSA-3cv5-q585-h563"
   },
   {
-   "type": "ADVISORY",
-   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-42593"
+   "type": "WEB",
+   "url": "https://github.com/gotenberg/gotenberg/releases/tag/v8.32.0"
   }
  ],
  "schema_version": "1.3.1",
- "summary": "Gotenberg has arbitrary PDF read via stampExpression and watermarkExpression in merge, split, and convert routes in github.com/gotenberg/gotenberg"
+ "summary": "Arbitrary PDF read via stampExpression and watermarkExpression in github.com/gotenberg/gotenberg"
 }

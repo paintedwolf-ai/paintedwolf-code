@@ -1,7 +1,18 @@
 {
  "affected": [
   {
-   "ecosystem_specific": {},
+   "ecosystem_specific": {
+    "imports": [
+     {
+      "path": "github.com/docker/docker/pkg/authorization",
+      "symbols": [
+       "Ctx.AuthZRequest",
+       "drainBody",
+       "isChunked"
+      ]
+     }
+    ]
+   },
    "package": {
     "ecosystem": "Go",
     "name": "github.com/docker/docker"
@@ -18,7 +29,18 @@
    ]
   },
   {
-   "ecosystem_specific": {},
+   "ecosystem_specific": {
+    "imports": [
+     {
+      "path": "github.com/moby/moby/pkg/authorization",
+      "symbols": [
+       "Ctx.AuthZRequest",
+       "drainBody",
+       "isChunked"
+      ]
+     }
+    ]
+   },
    "package": {
     "ecosystem": "Go",
     "name": "github.com/moby/moby"
@@ -35,7 +57,18 @@
    ]
   },
   {
-   "ecosystem_specific": {},
+   "ecosystem_specific": {
+    "imports": [
+     {
+      "path": "github.com/moby/moby/v2/pkg/authorization",
+      "symbols": [
+       "Ctx.AuthZRequest",
+       "drainBody",
+       "isChunked"
+      ]
+     }
+    ]
+   },
    "package": {
     "ecosystem": "Go",
     "name": "github.com/moby/moby/v2"
@@ -60,12 +93,12 @@
   "GHSA-x744-4wpc-v9h2"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-4887"
  },
  "details": "Moby has AuthZ plugin bypass when provided oversized request bodies in github.com/docker/docker",
  "id": "GO-2026-4887",
- "modified": "2026-04-02T18:42:30Z",
+ "modified": "2026-11-23T20:03:11Z",
  "published": "2026-04-02T18:42:30Z",
  "references": [
   {
