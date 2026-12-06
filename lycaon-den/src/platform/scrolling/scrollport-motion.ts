@@ -153,7 +153,7 @@ class ScrollportMotion {
     this.extent.measureGeometry(() => {
       const current = this.viewport.scrollTop;
       const tail = this.extent.tailOffsetY();
-      // A close never holds range past the painted tail; yield so native clamp carries the offset.
+      // Never hold range past the painted tail; yield any anchor whose carry would exceed it.
       if (current + delta > tail + SCROLL_EPSILON_PX) {
         this.pressAnchor.end();
         this.lastObservedOffsetY = current;
