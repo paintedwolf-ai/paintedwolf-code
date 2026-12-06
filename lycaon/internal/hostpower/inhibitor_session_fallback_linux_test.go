@@ -298,3 +298,49 @@ func TestGnomeSessionOwnerLossEndsLayeredLease(t *testing.T) {
 		t.Fatal("owner loss left login1 sleep lock descriptor open")
 	}
 }
+
+func TestGnomeSessionFallbackHandlesRealDBusAccessDeniedProcRoot(t *testing.T) {
+	path := fixtureBus(t)
+	logind, reader := serveLogind(t, path, true)
+	gnome := serveGnomeSession(t, path)
+	connect := connectTo(path)
+
+	procRootAccessDenied := dbus.Error{
+		Name: "org.freedesktop.DBus.Error.AccessDenied",
+		Body: []any{"Portal operation not allowed: Unable to open /proc/82569/root"},
+	}
+	layers := sleepLayers{
+		system: login1Provider{connect: connect, semantics: &lockSemantics{}},
+		session: sessionProviderChain{
+			primary:  failingPortalProvider{acquireErr: procRootAccessDenied},
+			fallback: gnomeSessionProvider{connect: connect, appID: "dev.paintedwolf.code"},
+		},
+	}
+
+	held, err := layers.acquire(t.Context())
+	testutil.FailErr(t, "acquire on real AccessDenied /proc/<pid>/root", err)
+	if held.Provider() != "login1+gnome-session" {
+		t.Fatalf("provider = %q, want login1+gnome-session", held.Provider())
+	}
+	testutil.FailErr(t, "release", held.Release())
+	select {
+	case cookie := <-gnome.uninhibited:
+		if cookie != 1 {
+			t.Fatalf("uninhibited cookie = %d, want 1", cookie)
+		}
+	case <-t.Context().Done():
+		t.Fatal("release did not uninhibit gnome-session")
+	}
+	if !descriptorsClosed(t, logind, reader) {
+		t.Fatal("release left login1 sleep lock descriptor open")
+	}
+
+	// Negative control: generic AccessDenied without /proc/<pid>/root must NOT fall back.
+	policyDenied := dbus.Error{
+		Name: "org.freedesktop.DBus.Error.AccessDenied",
+		Body: []any{"Policy denied"},
+	}
+	if shouldFallbackSession(t.Context(), portalProvider{}, policyDenied) {
+		t.Fatal("generic AccessDenied policy refusal must not fall back to gnome-session")
+	}
+}

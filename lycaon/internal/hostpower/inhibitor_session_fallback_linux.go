@@ -87,6 +87,12 @@ func shouldFallbackSession(ctx context.Context, primary provider, err error) boo
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	// xdg-desktop-portal returns org.freedesktop.DBus.Error.AccessDenied for
+	// non-dumpable /proc/<pid>/root reads; check this before ReasonPermissionDenied
+	// so protected launches fall back while genuine policy refusals stay blocked.
+	if procRootAttributionPattern.MatchString(err.Error()) {
+		return true
+	}
 	switch reasonFor(primary, err).Code {
 	case ReasonNotServed, ReasonUnsupportedOperation, ReasonNoApplicationID:
 		return true
@@ -100,7 +106,7 @@ func shouldFallbackSession(ctx context.Context, primary provider, err error) boo
 		}
 		return false
 	case ReasonQueryFailed:
-		return procRootAttributionPattern.MatchString(err.Error())
+		return false
 	}
 	return false
 }
