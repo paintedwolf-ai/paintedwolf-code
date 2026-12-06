@@ -345,8 +345,16 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
 
   const spanRow = scroller(page).locator(`.transcript-viewport-row[data-msg-id="${leadKeyBefore}"]`);
   // Step inside viewport height so the top row enters view without a runway seek.
-  for (let step = 0; step < 40 && !(await spanRow.isVisible()); step++) {
+  // Bound by upward progress (not a small fixed step count) so browsers with shorter
+  // per-wheel-step movement (e.g. Linux WebKit) reach the row while real stalls still fail fast.
+  let stalledSteps = 0;
+  for (let step = 0; step < 160 && !(await spanRow.isVisible()); step++) {
+    const before = await scroller(page).evaluate((el) => el.scrollTop);
     await wheelTranscript(page, -400);
+    const after = await scroller(page).evaluate((el) => el.scrollTop);
+    if (after <= 0) break;
+    stalledSteps = after < before ? 0 : stalledSteps + 1;
+    if (stalledSteps >= 3) break;
   }
   await expect(spanRow).toBeVisible();
   await olderRequested;
