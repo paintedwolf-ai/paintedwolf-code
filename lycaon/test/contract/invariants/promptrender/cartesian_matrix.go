@@ -27,9 +27,10 @@ import (
 // skill audit metrics, and branch/cell coverage across every recipient host state.
 type CartesianSummary struct {
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
-	Violations              []string
-	PythonRoutingViolations []string
-	CoordinatorPromptCount  int
+	Violations                     []string
+	PythonRoutingViolations        []string
+	CoordinatingReadOnlyViolations []string
+	CoordinatorPromptCount         int
 	CoordinatorProcCount    int
 	WorkerArtifactCount     int
 	KickAndNudgeCount       int
@@ -61,6 +62,7 @@ type CartesianSummary struct {
 func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
 	sum.Violations = append(sum.Violations, part.Violations...)
 	sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, part.PythonRoutingViolations...)
+	sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, part.CoordinatingReadOnlyViolations...)
 	sum.CoordinatorPromptCount += part.CoordinatorPromptCount
 	sum.CoordinatorProcCount += part.CoordinatorProcCount
 	sum.WorkerArtifactCount += part.WorkerArtifactCount
@@ -117,6 +119,15 @@ var cartesianInvariants = []invariants.Invariant{
 			invariants.Func("internal/toolvocab", "SkillToolsOfferedForReader"),
 		},
 		Check: checkStockSkillsDelivered,
+	},
+	{
+		Name: "coordinating-read-only-never-names-mutations-or-false-return",
+		Anchors: []invariants.Anchor{
+			personaRenderer,
+			kickRenderer,
+			invariants.Func("internal/coordinator/surface", "ExecutionModeFamily"),
+		},
+		Check: checkCoordinatingReadOnlyInvariant,
 	},
 }
 

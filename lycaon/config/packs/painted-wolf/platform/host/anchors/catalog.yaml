@@ -67,6 +67,8 @@ anchors:
         worker_result: { type: object }
         job_id: { type: string }
         child_session_id: { type: string }
+        siblings_in_flight: { type: int }
+        results_pending: { type: int }
 
   - id: phase.advanced
     title: Phase advanced

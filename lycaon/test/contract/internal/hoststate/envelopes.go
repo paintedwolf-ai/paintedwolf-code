@@ -210,6 +210,9 @@ func boundaryValuesForVar(v AnchorVarSpec) ([]any, error) {
 		first, second := sampleListItemsForVar(v.Name)
 		return []any{[]string{}, []string{first}, []string{first, second}}, nil
 	case "object":
+		if v.Name == "worker_result" {
+			return workerResultSampleObjects(), nil
+		}
 		return []any{nil, sampleObjectForVar(v.Name, 0)}, nil
 	case "object[]":
 		one := sampleObjectForVar(v.Name, 0)
@@ -318,7 +321,33 @@ func sampleObjectForVar(name string, index int) map[string]any {
 	case "gate_obligations":
 		ids := []string{"fanout_planned", "worker_cycle_ready"}
 		return map[string]any{"id": ids[index%len(ids)], "description": "Complete obligation " + suffix}
+	case "worker_result":
+		dispositions := []string{"pending", "landed", "rejected", "shelved", "none"}
+		disp := dispositions[index%len(dispositions)]
+		ack := index >= len(dispositions)
+		obj := map[string]any{
+			"id":            "worker_result-" + suffix,
+			"worker":        "impl-" + suffix,
+			"leg_status":    "complete",
+			"result_handle": "res-" + suffix,
+			"disposition":   disp,
+			"acknowledged":  ack,
+		}
+		if disp != "none" {
+			obj["changed"] = []string{"src/file" + suffix + ".go"}
+		}
+		return obj
 	default:
 		return map[string]any{"id": name + "-" + suffix, "summary": "item " + suffix, "status": "ok"}
 	}
+}
+
+func workerResultSampleObjects() []any {
+	// Sweep nil, all five disposition values unacknowledged, and an acknowledged settled result.
+	out := make([]any, 0, 7)
+	out = append(out, nil)
+	for i := range 6 {
+		out = append(out, sampleObjectForVar("worker_result", i))
+	}
+	return out
 }
