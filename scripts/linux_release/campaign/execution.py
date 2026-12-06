@@ -201,14 +201,14 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         raise CampaignInterrupted("campaign interrupted by SIGTERM")
     signal.signal(signal.SIGTERM, handle_sigterm)
     try:
-        scoped_cases = {("documents", "ocr-and-documents"), ("documents", "redacted-send")}
+        scoped_cases = {("documents", "redacted-send")}
         for row_index, row in enumerate(rows):
             cases = []
             for case_index, case in enumerate(row["cases"]):
                 try:
                     if (row["capability"], case) not in scoped_cases:
                         result = retain(binding, row["capability"], case, retained, "unverified",
-                                        {"reason": "scoped-rehearsal-d190-documents-only"})
+                                        {"reason": "scoped-rehearsal-d205-redacted-send-only"})
                     else:
                         result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
                                   if variant_error else execute_case(binding, row["capability"], case, retained))
