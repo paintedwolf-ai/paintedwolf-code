@@ -615,6 +615,10 @@ func runBoundedWorkerRejectionMatrix(
 
 	// 1. COORDINATOR_ORCHESTRATE_WRITE_DENIED across workers_in_flight (0, 1, many),
 	//    results_pending (0, 1, many), and direct_work_returns (false, true).
+	//    NOTE: This sweep injects synthetic fact combinations to prove template
+	//    and claim coverage across the declared fact domain; verifying that the
+	//    production write-denial producer itself emits direct_work_returns equal
+	//    to cell.DirectWorkReturns is a dependent check attached when BR09 lands.
 	for _, dwr := range directWorkReturnsDomain {
 		var matched []oarproducers.AuthCell
 		for _, c := range repCells {
