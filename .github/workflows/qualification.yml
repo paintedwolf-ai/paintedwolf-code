@@ -63,6 +63,11 @@ jobs:
       - uses: ./.github/actions/setup-apt
         with:
           packages: minisign
+      - name: Provision release controller inputs
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          ./task gitengine:fetch
       - name: Verify compatibility with the signed stable baseline
         env:
           GH_TOKEN: ${{ github.token }}
