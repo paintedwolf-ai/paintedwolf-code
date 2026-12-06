@@ -280,7 +280,7 @@ def _send_paste_keystroke(
         _verify_point_in_x11_window(env, xdotool_bin, target_wid, target_point)
         cx, cy = target_point
         click_res = subprocess.run(
-            [xdotool_bin, "mousemove", "--sync", str(cx), str(cy), "click", "1"],
+            [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -378,7 +378,7 @@ def _readback_pasted_via_app_copy(
         _verify_point_in_x11_window(env, xdotool_bin, target_wid, fresh_point)
         cx, cy = fresh_point
         click_res = subprocess.run(
-            [xdotool_bin, "mousemove", "--sync", str(cx), str(cy), "click", "1"],
+            [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
