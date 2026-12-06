@@ -81,7 +81,7 @@ func resolveSearchCodeGeneration(ctx context.Context, catalog *sourcecatalog.Cat
 		freshnessEnd = wallEnd
 	}
 	barrierCtx, cancel := context.WithDeadline(ctx, freshnessEnd)
-	settled := repochange.SettleRootStatus(barrierCtx, path, 0, time.Until(freshnessEnd))
+	settled := repochange.SettleRootStatus(barrierCtx, path, time.Until(freshnessEnd))
 	cancel()
 	if ctx.Err() == nil && (settled != repochange.SettleQuiet || !repochange.Coverage(path).Complete) {
 		catalog.InvalidateRoot(path) //nolint:contextcheck // The catalog owns refresh after the search stops waiting.

@@ -16,7 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
-// Delta capture waits briefly for watcher delivery, bounded under continuous writes.
+// Delta capture settles through the watcher barrier up to deltaQuietWait,
+// falling back to a deltaQuietGrace timed wait when a root's barrier cannot be proven.
 const (
 	deltaQuietGrace = 150 * time.Millisecond
 	deltaQuietWait  = 750 * time.Millisecond
@@ -53,29 +54,31 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	for _, root := range req.Roots {
 		rootReq := req
 		var plan deltaPlan
-		// Content verification reads every file; incremental capture waits for events.
+		// Content verification reads every file; incremental capture settles the watcher first.
 		if req.Verify == VerifyContent {
 			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
 		} else if req.Unwatched {
 			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
-		} else if req.Settle {
-			switch repochange.SettleRootStatus(ctx, root.Path, deltaQuietGrace, deltaQuietWait) {
-			case repochange.SettleQuiet:
+		} else {
+			switch repochange.SettleRootStatus(ctx, root.Path, deltaQuietWait) {
+			case repochange.SettleQuiet, repochange.SettleUnwatched:
 				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
 			case repochange.SettleUnproven:
-				// No sentinel barrier covers every stream for this root: verify
-				// admitted content directly instead of trusting the watcher.
-				rootReq.Verify = VerifyContent
-				plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
+				if req.Settle {
+					// No sentinel barrier covers every stream for this root: verify
+					// admitted content directly instead of trusting the watcher.
+					rootReq.Verify = VerifyContent
+					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
+				} else {
+					if !repochange.WaitQuiet(ctx, root.Path, deltaQuietGrace, deltaQuietWait) {
+						unsettledWait = true
+					}
+					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
+				}
 			default:
 				unsettledWait = true
 				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
 			}
-		} else {
-			if !repochange.WaitQuiet(ctx, root.Path, deltaQuietGrace, deltaQuietWait) {
-				unsettledWait = true
-			}
-			plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
 		}
 		candidate, err := s.candidate(ctx, rootReq, root, plan)
 		if err != nil {

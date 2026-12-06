@@ -148,7 +148,7 @@ func TestGateStateNoSentinelFallbackVerifiesContentDirectly(t *testing.T) {
 	repochangetest.Watch(t, root)
 	repochangetest.Acquire(t)
 
-	if got := repochange.SettleRootStatus(ctx, root, 50*time.Millisecond, time.Second); got != repochange.SettleUnproven {
+	if got := repochange.SettleRootStatus(ctx, root, time.Second); got != repochange.SettleUnproven {
 		t.Fatalf("SettleRootStatus without sentinel = %v, want SettleUnproven", got)
 	}
 
