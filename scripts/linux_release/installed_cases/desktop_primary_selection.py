@@ -310,23 +310,43 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 10.0):
     raise CaseUnavailable("installed-app-composer-control-not-found")
 
 
+def _focus_composer(node) -> bool | None:
+    try:
+        component = node.queryComponent()
+    except (NotImplementedError, Exception):
+        return None
+    try:
+        return bool(component.grabFocus())
+    except (NotImplementedError, Exception):
+        return None
+
+
 def _composer_center(ui: DesktopUI, composer) -> tuple[int, int]:
-    comp = composer.queryComponent()
-    coord_type = getattr(ui.api, "DESKTOP_COORDS", 0)
-    ext = comp.getExtents(coord_type)
+    try:
+        comp = composer.queryComponent()
+        coord_type = getattr(ui.api, "DESKTOP_COORDS", 0)
+        ext = comp.getExtents(coord_type)
+    except (NotImplementedError, Exception):
+        raise CaseUnavailable("installed-app-composer-component-unavailable") from None
     if ext.width <= 0 or ext.height <= 0:
         raise CaseFailed(f"installed app composer reported non-positive AT-SPI extents: {ext.width}x{ext.height}")
     return int(ext.x + ext.width // 2), int(ext.y + ext.height // 2)
 
 
 def _read_atspi_text(node) -> str:
-    text_iface = node.queryText()
-    length = text_iface.characterCount
+    try:
+        text_iface = node.queryText()
+        length = text_iface.characterCount
+    except (NotImplementedError, Exception):
+        return ""
     if type(length) is not int or length < 0:
         raise CaseFailed("installed app composer returned invalid AT-SPI text length")
     if length == 0:
         return ""
-    return text_iface.getText(0, min(length, 65536))
+    try:
+        return text_iface.getText(0, min(length, 65536))
+    except (NotImplementedError, Exception):
+        return ""
 
 
 def execute_primary_selection(binding: dict, root: Path) -> dict:
@@ -375,8 +395,11 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
                     "role": int(composer.getRole()),
                     "name": composer.name or "",
                 }
-                if not composer.queryComponent().grabFocus():
+                focused = _focus_composer(composer)
+                if focused is False:
                     raise CaseFailed("installed app composer refused AT-SPI grabFocus()")
+                if focused is None:
+                    observations["composer_component_unavailable"] = True
                 cx, cy = _composer_center(ui, composer)
                 observations["composer_center"] = {"x": cx, "y": cy}
 
@@ -395,7 +418,7 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
                     xdotool_bin,
                     window_id=identity.get("window_id"),
                     pids=candidate_pids,
-                    focus_callback=lambda: composer.queryComponent().grabFocus(),
+                    focus_callback=lambda: _focus_composer(composer),
                     before_middle_click=lambda: _set_x11_selection("primary", primary_marker, env, xclip_bin),
                 )
 

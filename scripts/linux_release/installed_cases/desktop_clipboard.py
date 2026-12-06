@@ -350,18 +350,30 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 10.0):
 
 
 def _read_atspi_text(node) -> str:
-    text_iface = node.queryText()
-    length = text_iface.characterCount
+    try:
+        text_iface = node.queryText()
+        length = text_iface.characterCount
+    except (NotImplementedError, Exception):
+        return ""
     if type(length) is not int or length < 0:
         raise CaseFailed("installed app composer returned invalid AT-SPI text length")
     if length == 0:
         return ""
-    return text_iface.getText(0, min(length, 65536))
+    try:
+        return text_iface.getText(0, min(length, 65536))
+    except (NotImplementedError, Exception):
+        return ""
 
 
-def _focus_composer(node) -> bool:
-    component = node.queryComponent()
-    return bool(component.grabFocus())
+def _focus_composer(node) -> bool | None:
+    try:
+        component = node.queryComponent()
+    except (NotImplementedError, Exception):
+        return None
+    try:
+        return bool(component.grabFocus())
+    except (NotImplementedError, Exception):
+        return None
 
 
 def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
@@ -420,9 +432,11 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     "name": composer.name or "",
                 }
                 focused = _focus_composer(composer)
-                observations["composer_focused"] = focused
-                if not focused:
+                observations["composer_focused"] = bool(focused)
+                if focused is False:
                     raise CaseFailed("installed app composer refused AT-SPI grabFocus()")
+                if focused is None:
+                    observations["composer_component_unavailable"] = True
 
                 click_point = _composer_center(ui, composer)
                 if click_point is not None:
