@@ -1,5 +1,6 @@
 import { applyCachedSessionMode } from "../chat/session/session-chat-cache.ts";
 import type { AppStore } from "../store/app-state-model.ts";
+import { sessionActivityRevision } from "../store/session-activity-actions.ts";
 import type { LycaonClient } from "./client.ts";
 
 const readsByContext = new WeakMap<object, Map<string, object>>();
@@ -36,13 +37,15 @@ export function beginSessionSnapshotRead(appStore: AppStore, sessionId: string) 
   const context = appStore.actions;
   const sessionViewEpoch = appStore.state.sessionViewEpoch;
   const activity = appStore.state.sessionActivity[sessionId];
+  const activityRevision = sessionActivityRevision(sessionId);
   const reads = pendingReads(context);
   const request = {};
   reads.set(sessionId, request);
   const isUnchanged = () =>
     readsByContext.get(context) === reads &&
     reads.get(sessionId) === request &&
-    appStore.state.sessionActivity[sessionId] === activity;
+    appStore.state.sessionActivity[sessionId] === activity &&
+    sessionActivityRevision(sessionId) === activityRevision;
   return {
     isSameBackend: () => readsByContext.get(context) === reads,
     isUnchanged,

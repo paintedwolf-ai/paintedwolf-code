@@ -149,7 +149,7 @@ function syncStreamReaderScroll(
   }
 
   const readerMovedDown =
-    scrollTop > lastScrollTop + 1 &&
+    scrollTop > lastScrollTop &&
     !state.selectionPress &&
     (pressing || isRecent(state.lastDownwardIntentAt));
   if (
@@ -194,7 +194,9 @@ export function watchStreamReaderIntent(
     // At the native maximum a downward gesture emits no scroll event.
     if (!handlers.following() && isStreamNearBottom(streamTarget)) {
       handlers.resumeFollowing();
-      reconcileStreamLayout(streamTarget);
+      if (streamTailOffset(streamTarget) - streamTarget.scrollTop > 1) {
+        reconcileStreamLayout(streamTarget);
+      }
     }
   };
 

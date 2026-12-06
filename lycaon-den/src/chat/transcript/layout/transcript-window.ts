@@ -128,8 +128,6 @@ export type TranscriptWindow = {
   revision?: number;
 };
 
-let nextWindowPatchRevision = 1;
-
 export function emptyTranscriptWindow(): TranscriptWindow {
   return {
     tail: [],
@@ -856,7 +854,7 @@ export function patchRowInWindow(tw: TranscriptWindow, message: Message): boolea
     if (idx < 0) return false;
     if ((rows[idx]?.seq ?? 0) > (message.seq ?? 0)) return true;
     rows[idx] = message;
-    tw.revision = nextWindowPatchRevision++;
+    tw.revision = (tw.revision ?? 0) + 1;
     return true;
   };
   if (tryPatch(tw.tail)) return true;

@@ -70,7 +70,15 @@ function DescribedToolPartCard(props: Props) {
     }, () => ({ sessionId: props.sessionId, statusOnly: true })),
   );
   const part = () => (props.part.commandProgram ? commandActivityPart(props.part) : props.part);
-  const slots = props.slots ?? useActivityBriefingSlots({ part, sessionId: () => props.sessionId, projectId: () => props.projectId });
+  const defaultSlots = useActivityBriefingSlots({
+    part,
+    sessionId: () => (props.slots ? undefined : props.sessionId),
+    projectId: () => (props.slots ? undefined : props.projectId),
+  });
+  const slots: ToolBriefingSlots = {
+    get summary() { return (props.slots ?? defaultSlots).summary; },
+    get evidence() { return (props.slots ?? defaultSlots).evidence; },
+  };
   const waitOutcome = createMemo(() => {
     processRevision();
     const current = part();

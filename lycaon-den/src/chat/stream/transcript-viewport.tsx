@@ -17,6 +17,7 @@ import {
   type ParentProps,
 } from "solid-js";
 import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
+import { SCROLL_EPSILON_PX } from "../../platform/scrolling/scrollport-motion-types.ts";
 import { denScrollDebugLog } from "./den-scroll-debug.ts";
 import {
   isShellLayoutUnstable,
@@ -216,9 +217,14 @@ export function createTranscriptViewportController(opts: {
     if (!target || !view || !wanted) return;
     const offset = view.offsetForPosition(wanted);
     if (offset !== null) {
-      commitStreamScroll(target, offset, "restore_anchor");
-      // Rows can exist before their scroll extent reaches the DOM.
+      if (!target.isConnected || !canPresentProse(target) || target.clientHeight <= 0) return;
       const maxScroll = streamTailOffset(target);
+      const clampedTarget = Math.max(0, Math.min(offset, maxScroll));
+      const current = scrollportMotionForViewport(target)?.offsetY() ?? target.scrollTop;
+      if (Math.abs(clampedTarget - current) > SCROLL_EPSILON_PX) {
+        commitStreamScroll(target, offset, "restore_anchor");
+      }
+      // Rows can exist before their scroll extent reaches the DOM.
       if (maxScroll >= offset - 2 || Math.abs(target.scrollTop - offset) <= 2) {
         pendingRestore = null;
       }

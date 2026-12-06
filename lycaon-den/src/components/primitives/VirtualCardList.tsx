@@ -159,7 +159,7 @@ export function VirtualCardList<T>(props: {
     });
   });
   bindVirtualListFind({ items: () => props.items, host, enabled: () => large() && Boolean(props.corpus || props.search),
-    ownsCorpus: !props.externalFind,
+    ownsCorpus: () => !props.externalFind,
     corpus: props.corpus, search: props.search,
     reveal: (index, match) => {
       virtualizer.scrollToIndex(index, { align: "center" });
