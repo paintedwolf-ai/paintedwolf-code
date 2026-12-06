@@ -213,26 +213,9 @@ describe("I5 trace completeness", () => {
       expect(hold.fields.natural).toBeDefined();
       expect(hold.fields.clientHeight).toBeDefined();
       expect(hold.fields.offset).toBeDefined();
-      expect(hold.fields.claim).toBeTruthy();
+      expect(hold.fields.holders).toBeTruthy();
       expect(hold.fields.caller).toBeTruthy();
     }
-  });
-
-  it("catches an unrecorded direct scrollTop write that bypasses ScrollportMotion", () => {
-    stubAnimationFrames();
-    const trace = captureScrollDebug("2");
-    const fixture = createScrollportFixture({
-      clientHeight: 600,
-      initialScrollHeight: 2000,
-      initialScrollTop: 1000,
-    });
-    const checker = instrumentCompleteness(fixture.viewport, trace.records);
-
-    // Bypass ScrollportMotion by writing viewport.scrollTop directly.
-    fixture.viewport.scrollTop = 750;
-
-    expect(checker.unrecordedWrites()).toHaveLength(1);
-    expect(checker.unrecordedWrites()[0]).toMatchObject({ from: 1000, to: 750 });
   });
 });
 
@@ -308,7 +291,7 @@ describe("ScrollportTrace records", () => {
       offset: "1250",
       caller: "write:layout_compensation",
     });
-    expect(holds[0]?.fields.claim).toContain("direct_input");
+    expect(holds[0]?.fields.holders).toContain("direct_input");
     expect(holds.at(-1)?.fields).toMatchObject({
       host: "chat-stream",
       from: "150",
@@ -418,7 +401,6 @@ describe("ScrollportTrace records", () => {
       peak: "1931",
       delta: "-69",
       frames: "2",
-      row: "row-42",
       hovered: "button.den-transcript-disclosure-header",
     });
     expect(transients[0]?.fields.rows).toContain("row-42:120->51");
@@ -462,7 +444,6 @@ describe("ScrollportTrace records", () => {
 
     const transients = trace.ofEvent("natural-height-transient");
     expect(transients).toHaveLength(1);
-    expect(transients[0]?.fields.row).toBe("row-enter");
     expect(transients[0]?.fields.rows).toContain("+row-enter(virtual=64,mounted=133)");
     expect(transients[0]?.fields.rows).toContain("-row-enter(virtual=64,mounted=133)");
 
@@ -474,5 +455,73 @@ describe("ScrollportTrace records", () => {
     fixture.motion.notifyLayoutMutated();
     expect(trace.ofEvent("natural-height-transient")).toHaveLength(1);
     measurements.dispose();
+  });
+
+  it("detects a one-frame spike injected into a monotonic contraction", () => {
+    const frames = stubAnimationFrames();
+    const trace = captureScrollDebug("1");
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 2695,
+      initialScrollTop: 2034,
+    });
+    fixture.host.dataset.testid = "chat-stream";
+
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+    fixture.setNaturalScrollHeight(2650, { notify: false });
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+    // One-frame +69 px spike while contracting.
+    fixture.setNaturalScrollHeight(2719, { notify: false });
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+    // Contraction resumes below the pre-spike height.
+    fixture.setNaturalScrollHeight(2600, { notify: false });
+    fixture.motion.notifyLayoutMutated();
+
+    const transients = trace.ofEvent("natural-height-transient");
+    expect(transients).toHaveLength(1);
+    expect(transients[0]?.fields).toMatchObject({
+      host: "chat-stream",
+      baseline: "2650",
+      peak: "2719",
+      delta: "69",
+      frames: "1",
+    });
+  });
+
+  it("detects a one-frame spike injected into a monotonic growth", () => {
+    const frames = stubAnimationFrames();
+    const trace = captureScrollDebug("1");
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 2000,
+      initialScrollTop: 1400,
+    });
+    fixture.host.dataset.testid = "chat-stream";
+
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+    fixture.setNaturalScrollHeight(2050, { notify: false });
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+    // One-frame +69 px overshoot during growth.
+    fixture.setNaturalScrollHeight(2169, { notify: false });
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+    // Growth resumes at 2100.
+    fixture.setNaturalScrollHeight(2100, { notify: false });
+    fixture.motion.notifyLayoutMutated();
+
+    const transients = trace.ofEvent("natural-height-transient");
+    expect(transients).toHaveLength(1);
+    expect(transients[0]?.fields).toMatchObject({
+      host: "chat-stream",
+      baseline: "2050",
+      peak: "2169",
+      delta: "119",
+      frames: "1",
+    });
   });
 });

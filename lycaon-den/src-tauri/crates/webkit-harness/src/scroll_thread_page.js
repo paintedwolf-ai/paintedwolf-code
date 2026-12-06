@@ -260,28 +260,54 @@ window.__scrollThread = {
     return cls ? `${el.tagName.toLowerCase()}.${cls}` : el.tagName.toLowerCase();
   },
 
-  /** Pads the newest row so the tail sits `px` further down; `0` removes the pad. */
+  /** Pads the top of the transcript so the tail sits `px` further down without pushing the newest header out of view; `0` removes the pad. */
   padTail(px) {
     if (px <= 0) {
       this.pad?.remove();
       this.pad = undefined;
       return true;
     }
-    const row = [...this.stream().querySelectorAll(".transcript-viewport-row")].at(-1);
+    const row = this.stream().querySelector(".transcript-viewport-row");
     if (!row) return false;
     this.pad ??= document.createElement("div");
-    if (this.pad.parentElement !== row) row.append(this.pad);
+    if (this.pad.parentElement !== row) row.prepend(this.pad);
     this.pad.style.height = `${px}px`;
     return true;
   },
 
+  /** Collapses any open inner disclosures inside the newest activity section so its header stays in view. */
+  collapseInnerDisclosures() {
+    const shell = [...this.stream().querySelectorAll(".den-activity-span")].at(-1);
+    if (!shell) return 0;
+    const inner = [...shell.querySelectorAll('[aria-expanded="true"]')]
+      .filter((el) => el !== shell.querySelector(":scope > .den-transcript-disclosure-header"));
+    for (const el of inner) el.click();
+    return inner.length;
+  },
+
   /** The newest activity section header's press point in viewport pixels, and whether it is open. */
   sectionPoint() {
-    const shell = [...this.stream().querySelectorAll(".den-activity-span")].at(-1);
+    const v = this.stream();
+    const vr = v.getBoundingClientRect();
+    const shell = [...v.querySelectorAll(".den-activity-span")].at(-1);
     const el = shell?.querySelector(":scope > .den-transcript-disclosure-header");
     if (!el) return null;
     const r = el.getBoundingClientRect();
-    return { x: r.left + 40, y: r.top + r.height / 2, open: el.getAttribute("aria-expanded") === "true" };
+    const x = r.left + 40;
+    const y = r.top + r.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    const hitLabel = hit
+      ? (typeof hit.className === "string" && hit.className.trim()
+        ? `${hit.tagName.toLowerCase()}.${hit.className.trim().split(/\s+/)[0]}`
+        : hit.tagName.toLowerCase())
+      : "none";
+    return {
+      x,
+      y,
+      open: el.getAttribute("aria-expanded") === "true",
+      inView: r.top >= vr.top + 4 && r.bottom <= vr.bottom - 4,
+      hit: hitLabel,
+    };
   },
 
   /** Presses the header of the newest activity section when it is in the wanted state. */

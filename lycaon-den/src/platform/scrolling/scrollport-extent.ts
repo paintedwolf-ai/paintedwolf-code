@@ -222,7 +222,7 @@ export class ScrollportExtent {
     this.notifyExtentChanged();
   }
 
-  private writeExtentHold(height: number, claim: string, caller: string): number {
+  private writeExtentHold(height: number, holders: string, caller: string): number {
     const previousHeight = this.extentHoldAppliedPx;
     const natural = this.viewport.scrollHeight - this.extentHoldContributionPx;
     let hold = this.extentHoldEl;
@@ -251,7 +251,7 @@ export class ScrollportExtent {
         natural: Math.round(natural),
         clientHeight: this.viewport.clientHeight,
         offset: Math.round(this.viewport.scrollTop),
-        claim,
+        holders,
         caller,
       });
     }
@@ -264,7 +264,7 @@ export class ScrollportExtent {
     const natural = Math.max(0, this.viewport.scrollHeight - this.extentHoldContributionPx);
     const clientHeight = this.viewport.clientHeight;
     const offset = this.viewport.scrollTop;
-    const claim = this.retentionClaimLabel(extraCeiling);
+    const holders = this.retentionClaimLabel(extraCeiling);
     this.host.removeEventListener("wheel", this.refuseInputPastTail);
     this.extentHoldEl?.remove();
     this.extentHoldEl = null;
@@ -280,7 +280,7 @@ export class ScrollportExtent {
         natural: Math.round(natural),
         clientHeight,
         offset: Math.round(offset),
-        claim,
+        holders,
         caller,
       });
     }

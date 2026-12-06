@@ -79,7 +79,6 @@ class ScrollportMotion {
       reconcilePinnedTail: () => this.tail.reconcilePinnedTail(),
       resizeRetainedExtent: (caller) => this.extent.resizeRetainedExtent(caller),
       scheduleRetainedExtentReclaim: () => this.extent.scheduleRetainedExtentReclaim(),
-      commit: (offset, source, opts) => this.commit(offset, source, opts),
       resetApplicationClaim: () => {
         this.pressAnchor.end();
         this.trace.resetDisclosure();
@@ -234,7 +233,6 @@ class ScrollportMotion {
       return this.viewport.scrollTop;
     }
     return this.extent.measureGeometry(() => {
-      const isReseat = source === "range_end_reseat" || source === "pointer_reseat";
       if (source === "thumb_drag" && opts?.measuredMaxOffset === undefined) {
         this.extent.publishRetainedExtent(0, "write:thumb_drag");
       }
@@ -283,7 +281,7 @@ class ScrollportMotion {
         });
       }
 
-      if (axis !== "x" && !isReseat) {
+      if (axis !== "x") {
         if (source !== "content_shift" && source !== "layout_compensation") this.contentShiftRemainder = 0;
         if (source === "tail_bound") this.tail.tailRangeReleased = true;
         else if (source !== "layout_compensation") this.tail.tailRangeReleased = false;
@@ -311,7 +309,7 @@ class ScrollportMotion {
         this.trace.noteCommit(source, beforeY, landedY, this.pressAnchor.active || this.tail.glidingToTail);
       }
       // Recompute retained extent after every offset change.
-      if (!isReseat && this.extent.extentHoldAppliedPx > 0) {
+      if (this.extent.extentHoldAppliedPx > 0) {
         this.extent.measureGeometry(() => this.extent.publishRetainedExtent(0, `write:${source}`));
       }
       const position = { top: landedY, left: this.viewport.scrollLeft };
