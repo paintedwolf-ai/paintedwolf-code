@@ -7,8 +7,8 @@ import { wireProject } from "../../api/mocks/project-fixture.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createProjectsStore } from "../../store/projects-store.ts";
 import { syncChatPrefsFromSnapshot } from "../../settings/chat/chat-prefs.ts";
-import type { Message, WorkflowRun } from "../../api/types.ts";
-import { mergeWorkflowRunsFromMessages, refreshWorkflowState, startWorkflowForSession, exitActiveWorkflow } from "./workflow-actions.ts";
+import type { BlueprintSummary, Message, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
+import { mergeWorkflowRunsFromMessages, refreshWorkflowCatalog, refreshWorkflowState, startWorkflowForSession, exitActiveWorkflow } from "./workflow-actions.ts";
 import { emptyProjects } from "../../test/projects-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { setDraftSessionMode } from "../session/session-mode-state.ts";
@@ -225,6 +225,252 @@ describe("refreshWorkflowState", () => {
 
     await refreshWorkflowState(appStore, client, "sess-1", "/tmp/p", emptyProjects);
     expect(appStore.state.workflowCatalog).toEqual([existing]);
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function sessionFixture(id: string, projectId = "proj-1") {
+  return {
+    mode: "agent" as const,
+    started: true,
+    root_session_id: id,
+    id,
+    owner_person_id: "00000000-0000-4000-8000-000000000002",
+    project_id: projectId,
+    posture: "build" as const,
+    status: "idle" as const,
+    created_at: "t",
+    activity_at: "t",
+    updated_at: "t",
+  };
+}
+
+describe("refreshWorkflowCatalog", () => {
+  const planEntry: WorkflowSummary = { id: "plan", version: "1.0.0", name: "Plan", trigger: "/plan" };
+  const reviewEntry: WorkflowSummary = { id: "review", version: "1.0.0", name: "Review", trigger: "/review" };
+  const blueprintEntry: BlueprintSummary = {
+    id: "bp-1",
+    title: "Deploy",
+    path: "blueprints/deploy.md",
+    status: "approved",
+    version: 1,
+    updated_at: "t",
+  };
+
+  it("fetches only listWorkflows and updates only workflowCatalog", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
+    const existingRun: WorkflowRun = { ...terminalRun, id: "run-keep", session_id: "sess-1", status: "running" };
+    store.actions.setWorkflowState("sess-1", store.state.sessionViewEpoch, {
+      activeWorkflowRun: existingRun,
+      workflowRuns: [existingRun],
+      workflowCatalog: [],
+      blueprints: [blueprintEntry],
+    });
+    const epochBefore = store.state.workflowEventEpoch;
+    const projects = [wireProject("/tmp/p", "proj-1")];
+    const client = stubClient({
+      getActiveWorkflowRun: vi.fn(),
+      listSessionWorkflowRuns: vi.fn(),
+      listBlueprints: vi.fn(),
+      listWorkflows: vi.fn().mockResolvedValue([planEntry]),
+    });
+
+    await refreshWorkflowCatalog(store, client, "sess-1", "/tmp/p", projects);
+
+    expect(client.listWorkflows).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-1" });
+    expect(client.getActiveWorkflowRun).not.toHaveBeenCalled();
+    expect(client.listSessionWorkflowRuns).not.toHaveBeenCalled();
+    expect(client.listBlueprints).not.toHaveBeenCalled();
+    expect(store.state.workflowCatalog).toEqual([planEntry]);
+    expect(store.state.activeWorkflowRun).toEqual(existingRun);
+    expect(store.state.workflowRuns).toEqual([existingRun]);
+    expect(store.state.blueprints).toEqual([blueprintEntry]);
+    expect(store.state.workflowEventEpoch).toBe(epochBefore);
+  });
+
+  it("does not supersede an in-flight full refreshWorkflowState and preserves newer catalog", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
+    const projects = [wireProject("/tmp/p", "proj-1")];
+
+    const fullActive = deferred<WorkflowRun>();
+    const fullRuns = deferred<{ runs: WorkflowRun[] }>();
+    const fullCatalog = deferred<WorkflowSummary[]>();
+    const fullBlueprints = deferred<BlueprintSummary[]>();
+    const pickerCatalog = deferred<WorkflowSummary[]>();
+
+    const fullClient = stubClient({
+      getActiveWorkflowRun: vi.fn(() => fullActive.promise),
+      listSessionWorkflowRuns: vi.fn(() => fullRuns.promise),
+      listWorkflows: vi.fn(() => fullCatalog.promise),
+      listBlueprints: vi.fn(() => fullBlueprints.promise),
+    });
+    const pickerClient = stubClient({
+      getActiveWorkflowRun: vi.fn(),
+      listSessionWorkflowRuns: vi.fn(),
+      listBlueprints: vi.fn(),
+      listWorkflows: vi.fn(() => pickerCatalog.promise),
+    });
+
+    const fullRefresh = refreshWorkflowState(store, fullClient, "sess-1", "/tmp/p", projects);
+    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "/tmp/p", projects);
+
+    pickerCatalog.resolve([reviewEntry]);
+    await pickerRefresh;
+    expect(store.state.workflowCatalog).toEqual([reviewEntry]);
+    expect(pickerClient.getActiveWorkflowRun).not.toHaveBeenCalled();
+
+    const freshRun: WorkflowRun = { ...terminalRun, id: "run-fresh", session_id: "sess-1", status: "running" };
+    fullActive.resolve(freshRun);
+    fullRuns.resolve({ runs: [freshRun] });
+    fullCatalog.resolve([planEntry]);
+    fullBlueprints.resolve([blueprintEntry]);
+    await fullRefresh;
+
+    expect(store.state.activeWorkflowRun).toEqual(freshRun);
+    expect(store.state.workflowRuns).toEqual([freshRun]);
+    expect(store.state.blueprints).toEqual([blueprintEntry]);
+    expect(store.state.workflowCatalog).toEqual([reviewEntry]);
+  });
+
+  it("ignores a stale picker catalog response after a newer full refresh completes", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
+    const projects = [wireProject("/tmp/p", "proj-1")];
+
+    const stalePicker = deferred<WorkflowSummary[]>();
+    const pickerClient = stubClient({
+      listWorkflows: vi.fn(() => stalePicker.promise),
+    });
+    const freshRun: WorkflowRun = { ...terminalRun, id: "run-newer", session_id: "sess-1", status: "running" };
+    const fullClient = stubClient({
+      getActiveWorkflowRun: vi.fn().mockResolvedValue(freshRun),
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [freshRun] }),
+      listWorkflows: vi.fn().mockResolvedValue([reviewEntry]),
+      listBlueprints: vi.fn().mockResolvedValue([blueprintEntry]),
+    });
+
+    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "/tmp/p", projects);
+    await refreshWorkflowState(store, fullClient, "sess-1", "/tmp/p", projects);
+    expect(store.state.workflowCatalog).toEqual([reviewEntry]);
+
+    stalePicker.resolve([planEntry]);
+    await pickerRefresh;
+
+    expect(store.state.workflowCatalog).toEqual([reviewEntry]);
+    expect(store.state.activeWorkflowRun).toEqual(freshRun);
+    expect(store.state.blueprints).toEqual([blueprintEntry]);
+  });
+
+  it("does not abort in-flight transcript hydration when picker loads catalog", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
+    const projects = [wireProject("/tmp/p", "proj-1")];
+    const activeRun = deferred<WorkflowRun>();
+    const hydrateCatalog = deferred<WorkflowSummary[]>();
+    const pickerCatalog = deferred<WorkflowSummary[]>();
+
+    const hydrateClient = stubClient({
+      getActiveWorkflowRun: vi.fn(() => activeRun.promise),
+      listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),
+      listWorkflows: vi.fn(() => hydrateCatalog.promise),
+      listBlueprints: vi.fn().mockResolvedValue([blueprintEntry]),
+    });
+    const pickerClient = stubClient({
+      listWorkflows: vi.fn(() => pickerCatalog.promise),
+    });
+
+    const hydrating = applySessionTranscriptSnapshot(
+      store,
+      hydrateClient,
+      "sess-1",
+      "/tmp/p",
+      { messages: [], watermark: 4, turn_clocks: {}, turn_loads: {} },
+      projects,
+    );
+    const pickerRefresh = refreshWorkflowCatalog(store, pickerClient, "sess-1", "/tmp/p", projects);
+
+    pickerCatalog.resolve([reviewEntry]);
+    await pickerRefresh;
+    expect(store.state.workflowCatalog).toEqual([reviewEntry]);
+
+    const freshRun: WorkflowRun = { ...terminalRun, id: "run-hydrated", session_id: "sess-1", status: "running" };
+    activeRun.resolve(freshRun);
+    hydrateCatalog.resolve([planEntry]);
+    await hydrating;
+
+    expect(store.state.activeWorkflowRun).toEqual(freshRun);
+    expect(store.state.blueprints).toEqual([blueprintEntry]);
+    expect(store.state.workflowCatalog).toEqual([reviewEntry]);
+    expect(store.state.transcriptWatermark).toBe(4);
+  });
+
+  it("ignores stale catalog response after session switch", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
+    const projects = [wireProject("/tmp/p", "proj-1")];
+    const pendingCatalog = deferred<WorkflowSummary[]>();
+    const client = stubClient({
+      listWorkflows: vi.fn(() => pendingCatalog.promise),
+    });
+
+    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "/tmp/p", projects);
+    store.actions.setCurrentSession(sessionFixture("sess-2", "proj-2"));
+    store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
+
+    pendingCatalog.resolve([planEntry]);
+    await refreshing;
+
+    expect(store.state.workflowCatalog).toEqual([]);
+  });
+
+  it("ignores stale catalog response after backend reset", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
+    const projects = [wireProject("/tmp/p", "proj-1")];
+    const pendingCatalog = deferred<WorkflowSummary[]>();
+    const client = stubClient({
+      listWorkflows: vi.fn(() => pendingCatalog.promise),
+    });
+
+    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "/tmp/p", projects);
+    resetSessionSnapshotReads(store.actions);
+
+    pendingCatalog.resolve([planEntry]);
+    await refreshing;
+
+    expect(store.state.workflowCatalog).toEqual([]);
+  });
+
+  it("preserves existing workflowCatalog on transient listWorkflows error", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession(sessionFixture("sess-1", "proj-1"));
+    store.actions.setWorkflowState("sess-1", store.state.sessionViewEpoch, {
+      activeWorkflowRun: undefined,
+      workflowRuns: [],
+      workflowCatalog: [planEntry],
+      blueprints: [],
+    });
+    const pendingCatalog = deferred<WorkflowSummary[]>();
+    const client = stubClient({
+      listWorkflows: vi.fn(() => pendingCatalog.promise),
+    });
+
+    const refreshing = refreshWorkflowCatalog(store, client, "sess-1", "/tmp/p", [wireProject("/tmp/p", "proj-1")]);
+    pendingCatalog.reject(new Error("transient catalog error"));
+    await refreshing;
+
+    expect(store.state.workflowCatalog).toEqual([planEntry]);
   });
 });
 

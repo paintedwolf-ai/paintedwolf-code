@@ -6,7 +6,7 @@ import type { StoreSetter } from "solid-js";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
 
 export function createSessionCoordinationActions(state: AppState, setState: StoreSetter<AppState>): Pick<AppStoreActions,
-  "setPendingCheckpoints" | "mergeCheckpoint" | "setBoard" | "setBoardLoad" | "setBoardSnapshot" | "setWorkflowState" | "applyWorkflowRunEvent"> {
+  "setPendingCheckpoints" | "mergeCheckpoint" | "setBoard" | "setBoardLoad" | "setBoardSnapshot" | "setWorkflowState" | "setWorkflowCatalog" | "applyWorkflowRunEvent"> {
   return {
     setPendingCheckpoints(sessionId, sessionViewEpoch, expectedEventEpoch, checkpoints) {
       setState((draft) => {
@@ -121,6 +121,14 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
         draft.workflowRuns = input.workflowRuns;
         draft.workflowCatalog = input.workflowCatalog;
         draft.blueprints = input.blueprints;
+      });
+    },
+    setWorkflowCatalog(sessionId, epoch, workflowCatalog, projectId) {
+      setState((draft) => {
+        const current = draft.currentSession;
+        if (current?.id?.trim() !== sessionId.trim() || draft.sessionViewEpoch !== epoch) return;
+        if (projectId !== undefined && current.project_id?.trim() !== projectId.trim()) return;
+        draft.workflowCatalog = workflowCatalog;
       });
     },
     applyWorkflowRunEvent(event) {

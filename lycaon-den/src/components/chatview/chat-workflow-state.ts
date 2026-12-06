@@ -4,7 +4,7 @@ import {
   advanceActiveWorkflow,
   exitActiveWorkflow,
   pauseActiveWorkflow,
-  refreshWorkflowState,
+  refreshWorkflowCatalog,
   resumeActiveWorkflow,
   startWorkflowForSession,
 } from "../../chat/workflow/workflow-actions.ts";
@@ -199,19 +199,31 @@ export function createChatWorkflowState(
     if (deps.appStore.state.workflowCatalog.length > 0) return;
     const sessionId = deps.sessionId();
     if (!sessionId) return;
+    const projectDir = deps.projectDir();
     let client: ReturnType<ChatWorkflowStateDeps["clientOrThrow"]>;
     try {
       client = deps.clientOrThrow();
     } catch {
       return;
     }
-    void refreshWorkflowState(
+    void refreshWorkflowCatalog(
       deps.appStore,
       client,
       sessionId,
-      deps.projectDir(),
+      projectDir,
       deps.projects,
-      { catalog: true, history: false, blueprints: false },
+      {
+        isCurrent: () => {
+          if (deps.sessionId().trim() !== sessionId.trim() || deps.projectDir() !== projectDir) {
+            return false;
+          }
+          try {
+            return deps.clientOrThrow() === client;
+          } catch {
+            return false;
+          }
+        },
+      },
     ).catch(() => undefined);
   };
 
