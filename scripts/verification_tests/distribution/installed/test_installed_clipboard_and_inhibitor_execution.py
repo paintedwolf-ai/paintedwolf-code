@@ -245,6 +245,17 @@ class ClipboardDriverTests(unittest.TestCase):
                 mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set_clip),
                 mock.patch.object(desktop_clipboard, "_read_x11_clipboard", side_effect=fake_read_clip),
                 mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=fake_paste),
+                mock.patch.object(
+                    desktop_clipboard,
+                    "verify_image_clipboard_paste",
+                    return_value={
+                        "baseline_image_chip_present": False,
+                        "negative_control_corrupt_png_rejected": True,
+                        "clipboard_png_readback_matched": True,
+                        "image_chip_observed": True,
+                        "chip_removed_after_click": True,
+                    },
+                ),
                 mock.patch.object(desktop_clipboard, "_x11_window_local_client_pid", return_value=4242),
                 mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_subproc_run),
                 mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
@@ -255,14 +266,14 @@ class ClipboardDriverTests(unittest.TestCase):
                 )
                 return {**result, "observations": doc["observations"]}
 
-    def test_text_paste_observed_in_composer_returns_unverified_until_image_paste_wired(self):
+    def test_text_and_image_paste_observed_in_composer_returns_passed(self):
         app = _FakeApp()
         composer = _FakeComposerNode()
         result = self._run_clipboard(app=app, composer=composer, receive_paste=True)
-        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["status"], "passed")
         obs = result["observations"]
         self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
-        self.assertIn("unverified", obs["sub_assertions"]["image_clipboard_paste"])
+        self.assertEqual(obs["sub_assertions"]["image_clipboard_paste"], "passed")
         self.assertIs(obs["marker_observed_in_composer_atspi"], True)
         self.assertIs(obs["composer_focused"], True)
         self.assertEqual(obs["composer"]["pid"], 4242)
@@ -325,9 +336,10 @@ class ClipboardDriverTests(unittest.TestCase):
             result = self._run_clipboard(
                 app=app, composer=composer, receive_paste=True, atspi_exposes_text=False
             )
-        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["status"], "passed")
         obs = result["observations"]
         self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertEqual(obs["sub_assertions"]["image_clipboard_paste"], "passed")
         self.assertEqual(obs["observation_channel"], "app_copy_readback")
         self.assertIs(obs["marker_observed_in_composer_atspi"], False)
 
