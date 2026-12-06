@@ -56,7 +56,7 @@ func (m *Service) NavigationRefs(ctx context.Context, sessionID string, msgs []a
 func navigationRootAliases(refs []projectroot.RootRef) []project.Root {
 	roots := make([]project.Root, 0, len(refs))
 	for _, ref := range refs {
-		roots = append(roots, project.Root{ID: ref.ID, Label: ref.Label, Path: ref.Path, IsPrimary: ref.IsPrimary})
+		roots = append(roots, project.Root{ID: ref.ID, Label: ref.Label, Variable: ref.Variable, Path: ref.Path, IsPrimary: ref.IsPrimary})
 	}
 	return roots
 }

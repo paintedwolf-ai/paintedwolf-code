@@ -1,4 +1,8 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import {
+  pickNativeAttachmentFiles,
+  shouldUseNativeFileAttachmentPicker,
+} from "../../platform/files/native-file-attachments.ts";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
 import { attachmentKindGlyph } from "../../chat/composer/composer-attachments.ts";
 import type { LaunchChip } from "../../home/launch/home-launch-model.ts";
@@ -71,7 +75,10 @@ export function LaunchConversation(props: Props) {
     return state ? saveNotice(state) : undefined;
   };
   const active = () => record()?.intent === "send" && runtime()?.blocker?.code !== "stopped";
+  const [pickerError, setPickerError] = createSignal<string | null>(null);
   const statusText = () => {
+    const err = pickerError();
+    if (err) return err;
     const state = runtime();
     if (!state || state.blocker || !state.slow) return undefined;
     return launchStepText(state.step);
@@ -188,7 +195,32 @@ export function LaunchConversation(props: Props) {
                         <DenButton
                           variant="secondary"
                           compact
-                          onClick={() => { replacing = chip.itemId; fileInput?.click(); }}
+                          onClick={() => {
+                            if (!shouldUseNativeFileAttachmentPicker()) {
+                              replacing = chip.itemId;
+                              fileInput?.click();
+                              return;
+                            }
+                            const itemId = chip.itemId;
+                            setPickerError(null);
+                            void pickNativeAttachmentFiles({
+                              title: "Choose file",
+                              multiple: false,
+                            })
+                              .then((files) => {
+                                const file = files?.[0];
+                                if (file) props.controller.replaceChip(props.launchId, itemId, file);
+                              })
+                              .catch((error: unknown) => {
+                                const message =
+                                  error instanceof Error
+                                    ? error.message
+                                    : typeof error === "string"
+                                      ? error
+                                      : "Could not open file chooser.";
+                                setPickerError(message);
+                              });
+                          }}
                         >
                           Choose again
                         </DenButton>

@@ -50,7 +50,7 @@ webE2e.describe("add to chat", () => {
         /\/v1\/projects\/[^/]+\/attachments(?:\?|$)/.test(res.url()),
       { timeout: 20_000 },
     );
-    const acceptedDrop = await chat.evaluate((el) => {
+    const acceptedDrop = await chat.evaluate(async (el) => {
       const file = new File(
         [new TextEncoder().encode("hello from drop\n")],
         "drop-note.txt",
@@ -60,6 +60,7 @@ webE2e.describe("add to chat", () => {
       dt.items.add(file);
       el.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt }));
       el.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       const affordance = el.querySelector('[data-testid="chat-drop-overlay"]')?.textContent;
       const accepted = !el.dispatchEvent(
         new DragEvent("drop", {

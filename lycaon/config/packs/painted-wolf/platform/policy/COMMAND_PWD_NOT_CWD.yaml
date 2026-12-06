@@ -22,4 +22,4 @@ x-paintedwolf-scenarios:
     vars:
       command: go mod tidy
       cwd: '@app/src'
-      pwd: '@app/src/subdir'
+      pwd: /work/app/src/subdir

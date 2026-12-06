@@ -1,6 +1,8 @@
 package messageview
 
 import (
+	"strconv"
+
 	"github.com/lycaon/lycaon/internal/actioncard"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -24,7 +26,11 @@ func describeActions(msg api.Message) api.Message {
 	if len(msg.ToolCalls) > 0 {
 		calls := append([]api.ToolCall(nil), msg.ToolCalls...)
 		for i := range calls {
-			calls[i].Action = actioncard.ForCall(calls[i])
+			var purposeMarks []api.RedactedSpan
+			if calls[i].Name == "python" {
+				purposeMarks = fieldMarks(msg.HostSecretRedaction, "tool_calls."+strconv.Itoa(i)+".args.purpose")
+			}
+			calls[i].Action = actioncard.ForCall(calls[i], purposeMarks...)
 		}
 		msg.ToolCalls = calls
 	}
@@ -42,7 +48,11 @@ func describeActions(msg api.Message) api.Message {
 		}
 		result.CommandProgram = &described
 	}
-	result.Action = actioncard.ForResult(result, marks)
+	resultMarks := marks
+	if result.Tool == "python" {
+		resultMarks = fieldMarks(msg.HostSecretRedaction, "tool_result.tool_args.purpose")
+	}
+	result.Action = actioncard.ForResult(result, resultMarks)
 	msg.ToolResult = &result
 	return msg
 }

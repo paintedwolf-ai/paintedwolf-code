@@ -405,6 +405,42 @@ describe("GitStrip checkout flow", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("git-branch")));
   });
 
+  it("disables branch options while Git is busy or the entry matches the active branch", async () => {
+    const [busy, setBusy] = createSignal(false);
+    const checkout = vi.fn(async () => {});
+    const list = vi.fn(async () => [
+      { name: "main", current: false },
+      { name: "feature/other", current: false },
+    ]);
+    render(() => (
+      <GitStrip
+        {...base}
+        status={loaded(dirty)}
+        busy={busy}
+        onListBranches={list}
+        onCheckout={checkout}
+      />
+    ));
+    await openBranchMenu();
+    await waitFor(() =>
+      expect(screen.getAllByTestId("git-branch-item")).toHaveLength(2),
+    );
+    const active = screen.getByRole<HTMLButtonElement>("button", { name: "main" });
+    const other = screen.getByRole<HTMLButtonElement>("button", { name: "feature/other" });
+    expect(active.disabled).toBe(true);
+    expect(other.disabled).toBe(false);
+
+    setBusy(true);
+    await waitFor(() => expect(other.disabled).toBe(true));
+    click(other);
+    expect(checkout).not.toHaveBeenCalled();
+
+    setBusy(false);
+    await waitFor(() => expect(other.disabled).toBe(false));
+    click(other);
+    await waitFor(() => expect(checkout).toHaveBeenCalledWith("feature/other", false));
+  });
+
   it("ignores an old chat's delayed worktree response", async () => {
     let resolveOld!: (view: GitWorktreeView) => void;
     const [session, setSession] = createSignal(unboundWorktree.session_id);

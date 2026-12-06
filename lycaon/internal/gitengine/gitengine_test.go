@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -250,4 +251,67 @@ func stageEngineGit(t *testing.T, version string) (engineRoot, bin string) {
 	testutil.FailErr(t, "mkdir staged Git", os.MkdirAll(filepath.Dir(bin), 0o755))
 	writeStubGit(t, bin, version)
 	return engineRoot, bin
+}
+
+func TestEmbeddedPinDecodesPerPlatformOverridesAndInheritedVersions(t *testing.T) {
+	t.Parallel()
+	data, err := config.Read(config.GitEnginePin)
+	testutil.FailErr(t, "read embedded gitengine pin.yaml", err)
+
+	var p pinFile
+	testutil.FailErr(t, "strictly decode embedded gitengine pin.yaml", config.DecodeYAML(data, &p))
+
+	// Inherited top-level versions (darwin-arm64 and windows-amd64)
+	for _, tc := range []struct {
+		goos, goarch string
+	}{
+		{goos: "darwin", goarch: "arm64"},
+		{goos: "windows", goarch: "amd64"},
+	} {
+		gitV, lfsV, reported, err := resolvePlatformVersions(p, tc.goos, tc.goarch)
+		testutil.FailErr(t, "resolve inherited platform "+tc.goos+"/"+tc.goarch, err)
+		if gitV != p.GitVersion || lfsV != p.LFSVersion {
+			t.Fatalf("%s/%s = (%q, %q), want inherited (%q, %q)", tc.goos, tc.goarch, gitV, lfsV, p.GitVersion, p.LFSVersion)
+		}
+		if reported == "" {
+			t.Fatalf("%s/%s reported_version is empty", tc.goos, tc.goarch)
+		}
+	}
+
+	// Explicit per-platform overrides (synthetic + embedded linux platforms)
+	synthetic := pinFile{
+		GitVersion: "2.56.1",
+		LFSVersion: "3.8.1",
+		Platforms: map[string]platformPin{
+			"linux-amd64": {
+				GitVersion:      "2.53.0",
+				LFSVersion:      "3.7.1",
+				ReportedVersion: "2.53.0",
+			},
+			"darwin-arm64": {
+				ReportedVersion: "2.56.1",
+			},
+			"windows-amd64": {
+				ReportedVersion: "2.56.1.windows.1",
+			},
+		},
+	}
+	gitV, lfsV, reported, err := resolvePlatformVersions(synthetic, "linux", "amd64")
+	testutil.FailErr(t, "resolve overridden linux/amd64", err)
+	if gitV != "2.53.0" || lfsV != "3.7.1" || reported != "2.53.0" {
+		t.Fatalf("linux/amd64 = (%q, %q, %q), want (2.53.0, 3.7.1, 2.53.0)", gitV, lfsV, reported)
+	}
+	gitV, lfsV, reported, err = resolvePlatformVersions(synthetic, "darwin", "arm64")
+	testutil.FailErr(t, "resolve inherited darwin/arm64", err)
+	if gitV != "2.56.1" || lfsV != "3.8.1" || reported != "2.56.1" {
+		t.Fatalf("darwin/arm64 = (%q, %q, %q), want (2.56.1, 3.8.1, 2.56.1)", gitV, lfsV, reported)
+	}
+	gitV, lfsV, reported, err = resolvePlatformVersions(synthetic, "windows", "amd64")
+	testutil.FailErr(t, "resolve inherited windows/amd64", err)
+	if gitV != "2.56.1" || lfsV != "3.8.1" || reported != "2.56.1.windows.1" {
+		t.Fatalf("windows/amd64 = (%q, %q, %q), want (2.56.1, 3.8.1, 2.56.1.windows.1)", gitV, lfsV, reported)
+	}
+	if _, _, _, err := resolvePlatformVersions(synthetic, "freebsd", "amd64"); err == nil {
+		t.Fatal("expected error for missing platform entry")
+	}
 }

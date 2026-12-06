@@ -3,16 +3,18 @@ id: SANDBOX_TRY_LOOPBACK_CONNECT
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.missing_capability_loopback_connect, paintedwolf.port, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.missing_capability_loopback_connect, paintedwolf.port, paintedwolf.python_guest, paintedwolf.python_http_request, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SANDBOX_TRY_LOOPBACK_CONNECT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
 message: local service connection requires reviewed authority
-what: '`{{ tool }}` requires access to a local service{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %}.'
+what: >-
+  {% if paintedwolf.python_http_request %}The requests call stopped before connecting to the loopback destination{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %}.{% else %}`{{ tool }}` requires access to a local service{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %}.{% endif %}
 cause: The requested port is outside this invocation's reviewed loopback grant.
 why: Listening on a port does not authorize a client connection to it.
-fix: '{% if paintedwolf.missing_capability_loopback_connect %}{% if paintedwolf.port %}For the still-needed local connection, submit only remaining work with `capability_request.loopback_connect: {"ports": [{{ paintedwolf.port }}]}`. Preserve completed effects and resolve uncertain outcomes before retrying them.{% endif %}{% endif %}'
+fix: >-
+  {% if paintedwolf.python_http_request %}Request the intended redirect target directly with requests.get(target). To inspect a redirect first, use allow_redirects=False, check the Location header, then make a separate requests call to the intended target. Each call uses the review or grant for its own port.{% else %}{% if paintedwolf.python_guest %}Report the blocked local connection and preserve completed effects.{% else %}{% if paintedwolf.missing_capability_loopback_connect %}{% if paintedwolf.port %}For the still-needed local connection, submit only remaining work with `capability_request.loopback_connect: {"ports": [{{ paintedwolf.port }}]}`. Preserve completed effects and resolve uncertain outcomes before retrying them.{% endif %}{% endif %}{% endif %}{% endif %}
 instead: ''
 x-paintedwolf-scenarios:
   - id: page_loopback_grant_missing
@@ -25,3 +27,33 @@ x-paintedwolf-scenarios:
       tool: wait
       tool_args: {}
       port: 8080
+  - id: python_request
+    vars:
+      tool: python
+      python_guest: true
+      python_http_request: true
+      port: '8443'
+    expect_contains: ["Request the intended redirect target directly with requests.get(target).", "allow_redirects=False", "8443"]
+  - id: pytest_request
+    vars:
+      tool: command
+      python_guest: true
+      python_http_request: true
+      port: '8443'
+    expect_contains: ["Request the intended redirect target directly with requests.get(target).", "allow_redirects=False", "8443"]
+  - id: python_non_request
+    vars:
+      tool: python
+      python_guest: true
+      python_http_request: false
+      port: "8080"
+      missing_capability_loopback_connect: true
+    expect_contains: ["Report the blocked local connection and preserve completed effects."]
+  - id: native_with_variables
+    vars:
+      profile: implement
+      tool: page_open
+      python_guest: false
+      python_http_request: false
+      secret_variable: API_KEY
+      secret_variables: [DB_PASS]

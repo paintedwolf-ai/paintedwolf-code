@@ -1,0 +1,332 @@
+"""Unit tests (with negative controls) for Lane L4b installed drivers per Decision 080."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import stat
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, patch
+
+from linux_release.installed_cases import (
+    browser_capture,
+    conversation,
+    profile_observer,
+    security,
+    security_session,
+    security_vault,
+    workspace,
+)
+from linux_release.installed_cases.records import CaseUnavailable
+
+
+def _fake_app(health_status=200, rev=4, pid=1001, stderr=b'', private_api=True, capture_complete=True):
+    app = MagicMock()
+    app.__enter__.return_value = app
+    app.observations = {
+        'engine_identity': {'pid': pid},
+        'private_api_available': private_api,
+        'capture_complete': capture_complete,
+    }
+    app.request.return_value = {'status': health_status, 'body': {'store_revision': rev}}
+    app.streams.return_value = {'app-stdout': b'', 'app-stderr': stderr}
+    return app
+
+
+class InstalledL4bDriversTests(unittest.TestCase):
+    def test_security_probes_register_all_nine_new_cases(self):
+        expected = {
+            ('browser', 'capture-and-download'),
+            ('session', 'initial-lock-state'),
+            ('session', 'lock-during-presence'),
+            ('session', 'suspend-and-resume'),
+            ('session', 'provider-loss-and-reconnect'),
+            ('vault', 'service-and-password-onboarding'),
+            ('vault', 'presence-cancel-and-expiry'),
+            ('vault', 'service-unavailable-retry'),
+            ('vault', 'reinstall-with-healthy-credentials'),
+        }
+        self.assertTrue(expected.issubset(set(security.PROBES)))
+
+    def test_browser_capture_and_download_fails_closed_without_proxy_pass(self):
+        with self.assertRaises(CaseUnavailable):
+            browser_capture.capture_and_download({})
+
+    def test_session_initial_lock_state_positive_and_negative_controls(self):
+        ctx = {'Active': True, 'Remote': False, 'Type': 'x11', 'session_object': '/org/freedesktop/login1/session/1'}
+        # Headless SSH/TTY session returns unverified instead of false-failing
+        tty_ctx = {'Active': True, 'Remote': True, 'Type': 'tty', 'session_object': '/org/freedesktop/login1/session/_38569'}
+        with patch.object(security_session, 'execution_session', return_value=tty_ctx):
+            st_tty, obs_tty, _ = security_session.initial_lock_state({})
+        self.assertEqual(st_tty, 'unverified')
+        self.assertEqual(obs_tty['reason'], 'initial-lock-state-requires-local-graphical-logind-session')
+        facts_false = b'Step-away capability facts: ' + json.dumps({
+            'mode': 'logind', 'system_connected': True, 'session': {'locked': False, 'can_lock': True},
+        }).encode() + b'\n'
+        facts_true = b'Step-away capability facts: ' + json.dumps({
+            'mode': 'logind', 'system_connected': True, 'session': {'locked': True, 'can_lock': True},
+        }).encode() + b'\n'
+
+        # Positive control: installed app reports locked=False matching logind LockedHint=False
+        with patch.object(security_session, 'execution_session', return_value=ctx), \
+                patch.object(security_session, '_bus_property', return_value=False), \
+                patch.object(security_session, 'InstalledApp', return_value=_fake_app(stderr=facts_false)):
+            status, obs, _ = security_session.initial_lock_state({})
+        self.assertEqual(status, 'passed')
+        self.assertEqual(obs['expected_locked'], False)
+        self.assertEqual(obs['observed_locked'], False)
+
+        # Negative control: broken app reports locked=True when logind LockedHint=False -> failed
+        with patch.object(security_session, 'execution_session', return_value=ctx), \
+                patch.object(security_session, '_bus_property', return_value=False), \
+                patch.object(security_session, 'InstalledApp', return_value=_fake_app(stderr=facts_true)):
+            status_bad, obs_bad, _ = security_session.initial_lock_state({})
+        self.assertEqual(status_bad, 'failed')
+        self.assertNotEqual(obs_bad['expected_locked'], obs_bad['observed_locked'])
+
+        # Negative control: broken app health != 200 -> failed
+        with patch.object(security_session, 'execution_session', return_value=ctx), \
+                patch.object(security_session, '_bus_property', return_value=False), \
+                patch.object(security_session, 'InstalledApp', return_value=_fake_app(health_status=500, stderr=facts_false)):
+            status_h, _, _ = security_session.initial_lock_state({})
+        self.assertEqual(status_h, 'failed')
+
+    def test_session_remaining_drivers_unverified_and_negative_controls(self):
+        ctx = {'Active': True, 'session_object': '/org/freedesktop/login1/session/1'}
+        facts_can_lock = b'Step-away capability facts: {"mode":"logind","system_connected":true,"session":{"locked":false,"can_lock":true}}\n'
+        facts_no_lock = b'Step-away capability facts: {"mode":"logind","system_connected":true,"session":{"locked":false,"can_lock":false}}\n'
+
+        with patch.object(security_session, 'execution_session', return_value=ctx), \
+                patch.object(security_session, 'InstalledApp', return_value=_fake_app(stderr=facts_can_lock)):
+            st_lock, obs_lock, _ = security_session.lock_during_presence({})
+            st_loss, obs_loss, _ = security_session.provider_loss_and_reconnect({})
+        self.assertEqual(st_lock, 'unverified')
+        self.assertEqual(obs_lock['reason'], 'interactive-presence-lock-trigger-requires-vm-seat')
+        self.assertEqual(st_loss, 'unverified')
+        self.assertEqual(obs_loss['reason'], 'disposable-session-provider-loss-fixture-required')
+
+        # Negative control: unhealthy app fails both lock_during_presence and provider_loss_and_reconnect
+        with patch.object(security_session, 'execution_session', return_value=ctx), \
+                patch.object(security_session, 'InstalledApp', return_value=_fake_app(health_status=503, stderr=facts_can_lock)):
+            self.assertEqual(security_session.lock_during_presence({})[0], 'failed')
+            self.assertEqual(security_session.provider_loss_and_reconnect({})[0], 'failed')
+
+        with patch.object(security_session, 'execution_session', return_value=ctx), \
+                patch.object(security_session, 'InstalledApp', return_value=_fake_app(stderr=facts_no_lock)):
+            with self.assertRaises(CaseUnavailable):
+                security_session.lock_during_presence({})
+
+        completed = subprocess.CompletedProcess(['busctl'], 0, b'{"type":"s","data":["yes"]}', b'')
+        with patch.object(security_session.subprocess, 'run', return_value=completed):
+            status_susp, obs_susp, _ = security_session.suspend_and_resume({})
+        self.assertEqual(status_susp, 'unverified')
+        self.assertEqual(obs_susp['logind_can_suspend'], 'yes')
+
+    def test_vault_drivers_verify_custody_and_negative_controls(self):
+        app1 = _fake_app(rev=4, pid=1001)
+        app2 = _fake_app(rev=5, pid=1002)
+        sock_stat = SimpleNamespace(st_mode=stat.S_IFSOCK | 0o660, st_uid=0)
+        parent_stat = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+        fake_sock = MagicMock()
+        fake_sock.lstat.return_value = sock_stat
+        fake_sock.parent.stat.return_value = parent_stat
+
+        with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
+                patch.object(security_vault, 'SOCKET', fake_sock), \
+                patch.object(security_vault, 'InstalledApp', return_value=app1), \
+                patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
+            status, obs, _ = security_vault.service_and_password_onboarding({})
+        self.assertEqual(status, 'unverified')
+        self.assertEqual(obs['sub_assertions'], {
+            'service_backed_custody_observed': True,
+            'password_fallback_onboarding_observed': False,
+        })
+
+        # Negative control: missing vault socket fails cleanly without raising FileNotFoundError
+        missing_sock = MagicMock()
+        missing_sock.lstat.side_effect = FileNotFoundError('/run/painted-wolf-code/vault-identity.sock')
+        with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
+                patch.object(security_vault, 'SOCKET', missing_sock), \
+                patch.object(security_vault, 'InstalledApp', return_value=app1), \
+                patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
+            st_miss, obs_miss, _ = security_vault.service_and_password_onboarding({})
+        self.assertEqual(st_miss, 'failed')
+        self.assertFalse(obs_miss['socket_root_owned'])
+
+        # Negative control: broken app health fails service_and_password_onboarding
+        with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
+                patch.object(security_vault, 'SOCKET', fake_sock), \
+                patch.object(security_vault, 'InstalledApp', return_value=_fake_app(health_status=500)), \
+                patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
+            self.assertEqual(security_vault.service_and_password_onboarding({})[0], 'failed')
+
+        with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
+                patch.object(security_vault, 'InstalledApp', side_effect=[app1, app2]), \
+                patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
+            status_r, obs_r, _ = security_vault.reinstall_with_healthy_credentials({})
+        self.assertEqual(status_r, 'unverified')
+        self.assertTrue(obs_r['store_revision_monotonic'])
+        self.assertEqual(obs_r['sub_assertions'], {
+            'consecutive_launch_custody_observed': True,
+            'package_reinstall_observed': False,
+        })
+
+        # Negative control: store_revision regression fails reinstall_with_healthy_credentials
+        with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
+                patch.object(security_vault, 'InstalledApp', side_effect=[_fake_app(rev=5, pid=1), _fake_app(rev=2, pid=2)]), \
+                patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
+            self.assertEqual(security_vault.reinstall_with_healthy_credentials({})[0], 'failed')
+
+        with patch.object(security_vault, '_service_active', return_value=(True, 'active')):
+            self.assertEqual(security_vault.presence_cancel_and_expiry({})[0], 'unverified')
+            self.assertEqual(security_vault.service_unavailable_retry({})[0], 'unverified')
+
+        with patch.object(security_vault, '_service_active', return_value=(False, 'inactive')):
+            with self.assertRaises(CaseUnavailable):
+                security_vault.presence_cancel_and_expiry({})
+
+    def test_workspace_drivers_positive_and_negative_controls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            root.chmod(0o700)
+            open_ok = {'exit_code': 0, 'timed_out': False, 'output_limit': False, 'stdout': b'', 'stderr': b''}
+
+            # restore_after_restart: positive control (same durable project_id restored in store.db)
+            proj = {'project_id': '11111111-1111-1111-1111-111111111111',
+                    'root_id': '22222222-2222-2222-2222-222222222222'}
+            with patch.object(workspace, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=2001), _fake_app(rev=4, pid=2002)]), \
+                    patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(workspace, 'run', return_value=open_ok), \
+                    patch.object(profile_observer, 'project_for_owned_root', side_effect=[proj, proj]):
+                st_r, obs_r, _ = workspace.restore_after_restart({}, root)
+            self.assertEqual(st_r, 'passed')
+            self.assertTrue(obs_r['project_restored'])
+
+            # restore_after_restart: pw open requiring GUI confirmation clicks "Open project" via DesktopUI
+            open_confirm = {'exit_code': 0, 'timed_out': False, 'output_limit': False,
+                            'stdout': b'Confirm the new project in Painted Wolf Code.\n', 'stderr': b''}
+            fake_ui = MagicMock()
+            fake_ui.__enter__.return_value = fake_ui
+            with patch.object(workspace, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=2001), _fake_app(rev=4, pid=2002)]), \
+                    patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(workspace, 'run', return_value=open_confirm), \
+                    patch.object(workspace, 'DesktopUI', return_value=fake_ui), \
+                    patch.object(profile_observer, 'project_for_owned_root', side_effect=[proj, proj]):
+                st_rc, obs_rc, _ = workspace.restore_after_restart({}, root)
+            self.assertEqual(st_rc, 'passed')
+            fake_ui.click.assert_called_once_with('Open project')
+
+            # restore_after_restart: unavailable AT-SPI confirmation UI fails closed to unverified
+            fake_ui_missing = MagicMock()
+            fake_ui_missing.__enter__.return_value = fake_ui_missing
+            fake_ui_missing.click.side_effect = CaseUnavailable('normal-native-control-is-missing-or-ambiguous')
+            with patch.object(workspace, 'InstalledApp', return_value=_fake_app(rev=4, pid=2001)), \
+                    patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(workspace, 'run', return_value=open_confirm), \
+                    patch.object(workspace, 'DesktopUI', return_value=fake_ui_missing):
+                st_ru, obs_ru, _ = workspace.restore_after_restart({}, root)
+            self.assertEqual(st_ru, 'unverified')
+            self.assertEqual(obs_ru['reason'], 'project-open-confirmation-ui-unavailable')
+
+            # Negative control: project NOT restored after restart -> failed
+            with patch.object(workspace, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=2001), _fake_app(rev=4, pid=2002)]), \
+                    patch.object(workspace, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(workspace, 'run', return_value=open_ok), \
+                    patch.object(profile_observer, 'project_for_owned_root', side_effect=[proj, None]):
+                st_r_bad, obs_r_bad, _ = workspace.restore_after_restart({}, root)
+            self.assertEqual(st_r_bad, 'failed')
+            self.assertFalse(obs_r_bad['project_restored'])
+
+    def test_conversation_drivers_positive_and_negative_controls(self):
+        provider = MagicMock()
+        provider.__enter__.return_value = provider
+        provider.observations = {'requests': 1}
+        turn_ok = MagicMock()
+        turn_ok.__enter__.return_value = turn_ok
+        turn_ok.session_id = 'sess-123'
+        turn_ok.observations = {'results': [{'outcome': 'completed'}]}
+        turn_ok.wait.return_value = [{'outcome': 'completed'}]
+
+        # chat_and_workflow positive control
+        with patch.object(conversation, 'InstalledApp', return_value=_fake_app(pid=3001)), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
+                patch('linux_release.installed_cases.workflow.ToolTurn', return_value=turn_ok), \
+                patch('linux_release.installed_cases.workflow.wait_settled'):
+            self.assertEqual(conversation.chat_and_workflow({})[0], 'passed')
+
+        # chat_and_workflow negative control: tool outcome error -> failed
+        turn_err = MagicMock()
+        turn_err.__enter__.return_value = turn_err
+        turn_err.session_id = 'sess-123'
+        turn_err.observations = {'results': [{'outcome': 'error'}]}
+        turn_err.wait.return_value = [{'outcome': 'error'}]
+        with patch.object(conversation, 'InstalledApp', return_value=_fake_app(pid=3001)), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
+                patch('linux_release.installed_cases.workflow.ToolTurn', return_value=turn_err), \
+                patch('linux_release.installed_cases.workflow.wait_settled'):
+            self.assertEqual(conversation.chat_and_workflow({})[0], 'failed')
+
+        # chat_and_workflow honest unverified when private_api_available is False
+        with patch.object(conversation, 'InstalledApp', return_value=_fake_app(private_api=False)), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}):
+            self.assertEqual(conversation.chat_and_workflow({})[0], 'unverified')
+
+        # approvals_and_mcp: unverified when healthy, failed when unhealthy
+        with patch.object(conversation, 'InstalledApp', return_value=_fake_app()), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}):
+            self.assertEqual(conversation.approvals_and_mcp({})[0], 'unverified')
+        with patch.object(conversation, 'InstalledApp', return_value=_fake_app(health_status=500)), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}):
+            self.assertEqual(conversation.approvals_and_mcp({})[0], 'failed')
+
+        # restart_and_reconnect positive control
+        with patch.object(conversation, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=3001), _fake_app(rev=5, pid=3002)]), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
+                patch.object(conversation, 'accepted', return_value={'id': 'sess-123'}), \
+                patch('linux_release.installed_cases.workflow.ToolTurn', return_value=turn_ok), \
+                patch('linux_release.installed_cases.workflow.wait_settled'):
+            st_rr, obs_rr, _ = conversation.restart_and_reconnect({})
+        self.assertEqual(st_rr, 'passed')
+        self.assertTrue(obs_rr['pre_restart_session_retained'])
+
+        # restart_and_reconnect negative control: pre-restart turn failed -> failed even if session record exists
+        with patch.object(conversation, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=3001), _fake_app(rev=5, pid=3002)]), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
+                patch.object(conversation, 'accepted', return_value={'id': 'sess-123'}), \
+                patch('linux_release.installed_cases.workflow.ToolTurn', return_value=turn_err), \
+                patch('linux_release.installed_cases.workflow.wait_settled'):
+            st_rr_err, obs_rr_err, _ = conversation.restart_and_reconnect({})
+        self.assertEqual(st_rr_err, 'failed')
+        self.assertFalse(obs_rr_err['pre_restart_turn_completed'])
+
+        # Negative control: incomplete capture fails all 4 passing drivers
+        ctx = {'Active': True, 'Remote': False, 'Type': 'x11', 'session_object': '/org/freedesktop/login1/session/1'}
+        facts_false = b'Step-away capability facts: {"mode":"logind","system_connected":true,"session":{"locked":false,"can_lock":true}}\n'
+        with patch.object(security_session, 'execution_session', return_value=ctx), \
+                patch.object(security_session, '_bus_property', return_value=False), \
+                patch.object(security_session, 'InstalledApp', return_value=_fake_app(stderr=facts_false, capture_complete=False)):
+            self.assertEqual(security_session.initial_lock_state({})[0], 'failed')
+        with patch.object(conversation, 'InstalledApp', return_value=_fake_app(pid=3001, capture_complete=False)), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
+                patch('linux_release.installed_cases.workflow.ToolTurn', return_value=turn_ok), \
+                patch('linux_release.installed_cases.workflow.wait_settled'):
+            self.assertEqual(conversation.chat_and_workflow({})[0], 'failed')
+
+        # restart_and_reconnect negative control: session lost after restart -> failed
+        with patch.object(conversation, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=3001), _fake_app(rev=5, pid=3002)]), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
+                patch.object(conversation, 'accepted', return_value={'id': 'different-session'}), \
+                patch('linux_release.installed_cases.workflow.ToolTurn', return_value=turn_ok), \
+                patch('linux_release.installed_cases.workflow.wait_settled'):
+            st_rr_bad, obs_rr_bad, _ = conversation.restart_and_reconnect({})
+        self.assertEqual(st_rr_bad, 'failed')
+        self.assertFalse(obs_rr_bad['pre_restart_session_retained'])

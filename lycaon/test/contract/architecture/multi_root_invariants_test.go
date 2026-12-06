@@ -195,7 +195,18 @@ func TestMultiRootZeroRootsStructuredReject(t *testing.T) {
 
 func TestMultiRootPathToolResolvesLabeledRoot(t *testing.T) {
 	fix := newMultiRootFixture(t)
-	out := assertRootProgramSuccess(t, rootProgram(t, "cat -- @lycaon-den/secondary-sentinel.txt", fix.tctx("s1")))
+	// Plain @label operands in command source do not expand and report missing file.
+	for _, cmd := range []string{
+		`cat -- @lycaon-den/secondary-sentinel.txt`,
+		`cat -- "@lycaon-den/secondary-sentinel.txt"`,
+	} {
+		plain := rootProgram(t, cmd, fix.tctx("s1"))
+		if plain.Refusal != nil || plain.Status != 1 || plain.Stdout != "" {
+			t.Fatalf("%s = %+v, want plain missing-file status 1", cmd, plain)
+		}
+	}
+	// Explicit native_path conversion still resolves @label operands.
+	out := assertRootProgramSuccess(t, rootProgram(t, `cat -- "$(native_path -- @lycaon-den/secondary-sentinel.txt)"`, fix.tctx("s1")))
 	if out != "secondary" {
 		t.Fatalf("labeled source bytes=%q", out)
 	}
@@ -240,7 +251,7 @@ func TestMultiRootBareRelativeUsesActiveRootOnly(t *testing.T) {
 
 func TestMultiRootDiscoveryUnionFindsBothRoots(t *testing.T) {
 	fix := newMultiRootFixture(t)
-	out := assertRootProgramSuccess(t, rootProgram(t, "find . @lycaon-den -name '*-sentinel.txt'", fix.tctx("s1")))
+	out := assertRootProgramSuccess(t, rootProgram(t, `find . "$(native_path -- @lycaon-den)" -name '*-sentinel.txt'`, fix.tctx("s1")))
 	if !strings.Contains(out, "primary-sentinel.txt") || !strings.Contains(out, filepath.Join(fix.secondaryDir, "secondary-sentinel.txt")) {
 		t.Fatalf("explicit multi-root find=%q", out)
 	}
@@ -248,7 +259,7 @@ func TestMultiRootDiscoveryUnionFindsBothRoots(t *testing.T) {
 
 func TestMultiRootDiscoveryUnionListDir(t *testing.T) {
 	fix := newMultiRootFixture(t)
-	out := assertRootProgramSuccess(t, rootProgram(t, "ls -1 . @lycaon-den", fix.tctx("s1")))
+	out := assertRootProgramSuccess(t, rootProgram(t, `ls -1 . "$(native_path -- @lycaon-den)"`, fix.tctx("s1")))
 	if !strings.Contains(out, "primary-sentinel.txt") || !strings.Contains(out, "secondary-sentinel.txt") {
 		t.Fatalf("explicit multi-root listing=%q", out)
 	}
@@ -256,7 +267,7 @@ func TestMultiRootDiscoveryUnionListDir(t *testing.T) {
 
 func TestMultiRootDiscoveryUnionGrep(t *testing.T) {
 	fix := newMultiRootFixture(t)
-	out := assertRootProgramSuccess(t, rootProgram(t, "rg secondary . @lycaon-den", fix.tctx("s1")))
+	out := assertRootProgramSuccess(t, rootProgram(t, `rg secondary . "$(native_path -- @lycaon-den)"`, fix.tctx("s1")))
 	if !strings.Contains(out, filepath.Join(fix.secondaryDir, "secondary-sentinel.txt")) {
 		t.Fatalf("explicit multi-root search=%q", out)
 	}
@@ -359,7 +370,7 @@ func TestMultiRootActiveFolderDisplayContract(t *testing.T) {
 // root-resolved path.
 func TestMultiRootPathsArrayToolStat(t *testing.T) {
 	fix := newMultiRootFixture(t)
-	out := assertRootProgramSuccess(t, rootProgram(t, `stat -c '%n %s' -- @lycaon-den/secondary-sentinel.txt @lycaon/primary-sentinel.txt`, fix.tctx("s1")))
+	out := assertRootProgramSuccess(t, rootProgram(t, `stat -c '%n %s' -- "$(native_path -- @lycaon-den/secondary-sentinel.txt)" "$(native_path -- @lycaon/primary-sentinel.txt)"`, fix.tctx("s1")))
 	want := filepath.Join(fix.secondaryDir, "secondary-sentinel.txt") + " 9\n" + filepath.Join(fix.primaryDir, "primary-sentinel.txt") + " 7\n"
 	if out != want {
 		t.Fatalf("labeled stat = %q, want %q", out, want)

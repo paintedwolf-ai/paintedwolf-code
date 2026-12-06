@@ -10,6 +10,7 @@ import {
 import type { LycaonClient } from "../../api/client.ts";
 import type {
   GitRepoEntry,
+  GitStatusSummary,
   ProjectAgentContext,
   ProjectRoot,
   SourceIndexResource,
@@ -28,6 +29,7 @@ import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import { createRetainedMemo } from "../../store/projection-store.ts";
 import { createPresentationWaiting } from "../../ui/presentation.ts";
 import { observeWorkspaceInvalidation } from "../../files/source/workspace-invalidation.ts";
+import { workspaceRootCheckout } from "../../files/source/files-checkout-scope.ts";
 import { subscribeSourceInvalidation } from "../../files/source/source-invalidation.ts";
 import { SOURCE_REFRESH_IDLE_MS, SOURCE_REFRESH_MAX_WAIT_MS } from "../../files/source/source-refresh.ts";
 import { createAdaptivePoller } from "../../store/adaptive-poller.ts";
@@ -110,6 +112,23 @@ function gitSummaryFromRepo(repo: GitRepoEntry): GitSummary {
   };
 }
 
+function gitSummaryFromStatus(status: GitStatusSummary): GitSummary {
+  return {
+    available: status.available,
+    statusPending: status.available && status.revision === 0,
+    branch: status.branch,
+    head_short: status.head_short,
+    upstream: status.upstream,
+    ahead: status.ahead,
+    behind: status.behind,
+    dirty: status.dirty,
+    staged_count: status.staged_count,
+    unstaged_count: status.unstaged_count,
+    changed_count: status.changed_count,
+    files: [],
+  };
+}
+
 function indexedResource(resource: SourceIndexResource): Resource {
   switch (resource.kind) {
     case "agents":
@@ -155,7 +174,14 @@ async function loadRootSummary(
   const git = read("git", async () => {
     const repos = await client.listGitRepos(projectId, sessionId);
     const repo = repos.repos.find((entry) => entry.root_ids.includes(root.id));
-    return repo ? gitSummaryFromRepo(repo) : null;
+    if (!repo) return null;
+    const checkout = workspaceRootCheckout(projectId, root.id);
+    if (checkout?.worktreeId && repo.repo_id && typeof client.getGitStatus === "function") {
+      return gitSummaryFromStatus(
+        await client.getGitStatus(projectId, repo.repo_id, sessionId, checkout.worktreeId),
+      );
+    }
+    return gitSummaryFromRepo(repo);
   });
   const inventory = read("inventory", async () => {
     const summary = await client.getProjectSourceIndex(projectId, { sessionId });
@@ -224,6 +250,7 @@ export function ProjectRootSummary(props: Props) {
         props.projectId,
         props.root.id,
         props.root.path,
+        workspaceRootCheckout(props.projectId, props.root.id)?.worktreeId ?? "",
         revision(),
       ]),
       projectId: props.projectId,

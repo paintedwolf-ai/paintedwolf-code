@@ -42,6 +42,19 @@ func ReferenceTokenIndexes(text string) [][]int {
 	return referenceTokenPattern.FindAllStringSubmatchIndex(text, -1)
 }
 
+// CountReferenceTokens counts complete tokens directly in a byte buffer.
+func CountReferenceTokens(data []byte) int {
+	count := 0
+	for {
+		at := referenceTokenPattern.FindIndex(data)
+		if at == nil {
+			return count
+		}
+		count++
+		data = data[at[1]:]
+	}
+}
+
 // CutBasicCredentials splits at the first colon outside a complete reference.
 // A token in the username carries its own colon, which is host grammar.
 func CutBasicCredentials(text string) (username, password string, ok bool) {

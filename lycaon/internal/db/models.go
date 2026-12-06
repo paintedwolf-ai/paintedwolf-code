@@ -1152,6 +1152,7 @@ type ManagedSecrets struct {
 	RevokedAt          sql.NullString `json:"revoked_at"`
 	RevokedBy          sql.NullString `json:"revoked_by"`
 	RevokedByPersonID  sql.NullString `json:"revoked_by_person_id"`
+	Variable           string         `json:"variable"`
 }
 
 type ManagedTokenJarSaves struct {
@@ -1302,6 +1303,7 @@ type ProjectRoots struct {
 	GitRemoteHash sql.NullString `json:"git_remote_hash"`
 	AddedAt       string         `json:"added_at"`
 	Kind          string         `json:"kind"`
+	Variable      string         `json:"variable"`
 }
 
 type ProjectTrustBaselines struct {
@@ -1358,6 +1360,18 @@ type PromptSubmissions struct {
 	Origin       string         `json:"origin"`
 	ErrorCode    string         `json:"error_code"`
 	SubmittedBy  sql.NullString `json:"submitted_by"`
+}
+
+type PythonReceipts struct {
+	ExecutionID string `json:"execution_id"`
+	SessionID   string `json:"session_id"`
+	Actor       string `json:"actor"`
+	View        string `json:"view"`
+	CheckoutID  string `json:"checkout_id"`
+	PayloadJson string `json:"payload_json"`
+	Revision    string `json:"revision"`
+	StartedAt   string `json:"started_at"`
+	CompletedAt string `json:"completed_at"`
 }
 
 type RecoveryStorage struct {

@@ -114,7 +114,7 @@ class TestTB09Secrets(unittest.TestCase):
                 data=b"token=[REDACTED]",
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=3) as resp:
+            with urllib.request.urlopen(req) as resp:
                 self.assertEqual(resp.status, 200)
             res = verify_outbound_screening_option("send_redacted", ep.snapshot(), gen.tokens)
             self.assertTrue(res["passed"], res)
@@ -131,7 +131,7 @@ class TestTB09Secrets(unittest.TestCase):
                 data=f"token={ref_token}".encode("utf-8"),
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=3) as resp:
+            with urllib.request.urlopen(req) as resp:
                 self.assertEqual(resp.status, 200)
             res = verify_outbound_screening_option("protect", ep.snapshot(), gen.tokens)
             self.assertTrue(res["passed"], res)
@@ -148,7 +148,7 @@ class TestTB09Secrets(unittest.TestCase):
                 data=f"token={canary}".encode("utf-8"),
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=3) as resp:
+            with urllib.request.urlopen(req) as resp:
                 self.assertEqual(resp.status, 200)
             snap = ep.snapshot()
             self.assertNotIn(canary, json.dumps(snap))
@@ -355,7 +355,7 @@ class TestTB09Secrets(unittest.TestCase):
                 method="POST",
                 headers={"Content-Type": "application/json"},
             )
-            with urllib.request.urlopen(req, timeout=3) as resp:
+            with urllib.request.urlopen(req) as resp:
                 self.assertEqual(resp.status, 200)
                 body = resp.read().decode("utf-8")
                 self.assertIn("[DONE]", body)

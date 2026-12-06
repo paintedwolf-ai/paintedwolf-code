@@ -2,11 +2,11 @@ package pythoncatalog
 
 import "slices"
 
-// LaunchPublicDistributionCount is the exact number of public distributions in the cumulative PY10–PY13 contract
-// (13 baseline + 9 PY10 + 34 PY11-Pure + 2 PY11-Native + 7 PY12 + 2 PY13 numeric: numpy, pandas).
-const LaunchPublicDistributionCount = 67
+// LaunchPublicDistributionCount is the exact number of public distributions in the cumulative PY10–PDF03 contract
+// (13 baseline + 9 PY10 + 34 PY11-Pure + 2 PY11-Native + 7 PY12 + 2 PY13 numeric + 1 PDF03 reportlab).
+const LaunchPublicDistributionCount = 68
 
-// LaunchDistributions returns the sixty-seven public distributions defined by the cumulative package contract.
+// LaunchDistributions returns the sixty-eight public distributions defined by the cumulative package contract.
 func LaunchDistributions() []DistributionRecord {
 	records := make([]DistributionRecord, 0, LaunchPublicDistributionCount)
 	for _, group := range [][]DistributionRecord{launchBaseDistributions, launchPY11PureDistributions} {
@@ -296,16 +296,16 @@ var launchBaseDistributions = []DistributionRecord{
 	{
 		Name:           "Pillow",
 		NormalizedName: "pillow",
-		Version:        "11.1.0",
+		Version:        "13.0.0",
 		Public:         true,
 		Imports:        []string{"PIL"},
 		Backend:        "wasi-builtin-extension",
 		Features:       []string{"png", "jpeg", "exif_transpose", "resize", "rgba"},
 		ConsoleScripts: []string{},
 		HasPackageData: false,
-		DistInfoPath:   "packages/pillow-11.1.0.dist-info",
+		DistInfoPath:   "packages/pillow-13.0.0.dist-info",
 		License:        "MIT-CMU",
-		SourceURL:      "https://files.pythonhosted.org/packages/f3/af/c097e544e7bd278333db77933e535098c259609c4eb3b85381109602fb5b/pillow-11.1.0.tar.gz",
+		SourceURL:      "https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz",
 		SourceSHA256:   "unbuilt-launch-contract",
 		TreeSHA256:     "unbuilt-launch-contract",
 	},
@@ -370,6 +370,22 @@ var launchBaseDistributions = []DistributionRecord{
 		DistInfoPath:   "packages/fpdf2-2.9.0.dist-info",
 		License:        "LGPL-3.0-only",
 		SourceURL:      "https://files.pythonhosted.org/packages/2f/b0/f0e770163d0e635c81e8ba117686e31c6b172715e1185ff00ea2eb0b2f3d/fpdf2-2.9.0-py3-none-any.whl",
+		SourceSHA256:   "unbuilt-launch-contract",
+		TreeSHA256:     "unbuilt-launch-contract",
+	},
+	{
+		Name:           "reportlab",
+		NormalizedName: "reportlab",
+		Version:        "5.1.3",
+		Public:         true,
+		Imports:        []string{"reportlab"},
+		Backend:        "pure-python",
+		Features:       []string{"canvas", "platypus", "pdf_write", "tables", "unicode_ttf"},
+		ConsoleScripts: []string{},
+		HasPackageData: true,
+		DistInfoPath:   "packages/reportlab-5.1.3.dist-info",
+		License:        "BSD-3-Clause",
+		SourceURL:      "https://files.pythonhosted.org/packages/a7/83/2aad21e8b33e2a3e04e20cf2b3d59bbd5951fce9e35a7818618f0b0a65ae/reportlab-5.1.3-py3-none-any.whl",
 		SourceSHA256:   "unbuilt-launch-contract",
 		TreeSHA256:     "unbuilt-launch-contract",
 	},

@@ -442,15 +442,11 @@ func runGateFeedbackRenders(
 	if err != nil {
 		return err
 	}
-	// Render with matched signals present and absent so both gate branches run.
-	leaves := []string{
-		"plan_stub_valid", "hitl_consulted:intake", "evidence_passed:plan_review",
-		"evidence_passed:survey_claims", "evidence_passed:survey_challenged",
-		"obligation_settled:scan", "options_selection_valid", "fanout_planned",
-		"topology_stage_complete", "topology_report_delivered", "human_approval",
-		"child_run_complete", "choice_transition_required", "closeout_gates_passed",
-		"delivery_gates_passed", "orchestration_complete", "recon_or_board_ready",
-		"research_satisfied", "worker_cycle_ready",
+	// Discover every authored gate-feedback leaf directly from the catalog so
+	// newly added leaves cannot escape Cartesian verification.
+	leaves := gateCat.GateIDs()
+	if len(leaves) == 0 {
+		return fmt.Errorf("gate-feedback catalog discovered no leaves")
 	}
 	for _, leaf := range leaves {
 		for _, withSignals := range []bool{true, false} {
@@ -464,9 +460,10 @@ func runGateFeedbackRenders(
 			if rErr != nil {
 				return rErr
 			}
-			if strings.TrimSpace(out) != "" {
-				sum.InjectAndGuidanceCount++
+			if strings.TrimSpace(out) == "" {
+				return fmt.Errorf("gate-feedback leaf %q (withSignals=%t) rendered empty", leaf, withSignals)
 			}
+			sum.InjectAndGuidanceCount++
 		}
 	}
 	return nil

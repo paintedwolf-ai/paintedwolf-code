@@ -55,6 +55,10 @@ func (s *FileReceiptStore) PersistExecution(_ context.Context, exec pythoneviden
 	return s.appendJSONL("executions.jsonl", exec)
 }
 
+func (s *FileReceiptStore) PersistHTTP(_ context.Context, record pythonevidence.LedgerHTTP) error {
+	return s.appendJSONL("http.jsonl", record)
+}
+
 func (s *FileReceiptStore) PersistAdmission(_ context.Context, adm pythonevidence.LedgerAdmission) error {
 	return s.appendJSONL("admissions.jsonl", adm)
 }
@@ -349,6 +353,9 @@ func (s *FileReceiptStore) ProjectPersistedForDen(
 	for _, adm := range admissions {
 		ledger.RecordAdmission(adm.Record, adm.ParentOperationID, nil)
 	}
+	if err := s.restoreHTTP(target, ledger); err != nil {
+		return pythonevidence.PythonActivityProjection{}, err
+	}
 	pubs, err := s.LoadPublications(executionID)
 	if err != nil {
 		return pythonevidence.PythonActivityProjection{}, err
@@ -358,6 +365,21 @@ func (s *FileReceiptStore) ProjectPersistedForDen(
 	}
 	ledger.RecordCompletion(target.CleanCompletion, target.ExitCode, target.Stop)
 	return pythonevidence.ProjectForDen(ledger, scope), nil
+}
+
+func (s *FileReceiptStore) restoreHTTP(target pythonevidence.ExecutionRecord, ledger *pythonevidence.ExecutionLedger) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return scanJSONL(filepath.Join(s.dir, "http.jsonl"), func(line []byte) error {
+		var h pythonevidence.LedgerHTTP
+		if err := json.Unmarshal(line, &h); err != nil {
+			return err
+		}
+		if h.Record.ExecutionID != target.ExecutionID || h.ParentOperationID != target.CallID {
+			return nil
+		}
+		return ledger.RecordHTTP(h.Record, h.ParentOperationID)
+	})
 }
 
 func scanJSONL(path string, fn func(line []byte) error) error {

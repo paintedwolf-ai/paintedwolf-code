@@ -110,7 +110,9 @@ func runExtractionWorker(input io.Reader) int {
 		return 2
 	}
 	defer func() { _ = os.RemoveAll(workerDir) }()
-	applyWorkerMemoryLimit(request.Input.Bounds.MaxWorkerMemoryBytes)
+	if err := applyWorkerMemoryLimit(request.Input.Bounds.MaxWorkerMemoryBytes); err != nil {
+		return 2
+	}
 	result, err := extractBuiltInDirect(request.Format, request.Input, workerDir)
 	response := workerResponse{Result: result}
 	if err != nil {

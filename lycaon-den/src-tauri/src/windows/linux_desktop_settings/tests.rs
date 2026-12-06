@@ -105,14 +105,38 @@ fn kde_accent_bytes_fill_in_when_the_portal_has_none() {
 }
 
 #[test]
-fn text_scaling_factor_is_reported_without_rescaling_the_root() {
+fn text_scaling_factor_is_emitted_as_clamped_text_scale() {
     let mut bus = gnome_defaults();
     bus.connect();
-    bus.setting_changed(GNOME_INTERFACE_NS, "text-scaling-factor", SettingValue::F64(1.5));
-    let payload = bus.state.text_size_payload();
-    assert_eq!(payload.category, TEXT_SCALING_CATEGORY);
-    assert_eq!(payload.text_scale, 1.0);
+    assert_eq!(bus.state.text_size_payload().text_scale, 1.0);
+    assert_eq!(bus.state.text_size_payload().revision, 1);
+
+    let emissions = bus.setting_changed(GNOME_INTERFACE_NS, "text-scaling-factor", SettingValue::F64(1.5));
+    assert!(matches!(
+        &emissions[..],
+        [Emission::TextSize(payload)]
+            if payload.category == TEXT_SCALING_CATEGORY
+                && payload.text_scale == 1.5
+                && payload.revision == 2
+    ));
     assert_eq!(bus.state.facts().text_scaling_factor, Some(1.5));
+
+    // Repeated identical factor emits nothing.
+    assert!(bus
+        .setting_changed(GNOME_INTERFACE_NS, "text-scaling-factor", SettingValue::F64(1.5))
+        .is_empty());
+
+    // Out-of-bounds desktop factors are clamped to MIN_LINUX_TEXT_SCALE..=MAX_LINUX_TEXT_SCALE.
+    let too_small = bus.setting_changed(GNOME_INTERFACE_NS, "text-scaling-factor", SettingValue::F64(0.1));
+    assert!(matches!(
+        &too_small[..],
+        [Emission::TextSize(payload)] if payload.text_scale == MIN_LINUX_TEXT_SCALE && payload.revision == 3
+    ));
+    let too_large = bus.setting_changed(GNOME_INTERFACE_NS, "text-scaling-factor", SettingValue::F64(10.0));
+    assert!(matches!(
+        &too_large[..],
+        [Emission::TextSize(payload)] if payload.text_scale == MAX_LINUX_TEXT_SCALE && payload.revision == 4
+    ));
 }
 
 #[test]

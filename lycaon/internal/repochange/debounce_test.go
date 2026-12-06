@@ -3,6 +3,7 @@ package repochange
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -99,9 +100,18 @@ func TestFlushForTestDeliversWorkQueuedDuringTheFlush(t *testing.T) {
 func TestDebouncerPreservesStructuredChangeKinds(t *testing.T) {
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) })
 
-	var got Event
-	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) { got = ev }))
 	dir := t.TempDir()
+	wantDir := canonicalDir(dir)
+	var mu sync.Mutex
+	var got Event
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.ProjectDir != wantDir {
+			return
+		}
+		mu.Lock()
+		got = ev
+		mu.Unlock()
+	}))
 	d := newDebouncer(30 * time.Millisecond)
 	d.NotifyWorktreeChanges(context.Background(), dir, []WorktreeChange{{Path: "edit.go", Kind: WorktreeChangeContent}}, SourceWatcher)
 	d.NotifyWorktreeChanges(context.Background(), dir, []WorktreeChange{{Path: "new.go", Kind: WorktreeChangeStructural}}, SourceWatcher)
@@ -109,7 +119,10 @@ func TestDebouncerPreservesStructuredChangeKinds(t *testing.T) {
 	d.NotifyWorktree(context.Background(), dir, []string{"ambiguous.go"}, SourceWatcher)
 	d.FlushForTest(t.Context())
 
-	structural := StructuralPaths(got)
+	mu.Lock()
+	event := got
+	mu.Unlock()
+	structural := StructuralPaths(event)
 	if structural.Full {
 		t.Fatal("coalesced paths requested full structural resync")
 	}

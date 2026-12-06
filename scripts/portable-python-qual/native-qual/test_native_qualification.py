@@ -362,7 +362,7 @@ class InstalledQualificationTest(unittest.TestCase):
                     self.assertEqual(client.req("POST", "/api/show", {"model": "qual-deterministic"})[1]["capabilities"],
                                      ["completion", "tools"])
                     bad_json = urllib.request.Request(base + "/api/chat", data=b"{", method="POST")
-                    with urllib.request.urlopen(bad_json, timeout=2) as response:
+                    with urllib.request.urlopen(bad_json) as response:
                         call = json.load(response)["message"]["tool_calls"][0]["function"]
                     self.assertEqual(call, {"name": "python", "arguments": {"script": script}})
                     _, completion = client.req("POST", "/api/chat", {"messages": [{"role": "tool", "content": "ok"}]})

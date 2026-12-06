@@ -46,3 +46,20 @@ func TestSyntacticLoopbackIsNotAResolutionClaim(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalTargetHostCoversSubdomainsAndUnspecifiedAddresses(t *testing.T) {
+	for _, host := range []string{
+		"localhost", "LOCALHOST", "localhost.", "foo.localhost", "a.b.localhost", "SUB.LOCALHOST.",
+		"127.0.0.1", "127.0.0.2", "0.0.0.0", "::1", "[::1]", "::", "[::]",
+		"::ffff:127.0.0.1", "[::ffff:127.0.0.1]", "::ffff:0.0.0.0", "[::ffff:0.0.0.0]",
+	} {
+		if !egress.LocalTargetHost(host) {
+			t.Errorf("LocalTargetHost(%q) = false, want true", host)
+		}
+	}
+	for _, host := range []string{"", "example.com", "notlocalhost", "localhost.example.com", "192.168.1.1"} {
+		if egress.LocalTargetHost(host) {
+			t.Errorf("LocalTargetHost(%q) = true, want false", host)
+		}
+	}
+}

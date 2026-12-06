@@ -113,8 +113,8 @@ type flakyCompleteQueue struct {
 }
 
 type flakyOutcomeRecorder struct {
-	discardOutcomeRecorder
-	attempts atomic.Int32
+	attempts  atomic.Int32
+	delivered atomic.Bool
 }
 
 type cancelThenCompleteExecutor struct {
@@ -152,6 +152,10 @@ func (r *flakyOutcomeRecorder) OnWorkerComplete(context.Context, string, api.Wor
 }
 
 func (*flakyOutcomeRecorder) OnWorkerFailed(context.Context, string, error) error { return nil }
+
+func (r *flakyOutcomeRecorder) OnOutcomeDelivered(context.Context, api.WorkerTask) {
+	r.delivered.Store(true)
+}
 
 // stuckOutcomeRecorder rejects one job and records every attempt.
 type stuckOutcomeRecorder struct {
@@ -389,9 +393,13 @@ func TestPollerKeepsRunningUntilDeferredOutcomeSucceeds(t *testing.T) {
 	cfg.Poller.MaintenanceIntervalMs = 5
 	poller := NewLocalWorkerPoller(queue, panicExecutor{}, cfg, recorder)
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
-	testutil.WaitFor(t, "the outcome is recorded twice", func() bool { return recorder.attempts.Load() >= 2 })
+	testutil.WaitFor(t, "the retried outcome is acknowledged", recorder.delivered.Load)
+	if got := recorder.attempts.Load(); got != 2 {
+		t.Fatalf("completion attempts = %d want 2", got)
+	}
 	pending, err := queue.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list acknowledged outcomes", err)
 	if len(pending) != 0 {

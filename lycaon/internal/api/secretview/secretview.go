@@ -74,7 +74,7 @@ func managedSecretRefusal(err error) string {
 func Metadata(item secretcap.Metadata) wire.ManagedSecret {
 	return wire.ManagedSecret{
 		Reference: item.Reference, ChatSessionID: item.ChatSessionID, ChatTitle: item.ChatTitle,
-		ChatDeleted: item.ChatDeleted, Name: item.Name,
+		ChatDeleted: item.ChatDeleted, Name: item.Name, Variable: item.Variable,
 		Purpose: item.Purpose, Scope: item.Scope, Origin: item.Origin, Format: item.Format,
 		EntropyBits: item.EntropyBits, CreatedAt: item.CreatedAt,
 		AgentUseEndsAt: item.AgentUseEndsAt, State: item.State, Version: item.Version,

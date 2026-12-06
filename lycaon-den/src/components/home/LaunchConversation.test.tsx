@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLaunchRuntime, submitHomeLaunch, updateLaunch } from "../../home/launch/home-launches.ts";
@@ -6,9 +6,18 @@ import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
 import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
 import type { LaunchChip } from "../../home/launch/home-launch-model.ts";
 import type { HomeLaunchController } from "../shell/home-launch-controller.ts";
+import {
+  pickNativeAttachmentFiles,
+  shouldUseNativeFileAttachmentPicker,
+} from "../../platform/files/native-file-attachments.ts";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { LaunchConversation } from "./LaunchConversation.tsx";
 import { PendingLaunches } from "./PendingLaunches.tsx";
+
+vi.mock("../../platform/files/native-file-attachments.ts", () => ({
+  pickNativeAttachmentFiles: vi.fn(),
+  shouldUseNativeFileAttachmentPicker: vi.fn(),
+}));
 
 function controller(): HomeLaunchController {
   return {
@@ -26,7 +35,11 @@ function launch(chips: LaunchChip[] = []): string {
   );
 }
 
-beforeEach(() => resetHomeLaunchesForTest(memoryHomeOutbox()));
+beforeEach(() => {
+  resetHomeLaunchesForTest(memoryHomeOutbox());
+  vi.mocked(shouldUseNativeFileAttachmentPicker).mockReset().mockReturnValue(false);
+  vi.mocked(pickNativeAttachmentFiles).mockReset();
+});
 afterEach(cleanup);
 
 describe("LaunchConversation", () => {
@@ -127,6 +140,67 @@ describe("LaunchConversation", () => {
     expect(screen.getByTestId("pending-send-attachment-chips").textContent).toContain("shot.png");
     fireEvent.click(screen.getByTestId("launch-chip-remove"));
     expect(actions.removeChip).toHaveBeenCalledWith(id, "missing");
+  });
+
+  describe("replacing a missing attachment", () => {
+    const missing: LaunchChip = {
+      kind: "bytes", itemId: "missing", name: "notes.txt", mime: "text/plain", byteLength: 4, snapshot: "missing",
+    };
+
+    function renderReplacement() {
+      const id = launch([missing]);
+      const actions = controller();
+      const view = render(() => (
+        <LaunchConversation launchId={id} controller={actions} onOpenProviders={vi.fn()} />
+      ));
+      return { id, actions, view, chooseAgain: screen.getByRole("button", { name: "Choose again" }) };
+    }
+
+    it("replaces the intended chip through the native picker after a cancellation", async () => {
+      const file = new File(["replacement"], "replacement.txt", { type: "text/plain" });
+      vi.mocked(shouldUseNativeFileAttachmentPicker).mockReturnValue(true);
+      const pick = vi.mocked(pickNativeAttachmentFiles).mockResolvedValueOnce(null).mockResolvedValueOnce([file]);
+      const { id, actions, chooseAgain } = renderReplacement();
+
+      fireEvent.click(chooseAgain);
+      expect(pick).toHaveBeenCalledWith({ title: "Choose file", multiple: false });
+      await pick.mock.results[0]?.value;
+      expect(actions.replaceChip).not.toHaveBeenCalled();
+
+      fireEvent.click(chooseAgain);
+      await waitFor(() => expect(actions.replaceChip).toHaveBeenCalledWith(id, missing.itemId, file));
+      expect(actions.replaceChip).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      { rejection: new Error("Portal unavailable"), message: "Portal unavailable" },
+      { rejection: "Permission denied", message: "Permission denied" },
+      { rejection: null, message: "Could not open file chooser." },
+    ])("announces $message and clears the error on retry", async ({ rejection, message }) => {
+      vi.mocked(shouldUseNativeFileAttachmentPicker).mockReturnValue(true);
+      vi.mocked(pickNativeAttachmentFiles).mockRejectedValueOnce(rejection).mockResolvedValueOnce(null);
+      const { actions, chooseAgain } = renderReplacement();
+
+      fireEvent.click(chooseAgain);
+      await waitFor(() => expect(screen.getByTestId("launch-status").textContent).toBe(message));
+      expect(actions.replaceChip).not.toHaveBeenCalled();
+
+      fireEvent.click(chooseAgain);
+      await waitFor(() => expect(screen.getByTestId("launch-status").textContent).toBe(""));
+    });
+
+    it("opens the browser file input when the native picker is unavailable", () => {
+      const { id, actions, view, chooseAgain } = renderReplacement();
+      const input = view.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+      const open = vi.spyOn(input, "click");
+      const file = new File(["replacement"], "replacement.txt");
+
+      fireEvent.click(chooseAgain);
+      expect(open).toHaveBeenCalledOnce();
+      expect(pickNativeAttachmentFiles).not.toHaveBeenCalled();
+      fireEvent.change(input, { target: { files: [file] } });
+      expect(actions.replaceChip).toHaveBeenCalledWith(id, missing.itemId, file);
+    });
   });
 
   it("edits the unsent idea and stops it", () => {

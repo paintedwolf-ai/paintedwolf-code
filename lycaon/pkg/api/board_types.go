@@ -42,6 +42,7 @@ type BoardHostSlice struct {
 // BoardOrientationRoot is one root section in a multi-root board orientation inject.
 type BoardOrientationRoot struct {
 	Label     string    `json:"label"`
+	Variable  string    `json:"variable,omitempty"`
 	Path      string    `json:"path,omitempty"`
 	IsPrimary bool      `json:"is_primary"`
 	Brief     RepoBrief `json:"brief"`

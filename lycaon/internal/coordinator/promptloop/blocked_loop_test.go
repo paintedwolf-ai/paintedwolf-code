@@ -417,7 +417,12 @@ func (c *schemaRejectThenProseClient) Complete(ctx context.Context, req modelcal
 	if c.calls > c.proseAfter {
 		return &modelcall.Completion{Content: "Need a different argument shape."}, nil
 	}
-	return &modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "tc1", Name: "command", Args: c.args}}}, nil
+	args := make(map[string]any, len(c.args)+1)
+	for k, v := range c.args {
+		args[k] = v
+	}
+	args["attempt"] = c.calls
+	return &modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "tc1", Name: "command", Args: args}}}, nil
 }
 
 func (c *schemaRejectThenProseClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {

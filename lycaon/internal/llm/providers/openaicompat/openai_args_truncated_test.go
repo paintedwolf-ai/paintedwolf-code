@@ -74,7 +74,7 @@ func TestToolCallFromWireMarksMalformedOnNormalFinish(t *testing.T) {
 	tc := toolCallWire{ID: "call_1"}
 	tc.Function.Name = "summarize"
 	tc.Function.Arguments = `{"task":"x" } ]`
-	call := toolCallFromWire(tc, false)
+	call, _ := toolCallFromWireWithDiag(tc, false)
 	if call.ArgsTruncated {
 		t.Fatal("non-stream malformed args wrongly marked truncated")
 	}

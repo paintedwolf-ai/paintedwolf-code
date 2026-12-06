@@ -171,10 +171,12 @@ func TestCommandCwdSessionScratch(t *testing.T) {
 		wantAbs     string
 		wantDisplay string
 	}{
-		{cwd: "@scratch", wantAbs: scratchDir, wantDisplay: "@scratch"},
-		{cwd: "@Scratch", wantAbs: scratchDir, wantDisplay: "@scratch"},
-		{cwd: "@scratch/nested", wantAbs: filepath.Join(scratchDir, "nested"), wantDisplay: "@scratch/nested"},
-		{cwd: filepath.Join(scratchDir, "nested"), wantAbs: filepath.Join(scratchDir, "nested"), wantDisplay: "@scratch/nested"},
+		{cwd: "@scratch", wantAbs: scratchDir, wantDisplay: "$scratch"},
+		{cwd: "@Scratch", wantAbs: scratchDir, wantDisplay: "$scratch"},
+		{cwd: "$scratch", wantAbs: scratchDir, wantDisplay: "$scratch"},
+		{cwd: "@scratch/nested", wantAbs: filepath.Join(scratchDir, "nested"), wantDisplay: "$scratch/nested"},
+		{cwd: "$scratch/nested", wantAbs: filepath.Join(scratchDir, "nested"), wantDisplay: "$scratch/nested"},
+		{cwd: filepath.Join(scratchDir, "nested"), wantAbs: filepath.Join(scratchDir, "nested"), wantDisplay: "$scratch/nested"},
 	}
 	for _, tc := range cases {
 		abs, display, err := projectpaths.CommandCwd(ctx, tctx, tc.cwd)

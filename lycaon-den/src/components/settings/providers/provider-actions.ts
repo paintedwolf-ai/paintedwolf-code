@@ -252,6 +252,12 @@ export function createProviderActions(options: ProviderActionsOptions) {
           ? `${MODELS_SETTINGS_COPY.testConnectionPassed}${res.latency_ms != null ? ` (${res.latency_ms} ms)` : ""}`
           : res.message ?? "Test failed",
       });
+      if (typeof client().listProviders === "function") {
+        const list = await client().listProviders();
+        if (validationVersions.get(provider.id) === version) {
+          settingsStore().actions.setProviders(list);
+        }
+      }
     } catch (err) {
       if (validationVersions.get(provider.id) !== version) return;
       patchCard(provider.id, {

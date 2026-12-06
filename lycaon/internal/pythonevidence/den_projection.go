@@ -301,6 +301,35 @@ func groupReads(reads []LedgerDocumentRead) []ReadGroup {
 	return out
 }
 
+// PublicationLanded reports whether a settlement publication record committed
+// a change to the host workspace: a committed revision with no conflict.
+func PublicationLanded(rec pythondocuments.PublicationRecord) bool {
+	return rec.Conflict == nil && rec.CommittedRevision != nil && rec.CommittedRevision.HasIdentity()
+}
+
+// LandedFileCount counts distinct workspace files that landed across
+// publications, keyed by root and cleaned relative path. Writes, creations,
+// and deletions count once each; a move counts once at its destination;
+// directories do not count.
+func LandedFileCount(pubs []pythondocuments.PublicationRecord) int {
+	type fileKey struct {
+		rootID  string
+		relPath string
+	}
+	seen := make(map[fileKey]struct{}, len(pubs))
+	for _, pub := range pubs {
+		if !PublicationLanded(pub) || pub.IsDir || pub.Operation == "mkdir" {
+			continue
+		}
+		switch pub.Operation {
+		case "create", "write", "delete", "move":
+			key := pythondocuments.CanonicalKeyOf(pub.Target)
+			seen[fileKey{rootID: key.RootID, relPath: key.RelPath}] = struct{}{}
+		}
+	}
+	return len(seen)
+}
+
 func projectPublications(pubs []LedgerPublication) ([]PublishedDiffProjection, []ConflictProjection) {
 	var diffs []PublishedDiffProjection
 	var conflicts []ConflictProjection
@@ -314,6 +343,9 @@ func projectPublications(pubs []LedgerPublication) ([]PublishedDiffProjection, [
 				ActualRevision:    p.Record.Conflict.ActualRevision,
 				StopCode:          pythonruntime.StopRevisionConflict,
 			})
+			continue
+		}
+		if !PublicationLanded(p.Record) {
 			continue
 		}
 		diffs = append(diffs, PublishedDiffProjection{

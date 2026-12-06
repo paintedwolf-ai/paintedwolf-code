@@ -51,11 +51,21 @@ export function pathFileChipLabel(args: {
   return label;
 }
 
+/** Effective wire path for a root-relative path-file/path-folder reference. */
+export function effectiveRootRelativeWirePath(
+  path: string,
+  preserveWirePath?: boolean,
+): string {
+  if (preserveWirePath) return path;
+  return path.startsWith("@") ? `./${path}` : path;
+}
+
 export function samePathFileRange(
   a: {
     projectId: string;
     rootId?: string;
     path: string;
+    preserveWirePath?: boolean;
     startLine?: number | null;
     endLine?: number | null;
   },
@@ -63,14 +73,23 @@ export function samePathFileRange(
     projectId: string;
     rootId?: string;
     path: string;
+    preserveWirePath?: boolean;
     startLine?: number | null;
     endLine?: number | null;
   },
 ): boolean {
+  const aPath =
+    a.rootId !== undefined
+      ? effectiveRootRelativeWirePath(a.path, a.preserveWirePath)
+      : a.path;
+  const bPath =
+    b.rootId !== undefined
+      ? effectiveRootRelativeWirePath(b.path, b.preserveWirePath)
+      : b.path;
   if (
     a.projectId !== b.projectId ||
     a.rootId !== b.rootId ||
-    a.path !== b.path
+    aPath !== bPath
   ) {
     return false;
   }

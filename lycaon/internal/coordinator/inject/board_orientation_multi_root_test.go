@@ -50,16 +50,19 @@ func TestRenderBoardOrientationInject_MultiRootNamesBothRoots(t *testing.T) {
 	snap := api.BoardSnapshot{
 		Repo: api.RepoBrief{FileCount: 10, Languages: []string{"Go"}, Layout: api.RepoLayout{TopLevel: []string{"lycaon/"}}},
 		OrientationRoots: []api.BoardOrientationRoot{
-			{Label: "lycaon", IsPrimary: true, Brief: api.RepoBrief{FileCount: 10, Languages: []string{"Go"}, Layout: api.RepoLayout{TopLevel: []string{"lycaon/"}}}},
-			{Label: "den", Brief: api.RepoBrief{FileCount: 3, Languages: []string{"TypeScript"}, Layout: api.RepoLayout{TopLevel: []string{"src/"}}}},
+			{Label: "lycaon", Variable: "lycaon", IsPrimary: true, Brief: api.RepoBrief{FileCount: 10, Languages: []string{"Go"}, Layout: api.RepoLayout{TopLevel: []string{"lycaon/"}}}},
+			{Label: "den", Variable: "den", Brief: api.RepoBrief{FileCount: 3, Languages: []string{"TypeScript"}, Layout: api.RepoLayout{TopLevel: []string{"src/"}}}},
 		},
 	}
 	block, err := inject.RenderBoardOrientationInject(context.Background(), renderer, boardReaderForRoots(t, 2), "sess-inject-test", snap, packboard.InjectScopeFull, false, false, time.Now().UTC())
 	testutil.FailErr(t, "RenderBoardOrientationInject", err)
-	for _, want := range []string{"## @lycaon", "## @den", "spans 2 folders", "@<label>/"} {
+	for _, want := range []string{"## $lycaon", "## $den", "spans 2 folders"} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("missing %q in:\n%s", want, block)
 		}
+	}
+	if strings.Contains(block, "@<label>/") || strings.Contains(block, "## @") {
+		t.Fatalf("unexpected @ addressing in:\n%s", block)
 	}
 }
 

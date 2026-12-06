@@ -192,8 +192,8 @@ func (q *Queries) CreateProjectPromotion(ctx context.Context, arg CreateProjectP
 }
 
 const createProjectRoot = `-- name: CreateProjectRoot :exec
-INSERT INTO project_roots (id, project_id, path, label, is_primary, git_remote_hash, added_at, kind)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO project_roots (id, project_id, path, label, is_primary, git_remote_hash, added_at, kind, variable)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateProjectRootParams struct {
@@ -205,6 +205,7 @@ type CreateProjectRootParams struct {
 	GitRemoteHash sql.NullString `json:"git_remote_hash"`
 	AddedAt       string         `json:"added_at"`
 	Kind          string         `json:"kind"`
+	Variable      string         `json:"variable"`
 }
 
 func (q *Queries) CreateProjectRoot(ctx context.Context, arg CreateProjectRootParams) error {
@@ -217,6 +218,7 @@ func (q *Queries) CreateProjectRoot(ctx context.Context, arg CreateProjectRootPa
 		arg.GitRemoteHash,
 		arg.AddedAt,
 		arg.Kind,
+		arg.Variable,
 	)
 	return err
 }
@@ -355,7 +357,7 @@ func (q *Queries) GetProjectPromotion(ctx context.Context, projectID string) (Pr
 }
 
 const getProjectRootByID = `-- name: GetProjectRootByID :one
-SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind
+SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind, variable
 FROM project_roots
 WHERE id = ? AND project_id = ? AND kind != 'outside'
 `
@@ -377,12 +379,13 @@ func (q *Queries) GetProjectRootByID(ctx context.Context, arg GetProjectRootByID
 		&i.GitRemoteHash,
 		&i.AddedAt,
 		&i.Kind,
+		&i.Variable,
 	)
 	return i, err
 }
 
 const getProjectRootByPath = `-- name: GetProjectRootByPath :one
-SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind
+SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind, variable
 FROM project_roots
 WHERE project_id = ? AND path = ?
 `
@@ -404,6 +407,7 @@ func (q *Queries) GetProjectRootByPath(ctx context.Context, arg GetProjectRootBy
 		&i.GitRemoteHash,
 		&i.AddedAt,
 		&i.Kind,
+		&i.Variable,
 	)
 	return i, err
 }
@@ -484,7 +488,7 @@ func (q *Queries) GetProjectWithStats(ctx context.Context, id string) (GetProjec
 }
 
 const listAllProjectRoots = `-- name: ListAllProjectRoots :many
-SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind
+SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind, variable
 FROM project_roots
 WHERE kind != 'outside'
 ORDER BY project_id, added_at
@@ -508,6 +512,7 @@ func (q *Queries) ListAllProjectRoots(ctx context.Context) ([]ProjectRoots, erro
 			&i.GitRemoteHash,
 			&i.AddedAt,
 			&i.Kind,
+			&i.Variable,
 		); err != nil {
 			return nil, err
 		}
@@ -636,7 +641,7 @@ func (q *Queries) ListProjectPromotions(ctx context.Context) ([]ProjectPromotion
 }
 
 const listProjectRoots = `-- name: ListProjectRoots :many
-SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind
+SELECT id, project_id, path, label, is_primary, git_remote_hash, added_at, kind, variable
 FROM project_roots
 WHERE project_id = ? AND kind != 'outside'
 ORDER BY added_at
@@ -660,6 +665,7 @@ func (q *Queries) ListProjectRoots(ctx context.Context, projectID string) ([]Pro
 			&i.GitRemoteHash,
 			&i.AddedAt,
 			&i.Kind,
+			&i.Variable,
 		); err != nil {
 			return nil, err
 		}
@@ -795,13 +801,14 @@ func (q *Queries) ProjectIDForCanonicalPath(ctx context.Context, canonicalPath s
 
 const promoteProjectRoot = `-- name: PromoteProjectRoot :exec
 UPDATE project_roots
-SET path = ?, label = ?, kind = 'attached'
+SET path = ?, label = ?, variable = ?, kind = 'attached'
 WHERE id = ? AND project_id = ? AND kind = 'draft'
 `
 
 type PromoteProjectRootParams struct {
 	Path      string `json:"path"`
 	Label     string `json:"label"`
+	Variable  string `json:"variable"`
 	ID        string `json:"id"`
 	ProjectID string `json:"project_id"`
 }
@@ -810,6 +817,7 @@ func (q *Queries) PromoteProjectRoot(ctx context.Context, arg PromoteProjectRoot
 	_, err := q.db.ExecContext(ctx, promoteProjectRoot,
 		arg.Path,
 		arg.Label,
+		arg.Variable,
 		arg.ID,
 		arg.ProjectID,
 	)
@@ -967,18 +975,24 @@ func (q *Queries) UpdateProjectName(ctx context.Context, arg UpdateProjectNamePa
 
 const updateProjectRootLabel = `-- name: UpdateProjectRootLabel :exec
 UPDATE project_roots
-SET label = ?
+SET label = ?, variable = ?
 WHERE id = ? AND project_id = ?
 `
 
 type UpdateProjectRootLabelParams struct {
 	Label     string `json:"label"`
+	Variable  string `json:"variable"`
 	ID        string `json:"id"`
 	ProjectID string `json:"project_id"`
 }
 
 func (q *Queries) UpdateProjectRootLabel(ctx context.Context, arg UpdateProjectRootLabelParams) error {
-	_, err := q.db.ExecContext(ctx, updateProjectRootLabel, arg.Label, arg.ID, arg.ProjectID)
+	_, err := q.db.ExecContext(ctx, updateProjectRootLabel,
+		arg.Label,
+		arg.Variable,
+		arg.ID,
+		arg.ProjectID,
+	)
 	return err
 }
 
