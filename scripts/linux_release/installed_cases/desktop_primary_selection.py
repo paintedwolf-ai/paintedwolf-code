@@ -203,14 +203,28 @@ def _match_owned_active_x11_window(
     allowed_wids: set[int] | None = None,
     owned_pids: set[int] | None = None,
 ) -> int | None:
-    active_ids = _active_x11_window_ids(env, xdotool_bin)
-    for wid in active_ids:
-        if wid == target_wid_int:
+    seen: list[int] = []
+    for query in ("getactivewindow", "getwindowfocus"):
+        res = subprocess.run(
+            [xdotool_bin, query],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode != 0:
+            continue
+        wid = _normalize_x11_window_id(res.stdout.decode("utf-8", errors="replace"))
+        if wid is None:
+            continue
+        if wid == target_wid_int or (allowed_wids and wid in allowed_wids):
             return wid
-        if allowed_wids and wid in allowed_wids:
-            return wid
+        if wid not in seen:
+            seen.append(wid)
     if owned_pids:
-        for wid in active_ids:
+        for wid in seen:
             pid = _x11_window_pid(env, xdotool_bin, wid)
             if pid is not None and pid in owned_pids:
                 return wid
