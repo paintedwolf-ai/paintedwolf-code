@@ -274,6 +274,64 @@ def x11_point_in_window(
     return ww > 0 and wh > 0 and wx <= x < wx + ww and wy <= y < wy + wh
 
 
+def _probe_xdotool(env: dict[str, str], cmd: list[str], *, run=subprocess.run) -> dict:
+    try:
+        res = run(
+            cmd,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, timeout=5, check=False,
+        )
+        raw_err = getattr(res, 'stderr', b'') or b''
+        err_txt = raw_err.decode('utf-8', errors='replace') if isinstance(raw_err, bytes) else str(raw_err)
+        return {'rc': res.returncode, 'stdout': decode_stdout(res).strip()[:200], 'stderr': err_txt.strip()[:200]}
+    except Exception as exc:
+        return {'rc': -1, 'stdout': '', 'stderr': f'{type(exc).__name__}: {exc}'[:200]}
+
+
+def collect_x11_diag_snapshot(
+    env: dict[str, str],
+    xdotool_bin: str,
+    candidate_wids: list[str],
+    pinned_wids: set[str],
+    owned_pids: set[int],
+    *,
+    ownership_fn=x11_window_ownership_status,
+    run=subprocess.run,
+) -> dict:
+    xauth = env.get('XAUTHORITY', '')
+    getactive = _probe_xdotool(env, [xdotool_bin, 'getactivewindow'], run=run)
+    getfocus = _probe_xdotool(env, [xdotool_bin, 'getwindowfocus'], run=run)
+    candidates_detail = []
+    for wid in candidate_wids[:6]:
+        candidates_detail.append({
+            'wid': wid,
+            'getwindowpid': _probe_xdotool(env, [xdotool_bin, 'getwindowpid', wid], run=run)['stdout'],
+            'getwindowname': _probe_xdotool(env, [xdotool_bin, 'getwindowname', wid], run=run)['stdout'][:80],
+            'xres_client_pid': x11_window_local_client_pid(env, wid, run=run),
+            'ownership_status': ownership_fn(env, wid, pinned_wids, owned_pids),
+        })
+    active_id = getactive['stdout'] if getactive['rc'] == 0 and getactive['stdout'] not in ('', '0') else (
+        getfocus['stdout'] if getfocus['rc'] == 0 and getfocus['stdout'] not in ('', '0') else ''
+    )
+    active_detail = {}
+    if active_id:
+        active_detail = {
+            'active_wid_pid': _probe_xdotool(env, [xdotool_bin, 'getwindowpid', active_id], run=run)['stdout'],
+            'active_wid_name': _probe_xdotool(env, [xdotool_bin, 'getwindowname', active_id], run=run)['stdout'][:80],
+            'active_wid_xres_pid': x11_window_local_client_pid(env, active_id, run=run),
+        }
+    return {
+        'display_value': env.get('DISPLAY', ''),
+        'xauthority_exists': bool(xauth and Path(xauth).exists()),
+        'xdg_session_type': env.get('XDG_SESSION_TYPE', ''),
+        'owned_pids': sorted(owned_pids)[:12],
+        'candidates_detail': candidates_detail,
+        'getactivewindow_probe': getactive,
+        'getwindowfocus_probe': getfocus,
+        **active_detail,
+    }
+
+
 def activate_x11_window_with_reason(
     env: dict[str, str],
     xdotool_bin: str,
@@ -295,11 +353,15 @@ def activate_x11_window_with_reason(
             'candidate_wids': list(candidate_wids[:8]),
             'active_wid': None,
             'windowactivate_rc': None,
+            'windowactivate_stderr': '',
+            'windowfocus_rc': None,
+            'windowfocus_stderr': '',
             'display_set': bool(env.get('DISPLAY')),
         })
     if not candidate_wids:
         if diag is not None:
             diag['active_wid'] = active_fn(env, xdotool_bin)
+            diag.update(collect_x11_diag_snapshot(env, xdotool_bin, candidate_wids, pinned_wids, owned_pids, ownership_fn=ownership_fn, run=run))
         return None, 'x11-window-activation-failed'
     saw_xres_unavailable = False
     saw_owned_candidate = False
@@ -324,6 +386,8 @@ def activate_x11_window_with_reason(
                 )
                 if diag is not None:
                     diag['windowactivate_rc'] = act.returncode
+                    raw_e = getattr(act, 'stderr', b'') or b''
+                    diag['windowactivate_stderr'] = (raw_e.decode('utf-8', errors='replace') if isinstance(raw_e, bytes) else str(raw_e)).strip()[:200]
                 if act.returncode == 0:
                     activated = True
                 else:
@@ -332,6 +396,10 @@ def activate_x11_window_with_reason(
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                         env=env, timeout=5, check=False,
                     )
+                    if diag is not None:
+                        diag['windowfocus_rc'] = foc.returncode
+                        raw_fe = getattr(foc, 'stderr', b'') or b''
+                        diag['windowfocus_stderr'] = (raw_fe.decode('utf-8', errors='replace') if isinstance(raw_fe, bytes) else str(raw_fe)).strip()[:200]
                     activated = foc.returncode == 0
             except (OSError, subprocess.SubprocessError):
                 continue
@@ -357,8 +425,13 @@ def activate_x11_window_with_reason(
             activated_wid = _try_candidates(fallback_wids)
             if activated_wid is not None:
                 return activated_wid, None
-    if diag is not None and diag.get('active_wid') is None:
-        diag['active_wid'] = active_fn(env, xdotool_bin)
+    if diag is not None:
+        if diag.get('active_wid') is None:
+            diag['active_wid'] = active_fn(env, xdotool_bin)
+        diag.update(collect_x11_diag_snapshot(
+            env, xdotool_bin, list(tried_wids) or candidate_wids, pinned_wids, owned_pids,
+            ownership_fn=ownership_fn, run=run,
+        ))
     if saw_xres_unavailable and not saw_owned_candidate:
         return None, 'x11-xres-unavailable'
     return None, 'x11-window-activation-failed'

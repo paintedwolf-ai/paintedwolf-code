@@ -340,7 +340,13 @@ def _activate_x11_window(
             return target_wid if matched == target_wid_int else str(matched)
     if last_activation_error is not None:
         raise last_activation_error
-    raise CaseUnavailable("installed-app-x11-window-not-active")
+    from .x11.ownership import collect_x11_diag_snapshot, find_x11_window_ids
+    cwids, pwids, opids = find_x11_window_ids(env, xdotool_bin, window_id=window_id, pids=pids)
+    err = CaseUnavailable("installed-app-x11-window-not-active")
+    err.observations = {
+        "x11_activation": collect_x11_diag_snapshot(env, xdotool_bin, cwids, pwids, opids),
+    }
+    raise err
 
 
 def _middle_click_point(
