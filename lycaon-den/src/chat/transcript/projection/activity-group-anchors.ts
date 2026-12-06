@@ -111,13 +111,16 @@ export function transcriptToolTarget(
   preferredPath?: string,
 ): HTMLElement | null {
   const targetPath = normalizeRepoRelativePath(preferredPath ?? "");
+  let fallback: HTMLElement | null = null;
   for (const element of root.querySelectorAll<HTMLElement>("[data-tool-call-id]")) {
     if (element.dataset.toolCallId !== toolCallId) continue;
     const card = element.closest<HTMLElement>('.den-tool-part, [data-testid="task-card"]') ?? element;
     if (!targetPath || normalizeRepoRelativePath(card.dataset.activityMutatePath ?? "") === targetPath) {
       return card;
     }
+    if (!card.dataset.activityMutatePath) fallback ??= card;
   }
+  if (fallback) return fallback;
   for (const row of root.querySelectorAll<HTMLElement>("[data-tool-call-ids]")) {
     if (!row.dataset.toolCallIds?.split(/\s+/).includes(toolCallId)) continue;
     if (isTranscriptDisclosureShell(row) && !isTranscriptDisclosureOpen(row)) return row;

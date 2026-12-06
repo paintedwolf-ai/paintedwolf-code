@@ -551,7 +551,7 @@ export function SessionTranscript(props: Props) {
               rootRefs={props.rootRefs}
               activeRootId={props.activeRootId}
               projectDir={props.projectDir}
-              exploreContext={exploreContext()}
+              exploreContext={{ ...exploreContext(), allowChatReveal: false }}
               onExploreInSearch={props.onExploreInSearch}
               activePendingPhaseId={props.activePendingPhaseId}
               visibleTurnActive={props.visibleTurnActive ?? false}
