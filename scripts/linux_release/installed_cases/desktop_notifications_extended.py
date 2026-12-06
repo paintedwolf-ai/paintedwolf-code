@@ -466,21 +466,47 @@ def _assert_app_healthy(app: InstalledApp, label: str) -> dict:
     return {"health": health["status"], "interactive_window": window}
 
 
-def _click_atspi_control(ui: DesktopUI, names: tuple[str, ...], timeout: float = 8.0) -> str | None:
-    """Click the first visible AT-SPI control matching one of the accessible names."""
+def _click_atspi_control(ui: DesktopUI, names: tuple[str, ...], timeout: float = 10.0) -> str | None:
+    """Click the first visible actionable AT-SPI control matching one of the accessible names."""
     wanted = {name.lower() for name in names}
+    api = getattr(ui, "api", None)
+    preferred_roles = {
+        int(getattr(api, "ROLE_PUSH_BUTTON", 43)),
+        int(getattr(api, "ROLE_PAGE_TAB", 37)),
+        int(getattr(api, "ROLE_LIST_ITEM", 33)),
+        int(getattr(api, "ROLE_MENU_ITEM", 36)),
+        int(getattr(api, "ROLE_TOGGLE_BUTTON", 60)),
+    }
     deadline = time.monotonic() + timeout
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         try:
+            fallback_node = None
+            fallback_label = None
             for _, window in ui.windows(deadline):
                 for node in ui.descendants(window, deadline):
                     if not ui.visible(node):
                         continue
                     label = (node.name or "").strip()
-                    if label.lower() in wanted:
+                    if label.lower() not in wanted:
+                        continue
+                    try:
                         action = node.queryAction()
-                        if action is not None and action.nActions > 0 and action.doAction(0) is True:
+                    except Exception:
+                        continue
+                    if action is None or action.nActions <= 0:
+                        continue
+                    try:
+                        role = int(node.getRole())
+                    except Exception:
+                        role = -1
+                    if role in preferred_roles:
+                        if action.doAction(0) is True:
                             return label
+                    elif fallback_node is None:
+                        fallback_node = action
+                        fallback_label = label
+            if fallback_node is not None and fallback_node.doAction(0) is True:
+                return fallback_label
         except CaseUnavailable:
             raise
         except Exception as error:
@@ -501,13 +527,13 @@ def _open_notifications_settings_and_trigger(app: InstalledApp, *, open_settings
                 if _click_atspi_control(ui, ("Send test notification",), timeout=1.0):
                     steps["clicked_send_test"] = True
                     return steps
-                if _click_atspi_control(ui, ("Settings",), timeout=6.0):
+                if _click_atspi_control(ui, ("Settings",), timeout=10.0):
                     steps["opened_settings"] = True
                     time.sleep(0.3)
-                if _click_atspi_control(ui, ("Notifications",), timeout=6.0):
+                if _click_atspi_control(ui, ("Notifications",), timeout=10.0):
                     steps["opened_notifications_tab"] = True
                     time.sleep(0.3)
-            if _click_atspi_control(ui, ("Send test notification",), timeout=6.0):
+            if _click_atspi_control(ui, ("Send test notification",), timeout=10.0):
                 steps["clicked_send_test"] = True
     except (CaseUnavailable, OSError, ValueError):
         pass
