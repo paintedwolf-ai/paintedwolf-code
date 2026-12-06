@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Message } from "../api/types.ts";
-import { withTranscriptTimeRows } from "../chat/transcript/presentation/transcript-time-rows.ts";
+import { buildTranscriptTimeRows } from "../chat/transcript/presentation/transcript-time-rows.ts";
 import type { DisplayTranscriptItem } from "../chat/transcript/projection/transcript-item-model.ts";
 import { createCalendarTimeFormat } from "../time/calendar-time.ts";
 import {
@@ -181,12 +181,12 @@ describe("unread boundary", () => {
           ? { kind: "user", key: msg.id, text: msg.content }
           : { kind: "assistant", key: msg.id, text: msg.content },
       );
-      const withTime = withTranscriptTimeRows(items, {
+      const withTime = buildTranscriptTimeRows(items, {
         messageById: new Map(allMessages.map((msg) => [msg.id, msg])),
         turnClocks: {},
         unreadSince: boundary,
         dayKey: calendar.dayKey,
-      });
+      }).items;
       const markerIndex = withTime.findIndex((item) => item.kind === "unread_marker");
       expect(markerIndex).toBeGreaterThan(-1);
       const firstUnreadIndex = withTime.findIndex((item) => item.key === "u-0");
