@@ -178,11 +178,16 @@ class _StaticHttpServer:
 
         handler = partial(_QuietHandler, directory=str(self.directory))
         self._server = _DaemonThreadingHTTPServer(("127.0.0.1", 0), handler)
-        if self._ssl_context is not None:
-            self._server.socket = self._ssl_context.wrap_socket(self._server.socket, server_side=True)
-        self.port = int(self._server.server_address[1])
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
-        self._thread.start()
+        try:
+            if self._ssl_context is not None:
+                self._server.socket = self._ssl_context.wrap_socket(self._server.socket, server_side=True)
+            self.port = int(self._server.server_address[1])
+            self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+            self._thread.start()
+        except Exception:
+            self._server.server_close()
+            self._server = None
+            raise
         return self
 
     def __exit__(self, *args) -> bool:
@@ -263,6 +268,35 @@ def _expected_canary_from_bare(git_bin: Path, bare_repo: Path, env: dict[str, st
     return res["stdout"]
 
 
+_TLS_CERT_REFUSAL_MARKERS = (
+    "ssl certificate problem",
+    "certificate verification failed",
+    "certificate verify failed",
+    "certificate signer not trusted",
+    "self-signed certificate",
+    "self signed certificate",
+    "unable to get local issuer certificate",
+    "unable to verify the first certificate",
+    "unknown ca",
+    "certificate signed by unknown authority",
+)
+
+_SSH_HOST_KEY_REFUSAL_MARKERS = (
+    "host key verification failed",
+    "remote host identification has changed",
+)
+
+
+def _is_tls_cert_refusal(stderr: str) -> bool:
+    lower = stderr.lower()
+    return any(marker in lower for marker in _TLS_CERT_REFUSAL_MARKERS)
+
+
+def _is_ssh_host_key_refusal(stderr: str) -> bool:
+    lower = stderr.lower()
+    return any(marker in lower for marker in _SSH_HOST_KEY_REFUSAL_MARKERS)
+
+
 def _verify_https_transport(git_bin: Path, bare_repo: Path, env: dict[str, str]) -> dict:
     """Verify sealed git HTTPS/TLS clone with GIT_SSL_CAINFO and untrusted-CA refusal."""
     openssl_bin = shutil.which("openssl")
@@ -271,6 +305,7 @@ def _verify_https_transport(git_bin: Path, bare_repo: Path, env: dict[str, str])
     expected_canary = _expected_canary_from_bare(git_bin, bare_repo, env)
     with tempfile.TemporaryDirectory(prefix="pw-git-https-") as tmp:
         base = Path(tmp)
+        os.chmod(base, 0o700)
         cert_path = base / "cert.pem"
         key_path = base / "key.pem"
         gen = subprocess.run(
@@ -300,6 +335,7 @@ def _verify_https_transport(git_bin: Path, bare_repo: Path, env: dict[str, str])
         )
         if gen.returncode != 0 or not cert_path.is_file() or not key_path.is_file():
             raise CaseUnavailable("local-https-tls-fixture-unavailable")
+        os.chmod(key_path, 0o600)
 
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
@@ -320,7 +356,12 @@ def _verify_https_transport(git_bin: Path, bare_repo: Path, env: dict[str, str])
                 trusted_env,
                 timeout=15.0,
             )
-        untrusted_refused = untrusted_res["exit_code"] != 0 and not untrusted_res["timed_out"]
+        untrusted_refused = (
+            untrusted_res["exit_code"] != 0
+            and not untrusted_res["timed_out"]
+            and _is_tls_cert_refusal(untrusted_res["stderr"])
+            and not (untrusted_dest / ".git").exists()
+        )
         canary_file = trusted_dest / "canary.txt"
         cloned_canary = canary_file.read_text(encoding="utf-8").strip() if canary_file.is_file() else ""
         trusted_ok = (
@@ -333,6 +374,7 @@ def _verify_https_transport(git_bin: Path, bare_repo: Path, env: dict[str, str])
             "untrusted_refused": untrusted_refused,
             "trusted_clone_ok": trusted_ok,
             "untrusted_exit_code": untrusted_res["exit_code"],
+            "untrusted_stderr": untrusted_res["stderr"],
             "trusted_exit_code": trusted_res["exit_code"],
         }
 
@@ -367,22 +409,24 @@ def _wait_tcp_ready(port: int, proc: subprocess.Popen, timeout: float = 5.0) -> 
 
 
 def _verify_ssh_transport(git_bin: Path, bare_repo: Path, env: dict[str, str]) -> dict:
-    """Verify sealed git SSH clone against an ephemeral loopback sshd fixture."""
+    """Verify sealed git SSH clone + wrong-host-key refusal against an ephemeral loopback sshd."""
     sshd_bin = _find_sshd_binary()
     ssh_bin = shutil.which("ssh")
     keygen_bin = shutil.which("ssh-keygen")
     if not sshd_bin or not ssh_bin or not keygen_bin:
         raise CaseUnavailable("local-sshd-fixture-unavailable")
-    expected_canary = _expected_canary_from_bare(git_bin, bare_repo, env)
-    user = pwd.getpwuid(os.getuid()).pw_name
     upload_pack = git_bin.parent / "git-upload-pack"
     if not upload_pack.is_file():
-        upload_pack = git_bin
+        raise CaseUnavailable("sealed-git-upload-pack-unavailable")
+    expected_canary = _expected_canary_from_bare(git_bin, bare_repo, env)
+    user = pwd.getpwuid(os.getuid()).pw_name
     with tempfile.TemporaryDirectory(prefix="pw-git-ssh-") as tmp:
         base = Path(tmp)
+        os.chmod(base, 0o700)
         host_key = base / "host_ed25519"
+        wrong_host_key = base / "wrong_host_ed25519"
         client_key = base / "client_ed25519"
-        for key_path in (host_key, client_key):
+        for key_path in (host_key, wrong_host_key, client_key):
             kg = subprocess.run(
                 [keygen_bin, "-t", "ed25519", "-N", "", "-f", str(key_path), "-q"],
                 stdin=subprocess.DEVNULL,
@@ -393,8 +437,7 @@ def _verify_ssh_transport(git_bin: Path, bare_repo: Path, env: dict[str, str]) -
             )
             if kg.returncode != 0 or not key_path.is_file():
                 raise CaseUnavailable("local-sshd-fixture-unavailable")
-        os.chmod(host_key, 0o600)
-        os.chmod(client_key, 0o600)
+            os.chmod(key_path, 0o600)
 
         auth_keys = base / "authorized_keys"
         auth_keys.write_text((client_key.with_suffix(".pub")).read_text(encoding="utf-8"), encoding="utf-8")
@@ -402,13 +445,19 @@ def _verify_ssh_transport(git_bin: Path, bare_repo: Path, env: dict[str, str]) -
 
         port = _pick_loopback_port()
         host_pub = (host_key.with_suffix(".pub")).read_text(encoding="utf-8").strip().split()
+        wrong_pub = (wrong_host_key.with_suffix(".pub")).read_text(encoding="utf-8").strip().split()
         known_hosts = base / "known_hosts"
         known_hosts.write_text(f"[127.0.0.1]:{port} {host_pub[0]} {host_pub[1]}\n", encoding="utf-8")
+        os.chmod(known_hosts, 0o600)
+        wrong_known_hosts = base / "known_hosts_wrong"
+        wrong_known_hosts.write_text(f"[127.0.0.1]:{port} {wrong_pub[0]} {wrong_pub[1]}\n", encoding="utf-8")
+        os.chmod(wrong_known_hosts, 0o600)
 
         sshd_cfg = base / "sshd_config"
         sshd_cfg.write_text(
             "\n".join([
                 f"Port {port}",
+                "AddressFamily inet",
                 "ListenAddress 127.0.0.1",
                 f"HostKey {host_key}",
                 f"PidFile {base / 'sshd.pid'}",
@@ -423,17 +472,10 @@ def _verify_ssh_transport(git_bin: Path, bare_repo: Path, env: dict[str, str]) -
             ]),
             encoding="utf-8",
         )
+        os.chmod(sshd_cfg, 0o600)
 
-        proc = subprocess.Popen(
-            [sshd_bin, "-D", "-e", "-f", str(sshd_cfg)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        try:
-            if not _wait_tcp_ready(port, proc, timeout=5.0):
-                raise CaseUnavailable("local-sshd-fixture-unavailable")
-            ssh_cmd = shlex.join([
+        def _ssh_cmd(kh_path: Path) -> str:
+            return shlex.join([
                 ssh_bin,
                 "-i",
                 str(client_key),
@@ -442,7 +484,9 @@ def _verify_ssh_transport(git_bin: Path, bare_repo: Path, env: dict[str, str]) -
                 "-o",
                 "StrictHostKeyChecking=yes",
                 "-o",
-                f"UserKnownHostsFile={known_hosts}",
+                f"UserKnownHostsFile={kh_path}",
+                "-o",
+                "GlobalKnownHostsFile=/dev/null",
                 "-o",
                 "BatchMode=yes",
                 "-o",
@@ -450,36 +494,63 @@ def _verify_ssh_transport(git_bin: Path, bare_repo: Path, env: dict[str, str]) -
                 "-F",
                 "/dev/null",
             ])
-            dest = base / "ssh-cloned"
-            clone_args = ["clone", "--quiet"]
-            if upload_pack.name == "git-upload-pack":
-                clone_args.extend(["--upload-pack", str(upload_pack)])
-            clone_args.extend([f"ssh://{user}@127.0.0.1:{port}{bare_repo}", str(dest)])
+
+        repo_url = f"ssh://{user}@127.0.0.1:{port}{bare_repo}"
+        wrong_dest = base / "ssh-wrong-host"
+        dest = base / "ssh-cloned"
+        proc = subprocess.Popen(
+            [sshd_bin, "-D", "-e", "-f", str(sshd_cfg)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            if not _wait_tcp_ready(port, proc, timeout=5.0):
+                raise CaseUnavailable("local-sshd-fixture-unavailable")
+            wrong_host_res = _run_sealed_git(
+                git_bin,
+                ["clone", "--quiet", "--upload-pack", str(upload_pack), repo_url, str(wrong_dest)],
+                {**env, "GIT_SSH_COMMAND": _ssh_cmd(wrong_known_hosts)},
+                timeout=15.0,
+            )
             clone_res = _run_sealed_git(
                 git_bin,
-                clone_args,
-                {**env, "GIT_SSH_COMMAND": ssh_cmd},
+                ["clone", "--quiet", "--upload-pack", str(upload_pack), repo_url, str(dest)],
+                {**env, "GIT_SSH_COMMAND": _ssh_cmd(known_hosts)},
                 timeout=15.0,
             )
         finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+            else:
                 proc.wait(timeout=3)
 
+        wrong_host_refused = (
+            wrong_host_res["exit_code"] != 0
+            and not wrong_host_res["timed_out"]
+            and _is_ssh_host_key_refusal(wrong_host_res["stderr"])
+            and not (wrong_dest / ".git").exists()
+        )
         canary_file = dest / "canary.txt"
         cloned_canary = canary_file.read_text(encoding="utf-8").strip() if canary_file.is_file() else ""
-        passed = (
+        trusted_clone_ok = (
             clone_res["exit_code"] == 0
             and not clone_res["timed_out"]
             and cloned_canary == expected_canary.strip()
         )
         return {
-            "passed": passed,
+            "passed": bool(wrong_host_refused and trusted_clone_ok),
+            "wrong_host_key_refused": wrong_host_refused,
+            "trusted_clone_ok": trusted_clone_ok,
+            "wrong_host_exit_code": wrong_host_res["exit_code"],
+            "wrong_host_stderr": wrong_host_res["stderr"],
             "exit_code": clone_res["exit_code"],
-            "timed_out": clone_res["timed_out"],
+            "timed_out": bool(wrong_host_res["timed_out"] or clone_res["timed_out"]),
             "port": port,
         }
 
